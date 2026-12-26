@@ -1,9 +1,10 @@
-//! Closing a canvas panel removes the canvas and the panels on it, so the
-//! view asks first; with another canvas left, the panels can move there
-//! instead (Electron `panels/canvas/confirmClose.ts`).
+//! Closing a canvas panel removes the canvas and the panels on it. While
+//! another canvas stays, the panels can move there instead (Electron
+//! `panels/canvas/close.ts`).
 
 use super::{
-    WorkspaceCanvas, detached::update_in_window, panel_drag::fresh_ids, panel_drag::fresh_node,
+    WorkspaceCanvas, closing::Stop, detached::update_in_window, panel_drag::fresh_ids,
+    panel_drag::fresh_node,
 };
 use cate_model::{CanvasId, Document, PanelId, PanelKind, Placement, PlacementTarget, Rect};
 use gpui_kit::{AsyncWindowContext, PromptLevel, WeakEntity};
@@ -70,59 +71,50 @@ fn move_targets(
         .collect()
 }
 
-fn plural(count: usize) -> String {
-    match count {
-        1 => "1 open panel".into(),
-        count => format!("{count} open panels"),
-    }
-}
+const CHOICES: [&str; 3] = ["Move to Another Canvas", "Close All Panels", "Cancel"];
 
 impl CanvasClose {
-    /// The question's detail and buttons; with a canvas to move to, the first
-    /// button moves the panels and the second closes them.
-    fn question(&self) -> (Option<String>, &'static [&'static str]) {
-        let count = self.contained.len();
-        if self.move_to.is_some() && count > 0 {
-            (
-                Some(format!("This canvas has {}.", plural(count))),
-                &["Move to Another Canvas", "Delete All Panels", "Cancel"],
-            )
-        } else {
-            (
-                (count > 0).then(|| format!("This also closes its {}.", plural(count))),
-                &["Close", "Cancel"],
-            )
+    /// What the question says, or `None` with nothing to choose: the usual
+    /// question of a close is then the only one.
+    fn detail(&self) -> Option<String> {
+        self.move_to.as_ref()?;
+        match self.contained.len() {
+            0 => None,
+            1 => Some("This canvas has 1 open panel.".into()),
+            count => Some(format!("This canvas has {count} open panels.")),
         }
     }
 }
 
-/// Asks about the canvas of canvas panel `panel`, which closes with every
-/// panel in `closing`. The moves the person chose; `None` keeps everything.
+/// Asks whether the panels on the canvas of `panel`, which closes with every
+/// panel in `closing`, move to another canvas. The moves the person chose, or
+/// `None` with nothing to choose.
 pub(super) async fn ask_canvas(
     view: &WeakEntity<WorkspaceCanvas>,
     panel: &PanelId,
     closing: &[PanelId],
     cx: &mut AsyncWindowContext,
-) -> Option<Vec<(PanelId, PlacementTarget)>> {
+) -> Result<Option<Vec<(PanelId, PlacementTarget)>>, Stop> {
     let asked = update_in_window(view, cx, |view, window, cx| {
         let close = canvas_close(&view.document, panel, closing)?;
-        let (detail, buttons) = close.question();
+        let detail = close.detail()?;
         let answer = window.prompt(
             PromptLevel::Warning,
             "Close this canvas?",
-            detail.as_deref(),
-            buttons,
+            Some(&detail),
+            &CHOICES,
             cx,
         );
-        Some((close, buttons.len() == 3, answer))
-    })?;
-    let Some((close, can_move, answer)) = asked else {
-        return Some(Vec::new());
+        Some((close, answer))
+    })
+    .ok_or(Stop::Kept)?;
+    let Some((close, answer)) = asked else {
+        return Ok(None);
     };
-    match (answer.await, can_move) {
-        (Ok(0), true) => move_targets(close, closing),
-        (Ok(0), false) | (Ok(1), true) => Some(Vec::new()),
-        _ => None,
+    match answer.await {
+        Ok(0) => move_targets(close, closing).map(Some).ok_or(Stop::Kept),
+        Ok(1) => Ok(Some(Vec::new())),
+        _ => Err(Stop::Kept),
     }
 }
 
@@ -202,28 +194,23 @@ mod tests {
     }
 
     #[test]
-    fn the_canvas_question_counts_its_panels_like_electron() {
-        let close = |panels: usize, other: bool| CanvasClose {
-            contained: (0..panels).map(|n| (id(&format!("p{n}")), RECT)).collect(),
-            move_to: other.then(|| CanvasId::new("other").unwrap()),
+    fn a_canvas_asks_where_its_panels_go_only_while_another_one_stays() {
+        let detail = |panels: usize, other: bool| {
+            let close = CanvasClose {
+                contained: (0..panels).map(|n| (id(&format!("p{n}")), RECT)).collect(),
+                move_to: other.then(|| CanvasId::new("other").unwrap()),
+            };
+            close.detail()
         };
+        assert_eq!(detail(0, true), None);
+        assert_eq!(detail(2, false), None);
         assert_eq!(
-            close(0, true).question(),
-            (None, ["Close", "Cancel"].as_slice())
+            detail(1, true).as_deref(),
+            Some("This canvas has 1 open panel.")
         );
         assert_eq!(
-            close(1, false).question(),
-            (
-                Some("This also closes its 1 open panel.".into()),
-                ["Close", "Cancel"].as_slice()
-            )
-        );
-        assert_eq!(
-            close(2, true).question(),
-            (
-                Some("This canvas has 2 open panels.".into()),
-                ["Move to Another Canvas", "Delete All Panels", "Cancel"].as_slice()
-            )
+            detail(2, true).as_deref(),
+            Some("This canvas has 2 open panels.")
         );
     }
 

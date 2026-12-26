@@ -388,6 +388,8 @@ fn dock_edit_allowed(document: &Document, operation: &Operation) -> bool {
                 && panel.kind != PanelKind::Surface
                 && fresh_panel(document, panel)
         }
+        // A worktree's name or color, which applies only to the record seen.
+        Operation::CompareWorktree { .. } => true,
         // A tab menu Rename.
         Operation::SetTitle { id, title } => {
             kind(id).is_some() && super::terminal_caption_session::valid_caption(title)

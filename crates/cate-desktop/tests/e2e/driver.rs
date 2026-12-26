@@ -7,6 +7,7 @@ mod availability;
 mod branches;
 mod browser_focus;
 mod canvas;
+mod closing;
 mod connect;
 mod connections;
 mod detached;
@@ -57,6 +58,7 @@ mod usage;
 mod wallpaper;
 mod windows;
 mod workspaces;
+mod worktree_menu;
 mod worktrees;
 mod zoom;
 
@@ -475,7 +477,14 @@ impl App {
     }
 
     fn click(&mut self, role: &str, label: &str) {
-        let at = self.wait_element(role, label).center();
+        // What is still loading may move it between the look and the press.
+        let mut before = None;
+        let at = self.wait_for(&format!("{role} {label} to stand still"), |app| {
+            let found = app.find(role, label).filter(|element| element.enabled);
+            let at = found.map(|element| element.center());
+            let before = std::mem::replace(&mut before, at);
+            at.filter(|at| before == Some(*at))
+        });
         self.press_at(MouseButton::Left, at);
     }
 
@@ -753,7 +762,7 @@ fn open_worktrees_menu(app: &mut App) {
             .then_some(())
     });
     app.key("alt-cmd-w");
-    app.wait_element("AXButton", "Create new worktree\u{2026}");
+    app.wait_element("AXMenuItem", worktree_menu::NEW);
     app.standing_still("AXMenu", "Worktrees");
 }
 
@@ -761,57 +770,21 @@ fn open_worktrees_menu(app: &mut App) {
 fn worktrees_menu_creates_a_worktree_by_keyboard_alone() {
     let mut app = App::start("worktrees", &[("shared.txt", "BASE\n")], None);
     open_worktrees_menu(&mut app);
-    let mut presses = 0;
-    while !app
-        .wait_element("AXButton", "Create new worktree\u{2026}")
-        .focused
-    {
-        presses += 1;
-        assert!(presses <= 18, "Tab never reached Create new worktree");
-        app.key("tab");
-    }
-    app.key("space");
-    app.wait_for("the name field to take the keyboard focus", |app| {
-        app.find("AXTextField", "What are you working on?")
-            .filter(|field| field.focused)
-    });
+    // The last row.
+    app.key("up");
+    app.key("enter");
+    app.wait_element("AXTextField", worktree_menu::NAME);
     app.text("typed-name");
+    app.wait_for("the branches to be known", |app| {
+        app.find("AXMenuItem", "Create typed-name")
+            .filter(|row| row.enabled)
+    });
     app.key("enter");
     let project = app.project();
     app.wait_for("the checkout of the typed name", |_| {
         checkouts(&project)
             .iter()
-            .any(|(branch, _)| branch.contains("typed-name"))
-            .then_some(())
-    });
-}
-
-#[test]
-fn worktree_base_chooser_opens_and_starts_from_the_clicked_branch() {
-    let mut app = App::start("worktree-base", &[("shared.txt", "BASE\n")], None);
-    let project = app.project();
-    let tree = git(&project, &["rev-parse", "HEAD^{tree}"]);
-    let topic = git(
-        &project,
-        &["commit-tree", "-p", "HEAD", "-m", "Topic", tree.trim()],
-    );
-    git(&project, &["branch", "topic", topic.trim()]);
-    open_worktrees_menu(&mut app);
-    app.click("AXButton", "Create new worktree\u{2026}");
-    // This button sits in the part of the menu whose clicks once closed it.
-    app.click("AXButton", "based on main");
-    let row = app.wait_for("topic among the base branches", |app| {
-        app.find_in("Base branch or pull request", "AXStaticText", "topic")
-    });
-    app.press_at(MouseButton::Left, row.center());
-    app.wait_element("AXButton", "based on topic");
-    app.click("AXTextField", "What are you working on?");
-    app.text("from-topic");
-    app.key("enter");
-    app.wait_for("a checkout on the commit of topic", |_| {
-        checkouts(&project)
-            .iter()
-            .any(|(branch, commit)| branch.contains("from-topic") && commit == topic.trim())
+            .any(|(branch, _)| branch == "typed-name")
             .then_some(())
     });
 }
@@ -929,7 +902,7 @@ fn a_detached_window_asks_about_its_unsaved_file_itself() {
     app.wait_element("AXTextArea", "File contents");
 
     // The key window is the detached one throughout, so `find` reads it.
-    for answer in ["Cancel", "OK"] {
+    for answer in ["Cancel", "Close Without Saving"] {
         app.driver.send(&DriverRequest::Close { window }).unwrap();
         app.wait_for("the question in the detached window", |app| {
             app.find("AXStaticText", CLOSE)
@@ -941,7 +914,6 @@ fn a_detached_window_asks_about_its_unsaved_file_itself() {
             app.find("AXStaticText", CLOSE).is_none().then_some(())
         });
     }
-    app.click("AXButton", "Don't Save");
     app.wait_for("the detached window to close", |app| {
         let windows = app.driver.windows().unwrap();
         (windows.len() == 1 && windows[0].id == main && windows[0].key).then_some(())

@@ -198,12 +198,17 @@ impl WorkspaceCanvas {
         let Some(suffix) = nonce() else {
             return;
         };
+        // Like any new panel: a bound area's worktree before the source's.
+        let rect = node_at_connection_end(end, SURFACE_DEFINITION.default_size, to_side);
+        let worktree = self
+            .ready_area_worktree(&drag.canvas, rect)
+            .or_else(|| self.ready_worktree(&drag.panel));
         let (Ok(surface), Ok(node), Ok(stack), Some(relation), Some(record)) = (
             PanelId::new(format!("surface-{suffix:032x}")),
             NodeId::new(format!("surface-node-{suffix:032x}")),
             DockId::new(format!("surface-stack-{suffix:032x}")),
             new_relation_id(),
-            fresh_panel(&SURFACE_DEFINITION, self.ready_worktree(&drag.panel)),
+            fresh_panel(&SURFACE_DEFINITION, worktree),
         ) else {
             return;
         };
@@ -214,7 +219,7 @@ impl WorkspaceCanvas {
                 canvas: drag.canvas,
                 node: node.clone(),
                 stack,
-                rect: node_at_connection_end(end, SURFACE_DEFINITION.default_size, to_side),
+                rect,
             },
         };
         let connection = Relation {

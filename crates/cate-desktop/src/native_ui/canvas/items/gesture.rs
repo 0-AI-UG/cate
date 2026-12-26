@@ -224,7 +224,7 @@ impl WorkspaceCanvas {
     }
 
     /// The canvas point under a point of the window.
-    pub(super) fn canvas_point(
+    pub(in crate::native_ui::canvas) fn canvas_point(
         &self,
         at: gpui_kit::Point<Pixels>,
         window: &Window,

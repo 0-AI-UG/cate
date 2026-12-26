@@ -307,7 +307,6 @@ impl WorkspaceCanvas {
         let mut skill = CanvasSkill {
             rect,
             names: vec![name.to_owned()],
-            color: None,
         };
         let line = match onto {
             Some(to) => {

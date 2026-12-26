@@ -1,85 +1,103 @@
-//! A row's second line (legacy `worktreeStatuses`): how the checkout stands,
-//! its pull request and what is open in it; and the menu's items for both.
+//! What a row says about its checkout (Electron `worktreeStatuses`): the one
+//! fact that matters about where its work stands.
 
-use super::{super::WorkspaceCanvas, MenuRow, launch::launch_icon};
+use super::{super::WorkspaceCanvas, MenuRow};
 use crate::native_ui::{
-    design::{self, ActiveCateTheme, Glyph, ui_px},
-    worktree_lifecycle::WorktreeIntent,
+    design::ActiveCateTheme,
+    worktree_lifecycle::{Fetch, WorktreeIntent},
 };
-use cate_model::{Document, WorktreeId};
+use cate_client::{KnownPullRequest, WorktreeStage, WorktreeWork};
+use cate_model::Document;
 use cate_protocol::repository_rpc::{
-    CheckoutSummary, PullRequestState, WorktreePullRequest, WorktreePullRequestsRequest,
+    CheckoutSummary, PullRequestChecks, PullRequestState, WorktreePullRequest,
+    WorktreePullRequestsRequest,
 };
-use gpui_kit::{AnyElement, App, Context, Hsla, Role, component::Icon, div, prelude::*};
+use gpui_kit::{App, Hsla};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Tone {
     Changed,
-    Ahead,
+    Good,
+    Bad,
+    Merged,
     Behind,
     Quiet,
 }
 
-/// A checkout's state in a few words (legacy `humanStatus`).
-pub(super) fn status_line(summary: &CheckoutSummary, primary: &str) -> (String, Tone) {
-    let files = summary.staged + summary.unstaged + summary.untracked;
-    let (ahead, behind) = (summary.ahead, summary.behind);
-    match (files, ahead, behind) {
-        (1, ..) => ("1 unsaved change".into(), Tone::Changed),
-        (2.., ..) => (format!("{files} unsaved changes"), Tone::Changed),
-        (_, 1.., 1..) => (
-            format!("{ahead} to publish · {behind} behind"),
-            Tone::Behind,
-        ),
-        (_, 1.., _) => (format!("{ahead} to publish"), Tone::Ahead),
-        (_, _, 1..) => (format!("{behind} behind {primary}"), Tone::Behind),
-        _ => ("in sync".into(), Tone::Quiet),
-    }
-}
-
-/// `#7 draft`, or the pull request's state.
-pub(super) fn pull_request_label(pull: &WorktreePullRequest) -> String {
-    let state = match (pull.draft, pull.state) {
-        (true, _) => "draft",
-        (_, PullRequestState::Open) => "open",
-        (_, PullRequestState::Closed) => "closed",
-        (_, PullRequestState::Merged) => "merged",
-    };
-    format!("#{} {state}", pull.number)
-}
-
-/// What a row's pull request item does.
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum PullRequestItem {
-    Create(Option<WorktreeId>),
-    Open(String),
-    /// The checkout belongs to this one, but its page is not known.
-    Unknown(u32),
-}
-
-impl PullRequestItem {
-    pub(super) fn of(
-        row: &MenuRow,
-        document: &Document,
-        pull: Option<&WorktreePullRequest>,
-    ) -> Self {
-        let number = row
-            .record
-            .as_ref()
-            .and_then(|id| document.worktrees.get(id)?.pr_number);
-        match (pull, number) {
-            (Some(pull), _) => Self::Open(pull.url.clone()),
-            (None, Some(number)) => Self::Unknown(number),
-            (None, None) => Self::Create(row.key.clone()),
-        }
-    }
-
-    pub(super) fn label(&self) -> &'static str {
+impl Tone {
+    pub(super) fn color(self, cx: &App) -> Hsla {
+        let theme = &cx.cate().app;
         match self {
-            Self::Create(_) => "Create pull request",
-            _ => "Open pull request",
+            Self::Changed => theme.git_modified,
+            Self::Good => theme.git_added,
+            Self::Bad => theme.git_deleted,
+            Self::Merged => theme.git_renamed,
+            Self::Behind => theme.accent,
+            Self::Quiet => theme.text_muted,
         }
     }
+}
+
+/// The state of a pull request and of its checks in words.
+fn pull_request_words(pull: &WorktreePullRequest) -> (&'static str, Option<&'static str>) {
+    match pull.state {
+        PullRequestState::Merged => ("merged", None),
+        PullRequestState::Closed => ("closed", None),
+        PullRequestState::Open => (
+            if pull.draft { "draft" } else { "open" },
+            pull.checks.map(|checks| match checks {
+                PullRequestChecks::Passing => "checks pass",
+                PullRequestChecks::Pending => "checks running",
+                PullRequestChecks::Failing => "checks failing",
+            }),
+        ),
+    }
+}
+
+/// `#9 · open · checks failing`, over a row's menu.
+pub(super) fn pull_request_heading(pull: &WorktreePullRequest) -> String {
+    let (state, checks) = pull_request_words(pull);
+    let checks = checks.map_or_else(String::new, |checks| format!(" · {checks}"));
+    format!("#{} · {state}{checks}", pull.number)
+}
+
+/// Its pull request when there is one, else uncommitted files, else commits
+/// to pull, push or publish. The rest is in the row's menu.
+pub(super) fn fact(
+    summary: Option<&CheckoutSummary>,
+    work: &WorktreeWork<'_>,
+) -> Option<(String, Tone)> {
+    if let Some(pull) = work.pull_request {
+        let (state, checks) = pull_request_words(pull);
+        let checks = checks.filter(|_| pull.checks != Some(PullRequestChecks::Passing));
+        let tone = match pull.state {
+            PullRequestState::Merged => Tone::Merged,
+            PullRequestState::Closed => Tone::Bad,
+            PullRequestState::Open if pull.checks == Some(PullRequestChecks::Failing) => Tone::Bad,
+            PullRequestState::Open => Tone::Good,
+        };
+        return Some((
+            format!("#{} {}", pull.number, checks.unwrap_or(state)),
+            tone,
+        ));
+    }
+    let (files, behind) = summary.map_or((0, 0), |summary| {
+        let files = summary.staged + summary.unstaged + summary.untracked;
+        (files, summary.behind)
+    });
+    Some(if files > 0 {
+        (format!("{files} uncommitted"), Tone::Changed)
+    } else if behind > 0 {
+        (format!("{behind} to pull"), Tone::Behind)
+    } else if work.stage == WorktreeStage::Unpublished {
+        ("not published".into(), Tone::Quiet)
+    } else if work.to_push > 0 {
+        (format!("{} to push", work.to_push), Tone::Good)
+    } else if work.stage == WorktreeStage::Unknown {
+        ("PR unknown".into(), Tone::Quiet)
+    } else {
+        return None;
+    })
 }
 
 /// Which pull request each checkout was made for.
@@ -90,200 +108,158 @@ pub(super) fn report_request(document: &Document) -> WorktreePullRequestsRequest
             .values()
             .filter_map(|worktree| Some((worktree.path.clone(), worktree.pr_number?)))
             .collect(),
+        only: None,
     }
 }
 
 impl WorkspaceCanvas {
-    pub(super) fn load_worktree_reports(&mut self) {
+    pub(super) fn load_worktree_reports(&mut self, fetch: Fetch) {
         let request = report_request(&self.document);
-        self.send_worktree_intent(WorktreeIntent::LoadReports(request));
+        self.send_worktree_intent(WorktreeIntent::LoadReports(request, fetch));
     }
 
-    /// The path of a linked row's checkout; the primary has none here.
-    fn row_path(&self, row: &MenuRow) -> Option<String> {
-        let worktree = self.document.worktrees.get(row.key.as_ref()?)?;
-        Some(worktree.path.clone())
-    }
-
-    pub(super) fn row_pull_request(&self, row: &MenuRow) -> Option<&WorktreePullRequest> {
+    pub(super) fn row_summary(&self, row: &MenuRow) -> Option<&CheckoutSummary> {
+        let path = match &row.key {
+            Some(id) => Some(self.document.worktrees.get(id)?.path.clone()),
+            None => None,
+        };
         let reports = &self.dock_state.worktree_menu.lifecycle.reports;
-        reports.pull_requests.get(&self.row_path(row)?)
+        reports.summaries.get(&path)
     }
 
-    pub(super) fn run_pull_request_item(&mut self, item: &PullRequestItem, cx: &mut Context<Self>) {
-        match item {
-            PullRequestItem::Open(page) => cx.open_url(page),
-            PullRequestItem::Create(id) => {
-                self.send_worktree_intent(WorktreeIntent::CreatePullRequest(id.clone()));
-            }
-            PullRequestItem::Unknown(number) => {
-                self.send_worktree_intent(WorktreeIntent::ShowError(format!(
-                    "Couldn’t load PR #{number}. Check your GitHub connection and try again."
-                )));
-            }
-        }
-    }
-
-    fn tone(&self, tone: Tone, cx: &App) -> Hsla {
-        let theme = &cx.cate().app;
-        match tone {
-            Tone::Changed => theme.git_modified,
-            Tone::Ahead => theme.git_added,
-            Tone::Behind => theme.accent,
-            Tone::Quiet => theme.text_muted,
-        }
-    }
-
-    pub(super) fn render_row_report(
-        &self,
-        index: usize,
-        row: &MenuRow,
-        primary: &str,
-        cx: &Context<Self>,
-    ) -> Option<AnyElement> {
-        let theme = &cx.cate().app;
+    /// Where the work in the row's checkout stands, as far as it is known.
+    pub(super) fn row_work(&self, row: &MenuRow) -> WorktreeWork<'_> {
         let reports = &self.dock_state.worktree_menu.lifecycle.reports;
-        let path = self.row_path(row);
-        // A linked row whose record is gone has no report.
-        let summary = (row.primary || path.is_some())
-            .then(|| reports.summaries.get(&path))
-            .flatten();
-        let status = summary.map(|summary| {
-            let (text, tone) = status_line(summary, primary);
-            div().text_color(self.tone(tone, cx)).child(text)
-        });
-        let pull = self.row_pull_request(row).map(|pull| {
-            let color = match pull.state {
-                PullRequestState::Merged => theme.git_renamed,
-                PullRequestState::Closed => theme.git_deleted,
-                PullRequestState::Open => theme.git_added,
-            };
-            let (label, page) = (pull_request_label(pull), pull.url.clone());
-            div()
-                .id(format!("canvas-worktree-pull-request-{index}"))
-                .role(Role::Link)
-                .aria_label(label.clone())
-                .map(|pill| super::reachable(pill, theme.border_focus))
-                .flex()
-                .items_center()
-                .gap(ui_px(3.0))
-                .text_color(color)
-                .cursor_pointer()
-                .hover(|pill| pill.underline())
-                .child(design::icon(Glyph::GitPullRequest).size(ui_px(10.0)))
-                .child(label)
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    cx.stop_propagation();
-                    cx.open_url(&page);
-                }))
-        });
-        let open = row.open.iter().map(|(kind, count)| {
-            div()
-                .flex()
-                .items_center()
-                .gap(ui_px(2.0))
-                .text_color(theme.text_muted)
-                .child(Icon::default().path(launch_icon(*kind)).size(ui_px(10.0)))
-                .child(count.to_string())
-        });
-        if status.is_none() && pull.is_none() && row.open.is_empty() {
-            return None;
-        }
-        Some(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .pl(ui_px(20.0))
-                .children(status)
-                .children(pull)
-                .child(div().flex_1())
-                .children(open)
-                .into_any_element(),
+        let known = if let Some(found) = reports.pull_requests.get(&row.path) {
+            KnownPullRequest::Found(found)
+        } else if reports.unknown.contains(&row.path) {
+            KnownPullRequest::Unknown
+        } else {
+            KnownPullRequest::None
+        };
+        WorktreeWork::of(
+            row.primary,
+            row.from_pull_request,
+            self.row_summary(row),
+            known,
         )
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use cate_protocol::file_rpc::FilePath;
-    use cate_protocol::repository_rpc::Checkouts;
 
-    /// Legacy `worktreeStatuses.test.ts`.
-    #[test]
-    fn a_status_names_the_most_pressing_thing_first() {
-        let line = |files: [u32; 3], ahead, behind| {
-            let [staged, unstaged, untracked] = files;
-            let summary = CheckoutSummary {
-                staged,
-                unstaged,
-                untracked,
-                ahead,
-                behind,
-                ..CheckoutSummary::default()
-            };
-            status_line(&summary, "main")
-        };
-        let says = |text: &str, tone| (text.to_owned(), tone);
-        assert_eq!(
-            line([0, 1, 0], 4, 4),
-            says("1 unsaved change", Tone::Changed)
-        );
-        assert_eq!(
-            line([1, 1, 1], 0, 0),
-            says("3 unsaved changes", Tone::Changed)
-        );
-        assert_eq!(
-            line([0; 3], 2, 1),
-            says("2 to publish · 1 behind", Tone::Behind)
-        );
-        assert_eq!(line([0; 3], 2, 0), says("2 to publish", Tone::Ahead));
-        assert_eq!(line([0; 3], 0, 3), says("3 behind main", Tone::Behind));
-        assert_eq!(line([0; 3], 0, 0), says("in sync", Tone::Quiet));
+    pub(in crate::native_ui::canvas::worktree_menu) fn pull(
+        state: PullRequestState,
+        checks: Option<PullRequestChecks>,
+    ) -> WorktreePullRequest {
+        WorktreePullRequest {
+            path: FilePath::Utf8("/w/topic".into()),
+            number: 9,
+            state,
+            draft: false,
+            url: "https://github.com/o/r/pull/9".into(),
+            checks,
+            ahead: Some(0),
+        }
     }
 
+    pub(in crate::native_ui::canvas::worktree_menu) fn summary() -> CheckoutSummary {
+        let name = |name: &str| Some(FilePath::Utf8(name.into()));
+        CheckoutSummary {
+            head: Some("1".repeat(40)),
+            branch: name("refs/heads/topic"),
+            upstream: Some("origin/topic".into()),
+            ahead: 0,
+            behind: 0,
+            staged: 0,
+            unstaged: 0,
+            untracked: 0,
+            unpublished: 0,
+            unshared: 0,
+            base: Some(cate_protocol::repository_rpc::BaseStanding {
+                name: name("refs/remotes/origin/main").unwrap(),
+                ahead: 0,
+                behind: 0,
+            }),
+        }
+    }
+
+    fn said(summary: &CheckoutSummary, known: KnownPullRequest<'_>) -> Option<(String, Tone)> {
+        let work = WorktreeWork::of(false, false, Some(summary), known);
+        fact(Some(summary), &work)
+    }
+
+    /// Electron `worktreeStatuses.test.ts`.
     #[test]
-    fn a_checkout_of_a_pull_request_never_creates_another() {
-        let id = WorktreeId::new("review").unwrap();
-        let mut document = Document::default();
-        document.worktrees.insert(
-            id.clone(),
-            cate_model::Worktree {
-                path: "/w/review".into(),
-                color: "cyan".into(),
-                label: None,
-                pr_number: None,
-                status: cate_model::WorktreeStatus::Ready,
-            },
-        );
-        let rows = super::super::menu_rows(&document, Some("/w"), &Checkouts::default());
-        let row = rows.iter().find(|row| !row.primary).unwrap();
-        let item = |document: &Document, pull| PullRequestItem::of(row, document, pull);
-        let create = item(&document, None);
-        assert_eq!(create, PullRequestItem::Create(Some(id.clone())));
-        assert_eq!(create.label(), "Create pull request");
-        assert!(report_request(&document).numbers.is_empty());
-
-        document.worktrees.get_mut(&id).unwrap().pr_number = Some(7);
-        let unknown = item(&document, None);
-        assert_eq!(unknown, PullRequestItem::Unknown(7));
-        assert_eq!(unknown.label(), "Open pull request");
-        assert_eq!(report_request(&document).numbers["/w/review"], 7);
-
-        let mut pull = WorktreePullRequest {
-            path: FilePath::Utf8("/w/review".into()),
-            number: 7,
-            state: PullRequestState::Merged,
-            draft: false,
-            url: "https://github.com/o/r/pull/7".into(),
+    fn a_row_says_the_one_thing_that_matters_about_its_work() {
+        let say = |text: &str, tone| Some((text.to_owned(), tone));
+        let clean = summary();
+        assert_eq!(said(&clean, KnownPullRequest::None), None);
+        let unknown = said(&clean, KnownPullRequest::Unknown);
+        assert_eq!(unknown, say("PR unknown", Tone::Quiet));
+        let push = CheckoutSummary {
+            ahead: 2,
+            ..clean.clone()
         };
-        assert_eq!(pull_request_label(&pull), "#7 merged");
-        assert_eq!(
-            item(&document, Some(&pull)),
-            PullRequestItem::Open(pull.url.clone())
-        );
-        pull.draft = true;
-        assert_eq!(pull_request_label(&pull), "#7 draft");
+        let quiet = said(&push, KnownPullRequest::Unknown);
+        assert_eq!(quiet, say("2 to push", Tone::Good));
+        let unpublished = CheckoutSummary {
+            upstream: None,
+            unpublished: 3,
+            ..clean.clone()
+        };
+        let quiet = said(&unpublished, KnownPullRequest::None);
+        assert_eq!(quiet, say("not published", Tone::Quiet));
+        let behind = CheckoutSummary {
+            behind: 4,
+            ..push.clone()
+        };
+        let quiet = said(&behind, KnownPullRequest::None);
+        assert_eq!(quiet, say("4 to pull", Tone::Behind));
+        let dirty = CheckoutSummary {
+            staged: 1,
+            unstaged: 1,
+            untracked: 1,
+            ..behind
+        };
+        let quiet = said(&dirty, KnownPullRequest::None);
+        assert_eq!(quiet, say("3 uncommitted", Tone::Changed));
+
+        for (state, checks, text, tone) in [
+            (PullRequestState::Open, None, "#9 open", Tone::Good),
+            (
+                PullRequestState::Open,
+                Some(PullRequestChecks::Passing),
+                "#9 open",
+                Tone::Good,
+            ),
+            (
+                PullRequestState::Open,
+                Some(PullRequestChecks::Pending),
+                "#9 checks running",
+                Tone::Good,
+            ),
+            (
+                PullRequestState::Open,
+                Some(PullRequestChecks::Failing),
+                "#9 checks failing",
+                Tone::Bad,
+            ),
+            (PullRequestState::Merged, None, "#9 merged", Tone::Merged),
+            (PullRequestState::Closed, None, "#9 closed", Tone::Bad),
+        ] {
+            let pull = pull(state, checks);
+            let told = said(&dirty, KnownPullRequest::Found(&pull));
+            assert_eq!(told, say(text, tone));
+        }
+        let draft = WorktreePullRequest {
+            draft: true,
+            ..pull(PullRequestState::Open, None)
+        };
+        let told = said(&clean, KnownPullRequest::Found(&draft));
+        assert_eq!(told, say("#9 draft", Tone::Good));
     }
 }

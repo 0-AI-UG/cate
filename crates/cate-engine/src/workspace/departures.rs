@@ -66,6 +66,11 @@ impl Departures {
         }
     }
 
+    /// The devices connected now, each once.
+    pub(crate) fn devices(&self) -> BTreeSet<(String, String)> {
+        self.clients().connected.values().cloned().collect()
+    }
+
     /// True once no client is connected and the last one left on purpose.
     pub(crate) fn left_on_purpose(&self) -> watch::Receiver<bool> {
         self.0.left.subscribe()

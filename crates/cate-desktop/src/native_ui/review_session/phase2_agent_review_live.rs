@@ -90,10 +90,10 @@ async fn desktop_review_updates_from_an_agent_hook_while_git_status_stays_identi
         .append(true)
         .open(paths.workspace().join(".git/info/exclude"))
         .unwrap();
-    excludes
-        .write_all(b"\n/live-review.txt\n/request-live-review\n")
-        .unwrap();
+    excludes.write_all(b"\n/request-live-review\n").unwrap();
     drop(excludes);
+    // Untracked before and after, so Git has nothing new to tell.
+    fs::write(paths.workspace().join("live-review.txt"), "before\n").unwrap();
 
     let runtime = start_live_review_source(&fixture, &paths).await;
 

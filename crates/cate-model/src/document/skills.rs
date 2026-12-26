@@ -14,7 +14,6 @@ impl CanvasSkill {
                 height: 0.0,
             },
             names: Vec::new(),
-            color: None,
         };
         skill.settle();
         skill.rect
@@ -132,7 +131,6 @@ mod tests {
                 skill: CanvasSkill {
                     rect: CanvasSkill::new_rect(Point { x, y: 400.0 }),
                     names: names.iter().map(|name| (*name).to_owned()).collect(),
-                    color: None,
                 },
             },
         }

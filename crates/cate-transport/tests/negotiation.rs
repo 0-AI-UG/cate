@@ -130,6 +130,8 @@ fn client_declarations_survive_small_buffers_and_invalid_peer_declarations_fail(
 
                         caller: None,
                         tunnel: None,
+                        workspace: None,
+                        refused: None,
                     },
                 }))
                 .unwrap(),
@@ -311,7 +313,7 @@ fn eof_or_truncated_hello_is_never_negotiated() {
 #[test]
 fn caller_hellos_are_redacted_distinct_from_device_and_bulk_declarations() {
     run(async {
-        let token = cate_protocol::CallerToken::from_bytes([7; 32]);
+        let token = cate_protocol::CallerToken::new(&"0".repeat(32), [7; 32]).unwrap();
         let (client, server) = tokio::io::duplex(4096);
         let deadline = Instant::now() + Duration::from_secs(2);
         let task = tokio::spawn(NegotiatedConnection::accept(
@@ -355,6 +357,8 @@ fn caller_hellos_are_redacted_distinct_from_device_and_bulk_declarations() {
                 },
                 caller: Some(token.clone()),
                 tunnel: None,
+                workspace: None,
+                refused: None,
             };
             assert!(!format!("{hello:?}").contains(token.as_str()));
             peer.write_all(&encode(&Frame::Control(Message::Hello { version: hello })).unwrap())
@@ -367,6 +371,65 @@ fn caller_hellos_are_redacted_distinct_from_device_and_bulk_declarations() {
                 .kind(),
                 io::ErrorKind::InvalidData
             );
+        }
+    });
+}
+
+#[test]
+fn an_acceptor_reads_what_a_connection_asks_for_before_it_answers_or_refuses() {
+    use cate_protocol::workspaces_rpc::WorkspaceRefusal;
+    run(async {
+        let workspace = "0123456789abcdef".repeat(2);
+        let device = cate_protocol::ClientDeclaration {
+            public_key: vec![9],
+            name: "workspace fixture".into(),
+            features: vec![],
+        };
+        for refusal in [
+            None,
+            Some(WorkspaceRefusal::Nested {
+                id: workspace.clone(),
+                root: "/projects/app".into(),
+                inside: true,
+            }),
+        ] {
+            let (client, server) = tokio::io::duplex(4096);
+            // Longer than a hello may take: opening a workspace is waited for.
+            let deadline = Instant::now() + Duration::from_secs(30);
+            let acceptor = async {
+                let greeting =
+                    cate_transport::Greeting::read(server, VersionInfo::default(), deadline)
+                        .await
+                        .unwrap();
+                assert_eq!(greeting.hello().workspace.as_deref(), Some(&*workspace));
+                tokio::time::sleep(Duration::from_secs(10)).await;
+                match refusal.clone() {
+                    None => {
+                        greeting.answer(deadline).await.unwrap();
+                    }
+                    Some(refusal) => greeting.refuse(refusal, deadline).await.unwrap(),
+                }
+            };
+            let dialer = NegotiatedConnection::connect_workspace(
+                client,
+                VersionInfo::default(),
+                device.clone(),
+                workspace.clone(),
+                deadline,
+            );
+            let (connected, ()) = tokio::join!(dialer, acceptor);
+            match &refusal {
+                None => assert_eq!(
+                    connected.unwrap().compatibility(),
+                    Compatibility::Compatible
+                ),
+                Some(expected) => assert_eq!(
+                    failure(connected)
+                        .get_ref()
+                        .and_then(|cause| cause.downcast_ref::<WorkspaceRefusal>()),
+                    Some(expected)
+                ),
+            }
         }
     });
 }

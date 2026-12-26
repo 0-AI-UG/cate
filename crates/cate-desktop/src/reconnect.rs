@@ -655,11 +655,6 @@ impl LocalReconnectSession {
         }
         self.session.take_repository_remotes()
     }
-    /// Asks what a new worktree can start from, after a fetch if wanted.
-    pub fn request_worktree_bases(&mut self, fetch: bool) -> bool {
-        matches!(self.state(), ReconnectState::Live { .. })
-            && self.session.request_worktree_bases(fetch)
-    }
     /// Asks how every checkout stands, and which pull request it has.
     pub fn request_worktree_reports(
         &mut self,
@@ -670,25 +665,14 @@ impl LocalReconnectSession {
     }
     pub fn take_worktree_summaries(
         &mut self,
-    ) -> Option<cate_protocol::repository_rpc::WorktreeReports> {
+    ) -> Option<Result<cate_protocol::repository_rpc::WorktreeReports, cate_protocol::RpcErrorCode>>
+    {
         self.session.take_worktree_summaries()
     }
     pub fn take_worktree_pull_requests(
         &mut self,
-    ) -> Option<Vec<cate_protocol::repository_rpc::WorktreePullRequest>> {
+    ) -> Option<cate_protocol::repository_rpc::WorktreePullRequestReport> {
         self.session.take_worktree_pull_requests()
-    }
-    /// Whether the last request for them still has an answer to come.
-    pub fn worktree_bases_requested(&self) -> bool {
-        self.session.worktree_bases_requested()
-    }
-    pub fn take_worktree_bases(
-        &mut self,
-    ) -> Option<Result<cate_protocol::repository_rpc::WorktreeBases, cate_protocol::RpcError>> {
-        if !matches!(self.state(), ReconnectState::Live { .. }) {
-            return None;
-        }
-        self.session.take_worktree_bases()
     }
     /// Asks for the GitHub CLI account of the workspace's computer.
     pub fn request_github_connection(&mut self) -> bool {

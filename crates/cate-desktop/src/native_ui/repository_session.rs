@@ -10,6 +10,7 @@ use super::repository::{
     images::{ImageKey, ImagePatch, ImageRequest, ImageRevision, RepositoryImages, TextComparison},
     worktrees::{WorktreeView, can_adopt, can_review},
 };
+use super::worktree_lifecycle::BranchReview;
 use cate_client::{DocumentConnectionId, DocumentConnectionIssue, RepositoryReview};
 use cate_desktop::{DocumentTransportError, LocalReconnectSession};
 use cate_model::EpochId;
@@ -149,6 +150,18 @@ impl RepositorySession {
                 ..RepositorySnapshot::default()
             }));
         }
+    }
+
+    /// Opens the view on what a checkout's branch adds to its base (the
+    /// worktree menu's "Review changes in Cate").
+    pub fn review_branch(&mut self, review: BranchReview) {
+        self.open();
+        if self.mutating_worktree() || self.mutating_repository_file() {
+            return;
+        }
+        self.select_checkout(review.checkout);
+        self.branch_title = Some(review.title);
+        self.request_source(SourceRequest::CompareBranch(review.comparison));
     }
 
     /// Close the view. Loaded Changes stay warm, so reopening shows their rows
@@ -886,17 +899,18 @@ impl RepositorySession {
                 && let Some(RepositorySources::Branches(current)) = &snapshot.sources
                 && Arc::ptr_eq(current, &inventory)
                 && current.repository_present
-                && let Some(base) = &current.head
+                && let Some(head) = &current.head
                 && let Some(branch) =
                     current.branches.iter().find(|branch| branch.name == name)
-                && branch.commit != *base =>
+                && branch.commit != *head =>
             {
                 let request = BranchComparisonRequest {
-                    base: base.clone(),
-                    target: branch.commit.clone(),
+                    base: branch.commit.clone(),
+                    target: head.clone(),
                 };
-                let base = current.current.as_ref().map_or("HEAD".into(), branch_label);
-                self.branch_title = Some(format!("{base} → {}", branch_label(&name)));
+                // What the current branch would bring into the picked one.
+                let current = current.current.as_ref().map_or("HEAD".into(), branch_label);
+                self.branch_title = Some(format!("{} → {current}", branch_label(&name)));
                 self.request_source(SourceRequest::CompareBranch(request));
             }
             RepositoryAction::SetIgnoreWhitespace(ignore)
@@ -3687,7 +3701,7 @@ mod tests {
         session.source_request = None;
         session.act(action());
         assert!(
-            matches!(&session.source_request, Some(SourceRequest::CompareBranch(request)) if request.base == new_head && request.target == new_target)
+            matches!(&session.source_request, Some(SourceRequest::CompareBranch(request)) if request.base == new_target && request.target == new_head)
         );
 
         session.select_checkout(Some(checkout.clone()));

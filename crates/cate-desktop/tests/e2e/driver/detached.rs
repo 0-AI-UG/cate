@@ -1,7 +1,7 @@
 //! Questions a detached window asks itself. `find` reads the key window, and
 //! the question must not show in the workspace window.
 
-use super::{App, DriverRequest, MouseButton, fs, questions::runs};
+use super::{App, DriverRequest, fs, questions::runs};
 
 pub(super) const CLOSE: &str = "Close this window and its 1 panel?";
 
@@ -38,8 +38,7 @@ fn a_detached_window_saves_its_file_before_it_closes() {
     let window = app.detach("Untitled");
     app.driver.send(&DriverRequest::Close { window }).unwrap();
     app.wait_question(CLOSE, window, main);
-    app.click("AXButton", "OK");
-    app.click("AXButton", "Save");
+    app.click("AXButton", "Save and Close");
     app.wait_closed(window);
     assert!(fs::read_to_string(&file).unwrap().contains("draft"));
 }
@@ -53,16 +52,15 @@ fn a_detached_window_asks_about_its_running_program_itself() {
     // The tab is named after the program.
     let window = app.detach("sleep");
 
-    const RUNNING: &str = "\u{201c}sleep\u{201d} is still running. Close this terminal?";
+    const WORK: Option<&str> = Some("Open work: 1 running program.");
     for answer in ["Cancel", "Close"] {
         app.driver.send(&DriverRequest::Close { window }).unwrap();
         app.wait_question(CLOSE, window, main);
-        app.click("AXButton", "OK");
-        app.wait_question(RUNNING, window, main);
+        app.wait_choices(CLOSE, WORK, &["Close", "Cancel"]);
         assert!(runs(&pid));
         app.click("AXButton", answer);
         if answer == "Cancel" {
-            app.wait_gone("AXStaticText", RUNNING);
+            app.wait_gone("AXStaticText", CLOSE);
             assert!(runs(&pid));
         }
     }
@@ -76,18 +74,10 @@ fn a_detached_terminal_asks_before_it_moves_to_another_worktree() {
     const SWITCH: &str = "\u{201c}sleep\u{201d} is still running. Switch the worktree anyway?";
     let mut app = App::start("detached-worktree", &[("notes.txt", "")], None);
     super::open_worktrees_menu(&mut app);
-    app.click("AXButton", "Create new worktree\u{2026}");
-    app.wait_element("AXTextField", "What are you working on?");
-    app.text("side");
-    app.key("enter");
-    app.wait_element("AXGroup", "side");
+    app.create_worktree("side");
 
     // A row's menu leaves the Worktrees menu open, also when Escape closes it.
-    let more = app.wait_for("the actions of side", |app| {
-        app.find_in("side", "AXButton", "More actions")
-    });
-    app.press_at(MouseButton::Left, more.center());
-    app.wait_element("AXMenuItem", "Update from main");
+    app.open_row_menu_with("side", "Publish branch");
     app.key("up");
     app.wait_active("AXMenuItem", "Discard this work\u{2026}");
     app.key("escape");

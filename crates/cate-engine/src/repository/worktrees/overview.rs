@@ -5,17 +5,18 @@ use super::{
     super::user_git::{HostedGit, UserGit},
     discard, error, inventory, list, read_selected,
 };
-use crate::repository::{RepositoryRead, branch_mutation::read_head, common_git_dir};
+use crate::repository::{RepositoryRead, branch_mutation::read_head, common_git_dir, upstream};
 use cate_model::{Document, WorktreeId, WorktreeStatus};
 use cate_protocol::{
     RpcError, RpcErrorCode,
     file_rpc::FilePath,
     repository_rpc::{
-        LinkedCheckout, WorktreeReport, WorktreeReports, WorktreeRepositorySelection,
+        LinkedCheckout, WorktreePullRequestReport, WorktreeReport, WorktreeReports,
+        WorktreeRepositorySelection,
     },
 };
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
@@ -126,7 +127,7 @@ pub(crate) fn summaries(
         });
     };
     let mut reports = Vec::new();
-    if let Ok(summary) = discard::summary(&read, cancelled) {
+    if let Ok(summary) = discard::summary(&read, &[], cancelled) {
         reports.push(WorktreeReport {
             path: None,
             summary,
@@ -138,7 +139,7 @@ pub(crate) fn summaries(
         }
         let summary = read_selected(root, storage, &selection, |read, _| {
             read.git = git.clone();
-            discard::summary(read, cancelled)
+            discard::summary(read, &[], cancelled)
         });
         if let Ok(summary) = summary {
             reports.push(WorktreeReport {
@@ -153,21 +154,96 @@ pub(crate) fn summaries(
     })
 }
 
-/// The linked checkouts and the branches they are on.
+/// A checkout, its short branch and its commit.
+pub(crate) struct Displayed {
+    pub(crate) path: FilePath,
+    pub(crate) branch: Option<String>,
+    head: String,
+}
+
+impl Displayed {
+    fn read(path: FilePath, read: &RepositoryRead<'_>) -> Result<Self, RpcError> {
+        let (head, branch) = read_head(read)?;
+        let branch = match branch {
+            Some(FilePath::Utf8(name)) => name.strip_prefix("refs/heads/").map(str::to_owned),
+            _ => None,
+        };
+        Ok(Self {
+            path,
+            branch,
+            head: head.map_or_else(String::new, |head| head.to_string()),
+        })
+    }
+}
+
+/// The checkouts whose work can have a pull request: every linked one, and the
+/// primary while it is not on the branch new work starts from.
 pub(crate) fn branches(
     root: &Path,
     storage: &Path,
-) -> Result<Vec<(FilePath, Option<String>)>, RpcError> {
-    Ok(ready(root, storage)?
+    git: &HostedGit,
+) -> Result<Vec<Displayed>, RpcError> {
+    let linked = ready(root, storage)?
         .into_iter()
         .filter_map(|(path, selection)| {
-            let branch =
-                read_selected(root, storage, &selection, |read, _| Ok(read_head(read)?.1)).ok()?;
-            let branch = match branch {
-                Some(FilePath::Utf8(name)) => name.strip_prefix("refs/heads/").map(str::to_owned),
-                _ => None,
-            };
-            Some((path, branch))
-        })
+            read_selected(root, storage, &selection, |read, _| {
+                Displayed::read(path, read)
+            })
+            .ok()
+        });
+    Ok(primary_off_base(root, git)
+        .into_iter()
+        .chain(linked)
         .collect())
+}
+
+fn primary_off_base(root: &Path, git: &HostedGit) -> Option<Displayed> {
+    let hosted = git.as_deref()?;
+    let read = RepositoryRead::open_with(root, git.clone()).ok()??;
+    let patience = (Instant::now() + CHANGE_TIMEOUT).into();
+    let base = upstream::default_base(hosted, &read, &patience, &AtomicBool::new(false)).ok()??;
+    let base = base.to_str()?;
+    let base = base
+        .strip_prefix("refs/remotes/origin/")
+        .or_else(|| base.strip_prefix("refs/heads/"))?;
+    let shown = Displayed::read(FilePath::Utf8(root.to_str()?.to_owned()), &read).ok()?;
+    (shown.branch.as_deref()? != base).then_some(shown)
+}
+
+/// Adds how many commits each checkout has past the last one of its pull
+/// request in `heads`. Git counts none past a commit it does not have.
+pub(crate) fn count_past(
+    root: &Path,
+    git: HostedGit,
+    checkouts: &[Displayed],
+    heads: &BTreeMap<FilePath, String>,
+    report: &mut WorktreePullRequestReport,
+    cancelled: &AtomicBool,
+) {
+    let Some(hosted) = git.as_deref() else {
+        return;
+    };
+    let Ok(Some(read)) = RepositoryRead::open_with(root, git.clone()) else {
+        return;
+    };
+    let deadline = Instant::now() + CHANGE_TIMEOUT;
+    let object = |name: &str| {
+        matches!(name.len(), 40 | 64) && name.bytes().all(|byte| byte.is_ascii_hexdigit())
+    };
+    for pull in &mut report.found {
+        let checkout = checkouts.iter().find(|checkout| checkout.path == pull.path);
+        let (Some(head), Some(checkout)) = (heads.get(&pull.path), checkout) else {
+            continue;
+        };
+        if !object(head) || !object(&checkout.head) {
+            continue;
+        }
+        let mut command = hosted.command(&read);
+        command
+            .args(["rev-list", "--count"])
+            .arg(format!("{head}..{}", checkout.head));
+        pull.ahead = UserGit::output(command, 64, deadline, cancelled, "")
+            .ok()
+            .and_then(|count| std::str::from_utf8(&count).ok()?.trim().parse().ok());
+    }
 }

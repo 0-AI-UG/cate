@@ -149,7 +149,7 @@ impl WorkspaceCanvas {
         };
         let says = state.as_ref().and_then(off);
         let app = &cx.cate().app;
-        let (muted, danger, hover) = (app.text_muted, app.danger, app.hover);
+        let (muted, danger, hover) = (app.text_muted, app.git_deleted, app.hover);
         let mark = if in_list {
             Glyph::GripVertical
         } else {

@@ -1,5 +1,5 @@
 //! A row's buttons that start a panel in its checkout (legacy `SpawnButton`),
-//! by a click or by dragging one onto the canvas, and how many are open there.
+//! by a click or by dragging one onto the canvas.
 
 use super::{
     super::{WorkspaceCanvas, toolbar::toolbar_spawns, tools::SpawnKind},
@@ -9,9 +9,8 @@ use crate::native_ui::{
     bind_button_action,
     design::{Glyph, Tipped},
 };
-use cate_model::{Document, WorktreeId};
 use gpui_kit::{
-    AnyElement, Context, MouseButton, MouseDownEvent, Role,
+    AnyElement, Context, MouseButton, MouseDownEvent,
     base::Disableable,
     component::{
         Icon, Sizable,
@@ -26,24 +25,6 @@ pub(super) fn launch_kinds() -> impl Iterator<Item = SpawnKind> {
     toolbar_spawns().filter(|kind| kind.definition().in_worktree)
 }
 
-pub(super) fn open_panels(
-    document: &Document,
-    record: Option<&WorktreeId>,
-) -> Vec<(SpawnKind, usize)> {
-    let Some(record) = record else {
-        return Vec::new();
-    };
-    launch_kinds()
-        .map(|kind| {
-            let bound = document.panels.values().filter(|panel| {
-                panel.kind == kind.definition().kind && panel.worktree.as_ref() == Some(record)
-            });
-            (kind, bound.count())
-        })
-        .filter(|(_, count)| *count > 0)
-        .collect()
-}
-
 pub(super) fn launch_icon(kind: SpawnKind) -> &'static str {
     match kind {
         SpawnKind::Files => "icons/file-text.svg",
@@ -53,15 +34,8 @@ pub(super) fn launch_icon(kind: SpawnKind) -> &'static str {
     }
 }
 
-/// The accessible name of a launch button, with its open panel count.
 pub(super) fn launch_label(row: &MenuRow, kind: SpawnKind) -> String {
-    let panel = kind.definition().label;
-    let open = row.open.iter().find(|(open, _)| *open == kind);
-    match open.map_or(0, |(_, count)| *count) {
-        0 => format!("New {panel} in {}", row.name),
-        1 => format!("New {panel} in {} (1 open panel)", row.name),
-        count => format!("New {panel} in {} ({count} open panels)", row.name),
-    }
+    format!("New {} in {}", kind.definition().label, row.name)
 }
 
 impl WorkspaceCanvas {
@@ -84,10 +58,11 @@ impl WorkspaceCanvas {
         cx: &Context<Self>,
     ) -> AnyElement {
         let label = kind.definition().label;
-        let enabled = match kind {
+        let editable = match kind {
             SpawnKind::Review => self.review.layout_editable,
             _ => self.editable_epoch().is_some(),
         };
+        let enabled = editable && !self.dock_state.worktree_menu.lifecycle.discarding;
         let (pressed, dragged) = (row.key.clone(), row.key.clone());
         let button = bind_button_action(
             Button::new(format!("canvas-worktree-launch-{label}-{index}"))
@@ -96,7 +71,6 @@ impl WorkspaceCanvas {
                 .icon(Icon::default().path(launch_icon(kind)))
                 .tip(label)
                 .accessibility_label(launch_label(row, kind))
-                .role(Role::MenuItem)
                 .disabled(!enabled),
             cx,
             move |view, window, cx| {

@@ -9,9 +9,7 @@
 
 use super::{WorkspaceCanvas, tab_menu::PanelAction, window_dock::find_stack};
 use crate::native_ui::{
-    design::{
-        self, ActiveCateTheme, At, Glyph, Menu, MenuRow, Picked, Tip, Tipped, show_menu, ui_px,
-    },
+    design::{self, ActiveCateTheme, Glyph, Tip, Tipped, ui_px},
     worker::Request,
 };
 use cate_model::{
@@ -21,8 +19,8 @@ use cate_model::{
     WorktreeId, canvas::can_split_stack,
 };
 use gpui_kit::{
-    AnyElement, Context, KeyDownEvent, MouseButton, Pixels, Point, Role, SharedString, Window,
-    base::Button, component::Icon, div, prelude::*, px,
+    AnyElement, Context, KeyDownEvent, MouseButton, Role, SharedString, Window, base::Button,
+    component::Icon, div, prelude::*, px,
 };
 use std::sync::OnceLock;
 
@@ -59,11 +57,11 @@ impl WorkspaceCanvas {
         let suffix = nonce()?;
         let role = id_role(definition);
         let id = PanelId::new(format!("{role}-{suffix:032x}")).ok()?;
-        let worktree = self
-            .dock_state
-            .spawn_worktree
-            .clone()
-            .unwrap_or_else(|| origin.and_then(|origin| self.ready_worktree(origin)));
+        let worktree = self.dock_state.spawn_worktree.clone().unwrap_or_else(|| {
+            // The bound area of the node goes before the shown tab.
+            let area = origin.and_then(|origin| self.area_worktree_of(origin));
+            area.or_else(|| origin.and_then(|origin| self.ready_worktree(origin)))
+        });
         let operation = Operation::CreatePanel {
             id: id.clone(),
             panel: fresh_panel(definition, worktree)?,
@@ -273,10 +271,7 @@ impl WorkspaceCanvas {
         };
         match &panel {
             Some(panel) => self.pick_surface(panel, choices[index], cx),
-            None => {
-                let at = self.dock_state.root.get().center();
-                self.pick_in_empty_window(choices[index], at, window, cx);
-            }
+            None => self.open_in_empty_window(choices[index], cx),
         }
         cx.stop_propagation();
         true
@@ -328,9 +323,7 @@ impl WorkspaceCanvas {
         let list = self.choice_list(
             "empty-window-choice",
             self.creatable(false),
-            |view, definition, window, cx| {
-                view.pick_in_empty_window(definition, window.mouse_position(), window, cx);
-            },
+            |view, definition, _, cx| view.open_in_empty_window(definition, cx),
             cx,
         );
         div()
@@ -361,47 +354,11 @@ impl WorkspaceCanvas {
             .into_any_element()
     }
 
-    /// Opens `definition`, after asking at `at` in which checkout when there
-    /// are several.
-    fn pick_in_empty_window(
-        &mut self,
-        definition: &'static PanelDefinition,
-        at: Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let worktrees = self.worktree_choices(definition);
-        if worktrees.is_empty() {
-            return self.open_in_empty_window(definition, None, cx);
-        }
-        let choices = worktrees
-            .into_iter()
-            .enumerate()
-            .map(|(index, (worktree, name))| {
-                MenuRow::new(
-                    format!("empty-window-worktree-{index}"),
-                    name,
-                    cx.listener(move |view, _: &Picked, _, cx| {
-                        view.open_in_empty_window(definition, worktree.clone(), cx);
-                    }),
-                )
-            })
-            .collect();
-        let menu = Menu {
-            id: "empty-window-worktrees".into(),
-            label: definition.label.into(),
-            groups: vec![choices],
-            at: At::Pointer(at),
-        };
-        show_menu(menu, window, cx);
-    }
-
-    /// A fresh panel of `definition` in `worktree` as the only tab of the
-    /// empty main window.
+    /// A fresh panel of `definition` as the only tab of the empty main
+    /// window, in the primary checkout; its tab switches to another.
     fn open_in_empty_window(
         &mut self,
         definition: &'static PanelDefinition,
-        worktree: Option<WorktreeId>,
         cx: &mut Context<Self>,
     ) {
         if self.main_dock().is_some() {
@@ -411,7 +368,7 @@ impl WorkspaceCanvas {
             return;
         };
         let target = PlacementTarget::window(WindowId::main());
-        self.in_checkout(Some(worktree), |view| {
+        self.in_checkout(Some(None), |view| {
             view.create_in_dock(definition, target, stack, None)
         });
         cx.notify();

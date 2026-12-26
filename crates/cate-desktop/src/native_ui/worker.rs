@@ -85,8 +85,8 @@ mod browser_tabs;
 #[cfg(test)]
 mod canvas_editor_test;
 pub(super) use browser_page::{
-    BrowserCanvasDemand, BrowserFrameImport, BrowserKeyboardFocus, BrowserUpdate, PagePicked,
-    PagePressed, PageStep, PageStroke,
+    BrowserCanvasDemand, BrowserFrameImport, BrowserKeyboardFocus, BrowserUpdate, GivenFiles,
+    PagePicked, PagePressed, PageStep, PageStroke,
 };
 #[cfg(test)]
 mod canvas_drop_test;
@@ -239,7 +239,7 @@ pub(super) enum Request {
     /// The window showed this notice; the same one can be reported again.
     NoticeSeen(String),
     ToggleCanvasSnapping,
-    SetCanvasPlacementSpots(u8),
+    ToggleCanvasPlacementPicker,
     SetCanvasGridStyle(cate_desktop::CanvasGridStyle),
     /// Uses a copy of this image behind the canvases, or none.
     SetCanvasWallpaper(Option<cate_desktop::CanvasWallpaper>),
@@ -705,8 +705,8 @@ pub(super) struct Snapshot {
     /// A Join Workspace code is being tried.
     pub joining: bool,
     pub canvas_snapping: bool,
-    /// How many spots something new can be put at (Settings › Canvas).
-    pub canvas_placement_spots: u8,
+    /// Settings › Canvas's "Recommend where new panels go".
+    pub canvas_placement_picker: bool,
     pub canvas_grid_style: cate_desktop::CanvasGridStyle,
     /// The image file behind the canvases.
     pub canvas_wallpaper: Option<cate_desktop::CanvasWallpaper>,
@@ -751,7 +751,7 @@ impl Snapshot {
             join_error: None,
             joining: false,
             canvas_snapping: false,
-            canvas_placement_spots: cate_model::canvas::MAX_PLACEMENTS as u8,
+            canvas_placement_picker: true,
             canvas_grid_style: Default::default(),
             canvas_wallpaper: None,
             warn_before_quit: false,
@@ -1252,8 +1252,8 @@ async fn observe_device_settings(
         publish(&updates, workspaces.canvas_snapping().await, |s| {
             &mut s.canvas_snapping
         });
-        publish(&updates, workspaces.canvas_placement_spots().await, |s| {
-            &mut s.canvas_placement_spots
+        publish(&updates, workspaces.canvas_placement_picker().await, |s| {
+            &mut s.canvas_placement_picker
         });
         publish(&updates, workspaces.canvas_grid_style().await, |s| {
             &mut s.canvas_grid_style
@@ -1353,9 +1353,9 @@ impl Owner {
             }
             Err(error) => Some(format!("Could not read canvas settings. {error}")),
         };
-        if let Ok(spots) = workspaces.canvas_placement_spots().await {
+        if let Ok(enabled) = workspaces.canvas_placement_picker().await {
             self.updates
-                .send_modify(|snapshot| snapshot.canvas_placement_spots = spots);
+                .send_modify(|snapshot| snapshot.canvas_placement_picker = enabled);
         }
         if let Ok(wallpaper) = workspaces.canvas_wallpaper().await {
             self.updates
@@ -2673,6 +2673,9 @@ impl Owner {
                 if worktree_lifecycle.drive(client, &git_ended) {
                     repository.refresh_after_git();
                 }
+                if let Some(review) = worktree_lifecycle.take_review() {
+                    repository.review_branch(review);
+                }
                 if worktree_lifecycle.watch(client, &git_ended) {
                     repository.refresh_checkouts();
                 }
@@ -2710,6 +2713,8 @@ impl Owner {
                         .err()
                         .map(|error| format!("Could not open the local copy. {error}"));
                 }
+                let finished = browser_pages.take_finished_downloads();
+                browser.saved_here(browser_pages.downloads(), finished);
                 browser.reconcile(client);
                 if let Some(result) = client.take_terminal_action_result() {
                     if let Some(probe) = &mut terminal_startup_probe {
@@ -4447,6 +4452,9 @@ impl Owner {
                             BrowserIntent::ChangeHistory(change) => {
                                 browser.change_history(client, change);
                             }
+                            BrowserIntent::Download(DownloadAction::CancelLocal(key)) => {
+                                browser_pages.cancel_download(key);
+                            }
                             BrowserIntent::Download(action) => browser.download(client, action),
                         }
                     }
@@ -4506,8 +4514,8 @@ impl Owner {
     ) -> Option<Request> {
         let failure = match request {
             Request::ToggleCanvasSnapping => self.toggle_canvas_snapping(workspaces).await,
-            Request::SetCanvasPlacementSpots(spots) => {
-                self.set_canvas_placement_spots(workspaces, spots).await
+            Request::ToggleCanvasPlacementPicker => {
+                self.toggle_canvas_placement_picker(workspaces).await
             }
             Request::SetCanvasGridStyle(style) => {
                 self.set_canvas_grid_style(workspaces, style).await
@@ -4629,15 +4637,17 @@ impl Owner {
         }
     }
 
-    async fn set_canvas_placement_spots(
+    async fn toggle_canvas_placement_picker(
         &self,
         workspaces: &DesktopWorkspaces,
-        spots: u8,
     ) -> Option<String> {
-        match workspaces.set_canvas_placement_spots(spots).await {
-            Ok(()) => {
-                self.updates
-                    .send_modify(|snapshot| snapshot.canvas_placement_spots = spots);
+        match workspaces.toggle_canvas_placement_picker().await {
+            Ok(enabled) => {
+                self.updates.send_if_modified(|snapshot| {
+                    let changed = snapshot.canvas_placement_picker != enabled;
+                    snapshot.canvas_placement_picker = enabled;
+                    changed
+                });
                 None
             }
             Err(error) => Some(format!("Could not save canvas settings. {error}")),

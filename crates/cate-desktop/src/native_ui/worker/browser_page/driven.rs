@@ -79,6 +79,10 @@ impl BrowserPages {
             }
             let driven = work.driven.as_mut().expect("accepted page operation");
             driven.clipboard = self.agent_clipboard.clone();
+            self.automated.insert(
+                (demand.panel.clone(), demand.tab),
+                Instant::now() + super::AUTOMATION_DRAW_GRACE,
+            );
             let PageAction::Upload {
                 files, drop: false, ..
             } = &driven.action

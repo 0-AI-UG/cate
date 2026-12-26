@@ -110,6 +110,8 @@ pub(in crate::native_ui) struct MenuRow {
     /// Of a row that turns something on or off.
     checked: Option<bool>,
     icon: Option<RowIcon>,
+    /// Quiet text at its end.
+    hint: Option<SharedString>,
     keys: Option<Keys>,
     does: Does,
     /// What a right click offers, and the "…" of a group.
@@ -184,6 +186,7 @@ impl MenuRow {
             enabled: true,
             checked: None,
             icon: None,
+            hint: None,
             keys: None,
             does,
             menu: None,
@@ -215,6 +218,11 @@ impl MenuRow {
 
     pub fn icon(mut self, icon: RowIcon) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
+        self.hint = Some(hint.into());
         self
     }
 
@@ -608,7 +616,7 @@ pub(in crate::native_ui) fn show_flyout(
 }
 
 fn open_menu(menu: Menu, hover: Option<Hover>, select: bool, window: &mut Window, cx: &mut App) {
-    let at = menu.at.in_window(window);
+    let at = menu.at.clone().in_window(window);
     let toggled = at.button().is_some() && open_in(window, cx).is_some_and(|open| open.at == at);
     while close_menu(window, cx) {}
     if toggled || menu.groups.iter().all(Vec::is_empty) {
@@ -993,7 +1001,13 @@ impl MenuList {
         list
     }
 
-    /// Whether it belongs to an open menu of the window.
+    /// Its rows scroll beyond this height.
+    pub fn up_to(mut self, height: f32) -> Self {
+        self.max_height = Some(height);
+        self
+    }
+
+    /// Whether it belongs to the window's open menu.
     fn is_menu(&self, window: &Window, cx: &App) -> bool {
         let mut open = all_in(window, cx).iter();
         open.any(|open| open.list.entity_id() == self.root)
@@ -1008,8 +1022,9 @@ impl MenuList {
                     Does::Switch(on, _) => Some(on),
                     _ => row.checked,
                 };
+                let label = (row.label.clone(), row.hint.clone());
                 let says = (row.beside.clone(), row.state.clone(), row.busy.clone());
-                (row.id.clone(), row.label.clone(), row.enabled, on, says)
+                (row.id.clone(), label, row.enabled, on, says)
             })
             .collect::<Vec<_>>()
         };
@@ -1485,7 +1500,7 @@ impl MenuList {
                     .text_xs()
                     .font_weight(gpui_kit::FontWeight::MEDIUM)
                     .text_color(match row.state {
-                        Some((_, true)) => theme.danger,
+                        Some((_, true)) => theme.git_deleted,
                         _ => theme.text_muted,
                     })
                     .child(row.label.clone())
@@ -1622,10 +1637,15 @@ impl MenuList {
             .when(row.checked == Some(true), |row| {
                 row.child(icon(Glyph::Check).xsmall())
             })
-            .children(keys.map(|keys| div().flex_none().text_color(theme.text_muted).child(keys)))
+            .children(
+                [row.hint.clone(), keys.map(SharedString::from)]
+                    .into_iter()
+                    .flatten()
+                    .map(|text| div().flex_none().text_color(theme.text_muted).child(text)),
+            )
             .children(row.state.clone().map(|(text, wrong)| {
                 let color = if wrong {
-                    theme.danger
+                    theme.git_deleted
                 } else {
                     theme.text_muted
                 };

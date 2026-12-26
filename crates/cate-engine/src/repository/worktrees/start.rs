@@ -1,17 +1,19 @@
 //! Starting a worktree with the user's Git (legacy `addWorktree` and
-//! `addWorktreeFromPr`): a new branch from HEAD or another branch, or a pull
-//! request that their `gh` checks out.
+//! `addWorktreeFromPr`): a new branch from the default branch, HEAD or another
+//! branch, an existing branch as it is, or a pull request that their `gh`
+//! checks out.
 
 use super::{discard::listed, *};
 use crate::repository::{
-    branches,
+    MAX_GIT_METADATA_BYTES, branches,
     github::GitHubCli,
-    user_git::{HostedGit, Patience, UserGit},
+    upstream::{self, PULL_REQUEST_PREFIX},
+    user_git::{GitCommand, HostedGit, Patience, UserGit},
 };
 use cate_foundation::ConfinedFileWriter;
 use cate_model::Document;
 use cate_protocol::repository_rpc::{
-    BranchInventory, StartWorktreeRequest, StartedWorktree, WorktreeBase,
+    BranchInventory, StartWorktreeRequest, StartedWorktree, WorktreeBase, branch_name,
 };
 use std::{
     io,
@@ -31,19 +33,6 @@ const CATE_IGNORE: &str = "\
 !.gitignore
 !skills.json
 ";
-
-/// Free text ("fix the login bug") as a branch name ("fix-the-login-bug").
-/// Deliberate branch paths ("feat/x") stay.
-fn branch_name(typed: &str) -> String {
-    let words: Vec<_> = typed.split_whitespace().collect();
-    words
-        .join("-")
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '/' | '-'))
-        .collect::<String>()
-        .trim_matches('-')
-        .to_owned()
-}
 
 /// One folder name for a branch.
 fn folder_name(branch: &str) -> String {
@@ -72,6 +61,23 @@ pub(crate) fn bases(root: &Path, cancelled: &AtomicBool) -> Result<BranchInvento
     Ok(inventory)
 }
 
+/// The branch new work starts from, without one for a folder that is no
+/// repository or a host without the user's Git.
+pub(crate) fn default_base(
+    root: &Path,
+    git: &HostedGit,
+    cancelled: &AtomicBool,
+) -> Result<Option<FilePath>, RpcError> {
+    let (Some(hosted), Some(read)) = (
+        git.as_deref(),
+        RepositoryRead::open_with(root, git.clone())?,
+    ) else {
+        return Ok(None);
+    };
+    let base = upstream::default_base(hosted, &read, &hosted.patience(), cancelled)?;
+    Ok(base.and_then(|base| native(&base)))
+}
+
 /// `.cate` stays out of version control. A person's own file is kept.
 pub(crate) fn ignore_cate_folder(root: &Path, files: &ConfinedFileWriter) -> io::Result<()> {
     let file = Path::new(".cate/.gitignore");
@@ -96,8 +102,17 @@ pub(crate) fn start(
     if !request.valid() {
         return Err(refused("This worktree name is too long."));
     }
-    let typed = request.name.trim();
-    let branch = branch_name(typed);
+    let hosted = git.as_deref().ok_or_else(discard::needs_git)?;
+    let read = RepositoryRead::open_with(root, git.clone())?
+        .ok_or_else(|| error(RpcErrorCode::Gone, "Git repository is unavailable"))?;
+    let existing = match &request.from {
+        WorktreeBase::Existing(name) => Some(Existing::find(hosted, &read, name, cancelled)?),
+        _ => None,
+    };
+    let (typed, branch) = match &existing {
+        Some(existing) => (existing.local.as_str(), existing.local.clone()),
+        None => (request.name.trim(), branch_name(request.name.trim())),
+    };
     if branch.is_empty() {
         return Err(refused("Please enter a name"));
     }
@@ -127,9 +142,6 @@ pub(crate) fn start(
             &format!("A worktree already exists at {}", path.display()),
         ));
     }
-    let hosted = git.as_deref().ok_or_else(discard::needs_git)?;
-    let read = RepositoryRead::open_with(root, git.clone())?
-        .ok_or_else(|| error(RpcErrorCode::Gone, "Git repository is unavailable"))?;
     ConfinedFileWriter::open(root)
         .and_then(|files| {
             files.ensure_directories(Path::new(MANAGED_ROOT))?;
@@ -149,12 +161,13 @@ pub(crate) fn start(
         patience: hosted.patience(),
         cancelled,
     };
-    let warning = match pull_request {
-        Some(number) => {
+    let warning = match (pull_request, &existing) {
+        (Some(number), _) => {
             checkout.pull_request(number, github)?;
             None
         }
-        None => checkout.branch(&branch, &request.from)?,
+        (None, Some(existing)) => checkout.existing(existing)?,
+        (None, None) => checkout.branch(&branch, &request.from)?,
     };
     let linked = listed(root, &path)?.ok_or_else(unverifiable)?;
     let observation = linked.observation.clone().ok_or_else(unverifiable)?;
@@ -178,6 +191,65 @@ pub(in crate::repository) fn needs_gh() -> RpcError {
     )
 }
 
+/// A branch to open as it is.
+struct Existing {
+    local: String,
+    /// The full name of the remote's branch that `local`, which is not there yet, follows.
+    remote: Option<String>,
+}
+
+impl Existing {
+    fn find(
+        git: &UserGit,
+        read: &RepositoryRead<'_>,
+        name: &FilePath,
+        cancelled: &AtomicBool,
+    ) -> Result<Self, RpcError> {
+        let invalid = || error(RpcErrorCode::InvalidRequest, "invalid Git branch");
+        let FilePath::Utf8(name) = name else {
+            return Err(invalid());
+        };
+        // Git would read a name that starts with "-" as an option.
+        let named = |local: &str| !local.is_empty() && !local.starts_with('-');
+        if let Some(local) = name.strip_prefix("refs/heads/") {
+            if !named(local) {
+                return Err(invalid());
+            }
+            return Ok(Self {
+                local: local.into(),
+                remote: None,
+            });
+        }
+        let branch = name.strip_prefix("refs/remotes/").ok_or_else(invalid)?;
+        let mut command = git.command(read);
+        command.arg("remote");
+        let remotes = UserGit::output(
+            command,
+            MAX_GIT_METADATA_BYTES as usize,
+            git.patience(),
+            cancelled,
+            "Git could not read the remotes.",
+        )?;
+        // The name of a remote may hold a slash.
+        let local = String::from_utf8_lossy(&remotes)
+            .lines()
+            .filter_map(|remote| branch.strip_prefix(remote)?.strip_prefix('/'))
+            .min_by_key(|local| local.len())
+            .filter(|local| named(local))
+            .ok_or_else(invalid)?
+            .to_owned();
+        let known = read
+            .repo
+            .try_find_reference(&format!("refs/heads/{local}"))
+            .map_err(|_| unverifiable())?
+            .is_some();
+        Ok(Self {
+            local,
+            remote: (!known).then(|| name.clone()),
+        })
+    }
+}
+
 /// The checkout being made at `path`.
 struct Checkout<'a> {
     git: &'a UserGit,
@@ -188,7 +260,6 @@ struct Checkout<'a> {
 }
 
 impl Checkout<'_> {
-    /// Returns what a hook reported once the worktree was finished.
     fn branch(&self, branch: &str, from: &WorktreeBase) -> Result<Option<String>, RpcError> {
         let base = match from {
             WorktreeBase::Branch(name) => {
@@ -202,13 +273,38 @@ impl Checkout<'_> {
                 }
                 name
             }
+            WorktreeBase::Default => {
+                upstream::default_base(self.git, self.read, &self.patience, self.cancelled)?
+                    .map_or_else(|| "HEAD".into(), PathBuf::from)
+            }
             _ => "HEAD".into(),
         };
+        // Following the base would send a plain `git push` there.
         let mut command = self.git.command(self.read);
         command
-            .args(["worktree", "add", "--quiet", "-b", branch])
+            .args(["worktree", "add", "--quiet", "--no-track", "-b", branch])
             .arg(self.path)
             .arg(base);
+        self.add(command)
+    }
+
+    fn existing(&self, branch: &Existing) -> Result<Option<String>, RpcError> {
+        let mut command = self.git.command(self.read);
+        command.args(["worktree", "add", "--quiet"]);
+        match &branch.remote {
+            Some(remote) => {
+                command.args(["--track", "-b", &branch.local]);
+                command.arg(self.path).arg(remote);
+            }
+            None => {
+                command.arg(self.path).arg(&branch.local);
+            }
+        }
+        self.add(command)
+    }
+
+    /// Returns what a hook reported once the worktree was finished.
+    fn add(&self, command: GitCommand) -> Result<Option<String>, RpcError> {
         match UserGit::mutate(command, self.patience.clone(), self.cancelled) {
             Ok(Ok(())) => Ok(None),
             // Git takes a checkout it could not finish back, but not one whose
@@ -270,7 +366,7 @@ impl Checkout<'_> {
             .filter(|branch| !branch.remote)
             .filter_map(|branch| crate::workspace::native_path(branch.name).ok())
             .collect();
-        let base = format!("cate-pr-{number}");
+        let base = format!("{PULL_REQUEST_PREFIX}{number}");
         let free = |name: &String| {
             let reference = Path::new("refs/heads").join(name);
             !names.iter().any(|known| known.starts_with(&reference))

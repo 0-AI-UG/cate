@@ -5,30 +5,35 @@ use cate_protocol::{
     repository_rpc::{ChangeKind, DiffSide},
 };
 
-fn edit_hooks(provider: AgentProvider, cwd: &Path, file: &str, session: &str) -> (Value, Value) {
-    let patch =
-        format!("*** Begin Patch\n*** Update File: {file}\n@@\n-before\n+after\n*** End Patch\n");
+/// What a CLI's hooks send before and after it writes a file.
+fn edit_hooks(provider: AgentProvider, cwd: &Path, session: &str) -> [Vec<Value>; 2] {
+    let claude = |event: &str, tool: &str| {
+        json!({"hook_event_name": event, "session_id": session, "cwd": cwd,
+            "tool_name": tool, "tool_use_id": "edit", "tool_input": {"file_path": "bridge.ts"}})
+    };
+    let start = json!({"hook_event_name": "SessionStart", "session_id": session, "cwd": cwd});
+    let opencode = |status: &str| json!({"type": "session.status", "sessionID": session, "directory": cwd, "status": {"type": status}});
     match provider {
-        AgentProvider::ClaudeCode => (
-            json!({"hook_event_name": "SessionStart", "session_id": session}),
-            json!({"hook_event_name": "PostToolUse", "session_id": session, "cwd": cwd,
-                "tool_name": "Edit", "tool_use_id": "edit",
-                "tool_input": {"file_path": file, "old_string": "before", "new_string": "after"}}),
-        ),
-        AgentProvider::Codex => (
-            json!({"hook_event_name": "SessionStart", "session_id": session}),
-            json!({"hook_event_name": "PostToolUse", "session_id": session, "cwd": cwd,
-                "tool_name": "apply_patch", "tool_use_id": "edit",
-                "tool_input": {"command": patch},
-                "tool_response": "Exit code: 0\nOutput:\nSuccess. Updated the following files:\n"}),
-        ),
-        AgentProvider::OpenCode => (
-            json!({"type": "session.created", "sessionID": session, "directory": cwd}),
-            json!({"type": "message.part.updated", "sessionID": session, "directory": cwd, "part": {
-                "type": "tool", "tool": "edit", "callID": "edit", "sessionID": session,
-                "state": {"status": "completed", "input": {
-                    "filePath": file, "oldString": "before", "newString": "after"}}}}),
-        ),
+        AgentProvider::ClaudeCode => [
+            vec![start, claude("PreToolUse", "Edit")],
+            vec![claude("PostToolUse", "Edit")],
+        ],
+        AgentProvider::Codex => [
+            vec![start, claude("PreToolUse", "apply_patch")],
+            vec![claude("PostToolUse", "apply_patch")],
+        ],
+        AgentProvider::OpenCode => [
+            vec![
+                json!({"type": "session.created", "sessionID": session, "directory": cwd}),
+                opencode("busy"),
+            ],
+            vec![
+                json!({"type": "message.part.updated", "sessionID": session, "directory": cwd, "part": {
+                    "type": "tool", "tool": "edit", "callID": "edit", "sessionID": session,
+                    "state": {"status": "completed", "input": {}}}}),
+                opencode("idle"),
+            ],
+        ],
         AgentProvider::Pi => unreachable!("Pi reports its edits through its extension"),
     }
 }
@@ -65,18 +70,20 @@ async fn publish_provider_edit_from_its_own_terminal() {
         write,
         next: 1,
     };
-    let (start, edit) = edit_hooks(provider, &cwd, file, conversation);
-    peer.call::<api::ReportAgentHook>(&api::AgentHookReport {
-        payload: start.as_object().unwrap().clone(),
-    })
-    .await;
+    let [before, after] = edit_hooks(provider, &cwd, conversation);
+    let report = |payload: Value| api::AgentHookReport {
+        payload: payload.as_object().unwrap().clone(),
+    };
+    for payload in before {
+        peer.call::<api::ReportAgentHook>(&report(payload)).await;
+    }
     assert_eq!(fs::read_to_string(cwd.join(file)).unwrap(), "before\n");
     fs::write(cwd.join(file), b"after\n").unwrap();
-    let report = api::AgentHookReport {
-        payload: edit.as_object().unwrap().clone(),
-    };
-    peer.call::<api::ReportAgentHook>(&report).await;
-    peer.call::<api::ReportAgentHook>(&report).await;
+    for payload in after {
+        let report = report(payload);
+        peer.call::<api::ReportAgentHook>(&report).await;
+        peer.call::<api::ReportAgentHook>(&report).await;
+    }
     fs::write(cwd.join(format!("{file}.complete")), b"").unwrap();
     wait_for_file(&cwd.join("close-fixture-terminals")).await;
 }
@@ -92,6 +99,10 @@ async fn verify_provider_review_scope(providers: [AgentProvider; 2]) {
         b"unreported workspace edit\n",
     )
     .unwrap();
+    for file in ["own.ts", "other.ts"] {
+        fs::write(workspace.join(file), b"before\n").unwrap();
+    }
+    commit_all(&workspace, &["fixture-*", "*.complete", "close-*"]);
     let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
     let mut runtime = config
         .start_local_terminals_with_shell(TerminalShellProfile {
@@ -159,7 +170,6 @@ async fn verify_provider_review_scope(providers: [AgentProvider; 2]) {
         .into_iter()
         .zip(providers)
     {
-        fs::write(workspace.join(file), b"before\n").unwrap();
         fs::write(workspace.join("fixture-edit-input"), file).unwrap();
         eprintln!("Running {provider:?} edit fixture for {file}");
         let target = launch_agent(&mut peer, panel, provider).await;
@@ -263,15 +273,18 @@ async fn publish_edit_through_generated_claude_stdin_bridge() {
     let cwd = std::env::current_dir().unwrap();
     let settings =
         serde_json::from_slice(&fs::read(".claude/settings.local.json").unwrap()).unwrap();
-    let (mut start, mut edit) = edit_hooks(AgentProvider::ClaudeCode, &cwd, "bridge.ts", SESSION);
+    let [mut before, mut after] = edit_hooks(AgentProvider::ClaudeCode, &cwd, SESSION);
     let transcript = PathBuf::from(std::env::var_os("CATE_FIXTURE_TRANSCRIPT").unwrap());
-    start["cwd"] = json!(cwd);
-    start["transcript_path"] = json!(transcript);
-    edit["transcript_path"] = json!(transcript);
-    generated_hook(&settings, "SessionStart", &start);
+    for hook in before.iter_mut().chain(&mut after) {
+        hook["transcript_path"] = json!(transcript);
+    }
+    let send = |hook: &Value| {
+        generated_hook(&settings, hook["hook_event_name"].as_str().unwrap(), hook);
+    };
+    before.iter().for_each(send);
     assert_eq!(fs::read_to_string("bridge.ts").unwrap(), "before\n");
     fs::write("bridge.ts", "after\n").unwrap();
-    generated_hook(&settings, "PostToolUse", &edit);
+    after.iter().for_each(send);
     fs::write("generated-edit-reported", b"").unwrap();
     wait_for_file(Path::new("retire-generated-edit")).await;
 }
@@ -286,6 +299,7 @@ async fn generated_claude_stdin_edit_bridge_retains_review_and_names_the_convers
         fs::create_dir(&workspace).unwrap();
         fs::create_dir(&home).unwrap();
         fs::write(workspace.join("bridge.ts"), "before\n").unwrap();
+        commit_all(&workspace, &["*generated-edit*", ".claude/"]);
         let claude = root.join("claude-home");
         let project_slug: String = workspace
             .to_str().unwrap().chars()

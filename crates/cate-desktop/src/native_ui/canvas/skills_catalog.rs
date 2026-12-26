@@ -336,17 +336,18 @@ impl SkillsMenu {
             .iter()
             .map(|entry| entry.skill.source.repo.to_lowercase())
             .collect();
-        let sources = self.screen.catalog.sources.sources.iter();
-        let empty = sources.filter(|source| !listed.contains(&source.repo.to_lowercase()));
+        let sources = self.screen.catalog.sources.added.iter();
+        let empty = sources.filter(|source| !listed.contains(&source.repo.repo.to_lowercase()));
         empty
             .map(|source| {
                 let failed = source.error.is_some();
                 let why = source.error.clone();
                 let why = why.unwrap_or_else(|| "No skills here".into());
-                let (id, why) = (format!("repo:{}", source.repo), MenuRow::note(why));
-                MenuRow::group(id, source.repo.clone(), false, vec![why])
+                let repo = &source.repo.repo;
+                let (id, why) = (format!("repo:{repo}"), MenuRow::note(why));
+                MenuRow::group(id, repo.clone(), false, vec![why])
                     .state(if failed { "Failed" } else { "0" }, failed)
-                    .menu(self.repository_menu(&source.repo, failed, cx))
+                    .menu(self.repository_menu(repo, failed, cx))
             })
             .collect()
     }

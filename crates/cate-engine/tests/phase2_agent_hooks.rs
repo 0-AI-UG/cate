@@ -10,6 +10,8 @@ mod agent_status;
 mod claude_interrupt;
 #[path = "phase2_agent_hooks/conversation_feed.rs"]
 mod conversation_feed;
+#[path = "phase2_agent_hooks/edit_capture.rs"]
+mod edit_capture;
 #[path = "phase2_agent_hooks/edit_store.rs"]
 mod edit_store;
 #[path = "phase2_agent_hooks/edit_turn.rs"]
@@ -61,7 +63,7 @@ use cate_protocol::{
     terminal_screen::Size,
     trust_rpc::TrustChange,
 };
-use cate_test_support::TestRun;
+use cate_test_support::{TestRun, commit_all};
 use cate_transport::{Frame, FrameReader, FrameWriter, NegotiatedConnection, connect_local};
 use std::{collections::BTreeMap, fs, os::unix::fs::PermissionsExt, path::Path, time::Duration};
 use tokio::{
@@ -664,7 +666,7 @@ async fn acknowledged_codex_hooks_publish_later_titles_only_for_live_terminals()
         let unknown_token = NegotiatedConnection::connect_caller(
             connect_local(&socket).await.unwrap(),
             VersionInfo::default(),
-            CallerToken::from_bytes([0; 32]),
+            CallerToken::new(&"0".repeat(32), [0; 32]).unwrap(),
             Instant::now() + Duration::from_secs(5),
         )
         .await

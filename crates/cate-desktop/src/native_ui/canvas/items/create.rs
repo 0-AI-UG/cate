@@ -238,7 +238,6 @@ impl WorkspaceCanvas {
                 note: CanvasNote {
                     rect,
                     text: String::new(),
-                    color: None,
                     author: Some(DEVICE_NAME.into()),
                 },
             },
@@ -247,7 +246,6 @@ impl WorkspaceCanvas {
                 area: CanvasArea {
                     rect,
                     title: "New area".into(),
-                    color: None,
                     worktree: None,
                     creation: self.canvas()?.next_area_creation(),
                 },

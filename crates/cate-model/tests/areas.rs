@@ -2,8 +2,8 @@
 
 use cate_model::{
     AreaId, Batch, CanvasArea, CanvasId, CanvasItem, CanvasItemId, CanvasNote, CanvasSkill,
-    CanvasSkillId, CanvasThings, Document, NodeId, NoteId, Operation, Panel, PanelId, PanelKind,
-    PlacementTarget, Point, Rect, WindowId, Worktree, WorktreeId, WorktreeStatus,
+    CanvasSkillId, CanvasThings, DockId, Document, NodeId, NoteId, Operation, Panel, PanelId,
+    PanelKind, PlacementTarget, Point, Rect, WindowId, Worktree, WorktreeId, WorktreeStatus,
 };
 use std::collections::BTreeMap;
 
@@ -39,20 +39,19 @@ fn note_id(id: &str) -> CanvasItemId {
 fn add(item: CanvasItem) -> Operation {
     Operation::AddItem { canvas: cv(), item }
 }
-fn area_item(id: &str, rect: Rect, worktree: Option<&str>, color: Option<&str>) -> CanvasItem {
+fn area_item(id: &str, rect: Rect, worktree: Option<&str>) -> CanvasItem {
     CanvasItem::Area {
         id: AreaId::new(id).unwrap(),
         area: CanvasArea {
             rect,
             title: id.into(),
-            color: color.map(Into::into),
             worktree: worktree.map(|id| WorktreeId::new(id).unwrap()),
             creation: 0,
         },
     }
 }
 fn area(id: &str, x: f64, y: f64, width: f64, height: f64) -> Operation {
-    add(area_item(id, rect(x, y, width, height), None, None))
+    add(area_item(id, rect(x, y, width, height), None))
 }
 fn note(id: &str, x: f64, y: f64) -> Operation {
     add(CanvasItem::Note {
@@ -60,7 +59,6 @@ fn note(id: &str, x: f64, y: f64) -> Operation {
         note: CanvasNote {
             rect: rect(x, y, 100.0, 100.0),
             text: id.into(),
-            color: None,
             author: None,
         },
     })
@@ -71,7 +69,6 @@ fn skill(id: &str, x: f64, y: f64) -> Operation {
         skill: CanvasSkill {
             rect: rect(x, y, 240.0, 40.0),
             names: vec!["pdf".into()],
-            color: None,
         },
     })
 }
@@ -221,8 +218,8 @@ fn linked(path: &str) -> Worktree {
 fn a_bound_area_draws_in_its_worktrees_color_while_that_exists() {
     let worktree = WorktreeId::new("w1").unwrap();
     let mut document = document();
-    let bound = area_item("a", rect(0.0, 0.0, 800.0, 600.0), Some("w1"), Some("red"));
-    assert_eq!(document.item_color(&bound), Some("red"));
+    let bound = area_item("a", rect(0.0, 0.0, 800.0, 600.0), Some("w1"));
+    assert_eq!(document.item_color(&bound), None);
     document = ok(document, vec![add(bound.clone())]);
     assert_eq!(
         document.area_worktree_at(&cv(), rect(10.0, 10.0, 50.0, 50.0)),
@@ -236,8 +233,58 @@ fn a_bound_area_draws_in_its_worktrees_color_while_that_exists() {
         document.area_worktree_at(&cv(), rect(900.0, 0.0, 50.0, 50.0)),
         None
     );
-    let free = area_item("b", rect(0.0, 0.0, 10.0, 10.0), None, None);
+    let free = area_item("b", rect(0.0, 0.0, 10.0, 10.0), None);
     assert_eq!(document.item_color(&free), None);
+}
+
+#[test]
+fn work_in_a_nested_area_follows_the_nearest_bound_one() {
+    let worktree = WorktreeId::new("w1").unwrap();
+    let other = WorktreeId::new("w2").unwrap();
+    let mut document = document();
+    document.worktrees.insert(worktree.clone(), linked("/w1"));
+    document.worktrees.insert(other.clone(), linked("/w2"));
+    let outer = area_item("outer", rect(0.0, 0.0, 1000.0, 1000.0), Some("w1"));
+    let plain = area_item("plain", rect(0.0, 0.0, 400.0, 400.0), None);
+    let bound = area_item("bound", rect(500.0, 500.0, 400.0, 400.0), Some("w2"));
+    let node = |id: &str, x: f64, y: f64| {
+        panel(
+            id,
+            PanelKind::Terminal,
+            PlacementTarget::CanvasNode {
+                canvas: cv(),
+                node: NodeId::new(format!("{id}-node")).unwrap(),
+                stack: DockId::new(format!("{id}-stack")).unwrap(),
+                rect: rect(x, y, 100.0, 100.0),
+            },
+        )
+    };
+    let document = ok(
+        document,
+        vec![
+            add(outer),
+            add(plain),
+            add(bound),
+            node("in-plain", 100.0, 100.0),
+            node("in-bound", 600.0, 600.0),
+        ],
+    );
+    let area = |id: &str| AreaId::new(id).unwrap();
+    assert_eq!(
+        document.area_checkout(&cv(), &area("plain")),
+        Some(&worktree)
+    );
+    assert_eq!(document.area_checkout(&cv(), &area("bound")), Some(&other));
+    let moving = document.area_worktree_panels(&cv(), &area("outer"), &worktree);
+    // The panel of the fixture lies in the outer area too; the one under the
+    // bound area keeps its worktree.
+    assert_eq!(
+        moving,
+        [
+            PanelId::new("t1").unwrap(),
+            PanelId::new("in-plain").unwrap()
+        ]
+    );
 }
 
 #[test]
@@ -269,7 +316,6 @@ fn a_review_of_an_area_shows_its_terminals_or_its_whole_checkout() {
                 "bound",
                 rect(1000.0, 0.0, 800.0, 600.0),
                 Some("w"),
-                None,
             )),
         ],
     );

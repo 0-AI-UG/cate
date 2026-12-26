@@ -10,7 +10,10 @@ use cate_protocol::{
         GitHubLoginState, GitHubLoginStatus, PullRequestInvolvement, PullRequestItem,
         PullRequestsResult,
     },
-    repository_rpc::{OpenPullRequest, PullRequestState, WorktreePullRequest},
+    repository_rpc::{
+        OpenPullRequest, PullRequestChecks, PullRequestState, WorktreePullRequest,
+        WorktreePullRequestReport,
+    },
 };
 use serde::Deserialize;
 use std::{
@@ -30,6 +33,8 @@ use tokio::{
 mod tests;
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
+/// For one pull request, which a question may wait for.
+const LOOKUP_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_OUTPUT_BYTES: u64 = 4 * 1024 * 1024;
 const LIST_LIFETIME: Duration = Duration::from_secs(60);
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
@@ -136,6 +141,40 @@ fn refusal(cause: &crate::TerminalSessionError) -> cate_protocol::RpcError {
     }
 }
 
+/// A check run or a commit status, as `gh` lists them together.
+#[derive(Deserialize)]
+struct Check {
+    status: Option<String>,
+    conclusion: Option<String>,
+    state: Option<String>,
+}
+
+/// Legacy `checksOf`.
+fn checks(all: &[Check]) -> Option<PullRequestChecks> {
+    let one = |check: &Check| {
+        let given = |value: &Option<String>| value.clone().filter(|value| !value.is_empty());
+        let result = given(&check.conclusion).or_else(|| given(&check.state));
+        let result = result.unwrap_or_default().to_ascii_uppercase();
+        let running =
+            given(&check.status).is_some_and(|status| !status.eq_ignore_ascii_case("completed"));
+        match result.as_str() {
+            "FAILURE" | "ERROR" | "CANCELLED" | "TIMED_OUT" | "ACTION_REQUIRED"
+            | "STARTUP_FAILURE" => PullRequestChecks::Failing,
+            "PENDING" | "EXPECTED" | "" => PullRequestChecks::Pending,
+            _ if running => PullRequestChecks::Pending,
+            _ => PullRequestChecks::Passing,
+        }
+    };
+    let all: Vec<_> = all.iter().map(one).collect();
+    [
+        PullRequestChecks::Failing,
+        PullRequestChecks::Pending,
+        PullRequestChecks::Passing,
+    ]
+    .into_iter()
+    .find(|result| all.contains(result))
+}
+
 /// The `gh` to run and the whole environment it gets.
 #[derive(Clone)]
 pub(crate) struct GitHubCli {
@@ -178,6 +217,39 @@ impl GitHubCli {
         .await
         .ok()
         .flatten()
+    }
+
+    /// What `gh` printed about a pull request, `Ok(None)` when it says that
+    /// there is none, and an error when it could not find out.
+    async fn view(&self, root: &Path, name: &str, fields: &str) -> Result<Option<String>, ()> {
+        let mut command = self.command(&["pr", "view", name, "--json", fields]);
+        command
+            .current_dir(root)
+            .stderr(Stdio::piped())
+            .envs(NO_PROMPTS);
+        let mut child = command.spawn().map_err(drop)?;
+        let mut stdout = child.stdout.take().ok_or(())?.take(MAX_OUTPUT_BYTES + 1);
+        let mut stderr = child.stderr.take().ok_or(())?.take(MAX_OUTPUT_BYTES + 1);
+        tokio::time::timeout(LOOKUP_TIMEOUT, async {
+            let (mut output, mut said) = (Vec::new(), Vec::new());
+            tokio::try_join!(
+                stdout.read_to_end(&mut output),
+                stderr.read_to_end(&mut said)
+            )
+            .map_err(drop)?;
+            if output.len().max(said.len()) as u64 > MAX_OUTPUT_BYTES {
+                return Err(());
+            }
+            if child.wait().await.map_err(drop)?.success() {
+                return String::from_utf8(output).map(Some).map_err(drop);
+            }
+            let said = String::from_utf8_lossy(&said).to_ascii_lowercase();
+            let none = ["no pull requests found", "no open pull requests found"];
+            let none = none.iter().any(|none| said.contains(none));
+            none.then_some(None).ok_or(())
+        })
+        .await
+        .map_err(drop)?
     }
 
     /// `gh` in a checkout, for a caller that waits for it on its own thread.
@@ -237,23 +309,36 @@ impl GitHubCli {
         )
     }
 
-    /// The pull request of each checkout, named by its branch or number. One
-    /// that `gh` cannot find is left out.
+    /// The pull request of each checkout, named by its branch or number, and
+    /// the last commit GitHub has of it.
     pub(super) async fn checkout_pull_requests(
         &self,
         root: &Path,
         checkouts: Vec<(FilePath, String)>,
-    ) -> Vec<WorktreePullRequest> {
-        let mut found = Vec::new();
+    ) -> (WorktreePullRequestReport, BTreeMap<FilePath, String>) {
+        let mut report = WorktreePullRequestReport::default();
+        let mut heads = BTreeMap::new();
         for checkouts in checkouts.chunks(PARALLEL_LOOKUPS) {
             let mut lookups = tokio::task::JoinSet::new();
             for (path, name) in checkouts.iter().cloned() {
                 let (github, root) = (self.clone(), root.to_owned());
-                lookups.spawn(async move { github.pull_request_of(&root, path, &name).await });
+                lookups.spawn(async move {
+                    let found = github.pull_request_of(&root, path.clone(), &name).await;
+                    (path, found)
+                });
             }
-            found.extend(lookups.join_all().await.into_iter().flatten());
+            for (path, found) in lookups.join_all().await {
+                match found {
+                    Ok(Some((pull, head))) => {
+                        heads.extend(head.map(|head| (path, head)));
+                        report.found.push(pull);
+                    }
+                    Ok(None) => {}
+                    Err(()) => report.unknown.push(path),
+                }
+            }
         }
-        found
+        (report, heads)
     }
 
     async fn pull_request_of(
@@ -261,7 +346,7 @@ impl GitHubCli {
         root: &Path,
         path: FilePath,
         name: &str,
-    ) -> Option<WorktreePullRequest> {
+    ) -> Result<Option<(WorktreePullRequest, Option<String>)>, ()> {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct Viewed {
@@ -269,22 +354,30 @@ impl GitHubCli {
             state: String,
             url: String,
             is_draft: bool,
+            #[serde(default)]
+            status_check_rollup: Option<Vec<Check>>,
+            head_ref_oid: Option<String>,
         }
-        let mut command = self.command(&["pr", "view", name, "--json", "number,state,url,isDraft"]);
-        command.current_dir(root);
-        let viewed: Viewed = serde_json::from_str(&self.read(command).await?).ok()?;
-        Some(WorktreePullRequest {
+        const FIELDS: &str = "number,state,url,isDraft,statusCheckRollup,headRefOid";
+        let Some(printed) = self.view(root, name, FIELDS).await? else {
+            return Ok(None);
+        };
+        let viewed: Viewed = serde_json::from_str(&printed).map_err(drop)?;
+        let pull = WorktreePullRequest {
             path,
             number: viewed.number,
             state: match viewed.state.as_str() {
                 "OPEN" => PullRequestState::Open,
                 "CLOSED" => PullRequestState::Closed,
                 "MERGED" => PullRequestState::Merged,
-                _ => return None,
+                _ => return Err(()),
             },
             draft: viewed.is_draft,
-            url: web_page(&viewed.url)?,
-        })
+            url: web_page(&viewed.url).ok_or(())?,
+            checks: checks(&viewed.status_check_rollup.unwrap_or_default()),
+            ahead: None,
+        };
+        Ok(Some((pull, viewed.head_ref_oid)))
     }
 
     /// The address of a pull request of the published `branch`, which `gh`

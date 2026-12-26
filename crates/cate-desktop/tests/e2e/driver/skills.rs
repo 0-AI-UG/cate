@@ -28,7 +28,7 @@ fn skill(name: &str) -> String {
 fn start(name: &'static str, listed: Option<serde_json::Value>) -> Skills {
     let github = GitHubStandIn::start().unwrap();
     let texts = ["pdf", "charts", "maps"].map(skill);
-    let file = |name| (format!("skills/{name}/SKILL.md"));
+    let file = |name| format!("skills/{name}/SKILL.md");
     let files = [file("pdf"), file("charts")];
     let known = [
         (files[0].as_str(), texts[0].as_str()),
@@ -111,7 +111,6 @@ impl App {
         let skill = CanvasSkill {
             rect: CanvasSkill::new_rect(point),
             names: names.iter().map(|name| (*name).to_owned()).collect(),
-            color: None,
         };
         let id = CanvasSkillId::new(id).unwrap();
         let item = CanvasItem::Skill { id, skill };
@@ -135,7 +134,7 @@ impl App {
         self.mouse(MousePhase::Up, MouseButton::Left, at, 1);
     }
 
-    fn row(&mut self, name: &str) -> Element {
+    fn menu_row(&mut self, name: &str) -> Element {
         self.standing_still("AXMenuItem", name);
         self.wait_element("AXMenuItem", name)
     }
@@ -159,7 +158,7 @@ fn a_skill_dropped_on_a_terminal_lands_beside_it_connected() {
     app.key("cmd-1");
     app.skills_menu();
     app.picture("skills-menu.png");
-    let from = app.row("release-notes").center();
+    let from = app.menu_row("release-notes").center();
     let node = app.standing_still("AXGroup", "Terminal");
     app.grab(from, node);
     app.wait_element("AXStaticText", "Dragging release-notes");
@@ -183,7 +182,7 @@ fn a_skill_dropped_on_a_terminal_lands_beside_it_connected() {
     assert!(app.document().relations.is_empty());
     // Escape takes a drag back.
     app.skills_menu();
-    let from = app.row("release-notes").center();
+    let from = app.menu_row("release-notes").center();
     app.grab(from, (300.0, 200.0));
     app.wait_element("AXStaticText", "Dragging release-notes");
     app.key("escape");
@@ -212,7 +211,7 @@ fn a_skill_is_added_from_the_catalog_and_goes_in_and_out_of_a_list() {
     app.wait_items(&[]);
 
     // Dragged out, it closes the menu and lands under the pointer.
-    let from = app.row("pdf").center();
+    let from = app.menu_row("pdf").center();
     app.grab(from, (300.0, 200.0));
     app.wait_gone("AXTextField", "Find a skill");
     app.drop_at((300.0, 200.0));
@@ -270,7 +269,7 @@ fn repositories_are_added_and_removed_in_the_menu() {
     app.click_at_rest("AXMenuItem", "Add acme/other");
     // It is open where it was added.
     app.wait_element("AXMenuItem", "maps");
-    let row = app.row("acme/other").center();
+    let row = app.menu_row("acme/other").center();
     app.press_at(MouseButton::Right, row);
     app.click("AXMenuItem", "Remove\u{2026}");
     app.wait_text_shown("Skills installed from it stay.");
@@ -297,7 +296,7 @@ fn uninstalling_asks_and_takes_the_skill_off_the_canvas() {
     let folder = app.project().join(".cate/skills/release-notes");
     for answer in ["Cancel", "Uninstall"] {
         app.skills_menu();
-        let row = app.row("release-notes").center();
+        let row = app.menu_row("release-notes").center();
         app.point_at(row);
         app.click("AXButton", "release-notes actions");
         app.click_at_rest("AXMenuItem", "Uninstall\u{2026}");

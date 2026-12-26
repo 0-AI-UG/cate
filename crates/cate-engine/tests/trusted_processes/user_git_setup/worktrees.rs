@@ -16,9 +16,8 @@ use cate_protocol::{
         AdoptWorktree, AdoptWorktreeRequest, CheckoutSummary, CreateWorktree,
         CreateWorktreeRequest, DiscardWorktree, DiscardWorktreeRequest, ForgetMissingWorktrees,
         ForgetMissingWorktreesRequest, InitializeRepository, WorktreeRepositorySelection,
-        WorktreeSummaries, WorktreeSummary, Worktrees,
+        WorktreeSummaries, WorktreeSummary, WorktreeSummaryRequest, Worktrees,
     },
-    runtime_rpc::{SetWorkspaceSetting, WorkspaceSettingChange},
     terminal_rpc as terminal,
 };
 use std::{
@@ -83,7 +82,11 @@ pub(super) async fn checkout(workspace: &mut Workspace, name: &str) -> Checkout 
 }
 
 pub(super) async fn summary(workspace: &mut Workspace, checkout: &Checkout) -> CheckoutSummary {
-    call::<WorktreeSummary>(&mut workspace.peer, &checkout.selection).await
+    let request = WorktreeSummaryRequest {
+        checkout: checkout.selection.clone(),
+        discarding: Vec::new(),
+    };
+    call::<WorktreeSummary>(&mut workspace.peer, &request).await
 }
 
 pub(super) fn request(
@@ -292,8 +295,13 @@ fn a_checkout_that_changed_after_the_question_is_kept() {
             &home,
             &["commit", "--quiet", "-m", "Only here"],
         );
+        let refs = workspace.git(&["for-each-ref", "--format=%(objectname) %(refname)"]);
         refused::<DiscardWorktree>(&mut workspace.peer, &asked).await;
         assert!(checkout.path.join("new.txt").exists());
+        assert_eq!(
+            workspace.git(&["for-each-ref", "--format=%(objectname) %(refname)"]),
+            refs
+        );
 
         // The new summary says what would be lost: a commit no other
         // reference has, until a tag keeps it.
@@ -311,65 +319,39 @@ fn a_checkout_that_changed_after_the_question_is_kept() {
     });
 }
 
+/// Legacy "counts what is lost when several branches are deleted together".
 #[test]
-fn panels_move_to_the_primary_checkout_when_the_setting_is_off() {
+fn a_commit_on_two_branches_is_lost_only_when_both_go() {
     run_with(async |workspace| {
-        call::<SetWorkspaceSetting>(
-            &mut workspace.peer,
-            &WorkspaceSettingChange {
-                key: "closeWorktreePanelsOnDelete".into(),
-                value: false.into(),
-            },
-        )
-        .await;
-        let checkout = checkout(workspace, "topic").await;
-        let shell = open(
-            workspace,
-            1,
-            "shell",
-            PanelKind::Terminal,
-            Some(&checkout.id),
-        )
-        .await;
-        open(
-            workspace,
-            2,
-            "review",
-            PanelKind::Review,
-            Some(&checkout.id),
-        )
-        .await;
-        let running = start_program(workspace, &shell).await;
-        let mut asked = request(&checkout, Some(summary(workspace, &checkout).await));
-        refused::<DiscardWorktree>(&mut workspace.peer, &asked).await;
-        asked.discard = agree(workspace, &[&shell]).await;
-        call::<DiscardWorktree>(&mut workspace.peer, &asked).await;
-
-        let document = document(workspace).await;
-        assert_eq!(document.panels.len(), 2);
-        assert!(
-            document
-                .panels
-                .values()
-                .all(|panel| panel.worktree.is_none())
-        );
-        assert!(document.worktrees.is_empty());
-        // The terminal's program ended with its folder; its shell is new.
-        let sessions = session_catalog(&mut workspace.peer).await.sessions;
-        let session = sessions.iter().find(|item| item.id.panel == shell).unwrap();
-        assert!(session.id.generation > 1, "{session:?}");
-        timeout(Duration::from_secs(5), async {
-            while terminal_catalog(&mut workspace.peer)
-                .await
-                .terminals
-                .iter()
-                .any(|entry| entry.cursor.terminal == running && entry.foreground.is_some())
-            {
-                sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await
-        .unwrap();
+        let one = checkout(workspace, "one").await;
+        let two = checkout(workspace, "two").await;
+        let (folder, second) = (one.path.to_str().unwrap(), two.path.to_str().unwrap());
+        workspace.git(&[
+            "-C",
+            folder,
+            "commit",
+            "--quiet",
+            "--allow-empty",
+            "-m",
+            "Shared",
+        ]);
+        workspace.git(&["-C", second, "reset", "--quiet", "--hard", "one"]);
+        let branch = |name: &str| FilePath::Utf8(format!("refs/heads/{name}"));
+        for checkout in [&one, &two] {
+            assert_eq!(summary(workspace, checkout).await.unshared, 0);
+            let request = WorktreeSummaryRequest {
+                checkout: checkout.selection.clone(),
+                discarding: vec![branch("one"), branch("two")],
+            };
+            let together = call::<WorktreeSummary>(&mut workspace.peer, &request).await;
+            assert_eq!(together.unshared, 1);
+        }
+        // Who was told that nothing is lost keeps the last branch with it.
+        let shown = summary(workspace, &two).await;
+        let alone = summary(workspace, &one).await;
+        call::<DiscardWorktree>(&mut workspace.peer, &request(&one, Some(alone))).await;
+        refused::<DiscardWorktree>(&mut workspace.peer, &request(&two, Some(shown))).await;
+        assert!(two.path.exists());
     });
 }
 

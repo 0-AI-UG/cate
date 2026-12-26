@@ -116,7 +116,7 @@ pub(crate) struct Skills {
     settings: SettingsView,
     /// The workspace's private folder, for its sources.
     data: PathBuf,
-    bundled: Bundled,
+    bundled: Arc<Bundled>,
     registry: Registry,
     installs: Mutex<BTreeMap<String, Install>>,
     on_disk: Mutex<Vec<WorkspaceSkill>>,
@@ -236,7 +236,7 @@ impl Skills {
         trust: TrustHandle,
         document: DocumentHandle,
         settings: SettingsView,
-        bundled: Bundled,
+        bundled: Arc<Bundled>,
         github_port: Option<u16>,
     ) -> io::Result<Arc<Self>> {
         let github = match github_port {

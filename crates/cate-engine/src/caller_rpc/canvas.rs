@@ -91,12 +91,7 @@ fn add_note(
     let author = title.map(|title| title.chars().take(MAX_ITEM_NAME).collect());
     add_item(document, caller, size, |rect| CanvasItem::Note {
         id,
-        note: CanvasNote {
-            rect,
-            text,
-            color: None,
-            author,
-        },
+        note: CanvasNote { rect, text, author },
     })
 }
 
@@ -121,7 +116,6 @@ fn add_skill(
         skill: CanvasSkill {
             rect,
             names: vec![name],
-            color: None,
         },
     })
 }
@@ -154,14 +148,14 @@ fn note_rows(document: &Document, caller: &PanelId) -> Result<Vec<api::NoteRow>,
 }
 
 fn area_rows(document: &Document, caller: &PanelId) -> Result<Vec<api::AreaRow>, RpcError> {
-    let (_, canvas) = caller_canvas(document, caller)?;
+    let (canvas_id, canvas) = caller_canvas(document, caller)?;
     let here = document.area_of_panel(caller);
     let mut areas: Vec<_> = canvas.areas.iter().collect();
     areas.sort_by_key(|(_, area)| area.creation);
     let row = |(id, area): (&_, &_)| api::AreaRow {
         id: Clone::clone(id),
         title: cate_model::CanvasArea::clone(area).title,
-        worktree: document.area_worktree(area).cloned(),
+        worktree: document.area_checkout(canvas_id, id).cloned(),
         here: here == Some(id),
     };
     Ok(areas.into_iter().map(row).collect())
@@ -363,7 +357,6 @@ mod tests {
             area: CanvasArea {
                 rect,
                 title: title.into(),
-                color: None,
                 worktree: None,
                 creation,
             },
@@ -376,7 +369,6 @@ mod tests {
             note: CanvasNote {
                 rect,
                 text: text.into(),
-                color: None,
                 author: None,
             },
         })

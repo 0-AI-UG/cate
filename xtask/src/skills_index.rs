@@ -461,7 +461,7 @@ fn below<'a>(base: &Url, parts: impl IntoIterator<Item = &'a str>) -> Url {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cate_test_support::GitHubStandIn;
+    use cate_test_support::{GitHubStandIn, TestRun};
 
     fn source(id: &str, vouched: &str) -> Source {
         Source {
@@ -561,9 +561,9 @@ mod tests {
     const PDF: &str =
         "---\nname: PDF Tools\ndescription: >\n  Reads\n  PDFs.\ntags: [pdf, office]\n---\n";
 
-    fn checkout(sources: serde_json::Value, last: &[Skill]) -> tempfile::TempDir {
-        let checkout = tempfile::tempdir().unwrap();
-        let registry = checkout.path().join("assets/registry");
+    fn checkout(sources: serde_json::Value, last: &[Skill]) -> TestRun {
+        let checkout = TestRun::new().unwrap();
+        let registry = checkout.root().join("assets/registry");
         fs::create_dir_all(&registry).unwrap();
         let sources = serde_json::json!({"version": 1, "sources": sources});
         fs::write(registry.join("sources.json"), sources.to_string()).unwrap();
@@ -605,19 +605,19 @@ mod tests {
             ]),
             &[entry("gone", "kept", "Kept.", 1)],
         );
-        let own = checkout.path().join("skills/own");
+        let own = checkout.root().join("skills/own");
         fs::create_dir_all(&own).unwrap();
         fs::write(own.join("SKILL.md"), "---\ndescription: Own.\n---\n").unwrap();
         let none = BTreeSet::new();
         build(
             github(&stand_in),
-            checkout.path(),
+            checkout.root(),
             "2026-12-25T00:00:00Z",
             &none,
         )
         .await
         .unwrap();
-        let index = built(checkout.path());
+        let index = built(checkout.root());
         assert_eq!(index.generated_at, "2026-12-25T00:00:00Z");
         assert_eq!(
             ids(&index.skills),

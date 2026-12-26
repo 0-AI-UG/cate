@@ -567,7 +567,6 @@ fn uninstalling_deletes_the_folder_and_takes_it_off_every_canvas() {
                 skill: CanvasSkill {
                     rect: CanvasSkill::new_rect(Point { x: 0.0, y: 0.0 }),
                     names: names.iter().map(|name| (*name).to_owned()).collect(),
-                    color: None,
                 },
             },
         };

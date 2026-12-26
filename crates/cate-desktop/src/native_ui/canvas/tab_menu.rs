@@ -498,13 +498,18 @@ impl WorkspaceCanvas {
                 }),
             )
         };
+        // In a bound area the plain entry starts in its worktree.
+        let in_bound_area = self
+            .bar_menu_place(stack)
+            .and_then(|(panels, _)| self.area_worktree_of(panels.first()?))
+            .is_some();
         self.creatable(on_canvas)
             .into_iter()
-            .map(|definition| {
+            .flat_map(|definition| {
                 let id = format!("dock-tab-bar-new-{}", definition.label.to_ascii_lowercase());
                 let worktrees = self.worktree_choices(definition);
                 if worktrees.is_empty() {
-                    return row(id, definition.label.into(), definition.kind, None);
+                    return vec![row(id, definition.label.into(), definition.kind, None)];
                 }
                 let choices = worktrees
                     .into_iter()
@@ -518,7 +523,14 @@ impl WorkspaceCanvas {
                         )
                     })
                     .collect();
-                MenuRow::submenu(id, definition.label, vec![choices])
+                if !in_bound_area {
+                    return vec![MenuRow::submenu(id, definition.label, vec![choices])];
+                }
+                let other = format!("{} in", definition.label);
+                vec![
+                    row(id.clone(), definition.label.into(), definition.kind, None),
+                    MenuRow::submenu(format!("{id}-in"), other, vec![choices]),
+                ]
             })
             .collect()
     }

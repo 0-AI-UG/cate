@@ -118,33 +118,51 @@ fn a_close_removes_the_panels_on_its_canvases_but_not_the_moved_ones() {
 }
 
 #[test]
-fn a_window_closes_every_panel_in_it_after_one_question() {
+fn a_window_closes_every_panel_in_it_and_the_question_counts_them() {
     let mut document = document();
     let target = Target::Window(window());
     let left = removal(&document, &target, &Moves::new()).unwrap();
     assert_eq!(left.removed, ids(&["logs", "side", "watch"]));
     assert_eq!(
-        bulk_question(&target, &left).as_deref(),
-        Some("Close this window and its 3 panels?")
+        close_message(&document, &target, &left),
+        ("Close this window and its 3 panels?".into(), true)
     );
     apply(&mut document, Operation::RemovePanel { id: id("side") });
     let left = removal(&document, &target, &Moves::new()).unwrap();
     assert_eq!(
-        bulk_question(&target, &left).as_deref(),
-        Some("Close this window and its 1 panel?")
+        close_message(&document, &target, &left),
+        ("Close this window and its 1 panel?".into(), true)
     );
     apply(&mut document, Operation::RemovePanel { id: id("logs") });
     assert_eq!(removal(&document, &target, &Moves::new()), None);
+}
 
-    let several = Target::Panels(ids(&["file", "shell"]));
-    let left = removal(&document, &several, &Moves::new()).unwrap();
+#[test]
+fn a_close_counts_what_is_on_its_canvases_and_not_what_is_gone() {
+    let mut document = document();
+    let message = |document: &Document, names: &[&str], moves: &Moves| {
+        let target = Target::Panels(ids(names));
+        let left = removal(document, &target, moves).unwrap();
+        close_message(document, &target, &left)
+    };
+    let none = Moves::new();
     assert_eq!(
-        bulk_question(&several, &left).as_deref(),
-        Some("Close 2 panels?")
+        message(&document, &["file", "plan", "gone"], &none),
+        ("Close 3 panels?".into(), true)
     );
-    let one = Target::Panels(ids(&["file"]));
-    let left = removal(&document, &one, &Moves::new()).unwrap();
-    assert_eq!(bulk_question(&one, &left), None);
+    // One panel asks only for its own work.
+    assert!(!message(&document, &["file"], &none).1);
+    assert!(!message(&document, &["file", "gone"], &none).1);
+    // A canvas always asks, also an empty one.
+    assert_eq!(
+        message(&document, &["plan"], &none),
+        ("Close this canvas and its 1 panel?".into(), true)
+    );
+    let moves = vec![(id("build"), on_canvas("side", "moved"))];
+    let empty = ("Close this canvas?".to_owned(), true);
+    assert_eq!(message(&document, &["plan"], &moves), empty);
+    apply(&mut document, Operation::RemovePanel { id: id("build") });
+    assert_eq!(message(&document, &["plan"], &none), empty);
 }
 
 fn blocker(panel: &str, work: ClosingWork, stamp: &str) -> CloseBlocker {
@@ -155,35 +173,75 @@ fn blocker(panel: &str, work: ClosingWork, stamp: &str) -> CloseBlocker {
     }
 }
 
+fn program(panel: &str, stamp: &str) -> CloseBlocker {
+    blocker(panel, ClosingWork::Program { name: None }, stamp)
+}
+
+fn labels(question: &Question) -> Vec<&'static str> {
+    question.buttons.iter().map(|(label, _)| *label).collect()
+}
+
 #[test]
-fn each_file_and_program_asks_once_and_new_work_asks_again() {
-    let vim = || ClosingWork::Program {
-        name: Some("vim".into()),
-    };
-    let blockers = || {
-        vec![
-            blocker("a", ClosingWork::UnsavedFile, "text 1"),
-            blocker("t", vim(), "program 1"),
-            blocker("b", ClosingWork::UnsavedFile, "text 1"),
-        ]
-    };
-    let nothing = BTreeMap::new();
+fn one_question_names_all_work_and_offers_saving_only_where_something_can_be_saved() {
+    let ask = |blockers: &[CloseBlocker]| work_question("Close 4 panels?".into(), blockers);
+    let file = |panel| blocker(panel, ClosingWork::UnsavedFile, "text");
+    // Programs are named first, whatever order the panels come in.
+    let both = ask(&[file("b"), program("a", "1"), file("d"), program("c", "1")]);
+    assert_eq!(both.message, "Close 4 panels?");
     assert_eq!(
-        questions(blockers(), &nothing),
-        vec![
-            (ids(&["a", "b"]), ClosingWork::UnsavedFile, "text 1".into()),
-            (ids(&["t"]), vim(), "program 1".into()),
+        both.detail.as_deref(),
+        Some("Open work: 2 running programs and 2 editors with unsaved edits.")
+    );
+    assert_eq!(
+        both.buttons,
+        [
+            ("Save and Close", Some(Answer::Save)),
+            ("Close Without Saving", Some(Answer::Discard)),
+            ("Cancel", None),
         ]
     );
-    let answered: BTreeMap<_, _> = [
-        (id("a"), "text 1".to_owned()),
-        (id("b"), "text 1".to_owned()),
-        (id("t"), "program 0".to_owned()),
+    let programs = ask(&[program("a", "1")]);
+    assert_eq!(
+        programs.detail.as_deref(),
+        Some("Open work: 1 running program.")
+    );
+    assert_eq!(labels(&programs), ["Close", "Cancel"]);
+    // Enter alone ends no program.
+    assert_eq!(programs.level, PromptLevel::Critical);
+    let nothing = ask(&[]);
+    assert_eq!(
+        (nothing.detail.as_deref(), nothing.level),
+        (None, PromptLevel::Info)
+    );
+    assert_eq!(labels(&nothing), ["OK", "Cancel"]);
+}
+
+#[test]
+fn an_answer_does_not_cover_work_that_started_after_it() {
+    let agreed = [
+        discarded(program("a", "vim")),
+        discarded(program("b", "vim")),
     ]
     .into();
+    let now = vec![
+        program("a", "vim"),
+        program("b", "cargo"),
+        program("c", "vim"),
+    ];
+    let started = newer(now, &agreed);
+    assert_eq!(started, [program("b", "cargo"), program("c", "vim")]);
+    assert!(newer(vec![program("b", "vim")], &agreed).is_empty());
+}
+
+#[test]
+fn losses_name_the_work_for_the_question_of_someone_else() {
+    assert_eq!(Losses::of(Vec::new()), Losses::default());
     assert_eq!(
-        questions(blockers(), &answered),
-        vec![(ids(&["t"]), vim(), "program 1".into())]
+        Losses::of(vec![program("a", "vim")]),
+        Losses {
+            lost: Some("1 running program".into()),
+            discard: [(id("a"), Discard::Work("vim".into()))].into(),
+        }
     );
 }
 

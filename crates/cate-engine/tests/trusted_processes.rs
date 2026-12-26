@@ -184,8 +184,8 @@ fn owned_child_fixture() {
                 .args(args)
                 .output()
                 .unwrap();
-            assert!(!output.stdout.windows(12).any(|w| w == b"cate-pty-v1:"));
-            assert!(!output.stderr.windows(12).any(|w| w == b"cate-pty-v1:"));
+            assert!(!output.stdout.windows(12).any(|w| w == b"cate-pty-v2:"));
+            assert!(!output.stderr.windows(12).any(|w| w == b"cate-pty-v2:"));
             output
         };
         let decode = |output: &std::process::Output| {
@@ -478,8 +478,8 @@ fn owned_child_fixture() {
             let clear = run_cli(&["panel", "clear", "--json"]);
             let empty = run_cli(&["panel", "current", "--json"]);
             for output in [&rejected, &set, &current, &get, &explicit, &clear, &empty] {
-                assert!(!output.stdout.windows(12).any(|s| s == b"cate-pty-v1:"));
-                assert!(!output.stderr.windows(12).any(|s| s == b"cate-pty-v1:"));
+                assert!(!output.stdout.windows(12).any(|s| s == b"cate-pty-v2:"));
+                assert!(!output.stderr.windows(12).any(|s| s == b"cate-pty-v2:"));
             }
             let decode = |o: &std::process::Output| {
                 serde_json::from_slice::<serde_json::Value>(&o.stdout).expect("target CLI JSON")
@@ -492,8 +492,8 @@ fn owned_child_fixture() {
             serde_json::Value::Null
         };
         for output in [&listed, &version, &serve] {
-            assert!(!output.stdout.windows(12).any(|s| s == b"cate-pty-v1:"));
-            assert!(!output.stderr.windows(12).any(|s| s == b"cate-pty-v1:"));
+            assert!(!output.stdout.windows(12).any(|s| s == b"cate-pty-v2:"));
+            assert!(!output.stderr.windows(12).any(|s| s == b"cate-pty-v2:"));
         }
         let evidence = serde_json::json!({"panels":panels,"success":listed.status.success() && version.status.success(),"serve_refused":!serve.status.success() && String::from_utf8_lossy(&serve.stderr).contains("cannot share the host"),"targeting":targeting});
         fs::write(
@@ -7763,54 +7763,7 @@ fn opencode_transcript_fixture() {
                 .await,
                 Reply::Ok(_)
             ));
-            if session == "ses_legacy" {
-                let target = workspace.join("opencode-edit.txt");
-                fs::write(&target, "after\nsecond\n").unwrap();
-                let edit = |session, call, status| {
-                    json!({
-                        "type":"message.part.updated", "sessionID":session, "directory":workspace,
-                        "part":{
-                            "type":"tool", "tool":"edit", "sessionID":session, "callID":call,
-                            "state":{"status":status,"input":{
-                                "filePath":target, "oldString":"before\n", "newString":"after\nsecond\n"
-                            }}
-                        }
-                    })
-                };
-                let created = workspace.join("opencode-created.txt");
-                fs::write(&created, "created\n").unwrap();
-                let mut creation = edit(session, "call_create", "completed");
-                creation["part"]["state"]["input"] = json!({
-                    "filePath": created, "oldString": "", "newString": "created\n"
-                });
-                creation["part"]["state"]["output"] = json!("Edit applied successfully.");
-                creation["part"]["state"]["metadata"] = json!({"filediff":{
-                    "file":created, "additions":1, "deletions":0
-                }});
-                let mut conflicting = creation.clone();
-                conflicting["part"]["callID"] = json!("call_conflicting_creation");
-                conflicting["part"]["state"]["metadata"]["filediff"]["file"] = json!(target);
-                for payload in [
-                    edit("ses_foreign", "call_foreign", "completed"),
-                    edit(session, "call_failed", "error"),
-                    edit(session, "call_edit", "completed"),
-                    edit(session, "call_edit", "completed"),
-                    conflicting,
-                    creation.clone(),
-                    creation,
-                ] {
-                    assert!(matches!(
-                        caller_terminal::<api::ReportAgentHook>(
-                            &mut peer,
-                            &api::AgentHookReport {
-                                payload: payload.as_object().unwrap().clone(),
-                            }
-                        )
-                        .await,
-                        Reply::Ok(_)
-                    ));
-                }
-            } else if session == "ses_projected" {
+            if session == "ses_projected" {
                 db.execute("ALTER TABLE session DROP COLUMN title", [])
                     .unwrap();
             }
@@ -7957,87 +7910,6 @@ fn opencode_conversation_reads_both_layouts_and_live_wal_updates() {
         )
         .await
         .unwrap();
-        let Reply::Ok(value) = caller_terminal::<agent::EditHistory>(
-            &mut peer,
-            &agent::EditHistoryRequest {
-                checkout: None,
-                source: Some(target.session.panel.clone()),
-                before: None,
-                limit: 8,
-            },
-        )
-        .await
-        else {
-            panic!("OpenCode edit history unavailable");
-        };
-        let history = agent::EditHistory::decode_output(value).unwrap();
-        let [creation, edit] = history.records.as_slice() else {
-            panic!(
-                "expected the completed creation and replacement in the active OpenCode session"
-            );
-        };
-        assert_eq!(edit.provider, AgentProvider::OpenCode.into());
-        assert_eq!(edit.conversation, "ses_legacy");
-        let path = cate_protocol::file_rpc::FilePath::Utf8("opencode-edit.txt".into());
-        assert_eq!(edit.files[0].changed.path, path);
-        let Reply::Ok(value) = caller_terminal::<agent::ReadEditDiff>(
-            &mut peer,
-            &agent::EditDiffRequest {
-                record: edit.id,
-                path,
-                page: 0,
-            },
-        )
-        .await
-        else {
-            panic!("OpenCode edit fragment unavailable");
-        };
-        let captured = agent::ReadEditDiff::decode_output(value).unwrap();
-        let fragment = captured.fragment.unwrap();
-        use cate_protocol::repository_rpc::DiffSide;
-        assert_eq!(
-            fragment.old,
-            DiffSide::Text {
-                text: "before\n".into()
-            }
-        );
-        assert_eq!(
-            fragment.new,
-            DiffSide::Text {
-                text: "after\nsecond\n".into()
-            }
-        );
-        let path = cate_protocol::file_rpc::FilePath::Utf8("opencode-created.txt".into());
-        assert_eq!(creation.provider, AgentProvider::OpenCode.into());
-        assert_eq!(creation.conversation, "ses_legacy");
-        assert_eq!(creation.files[0].changed.path, path);
-        assert_eq!(
-            creation.files[0].changed.kind,
-            cate_protocol::repository_rpc::ChangeKind::Added
-        );
-        let Reply::Ok(value) = caller_terminal::<agent::ReadEditDiff>(
-            &mut peer,
-            &agent::EditDiffRequest {
-                record: creation.id,
-                path,
-                page: 0,
-            },
-        )
-        .await
-        else {
-            panic!("OpenCode creation fragment unavailable");
-        };
-        let fragment = agent::ReadEditDiff::decode_output(value)
-            .unwrap()
-            .fragment
-            .unwrap();
-        assert_eq!(fragment.old, DiffSide::Missing);
-        assert_eq!(
-            fragment.new,
-            DiffSide::Text {
-                text: "created\n".into()
-            }
-        );
         let Reply::Ok(value) = caller_terminal::<agent::Activity>(&mut peer, &()).await else {
             panic!("OpenCode terminal activity unavailable");
         };
@@ -10653,7 +10525,7 @@ fn caller_api_is_policy_gated_scoped_paginated_and_rechecks_open_connections() {
         );
         refused_caller(
             &config,
-            cate_protocol::CallerToken::from_bytes([0; 32]),
+            cate_protocol::CallerToken::new(&"0".repeat(32), [0; 32]).unwrap(),
             false,
         )
         .await;
@@ -10898,7 +10770,7 @@ fn session_caller_tokens_are_fresh_isolated_replace_stale_environment_and_expire
             caller_identity(&handle, &token_b).await.unwrap(),
             infos[1].id
         );
-        let forged = cate_protocol::CallerToken::from_bytes([0; 32]);
+        let forged = cate_protocol::CallerToken::new(&"0".repeat(32), [0; 32]).unwrap();
         assert!(matches!(
             caller_identity(&handle, &forged).await,
             Err(TrustedProcessError::Unknown)
@@ -11234,7 +11106,7 @@ fn raw_native_terminals_get_no_caller_credentials_and_overfull_session_environme
             }
         };
         assert_eq!(tracked, 1);
-        let forged = cate_protocol::CallerToken::from_bytes([0; 32]);
+        let forged = cate_protocol::CallerToken::new(&"0".repeat(32), [0; 32]).unwrap();
         assert!(matches!(
             caller_identity(&handle, &forged).await,
             Err(TrustedProcessError::Unknown)
@@ -11438,7 +11310,7 @@ async fn legacy_cli_socket_results(
     let allowed = legacy_cli_terminal_call(&config, &token, args).await;
     let send = ["terminal", "type", "--panel", "socket-t", "x"];
     let denied = legacy_cli_terminal_call(&config, &token, &send).await;
-    let forged = CallerToken::from_bytes([31; 32]);
+    let forged = CallerToken::new(&"0".repeat(32), [31; 32]).unwrap();
     let unknown = legacy_cli_terminal_call(&config, &forged, args).await;
     drop(peer);
     shutdown.send(()).unwrap();

@@ -126,9 +126,7 @@ pub static CATALOG: &[SettingDef] = &[
         &["dots", "lines", "none"]
     )),
     def!("snapToGrid", Device, false),
-    def!("placementSpots", Device, 6, |v| number_in(
-        v, 0.0, 6.0, true
-    )),
+    def!("placementPicker", Device, true),
     // Saved SSH machines (device).
     def!("sshMachines", Device, [], |v| every_item(v, ssh_machine)),
     // Notifications (device).
@@ -165,5 +163,4 @@ pub static CATALOG: &[SettingDef] = &[
     )),
     // Relations and repository (workspace).
     def!("panelRelationsEnabled", Workspace, true),
-    def!("closeWorktreePanelsOnDelete", Workspace, true),
 ];

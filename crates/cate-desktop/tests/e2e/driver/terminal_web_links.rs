@@ -30,9 +30,14 @@ fn browsers(app: &mut App, address: &str) -> usize {
 fn place(app: &mut App, address: &str, count: usize) {
     app.wait_element("AXButton", "Create new browser at position 1");
     app.key("1");
+    app.wait_gone("AXButton", "Create new browser at position 1");
+    // Only panels in view are drawn.
     app.wait_for(&format!("{count} Browsers at {address}"), |app| {
+        app.key("cmd-1");
         (browsers(app, address) == count).then_some(())
     });
+    // The rows of the terminal are clicked at their size at 100%.
+    app.zoom_to(100);
 }
 
 fn asks_for_a_place(app: &mut App) -> bool {

@@ -711,7 +711,6 @@ mod tests {
             let area = CanvasArea {
                 rect,
                 title: id.into(),
-                color: None,
                 worktree: None,
                 creation: 0,
             };

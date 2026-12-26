@@ -169,6 +169,17 @@ impl CallerService {
         let worktree =
             crate::repository::start_agent_worktree(&self.trust, &self.document, sessions, name)
                 .await?;
+        let lent = reused.clone();
+        let was = match &lent {
+            Some(panel) => self
+                .workspace_document()
+                .await?
+                .document
+                .panels
+                .get(panel)
+                .and_then(|panel| panel.worktree.clone()),
+            None => None,
+        };
         let started = self
             .run_agent(
                 sessions,
@@ -180,6 +191,13 @@ impl CallerService {
                 viewport,
             )
             .await;
+        // Removing the worktree closes its panels; a person's terminal that
+        // was lent to the agent goes back first.
+        if started.is_err()
+            && let Some(panel) = lent
+        {
+            self.return_panel(panel, &worktree, was).await;
+        }
         if started.is_err()
             && let Err(cause) = crate::repository::discard_agent_worktree(
                 &self.trust,
@@ -195,6 +213,35 @@ impl CallerService {
             );
         }
         started
+    }
+
+    /// Puts `panel` back into checkout `was`, if it still works in `made`.
+    async fn return_panel(&self, panel: PanelId, made: &WorktreeId, was: Option<WorktreeId>) {
+        let made = made.clone();
+        let returned = self
+            .document
+            .create_agent_panel(Box::new(move |document, _| {
+                let record = document
+                    .panels
+                    .get(&panel)
+                    .filter(|record| record.worktree.as_ref() == Some(&made))
+                    .ok_or_else(|| invalid("terminal-not-found"))?;
+                let record = Panel {
+                    worktree: was,
+                    ..record.clone()
+                };
+                let operation = Operation::ReplacePanel {
+                    id: panel.clone(),
+                    panel: record,
+                };
+                Ok((panel, vec![operation]))
+            }))
+            .await;
+        if let Err(cause) = returned {
+            eprintln!(
+                "The terminal of an agent that did not start stayed in its worktree: {cause:?}"
+            );
+        }
     }
 
     async fn workspace_document(
@@ -384,6 +431,11 @@ fn plan_reused_panel(
         .get(&id)
         .filter(|panel| panel.kind == PanelKind::Terminal)
         .ok_or_else(|| invalid("terminal-not-found"))?;
+    // An asked worktree goes first, then the area's, then the caller's.
+    let worktree = worktree.or_else(|| {
+        let (canvas, _, node) = document.canvas_node_of(&id)?;
+        worktree_there(document, &[], canvas, node.rect)
+    });
     let panel = Panel {
         worktree: agent_checkout(document, caller, worktree)?,
         ..panel.clone()
@@ -716,7 +768,6 @@ mod tests {
                     area: CanvasArea {
                         rect: full,
                         title: "API".into(),
-                        color: None,
                         worktree: Some(WorktreeId::new("bound").unwrap()),
                         creation: 1,
                     },
@@ -731,6 +782,19 @@ mod tests {
         let grown = next.canvases[&canvas].areas[&area].rect;
         assert!(grown.width > full.width || grown.height > full.height);
         assert!(grown.contains(next.canvases[&canvas].nodes[&node].rect));
+
+        // A terminal of the area that an agent takes over moves there too.
+        let reused = |worktree: Option<&str>| {
+            let mut moved = next.clone();
+            let caller = PanelId::new("caller").unwrap();
+            let worktree = worktree.map(|id| WorktreeId::new(id).unwrap());
+            moved.panels.get_mut(&id).unwrap().worktree = None;
+            let (_, operations) = plan_reused_panel(&moved, &caller, id.clone(), worktree).unwrap();
+            apply_all(&mut moved, operations);
+            moved.panels[&id].worktree.clone()
+        };
+        assert_eq!(reused(None), WorktreeId::new("bound").ok());
+        assert_eq!(reused(Some("picked")), WorktreeId::new("picked").ok());
 
         let (_, operations) = plan_agent_panel(
             &document,

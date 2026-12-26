@@ -5,9 +5,10 @@ use cate_protocol::{
     RpcErrorCode,
     file_rpc::FilePath,
     repository_rpc::{
-        CreatePullRequest, LinkedCheckout, LinkedWorktree, PublishBranch, PullRequestState,
-        PushBranchRequest, StartWorktree, StartWorktreeRequest, WorktreeBase, WorktreePullRequests,
-        WorktreePullRequestsRequest, WorktreeRepositorySelection, WorktreeSummaries,
+        CreatePullRequest, LinkedCheckout, LinkedWorktree, PublishBranch, PullRequestChecks,
+        PullRequestState, PushBranchRequest, StartWorktree, StartWorktreeRequest, WorktreeBase,
+        WorktreePullRequests, WorktreePullRequestsRequest, WorktreeRepositorySelection,
+        WorktreeSummaries,
     },
 };
 use std::{collections::BTreeMap, fs, path::PathBuf};
@@ -141,7 +142,7 @@ case "$1 $2 $3" in
 esac ;;
 "pr create --fill") [ -e "$HOME/exists" ] && exit 1
 printf 'Creating pull request\nhttps://github.com/o/r/pull/8\n' ;;
-*) exit 1 ;;
+*) echo 'no pull requests found for this branch' >&2; exit 1 ;;
 esac"#;
 
 #[test]
@@ -153,12 +154,16 @@ fn the_users_gh_finds_the_pull_request_of_each_checkout() {
         start(&mut workspace, "plain").await;
         let request = WorktreePullRequestsRequest {
             numbers: BTreeMap::from([(path(&review), 7)]),
+            only: None,
         };
         let none = call::<WorktreePullRequests>(&mut workspace.peer, &request).await;
-        assert!(none.is_empty(), "no gh, no answer");
+        assert!(none.found.is_empty());
+        assert_eq!(none.unknown.len(), 3, "no gh, no answer");
 
         install_program(&workspace.home.join("bin"), "gh", GH);
-        let mut found = call::<WorktreePullRequests>(&mut workspace.peer, &request).await;
+        let report = call::<WorktreePullRequests>(&mut workspace.peer, &request).await;
+        assert_eq!(report.unknown, []);
+        let mut found = report.found;
         found.sort_by_key(|found| found.number);
         let [seven, nine] = found.as_slice() else {
             panic!("{found:?}");
@@ -171,6 +176,112 @@ fn the_users_gh_finds_the_pull_request_of_each_checkout() {
         assert_eq!(nine.path, FilePath::Utf8(path(&topic)));
         assert_eq!((nine.state, nine.draft), (PullRequestState::Open, true));
         assert_eq!(nine.url, "https://github.com/o/r/pull/9");
+        workspace.stop().await;
+    });
+}
+
+#[test]
+fn the_primary_checkout_has_a_pull_request_only_off_the_base_branch() {
+    run(async {
+        let mut workspace = Workspace::start("", true).await;
+        install_program(&workspace.home.join("bin"), "gh", GH);
+        let all = WorktreePullRequestsRequest::default();
+        let on_base = call::<WorktreePullRequests>(&mut workspace.peer, &all).await;
+        assert!(on_base.found.is_empty() && on_base.unknown.is_empty());
+        assert!(!workspace.home.join("gh-ran").exists(), "gh was asked");
+
+        workspace.git(&["checkout", "--quiet", "-b", "topic"]);
+        let report = call::<WorktreePullRequests>(&mut workspace.peer, &all).await;
+        let [pull] = report.found.as_slice() else {
+            panic!("{report:?}");
+        };
+        let root = workspace.root.to_str().unwrap().to_owned();
+        assert_eq!((pull.number, &pull.path), (9, &FilePath::Utf8(root)));
+        workspace.stop().await;
+    });
+}
+
+/// A stand-in for `gh` that prints the file of the asked name.
+const RECORDED: &str = r#"case "$1 $2" in
+"pr view") if [ -e "$HOME/pulls/$3" ]; then cat "$HOME/pulls/$3"
+elif [ -e "$HOME/offline" ]; then echo 'error connecting to api.github.com' >&2; exit 1
+else echo "no pull requests found for branch \"$3\"" >&2; exit 1; fi ;;
+*) exit 1 ;;
+esac"#;
+
+#[test]
+fn checks_and_later_commits_of_a_pull_request_are_told_and_silence_is_unknown() {
+    run(async {
+        let mut workspace = Workspace::start("", true).await;
+        let topic = start(&mut workspace, "topic").await;
+        let other = start(&mut workspace, "other").await;
+        install_program(&workspace.home.join("bin"), "gh", RECORDED);
+        let pulls = workspace.home.join("pulls");
+        fs::create_dir(&pulls).unwrap();
+        let folder = path(&topic);
+        let head = workspace.git(&["rev-parse", "topic"]).trim().to_owned();
+        for message in ["Later 1", "Later 2"] {
+            workspace.git(&[
+                "-C",
+                &folder,
+                "commit",
+                "--quiet",
+                "--allow-empty",
+                "-m",
+                message,
+            ]);
+        }
+        let record = |head: &str, checks: &str| {
+            let text = format!(
+                r#"{{"number":7,"state":"MERGED","url":"https://github.com/o/r/pull/7","isDraft":false,"headRefOid":"{head}","statusCheckRollup":{checks}}}"#
+            );
+            fs::write(pulls.join("topic"), text).unwrap();
+        };
+        let all = WorktreePullRequestsRequest::default();
+        let (passed, skipped, running, failed, status) = (
+            r#"{"status":"COMPLETED","conclusion":"SUCCESS"}"#,
+            r#"{"status":"COMPLETED","conclusion":"SKIPPED"}"#,
+            r#"{"status":"IN_PROGRESS","conclusion":""}"#,
+            r#"{"status":"COMPLETED","conclusion":"FAILURE"}"#,
+            r#"{"state":"SUCCESS"}"#,
+        );
+        for (checks, expected) in [
+            ("null".to_owned(), None),
+            ("[]".to_owned(), None),
+            (
+                format!("[{passed},{skipped},{status}]"),
+                Some(PullRequestChecks::Passing),
+            ),
+            (
+                format!("[{passed},{running}]"),
+                Some(PullRequestChecks::Pending),
+            ),
+            (
+                format!("[{running},{failed},{passed}]"),
+                Some(PullRequestChecks::Failing),
+            ),
+        ] {
+            record(&head, &checks);
+            let report = call::<WorktreePullRequests>(&mut workspace.peer, &all).await;
+            assert_eq!(report.unknown, [], "gh says that there is none");
+            let [pull] = report.found.as_slice() else {
+                panic!("{report:?}");
+            };
+            assert_eq!((pull.checks, pull.ahead), (expected, Some(2)), "{checks}");
+        }
+
+        // Nobody fetched that commit.
+        record(&"1".repeat(40), "[]");
+        fs::write(workspace.home.join("offline"), "").unwrap();
+        let report = call::<WorktreePullRequests>(&mut workspace.peer, &all).await;
+        assert_eq!(report.found[0].ahead, None);
+        assert_eq!(report.unknown, [FilePath::Utf8(path(&other))]);
+        let only = WorktreePullRequestsRequest {
+            only: Some([path(&topic)].into()),
+            ..all
+        };
+        let report = call::<WorktreePullRequests>(&mut workspace.peer, &only).await;
+        assert_eq!((report.found.len(), report.unknown.len()), (1, 0));
         workspace.stop().await;
     });
 }

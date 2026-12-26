@@ -8,9 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
-- The canvas in the Rust desktop shows areas and notes: an area with its name, color and worktree around what lies in it, a note with its text and who wrote it. The minimap and Zoom to Fit include them.
-- New Note and New Area in the Rust desktop, from the canvas menu, the toolbar, the command palette or a shortcut you choose in Settings. Notes and areas are selected, moved, resized, written in place, colored, deleted and brought back like panels. An area goes around what is selected and moves with all it holds. Deleting one asks whether what is in it goes too.
-- An area in the Rust desktop can be bound to a worktree: it takes its color, and terminals and agents started in it work there.
+- The canvas in the Rust desktop shows areas and notes: an area with its name and worktree around what lies in it, a note with its text and who wrote it. The minimap and Zoom to Fit include them.
+- New Note and New Area in the Rust desktop, from the canvas menu, the toolbar, the command palette or a shortcut you choose in Settings. Notes and areas are selected, moved, resized, written in place, deleted and brought back like panels. An area goes around what is selected and moves with all it holds. Deleting one asks whether what is in it goes too.
+- An area in the Rust desktop can be bound to a worktree: it shows the color of the worktree, its panels move there after one question about work that would be lost, and new panels and agents in it start there. Areas and notes have no color of their own.
 - An area in the Rust desktop shows how many of its agents work and wait and how many lines they changed. A click on the lines opens a Review of only this area.
 - Send to Agent in the menu of a note in the Rust desktop hands its text to an agent as a prompt.
 - New panels, notes and areas in the Rust desktop go to better spots: beside what they belong to, clear of notes, areas and connections, and into the area you work in, which grows when it is full. While you pick a spot, A puts an area around things that belong together.
@@ -43,7 +43,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - In Review of the Rust desktop, the arrow keys, Home, End, Enter and Space move through the changes and open and close them, and Escape leaves the search.
 - Review in the Rust desktop can be read again with "Refresh Review" in the command palette. The list stays while it loads, and a diff that cannot be read says so below its own file.
 - Review in the Rust desktop shows the edits of one terminal when you point at that terminal or press its number. The changes of an agent open in a new Review panel or in one that is already open, wherever you choose. The choice is stored with the panel, so other windows and a restart show the same.
-- Review in the Rust desktop records the edits of Claude Code, Codex, OpenCode and Pi alike, also those of OpenCode's sub-agents and of large files. Line counts appear only when the agent reported enough to know them.
+- Review in the Rust desktop lists everything that changed in the checkout while Claude Code, Codex, OpenCode or Pi ran a tool, also through a shell command, a script or a sub-agent, and each edit names its tool. A file that two agents could have written is listed for both and says so. This needs a Git repository, which is only read. Edits recorded before stay readable.
 - Usage history in the Rust runtime also counts the sessions in the default folder of each agent, not only those of profiles with a folder of their own.
 - Review in the Rust desktop shows when an agent made an edit, whether Git still has it uncommitted or in which commit it is, with the message, and its added and removed lines. Diffs have the line numbers of the file. The whole history is kept, not the last 128 edits, and an edit may be up to 1 MiB. A change that was taken back leaves the history. Edits recorded by an earlier version stay readable.
 - An open workspace of the Rust desktop keeps trying to reconnect for as long as it is open, at least every 30 seconds. After sleep or a network change it checks its connection at once. A runtime on this Mac that died starts again by itself.
@@ -61,6 +61,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - The row of an open workspace in the Rust desktop's sidebar has a Share button, or a mark once others on the network can join, and says why the workspace is not connected. Only a click on the name of the shown workspace renames it; its tooltip has the folder's path.
 - The menu of every open workspace in the Rust desktop's sidebar shares it, opens its settings and closes its panels, and the palette lists the same actions for the shown workspace. Shift-Command-S shares it.
 - The workspace picker in the Rust desktop has the keyboard at once, lists every remembered workspace with those shared with you as a group of their own, and asks before it forgets one. While a pairing code is tried the picker says Joining, and the code stays when it fails.
+- The Rust desktop's Browser saves downloads in the Downloads folder, also from a workspace on another machine. Its popover shows how far each one is and can cancel it, and nothing is opened by itself.
+- Files and pictures can be dropped on a page or pasted into it in the Rust desktop's Browser, up to 16 files and 32 MB.
+- Logins in the Rust desktop's Browser last over a restart. A signed build keeps the key of the cookies in its own Keychain item.
+- Video and audio in VP9, VP8, AV1, Opus and MP3 play with sound in the Rust desktop's Browser, and a page can fill its panel; Escape leaves it. H.264 and AAC do not play.
 - The Rust desktop's Browser opens public websites, with their redirects, web sockets and files from other hosts. `localhost` stays the machine of the workspace. Private addresses of this Mac's network open only in a workspace on this Mac.
 - A site whose certificate has expired, belongs to another site or comes from an unknown authority does not open in the Rust desktop's Browser. The page says which it is.
 - Websites in the Rust desktop's Browser cannot lead a page to files of this Mac, and get no camera, microphone, location, clipboard or notifications.
@@ -413,10 +417,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Changed
 
+- Closing a canvas, a window or several panels in the Rust desktop asks one question for everything that would be lost, such as "Open work: 1 running program and 1 editor with unsaved edits." Save and Close saves the files first. When a save fails, or when new work started while the question was open, nothing closes and Cate says why.
+- Discarding a worktree in the Rust desktop names the running programs and unsaved files of its panels in its one question. Removing the entry of a missing worktree asks only when its panels would lose something.
 - Menus in the Rust desktop show the digit that picks a row, while the menu has the keyboard. A submenu has the keys as soon as the pointer opens it, a press on a heading or a button leaves them with the menu, and Tab in a field of a menu goes to its next control instead of closing it.
 - The canvas toolbar in the Rust desktop has one button for the select and the hand tool, which shows the tool in use. Its popups get at most 520 points high and scroll, close with their button and while something is dragged out of them, and keep a narrow toolbar open. A question in the worktrees popup stays until it is answered.
 - A new panel dragged out of the canvas toolbar of the Rust desktop shows its frame with its title in the place and size it gets, snapped to the grid unless Option is held. Escape, the toolbar and everything beside the canvas take it back.
-- The custom viewport of the Browser menu and the scrollback setting in the Rust desktop round what is typed to whole numbers, and the viewport is also applied when you leave its field.
+- Pages in the Rust desktop's Browser scroll and answer more smoothly, and tabs behind others use less memory.
+- A tab of the Rust desktop's Browser that went behind before its title came takes the title all the same.
+- Pages hear the language of your Mac in the Rust desktop's Browser. A page may use its own cookies inside another page and save several files; every other permission stays refused.
+- A page sent to a window of the Rust desktop that is covered or minimized loads there, and a page an agent works on keeps drawing out of sight for two minutes after its last command.
+- The Viewport menu of the Rust desktop's Browser has Width and Height for every size, saved with Enter or on leaving the field.
+- The custom viewport of the Browser menu and the scrollback setting in the Rust desktop round what is typed to whole numbers.
 - With several panels selected in the Rust desktop, the menu of a tab offers "Delete Selection". Closing buttons are muted, and every icon button has a label with its name.
 - Everything on the canvas of the Rust desktop scales with its zoom, as in Electron: tabs, titles, icons, borders and shadows of a panel, its content, connections with their ports, and the places offered for a new panel. Text breaks its lines alike at every zoom, and menus and labels keep their size.
 - Everything in the Rust desktop that names a checkout uses its label, else its branch, else its folder, also in the Repository view and in paired workspaces.
@@ -442,6 +453,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Fixed
 
+- Resting on another toolbar button in the Rust desktop no longer replaces the Worktrees menu while it asks a question, and its rows are in the order of their paths.
+- Discarding a worktree in the Rust desktop always closes its panels. The setting that moved them to the main checkout instead is gone.
+- Dismissing a recent screenshot in the Rust desktop no longer opens it as well.
+- An Editor that opens while the workspace is busy with other files waits for it instead of showing an error.
+- Setting up another computer names a wrong Cate version there instead of a broken transfer.
+- Update of a worktree in the Rust desktop takes the base branch as origin has it now and says how many commits it is behind. Fetch works without a remote named origin, and is no error without any remote.
+- Review branch in the Rust desktop shows what the current branch would bring into the picked one, as in Electron. Before, it showed the opposite.
+- The Worktrees menu of the Rust desktop has one line per worktree, which says the one thing that matters about its work: its pull request and checks, uncommitted files, or what there is to pull, push or publish. Pointing at a line shows its buttons, and its menu starts with the next step. The arrow keys, Enter and digits work, and merged worktrees collapse into one line that cleans them all up.
+- "New worktree…" in the Rust desktop is one field over one list: type a name for a new branch, or find a branch or pull request and open it. One that has a worktree already takes you there, and a worktree's menu starts a new one from its branch.
+- The Worktrees menu of the Rust desktop fetches from the remote when it opens, at most once a minute, and says when that failed. It can pull the base branch, show a branch's changes in Cate and copy a worktree's path.
+- Focusing a worktree on the canvas of the Rust desktop covers the other panels in the canvas color, so nothing shines through them. Moving a panel to another worktree ends the focus.
+- New worktrees in the Rust desktop get colours that differ more: green, magenta, blue, yellow, red and cyan come before any bright shade, and a freed colour comes again first.
+- Discarding worktrees in the Rust desktop counts the commits that are really lost: a commit on two of them is named when both go, and what a merged pull request holds is not, also when it was squashed.
+- A new worktree in the Rust desktop starts from the default branch of origin when no branch is picked, not from what the main checkout shows, and its branch does not follow the one it started from.
+- Changes of a linked worktree in the Rust desktop no longer says at times that "Git repository data could not be verified" while a file is staged or another program adds one.
+- Merging a worktree in the Rust desktop goes to the base branch, in the checkout that is on it. Before, it went to whatever branch the main checkout showed. If no checkout is on the base, the question says that the main checkout will switch.
+- Push and Publish in the Rust desktop send a branch to its own branch on the remote. For a worktree made from a pull request that is the pull request's branch, also in a fork. A branch that only started from another one, such as main, is never pushed there, and a fork that takes no pushes says so.
+- Letters typed while a terminal of the Rust desktop returns from its history are no longer lost, also right after its search closes.
 - A page with an alert or an invalid form field no longer ends the page host of the Rust desktop's Browser, and page text cannot reach the host's private stream. A page that loads slowly no longer holds up the other pages.
 - Pages in the Rust desktop's Browser are laid out in the size Electron gives them and drawn at the display's full resolution. Before, text was tiny on a Retina display, and the Mobile and Desktop sizes were blurred. They keep their layout while the canvas zooms, and their picture while a panel is resized.
 - Animations in the Rust desktop's Browser are drawn as fast as the page draws them, instead of 15 times a second.

@@ -9,12 +9,13 @@ pub use key_press::{
     encode_copied_len,
 };
 pub use page_events::{
-    ANSWER_PAGE_REQUEST, MAX_OPENED_PAGES, MAX_PAGE_ANSWER_BYTES, MAX_PAGE_CHOICE_CHARS,
-    MAX_PAGE_CHOICES, MAX_PAGE_MESSAGE_CHARS, MAX_PAGE_MOUSE_EVENTS, MAX_PAGE_PROXY_BYTES,
-    MAX_PAGE_STATE_BYTES, MOUSE_PAGE, OpenedPage, PAGE_MOUSE_BYTES, PAGE_STATE, PageAnswer,
-    PageArea, PageAsk, PageChoice, PageLoad, PageMouse, PageMouseAction, PageMouseButton,
-    PageProxy, PageProxyLogin, PageReply, PageRequest, PageState, SET_PAGE_PROXY, SHOW_PAGE,
-    STOP_PAGE, TAKE_OPENED_PAGE, page_text,
+    ANSWER_PAGE_REQUEST, CANCEL_PAGE_DOWNLOAD, GIVE_PAGE_FILES, MAX_OPENED_PAGES,
+    MAX_PAGE_ANSWER_BYTES, MAX_PAGE_CHOICE_CHARS, MAX_PAGE_CHOICES, MAX_PAGE_MESSAGE_CHARS,
+    MAX_PAGE_MOUSE_EVENTS, MAX_PAGE_PROXY_BYTES, MAX_PAGE_STATE_BYTES, MOUSE_PAGE, OpenedPage,
+    PAGE_DOWNLOADS, PAGE_MOUSE_BYTES, PAGE_STATE, PAGE_TITLE, PageAnswer, PageArea, PageAsk,
+    PageChoice, PageDownload, PageDownloadState, PageFilesUse, PageLoad, PageMouse,
+    PageMouseAction, PageMouseButton, PageProxy, PageProxyLogin, PageReply, PageRequest, PageState,
+    SAVE_DOWNLOADS_IN, SET_PAGE_PROXY, SHOW_PAGE, STOP_PAGE, TAKE_OPENED_PAGE, page_text,
 };
 pub use pdf_interaction::{
     MAX_PDF_INTERACTION_PAYLOAD_BYTES, PdfInteractionRequest, PdfInteractionTarget,
@@ -151,6 +152,11 @@ pub const MAX_PAGE_SCRIPT_RESULT_BYTES: usize = 1024 * 1024;
 pub const MAX_PDF_COPY_BYTES: usize = 64 * 1024;
 pub const PAGE_FAVICON_SIDE: u32 = 32;
 pub const PAGE_FAVICON_BYTES: usize = PAGE_FAVICON_SIDE as usize * PAGE_FAVICON_SIDE as usize * 4;
+/// In the number of the slot that the host names on its events: not only the
+/// picture is new, but what `PAGE_STATE` and the other questions tell.
+pub const PAGE_STATE_NEWS: u64 = 1 << 63;
+/// Named instead of a slot: `PAGE_DOWNLOADS` has something new.
+pub const PAGE_DOWNLOADS_NEWS: u64 = u64::MAX;
 pub const PAGE_SLOT_BYTES: usize = 8;
 /// The pages one host keeps, also those of tabs behind others. As many tabs as
 /// four full Browser panels have.

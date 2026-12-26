@@ -1,13 +1,14 @@
 use super::browser_history::{BrowserHistory, HistoryNavigation};
+use crate::native_ui::browser_downloads::LocalDownload;
 use crate::native_ui::browser_favicons::FaviconObservation;
 use crate::native_ui::browser_tabs::web_url;
 use crate::native_ui::layout_session::edit_browser_panel;
 use cate_client::{DocumentConnectionId, LocalEditId};
 use cate_desktop::{
-    BrowserPagePull, DesktopBrowserPageSource, DesktopPdfPreview, DesktopWorkspaceConnection,
-    DesktopWorkspaces, FrameDemand, LoopbackDial, MacosPageImport, MacosPageRelease, PageConnector,
-    PageLaunch, PageNews, PageScrollOutcome, PageSetup, PdfInteractionOutcome, PdfPageAction,
-    browser_page_error_context,
+    BrowserDownloadFile, BrowserPagePull, DesktopBrowserPageSource, DesktopPdfPreview,
+    DesktopWorkspaceConnection, DesktopWorkspaces, FrameDemand, LoopbackDial, MacosPageImport,
+    PageConnector, PageLaunch, PageNews, PageScrollOutcome, PageSetup, PdfInteractionOutcome,
+    PdfPageAction, SavedByPage, browser_page_error_context, prepare_browser_download_file,
 };
 use cate_model::{
     BrowserPanelState, BrowserTabOperation, Document, EpochId, MAX_BROWSER_VIEWPORT_SIDE,
@@ -18,9 +19,9 @@ use cate_protocol::{
     browser_host::{
         MAX_PAGE_FILES, MAX_PAGE_FILES_BYTES, MAX_PAGE_MOUSE_EVENTS, MAX_PAGE_SCALE_MILLIS,
         MAX_PAGE_SCROLL_DELTA, MAX_RETAINED_PAGE_SLOTS, MIN_PAGE_SCALE_MILLIS, OpenedPage,
-        PageAnswer, PageHistoryDirection, PageHistoryState, PageKey, PageKeyPress, PageKeyUse,
-        PageMouse, PageMouseAction, PageMouseButton, PageReply, PageState, page_zoom_millis,
-        valid_page_key_text,
+        PageAnswer, PageDownloadState, PageFilesUse, PageHistoryDirection, PageHistoryState,
+        PageKey, PageKeyPress, PageKeyUse, PageMouse, PageMouseAction, PageMouseButton, PageReply,
+        PageState, page_zoom_millis, valid_page_key_text,
     },
     browser_password_rpc::SavedLogin,
     file_rpc::{FilePath, FileSourcePage},
@@ -47,7 +48,7 @@ use tokio::{
 pub(in crate::native_ui) use login_form::AutofillOffer;
 
 const PASSWORD_RPC_DEADLINE: Duration = Duration::from_secs(2);
-const COPY_DEADLINE: Duration = Duration::from_secs(5);
+const SHOW_DEADLINE: Duration = Duration::from_secs(5);
 /// Between attempts while another window has the host.
 const BUSY_RETRY: Duration = Duration::from_millis(60);
 const AUTOMATION_DRAW_GRACE: Duration = Duration::from_secs(120);
@@ -116,7 +117,8 @@ impl BrowserCanvasDemand {
 pub(in crate::native_ui) struct BrowserFrameImport {
     pub demand: BrowserCanvasDemand,
     pub import: MacosPageImport,
-    pub reply: oneshot::Sender<io::Result<MacosPageRelease>>,
+    /// Whether it is shown.
+    pub reply: oneshot::Sender<bool>,
 }
 
 pub(in crate::native_ui) enum BrowserUpdate {
@@ -212,12 +214,25 @@ pub(super) struct BrowserPages {
     pdf_demand: Option<BrowserCanvasDemand>,
     job: Option<Job>,
     pages: BTreeMap<PanelId, PageWork>,
+    /// The tab and address each Browser last asked a page of.
+    went: BTreeMap<PanelId, (u64, u64)>,
     arriving: VecDeque<ArrivingPage>,
     last_scheduled: Option<PanelId>,
     supports_slots: Option<bool>,
     news: Option<PageNews>,
+    /// What pages saved on this device since the workspace opened.
+    downloads: Vec<LocalDownload>,
+    /// The host and its news of downloads that these are from.
+    downloads_seen: (u64, u64),
+    cancelled_downloads: Vec<(u64, u64)>,
+    /// Finished ones for the workspace.
+    finished_downloads: Vec<((u64, u64), BrowserDownloadFile)>,
     /// Tabs whose pages the host draws for this window.
-    drawn: BTreeSet<(PanelId, u64)>,
+    drawn: BTreeMap<(PanelId, u64), BrowserCanvasDemand>,
+    /// Tabs behind others, whose pages go on.
+    behind: Vec<Behind>,
+    /// Pages an agent works on go on out of sight until then.
+    automated: BTreeMap<(PanelId, u64), Instant>,
     generation: u64,
     /// The page operation the running job performs.
     driving: Option<u64>,
@@ -243,6 +258,14 @@ impl ArrivingPage {
     }
 }
 
+struct Behind {
+    demand: BrowserCanvasDemand,
+    url: String,
+    /// The news its title was asked for.
+    asked: Option<u64>,
+    title: Option<String>,
+}
+
 #[derive(Default)]
 struct PageWork {
     refresh: RefreshSchedule,
@@ -261,6 +284,8 @@ struct PageWork {
     title: Option<(PagePull, String)>,
     driven: Option<driven::DrivenInput>,
     automation_draw_until: Option<Instant>,
+    /// The page went elsewhere, so it loads even if nobody sees it.
+    arriving: bool,
     settled: Vec<(u64, PageOperationOutcome)>,
 }
 
@@ -292,7 +317,15 @@ pub(super) enum JobOutcome {
     Driven(u64, PageScrollOutcome, bool),
     /// A semantic page operation's result (snapshot, find, click by id...).
     Answered(u64, cate_protocol::browser_data_rpc::PageOperationResult),
+    /// What the pages of this host save, with its news they belong to.
+    Downloads(
+        (u64, u64),
+        Vec<SavedByPage>,
+        Vec<(u64, BrowserDownloadFile)>,
+    ),
     Hidden,
+    /// The title of a tab behind others.
+    Title(BrowserCanvasDemand, Option<String>),
     Retired,
 }
 
@@ -460,6 +493,32 @@ struct PendingFill {
 pub(in crate::native_ui) enum PagePicked {
     Reply(PageReply),
     Files(Vec<PathBuf>),
+    /// Without a request, and with a place in the page.
+    Given(PageFilesUse, (u16, u16), GivenFiles),
+}
+
+#[derive(Clone)]
+pub(in crate::native_ui) enum GivenFiles {
+    Paths(Vec<PathBuf>),
+    /// A picture that is no file, with the ending of its kind.
+    Picture(String, Arc<Vec<u8>>),
+}
+
+impl GivenFiles {
+    async fn read(&self, used: PageFilesUse) -> io::Result<Vec<(String, Vec<u8>)>> {
+        match self {
+            // Until they are dropped, the page only learns of them.
+            Self::Paths(paths) if used == PageFilesUse::Over => Ok(paths
+                .iter()
+                .take(MAX_PAGE_FILES)
+                .filter_map(|path| Some((path.file_name()?.to_str()?.to_owned(), Vec::new())))
+                .collect()),
+            Self::Paths(paths) => read_files(paths).await,
+            Self::Picture(ending, bytes) => {
+                Ok(vec![(format!("image.{ending}"), bytes.as_ref().clone())])
+            }
+        }
+    }
 }
 
 pub(super) struct QueuedAnswer {
@@ -492,6 +551,13 @@ impl QueuedAnswer {
                         .await?
                 }
             },
+            PagePicked::Given(used, at, files) => {
+                let (used, files) = match files.read(*used).await {
+                    Ok(files) => (*used, files),
+                    Err(_) => (PageFilesUse::Leave, Vec::new()),
+                };
+                source.give_files(launch, frame, used, *at, files).await?
+            }
         };
         if outcome == PageScrollOutcome::Busy {
             tokio::time::sleep(BUSY_KEY_RETRY).await;
@@ -733,7 +799,7 @@ async fn unavailable(
 ) {
     if let Some(updates) = updates {
         let _ = timeout(
-            COPY_DEADLINE,
+            SHOW_DEADLINE,
             updates.send(BrowserUpdate::Unavailable {
                 demand: demand.clone(),
                 retained_pdf,
@@ -757,14 +823,16 @@ impl PageWork {
         if self.driven.is_some() {
             self.automation_draw_until = Some(now + AUTOMATION_DRAW_GRACE);
         }
+        self.arriving &= !self.refresh.changed_only;
         self.refresh.set_drawing(
-            visible || self.automation_draw_until.is_some_and(|until| now < until),
+            visible || self.arriving || self.automation_draw_until.is_some_and(|until| now < until),
             now,
         );
     }
 
     fn observe(&mut self, active: Option<(&BrowserCanvasDemand, &str)>, now: Instant) {
         if self.refresh.demand.as_ref() != active.map(|(demand, _)| demand) {
+            self.arriving = self.refresh.demand.is_some();
             self.automation_draw_until = None;
             self.autofill_offer = None;
             self.autofill = None;
@@ -1432,9 +1500,20 @@ impl BrowserPages {
     }
 
     pub(super) fn answer(&mut self, demand: BrowserCanvasDemand, id: u64, picked: PagePicked) {
-        if let Some(work) = self.pages.get_mut(&demand.panel)
-            && work.answers.len() < MAX_PENDING_ANSWERS
-        {
+        if let Some(work) = self.pages.get_mut(&demand.panel) {
+            // The page only needs the last place of a drag. It needs that one
+            // before the drop, to say whether it takes the files there.
+            if matches!(
+                picked,
+                PagePicked::Given(PageFilesUse::Over | PageFilesUse::Leave, ..)
+            ) && let Some(QueuedAnswer { picked: last, .. }) = work.answers.back()
+                && matches!(last, PagePicked::Given(PageFilesUse::Over, ..))
+            {
+                work.answers.pop_back();
+            }
+            if work.answers.len() >= MAX_PENDING_ANSWERS {
+                return;
+            }
             work.answers.push_back(QueuedAnswer { demand, id, picked });
         }
     }
@@ -1542,13 +1621,20 @@ impl BrowserPages {
             reports.append(&mut work.settled);
             active.is_some() || work.navigation.is_some()
         });
+        self.observe_behind(connection, &active);
         self.route_operations(connection, &active).await;
         for (demand, _) in &active {
             let drawing = pdf_demand.is_some() || visible.contains(&demand.panel);
-            self.pages
+            let at = (demand.tab, demand.navigation);
+            let moved = self.went.insert(demand.panel.clone(), at);
+            let work = self
+                .pages
                 .get_mut(&demand.panel)
-                .expect("observed page work")
-                .observe_drawing(drawing, now);
+                .expect("observed page work");
+            // Also when nobody sees it: the window may have let go of the page
+            // before in between, as it does for a new address.
+            work.arriving |= moved.is_some_and(|before| before != at);
+            work.observe_drawing(drawing, now);
         }
         if let Some(client) = connection.client() {
             if self.history.pending_panel().is_none()
@@ -1572,21 +1658,36 @@ impl BrowserPages {
             if let Some((page, title)) = observation {
                 self.history
                     .loaded(client, &page.demand, &page.url, Some(title));
+            } else if self.history.can_report_another_title()
+                && let Some(page) = self.behind.iter_mut().find(|page| page.title.is_some())
+            {
+                let title = page.title.take();
+                self.history.loaded(client, &page.demand, &page.url, title);
             }
         }
         let history_panel = self.history.pending_panel().or(self.history.title_panel());
-        let history_demand = history_panel.and_then(|panel| {
+        let history_demand_in_front = history_panel.and_then(|panel| {
             active
                 .iter()
                 .find_map(|(demand, _)| (&demand.panel == panel).then_some(*demand))
         });
+        let behind = self.history.title_demand().and_then(|demand| {
+            let mut behind = self.behind.iter().map(|page| &page.demand);
+            behind.find(|page| self.history.pending_panel().is_none() && *page == demand)
+        });
+        let history_demand = behind.cloned();
+        let history_demand = history_demand.as_ref().or(history_demand_in_front);
         self.history
             .reconcile(connection.client_mut(), history_demand, focus.as_ref());
 
         let Some(frames) = frames.filter(|_| normal_step && self.job.is_none()) else {
             return;
         };
-        if let Some(job) = self.hide_job(&active) {
+        if let Some(job) = self
+            .hide_job(&active)
+            .or_else(|| self.downloads_job())
+            .or_else(|| self.title_job())
+        {
             self.job = Some(job);
             return;
         }
@@ -1659,7 +1760,8 @@ impl BrowserPages {
                     .map(|page| page.id),
             };
             if pdf.is_none() {
-                self.drawn.insert((demand.panel.clone(), demand.tab));
+                self.drawn
+                    .insert((demand.panel.clone(), demand.tab), demand.clone());
             }
             self.job = Some(Job {
                 demand: Some(demand.clone()),
@@ -1683,6 +1785,7 @@ impl BrowserPages {
                 .values()
                 .filter(|work| work.navigation.is_none())
                 .filter_map(|work| work.refresh.next_draw())
+                .chain(self.automated.values().copied())
                 .min()
         } else {
             None
@@ -1952,6 +2055,18 @@ impl BrowserPages {
                             work.refresh.due = Some(Instant::now());
                         }
                     }
+                    Ok(JobOutcome::Title(demand, title)) => {
+                        if let Some(page) =
+                            self.behind.iter_mut().find(|page| page.demand == demand)
+                        {
+                            page.title = title;
+                        }
+                    }
+                    Ok(JobOutcome::Downloads(news, saved, finished)) => {
+                        self.note_downloads(news, saved);
+                        self.finished_downloads
+                            .extend(finished.into_iter().map(|(id, file)| ((news.0, id), file)));
+                    }
                     Ok(
                         JobOutcome::Input
                         | JobOutcome::Key(..)
@@ -1964,6 +2079,7 @@ impl BrowserPages {
             Event::News(true) => self.note_news(),
             Event::News(false) => {
                 self.news = None;
+                self.lose_downloads();
                 let now = Instant::now();
                 for work in self.pages.values_mut() {
                     work.refresh.request_first_frame(now);
@@ -1986,20 +2102,134 @@ impl BrowserPages {
         }
     }
 
+    /// Asks for the title of a page behind others once it has news.
+    fn title_job(&mut self) -> Option<Job> {
+        let (host, news) = (self.host.as_ref()?, self.news.as_ref()?);
+        let (page, revision) = self.behind.iter_mut().find_map(|page| {
+            let revision = news.revision(&page.demand.panel, page.demand.tab);
+            (page.asked != Some(revision)).then_some((page, revision))
+        })?;
+        page.asked = Some(revision);
+        let demand = page.demand.clone();
+        let (source, launch) = (Arc::clone(&host.source), host.connector.page_launch());
+        Some(Job {
+            demand: None,
+            task: tokio::spawn(async move {
+                let title = source.title(&launch, &demand.panel, demand.tab).await?;
+                Ok(JobOutcome::Title(demand, title))
+            }),
+        })
+    }
+
+    /// Forgets tabs that came to the front, went elsewhere or are closed.
+    fn observe_behind(
+        &mut self,
+        connection: &DesktopWorkspaceConnection,
+        active: &[(&BrowserCanvasDemand, String)],
+    ) {
+        let now = Instant::now();
+        for (page, demand) in &self.drawn {
+            if !self.behind.iter().any(|known| known.demand == *demand) {
+                self.behind.push(Behind {
+                    demand: demand.clone(),
+                    url: String::new(),
+                    asked: None,
+                    title: None,
+                });
+            }
+            if tab_url(connection, demand).is_none() {
+                self.automated.remove(page);
+            }
+        }
+        self.automated.retain(|_, until| now < *until);
+        self.behind.retain_mut(|page| {
+            let front = active.iter().any(|(demand, _)| {
+                demand.panel == page.demand.panel && demand.tab == page.demand.tab
+            });
+            let url = tab_url(connection, &page.demand).filter(|_| !front);
+            page.url = url.unwrap_or_default();
+            !page.url.is_empty()
+        });
+    }
+
+    pub(super) fn downloads(&self) -> &[LocalDownload] {
+        &self.downloads
+    }
+
+    pub(super) fn take_finished_downloads(&mut self) -> Vec<((u64, u64), BrowserDownloadFile)> {
+        std::mem::take(&mut self.finished_downloads)
+    }
+
+    pub(super) fn cancel_download(&mut self, key: (u64, u64)) {
+        self.cancelled_downloads.push(key);
+    }
+
+    /// Asks the host for its downloads once they changed.
+    fn downloads_job(&mut self) -> Option<Job> {
+        let (host, news) = (self.host.as_ref()?, self.news.as_ref()?.downloads());
+        let cancel: Vec<_> = std::mem::take(&mut self.cancelled_downloads)
+            .into_iter()
+            .filter_map(|(host, id)| (host == news.0).then_some(id))
+            .collect();
+        if cancel.is_empty() && (news.1 == 0 || self.downloads_seen == news) {
+            return None;
+        }
+        let (source, launch) = (Arc::clone(&host.source), host.connector.page_launch());
+        Some(Job {
+            demand: None,
+            task: tokio::spawn(async move {
+                let downloads = source.downloads(&launch, &cancel).await?;
+                let mut finished = Vec::new();
+                for SavedByPage { download, .. } in downloads.iter().filter(|one| one.ends_here) {
+                    // A larger one stays on this device only.
+                    if let Ok(file) = std::fs::File::open(&download.path)
+                        && let Ok(file) = prepare_browser_download_file(
+                            file,
+                            download.url.clone(),
+                            download.filename.clone(),
+                        )
+                        .await
+                    {
+                        finished.push((download.id, file));
+                    }
+                }
+                Ok(JobOutcome::Downloads(news, downloads, finished))
+            }),
+        })
+    }
+
+    fn note_downloads(&mut self, (host, news): (u64, u64), saved: Vec<SavedByPage>) {
+        self.downloads_seen = (host, news);
+        for SavedByPage {
+            panel, download, ..
+        } in saved
+        {
+            let key = (host, download.id);
+            match self.downloads.iter_mut().find(|known| known.key == key) {
+                Some(known) => known.download = download,
+                None => self.downloads.push(LocalDownload {
+                    key,
+                    panel,
+                    download,
+                }),
+            }
+        }
+        LocalDownload::forget_old(&mut self.downloads);
+    }
+
+    /// Their host is gone.
+    fn lose_downloads(&mut self) {
+        for LocalDownload { download, .. } in &mut self.downloads {
+            if download.state == PageDownloadState::Progressing {
+                download.state = PageDownloadState::Interrupted;
+            }
+        }
+    }
+
     /// Tells the host about a page this window showed and no longer shows.
     fn hide_job(&mut self, active: &[(&BrowserCanvasDemand, String)]) -> Option<Job> {
         let host = self.host.as_ref()?;
-        let hidden = self.drawn.iter().find(|(panel, tab)| {
-            !active.iter().any(|(demand, _)| {
-                demand.panel == *panel
-                    && demand.tab == *tab
-                    && self
-                        .pages
-                        .get(panel)
-                        .is_some_and(|work| !work.refresh.suspended)
-            })
-        });
-        let (panel, tab) = hidden.cloned()?;
+        let (panel, tab) = self.next_hidden(active, Instant::now())?;
         self.drawn.remove(&(panel.clone(), tab));
         let (source, launch) = (Arc::clone(&host.source), host.connector.page_launch());
         Some(Job {
@@ -2011,6 +2241,29 @@ impl BrowserPages {
                     .map(|()| JobOutcome::Hidden)
             }),
         })
+    }
+
+    /// A tab the host draws though nobody sees it and no agent works on it.
+    fn next_hidden(
+        &self,
+        active: &[(&BrowserCanvasDemand, String)],
+        now: Instant,
+    ) -> Option<(PanelId, u64)> {
+        let shown = |panel: &PanelId, tab: u64| {
+            let mut active = active.iter().map(|(demand, _)| demand);
+            active.any(|demand| demand.panel == *panel && demand.tab == tab)
+                && self
+                    .pages
+                    .get(panel)
+                    .is_some_and(|work| !work.refresh.suspended)
+        };
+        let mut drawn = self.drawn.keys();
+        drawn
+            .find(|page| {
+                let automated = self.automated.get(page).is_some_and(|until| now < *until);
+                !automated && !shown(&page.0, page.1)
+            })
+            .cloned()
     }
 
     fn is_current(
@@ -2105,6 +2358,8 @@ impl BrowserPages {
         self.supports_slots = None;
         self.news = None;
         self.drawn.clear();
+        self.behind.clear();
+        self.automated.clear();
         self.last_scheduled = None;
         for work in self.pages.values_mut() {
             let _ = work.navigation_step(connection, None, None, false);
@@ -2150,6 +2405,17 @@ impl Drop for BrowserPages {
             job.task.abort();
         }
     }
+}
+
+/// The address of a tab whose page is still the one of `demand`.
+fn tab_url(
+    connection: &DesktopWorkspaceConnection,
+    demand: &BrowserCanvasDemand,
+) -> Option<String> {
+    let projection = connection.client()?.session().core().projection()?;
+    let panel = browser_panel(&projection.confirmed().document, &demand.panel)?;
+    let tab = panel.tabs.iter().find(|tab| tab.id == demand.tab)?;
+    (tab.navigation == demand.navigation).then(|| tab.url.clone())
 }
 
 fn confirmed_url(
@@ -2330,8 +2596,8 @@ async fn pull(
     };
     let document_loaded = pdf.is_none() && import.document_loaded();
     let title = import.document_title().map(str::to_owned);
-    let copied = timeout(COPY_DEADLINE, async {
-        let (reply, copied) = oneshot::channel();
+    let shown = timeout(SHOW_DEADLINE, async {
+        let (reply, shown) = oneshot::channel();
         frames
             .send(BrowserUpdate::Frame(BrowserFrameImport {
                 demand: page.demand.clone(),
@@ -2340,23 +2606,14 @@ async fn pull(
             }))
             .await
             .map_err(|_| io::Error::other("browser frame view closed"))?;
-        copied
+        shown
             .await
-            .map_err(|_| io::Error::other("browser frame copy was retired"))?
+            .map_err(|_| io::Error::other("browser frame view closed"))
     })
     .await
-    .inspect_err(|_| page.demand.trace(format_args!("copy timeout")))?
-    .inspect_err(|error| {
-        page.demand
-            .trace(format_args!("copy reply error kind={:?}", error.kind()));
-    })?;
-    let released = source.release(&launch, copied).await.inspect_err(|error| {
-        page.demand
-            .trace(format_args!("release error kind={:?}", error.kind()));
-    })?;
-    page.demand
-        .trace(format_args!("release accepted={released}"));
-    if released {
+    .inspect_err(|_| page.demand.trace(format_args!("show timeout")))??;
+    page.demand.trace(format_args!("shown={shown}"));
+    if shown {
         if pdf.is_none() {
             observe_web_page(&source, &launch, &frame, &page, &frames).await?;
         }
@@ -2510,6 +2767,38 @@ mod tests {
         work.observe_drawing(true, now);
         assert_eq!(work.refresh.take_due(now), Some(true));
         assert_eq!(work.refresh.demand.as_ref(), Some(&page));
+    }
+
+    #[test]
+    fn a_tab_behind_another_goes_on_while_an_agent_works_on_it() {
+        let now = Instant::now();
+        let behind = demand();
+        let page = (behind.panel.clone(), behind.tab);
+        let mut pages = BrowserPages::default();
+        pages.drawn.insert(page.clone(), behind);
+        assert_eq!(pages.next_hidden(&[], now), Some(page.clone()));
+        let until = now + AUTOMATION_DRAW_GRACE;
+        pages.automated.insert(page.clone(), until);
+        assert_eq!(pages.next_hidden(&[], now), None);
+        assert_eq!(pages.next_hidden(&[], until), Some(page));
+    }
+
+    #[test]
+    fn a_page_that_goes_elsewhere_loads_once_though_nobody_sees_it() {
+        let (page, now) = (demand(), Instant::now());
+        let mut work = PageWork::default();
+        work.observe(Some((&page, "https://page.example/")), now);
+        work.observe_drawing(false, now);
+        assert_eq!(work.refresh.take_due(now), None);
+        let mut next = page.clone();
+        next.navigation += 1;
+        work.observe(Some((&next, "https://page.example/next")), now);
+        work.observe_drawing(false, now);
+        assert_eq!(work.refresh.take_due(now), Some(false));
+        work.refresh.finish(&next, PullOutcome::Frame, now);
+        work.observe_drawing(false, now);
+        work.refresh.note(1, now);
+        assert_eq!(work.refresh.take_due(now), None);
     }
 
     #[test]

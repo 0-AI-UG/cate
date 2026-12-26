@@ -17,12 +17,13 @@ use std::{
     io,
     sync::{
         Once, OnceLock,
-        atomic::{AtomicBool, AtomicPtr, Ordering},
+        atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering},
     },
 };
 
 /// The window that plays the key window. Only compared, never dereferenced.
 static KEY: AtomicPtr<AnyObject> = AtomicPtr::new(std::ptr::null_mut());
+static UNSEEN: AtomicBool = AtomicBool::new(false);
 const VISIBLE: usize = 1 << 1;
 const PLAIN_TEXT: &str = "public.utf8-plain-text";
 
@@ -110,7 +111,25 @@ extern "C-unwind" fn is_key(this: &NSWindow, _: Sel) -> Bool {
 }
 
 extern "C-unwind" fn visible(_: &NSWindow, _: Sel) -> usize {
-    VISIBLE
+    if UNSEEN.load(Ordering::Relaxed) {
+        0
+    } else {
+        VISIBLE
+    }
+}
+
+/// As macOS does when other windows cover the app's, or no longer do.
+pub(super) fn set_unseen(unseen: bool) {
+    UNSEEN.store(unseen, Ordering::Relaxed);
+    let name = NSString::from_str("NSWindowDidChangeOcclusionStateNotification");
+    for window in windows() {
+        // SAFETY: AppKit posts the same on the main thread, where this runs.
+        unsafe {
+            let center: Retained<AnyObject> =
+                msg_send![class!(NSNotificationCenter), defaultCenter];
+            let _: () = msg_send![&*center, postNotificationName: &*name, object: &*window];
+        }
+    }
 }
 
 /// Pop-up and floating levels would put a window above other apps.
@@ -129,6 +148,24 @@ type Pointer = extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject);
 /// GPUI's own `mouseMoved:`, and whether the driver calls it now.
 static MOUSE_MOVED: OnceLock<Pointer> = OnceLock::new();
 static DELIVERING: AtomicBool = AtomicBool::new(false);
+
+/// Where the test's pointer is in a window, as bits. Far outside until it moves.
+static POINTER: [AtomicU64; 2] = [
+    AtomicU64::new((-1e4_f64).to_bits()),
+    AtomicU64::new((-1e4_f64).to_bits()),
+];
+
+pub(super) fn pointer_is_at(location: CGPoint) {
+    POINTER[0].store(location.x.to_bits(), Ordering::Relaxed);
+    POINTER[1].store(location.y.to_bits(), Ordering::Relaxed);
+}
+
+/// GPUI asks for it when a window changes its size or its state. The answer
+/// would be the person's pointer, which ends a hover the test began.
+extern "C-unwind" fn pointer_in_window(_: &NSWindow, _: Sel) -> CGPoint {
+    let [x, y] = [0, 1].map(|axis: usize| f64::from_bits(POINTER[axis].load(Ordering::Relaxed)));
+    CGPoint::new(x, y)
+}
 
 /// Hands the view a move of the test's pointer.
 pub(super) fn deliver_move(view: &NSResponder, event: &NSEvent) {
@@ -187,7 +224,7 @@ extern "C-unwind" fn private_pasteboard(_: &AnyClass, _: Sel) -> *mut AnyObject 
 }
 
 /// Copying in a test must not replace what the person copied.
-fn pasteboard() -> *mut AnyObject {
+pub(super) fn pasteboard() -> *mut AnyObject {
     static PASTEBOARD: OnceLock<usize> = OnceLock::new();
     let address = *PASTEBOARD.get_or_init(|| {
         // SAFETY: A standard constructor; the app keeps the one object for good.
@@ -281,6 +318,13 @@ pub(super) fn install() -> io::Result<()> {
             type Flag = extern "C-unwind" fn(&NSWindow, Sel) -> Bool;
             replace!(class, sel!(isKeyWindow), c"B@:", is_key, Flag);
             replace!(class, sel!(isMainWindow), c"B@:", is_key, Flag);
+            replace!(
+                class,
+                sel!(mouseLocationOutsideOfEventStream),
+                c"{CGPoint=dd}@:",
+                pointer_in_window,
+                extern "C-unwind" fn(&NSWindow, Sel) -> CGPoint
+            );
             replace!(
                 class,
                 sel!(occlusionState),

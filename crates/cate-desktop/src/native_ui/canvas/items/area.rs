@@ -75,13 +75,6 @@ impl WorkspaceCanvas {
                     view.open_item_menu(&item, event, window, cx);
                 }),
             )
-            .child(
-                div()
-                    .size(ui_px(8.0))
-                    .flex_none()
-                    .rounded(ui_px(3.0))
-                    .bg(color),
-            )
             .child(name)
             .children(self.area_worktree_switch(id, self.document.area_worktree(area), cx))
             .child(div().flex_1())

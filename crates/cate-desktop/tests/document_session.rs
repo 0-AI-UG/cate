@@ -2564,6 +2564,8 @@ fn binary_control_headers_are_rejected_without_buffering_their_payload() {
 
                     caller: None,
                     tunnel: None,
+                    workspace: None,
+                    refused: None,
                 },
             }))
             .unwrap();

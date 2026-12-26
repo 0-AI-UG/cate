@@ -15,8 +15,6 @@ mod host_frames;
 #[cfg(all(target_os = "macos", feature = "native-ui"))]
 mod macos_broker;
 #[cfg(all(target_os = "macos", feature = "native-ui"))]
-mod macos_frame;
-#[cfg(all(target_os = "macos", feature = "native-ui"))]
 mod macos_page;
 mod page_connector;
 #[cfg(all(target_os = "macos", feature = "native-ui"))]
@@ -33,8 +31,8 @@ pub use host_frames::PdfInteractionOutcome;
 pub use host_frames::{BrowserFrameProbe, PageScrollOutcome, ProbeFrame, ProbePull};
 #[cfg(all(target_os = "macos", feature = "native-ui"))]
 pub use macos_page::{
-    BrowserPagePull, MacosPageFrameCopy, MacosPageHost, MacosPageImport, MacosPageRelease,
-    PageObservations, PageSetup, PdfPageAction, browser_page_error_context,
+    BrowserPagePull, MacosPageHost, MacosPageImport, PageObservations, PageSetup, PdfPageAction,
+    SavedByPage, browser_page_error_context,
 };
 #[cfg(all(target_os = "macos", feature = "native-ui"))]
 pub(crate) use macos_page::{PageAnswer, PageInput, PageQuery};

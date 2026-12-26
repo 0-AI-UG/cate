@@ -28,6 +28,7 @@ mod capture;
 mod colors;
 mod cursor;
 mod emulation;
+mod files;
 mod input;
 mod outside;
 mod page;
@@ -158,6 +159,21 @@ fn answer(request: DriverRequest) -> Answer {
         DriverRequest::SetClipboard(text) => {
             emulation::set_clipboard(&text).map(|()| DriverReply::Done)
         }
+        DriverRequest::Unseen(unseen) => {
+            emulation::set_unseen(unseen);
+            Ok(DriverReply::Done)
+        }
+        DriverRequest::CopyFiles(paths) => files::copy(&paths).map(|()| DriverReply::Done),
+        DriverRequest::CopyPicture(path) => files::copy_picture(&path).map(|()| DriverReply::Done),
+        DriverRequest::DragFiles {
+            window,
+            phase,
+            x,
+            y,
+            paths,
+        } => find(window)
+            .and_then(|window| files::drag(&window, phase, (x, y), &paths))
+            .map(|()| DriverReply::Done),
         DriverRequest::Outside => Ok(DriverReply::Outside(outside::take())),
         DriverRequest::AnswerPanel(paths) => {
             outside::answer_panel(paths).map(|()| DriverReply::Done)

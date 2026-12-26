@@ -34,16 +34,15 @@ impl Closing {
     ) -> Prepared {
         let client = client
             .filter(|client| editable_epoch(client) == Some(epoch))
-            .ok_or("The workspace cannot change its layout right now. Everything stays open.")?;
+            .ok_or("The workspace cannot change its layout right now.")?;
         // Text typed just now counts as unsaved once the runtime has it.
         if !files.settle(client, Some(&panels)).await {
-            return Err(
-                "An Editor is still sending its last change. Everything stays open. Try again.",
-            );
+            return Err("An Editor is still sending its last change. Try again.");
         }
-        let mut blockers = client.prepare_close(panels.clone()).await.map_err(
-            |_| "The workspace did not say what is still running. Everything stays open.",
-        )?;
+        let mut blockers = client
+            .prepare_close(panels.clone())
+            .await
+            .map_err(|_| "The workspace did not say what is still running.")?;
         for panel in panels {
             files.give_up(&panel, None);
             let Some(revision) = files.undelivered(&panel) else {

@@ -5,10 +5,13 @@
 use super::*;
 use crate::repository::{
     MAX_GIT_METADATA_BYTES,
+    upstream::{self, Upstream},
     user_git::{HostedGit, UserGit, ahead_behind},
 };
-use cate_model::{Discard, Document, Operation, PanelId, PanelKind, WorktreeId};
-use cate_protocol::repository_rpc::{CheckoutSummary, DiscardWorktreeRequest, DiscardedWorktree};
+use cate_model::{Discard, Document, Operation, PanelId, WorktreeId};
+use cate_protocol::repository_rpc::{
+    BaseStanding, CheckoutSummary, DiscardWorktreeRequest, DiscardedWorktree,
+};
 use std::{
     ffi::{OsStr, OsString},
     sync::atomic::AtomicBool,
@@ -33,9 +36,11 @@ pub(crate) fn needs_git() -> RpcError {
     )
 }
 
-/// The summary of `read`'s checkout by its own Git.
+/// The summary of `read`'s checkout by its own Git. The branches `discarding`
+/// go together with it.
 pub(crate) fn summary(
     read: &RepositoryRead<'_>,
+    discarding: &[FilePath],
     cancelled: &AtomicBool,
 ) -> Result<CheckoutSummary, RpcError> {
     let git = read.git.as_deref().ok_or_else(needs_git)?;
@@ -63,21 +68,65 @@ pub(crate) fn summary(
         .map(OsStr::new),
     )?;
     let mut summary = read_status(&status).ok_or_else(unverifiable)?;
-    if summary.head.is_some() {
-        let mut arguments: Vec<OsString> = ["rev-list", "--count", "HEAD", "--not"]
-            .map(OsString::from)
-            .into();
-        if let Some(name) = short_branch(&summary)? {
-            let mut exclude = OsString::from("--exclude=");
-            exclude.push(name);
-            arguments.push(exclude);
-        }
-        arguments.extend(["--branches", "--remotes", "--tags"].map(OsString::from));
-        let arguments: Vec<_> = arguments.iter().map(OsString::as_os_str).collect();
-        summary.unshared = std::str::from_utf8(&output(&arguments)?)
+    let branch = short_branch(&summary)?;
+    let patience = deadline.into();
+    let upstream = match &branch {
+        Some(name) => Upstream::of(git, read, name, &patience, cancelled)?,
+        None => None,
+    };
+    summary.upstream = upstream.and_then(|upstream| upstream.tracking);
+    if summary.upstream.is_none() {
+        // Git also counts against a branch this one only started from.
+        (summary.ahead, summary.behind) = (0, 0);
+    }
+    if summary.head.is_none() {
+        return Ok(summary);
+    }
+    let count = |arguments: &[&OsStr]| -> Result<Vec<u32>, RpcError> {
+        std::str::from_utf8(&output(arguments)?)
             .ok()
-            .and_then(|count| count.trim().parse().ok())
-            .ok_or_else(unverifiable)?;
+            .and_then(|counts| {
+                counts
+                    .split_whitespace()
+                    .map(|count| count.parse().ok())
+                    .collect()
+            })
+            .ok_or_else(unverifiable)
+    };
+    let one = |arguments: &[&OsStr]| match count(arguments)?.as_slice() {
+        [count] => Ok(*count),
+        _ => Err(unverifiable()),
+    };
+    summary.unpublished =
+        one(&["rev-list", "--count", "HEAD", "--not", "--remotes"].map(OsStr::new))?;
+    let mut arguments: Vec<OsString> = ["rev-list", "--count", "HEAD", "--not"]
+        .map(OsString::from)
+        .into();
+    let together = discarding
+        .iter()
+        .map(short_name)
+        .collect::<Result<Vec<_>, _>>()?;
+    arguments.extend(branch.into_iter().chain(together).map(|name| {
+        let mut exclude = OsString::from("--exclude=");
+        exclude.push(name);
+        exclude
+    }));
+    arguments.extend(["--branches", "--remotes", "--tags"].map(OsString::from));
+    let arguments: Vec<_> = arguments.iter().map(OsString::as_os_str).collect();
+    summary.unshared = one(&arguments)?;
+    if let Some(base) = upstream::default_base(git, read, &patience, cancelled)? {
+        let mut range = base.clone();
+        range.push("...HEAD");
+        let arguments = ["rev-list", "--left-right", "--count"].map(OsStr::new);
+        let counts = count(&[arguments.as_slice(), &[range.as_os_str()]].concat())?;
+        let [behind, ahead] = counts[..] else {
+            return Err(unverifiable());
+        };
+        summary.base = Some(BaseStanding {
+            name: native(&base).ok_or_else(unverifiable)?,
+            ahead,
+            behind,
+        });
     }
     Ok(summary)
 }
@@ -118,18 +167,16 @@ fn read_status(status: &[u8]) -> Option<CheckoutSummary> {
 
 /// The branch `git branch` would name.
 fn short_branch(summary: &CheckoutSummary) -> Result<Option<OsString>, RpcError> {
-    summary
-        .branch
-        .as_ref()
-        .map(|branch| {
-            let path = crate::workspace::native_path(branch.clone()).map_err(|_| unverifiable())?;
-            path.as_os_str()
-                .as_bytes()
-                .strip_prefix(BRANCHES)
-                .map(|name| OsStr::from_bytes(name).to_owned())
-                .ok_or_else(unverifiable)
-        })
-        .transpose()
+    summary.branch.as_ref().map(short_name).transpose()
+}
+
+fn short_name(branch: &FilePath) -> Result<OsString, RpcError> {
+    let path = crate::workspace::native_path(branch.clone()).map_err(|_| unverifiable())?;
+    path.as_os_str()
+        .as_bytes()
+        .strip_prefix(BRANCHES)
+        .map(|name| OsStr::from_bytes(name).to_owned())
+        .ok_or_else(unverifiable)
 }
 
 /// A removal carries what the person was asked about, never a permission to
@@ -144,41 +191,22 @@ pub(crate) fn answers_only(discard: &BTreeMap<PanelId, Discard>) -> Result<(), R
     Ok(())
 }
 
-/// The edits that take every panel but `kept` off worktree `id`: closed with
-/// `close`, else moved to the primary checkout. A terminal's session and an editor's unsaved
-/// edits belong to the checkout, so those panels start again.
+/// The edits that close every panel of worktree `id` but `kept`, and the
+/// panels they retire.
 pub(crate) fn panel_operations(
     document: &Document,
     id: &WorktreeId,
-    close: bool,
     kept: &BTreeSet<PanelId>,
 ) -> (Vec<Operation>, BTreeSet<PanelId>) {
-    let bound = || {
-        document
-            .panels
-            .iter()
-            .filter(|(name, panel)| panel.worktree.as_ref() == Some(id) && !kept.contains(*name))
-    };
-    let starts_again = |kind| matches!(kind, PanelKind::Terminal | PanelKind::Editor);
-    let operations = bound()
-        .map(|(panel, record)| match record.kind {
-            _ if close => Operation::RemovePanel { id: panel.clone() },
-            kind if starts_again(kind) => Operation::ReplacePanel {
-                id: panel.clone(),
-                panel: cate_model::Panel {
-                    worktree: None,
-                    ..record.clone()
-                },
-            },
-            _ => Operation::SetPanelWorktree {
-                id: panel.clone(),
-                worktree: None,
-            },
-        })
+    let retired: BTreeSet<PanelId> = document
+        .panels
+        .iter()
+        .filter(|(name, panel)| panel.worktree.as_ref() == Some(id) && !kept.contains(*name))
+        .map(|(name, _)| name.clone())
         .collect();
-    let retired = bound()
-        .filter(|(_, record)| close || starts_again(record.kind))
-        .map(|(panel, _)| panel.clone())
+    let operations = retired
+        .iter()
+        .map(|id| Operation::RemovePanel { id: id.clone() })
         .collect();
     (operations, retired)
 }
@@ -255,7 +283,7 @@ pub(crate) fn discard(
                         git: git.clone(),
                         ..RepositoryRead::open_layout(&path, layout)?
                     };
-                    summary(&read, cancelled).ok()
+                    summary(&read, &[], cancelled).ok()
                 }
                 None => None,
             };
@@ -382,7 +410,7 @@ mod tests {
                 staged: 2,
                 unstaged: 3,
                 untracked: 1,
-                unshared: 0,
+                ..CheckoutSummary::default()
             }
         );
         let unborn = read_status(b"# branch.oid (initial)\0# branch.head (detached)\0").unwrap();

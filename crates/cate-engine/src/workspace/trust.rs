@@ -121,6 +121,7 @@ struct Inner {
     agent_edit_changes: watch::Sender<()>,
     /// Taken only while `state` is held.
     agent_edits: Mutex<agent_edits::EditStore>,
+    edit_captures: agent_edits::Captures,
     patch_history: crate::repository::patch_history::PatchHistory,
     cleanup_requested: Arc<AtomicBool>,
     /// A prompt longer than a terminal takes at once is being typed.
@@ -131,6 +132,8 @@ struct Inner {
     settings: crate::workspace::SettingsView,
     /// Set where the runtime may download public model rates.
     model_rates: std::sync::OnceLock<Arc<crate::agent_usage::ModelRates>>,
+    /// True once this owner stops. Detached work ends on it.
+    stopping: watch::Sender<bool>,
     _endpoint: Arc<RuntimeEndpoint>,
 }
 
@@ -156,6 +159,19 @@ impl TrustHandle {
     /// The Cate API policy callers are admitted under now.
     pub(crate) fn cli_policy(&self) -> cate_protocol::cli_rpc::CliPolicy {
         self.inner.settings.cli_policy()
+    }
+
+    /// Run `work` beside the caller, and drop it when the workspace stops: the
+    /// process may live on, so nothing may rely on its exit.
+    pub(crate) fn spawn_until_stopped(&self, work: impl Future<Output = ()> + Send + 'static) {
+        let mut stopping = self.inner.stopping.subscribe();
+        tokio::spawn(async move {
+            tokio::select! {
+                biased;
+                _ = stopping.wait_for(|stopping| *stopping) => {}
+                () = work => {}
+            }
+        });
     }
 
     /// Prices usage with public model rates, downloaded once a day.
@@ -496,7 +512,6 @@ impl TrustHandle {
         document: &crate::DocumentHandle,
         request: cate_protocol::repository_rpc::DiscardWorktreeRequest,
         git: crate::repository::HostedGit,
-        close_panels: bool,
     ) -> Result<cate_protocol::repository_rpc::DiscardedWorktree, cate_protocol::RpcError> {
         use crate::repository::worktrees::discard;
         use cate_protocol::{RpcError, RpcErrorCode};
@@ -514,7 +529,7 @@ impl TrustHandle {
             let (_operation, reservation) =
                 trust.worktree_binding_reservation(&document, reserved).await?;
             let newer = document
-                .check_worktree_panels(&request.worktree, close_panels, &request.discard)
+                .check_worktree_panels(&request.worktree, &request.discard)
                 .await
                 .map_err(|_| {
                     conflict("The worktree's panels could not be checked. Nothing was removed.")
@@ -555,7 +570,7 @@ impl TrustHandle {
                 .await?;
             let kept = "The worktree was removed, but its panels and entry are still there. Discard it again.";
             let stay = document
-                .release_worktree_panels(&worktree, close_panels, &agreed)
+                .release_worktree_panels(&worktree, &agreed)
                 .await
                 .map_err(|_| conflict(kept))?;
             receipt.panels_kept = stay.len() as u32;
@@ -590,7 +605,6 @@ impl TrustHandle {
         document: &crate::DocumentHandle,
         request: cate_protocol::repository_rpc::ForgetMissingWorktreesRequest,
         git: crate::repository::HostedGit,
-        close_panels: bool,
     ) -> Result<(), cate_protocol::RpcError> {
         use crate::repository::worktrees::{discard, overview};
         use cate_protocol::{RpcError, RpcErrorCode};
@@ -625,7 +639,7 @@ impl TrustHandle {
             // One refusal keeps them all.
             for worktree in &missing {
                 let newer = document
-                    .check_worktree_panels(worktree, close_panels, &request.discard)
+                    .check_worktree_panels(worktree, &request.discard)
                     .await
                     .map_err(|_| conflict("The panels in one of them could not be checked."))?;
                 if !newer.is_empty() {
@@ -657,7 +671,7 @@ impl TrustHandle {
                 };
                 let kept = |_| conflict("An entry could not be removed. Clean up again.");
                 let stay = document
-                    .release_worktree_panels(&worktree, close_panels, &request.discard)
+                    .release_worktree_panels(&worktree, &request.discard)
                     .await
                     .map_err(kept)?;
                 if !stay.is_empty() {
@@ -1180,12 +1194,14 @@ impl RuntimeEndpoint {
                 agent_changes: watch::channel(()).0,
                 agent_edit_changes: watch::channel(()).0,
                 agent_edits: Mutex::default(),
+                edit_captures: Default::default(),
                 patch_history: Default::default(),
                 cleanup_requested: Arc::new(AtomicBool::new(false)),
                 typing_long_prompt: AtomicBool::new(false),
                 root_identity,
                 settings,
                 model_rates: std::sync::OnceLock::new(),
+                stopping: watch::channel(false).0,
                 _endpoint: self,
             }),
         })
@@ -1308,6 +1324,10 @@ impl Inner {
             return;
         }
         self.process_admission.store(false, Ordering::Release);
+        self.stopping.send_replace(true);
+        if let Some(rates) = self.model_rates.get() {
+            rates.close();
+        }
         self.git_grant().end(GrantEnd::Stopping);
         self.agent_activity.send_modify(|_| {});
         let mut stopped = self.changed.borrow().clone();
@@ -1472,6 +1492,28 @@ mod phase2_daemon_shutdown;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn closing_ends_work_that_runs_beside_the_workspace() {
+        let fixture = cate_test_support::TestRun::new_in(std::path::Path::new("/tmp")).unwrap();
+        let root = fixture.root().join("p");
+        std::fs::create_dir(&root).unwrap();
+        let config = crate::EngineConfig::new(&root, &fixture.root().join("d")).unwrap();
+        let owner = Arc::new(config.acquire_local_endpoint().unwrap())
+            .open_trust(crate::workspace::SettingsView::defaults())
+            .await
+            .unwrap();
+        let (held, ended) = tokio::sync::oneshot::channel::<()>();
+        owner.handle().spawn_until_stopped(async move {
+            let _held = held;
+            std::future::pending::<()>().await;
+        });
+        owner.shutdown().await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(3), ended)
+            .await
+            .expect("the work must end with the workspace")
+            .unwrap_err();
+    }
     use cate_test_support::TestRun;
     use std::{fs, path::Path};
 

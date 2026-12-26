@@ -8,7 +8,7 @@ use super::{
         BrowserCanvasDemand, BrowserFrameImport, BrowserKeyboardFocus, CanvasDemand, Request,
     },
 };
-use cate_desktop::{DesktopWorkspace, MacosPageFrameCopy, PdfPageAction};
+use cate_desktop::{DesktopWorkspace, PdfPageAction};
 use cate_model::MAX_BROWSER_VIEWPORT_SIDE;
 use cate_protocol::browser_host::MAX_PAGE_SCROLL_DELTA;
 use gpui_kit::{
@@ -24,7 +24,6 @@ use objc2_core_foundation::CFRetained;
 use objc2_core_video::CVPixelBuffer;
 use std::{
     cell::{Cell, RefCell},
-    io,
     rc::Rc,
     sync::Arc,
 };
@@ -39,8 +38,6 @@ pub(super) struct PdfViewer {
     requests: mpsc::Sender<Request>,
     canvas_demand: watch::Sender<CanvasDemand>,
     visual: Rc<RefCell<Visual>>,
-    copier: Option<MacosPageFrameCopy>,
-    copy_pending: bool,
     pressed: Option<(u64, (u16, u16))>,
     preview_focus: Option<FocusHandle>,
     focus: Option<FocusHandle>,
@@ -192,8 +189,6 @@ impl PdfViewer {
             requests,
             canvas_demand,
             visual: Rc::new(RefCell::new(Visual::default())),
-            copier: None,
-            copy_pending: false,
             pressed: None,
             preview_focus: None,
             focus: None,
@@ -246,12 +241,7 @@ impl PdfViewer {
         });
     }
 
-    pub fn copy_frame(
-        &mut self,
-        frame: BrowserFrameImport,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn show_frame(&mut self, frame: BrowserFrameImport, cx: &mut Context<Self>) {
         let BrowserFrameImport {
             demand,
             import,
@@ -259,71 +249,33 @@ impl PdfViewer {
             ..
         } = frame;
         if self.current_demand(demand.generation).as_ref() != Some(&demand) {
-            let _ = reply.send(Ok(import.discard()));
+            let _ = reply.send(false);
             return;
         }
-        if self.copy_pending {
-            let _ = reply.send(Err(io::Error::new(
-                io::ErrorKind::WouldBlock,
-                "a PDF frame copy is pending",
-            )));
+        let (wheel, click, keyboard) = (
+            import.supports_wheel_input(),
+            import.supports_primary_click(),
+            import.supports_keyboard_input(),
+        );
+        let Ok(buffer) = import.into_buffer() else {
+            let _ = reply.send(false);
             return;
-        }
-        let mut copier = match self.copier.take().map_or_else(MacosPageFrameCopy::new, Ok) {
-            Ok(copier) => copier,
-            Err(error) => {
-                let _ = reply.send(Err(error));
-                return;
-            }
         };
-        let wheel = import.supports_wheel_input();
-        let click = import.supports_primary_click();
-        let keyboard = import.supports_keyboard_input();
-        self.copy_pending = true;
-        // Complete the GPU operation and return its release even if the pane is removed.
-        cx.spawn_in(window, async move |view, cx| {
-            let outcome = match copier.copy(import).await {
-                Ok((buffer, release)) => {
-                    let admitted = view
-                        .update_in(cx, |view, window, cx| {
-                            view.copy_pending = false;
-                            view.copier = Some(copier);
-                            if reply.is_closed()
-                                || view.current_demand(demand.generation).as_ref() != Some(&demand)
-                            {
-                                return false;
-                            }
-                            let mut visual = view.visual.borrow_mut();
-                            if !keyboard {
-                                visual.retire_keyboard_focus();
-                            }
-                            visual.failure = None;
-                            visual.frame = Some(Frame {
-                                demand,
-                                buffer,
-                                wheel,
-                                click,
-                                keyboard,
-                            });
-                            window.on_next_frame(|window, _| window.refresh());
-                            cx.notify();
-                            true
-                        })
-                        .unwrap_or(false);
-                    Ok(if admitted {
-                        release
-                    } else {
-                        release.discard_copy()
-                    })
-                }
-                Err(error) => {
-                    let _ = view.update_in(cx, |view, _, _| view.copy_pending = false);
-                    Err(error)
-                }
-            };
-            let _ = reply.send(outcome);
-        })
-        .detach();
+        let mut visual = self.visual.borrow_mut();
+        if !keyboard {
+            visual.retire_keyboard_focus();
+        }
+        visual.failure = None;
+        visual.frame = Some(Frame {
+            demand,
+            buffer,
+            wheel,
+            click,
+            keyboard,
+        });
+        drop(visual);
+        cx.notify();
+        let _ = reply.send(true);
     }
 
     pub fn unavailable(

@@ -2,15 +2,14 @@
 //! `gh` may take a while, so answers are collected when they arrive.
 
 use cate_protocol::{
-    Message, Reply, RpcError, RpcErrorCode, RpcMethod,
+    Message, Reply, RpcErrorCode, RpcMethod,
     github_rpc::{
         Connection, GitHubConnection, GitHubLoginOperation, GitHubLoginRequest, GitHubLoginState,
         Login, PullRequests, PullRequestsRequest, PullRequestsResult,
     },
     repository_rpc::{
-        ReadWorktreeBases, Remotes, RepositoryRemote, WorktreeBases, WorktreeBasesRequest,
-        WorktreePullRequest, WorktreePullRequests, WorktreePullRequestsRequest, WorktreeReports,
-        WorktreeSummaries,
+        Remotes, RepositoryRemote, WorktreePullRequestReport, WorktreePullRequests,
+        WorktreePullRequestsRequest, WorktreeReports, WorktreeSummaries,
     },
 };
 
@@ -23,12 +22,10 @@ pub(super) struct GitHubRequests {
     list_result: Option<Result<PullRequestsResult, RpcErrorCode>>,
     remotes: Option<u64>,
     remotes_result: Option<Result<Vec<RepositoryRemote>, RpcErrorCode>>,
-    bases: Option<u64>,
-    bases_result: Option<Result<WorktreeBases, RpcError>>,
     summaries: Option<u64>,
-    summaries_result: Option<WorktreeReports>,
+    summaries_result: Option<Result<WorktreeReports, RpcErrorCode>>,
     worktree_pulls: Option<u64>,
-    worktree_pulls_result: Option<Vec<WorktreePullRequest>>,
+    worktree_pulls_result: Option<WorktreePullRequestReport>,
     connection: Option<u64>,
     connection_result: Option<Result<GitHubConnection, RpcErrorCode>>,
     login: Option<u64>,
@@ -76,19 +73,6 @@ impl GitHubRequests {
         self.remotes_result.take()
     }
 
-    /// Asks what a worktree can start from, in place of an unanswered request.
-    pub(super) fn bases(&mut self, fetch: bool) -> bool {
-        let previous = self.bases.take();
-        self.drop_request(previous);
-        self.bases_result = None;
-        self.bases = self.queue::<ReadWorktreeBases>(&WorktreeBasesRequest { fetch });
-        self.bases.is_some()
-    }
-
-    pub(super) fn take_bases(&mut self) -> Option<Result<WorktreeBases, RpcError>> {
-        self.bases_result.take()
-    }
-
     /// Asks how every checkout stands and for its pull request, in place of
     /// unanswered questions. The two are answered apart, since `gh` is slow.
     pub(super) fn reports(&mut self, request: &WorktreePullRequestsRequest) -> bool {
@@ -100,18 +84,12 @@ impl GitHubRequests {
         self.summaries.is_some() && self.worktree_pulls.is_some()
     }
 
-    pub(super) fn take_summaries(&mut self) -> Option<WorktreeReports> {
+    pub(super) fn take_summaries(&mut self) -> Option<Result<WorktreeReports, RpcErrorCode>> {
         self.summaries_result.take()
     }
 
-    pub(super) fn take_worktree_pulls(&mut self) -> Option<Vec<WorktreePullRequest>> {
+    pub(super) fn take_worktree_pulls(&mut self) -> Option<WorktreePullRequestReport> {
         self.worktree_pulls_result.take()
-    }
-
-    /// Whether an answer about the bases is still to come or to be taken. A
-    /// disconnect takes the request with it.
-    pub(super) fn bases_requested(&self) -> bool {
-        self.bases.is_some() || self.bases_result.is_some()
     }
 
     /// Asks about the sign-in. Starting or cancelling replaces an
@@ -166,7 +144,6 @@ impl GitHubRequests {
         for id in [
             self.list.take(),
             self.remotes.take(),
-            self.bases.take(),
             self.summaries.take(),
             self.worktree_pulls.take(),
             self.connection.take(),
@@ -176,7 +153,6 @@ impl GitHubRequests {
         }
         self.list_result = None;
         self.remotes_result = None;
-        self.bases_result = None;
         self.summaries_result = None;
         self.worktree_pulls_result = None;
         self.connection_result = None;
@@ -200,20 +176,11 @@ impl GitHubRequests {
         } else if self.remotes == Some(id) {
             self.remotes = None;
             self.remotes_result = Some(decode::<Remotes>(reply));
-        } else if self.bases == Some(id) {
-            self.bases = None;
-            self.bases_result = Some(match reply {
-                Reply::Ok(value) => ReadWorktreeBases::decode_output(value).map_err(|_| RpcError {
-                    code: RpcErrorCode::Internal,
-                    message: String::new(),
-                }),
-                Reply::Error(error) => Err(error),
-            });
         } else if self.summaries == Some(id) {
-            // A view that gets no answer shows none.
             self.summaries = None;
-            self.summaries_result = decode::<WorktreeSummaries>(reply).ok();
+            self.summaries_result = Some(decode::<WorktreeSummaries>(reply));
         } else if self.worktree_pulls == Some(id) {
+            // A view that gets no answer shows none.
             self.worktree_pulls = None;
             self.worktree_pulls_result = decode::<WorktreePullRequests>(reply).ok();
         } else if self.connection == Some(id) {
@@ -266,27 +233,6 @@ mod tests {
     }
 
     #[test]
-    fn a_disconnect_takes_the_question_about_the_bases_with_it() {
-        let mut requests = GitHubRequests::default();
-        assert!(!requests.bases_requested());
-        assert!(requests.bases(false));
-        let first = id(requests.take_request());
-        assert!(requests.bases_requested());
-        requests.cancel();
-        assert!(!requests.bases_requested());
-        assert_eq!(requests.take_request(), Some(Message::Cancel { id: first }));
-
-        // An answer nobody took yet describes the previous runtime too.
-        assert!(requests.bases(true));
-        let second = id(requests.take_request());
-        requests.expire(second);
-        assert!(requests.bases_requested());
-        requests.cancel();
-        assert!(!requests.bases_requested());
-        assert_eq!(requests.take_bases(), None);
-    }
-
-    #[test]
     fn newer_questions_about_the_worktrees_replace_the_older_ones() {
         let mut requests = GitHubRequests::default();
         let ask = WorktreePullRequestsRequest::default();
@@ -297,12 +243,15 @@ mod tests {
             checkouts: Vec::new(),
         };
         requests.receive(summaries, WorktreeSummaries::reply(&plain).unwrap());
-        assert_eq!(requests.take_summaries(), Some(plain));
+        assert_eq!(requests.take_summaries(), Some(Ok(plain)));
         // `gh` has not answered yet.
         assert_eq!(requests.take_worktree_pulls(), None);
         assert!(requests.reports(&ask));
         assert_eq!(requests.take_request(), Some(Message::Cancel { id: pulls }));
-        requests.receive(pulls, WorktreePullRequests::reply(&Vec::new()).unwrap());
+        requests.receive(
+            pulls,
+            WorktreePullRequests::reply(&WorktreePullRequestReport::default()).unwrap(),
+        );
         assert_eq!(requests.take_worktree_pulls(), None);
         requests.cancel();
         assert!(requests.summaries.is_none() && requests.worktree_pulls.is_none());

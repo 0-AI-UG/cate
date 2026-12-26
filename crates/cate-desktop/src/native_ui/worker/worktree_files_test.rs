@@ -5,7 +5,7 @@ use super::{
     super::{
         files::{CreateKind, FilesSnapshot},
         files_session::FilesScreen,
-        worktree_lifecycle::{KeptEditor, WorktreeIntent},
+        worktree_lifecycle::{Fetch, KeptEditor, WorktreeIntent},
     },
     files_panel_test::{open_files_panel, open_worktree_files_panel, panel_files},
     lifecycle_test::fixture_device,
@@ -190,7 +190,7 @@ async fn bound_panel(
         folder: folder.clone(),
         intent,
     };
-    let load = ask(WorktreeIntent::LoadBases { fetch: false });
+    let load = ask(WorktreeIntent::LoadBases);
     worker.requests.send(load).await.unwrap();
     let listed = worker
         .snapshots
@@ -237,7 +237,7 @@ async fn bound_panel(
         .find(|(_, record)| managed(project, &record.path))
         .unwrap();
     let checkout = PathBuf::from(&record.path);
-    let load = ask(WorktreeIntent::LoadReports(Default::default()));
+    let load = ask(WorktreeIntent::LoadReports(Default::default(), Fetch::No));
     worker.requests.send(load).await.unwrap();
     worker
         .snapshots
@@ -432,7 +432,10 @@ async fn discard_a_worktree(mut worker: Worker, source: &Path, project: &Path) {
         folder: folder.clone(),
         intent,
     };
-    let prepare = ask(WorktreeIntent::PrepareDiscard(vec![worktree.clone()]));
+    let prepare = ask(WorktreeIntent::PrepareDiscard(vec![(
+        worktree.clone(),
+        Default::default(),
+    )]));
     worker.requests.send(prepare).await.unwrap();
     let settled = worker
         .snapshots
@@ -453,7 +456,7 @@ async fn discard_a_worktree(mut worker: Worker, source: &Path, project: &Path) {
          Its 1 open panel will be closed.\n\
          WARNING: uncommitted changes here will be lost."
     );
-    let confirm = ask(WorktreeIntent::Confirm(confirmation, Default::default()));
+    let confirm = ask(WorktreeIntent::Confirm(confirmation));
     worker.requests.send(confirm).await.unwrap();
     let settled = worker
         .snapshots
@@ -600,7 +603,7 @@ async fn work_while_a_hook_waits(mut worker: Worker, source: &Path, project: &Pa
         .await;
     let asked = lifecycle(&asked).unwrap();
     assert_eq!(asked.error, None);
-    let confirm = WorktreeIntent::Confirm(asked.confirmation.clone().unwrap(), Default::default());
+    let confirm = WorktreeIntent::Confirm(asked.confirmation.clone().unwrap());
     worker.requests.send(ask(confirm)).await.unwrap();
     tokio::time::timeout(Duration::from_secs(15), async {
         while !held.exists() {

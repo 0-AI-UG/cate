@@ -651,13 +651,12 @@ impl WorkspacesView {
                             if let Some((_, _, pane)) = view.files.pdf()
                                 && pane.read(cx).owns_demand(&frame.demand)
                             {
-                                pane.update(cx, |pane, cx| pane.copy_frame(frame, window, cx));
+                                pane.update(cx, |pane, cx| pane.show_frame(frame, cx));
                             } else if let Some((_, canvas)) = &view.canvas {
-                                canvas.update(cx, |canvas, cx| {
-                                    canvas.copy_browser_frame(frame, window, cx)
-                                });
+                                canvas
+                                    .update(cx, |canvas, cx| canvas.show_browser_frame(frame, cx));
                             } else {
-                                let _ = frame.reply.send(Ok(frame.import.discard()));
+                                let _ = frame.reply.send(false);
                             }
                         }
                         worker::BrowserUpdate::Unavailable {
@@ -1285,7 +1284,7 @@ impl WorkspacesView {
 
     fn sync_canvas(&mut self, cx: &mut Context<Self>) {
         let snapping = self.snapshot.canvas_snapping;
-        let placement_spots = self.snapshot.canvas_placement_spots;
+        let placement_picker = self.snapshot.canvas_placement_picker;
         let grid_style = self.snapshot.canvas_grid_style;
         let wallpaper = self.wallpaper(cx);
         let agents = Arc::clone(&self.snapshot.agents);
@@ -1330,7 +1329,7 @@ impl WorkspacesView {
                     canvas.update_grid_style(grid_style, cx);
                     canvas.update_relations_enabled(relations, cx);
                     canvas.update_wallpaper(wallpaper.as_ref(), cx);
-                    canvas.update_placement_spots(placement_spots);
+                    canvas.update_placement_picker(placement_picker);
                     canvas.set_drop_document(
                         document
                             .file_attachment
@@ -1377,7 +1376,7 @@ impl WorkspacesView {
                     canvas.update_grid_style(grid_style, cx);
                     canvas.update_relations_enabled(relations, cx);
                     canvas.update_wallpaper(wallpaper.as_ref(), cx);
-                    canvas.update_placement_spots(placement_spots);
+                    canvas.update_placement_picker(placement_picker);
                     canvas.set_drop_document(
                         document
                             .file_attachment
@@ -1630,8 +1629,6 @@ impl Render for WorkspacesView {
             let usage = self.snapshot.historical_usage.as_ref();
             let open_pages = shell::OpenPages {
                 cli: workspace_settings.viewing(workspace_settings::SettingsViewer::Cli),
-                worktrees: workspace_settings
-                    .viewing(workspace_settings::SettingsViewer::Worktrees),
                 terminal: workspace_settings.viewing(workspace_settings::SettingsViewer::Terminal),
                 canvas: workspace_settings.viewing(workspace_settings::SettingsViewer::Canvas),
                 availability: power.open,
@@ -1644,11 +1641,6 @@ impl Render for WorkspacesView {
                     shell::SettingsPage::Cli => {
                         Some(cli_settings::render(workspace_settings, folder, cx))
                     }
-                    shell::SettingsPage::Worktrees => Some(workspace_settings::worktrees(
-                        workspace_settings,
-                        folder,
-                        cx,
-                    )),
                     shell::SettingsPage::WorkspaceCanvas => {
                         Some(workspace_settings::canvas(workspace_settings, folder, cx))
                     }
