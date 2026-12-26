@@ -211,6 +211,21 @@ fn recent_screenshots_slide_out_and_open_or_go() {
     app.click("AXButton", "Open screenshot preview");
     app.wait_element("AXButton", "Close screenshot preview");
     app.wait_gone("AXGroup", SHELF);
+    // It zooms up to 400% and fits the window again.
+    let full = |app: &mut App| {
+        app.find("AXButton", "Zoom in")
+            .is_some_and(|zoom| !zoom.enabled)
+    };
+    app.wait_element("AXButton", "Zoom in");
+    for _ in 0..12 {
+        if full(&mut app) {
+            break;
+        }
+        app.click("AXButton", "Zoom in");
+    }
+    assert!(full(&mut app), "the zoom has no end");
+    app.click("AXButton", "Fit to window");
+    app.wait_for("the fitted picture", |app| (!full(app)).then_some(()));
     app.key("escape");
     app.wait_gone("AXButton", "Close screenshot preview");
 }

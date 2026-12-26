@@ -13,11 +13,12 @@ use gpui_kit::{
     Task, Window,
     base::Selectable,
     component::{
-        Sizable,
+        Disableable, Sizable,
         button::{Button, ButtonVariants},
     },
     div, img,
     prelude::*,
+    px,
 };
 use image::{DynamicImage, Frame, ImageDecoder, ImageReader, Limits};
 use std::{
@@ -66,7 +67,15 @@ struct Preview {
     capture: Capture,
     image: Option<Arc<RenderImage>>,
     loaded: bool,
+    /// Of the image's own pixels; `None` fits it to the window.
+    zoom: Option<f32>,
 }
+
+/// What one press of − or + changes the zoom by, and how far it goes.
+const ZOOM_STEP: f32 = 1.2;
+const ZOOM_RANGE: (f32, f32) = (0.05, 4.0);
+/// What the viewer takes of the window around the image.
+const VIEWER_CHROME: (f32, f32) = (80.0, 160.0);
 
 impl WorkspaceCanvas {
     pub(in crate::native_ui) fn observe_screenshots(
@@ -101,6 +110,7 @@ impl WorkspaceCanvas {
             capture: capture.clone(),
             image: None,
             loaded: false,
+            zoom: None,
         });
         let task = cx.background_executor().spawn(async move {
             let image = capture.render(2048);
@@ -364,7 +374,62 @@ impl WorkspaceCanvas {
             .into_any_element()
     }
 
-    pub(super) fn screenshot_preview(&self, cx: &Context<Self>) -> Option<AnyElement> {
+    fn zoom_screenshot(&mut self, zoom: Option<f32>, cx: &mut Context<Self>) {
+        if let Some(preview) = &mut self.dock_state.screenshots.preview {
+            preview.zoom = zoom.map(|zoom| zoom.clamp(ZOOM_RANGE.0, ZOOM_RANGE.1));
+            cx.notify();
+        }
+    }
+
+    /// Out, the current zoom (a press fits the image again) and in.
+    fn screenshot_zoom(scale: f32, cx: &Context<Self>) -> AnyElement {
+        let button = |id, label: &'static str, shown: &str, zoom: Option<f32>| {
+            let button = Button::new(id)
+                .ghost()
+                .small()
+                .label(shown.to_owned())
+                .accessibility_label(label)
+                .tip(label)
+                .disabled(zoom.is_some_and(|to| {
+                    to > scale && scale >= ZOOM_RANGE.1 || to < scale && scale <= ZOOM_RANGE.0
+                }));
+            bind_button_action(button, cx, move |view, _, cx| {
+                view.zoom_screenshot(zoom, cx)
+            })
+        };
+        let percent = format!("{}%", (scale * 100.0).round());
+        div()
+            .id("screenshot-zoom")
+            .flex()
+            .justify_end()
+            .items_center()
+            .gap_0p5()
+            .child(button(
+                "screenshot-zoom-out",
+                "Zoom out",
+                "\u{2212}",
+                Some(scale / ZOOM_STEP),
+            ))
+            .child(button(
+                "screenshot-zoom-fit",
+                "Fit to window",
+                &percent,
+                None,
+            ))
+            .child(button(
+                "screenshot-zoom-in",
+                "Zoom in",
+                "+",
+                Some(scale * ZOOM_STEP),
+            ))
+            .into_any_element()
+    }
+
+    pub(super) fn screenshot_preview(
+        &self,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
         let preview = self.dock_state.screenshots.preview.as_ref()?;
         let close = bind_button_action(
             Button::new("canvas-close-screenshot")
@@ -380,11 +445,32 @@ impl WorkspaceCanvas {
         } else {
             "Loading screenshot…"
         };
+        let mut zoom = None;
         let body = preview.image.as_ref().map_or_else(
             || div().p_3().child(status).into_any_element(),
             |image| {
-                screenshot_image(Arc::clone(image))
+                let size = image.size(0);
+                let (width, height) = (size.width.0 as f32, size.height.0 as f32);
+                let room = window.viewport_size();
+                let room = (
+                    (room.width.as_f32() - VIEWER_CHROME.0).max(80.0),
+                    (room.height.as_f32() - VIEWER_CHROME.1).max(80.0),
+                );
+                let fit = 1.0_f32.min(room.0 / width).min(room.1 / height);
+                let scale = preview.zoom.unwrap_or(fit);
+                zoom = Some(Self::screenshot_zoom(scale, cx));
+                div()
+                    .id("screenshot-scroll")
                     .size_full()
+                    .flex()
+                    .overflow_scroll()
+                    .child(
+                        screenshot_image(Arc::clone(image))
+                            .flex_none()
+                            .m_auto()
+                            .w(px(width * scale))
+                            .h(px(height * scale)),
+                    )
                     .into_any_element()
             },
         );
@@ -412,6 +498,7 @@ impl WorkspaceCanvas {
                 }))
                 .child(div().flex().justify_end().child(close))
                 .child(div().flex_1().min_h_0().child(body))
+                .children(zoom)
                 .map(|card| design::dialog("canvas-screenshot-preview", card))
                 .into_any_element(),
         )

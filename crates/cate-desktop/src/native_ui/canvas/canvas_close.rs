@@ -6,7 +6,10 @@ use super::{
     WorkspaceCanvas, closing::Stop, detached::update_in_window, panel_drag::fresh_ids,
     panel_drag::fresh_node,
 };
-use cate_model::{CanvasId, Document, PanelId, PanelKind, Placement, PlacementTarget, Rect};
+use cate_model::{
+    CanvasId, Document, PanelId, PanelKind, PanelSize, Placement, PlacementTarget, Point, Rect,
+    canvas::find_free_position,
+};
 use gpui_kit::{AsyncWindowContext, PromptLevel, WeakEntity};
 
 #[derive(Debug, PartialEq)]
@@ -45,18 +48,31 @@ fn canvas_close(document: &Document, panel: &PanelId, closing: &[PanelId]) -> Op
     Some(CanvasClose { contained, move_to })
 }
 
-/// Each moved panel lands as its own node where its node was. A panel in
-/// `closing` goes anyway and stays behind.
+/// Each moved panel lands as its own node, where its node was if that is
+/// free. A panel in `closing` goes anyway and stays behind.
 fn move_targets(
+    document: &Document,
     close: CanvasClose,
     closing: &[PanelId],
 ) -> Option<Vec<(PanelId, PlacementTarget)>> {
     let target = close.move_to?;
+    let mut space = document.canvas_space(&target);
     close
         .contained
         .into_iter()
         .filter(|(panel, _)| !closing.contains(panel))
-        .map(|(moved, rect)| {
+        .map(|(moved, mut rect)| {
+            let size = PanelSize {
+                width: rect.width,
+                height: rect.height,
+            };
+            let origin = Point {
+                x: rect.x,
+                y: rect.y,
+            };
+            let free = find_free_position(&space, None, size, Some(origin));
+            (rect.x, rect.y) = (free.x, free.y);
+            space.nodes.push(rect);
             let ((stack, _), node) = (fresh_ids()?, fresh_node()?);
             Some((
                 moved,
@@ -112,7 +128,12 @@ pub(super) async fn ask_canvas(
         return Ok(None);
     };
     match answer.await {
-        Ok(0) => move_targets(close, closing).map(Some).ok_or(Stop::Kept),
+        Ok(0) => update_in_window(view, cx, |view, _, _| {
+            move_targets(&view.document, close, closing)
+        })
+        .flatten()
+        .map(Some)
+        .ok_or(Stop::Kept),
         Ok(1) => Ok(Some(Vec::new())),
         _ => Err(Stop::Kept),
     }
@@ -220,9 +241,30 @@ mod tests {
             contained: vec![(id("stays"), RECT), (id("goes"), RECT)],
             move_to: Some(CanvasId::new("other").unwrap()),
         };
-        let moved = move_targets(close, &[id("goes"), id("canvas")]).unwrap();
+        let nothing = Document::default();
+        let moved = move_targets(&nothing, close, &[id("goes"), id("canvas")]).unwrap();
         assert_eq!(moved.len(), 1);
         assert_eq!(moved[0].0, id("stays"));
+    }
+
+    #[test]
+    fn moved_panels_get_their_own_free_spots() {
+        let document = document(vec![
+            canvas_panel("first", "one"),
+            node_panel("there", "one", RECT),
+        ]);
+        let close = CanvasClose {
+            contained: vec![(id("a"), RECT), (id("b"), RECT)],
+            move_to: Some(CanvasId::new("one").unwrap()),
+        };
+        let mut taken = vec![RECT];
+        for (_, target) in move_targets(&document, close, &[]).unwrap() {
+            let PlacementTarget::CanvasNode { rect, .. } = target else {
+                panic!("a canvas node");
+            };
+            assert!(taken.iter().all(|other| !other.overlaps(rect)), "{rect:?}");
+            taken.push(rect);
+        }
     }
 
     #[test]

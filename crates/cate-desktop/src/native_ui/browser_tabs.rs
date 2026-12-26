@@ -347,6 +347,7 @@ pub(super) fn render<T: 'static>(
             .icon(icon(Glyph::Close).size(ui_px(11.0)))
             .w(ui_px(16.0))
             .h(ui_px(16.0))
+            .tip("Close tab")
             .disabled(!writable);
             chip.min_w(ui_px(104.0)).max_w(ui_px(200.0)).pr_1().child(
                 div()
