@@ -276,7 +276,15 @@ fn work_in_a_nested_area_follows_the_nearest_bound_one() {
     );
     assert_eq!(document.area_checkout(&cv(), &area("bound")), Some(&other));
     let moving = document.area_worktree_panels(&cv(), &area("outer"), &worktree);
-    assert_eq!(moving, [PanelId::new("in-plain").unwrap()]);
+    // The panel of the fixture lies in the outer area too; the one under the
+    // bound area keeps its worktree.
+    assert_eq!(
+        moving,
+        [
+            PanelId::new("t1").unwrap(),
+            PanelId::new("in-plain").unwrap()
+        ]
+    );
 }
 
 #[test]
