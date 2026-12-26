@@ -133,10 +133,24 @@ impl Pair {
             Peer::A => (&mut self.a, &mut self.b),
             Peer::B => (&mut self.b, &mut self.a),
         };
-        let sequence = confirmed(author).sequence + 1;
         author.submit(batch(operations)).unwrap();
-        await_sequence(author, sequence).await;
-        await_sequence(observer, sequence).await;
+        // The runtime changes the document too, a terminal's title for one, so
+        // only the edit itself says when it is in.
+        timeout(Duration::from_secs(8), async {
+            while pending(author) {
+                author.step().await.unwrap();
+            }
+            loop {
+                let (own, seen) = (confirmed(author).sequence, confirmed(observer).sequence);
+                match own.cmp(&seen) {
+                    std::cmp::Ordering::Less => author.step().await.unwrap(),
+                    std::cmp::Ordering::Equal => break,
+                    std::cmp::Ordering::Greater => observer.step().await.unwrap(),
+                };
+            }
+        })
+        .await
+        .expect("both clients have the change");
         assert_eq!(confirmed(author).document, confirmed(observer).document);
     }
 
@@ -265,6 +279,11 @@ async fn connect(config: &EngineConfig, name: &str, key: u8) -> LocalReconnectSe
 
 fn confirmed(session: &LocalReconnectSession) -> &cate_protocol::DocumentSnapshot {
     session.session().core().projection().unwrap().confirmed()
+}
+
+fn pending(session: &LocalReconnectSession) -> bool {
+    let core = session.session().core();
+    core.projection().unwrap().pending().next().is_some()
 }
 
 async fn await_sequence(client: &mut LocalReconnectSession, sequence: u64) {
