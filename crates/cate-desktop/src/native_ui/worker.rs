@@ -24,7 +24,7 @@ use super::{
     layout_session::{
         CanvasArrangementRequest, CanvasGeometryChange, CanvasSharedResize, LayoutEdits,
         LayoutWrites, PageZoom, arrange_canvas, change_canvas_geometry, change_shared_border,
-        connect_new_surface, edit_dock,
+        connect_new_surface, edit_dock, edit_items,
     },
     machine_folder::{MachineFolderAction, MachineFolderScreen, MachineInstall},
     pull_requests::PullRequestsIntent,
@@ -392,6 +392,12 @@ pub(super) enum Request {
         folder: DesktopWorkspace,
         request: Box<CanvasArrangementRequest>,
     },
+    /// One edit of the areas, notes and panels on a canvas.
+    EditItems {
+        folder: DesktopWorkspace,
+        epoch: EpochId,
+        operations: Vec<cate_model::Operation>,
+    },
     /// A dock drop, divider move or tab close.
     DockLayout {
         folder: DesktopWorkspace,
@@ -556,6 +562,12 @@ pub(super) enum Request {
         provider: cate_model::AgentProvider,
         setup: Option<cate_protocol::terminal_rpc::AgentSetupAction>,
         operation: Box<cate_model::Operation>,
+    },
+    /// A note's text goes to an agent as its prompt, queued while it is busy.
+    SendNote {
+        folder: DesktopWorkspace,
+        agent: cate_protocol::external_api::TerminalResource,
+        text: String,
     },
     /// A new terminal whose agent reviews the recorded edits of `scope`.
     ReviewWithAgent {
@@ -3401,6 +3413,19 @@ impl Owner {
                             .err();
                     }
                 }
+                Some(Request::SendNote {
+                    folder: requested,
+                    agent,
+                    text,
+                }) if requested == folder => {
+                    let sent = match connection.client_mut() {
+                        Some(client) => client.send_agent_prompt(&agent, text).await,
+                        None => false,
+                    };
+                    if !sent {
+                        notice = Some("Could not send the note to the agent".into());
+                    }
+                }
                 Some(Request::ReviewWithAgent {
                     folder: requested,
                     epoch,
@@ -3547,6 +3572,14 @@ impl Owner {
                 }) if requested == folder => {
                     notice = layout_edits.track(arrange_canvas(connection.client_mut(), *request));
                 }
+                Some(Request::EditItems {
+                    folder: requested,
+                    epoch,
+                    operations,
+                }) if requested == folder => {
+                    let client = connection.client_mut();
+                    notice = layout_edits.track(edit_items(client, &epoch, operations));
+                }
                 Some(Request::ReviewLayout {
                     folder: requested,
                     operations,
@@ -3563,6 +3596,9 @@ impl Owner {
                         let valid = operations.iter().all(|operation| match operation {
                             cate_model::Operation::CreatePanel { panel, .. } => {
                                 panel.kind == PanelKind::Review
+                            }
+                            cate_model::Operation::ReplacePanel { id, panel } => {
+                                panel.kind == PanelKind::Review && is_review(id)
                             }
                             cate_model::Operation::RemovePanel { id }
                             | cate_model::Operation::SetPanelWorktree { id, .. }

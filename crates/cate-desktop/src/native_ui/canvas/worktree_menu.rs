@@ -59,7 +59,7 @@ pub(super) struct WorktreeMenu {
     rename: Option<WorktreeRename>,
     create: Option<create_form::CreateForm>,
     /// The Editor move this window asked for last.
-    pub editor_move: Option<super::worktree_tab_switch::EditorMove>,
+    pub editor_moves: Vec<super::worktree_tab_switch::EditorMove>,
     /// The open card, which keeps Tab and the arrow keys inside.
     pub focus: Option<FocusHandle>,
     /// The window the menu opened in.

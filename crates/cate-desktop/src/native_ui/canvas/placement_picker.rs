@@ -1,18 +1,22 @@
 //! The legacy placement picker (PanelTargetLayer and PlacementHint): a new
 //! panel on a canvas that already has nodes waits while the canvas shows the
-//! recommended spots as numbered ghosts. A click on a ghost, its number key
-//! or Enter (the best spot) creates the panel there; F arms free placement,
-//! where a click anywhere places it at the nearest free grid spot; Escape
-//! cancels. The spots come from `cate_model::canvas::plan_placement`.
+//! recommended spots as numbered ghosts, as does a new note or area. A click
+//! on a ghost, its number key or Enter (the best spot) creates it there; F
+//! arms free placement, where a click anywhere places it at the nearest free
+//! grid spot; A takes the area suggested around it; Escape cancels. The spots
+//! come from `cate_model::canvas::plan_placement`.
 
 use super::{
     WorkspaceCanvas,
     camera::{Place, center_of},
+    items::NewItem,
+    panel_creation::StartsIn,
 };
 use cate_desktop::CanvasViewport;
 use cate_model::{
-    CanvasId, NodeId, Operation, PanelDefinition, PanelId, PanelSize, Point, Rect, WorktreeId,
-    canvas::{PlacementContext, PlacementPlan, nudge_to_free, plan_placement},
+    AreaPort, CanvasId, CanvasItemId, CanvasThings, NodeId, Operation, PanelDefinition, PanelId,
+    PanelSize, PlacementSubject, Point, Rect, RelationEnd,
+    canvas::{PlacementContext, PlacementPlan, Spot as OpenSpot, nudge_to_free, plan_placement},
 };
 use gpui_kit::{
     AnyElement, Context, CursorStyle, Hsla, KeyDownEvent, MouseButton, MouseMoveEvent, Role,
@@ -32,18 +36,63 @@ type Choose = Box<dyn FnOnce(&WorkspaceCanvas, &PanelId) -> bool>;
 /// Canvas points kept free around what the picker shows.
 const PICKER_PADDING: f64 = 80.0;
 
-/// A new panel waiting for its spot.
+/// What waits for its spot.
+pub(super) enum Subject {
+    Panel {
+        definition: &'static PanelDefinition,
+        fields: BTreeMap<String, serde_json::Value>,
+        worktree: StartsIn,
+        submit: Submit,
+    },
+    Item(NewItem),
+}
+
+impl Subject {
+    fn size(&self) -> PanelSize {
+        match self {
+            Self::Panel { definition, .. } => definition.default_size,
+            Self::Item(kind) => kind.size(),
+        }
+    }
+
+    fn kind(&self) -> PlacementSubject {
+        match self {
+            Self::Panel { definition, .. } => PlacementSubject::Panel(definition.kind),
+            Self::Item(kind) => kind.subject(),
+        }
+    }
+
+    /// The least it can be resized to.
+    fn minimum(&self) -> PanelSize {
+        match self {
+            Self::Panel { definition, .. } => definition.minimum_size,
+            Self::Item(kind) => kind.size(),
+        }
+    }
+
+    fn label(&self) -> String {
+        match self {
+            Self::Panel { definition, .. } => definition.label.to_lowercase(),
+            Self::Item(kind) => kind.label().to_owned(),
+        }
+    }
+}
+
+/// A new panel or item waiting for its spot.
 pub(super) struct PendingPlacement {
-    pub definition: &'static PanelDefinition,
-    pub fields: BTreeMap<String, serde_json::Value>,
-    pub worktree: Option<WorktreeId>,
-    pub submit: Submit,
+    subject: Subject,
     canvas: CanvasId,
-    candidates: Vec<Rect>,
+    /// What was selected when the spots were found: it belongs to that.
+    selected: CanvasThings,
+    candidates: Vec<OpenSpot>,
+    /// The candidate under the pointer.
+    hovered: Option<usize>,
+    /// The person took the area suggested around it.
+    area_taken: bool,
     /// The open panels that can be picked instead of a new one.
     existing: Option<ExistingPanels>,
-    /// Free placement is armed, with the spot under the pointer.
-    free: Option<Option<Rect>>,
+    /// Free placement is armed, with where the pointer is in the window.
+    free: Option<Option<gpui_kit::Point<gpui_kit::Pixels>>>,
     /// Where the camera was heading before the picker framed the spots.
     camera: Place,
     /// The canvas still has to take the keyboard.
@@ -85,8 +134,8 @@ pub(super) enum Spot {
     /// A new-panel button dropped here: centred on the point.
     Dropped(Point),
     /// Planned, picked in the picker or a dropped file's: the canvas centres
-    /// it at the current zoom.
-    Placed(Rect),
+    /// it at the current zoom. The areas it grows are resized with it.
+    Placed(OpenSpot),
 }
 
 impl WorkspaceCanvas {
@@ -97,36 +146,92 @@ impl WorkspaceCanvas {
         definition: &PanelDefinition,
         window: &Window,
     ) -> Option<PlacementPlan> {
-        let size = definition.default_size;
-        let canvas = self.canvas()?;
-        // Oldest first: with nothing focused, placement packs around the newest.
-        let nodes: Vec<Rect> = canvas
-            .nodes_by_creation()
-            .into_iter()
-            .map(|(_, node)| node.rect)
+        let subject = PlacementSubject::Panel(definition.kind);
+        let (size, minimum) = (definition.default_size, definition.minimum_size);
+        self.plan_new(subject, size, minimum, None, self.placement_spots, window)
+    }
+
+    /// How a new note or area is placed on the shown canvas.
+    pub(super) fn plan_new_item(&self, kind: NewItem, window: &Window) -> Option<PlacementPlan> {
+        let (subject, size) = (kind.subject(), kind.size());
+        self.plan_new(subject, size, size, None, self.placement_spots, window)
+    }
+
+    /// The best spot for a new node opened from what is at `from`.
+    pub(super) fn plan_beside(
+        &self,
+        definition: &PanelDefinition,
+        from: &RelationEnd,
+        window: &Window,
+    ) -> Option<OpenSpot> {
+        let subject = PlacementSubject::Panel(definition.kind);
+        let (size, minimum) = (definition.default_size, definition.minimum_size);
+        match self.plan_new(subject, size, minimum, Some(from), 1, window)? {
+            PlacementPlan::Place(spot) => Some(spot),
+            PlacementPlan::Pick(mut spots) => (!spots.is_empty()).then(|| spots.swap_remove(0)),
+        }
+    }
+
+    /// What something new belongs to: what it comes from, else what is
+    /// selected. A selected area takes it in, as its way out does.
+    fn origins(&self, from: Option<&RelationEnd>) -> Vec<RelationEnd> {
+        if let Some(from) = from {
+            return vec![from.clone()];
+        }
+        let items = self.dock_state.items.selected.iter();
+        let mut origins: Vec<RelationEnd> = items
+            .map(|item| match item.clone() {
+                CanvasItemId::Area { id } => RelationEnd::Area {
+                    id,
+                    port: AreaPort::Out,
+                },
+                CanvasItemId::Note { id } => RelationEnd::Note { id },
+                CanvasItemId::Skill { id } => RelationEnd::Skill { id },
+            })
             .collect();
-        let focused = match self.selection.iter().collect::<Vec<_>>()[..] {
-            [node] => canvas.nodes.get(node).map(|node| node.rect),
-            _ => None,
-        };
-        let context = PlacementContext {
-            focused,
+        if let Some(canvas) = self.canvas() {
+            let mut shown = Vec::new();
+            for node in self.selection.iter().filter_map(|id| canvas.nodes.get(id)) {
+                self.active_panels(&node.dock, &mut shown);
+            }
+            origins.extend(shown.into_iter().map(|panel| panel.clone().into()));
+        }
+        origins
+    }
+
+    fn plan_new(
+        &self,
+        subject: PlacementSubject,
+        size: PanelSize,
+        minimum: PanelSize,
+        from: Option<&RelationEnd>,
+        spots: usize,
+        window: &Window,
+    ) -> Option<PlacementPlan> {
+        let canvas = self.canvas.as_ref().filter(|_| self.canvas().is_some())?;
+        let origins = self.origins(from);
+        let placing = self.document.placing(canvas, subject, &origins);
+        let mut context = PlacementContext {
+            focused: self
+                .sole_node()
+                .and_then(|node| Some(self.canvas()?.nodes.get(node)?.rect)),
             // Where the person will be looking.
             view: self
                 .heading_viewport(window)
                 .map(CanvasViewport::canvas_bounds),
             anchor: None,
+            hints: placing.hints,
+            fixed_size: !matches!(subject, PlacementSubject::Panel(_)),
         };
-        let plan = plan_placement(&nodes, size, context, self.placement_picker);
-        Some(
-            usable_spots(plan, definition.minimum_size).unwrap_or_else(|| {
-                // Every spot was too small: offer the free default-size spot.
-                match plan_placement(&nodes, size, context, false) {
-                    PlacementPlan::Place(rect) => PlacementPlan::Pick(vec![rect]),
-                    plan => plan,
-                }
-            }),
-        )
+        let plan = plan_placement(&placing.space, size, &context, spots);
+        Some(usable_spots(plan, minimum).unwrap_or_else(|| {
+            // Every spot was too small: offer one at the size asked for.
+            context.fixed_size = true;
+            match plan_placement(&placing.space, size, &context, 1) {
+                PlacementPlan::Place(spot) if spots != 1 => PlacementPlan::Pick(vec![spot]),
+                plan => plan,
+            }
+        }))
     }
 
     /// Shows `candidates` for a new panel of `definition` and frames them.
@@ -135,9 +240,37 @@ impl WorkspaceCanvas {
         &mut self,
         definition: &'static PanelDefinition,
         fields: BTreeMap<String, serde_json::Value>,
-        worktree: Option<WorktreeId>,
+        worktree: StartsIn,
         submit: Submit,
-        candidates: Vec<Rect>,
+        candidates: Vec<OpenSpot>,
+        existing: Option<ExistingPanels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let subject = Subject::Panel {
+            definition,
+            fields,
+            worktree,
+            submit,
+        };
+        self.wait_for_spot(subject, candidates, existing, window, cx);
+    }
+
+    /// Shows `candidates` for a new note or area and frames them.
+    pub(super) fn begin_item_placement(
+        &mut self,
+        kind: NewItem,
+        candidates: Vec<OpenSpot>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.wait_for_spot(Subject::Item(kind), candidates, None, window, cx);
+    }
+
+    fn wait_for_spot(
+        &mut self,
+        subject: Subject,
+        candidates: Vec<OpenSpot>,
         existing: Option<ExistingPanels>,
         window: &Window,
         cx: &mut Context<Self>,
@@ -148,37 +281,116 @@ impl WorkspaceCanvas {
         if let Some(previous) = self.dock_state.placement.take() {
             self.leave_placement(&previous);
         }
-        let camera = self.here();
-        let mut framed = candidates.clone();
-        if let Some(board) = self.canvas()
-            && let [node] = self.selection.iter().collect::<Vec<_>>()[..]
-        {
-            framed.extend(board.nodes.get(node).map(|node| node.rect));
-        }
-        if let Some(board) = self.canvas()
-            && let Some(existing) = &existing
-        {
-            let nodes = existing.panels.iter().map(|(node, _)| node);
-            framed.extend(nodes.filter_map(|node| Some(board.nodes.get(node)?.rect)));
-        }
-        if let Some(bounds) = bounding(&framed) {
-            self.frame(bounds, PICKER_PADDING, camera.zoom(), window);
-        }
         // The picker has the camera: a peek does not take it back.
         self.dock_state.peek = None;
+        let camera = self.here();
         self.dock_state.placement = Some(PendingPlacement {
-            definition,
-            fields,
-            worktree,
-            submit,
+            subject,
             canvas,
+            selected: self.selected_things(),
+            // With nothing to pick, the person points at a spot of their own.
+            free: (candidates.is_empty() && existing.is_none()).then_some(None),
             candidates,
+            hovered: None,
+            area_taken: false,
             existing,
-            free: None,
             camera,
             wants_keys: true,
         });
+        self.frame_placement(window);
         cx.notify();
+    }
+
+    /// Shows every choice of the picker with what the new thing goes beside
+    /// and the room its area would make, never larger than before.
+    fn frame_placement(&mut self, window: &Window) {
+        let Some(pending) = &self.dock_state.placement else {
+            return;
+        };
+        let spots = pending.candidates.iter();
+        let mut framed: Vec<Rect> = spots
+            .map(|spot| spot.grows.last().map_or(spot.rect, |grown| grown.to))
+            .collect();
+        if let Some(board) = self.canvas() {
+            if !framed.is_empty() {
+                let kind = pending.subject.kind();
+                let origins = self.origins(None);
+                let placing = self.document.placing(&pending.canvas, kind, &origins);
+                framed.extend(placing.hints.from.map(|from| from.rect));
+                framed.extend(
+                    self.sole_node()
+                        .and_then(|id| Some(board.nodes.get(id)?.rect)),
+                );
+            }
+            if let Some(existing) = &pending.existing {
+                let nodes = existing.panels.iter().map(|(node, _)| node);
+                framed.extend(nodes.filter_map(|node| Some(board.nodes.get(node)?.rect)));
+            }
+        }
+        let zoom = pending.camera.zoom();
+        if let Some(bounds) = Rect::around(framed) {
+            self.frame(bounds, PICKER_PADDING, zoom, window);
+        }
+    }
+
+    /// Recommends spots around another thing the person selects while the
+    /// picker waits.
+    pub(super) fn follow_selection(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let selected = self.selected_things();
+        let Some(pending) = self.dock_state.placement.as_mut() else {
+            return;
+        };
+        if pending.selected == selected || pending.free.is_some() {
+            return;
+        }
+        pending.selected = selected;
+        // Letting go of everything leaves the spots, as does a picker that
+        // offers only open panels.
+        if self.selection_size() == 0 {
+            return;
+        }
+        let Some(pending) = &self.dock_state.placement else {
+            return;
+        };
+        if pending.candidates.is_empty() {
+            return;
+        }
+        let subject = &pending.subject;
+        let (kind, size, minimum) = (subject.kind(), subject.size(), subject.minimum());
+        let spots = self.placement_spots;
+        let candidates = match self.plan_new(kind, size, minimum, None, spots, window) {
+            Some(PlacementPlan::Pick(spots)) if !spots.is_empty() => spots,
+            Some(PlacementPlan::Place(spot)) => vec![spot],
+            _ => return,
+        };
+        if let Some(pending) = self.dock_state.placement.as_mut() {
+            pending.candidates = candidates;
+            pending.hovered = None;
+        }
+        self.frame_placement(window);
+        cx.notify();
+    }
+
+    /// The area Cate would put around the waiting thing at `spot`: only around
+    /// something new, and only while panels are connected for context.
+    fn suggested_area(&self, pending: &PendingPlacement, spot: Rect) -> Option<Rect> {
+        let kind = pending.subject.kind();
+        if !self.relations_enabled || kind == PlacementSubject::Area || pending.existing.is_some() {
+            return None;
+        }
+        let origins = self.origins(None);
+        self.document.suggest_area(&pending.canvas, spot, &origins)
+    }
+
+    /// The spot the picker would use now: under the pointer, else the best.
+    fn pointed_spot(&self, pending: &PendingPlacement, window: &Window) -> Option<Rect> {
+        match pending.free {
+            Some(pointer) => self.free_spot(pointer?, window),
+            None => {
+                let index = pending.hovered.unwrap_or(0);
+                Some(pending.candidates.get(index)?.rect)
+            }
+        }
     }
 
     /// The canvas takes the keys while a picker waits, once per picker.
@@ -254,8 +466,8 @@ impl WorkspaceCanvas {
         }
     }
 
-    /// Creates the waiting panel at `rect`.
-    fn finish_placement(&mut self, rect: Rect, window: &Window, cx: &mut Context<Self>) {
+    /// Creates the waiting thing at `spot`, with the area taken for it.
+    fn finish_placement(&mut self, spot: OpenSpot, window: &Window, cx: &mut Context<Self>) {
         let Some(pending) = self.dock_state.placement.take() else {
             return;
         };
@@ -264,30 +476,49 @@ impl WorkspaceCanvas {
             cx.notify();
             return;
         }
+        let area = self.suggested_area(&pending, spot.rect);
+        let area = area
+            .filter(|_| pending.area_taken)
+            .and_then(|rect| self.new_area(rect));
+        let (definition, fields, worktree, submit) = match pending.subject {
+            Subject::Item(kind) => {
+                self.place_new_item(kind, spot, area, pending.camera.zoom(), window, cx);
+                return cx.notify();
+            }
+            Subject::Panel {
+                definition,
+                fields,
+                worktree,
+                submit,
+            } => (definition, fields, worktree, submit),
+        };
         // One move to the new panel, at the zoom from before.
-        self.move_camera(Some(center_of(rect)), Some(pending.camera.zoom()), window);
-        self.layout_send_failed = !self.place_panel(
-            pending.definition,
-            pending.fields,
-            pending.worktree,
-            pending.submit,
-            Some(Spot::Placed(rect)),
+        self.move_camera(
+            Some(center_of(spot.rect)),
+            Some(pending.camera.zoom()),
+            window,
+        );
+        let placed = self.place_panel(
+            definition,
+            fields,
+            worktree,
+            submit,
+            Some(Spot::Placed(spot)),
             window,
             cx,
         );
+        self.layout_send_failed = !placed;
+        if placed && let Some(area) = area {
+            self.submit_items(vec![area]);
+        }
         cx.notify();
     }
 
     fn pick_placement(&mut self, index: usize, window: &Window, cx: &mut Context<Self>) {
-        let Some(rect) = self
-            .dock_state
-            .placement
-            .as_ref()
-            .and_then(|pending| pending.candidates.get(index).copied())
-        else {
-            return;
-        };
-        self.finish_placement(rect, window, cx);
+        let pending = self.dock_state.placement.as_ref();
+        if let Some(spot) = pending.and_then(|pending| pending.candidates.get(index).cloned()) {
+            self.finish_placement(spot, window, cx);
+        }
     }
 
     /// Escape, Enter, F and the spot numbers while a picker waits.
@@ -297,6 +528,7 @@ impl WorkspaceCanvas {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        let offers_area = self.offers_area(window);
         let Some(pending) = self.dock_state.placement.as_mut() else {
             return false;
         };
@@ -307,13 +539,18 @@ impl WorkspaceCanvas {
         match event.keystroke.key.as_str() {
             "escape" => self.cancel_placement(cx),
             "enter" => self.pick_placement(0, window, cx),
-            // Only a new panel can go anywhere.
+            // Only something new can go anywhere, and with nothing to pick
+            // there is no way back.
             "f" if pending.candidates.is_empty() => {}
             "f" => {
                 pending.free = match pending.free {
                     Some(_) => None,
                     None => Some(None),
                 };
+                cx.notify();
+            }
+            "a" if offers_area => {
+                pending.area_taken = !pending.area_taken;
                 cx.notify();
             }
             key => {
@@ -336,27 +573,38 @@ impl WorkspaceCanvas {
         true
     }
 
-    /// The free spot under a scene point.
+    /// Whether an area is suggested around the waiting thing.
+    fn offers_area(&self, window: &Window) -> bool {
+        let pending = self.dock_state.placement.as_ref();
+        pending.is_some_and(|pending| {
+            let spot = self.pointed_spot(pending, window);
+            spot.is_some_and(|spot| self.suggested_area(pending, spot).is_some())
+        })
+    }
+
+    /// Whether the person points at a spot of their own.
+    pub(super) fn places_freely(&self) -> bool {
+        let pending = self.dock_state.placement.as_ref();
+        pending.is_some_and(|pending| pending.free.is_some()) && self.placement_waits()
+    }
+
+    /// The free spot under a window point. An area may lie around what is
+    /// there; all else keeps off it.
     fn free_spot(&self, at: gpui_kit::Point<gpui_kit::Pixels>, window: &Window) -> Option<Rect> {
         let pending = self.dock_state.placement.as_ref()?;
         let point = self
             .viewport(window)?
             .screen_to_canvas(self.scene_point(at))?;
-        let size = pending.definition.default_size;
-        let nodes: Vec<Rect> = self
-            .canvas()?
-            .nodes
-            .values()
-            .map(|node| node.rect)
-            .collect();
-        let placed = nudge_to_free(
-            &nodes,
-            size,
-            Point {
-                x: point.x - size.width / 2.0,
-                y: point.y - size.height / 2.0,
-            },
-        );
+        let size = pending.subject.size();
+        let desired = Point {
+            x: point.x - size.width / 2.0,
+            y: point.y - size.height / 2.0,
+        };
+        let space = match pending.subject.kind() {
+            PlacementSubject::Area => Default::default(),
+            _ => self.document.canvas_space(&pending.canvas),
+        };
+        let placed = nudge_to_free(&space, size, desired);
         Some(Rect {
             x: placed.x,
             y: placed.y,
@@ -366,7 +614,7 @@ impl WorkspaceCanvas {
     }
 
     /// The ghosts, the free placement surface and the hint pill.
-    pub(super) fn render_placement(&self, cx: &Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn render_placement(&self, window: &Window, cx: &Context<Self>) -> Vec<AnyElement> {
         let Some(pending) = self
             .dock_state
             .placement
@@ -387,81 +635,135 @@ impl WorkspaceCanvas {
             .existing
             .as_ref()
             .map_or(&[], |existing| &existing.panels);
-        if let Some(ghost) = pending.free {
+        let pointed = self.pointed_spot(pending, window);
+        let area = pointed.and_then(|spot| self.suggested_area(pending, spot));
+        if let Some(area) = area {
+            let taken = pending.area_taken;
+            ghosts.push(
+                frame(area)
+                    .id("canvas-placement-area")
+                    .rounded(px(12.0))
+                    .border(px(1.5))
+                    .when(!taken, |area| area.border_dashed())
+                    .border_color(accent.opacity(if taken { 0.8 } else { 0.3 }))
+                    .into_any_element(),
+            );
+        }
+        let armed = pending.free.is_some();
+        let label = pending.subject.label();
+        let item = matches!(pending.subject, Subject::Item(_));
+        for (index, candidate) in pending.candidates.iter().enumerate() {
+            let best = index == 0;
+            let hovered = pending.hovered == Some(index);
+            // How far a full area, and those around it, grow for the spot.
+            if !armed {
+                ghosts.extend(candidate.grows.iter().enumerate().map(|(depth, grown)| {
+                    frame(grown.to)
+                        .id(("canvas-placement-growth", index * 100 + depth))
+                        .rounded(px(12.0))
+                        .border(px(1.5))
+                        .border_dashed()
+                        .border_color(accent.opacity(if hovered { 0.8 } else { 0.35 }))
+                        .into_any_element()
+                }));
+            }
+            let badge = badge(
+                match (best, existing.is_empty()) {
+                    _ if !candidate.grows.is_empty() => "Extend area".into(),
+                    (true, true) => "Best".into(),
+                    (true, false) => "New · Recommended".into(),
+                    (false, _) if item => format!("New {label}").into(),
+                    (false, _) => "New panel".into(),
+                },
+                Some(index + 1),
+            );
+            let ghost = frame(candidate.rect)
+                .id(("canvas-placement", index))
+                .border(px(if best { 2.5 } else { 1.5 }))
+                .when(!existing.is_empty(), |ghost| ghost.border_dashed())
+                .border_color(accent.opacity(if best || hovered { 0.95 } else { 0.6 }))
+                .bg(accent.opacity(match (hovered, best) {
+                    (true, _) => 0.2,
+                    (_, true) => 0.13,
+                    _ => 0.08,
+                }))
+                .child(badge);
+            // Placing freely, the whole canvas takes the click.
+            ghosts.push(if armed {
+                ghost.opacity(0.35).into_any_element()
+            } else {
+                ghost
+                    .role(Role::Button)
+                    .aria_label(format!("Create new {label} at position {}", index + 1))
+                    .cursor_pointer()
+                    .on_hover(cx.listener(move |view, over: &bool, _, cx| {
+                        if let Some(pending) = view.dock_state.placement.as_mut() {
+                            if *over {
+                                pending.hovered = Some(index);
+                            } else if pending.hovered == Some(index) {
+                                pending.hovered = None;
+                            }
+                            cx.notify();
+                        }
+                    }))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        cx.stop_propagation();
+                        view.pick_placement(index, window, cx);
+                    }))
+                    .into_any_element()
+            });
+        }
+        if armed && let Some(rect) = pointed {
+            ghosts.push(
+                frame(rect)
+                    .id("canvas-placement-free-ghost")
+                    .border(px(1.5))
+                    .border_dashed()
+                    .border_color(accent.opacity(0.7))
+                    .bg(accent.opacity(0.08))
+                    .child(badge("Place here".into(), None))
+                    .into_any_element(),
+            );
+        }
+        ghosts.extend(self.render_existing(existing, pending.candidates.len(), accent, cx));
+        out.push(self.in_world(ghosts));
+        if armed {
+            // It takes clicks for the whole canvas; the wheel and a middle or
+            // right drag still move the camera, and the ghost follows.
+            let follow = |view: &mut Self,
+                          event: &MouseMoveEvent,
+                          _: &mut Window,
+                          cx: &mut Context<Self>| {
+                if let Some(pending) = view.dock_state.placement.as_mut()
+                    && pending.free.is_some()
+                {
+                    pending.free = Some(Some(event.position));
+                    cx.notify();
+                }
+            };
             out.push(
                 div()
                     .id("canvas-placement-free")
                     .absolute()
                     .inset_0()
-                    .occlude()
+                    .block_mouse_except_scroll()
                     .cursor(CursorStyle::Crosshair)
-                    .on_mouse_move(cx.listener(|view, event: &MouseMoveEvent, window, cx| {
-                        let spot = view.free_spot(event.position, window);
-                        if let Some(pending) = view.dock_state.placement.as_mut()
-                            && pending.free.is_some()
-                            && pending.free != Some(spot)
-                        {
-                            pending.free = Some(spot);
-                            cx.notify();
-                        }
-                    }))
+                    .on_mouse_move(cx.listener(follow))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|view, event: &gpui_kit::MouseDownEvent, window, cx| {
                             cx.stop_propagation();
                             if let Some(rect) = view.free_spot(event.position, window) {
-                                view.finish_placement(rect, window, cx);
+                                view.finish_placement(rect.into(), window, cx);
                             }
                         }),
                     )
+                    .on_mouse_down(MouseButton::Right, cx.listener(Self::button_pan_press))
+                    .on_mouse_down(MouseButton::Middle, cx.listener(Self::button_pan_press))
                     .into_any_element(),
             );
-            if let Some(rect) = ghost {
-                ghosts.push(
-                    frame(rect)
-                        .id("canvas-placement-free-ghost")
-                        .border_1()
-                        .border_dashed()
-                        .border_color(accent.opacity(0.7))
-                        .bg(accent.opacity(0.08))
-                        .child(badge("Place here", None))
-                        .into_any_element(),
-                );
-            }
-        } else {
-            let label = pending.definition.label.to_lowercase();
-            for (index, candidate) in pending.candidates.iter().enumerate() {
-                let best = index == 0;
-                ghosts.push(
-                    frame(*candidate)
-                        .id(("canvas-placement", index))
-                        .role(Role::Button)
-                        .aria_label(format!("Create new {label} at position {}", index + 1))
-                        .border(px(if best { 2.5 } else { 1.5 }))
-                        .when(!existing.is_empty(), |ghost| ghost.border_dashed())
-                        .border_color(accent.opacity(if best { 0.95 } else { 0.6 }))
-                        .bg(accent.opacity(if best { 0.13 } else { 0.08 }))
-                        .cursor_pointer()
-                        .hover(move |ghost| ghost.bg(accent.opacity(0.2)).border_color(accent))
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(cx.listener(move |view, _, window, cx| {
-                            cx.stop_propagation();
-                            view.pick_placement(index, window, cx);
-                        }))
-                        .child(badge(
-                            match (best, existing.is_empty()) {
-                                (true, true) => "Best",
-                                (true, false) => "New · Recommended",
-                                (false, _) => "New panel",
-                            },
-                            Some(index + 1),
-                        ))
-                        .into_any_element(),
-                );
-            }
         }
-        ghosts.extend(self.render_existing(existing, pending.candidates.len(), accent, cx));
-        out.push(self.in_world(ghosts));
         let count = (pending.candidates.len() + existing.len()).min(9);
         let hint = match pending.free {
             None if pending.existing.is_some() => {
@@ -470,7 +772,7 @@ impl WorkspaceCanvas {
                 } else {
                     "1".to_owned()
                 };
-                let kind = pending.definition.label.to_lowercase();
+                let kind = pending.subject.label();
                 if pending.candidates.is_empty() {
                     format!("Choose an existing {kind} panel · {keys} · Esc to cancel")
                 } else {
@@ -479,11 +781,17 @@ impl WorkspaceCanvas {
                     )
                 }
             }
+            Some(_) if count == 0 => "Click anywhere to place · Esc to cancel".to_owned(),
             Some(_) => "Click anywhere to place · F to go back · Esc to cancel".to_owned(),
             None if count > 1 => {
                 format!("Pick a spot · 1–{count} or click a ghost · F anywhere · Esc to cancel")
             }
             None => "Pick a spot · 1 or click a ghost · F anywhere · Esc to cancel".to_owned(),
+        };
+        let hint = match (area.is_some(), pending.area_taken) {
+            (false, _) => hint,
+            (true, false) => format!("{hint} · A for an area around it"),
+            (true, true) => format!("{hint} · A area around it ✓"),
         };
         out.push(
             div()
@@ -603,7 +911,7 @@ fn frame(rect: Rect) -> gpui_kit::Div {
 }
 
 /// A ghost's dark pill: its number over its label.
-fn badge(label: &'static str, number: Option<usize>) -> AnyElement {
+fn badge(label: gpui_kit::SharedString, number: Option<usize>) -> AnyElement {
     div()
         .flex()
         .flex_col()
@@ -624,24 +932,6 @@ fn badge(label: &'static str, number: Option<usize>) -> AnyElement {
         .into_any_element()
 }
 
-pub(super) fn bounding(rects: &[Rect]) -> Option<Rect> {
-    let first = rects.first()?;
-    let (mut left, mut top) = (first.x, first.y);
-    let (mut right, mut bottom) = (first.x + first.width, first.y + first.height);
-    for rect in rects {
-        left = left.min(rect.x);
-        top = top.min(rect.y);
-        right = right.max(rect.x + rect.width);
-        bottom = bottom.max(rect.y + rect.height);
-    }
-    Some(Rect {
-        x: left,
-        y: top,
-        width: right - left,
-        height: bottom - top,
-    })
-}
-
 /// The plan without picker spots smaller than the panel's minimum size
 /// (mirrored small neighbours or the compact spot), which the node could not
 /// be resized back to and which leave a Files panel no room for tree rows.
@@ -649,7 +939,12 @@ pub(super) fn bounding(rects: &[Rect]) -> Option<Rect> {
 fn usable_spots(plan: PlacementPlan, minimum: PanelSize) -> Option<PlacementPlan> {
     match plan {
         PlacementPlan::Pick(mut spots) => {
-            spots.retain(|spot| spot.width >= minimum.width && spot.height >= minimum.height);
+            if spots.is_empty() {
+                return Some(PlacementPlan::Pick(spots));
+            }
+            spots.retain(|OpenSpot { rect, .. }| {
+                rect.width >= minimum.width && rect.height >= minimum.height
+            });
             (!spots.is_empty()).then_some(PlacementPlan::Pick(spots))
         }
         plan => Some(plan),
@@ -662,11 +957,13 @@ mod tests {
 
     #[test]
     fn picker_spots_below_the_panel_minimum_are_dropped() {
-        let spot = |width, height| Rect {
-            x: 0.0,
-            y: 0.0,
-            width,
-            height,
+        let spot = |width, height| {
+            OpenSpot::from(Rect {
+                x: 0.0,
+                y: 0.0,
+                width,
+                height,
+            })
         };
         let minimum = cate_model::EDITOR_DEFINITION.minimum_size;
         assert_eq!(
@@ -680,6 +977,9 @@ mod tests {
             usable_spots(PlacementPlan::Pick(vec![spot(280.0, 180.0)]), minimum),
             None
         );
+        // None asked for: the person points at a place.
+        let none = PlacementPlan::Pick(Vec::new());
+        assert_eq!(usable_spots(none.clone(), minimum), Some(none));
         let placed = PlacementPlan::Place(spot(280.0, 180.0));
         assert_eq!(usable_spots(placed.clone(), minimum), Some(placed));
     }
@@ -704,7 +1004,7 @@ mod tests {
             width: 300.0,
             height: 200.0,
         };
-        let bounds = bounding(&[spot(100.0), spot(900.0)]).unwrap();
+        let bounds = Rect::around([spot(100.0), spot(900.0)]).unwrap();
         assert_eq!((bounds.x, bounds.width), (100.0, 1100.0));
         // Never enlarged beyond the zoom from before.
         let zoom = |width, limit| fit_zoom(bounds, PICKER_PADDING, (width, 800.0), limit);

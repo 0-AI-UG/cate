@@ -6,8 +6,11 @@
 //! shows the same file of the other checkout or a draft with its text.
 
 use super::{
-    WorkspaceCanvas, detached::update_in_window, worktree_lens::LensSource,
-    worktree_menu::menu_rows, worktree_tint::worktree_choices,
+    WorkspaceCanvas,
+    detached::update_in_window,
+    worktree_lens::LensSource,
+    worktree_menu::{MenuRow as WorktreeRow, menu_rows},
+    worktree_tint::worktree_choices,
 };
 use crate::native_ui::{
     design::{
@@ -18,8 +21,8 @@ use crate::native_ui::{
 use cate_model::{Document, Operation, PanelId, PanelKind, WorktreeId, WorktreeStatus};
 use cate_protocol::repository_rpc::{Checkouts, MoveEditorRequest};
 use gpui_kit::{
-    AnyElement, AnyWindowHandle, App, Bounds, Context, Hsla, MouseButton, PromptLevel, Role,
-    Window, canvas,
+    AnyElement, AnyWindowHandle, App, Bounds, Context, Div, Hsla, MouseButton, PromptLevel, Role,
+    Stateful, Window, canvas,
     component::{Icon, Sizable},
     div,
     prelude::*,
@@ -118,7 +121,7 @@ fn switch_id(panel: &PanelId) -> String {
 }
 
 /// The menu row of one checkout.
-fn choice_id(checkout: &Option<WorktreeId>) -> String {
+pub(super) fn choice_id(checkout: &Option<WorktreeId>) -> String {
     match checkout {
         Some(id) => format!("worktree-{}", id.as_str()),
         None => "primary".into(),
@@ -135,19 +138,45 @@ impl WorkspaceCanvas {
         let current = current_checkout(&self.document, self.workspace_root(), panel)?;
         let rows = menu_rows(&self.document, self.workspace_root(), self.git_checkouts());
         let row = rows.iter().find(|row| row.key == current)?;
-        let theme = &cx.cate().app;
-        let (muted, hover) = (theme.text_muted, theme.hover);
+        let muted = cx.cate().app.text_muted;
         let color = cx.cate().worktree_color(&row.color).unwrap_or(muted);
-        let open = active_row(&switch_id(panel), cx).is_some();
+        let (target, checkout) = (panel.clone(), current.clone());
+        let (source, key) = (LensSource::Tab(panel.clone()), current);
+        let button = self.worktree_switch(
+            format!("dock-tab-worktree-{}", panel.as_str()),
+            switch_id(panel),
+            Some(row.label.clone()),
+            color,
+            move |view, cx| view.worktree_tab_switch_rows(&target, &checkout, cx),
+            cx,
+        );
+        let button = button.on_hover(cx.listener(move |view, hovered: &bool, _, cx| {
+            view.hover_checkout(source.clone(), key.clone(), *hovered, cx);
+        }));
+        Some(button.into_any_element())
+    }
+
+    /// The button that opens the checkouts to switch to, with the `name` of
+    /// the current one.
+    pub(super) fn worktree_switch(
+        &self,
+        id: String,
+        menu: String,
+        name: Option<String>,
+        color: Hsla,
+        rows: impl Fn(&Self, &Context<Self>) -> Vec<Vec<MenuRow>> + 'static,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let hover = cx.cate().app.hover;
+        let open = active_row(&menu, cx).is_some();
         let place = Rc::new(Cell::new(Bounds::default()));
         let drawn = Rc::clone(&place);
-        let (target, checkout) = (panel.clone(), current.clone());
-        let (source, key) = (LensSource::Tab(panel.clone()), current.clone());
-        let button = div()
-            .id(format!("dock-tab-worktree-{}", panel.as_str()))
+        let tip = name.as_ref().map(|name| format!("Worktree: {name}"));
+        div()
+            .id(id)
             .role(Role::Button)
             .aria_label("Worktree")
-            .tip(format!("Worktree: {}", row.label))
+            .tip(tip.unwrap_or_else(|| "Worktree".into()))
             .relative()
             .flex()
             .min_w_0()
@@ -167,17 +196,14 @@ impl WorkspaceCanvas {
                     .xsmall()
                     .text_color(color),
             )
-            .child(div().min_w_0().truncate().child(row.label.clone()))
+            .children(name.map(|name| div().min_w_0().truncate().child(name)))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_hover(cx.listener(move |view, hovered: &bool, _, cx| {
-                view.hover_checkout(source.clone(), key.clone(), *hovered, cx);
-            }))
             .on_click(cx.listener(move |view, _, window, cx| {
                 cx.stop_propagation();
-                let groups = view.worktree_tab_switch_rows(&target, &checkout, cx);
+                let groups = rows(view, cx);
                 show_menu(
                     Menu {
-                        id: switch_id(&target).into(),
+                        id: menu.clone().into(),
                         label: "Worktree".into(),
                         groups,
                         at: At::ButtonStart(place.get()),
@@ -191,8 +217,27 @@ impl WorkspaceCanvas {
                 canvas(move |bounds, _, _| drawn.set(bounds), |_, (), _, _| {})
                     .absolute()
                     .inset_0(),
-            );
-        Some(button.into_any_element())
+            )
+    }
+
+    /// The row that puts the canvas lens on `checkout` or takes it off.
+    pub(super) fn focus_row(
+        &self,
+        rows: &[WorktreeRow],
+        checkout: &Option<WorktreeId>,
+        cx: &Context<Self>,
+    ) -> Option<MenuRow> {
+        let focused = self.focused_checkout().as_ref() == Some(checkout);
+        let row = rows.iter().find(|row| &row.key == checkout)?;
+        let next = (!focused).then(|| checkout.clone());
+        Some(MenuRow::new(
+            "focus",
+            focus_label(&row.label, focused),
+            cx.listener(move |view, _: &Picked, _, cx| {
+                view.focus_checkout(next.clone());
+                cx.notify();
+            }),
+        ))
     }
 
     /// Focus on the canvas, then the checkouts. The current one is checked
@@ -204,18 +249,7 @@ impl WorkspaceCanvas {
         cx: &Context<Self>,
     ) -> Vec<Vec<MenuRow>> {
         let rows = menu_rows(&self.document, self.workspace_root(), self.git_checkouts());
-        let focused = self.focused_checkout().as_ref() == Some(current);
-        let focus = rows.iter().find(|row| &row.key == current).map(|row| {
-            let next = (!focused).then(|| current.clone());
-            MenuRow::new(
-                "focus",
-                focus_label(&row.label, focused),
-                cx.listener(move |view, _: &Picked, _, cx| {
-                    view.focus_checkout(next.clone());
-                    cx.notify();
-                }),
-            )
-        });
+        let focus = self.focus_row(&rows, current, cx);
         let checkouts = rows.into_iter().filter(|row| !row.removing).map(|row| {
             let (panel, target) = (panel.clone(), row.key.clone());
             let choice = MenuRow::new(
@@ -278,9 +312,33 @@ impl WorkspaceCanvas {
     }
 
     fn move_editor(&mut self, request: MoveEditorRequest, window: &Window) {
-        self.dock_state.worktree_menu.editor_move = Some(EditorMove {
+        let window = window.window_handle();
+        self.asked_editor_move(request, window);
+    }
+
+    /// Moves an Editor along with others: the window that shows the canvas
+    /// says why it stayed.
+    pub(super) fn move_editor_to(
+        &mut self,
+        panel: PanelId,
+        worktree: Option<WorktreeId>,
+        discard: bool,
+        window: AnyWindowHandle,
+    ) {
+        let request = MoveEditorRequest {
+            panel,
+            worktree,
+            discard,
+        };
+        self.asked_editor_move(request, window);
+    }
+
+    fn asked_editor_move(&mut self, request: MoveEditorRequest, window: AnyWindowHandle) {
+        let moves = &mut self.dock_state.worktree_menu.editor_moves;
+        moves.retain(|asked| asked.request.panel != request.panel);
+        moves.push(EditorMove {
             request: request.clone(),
-            window: window.window_handle(),
+            window,
         });
         self.send_worktree_intent(WorktreeIntent::MoveEditor(request));
     }
@@ -317,13 +375,14 @@ impl WorkspaceCanvas {
     /// move says why, or asks about the unsaved edits.
     pub(super) fn editor_kept(&mut self, kept: KeptEditor, cx: &mut Context<Self>) {
         let menu = &mut self.dock_state.worktree_menu;
-        let asked = menu.editor_move.as_ref();
-        if asked.is_none_or(|asked| asked.request != kept.request) {
-            return;
-        }
-        let Some(EditorMove { window, .. }) = menu.editor_move.take() else {
+        let asked = menu
+            .editor_moves
+            .iter()
+            .position(|asked| asked.request == kept.request);
+        let Some(asked) = asked else {
             return;
         };
+        let EditorMove { window, .. } = menu.editor_moves.remove(asked);
         cx.spawn(async move |view, cx| {
             let _ = window.update(cx, |_, window, cx| {
                 let _ = view.update(cx, |view, cx| match &kept.error {

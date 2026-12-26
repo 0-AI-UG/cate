@@ -3,12 +3,12 @@ use super::{
     menu_commands::CanvasCommand,
 };
 use crate::native_ui::design::{ActiveCateTheme, Tip, Tipped, ui_px};
-use cate_model::{Canvas, Rect, interaction::CanvasAction};
+use cate_model::{Rect, interaction::CanvasAction};
 use gpui_kit::{AnyElement, Context, IntoElement, MouseButton, Role, Window, div, prelude::*};
 
 /// Canvas points Zoom to Fit and Zoom to Selection leave around the panels.
 const FIT_PADDING: f64 = 60.0;
-/// One selected panel is not enlarged beyond this.
+/// One selected thing is not enlarged beyond this.
 const ONE_PANEL_ZOOM: f64 = 1.5;
 
 /// The zoom that shows `bounds` and `padding` around it in a `width` by
@@ -20,34 +20,24 @@ pub(super) fn fit_zoom(bounds: Rect, padding: f64, (width, height): (f64, f64), 
 }
 
 impl WorkspaceCanvas {
-    /// Shows every panel, enlarged up to the zoom limit.
+    /// Shows everything on the canvas, enlarged up to the zoom limit.
     pub(super) fn zoom_to_fit(&mut self, window: &Window, cx: &mut Context<Self>) {
         if let Some(bounds) = self.canvas().and_then(canvas_bounds) {
             self.zoom_to(bounds, MAX_ZOOM, window, cx);
         }
     }
 
-    /// Shows the selected panels, or every panel without a selection.
+    /// Shows what is selected, or everything without a selection.
     pub(super) fn zoom_to_selection(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let selected = self.canvas().map(|canvas| Canvas {
-            nodes: canvas
-                .nodes
-                .iter()
-                .filter(|(id, _)| self.selection.contains(*id))
-                .map(|(id, node)| (id.clone(), node.clone()))
-                .collect(),
-            ..Default::default()
-        });
-        let Some(selected) = selected.filter(|canvas| !canvas.nodes.is_empty()) else {
-            return self.zoom_to_fit(window, cx);
-        };
-        let limit = if selected.nodes.len() == 1 {
+        let selected = self.selected_rects();
+        let limit = if selected.len() == 1 {
             ONE_PANEL_ZOOM
         } else {
             MAX_ZOOM
         };
-        if let Some(bounds) = canvas_bounds(&selected) {
-            self.zoom_to(bounds, limit, window, cx);
+        match Rect::around(selected) {
+            Some(bounds) => self.zoom_to(bounds, limit, window, cx),
+            None => self.zoom_to_fit(window, cx),
         }
     }
 

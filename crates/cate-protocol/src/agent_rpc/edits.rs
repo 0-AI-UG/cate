@@ -5,6 +5,7 @@ use crate::{
 };
 use cate_model::{EpochId, PanelId, RecordedAgent, WorktreeId};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 pub const MAX_EDIT_HISTORY_PAGE: u16 = 64;
 /// Lines of a recorded diff that one read answers.
@@ -224,6 +225,9 @@ pub struct ReviewPromptRequest {
     /// One terminal, including a closed one; absent for all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<PanelId>,
+    /// The terminals of a canvas area; absent for all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub among: Option<BTreeSet<PanelId>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

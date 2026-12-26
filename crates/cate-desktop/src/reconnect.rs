@@ -1728,6 +1728,40 @@ impl LocalReconnectSession {
             .await
     }
 
+    /// Queues a prompt for an agent; whether the runtime took it. A queue that
+    /// changed meanwhile is read once more.
+    pub async fn send_agent_prompt(
+        &mut self,
+        agent: &cate_protocol::external_api::TerminalResource,
+        text: String,
+    ) -> bool {
+        use cate_protocol::agent_rpc::{
+            ChangeTerminalPrompt, PromptAction, TerminalPromptChange, TerminalPrompts,
+        };
+        for _ in 0..2 {
+            let queue = self.session.runtime_request::<TerminalPrompts>(agent).await;
+            let Ok(queue) = queue else {
+                return false;
+            };
+            let change = TerminalPromptChange {
+                terminal: agent.clone(),
+                expected_revision: queue.revision,
+                action: PromptAction::Enqueue { text: text.clone() },
+            };
+            let change = self
+                .session
+                .runtime_request::<ChangeTerminalPrompt>(&change);
+            match change.await {
+                Ok(_) => return true,
+                Err(DocumentTransportError::Controller(DocumentConnectionIssue::Remote(
+                    refused,
+                ))) if refused.code == cate_protocol::RpcErrorCode::Conflict => {}
+                Err(_) => return false,
+            }
+        }
+        false
+    }
+
     pub async fn interrupt_agent(
         &mut self,
         target: &cate_protocol::external_api::TerminalResource,

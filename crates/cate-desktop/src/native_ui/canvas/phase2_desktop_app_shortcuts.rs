@@ -48,8 +48,7 @@ fn command_backspace_is_a_canvas_delete_that_yields_to_the_shell_line_editor() {
 
 #[test]
 fn forward_delete_targets_every_tab_of_the_selected_canvas_nodes() {
-    use super::panels_in_selection;
-    use cate_model::{Canvas, CanvasNode, Dock, DockId, NodeId, PanelId, Rect};
+    use cate_model::{Canvas, CanvasId, CanvasNode, Dock, DockId, Document, NodeId, PanelId, Rect};
     use std::collections::BTreeSet;
 
     let node = |id: &str, tabs: &[&str]| {
@@ -78,8 +77,13 @@ fn forward_delete_targets_every_tab_of_the_selected_canvas_nodes() {
         nodes: [shell, additional, node("c", &["unselected"])].into(),
         ..Default::default()
     };
+    let id = CanvasId::new("canvas").unwrap();
+    let document = Document {
+        canvases: [(id.clone(), canvas)].into(),
+        ..Default::default()
+    };
     assert_eq!(
-        panels_in_selection(Some(&canvas), &selection),
+        document.panels_of_nodes(&id, &selection),
         [PanelId::new("shell").unwrap()]
     );
 
@@ -87,7 +91,7 @@ fn forward_delete_targets_every_tab_of_the_selected_canvas_nodes() {
     let delete = canvas_action("delete", false, false, false, false).unwrap();
     assert_eq!(delete.action, CanvasAction::DeleteSelection);
     assert_eq!(
-        panels_in_selection(Some(&canvas), &selection),
+        document.panels_of_nodes(&id, &selection),
         ["shell", "editor", "browser"].map(|id| PanelId::new(id).unwrap())
     );
 }

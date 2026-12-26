@@ -217,7 +217,7 @@ pub(super) fn load() -> io::Result<DesktopDeviceConfig> {
         data_root,
         engine_root,
         release_key,
-        client_name: "Cate Desktop".into(),
+        client_name: DEVICE_NAME.into(),
         client_features: Vec::new(),
         // For connections that drop: sleep, a network change, a restarting
         // app (legacy `IDLE_GRACE_MS`). Leaving on purpose stops sooner.
@@ -230,6 +230,10 @@ pub(super) fn load() -> io::Result<DesktopDeviceConfig> {
         }),
     })
 }
+
+/// What other people see as the name of this device: in the list of who is
+/// here, and under the notes written on it.
+pub(super) const DEVICE_NAME: &str = "Cate Desktop";
 
 fn bundle_contents(desktop_executable: &Path) -> Option<&Path> {
     let binaries = desktop_executable.parent()?;

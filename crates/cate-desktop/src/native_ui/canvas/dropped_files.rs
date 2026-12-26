@@ -8,7 +8,8 @@
 use super::{CanvasDocument, WorkspaceCanvas, detached::update_in_window};
 use crate::native_ui::{file_drop::MAX_DROP_FILES, worker::Request};
 use cate_model::{
-    EDITOR_DEFINITION, FilePath, PanelSize, Point, Rect, WorktreeId, canvas::nudge_to_free,
+    EDITOR_DEFINITION, FilePath, PanelSize, Point, Rect, WorktreeId,
+    canvas::{CanvasSpace, nudge_to_free},
 };
 use gpui_kit::{Context, Window};
 use std::{path::PathBuf, sync::Arc};
@@ -132,16 +133,10 @@ impl WorkspaceCanvas {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mut taken: Vec<Rect> = self
-            .canvas()
-            .map(|canvas| {
-                canvas
-                    .nodes_by_creation()
-                    .into_iter()
-                    .map(|(_, node)| node.rect)
-                    .collect()
-            })
-            .unwrap_or_default();
+        let canvas = self.canvas.as_ref();
+        let mut taken = canvas.map_or_else(CanvasSpace::default, |canvas| {
+            self.document.canvas_space(canvas)
+        });
         let spots = drop_spots(
             &mut taken,
             anchor,
@@ -169,7 +164,7 @@ fn centered_corner(view: Rect, size: PanelSize) -> Point {
 /// each nudged free of `taken` and of the files before it; in the dock
 /// without an anchor.
 fn drop_spots(
-    taken: &mut Vec<Rect>,
+    taken: &mut CanvasSpace,
     anchor: Option<Point>,
     size: PanelSize,
     count: usize,
@@ -186,7 +181,7 @@ fn drop_spots(
                 width: size.width,
                 height: size.height,
             };
-            taken.push(rect);
+            taken.nodes.push(rect);
             DroppedAt::Canvas(rect)
         })
         .collect()
@@ -204,7 +199,7 @@ mod tests {
     fn dropped_files_open_at_the_point_next_to_each_other() {
         let size = EDITOR_DEFINITION.default_size;
         let at = Point { x: 40.0, y: 60.0 };
-        let mut taken = Vec::new();
+        let mut taken = CanvasSpace::default();
         let spots = drop_spots(&mut taken, Some(at), size, 3);
         let rects: Vec<Rect> = spots
             .iter()
@@ -232,7 +227,7 @@ mod tests {
             width: 600.0,
             height: 400.0,
         };
-        let mut taken = vec![node];
+        let mut taken = CanvasSpace::of([node]);
         let [DroppedAt::Canvas(rect)] =
             drop_spots(&mut taken, Some(Point { x: 100.0, y: 100.0 }), size, 1)[..]
         else {
@@ -257,8 +252,8 @@ mod tests {
         );
         // The first file opens there (on the snapping grid), the next
         // beside it.
-        let corner = nudge_to_free(&[], size, start);
-        let spots = drop_spots(&mut Vec::new(), Some(start), size, 2);
+        let corner = nudge_to_free(&CanvasSpace::default(), size, start);
+        let spots = drop_spots(&mut CanvasSpace::default(), Some(start), size, 2);
         assert_eq!(
             spots[0],
             DroppedAt::Canvas(Rect {
@@ -273,7 +268,12 @@ mod tests {
 
     #[test]
     fn a_drop_outside_the_canvas_opens_tabs() {
-        let spots = drop_spots(&mut Vec::new(), None, EDITOR_DEFINITION.default_size, 2);
+        let spots = drop_spots(
+            &mut CanvasSpace::default(),
+            None,
+            EDITOR_DEFINITION.default_size,
+            2,
+        );
         assert_eq!(spots, [DroppedAt::Dock, DroppedAt::Dock]);
     }
 }

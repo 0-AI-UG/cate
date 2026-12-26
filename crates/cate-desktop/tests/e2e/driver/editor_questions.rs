@@ -128,13 +128,13 @@ fn closing_a_canvas_without_saving_drops_every_draft_and_undo_restores_the_files
     app.click("AXButton", "Add Files Panel");
     app.wait_element("AXButton", "Create new files at position 1");
     app.key("enter");
-    // The camera moves to the new panel, whose list is then the upper one.
+    // The camera moves to the new panel, whose list is then the right one.
     let mut last = None;
     let row = app.wait_for("the list of the second panel", |app| {
         std::thread::sleep(std::time::Duration::from_millis(150));
         let rows = app.named("AXButton", "two.txt");
         let row = rows.iter().map(Element::center);
-        let row = row.min_by(|a, b| a.1.total_cmp(&b.1))?;
+        let row = row.max_by(|a, b| a.0.total_cmp(&b.0))?;
         (last.replace(row) == Some(row) && rows.len() == 2).then_some(row)
     });
     app.press_at(MouseButton::Left, row);

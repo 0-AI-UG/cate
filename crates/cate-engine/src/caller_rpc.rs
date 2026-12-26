@@ -6,6 +6,7 @@ mod agent_start;
 mod agent_wait;
 mod browser_drive;
 mod browser_edit;
+mod canvas;
 mod editor_open;
 mod panels;
 mod terminal_read;
@@ -934,6 +935,17 @@ impl RpcService for CallerService {
             api::Call::RenamePanel(request) => {
                 agent_reply::<api::RenamePanel>(self.rename_panel(request).await)
             }
+            api::Call::ListNotes(()) => agent_reply::<api::ListNotes>(self.note_list().await),
+            api::Call::AddNote(request) => {
+                agent_reply::<api::AddNote>(self.add_note(request).await)
+            }
+            api::Call::EditNote(request) => {
+                agent_reply::<api::EditNote>(self.edit_note(request).await)
+            }
+            api::Call::RemoveNote(request) => {
+                agent_reply::<api::RemoveNote>(self.remove_note(request).await)
+            }
+            api::Call::ListAreas(()) => agent_reply::<api::ListAreas>(self.area_list().await),
             api::Call::ChangeTarget(request) => {
                 if !request.valid() {
                     return error(RpcErrorCode::InvalidRequest);

@@ -49,6 +49,8 @@ pub(super) struct DockState {
     /// The active canvas tool and its running drag, client-only.
     pub tool: super::tools::CanvasTool,
     pub background: Option<super::tools::BackgroundDrag>,
+    /// The selected, written and moving areas, notes and skills.
+    pub items: super::items::Items,
     /// Where a new-panel button was dropped, in canvas coordinates; the next
     /// created panel lands centred there.
     pub place_at: Option<cate_model::Point>,

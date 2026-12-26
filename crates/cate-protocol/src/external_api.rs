@@ -14,6 +14,8 @@ mod agent;
 pub use agent::*;
 mod browser;
 pub use browser::*;
+mod canvas;
+pub use canvas::*;
 mod editor;
 pub use editor::*;
 mod panel;
@@ -29,6 +31,11 @@ crate::rpc::methods! {
     CreatePanel, CREATE_PANEL, "api.panel.create", PanelCreateRequest => PanelCreated, ExternalApi, 5000;
     ClosePanel, CLOSE_PANEL, "api.panel.close", PanelCloseRequest => PanelsClosed, ExternalApi, 10000;
     RenamePanel, RENAME_PANEL, "api.panel.title", PanelTitleRequest => PanelTitled, ExternalApi, 5000;
+    ListNotes, LIST_NOTES, "api.canvas.note.list", () => Vec<NoteRow>, ExternalApi, 5000;
+    AddNote, ADD_NOTE, "api.canvas.note.add", NoteAddRequest => NoteNamed, ExternalApi, 5000;
+    EditNote, EDIT_NOTE, "api.canvas.note.edit", NoteEditRequest => NoteNamed, ExternalApi, 5000;
+    RemoveNote, REMOVE_NOTE, "api.canvas.note.remove", NoteRemoveRequest => NoteNamed, ExternalApi, 5000;
+    ListAreas, LIST_AREAS, "api.canvas.area.list", () => Vec<AreaRow>, ExternalApi, 5000;
     Target, TARGET, "api.target", () => TargetState, ExternalApi, 5000;
     ChangeTarget, CHANGE_TARGET, "api.target.change", TargetChange => TargetChanged, ExternalApi, 5000;
     PrepareTerminal, PREPARE_TERMINAL, "api.terminal.prepare", TerminalResolve => SessionPreparation, ExternalApi, 5000;
@@ -139,6 +146,8 @@ pub enum ApiFormat {
     Acknowledgement,
     PanelList,
     PanelTarget,
+    NoteList,
+    AreaList,
     Terminal,
     TerminalText,
     EditorOpened,
@@ -172,6 +181,11 @@ pub enum ApiArguments {
     PanelCreate,
     PanelClose,
     PanelTitle,
+    NoteList,
+    NoteAdd,
+    NoteEdit,
+    NoteRemove,
+    AreaList,
     TerminalResolve,
     TerminalRead,
     EditorOpen,
@@ -229,6 +243,7 @@ pub enum ApiArguments {
 #[derive(Debug, Clone, Copy)]
 pub struct ApiCommand {
     pub method: MethodSpec,
+    /// The group and its command, which can be two words (`note add`).
     pub words: [&'static str; 2],
     pub help: &'static str,
     pub access: ApiAccess,
@@ -244,7 +259,7 @@ impl ApiCommand {
             ["panel", "create"] => "cate.canvas.createPanel".into(),
             ["panel", "title"] => "cate.panel.setTitle".into(),
             ["panel", word @ ("set" | "current" | "clear")] => format!("cate.panel.target.{word}"),
-            [group, word] => format!("cate.{group}.{word}"),
+            [group, word] => format!("cate.{group}.{}", word.replace(' ', ".")),
         }
     }
 }
@@ -480,6 +495,11 @@ pub const COMMANDS: &[ApiCommand] = &[
     TARGET_READ,
     TARGET_CLEAR,
     PANEL_CREATE,
+    NOTE_ADD,
+    NOTE_LIST,
+    NOTE_EDIT,
+    NOTE_REMOVE,
+    AREA_LIST,
     TERMINAL_LOGIN_STATUS,
     TERMINAL_LOGIN_CAPTURE,
     TERMINAL_SHELL_PROFILE,

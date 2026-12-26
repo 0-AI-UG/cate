@@ -373,11 +373,12 @@ mod tests {
             .into_iter()
             .map(|(_, label)| label)
             .collect();
-        assert_eq!(labels, ["repo (primary)", "feature", "Hotfix"]);
+        // In the order of their paths, not of their names or IDs.
+        assert_eq!(labels, ["repo (primary)", "Hotfix", "feature"]);
         // A direct workspace names no primary.
         assert_eq!(
             worktree_choices(&document, None, &Checkouts::default())[0].1,
-            "feature"
+            "Hotfix"
         );
     }
 

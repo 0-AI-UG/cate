@@ -7,6 +7,7 @@
 
 use super::{
     WorkspaceCanvas,
+    panel_creation::StartsIn,
     placement_picker::{ExistingPanels, Spot},
     tab_menu::collect_panels,
 };
@@ -16,9 +17,11 @@ use crate::native_ui::{
     worker::Request,
 };
 use cate_model::{
-    AgentProvider, Document, EpochId, NodeId, Operation, PanelDefinition, PanelId, PanelKind,
-    Placement, PlacementTarget, REVIEW_DEFINITION, TERMINAL_DEFINITION, WorktreeId,
-    canvas::PlacementPlan, review::review_fields,
+    AgentProvider, AreaId, AreaPort, Document, EpochId, NodeId, Operation, PanelDefinition,
+    PanelId, PanelKind, Placement, PlacementTarget, REVIEW_DEFINITION, RelationEnd,
+    TERMINAL_DEFINITION, WorktreeId,
+    canvas::PlacementPlan,
+    review::{area_review_fields, review_fields},
 };
 use cate_protocol::agent_rpc::{EditCheckout, ReviewPromptRequest};
 use gpui_kit::{Context, Window};
@@ -138,12 +141,15 @@ impl WorkspaceCanvas {
             .panels
             .get(review)
             .and_then(|record| record.worktree.clone());
+        let among = self.document.panels.get(review);
+        let among = among.and_then(|record| self.document.reviewed_panels(record));
         let pending = PendingReview {
             epoch,
             provider,
             scope: ReviewPromptRequest {
                 checkout: Some(EditCheckout::of(worktree.as_ref())),
                 source,
+                among,
             },
             worktree,
         };
@@ -172,7 +178,7 @@ impl WorkspaceCanvas {
                 self.begin_placement(
                     &TERMINAL_DEFINITION,
                     Default::default(),
-                    None,
+                    StartsIn::Picked(None),
                     Box::new(submit),
                     candidates,
                     Some(ExistingPanels {
@@ -186,13 +192,13 @@ impl WorkspaceCanvas {
                 return;
             }
             // Picking is off: a new terminal goes to the planned spot.
-            Some(PlacementPlan::Place(rect)) => Some(Spot::Placed(rect)),
+            Some(PlacementPlan::Place(spot)) => Some(Spot::Placed(spot)),
             None => None,
         };
         self.layout_send_failed = !self.place_panel(
             &TERMINAL_DEFINITION,
             Default::default(),
-            None,
+            StartsIn::Picked(None),
             submit,
             spot,
             window,
@@ -247,7 +253,7 @@ impl WorkspaceCanvas {
         self.layout_send_failed = !self.place_panel(
             definition,
             fields,
-            worktree,
+            StartsIn::Picked(worktree),
             move |view, mut operation| {
                 if let Operation::CreatePanel { target, .. } = &mut operation {
                     *target = beside;
@@ -305,7 +311,7 @@ impl WorkspaceCanvas {
             OpenPanels::Canvas(panels) => self.begin_placement(
                 &TERMINAL_DEFINITION,
                 Default::default(),
-                None,
+                StartsIn::Picked(None),
                 Box::new(|_, _| false),
                 Vec::new(),
                 Some(ExistingPanels {
@@ -327,6 +333,46 @@ impl WorkspaceCanvas {
                 );
             }
         }
+    }
+
+    /// Opens a new Review of what the panels in an area changed, beside one of
+    /// them. Whether it could be opened.
+    pub(super) fn open_area_changes(
+        &mut self,
+        area: &AreaId,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some((canvas, record)) = self.document.find_area(area) else {
+            return false;
+        };
+        let title = match record.title.as_str() {
+            "" => "Area changes".to_owned(),
+            title => format!("{title} changes"),
+        };
+        let worktree = self.document.area_checkout(canvas, area).cloned();
+        // Beside the one it was put in last.
+        let from = RelationEnd::Area {
+            id: area.clone(),
+            port: AreaPort::Out,
+        };
+        let Some(spot) = self.plan_beside(&REVIEW_DEFINITION, &from, window) else {
+            return false;
+        };
+        self.place_panel(
+            &REVIEW_DEFINITION,
+            area_review_fields(area),
+            StartsIn::Picked(worktree),
+            move |view, mut operation| {
+                if let Operation::CreatePanel { panel, .. } = &mut operation {
+                    panel.title = title;
+                }
+                view.review_layout(vec![operation])
+            },
+            Some(Spot::Placed(spot)),
+            window,
+            cx,
+        )
     }
 
     /// Asks where the changes of the agent in `source` open, and opens them
@@ -361,13 +407,13 @@ impl WorkspaceCanvas {
                 self.show_panel(source, window, cx);
                 let candidates = match self.plan_new_node(&REVIEW_DEFINITION, window) {
                     Some(PlacementPlan::Pick(candidates)) => candidates,
-                    Some(PlacementPlan::Place(rect)) => vec![rect],
+                    Some(PlacementPlan::Place(spot)) => vec![spot],
                     None => return false,
                 };
                 self.begin_placement(
                     &REVIEW_DEFINITION,
                     fields,
-                    worktree,
+                    StartsIn::Picked(worktree),
                     Box::new(create),
                     candidates,
                     (!panels.is_empty()).then(|| ExistingPanels {

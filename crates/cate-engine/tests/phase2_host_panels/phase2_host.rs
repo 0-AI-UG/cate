@@ -1,7 +1,7 @@
 use super::*;
 use cate_model::{
     CanvasId, NodeId, Placement, Rect, TERMINAL_DEFINITION,
-    canvas::{PlacementContext, PlacementPlan, plan_placement},
+    canvas::{CanvasSpace, PlacementContext, PlacementPlan, plan_placement},
 };
 
 fn panel(name: &str) -> PanelId {
@@ -122,17 +122,18 @@ async fn the_canvas_owner_and_its_child_can_each_anchor_a_distinct_terminal_node
             .values()
             .map(|node| node.rect)
             .collect::<Vec<_>>();
-        let PlacementPlan::Place(rect) = plan_placement(
-            &occupied,
+        let PlacementPlan::Place(spot) = plan_placement(
+            &CanvasSpace::of(occupied.as_slice()),
             TERMINAL_DEFINITION.default_size,
-            PlacementContext {
+            &PlacementContext {
                 focused: anchor,
                 ..Default::default()
             },
-            false,
+            1,
         ) else {
             panic!("direct placement should choose an available rectangle")
         };
+        let rect = spot.rect;
         assert!(!occupied.contains(&rect));
         apply(
             document,

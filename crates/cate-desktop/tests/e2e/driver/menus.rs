@@ -111,6 +111,7 @@ fn status_line_menu_of_a_connected_panel_disconnects_it() {
     app.wait_element("AXButton", "Create new files at position 1");
     app.key("enter");
     app.wait_element("AXTextField", "Filter files");
+    app.key("cmd-1");
     let terminal = app.standing_still("AXRadioButton", "Terminal");
     app.press_at(MouseButton::Right, terminal);
     app.click("AXMenuItem", "Connect to");

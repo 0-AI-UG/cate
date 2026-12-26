@@ -1729,7 +1729,7 @@ async fn mobile_portable_invitation_admits_the_redeeming_device_once() {
 async fn mobile_direct_submission_preserves_the_terminal_rectangle_centered_at_the_pick() {
     use cate_model::{
         CanvasId, NodeId, Point, Rect, TERMINAL_DEFINITION,
-        canvas::{PlacementContext, PlacementPlan, plan_placement},
+        canvas::{CanvasSpace, PlacementContext, PlacementPlan, plan_placement},
     };
 
     let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
@@ -1820,9 +1820,9 @@ async fn mobile_direct_submission_preserves_the_terminal_rectangle_centered_at_t
     };
     let size = TERMINAL_DEFINITION.default_size;
     let plan = plan_placement(
-        &[],
+        &CanvasSpace::default(),
         size,
-        PlacementContext {
+        &PlacementContext {
             view: Some(Rect {
                 x: 400.0,
                 y: 100.0,
@@ -1831,11 +1831,12 @@ async fn mobile_direct_submission_preserves_the_terminal_rectangle_centered_at_t
             }),
             ..Default::default()
         },
-        false,
+        1,
     );
-    let PlacementPlan::Place(rect) = plan else {
+    let PlacementPlan::Place(spot) = plan else {
         panic!("an empty native Canvas should place the panel directly");
     };
+    let rect = spot.rect;
     assert_eq!(rect.x + rect.width / 2.0, point.x);
     assert_eq!(rect.y + rect.height / 2.0, point.y);
     assert_eq!((rect.width, rect.height), (size.width, size.height));

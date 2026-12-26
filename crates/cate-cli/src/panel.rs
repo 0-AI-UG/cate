@@ -135,23 +135,29 @@ pub fn json(row: &api::PanelRow) -> serde_json::Value {
     value
 }
 
-/// Rows under a header, each column padded to its widest cell. Ids are whole:
-/// they begin with the panel type, so their first letters tell nothing apart.
+/// Ids are whole: they begin with the panel type, so their first letters tell
+/// nothing apart.
 pub fn table(rows: &[api::PanelRow]) -> String {
     if rows.is_empty() {
         return "(no panels)".into();
     }
-    let printed = |text: &str| text.replace(char::is_control, " ");
-    let mut cells = vec![["", "ID", "TYPE", "TITLE"].map(str::to_owned)];
-    cells.extend(rows.iter().map(|row| {
+    let cells = rows.iter().map(|row| {
         let shown = row.file.as_deref().or(row.url.as_deref());
         [
             if row.focused { "*" } else { "" }.to_owned(),
             row.id.as_str().to_owned(),
             api::panel_type(row.kind).to_owned(),
-            printed(shown.unwrap_or(&row.title)),
+            shown.unwrap_or(&row.title).to_owned(),
         ]
-    }));
+    });
+    columns(["", "ID", "TYPE", "TITLE"], cells)
+}
+
+/// Rows under a header, each column padded to its widest cell.
+pub fn columns(header: [&str; 4], rows: impl Iterator<Item = [String; 4]>) -> String {
+    let printed = |row: [String; 4]| row.map(|cell| cell.replace(char::is_control, " "));
+    let mut cells = vec![header.map(str::to_owned)];
+    cells.extend(rows.map(printed));
     let width = |column: usize| {
         cells
             .iter()

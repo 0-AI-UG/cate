@@ -29,15 +29,15 @@ done
 "#;
 
 /// One of the running fixture agents.
-struct Agent {
-    folder: PathBuf,
+pub(super) struct Agent {
+    pub(super) folder: PathBuf,
     project: PathBuf,
     session: String,
     reports: usize,
 }
 
 impl Agent {
-    fn report(&mut self, app: &mut App, event: &str, fields: Value) {
+    pub(super) fn report(&mut self, app: &mut App, event: &str, fields: Value) {
         self.reports += 1;
         let mut report = json!({
             "hook_event_name": event, "session_id": self.session, "cwd": self.project,
@@ -54,7 +54,7 @@ impl Agent {
 
     /// Replaces `old` in the file during a tool call of Claude Code, and waits
     /// until that is recorded.
-    fn edit(&mut self, app: &mut App, file: &str, old: &str, new: &str) {
+    pub(super) fn edit(&mut self, app: &mut App, file: &str, old: &str, new: &str) {
         let before = app.recorded_edits();
         let path = self.project.join(file);
         let call = json!({"tool_name": "Edit", "tool_use_id": format!("edit-{}", self.reports)});
@@ -70,7 +70,7 @@ impl Agent {
 
 impl App {
     /// A canvas workspace whose Claude Code is the fixture agent.
-    fn start_for_review(name: &'static str, files: &[(&str, &str)]) -> Self {
+    pub(super) fn start_for_review(name: &'static str, files: &[(&str, &str)]) -> Self {
         let app = Self::start(name, files, None);
         let root = app.fixture.root();
         fs::create_dir(root.join("home/agents")).unwrap();
@@ -96,7 +96,7 @@ impl App {
     }
 
     /// Starts the fixture agent `number` in a new terminal of the canvas.
-    fn start_agent(&mut self, number: usize) -> Agent {
+    pub(super) fn start_agent(&mut self, number: usize) -> Agent {
         if number == 1 {
             self.key("c");
         }
@@ -154,7 +154,7 @@ impl App {
     }
 
     /// Clicks an element that the camera or a menu may still move.
-    fn click_at_rest(&mut self, role: &str, label: &str) {
+    pub(super) fn click_at_rest(&mut self, role: &str, label: &str) {
         let place = self.resting_place(|app| app.find(role, label));
         self.press_at(MouseButton::Left, place);
     }
@@ -169,7 +169,7 @@ impl App {
     }
 
     /// Waits for these rows, each its name and what else it says.
-    fn wait_review_rows(&mut self, expected: &[(&str, &str)]) {
+    pub(super) fn wait_review_rows(&mut self, expected: &[(&str, &str)]) {
         let mut last = Vec::new();
         for _ in 0..100 {
             let rows = self.review_rows().into_iter();

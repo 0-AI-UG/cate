@@ -4,12 +4,35 @@ use super::{
 };
 use cate_client::WindowDocks;
 use cate_model::{
-    CanvasId, DockId, Document, NodeId, Operation, Panel, PanelDefinition, PanelId, PanelKind,
-    Placement, PlacementTarget, Point, Rect, WindowId, WindowPlace, WorktreeId, WorktreeStatus,
-    canvas::PlacementPlan,
+    Batch, CanvasId, DockId, Document, NodeId, Operation, Panel, PanelDefinition, PanelId,
+    PanelKind, Placement, PlacementTarget, Point, Rect, WindowId, WindowPlace, WorktreeId,
+    WorktreeStatus,
+    canvas::{PlacementPlan, RegionGrowth},
 };
 use gpui_kit::{Context, Window};
-use std::collections::BTreeMap;
+use std::{borrow::Cow, collections::BTreeMap};
+
+/// The checkout a new panel starts in; None is the workspace folder.
+#[derive(Clone, Debug)]
+pub(super) enum StartsIn {
+    /// This one, whatever area the panel lands in.
+    Picked(Option<WorktreeId>),
+    /// The one of the bound area it lands in, else this one.
+    Inherited(Option<WorktreeId>),
+}
+
+impl StartsIn {
+    /// With the center of a new panel at `rect` on `canvas`.
+    fn landed(self, document: &Document, at: Option<(&CanvasId, Rect)>) -> Option<WorktreeId> {
+        match self {
+            Self::Picked(worktree) => worktree,
+            Self::Inherited(worktree) => at
+                .and_then(|(canvas, rect)| document.area_worktree_at(canvas, rect))
+                .cloned()
+                .or(worktree),
+        }
+    }
+}
 
 impl WorkspaceCanvas {
     /// Runs `create` for a new panel in the picked `worktree` (`Some(None)` is
@@ -51,12 +74,12 @@ impl WorkspaceCanvas {
         };
         // The Repository overlay covers the canvas, so nobody could pick a
         // spot there.
-        let picker = std::mem::replace(&mut self.placement_picker, false);
+        let spots = std::mem::replace(&mut self.placement_spots, 1);
         for definition in surface_registry().missing_pull_request_panels(&self.document, &worktree)
         {
             self.dock_state.place_at = match self.plan_new_node(definition, window) {
-                Some(PlacementPlan::Place(rect)) => Some(rect),
-                Some(PlacementPlan::Pick(spots)) => spots.first().copied(),
+                Some(PlacementPlan::Place(spot)) => Some(spot.rect),
+                Some(PlacementPlan::Pick(spots)) => spots.first().map(|spot| spot.rect),
                 None => None,
             }
             .map(|rect| Point {
@@ -66,7 +89,7 @@ impl WorkspaceCanvas {
             self.new_panel_in(definition.kind, Some(worktree.clone()), window, cx);
         }
         self.dock_state.place_at = None;
-        self.placement_picker = picker;
+        self.placement_spots = spots;
     }
 
     /// Creates a panel of `definition`: on the shown canvas where a
@@ -81,23 +104,21 @@ impl WorkspaceCanvas {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let worktree = self
-            .dock_state
-            .spawn_worktree
-            .clone()
-            .unwrap_or_else(|| self.inherited_worktree())
-            .filter(|_| definition.holds_worktree());
+        let worktree = match self.dock_state.spawn_worktree.clone() {
+            Some(picked) => StartsIn::Picked(picked),
+            None => StartsIn::Inherited(self.inherited_worktree()),
+        };
         // A new-panel button dragged onto the canvas places the panel there.
         let spot = match (
             self.dock_state.dropped_at.take(),
             self.dock_state.place_at.take(),
         ) {
-            (Some(DroppedAt::Canvas(rect)), _) => Some(Spot::Placed(rect)),
+            (Some(DroppedAt::Canvas(rect)), _) => Some(Spot::Placed(rect.into())),
             (Some(DroppedAt::Dock), _) => None,
             (None, Some(center)) => Some(Spot::Dropped(center)),
             (None, None) => match self.plan_new_node(definition, window) {
                 None => None,
-                Some(PlacementPlan::Place(rect)) => Some(Spot::Placed(rect)),
+                Some(PlacementPlan::Place(spot)) => Some(Spot::Placed(spot)),
                 Some(PlacementPlan::Pick(candidates)) => {
                     self.begin_placement(
                         definition,
@@ -123,7 +144,7 @@ impl WorkspaceCanvas {
         &mut self,
         definition: &'static PanelDefinition,
         fields: BTreeMap<String, serde_json::Value>,
-        worktree: Option<WorktreeId>,
+        worktree: StartsIn,
         submit: impl FnOnce(&Self, Operation) -> bool,
         spot: Option<Spot>,
         window: &Window,
@@ -138,6 +159,7 @@ impl WorkspaceCanvas {
         let id = PanelId::new(format!("{role}-{suffix:032x}")).expect("valid panel id");
         let stack = DockId::new(format!("{role}-stack-{suffix:032x}")).expect("valid dock id");
         let mut focus = None;
+        let mut grows = Vec::new();
         let dock_editor = definition.kind == PanelKind::Editor && spot.is_none();
         let target = if let Some(canvas_id) = self.canvas.clone()
             && let Some(spot) = spot
@@ -154,7 +176,10 @@ impl WorkspaceCanvas {
                     },
                     false,
                 ),
-                Spot::Placed(rect) => (rect, true),
+                Spot::Placed(spot) => {
+                    grows = spot.grows;
+                    (spot.rect, true)
+                }
             };
             if !rect.is_valid() {
                 return false;
@@ -176,6 +201,35 @@ impl WorkspaceCanvas {
         let editor_stack = dock_editor
             .then(|| stack_joined(&self.document, &self.windows, &target))
             .flatten();
+        let at = match &target {
+            PlacementTarget::CanvasNode { canvas, rect, .. } => Some((canvas, *rect)),
+            _ => None,
+        };
+        // The areas it goes into grow first, and shrink again if it fails.
+        let resized = |grows: &[RegionGrowth]| match &at {
+            Some((canvas, _)) => self.document.growth_changes(canvas, grows),
+            None => Vec::new(),
+        };
+        let room = resized(&grows);
+        for grown in &mut grows {
+            grown.to = grown.region;
+        }
+        let shrunk = resized(&grows);
+        let mut document = Cow::Borrowed(&*self.document);
+        if !room.is_empty() {
+            let grown = Batch {
+                operations: room.clone(),
+                discard: BTreeMap::new(),
+            };
+            if document.to_mut().apply_batch(&grown, |_| Ok(())).is_err() {
+                return false;
+            }
+        }
+        let worktree = worktree.landed(&document, at);
+        if !room.is_empty() && !self.submit_items(room) {
+            return false;
+        }
+        let worktree = worktree.filter(|_| definition.holds_worktree());
         let sent = submit(
             self,
             Operation::CreatePanel {
@@ -190,6 +244,9 @@ impl WorkspaceCanvas {
                 target,
             },
         );
+        if !sent && !shrunk.is_empty() {
+            self.submit_items(shrunk);
+        }
         if sent {
             self.focus_when_opened(definition.kind, &id);
         }
@@ -217,14 +274,25 @@ impl WorkspaceCanvas {
         if self.canvas().is_none() {
             return self.ready_worktree(&self.focused_panel()?);
         }
-        let [node] = self.selection.iter().collect::<Vec<_>>()[..] else {
-            return None;
-        };
+        let node = self.sole_node()?;
         let mut shown = Vec::new();
         self.active_panels(&self.canvas()?.nodes.get(node)?.dock, &mut shown);
         shown
             .into_iter()
             .find_map(|panel| self.ready_worktree(panel))
+    }
+
+    /// The ready worktree of the bound area the node of `panel` lies in.
+    pub(super) fn area_worktree_of(&self, panel: &PanelId) -> Option<WorktreeId> {
+        let (canvas, _, node) = self.document.canvas_node_of(panel)?;
+        self.ready_area_worktree(canvas, node.rect)
+    }
+
+    /// The ready worktree of the bound area a node at `rect` lands in.
+    pub(super) fn ready_area_worktree(&self, canvas: &CanvasId, rect: Rect) -> Option<WorktreeId> {
+        let id = self.document.area_worktree_at(canvas, rect)?;
+        let ready = self.document.worktrees.get(id)?.status == WorktreeStatus::Ready;
+        ready.then(|| id.clone())
     }
 
     /// The checkout `panel` works in, while that checkout is ready.
@@ -282,7 +350,70 @@ fn stack_joined(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cate_model::{Axis, BROWSER_DEFINITION, Batch, Dock};
+
+    /// P1-C13: a picked checkout, then the one of the bound area, then the one
+    /// of the panel it came from.
+    #[test]
+    fn a_panel_made_in_a_bound_area_starts_in_its_worktree_unless_one_was_picked() {
+        use cate_model::{AreaId, CanvasArea, CanvasItem, Worktree};
+        let id = |id: &str| WorktreeId::new(id).unwrap();
+        let canvas = CanvasId::new("c").unwrap();
+        let rect = |x, size| Rect {
+            x,
+            y: 0.0,
+            width: size,
+            height: size,
+        };
+        let mut document = Document::default();
+        let mut operations = vec![Operation::CreatePanel {
+            id: PanelId::new("canvas").unwrap(),
+            panel: Panel {
+                kind: PanelKind::Canvas,
+                title: "Canvas".into(),
+                canvas: Some(canvas.clone()),
+                worktree: None,
+                fields: BTreeMap::new(),
+            },
+            target: PlacementTarget::window(cate_model::WindowId::main()),
+        }];
+        operations.push(Operation::SetWorktree {
+            id: id("bound"),
+            worktree: Worktree {
+                path: "/bound".into(),
+                color: "blue".into(),
+                label: None,
+                pr_number: None,
+                status: WorktreeStatus::Ready,
+            },
+        });
+        operations.push(Operation::AddItem {
+            canvas: canvas.clone(),
+            item: CanvasItem::Area {
+                id: AreaId::new("api").unwrap(),
+                area: CanvasArea {
+                    rect: rect(0.0, 1000.0),
+                    title: "API".into(),
+                    worktree: Some(id("bound")),
+                    creation: 1,
+                },
+            },
+        });
+        let batch = Batch {
+            operations,
+            discard: BTreeMap::new(),
+        };
+        document.apply_batch(&batch, |_| Ok(())).unwrap();
+        let inside = Some((&canvas, rect(100.0, 200.0)));
+        let outside = Some((&canvas, rect(5000.0, 200.0)));
+        let from = StartsIn::Inherited(Some(id("source")));
+        assert_eq!(from.clone().landed(&document, inside), Some(id("bound")));
+        assert_eq!(from.clone().landed(&document, outside), Some(id("source")));
+        assert_eq!(from.landed(&document, None), Some(id("source")));
+        let picked = StartsIn::Picked(Some(id("picked")));
+        assert_eq!(picked.landed(&document, inside), Some(id("picked")));
+        assert_eq!(StartsIn::Picked(None).landed(&document, inside), None);
+    }
+    use cate_model::{Axis, BROWSER_DEFINITION, Dock};
 
     fn add_panel(
         document: &mut Document,

@@ -44992,7 +44992,7 @@
         },
         {
           "path": "crates/cate-desktop/src/native_ui/canvas/tools.rs",
-          "test": "a_marquee_selects_the_nodes_it_overlaps_from_either_corner"
+          "test": "a_marquee_selects_what_it_touches_but_an_area_only_when_it_holds_it"
         },
         {
           "path": "crates/cate-desktop/src/native_ui/canvas/placement_picker.rs",

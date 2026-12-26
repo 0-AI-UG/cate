@@ -38,18 +38,18 @@ pub(super) fn row(
     }
 }
 
-fn refused(code: Code, message: impl Into<String>) -> RpcError {
+pub(super) fn refused(code: Code, message: impl Into<String>) -> RpcError {
     RpcError {
         code,
         message: message.into(),
     }
 }
 
-fn unavailable(code: Code) -> RpcError {
+pub(super) fn unavailable(code: Code) -> RpcError {
     refused(code, api::UNAVAILABLE_MESSAGE)
 }
 
-fn document_error(cause: CommandError) -> RpcError {
+pub(super) fn document_error(cause: CommandError) -> RpcError {
     match cause {
         CommandError::Gone(message) => refused(Code::Gone, message),
         CommandError::InvalidBatch(message) => refused(Code::Conflict, message),

@@ -25,8 +25,8 @@ fn area(name: &str) -> CanvasItem {
         area: CanvasArea {
             rect: rect(0.0),
             title: "Review".into(),
-            color: None,
             worktree: Some(WorktreeId::new("gone").unwrap()),
+            creation: 0,
         },
     }
 }
@@ -36,7 +36,6 @@ fn note(name: &str) -> CanvasItem {
         note: CanvasNote {
             rect: rect(10.0),
             text: "Check this".into(),
-            color: Some("blue".into()),
             author: Some("Mac".into()),
         },
     }
@@ -47,7 +46,6 @@ fn skill(name: &str, names: &[&str]) -> CanvasItem {
         skill: CanvasSkill {
             rect: rect(30.0),
             names: names.iter().map(|name| (*name).into()).collect(),
-            color: None,
         },
     }
 }
@@ -157,16 +155,22 @@ fn a_patch_changes_only_its_fields_and_null_clears_one() {
         patch: serde_json::from_value(value).unwrap(),
     };
     let operations = vec![
-        patch(json!({"kind": "note", "id": "note", "patch": {"color": null}})),
+        patch(json!({"kind": "note", "id": "note", "patch": {"text": "Read this"}})),
         patch(json!({"kind": "area", "id": "area", "patch": {"title": "Done"}})),
     ];
     edit(&mut document, operations).unwrap();
     let shown = &document.canvases[&canvas("canvas")];
     let note = &shown.notes[&NoteId::new("note").unwrap()];
-    assert_eq!((note.text.as_str(), &note.color), ("Check this", &None));
+    assert_eq!(note.text, "Read this");
     let area = &shown.areas[&AreaId::new("area").unwrap()];
     assert_eq!(area.title, "Done");
     assert!(area.worktree.is_some(), "an absent field stays");
+    let unbind = json!({"kind": "area", "id": "area", "patch": {"worktree": null}});
+    edit(&mut document, vec![patch(unbind)]).unwrap();
+    let area = &document.canvases[&canvas("canvas")].areas[&AreaId::new("area").unwrap()];
+    assert_eq!(area.worktree, None);
+    let color = json!({"kind": "note", "id": "note", "patch": {"color": "blue"}});
+    assert!(serde_json::from_value::<CanvasItemPatch>(color).is_err());
 
     let author = json!({"kind": "note", "id": "note", "patch": {"author": "Someone else"}});
     assert!(serde_json::from_value::<CanvasItemPatch>(author).is_err());
@@ -227,10 +231,8 @@ fn items_outside_their_limits_are_refused() {
     let refused = [
         with_note(&|note| note.text = "x".repeat(20_001)),
         with_note(&|note| note.author = Some("x".repeat(201))),
-        with_note(&|note| note.color = Some(String::new())),
         with_note(&|note| note.rect.width = 0.0),
         with_area(&|area| area.title = "x".repeat(201)),
-        with_area(&|area| area.color = Some("x".repeat(65))),
         skill("new", &[]),
         skill("new", &["tidy", "tidy"]),
         skill("new", &[""]),
@@ -352,10 +354,10 @@ fn a_removed_item_takes_its_relations_and_comes_back_with_them() {
 #[test]
 fn a_conditional_edit_leaves_what_someone_else_changed() {
     let mut document = board();
-    let patch = |title: &str, color: &str| {
+    let patch = |title: &str, x: f64| {
         let patch = AreaPatch {
             title: Some(title.into()),
-            color: Some(Some(color.into())),
+            rect: Some(rect(x)),
             ..Default::default()
         };
         CanvasItemPatch::Area {
@@ -365,13 +367,13 @@ fn a_conditional_edit_leaves_what_someone_else_changed() {
     };
     let update = Operation::UpdateItem {
         canvas: canvas("canvas"),
-        patch: patch("Mine", "red"),
+        patch: patch("Mine", 40.0),
     };
     edit(&mut document, vec![update]).unwrap();
     let undo = Operation::CompareItemFields {
         canvas: canvas("canvas"),
-        expected: Box::new(patch("Theirs", "red")),
-        replacement: Box::new(patch("Before", "blue")),
+        expected: Box::new(patch("Theirs", 40.0)),
+        replacement: Box::new(patch("Before", 70.0)),
     };
     let remove = Operation::CompareItem {
         canvas: canvas("canvas"),
@@ -388,7 +390,7 @@ fn a_conditional_edit_leaves_what_someone_else_changed() {
         panic!("an area that changed is not removed");
     };
     assert_eq!(area.title, "Mine");
-    assert_eq!(area.color.as_deref(), Some("blue"));
+    assert_eq!(area.rect, rect(70.0));
 }
 
 #[test]
