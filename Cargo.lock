@@ -722,6 +722,7 @@ name = "cate-connect"
 version = "2.1.0"
 dependencies = [
  "aws-lc-rs",
+ "base64",
  "bytes",
  "cate-foundation",
  "cate-protocol",
@@ -842,6 +843,7 @@ dependencies = [
  "cate-foundation",
  "cate-model",
  "cate-protocol",
+ "cate-test-support",
  "cate-transport",
  "serde",
  "serde_json",

@@ -42,7 +42,7 @@
 	</dict>
 	<key>NSBonjourServices</key>
 	<array>
-		<string>_cate._tcp</string>
+		<string>_cate-direct._udp</string>
 	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>Cate scans the pairing code shown by the computer you connect to, and takes photos you send to agents.</string>

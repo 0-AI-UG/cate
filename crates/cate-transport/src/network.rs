@@ -5,15 +5,17 @@
 #[cfg(target_os = "macos")]
 use crate::local_discovery::Bonjour;
 use crate::{
-    BulkChannel, DirectConnection, DirectDialer, DirectIdentity, FrameReader, FrameWriter,
+    BulkChannel, DirectConnection, DirectDialer, DirectIdentity, Frame, FrameReader, FrameWriter,
     NegotiatedConnection, TunnelChannel, connect_relay_mux, open_relay_route, relay_mux,
     rendezvous::Rendezvous,
 };
 use cate_protocol::{
-    BulkHandle, ClientDeclaration, Compatibility, HelloInfo, VersionInfo,
+    BulkHandle, ClientDeclaration, Compatibility, HelloInfo, Message, Reply, RpcErrorCode,
+    RpcMethod, VersionInfo,
     rendezvous::{ConnectService, WorkspaceScope},
     tunnel_rpc::TunnelTicket,
 };
+use sha2::{Digest, Sha256};
 use std::{
     future::Future,
     io,
@@ -32,6 +34,18 @@ const HANDSHAKE: Duration = Duration::from_secs(5);
 const DIRECT_PROBE: Duration = Duration::from_secs(2);
 #[cfg(target_os = "macos")]
 mod lan;
+mod pairing;
+pub use pairing::{pairing_failure, redeem_anywhere};
+
+/// What an advertisement on this network names a runtime by.
+pub fn discovery_hint(runtime_pin: &[u8; 44]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    Sha256::digest(runtime_pin)
+        .iter()
+        .flat_map(|byte| [HEX[usize::from(byte >> 4)], HEX[usize::from(byte & 15)]])
+        .map(char::from)
+        .collect()
+}
 
 /// The read half of a connection, however it goes.
 pub type NetworkReader = Box<dyn AsyncRead + Send + Unpin>;
@@ -59,7 +73,15 @@ struct NetworkRoute {
     workspace: Option<String>,
 }
 
+/// Where this network says a runtime is, asked of the platform. Untrusted: an
+/// address counts only once it passed the pinned handshake.
+pub type Nearby = dyn Fn() -> Pin<Box<dyn Future<Output = Vec<SocketAddr>> + Send>> + Send + Sync;
+
+/// The most addresses one search may have tried.
+const MAX_NEARBY: usize = 8;
+
 struct DirectRoute {
+    nearby: Option<Arc<Nearby>>,
     bind: SocketAddr,
     saved: CacheMutex<Option<SocketAddr>>,
     #[cfg(target_os = "macos")]
@@ -94,18 +116,14 @@ pub fn service_failure(error: &io::Error) -> io::Error {
 /// A newly found address, kept only once the workspace admitted the device
 /// over it.
 pub struct PendingAddress {
-    #[cfg(target_os = "macos")]
     route: Arc<NetworkRoute>,
-    #[cfg(target_os = "macos")]
     observed: Option<SocketAddr>,
-    #[cfg(target_os = "macos")]
     address: SocketAddr,
 }
 
 impl PendingAddress {
     /// Keep the address for reconnecting, unless a newer one took its place.
     pub fn confirm(self) -> io::Result<()> {
-        #[cfg(target_os = "macos")]
         if let Some(direct) = &self.route.direct {
             let mut saved = direct
                 .saved
@@ -334,6 +352,17 @@ impl NetworkWorkspaceEndpoint {
         })
     }
 
+    /// Ask `nearby` when the saved address does not answer: for a platform
+    /// that browses the network itself. Call before the endpoint is shared.
+    pub fn with_nearby(mut self, nearby: Arc<Nearby>) -> Self {
+        let route =
+            Arc::get_mut(&mut self.route).expect("an endpoint is set up before it is shared");
+        if let Some(direct) = &mut route.direct {
+            direct.nearby = Some(nearby);
+        }
+        self
+    }
+
     /// Name the workspace of the machine; without one a connection is for
     /// the runtime behind the pin itself. Call before the endpoint is shared.
     pub fn naming(mut self, workspace: Option<String>) -> Self {
@@ -417,6 +446,7 @@ impl DirectRoute {
             ));
         }
         Ok(Self {
+            nearby: None,
             bind,
             saved: CacheMutex::new(saved),
             #[cfg(target_os = "macos")]
@@ -456,7 +486,8 @@ impl DirectRoute {
                 deadline,
             )
         };
-        let has_alternative = self.discovery.is_some() || route.relay.is_some();
+        let has_alternative =
+            self.discovery.is_some() || route.relay.is_some() || self.nearby.is_some();
         #[cfg(target_os = "macos")]
         let has_alternative = has_alternative || self.bonjour.is_some();
         let mut saved_timeout = None;
@@ -497,6 +528,38 @@ impl DirectRoute {
                 });
             }
             return Ok(Some(control));
+        }
+        if let Some(nearby) = &self.nearby {
+            for address in nearby()
+                .await
+                .into_iter()
+                .filter(|address| {
+                    Some(*address) != cached && address.is_ipv4() == self.bind.is_ipv4()
+                })
+                .take(MAX_NEARBY)
+            {
+                let now = Instant::now();
+                let probed = dialer
+                    .probe_discovered_session(
+                        address,
+                        version.clone(),
+                        declaration.clone(),
+                        now + DIRECT_PROBE,
+                        now + HANDSHAKE,
+                    )
+                    .await?;
+                if let Some((connection, control)) = probed {
+                    let mut control = direct_control(dialer, connection, control);
+                    if control.compatibility == Compatibility::Compatible {
+                        control.pending_address = Some(PendingAddress {
+                            route: Arc::clone(route),
+                            observed: cached,
+                            address,
+                        });
+                    }
+                    return Ok(Some(control));
+                }
+            }
         }
         let Some((service, scope)) = &self.discovery else {
             if route.relay.is_none()
@@ -734,6 +797,50 @@ fn negotiated_tunnel_channel<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>
         read.map_io(|io| Box::new(io) as NetworkReader),
         write.map_io(|io| Box::new(io) as NetworkWriter),
     )
+}
+
+/// One request and its answer on a connection nothing else uses. None when the
+/// peer does not know the method.
+pub async fn call<M: RpcMethod>(
+    read: &mut FrameReader<impl AsyncRead + Unpin>,
+    write: &mut FrameWriter<impl AsyncWrite + Unpin>,
+    id: u64,
+    params: &M::Params,
+) -> io::Result<Option<M::Output>> {
+    let request = Frame::Control(M::request(id, params).map_err(io::Error::other)?);
+    tokio::time::timeout(
+        Duration::from_millis(u64::from(M::SPEC.timeout_ms)),
+        async {
+            write.enqueue(&request)?;
+            write.flush().await?;
+            let Some(Frame::Control(Message::Response {
+                id: response,
+                reply,
+            })) = read.next_frame().await?
+            else {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "runtime repair reply missing",
+                ));
+            };
+            if response != id {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "unexpected runtime repair reply ID",
+                ));
+            }
+            match reply {
+                Reply::Ok(value) => M::decode_output(value).map(Some).map_err(io::Error::other),
+                Reply::Error(error) if error.code == RpcErrorCode::MethodNotFound => Ok(None),
+                Reply::Error(error) => Err(io::Error::other(format!(
+                    "runtime repair refused: {:?}",
+                    error.code
+                ))),
+            }
+        },
+    )
+    .await
+    .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "runtime repair reply deadline"))?
 }
 
 #[cfg(test)]

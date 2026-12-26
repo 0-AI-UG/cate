@@ -1,6 +1,7 @@
-// Finding a computer on the same network by its machineId:
-// browse `_cate._tcp`, match the `machineId` TXT entry, and resolve the
-// service to an IPv4 `host:port` the core can open a WebSocket to.
+// Finding a computer on the same network: browse `_cate-direct._udp`, match
+// the `hint` TXT entry the core asks for (a hash of the computer's key), and
+// resolve the service to an IPv4 `host:port` the core can dial. A match is
+// only a hint: the core trusts the address once the computer proved its key.
 
 import Foundation
 import Network
@@ -26,7 +27,7 @@ final class Discovery {
     }
 
     private func start(timeout: TimeInterval) {
-        let browser = NWBrowser(for: .bonjourWithTXTRecord(type: "_cate._tcp", domain: nil), using: NWParameters())
+        let browser = NWBrowser(for: .bonjourWithTXTRecord(type: "_cate-direct._udp", domain: nil), using: NWParameters())
         browser.browseResultsChangedHandler = { [self] results, _ in
             MainActor.assumeIsolated {
                 for result in results where self.matches(result) { self.resolve(result.endpoint) }
@@ -44,12 +45,13 @@ final class Discovery {
 
     private func matches(_ result: NWBrowser.Result) -> Bool {
         guard case .bonjour(let txt) = result.metadata else { return false }
-        return txt["machineId"] == machineId
+        return txt["hint"] == machineId
     }
 
     /// Connecting to the service is how Network resolves it to an address.
     private func resolve(_ endpoint: NWEndpoint) {
-        let parameters = NWParameters.tcp
+        // UDP is ready once the address is known; nothing is sent.
+        let parameters = NWParameters.udp
         if let ip = parameters.defaultProtocolStack.internetProtocol as? NWProtocolIP.Options {
             ip.version = .v4
         }
