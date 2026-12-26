@@ -534,6 +534,8 @@ impl cate_transport::RpcService for WorkspaceService {
             cate_protocol::runtime_rpc::POWER_STATUS
                 | cate_protocol::runtime_rpc::POLL_POWER_STATUS
                 | cate_protocol::runtime_rpc::SET_KEEP_AWAKE
+                | cate_protocol::runtime_rpc::SET_KEEP_SCREEN_ON
+                | cate_protocol::runtime_rpc::SET_LID
         ) {
             return self.power.call(request).await;
         }

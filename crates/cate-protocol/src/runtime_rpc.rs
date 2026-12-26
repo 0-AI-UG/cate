@@ -36,6 +36,8 @@ crate::rpc::methods! {
     PowerStatus, POWER_STATUS, "runtime.powerStatus", () => PowerSnapshot, Workspace, 1000;
     PollPowerStatus, POLL_POWER_STATUS, "runtime.pollPowerStatus", PowerCursor => PowerSnapshot, Workspace, 30000;
     SetKeepAwake, SET_KEEP_AWAKE, "runtime.setKeepAwake", PowerChange => PowerSnapshot, Workspace, 3000;
+    SetKeepScreenOn, SET_KEEP_SCREEN_ON, "runtime.setKeepScreenOn", bool => PowerSnapshot, WorkspaceHost, 3000;
+    SetLid, SET_LID, "runtime.setLid", bool => PowerSnapshot, WorkspaceHost, 3000;
     DirectNetwork, DIRECT_NETWORK, "runtime.directNetwork", () => DirectNetworkSnapshot, Workspace, 1000;
     SetDirectNetwork, SET_DIRECT_NETWORK, "runtime.setDirectNetwork", DirectNetworkChange => DirectNetworkSnapshot, WorkspaceHost, 10000;
     DirectAccess, DIRECT_ACCESS, "runtime.directAccess", () => DirectAccessSnapshot, Workspace, 1000;
@@ -247,6 +249,25 @@ pub struct PowerSnapshot {
     /// Scheduled end of a timed manual assertion, in runtime-machine Unix milliseconds.
     pub expires_at_ms: Option<u64>,
     pub automatic: bool,
+    /// A keep-awake request also keeps the computer's screen on.
+    pub keep_screen_on: bool,
+    pub can_keep_screen_on: bool,
+    /// None on a computer without a lid, or one that cannot run with it closed.
+    pub lid: Option<LidState>,
+    /// Why the last change of the lid did not happen.
+    pub lid_refusal: Option<String>,
+}
+
+/// Whether the computer runs on with its lid closed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LidState {
+    Off,
+    /// Its password prompt shows.
+    Asking,
+    On,
+    /// A restart cut a request off, and the computer still does not sleep.
+    Left,
 }
 
 impl PowerSnapshot {

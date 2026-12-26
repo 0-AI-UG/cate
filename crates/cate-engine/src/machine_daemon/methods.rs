@@ -332,7 +332,11 @@ impl MachineService {
     async fn runtime(&self, request: RpcRequest) -> Result<RpcResponse, RpcError> {
         if matches!(
             request.method,
-            runtime::POWER_STATUS | runtime::POLL_POWER_STATUS | runtime::SET_KEEP_AWAKE
+            runtime::POWER_STATUS
+                | runtime::POLL_POWER_STATUS
+                | runtime::SET_KEEP_AWAKE
+                | runtime::SET_KEEP_SCREEN_ON
+                | runtime::SET_LID
         ) {
             return Ok(self.control.power.call(request).await.into());
         }
