@@ -50,6 +50,7 @@ pub struct BusyUpdatePrompt(Arc<UpdateVersions>);
 struct UpdateVersions {
     current: Option<VersionInfo>,
     target: VersionInfo,
+    every_workspace: bool,
 }
 
 impl PartialEq for BusyUpdatePrompt {
@@ -65,7 +66,20 @@ impl BusyUpdatePrompt {
         Self(Arc::new(UpdateVersions {
             current: current.cloned(),
             target,
+            every_workspace: false,
         }))
+    }
+
+    /// The engine serves every workspace of this computer.
+    fn for_every_workspace(mut self, every: bool) -> Self {
+        if let Some(versions) = Arc::get_mut(&mut self.0) {
+            versions.every_workspace = every;
+        }
+        self
+    }
+
+    pub fn every_workspace(&self) -> bool {
+        self.0.every_workspace
     }
 
     /// The version that runs now.
@@ -119,7 +133,8 @@ impl PendingBusyUpdate {
             prompt: BusyUpdatePrompt::new(
                 repair_peer.as_ref().or(client.session().peer_version()),
                 installed_version(&installed),
-            ),
+            )
+            .for_every_workspace(client.on_machine().is_some()),
             attempt,
             epoch,
             installed,

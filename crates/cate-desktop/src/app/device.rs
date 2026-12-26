@@ -1175,7 +1175,7 @@ impl DesktopWorkspaces {
         open: LocalOpen,
     ) -> Result<LocalSelectedWorkspace, DocumentTransportError> {
         let recovery = self.data.device.join("documents").join(paths.runtime_id());
-        let place = LocalPlace::machine(paths.clone())?;
+        let place = LocalPlace::serving(paths.clone()).await?;
         let pins = self.pins.clone();
         let bundled = self.bundled_engine.clone();
         let release_key = self.release_key;

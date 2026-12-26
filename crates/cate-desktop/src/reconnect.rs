@@ -1552,7 +1552,7 @@ impl LocalReconnectSession {
 
     /// The daemon's socket and the workspace's id, for a workspace of this
     /// computer's daemon.
-    fn on_machine(&self) -> Option<(PathBuf, String)> {
+    pub(crate) fn on_machine(&self) -> Option<(PathBuf, String)> {
         match &self.endpoint {
             WorkspaceEndpoint::Local(address) => address
                 .workspace()

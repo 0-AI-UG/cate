@@ -12,7 +12,6 @@ use std::{
 pub(super) fn serve(
     data_root: &Path,
     detached: bool,
-    stays: bool,
     prepared: Prepared,
 ) -> Result<(), Box<dyn std::error::Error>> {
     use std::io::Write;
@@ -42,9 +41,6 @@ pub(super) fn serve(
             } = prepared;
             let directory = daemon.directory().to_owned();
             let mut daemon = daemon;
-            if stays {
-                daemon = daemon.with_stay();
-            }
             if let Some((helper, required)) = bonjour {
                 // A desktop update can move the helper while this starts.
                 if required && !helper.is_file() {

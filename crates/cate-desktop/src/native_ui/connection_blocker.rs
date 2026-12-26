@@ -415,8 +415,7 @@ impl WorkspacesView {
         control: &RuntimeUpdateControl,
     ) -> Status {
         let (folder, request) = (folder.clone(), control.request);
-        // This computer has one engine for all its workspaces.
-        let all = matches!(folder, DesktopWorkspace::Local(_));
+        let all = control.every_workspace;
         Status {
             title: "Update workspace runtime".into(),
             message: Some(self.snapshot.history.name(&folder)),

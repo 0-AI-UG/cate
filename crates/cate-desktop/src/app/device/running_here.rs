@@ -8,6 +8,7 @@ use crate::{
 };
 use cate_model::ClientId;
 use cate_protocol::runtime_rpc::RunningWork;
+use crate::workspace_host::LocalPlace;
 use cate_protocol::workspaces_rpc;
 
 /// How long a running runtime has to accept a connection.
@@ -52,8 +53,9 @@ impl RunningHere {
 
     /// The work that stopping that workspace would end.
     pub async fn work(&self, at: RunningAt<'_>) -> io::Result<Vec<RunningWork>> {
-        if let RunningAt::Here(root) = at {
-            let (socket, id) = self.here(root)?;
+        if let RunningAt::Here(root) = at
+            && let Some((socket, id)) = self.here(root).await?
+        {
             let (_, entry) =
                 crate::reconnect::machine_entry(&socket, self.declaration.clone(), &id).await?;
             return Ok(entry.work);
@@ -70,8 +72,9 @@ impl RunningHere {
 
     /// Stops the workspace for everyone connected to it.
     pub async fn stop(&self, at: RunningAt<'_>) -> io::Result<()> {
-        if let RunningAt::Here(root) = at {
-            let (socket, id) = self.here(root)?;
+        if let RunningAt::Here(root) = at
+            && let Some((socket, id)) = self.here(root).await?
+        {
             return this_machine::call::<workspaces_rpc::Close>(
                 &socket,
                 self.declaration.clone(),
@@ -82,17 +85,23 @@ impl RunningHere {
         self.reach(at).await?.stop_runtime().await
     }
 
-    /// The daemon's socket and the id of the workspace of a folder here.
-    fn here(&self, root: &Path) -> io::Result<(PathBuf, String)> {
-        let paths = WorkspacePaths::new(root, &self.data)?;
-        let socket = cate_foundation::prepare_machine_socket(paths.data_root())?;
-        Ok((socket, paths.runtime_id().to_owned()))
+    /// The daemon's socket and the id of the workspace of a folder here,
+    /// unless it has a runtime of its own.
+    async fn here(&self, root: &Path) -> io::Result<Option<(PathBuf, String)>> {
+        let place = LocalPlace::serving(WorkspacePaths::new(root, &self.data)?).await?;
+        Ok(place
+            .address
+            .workspace()
+            .map(|id| (place.address.socket().to_owned(), id.to_owned())))
     }
 
     async fn reach(&self, at: RunningAt<'_>) -> io::Result<LocalReconnectSession> {
         let session = LocalDocumentSession::new(self.client.clone());
         let mut client = match at {
-            RunningAt::Here(_) => return Err(io::ErrorKind::Unsupported.into()),
+            RunningAt::Here(root) => {
+                let paths = WorkspacePaths::new(root, &self.data)?;
+                LocalReconnectSession::new(session, paths.socket(), self.declaration.clone())
+            }
             RunningAt::Machine(machine, folder) => {
                 let endpoint = machine.machine.endpoint(folder, machine.data_root);
                 let deadline = Instant::now() + REACH_MACHINE;

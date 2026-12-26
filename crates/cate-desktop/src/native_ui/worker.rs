@@ -934,6 +934,8 @@ pub(super) struct RuntimeUpdateControl {
     pub target: cate_protocol::VersionInfo,
     /// Why the last try did not work.
     pub failure: Option<String>,
+    /// The update ends the work of every workspace of this computer.
+    pub every_workspace: bool,
 }
 
 impl RuntimeUpdateControl {
@@ -946,6 +948,7 @@ impl RuntimeUpdateControl {
             request: next_request(next_prompt)?,
             current: prompt.current().cloned(),
             target: prompt.target().clone(),
+            every_workspace: prompt.every_workspace(),
             failure,
         })
     }

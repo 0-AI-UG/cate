@@ -11,7 +11,7 @@ use crate::{
 };
 use cate_client::{RuntimeUpdateOrder, runtime_repair_order, runtime_update_order};
 use cate_foundation::{
-    InstalledEngine, InstalledEngineUse, check_local_runtime_configuration, paths::WorkspacePaths,
+    InstalledEngine, InstalledEngineUse, check_local_runtime_configuration, paths::{DataPaths, WorkspacePaths},
 };
 use cate_model::EpochId;
 use cate_protocol::{
@@ -74,6 +74,27 @@ impl LocalPlace {
         let socket = cate_foundation::prepare_machine_socket(paths.data_root())?;
         let address = LocalAddress::workspace_of_machine(socket, paths.runtime_id().to_owned());
         Ok(Self { paths, address })
+    }
+
+    /// Where the folder is served: by a runtime of its own while one runs, or
+    /// left a record of being stopped, and else by this computer's daemon.
+    pub(crate) async fn serving(paths: WorkspacePaths) -> io::Result<Self> {
+        let answers = async |socket: PathBuf| cate_transport::connect_local(&socket).await.is_ok();
+        let mut own = answers(paths.socket()).await
+            || matches!(cate_foundation::read_workspace_stop(&paths), Ok(Some(_)));
+        // A folder inside one with its own runtime is refused the same way.
+        if !own
+            && let Ok(Some(overlap)) = cate_foundation::inspect_workspace_overlap(&paths)
+            && overlap.active != paths.workspace()
+        {
+            let data = DataPaths::new(paths.data_root())?;
+            own = answers(WorkspacePaths::new(&overlap.active, &data)?.socket()).await;
+        }
+        if own {
+            Ok(Self::folder(paths))
+        } else {
+            Self::machine(paths)
+        }
     }
 
     pub(crate) fn on_machine(&self) -> bool {

@@ -73,7 +73,6 @@ use cate_foundation::paths::{DataPaths, WorkspacePaths};
 use cate_model::{Batch, ClientId, Document, Operation};
 use cate_protocol::ClientDeclaration;
 use cate_test_support::{FixtureProcess, TestRun};
-use cate_transport::LocalAddress;
 use std::{
     fs, io,
     os::unix::{fs::DirBuilderExt, fs::PermissionsExt, process::CommandExt},
@@ -210,7 +209,9 @@ impl App {
         serve
             .env_clear()
             .current_dir(root)
-            .args(["serve", "--stay", "--data-root"])
+            .arg("serve")
+            .arg(&project)
+            .arg("--data-root")
             .arg(root)
             .args(["--shell", "/bin/sh", "--shell-home"])
             .arg(root.join("home"))
@@ -299,9 +300,11 @@ impl App {
     fn as_client<T>(&self, run: impl AsyncFnOnce(&mut LocalReconnectSession) -> T) -> T {
         let root = self.fixture.root().to_path_buf();
         let work = async {
+            let paths =
+                WorkspacePaths::new(&self.project(), &DataPaths::new(&root).unwrap()).unwrap();
             let mut client = LocalReconnectSession::new(
                 LocalDocumentSession::new(ClientId::new("another").unwrap()),
-                workspace_address(&root, &self.project()),
+                paths.socket(),
                 ClientDeclaration {
                     public_key: vec![8],
                     name: "Another device".into(),
@@ -604,15 +607,6 @@ fn start_desktop(program: &Path, root: &Path, trusted: bool) -> (DriverClient, C
         }
     };
     (driver, desktop)
-}
-
-/// The workspace of `folder` on the daemon of the fixture's data root.
-fn workspace_address(root: &Path, folder: &Path) -> LocalAddress {
-    let paths = WorkspacePaths::new(folder, &DataPaths::new(root).unwrap()).unwrap();
-    LocalAddress::workspace_of_machine(
-        cate_foundation::prepare_machine_socket(paths.data_root()).unwrap(),
-        paths.runtime_id().to_owned(),
-    )
 }
 
 fn start_engine(serve: &mut Command) -> FixtureProcess {

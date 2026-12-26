@@ -292,3 +292,89 @@ fn a_workspace_running_in_the_background_stops_when_asked() {
         assert!(desktop.finish_exit().await.unwrap().is_empty());
     }));
 }
+
+/// The processes serving `data_root`, seen from outside.
+fn daemons(data_root: &Path) -> Vec<String> {
+    let listed = std::process::Command::new("/bin/ps")
+        .args(["-ax", "-o", "command="])
+        .output()
+        .unwrap();
+    let data_root = format!("--data-root {}", data_root.display());
+    String::from_utf8_lossy(&listed.stdout)
+        .lines()
+        .filter(|line| line.contains(" serve ") && line.contains(&data_root))
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn two_workspaces_of_this_computer_share_one_daemon() {
+    run(Box::pin(async {
+        let (fixture, paths) = fixture();
+        let second = fixture.root().join("second project");
+        fs::create_dir(&second).unwrap();
+        let inside = paths.workspace().join("inside");
+        fs::create_dir(&inside).unwrap();
+        let root = fixture.root().join("engines");
+        let (installed, key) = install_declared_and_key(&root, &executable(), |_| {});
+        let mut desktop = DesktopDevice::open(DesktopDeviceConfig {
+            data_root: paths.data_root().to_owned(),
+            engine_root: root,
+            release_key: key,
+            client_name: "one daemon".into(),
+            client_features: vec![],
+            idle_grace: GRACE,
+            feed: None,
+            bundled_engine: None,
+        })
+        .await
+        .unwrap();
+        let workspaces = desktop.workspaces();
+        workspaces
+            .engine_pins()
+            .select_current(&InstalledEngineVerifier::new(), &installed)
+            .await
+            .unwrap();
+        let first = open(workspaces, paths.workspace()).await;
+        let other = open(workspaces, &second).await;
+        for connection in [&first, &other] {
+            assert!(matches!(
+                connection.client().unwrap().state(),
+                ReconnectState::Live { .. }
+            ));
+        }
+        let data_root = paths.data_root().canonicalize().unwrap();
+        assert_eq!(daemons(&data_root).len(), 1, "{:?}", daemons(&data_root));
+        // Neither folder has a runtime of its own.
+        assert!(!paths.socket().exists());
+
+        // A folder inside an open workspace is refused, naming that one.
+        let refused = Box::pin(workspaces.open(&inside)).await;
+        match refused {
+            Err(DocumentTransportError::WorkspaceOverlap(overlap)) => {
+                assert_eq!(overlap.active, paths.workspace());
+            }
+            Err(error) => panic!("unexpected error: {error}"),
+            Ok(_) => panic!("a nested folder opened"),
+        }
+        assert!(matches!(
+            Box::pin(workspaces.open(&fixture.root().join("nothing"))).await,
+            Err(_)
+        ));
+
+        let mut open_workspaces = OpenWorkspaces::default();
+        Box::pin(open_workspaces.keep(first)).await.unwrap();
+        Box::pin(open_workspaces.keep(other)).await.unwrap();
+        open_workspaces.leave_all().await.unwrap();
+        // Nothing runs in them, so the daemon goes with its clients.
+        timeout(Duration::from_secs(15), async {
+            while !daemons(&data_root).is_empty() {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .expect("the daemon stops once nothing holds it");
+        wait_for_runtime_reaping(workspaces.host()).await;
+        assert!(desktop.finish_exit().await.unwrap().is_empty());
+    }));
+}
