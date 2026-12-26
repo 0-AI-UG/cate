@@ -83,6 +83,8 @@ fn files_row_menu_is_used_by_keyboard_and_gives_the_focus_back() {
 fn repository_display_menu_is_used_by_keyboard_above_the_dialog() {
     let mut app = App::start("display-menu", &[("notes.txt", "")], None);
     app.click("AXButton", "Repository");
+    // It takes room from the changes and so moves their buttons.
+    app.wait_element("AXTextArea", "Commit message");
     app.click("AXButton", "Display");
     app.wait_element("AXMenuItem", "Wrap lines");
     for item in ["Side-by-side diff", "Word differences", "Wrap lines"] {
