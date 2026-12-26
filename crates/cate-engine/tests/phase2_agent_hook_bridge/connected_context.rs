@@ -432,6 +432,54 @@ async fn an_editor_that_gives_context_saves_its_edits_and_others_do_not() {
             .await;
 
         workspace.wait_disk("own.txt", "saved").await;
+
+        // Through an area it is shared too, also with a terminal that takes
+        // no context.
+        let id = AreaId::new("api").unwrap();
+        let area = CanvasArea {
+            rect: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 400.0,
+                height: 300.0,
+            },
+            title: "API".into(),
+            worktree: None,
+            creation: 0,
+        };
+        let into = RelationEnd::Area {
+            id: id.clone(),
+            port: AreaPort::In,
+        };
+        workspace
+            .edit(vec![
+                Operation::SetRelationContextMode {
+                    id: panel("agent"),
+                    mode: cate_model::relations::RelationContextMode::Off,
+                },
+                Operation::CreatePanel {
+                    id: panel("canvas"),
+                    panel: Panel {
+                        kind: PanelKind::Canvas,
+                        title: "Canvas".into(),
+                        fields: BTreeMap::new(),
+                        canvas: Some(CanvasId::new(CANVAS).unwrap()),
+                        worktree: None,
+                    },
+                    target: PlacementTarget::window(WindowId::main()),
+                },
+                Operation::AddItem {
+                    canvas: CanvasId::new(CANVAS).unwrap(),
+                    item: CanvasItem::Area {
+                        id: id.clone(),
+                        area,
+                    },
+                },
+                line(panel("own").into(), into.clone()),
+                line(into, panel("agent").into()),
+            ])
+            .await;
+        workspace.wait_disk("own.txt", "own saved").await;
     })
     .await;
 }
