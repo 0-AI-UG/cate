@@ -252,6 +252,8 @@ pub(super) struct Views {
     pub panel: [bool; PANEL_ACTION_COUNT],
     /// What the focused panel claims.
     pub claims: &'static [PanelClaim],
+    /// The window shows a canvas, which the tour points at.
+    pub canvas_shown: bool,
 }
 
 /// One palette row and what confirming it does.
@@ -473,6 +475,7 @@ fn available(command: ShellCommand, views: Views, canvas: bool) -> bool {
     match command {
         ShellCommand::OpenRepository | ShellCommand::OpenPullRequests => views.repository,
         ShellCommand::JoinWorkspace => false,
+        ShellCommand::ShowTutorial => views.canvas_shown,
         // Arrow navigation, panning and the selection keys stay keyboard-only
         // (legacy `palette: false`).
         ShellCommand::Canvas(CanvasCommand::Action(
@@ -1385,6 +1388,7 @@ mod tests {
             repository: true,
             panel: [true; PANEL_ACTION_COUNT],
             claims: cate_model::EDITOR_DEFINITION.claims,
+            canvas_shown: true,
         };
         let commands = |document: &Document| -> Vec<ShellCommand> {
             sections(
@@ -1477,11 +1481,20 @@ mod tests {
     }
 
     #[test]
-    fn the_workspace_palette_offers_show_tutorial() {
+    fn the_workspace_palette_offers_show_tutorial_over_a_canvas() {
         let current = local("/w/a");
-        let sections = sections(Views::default(), &current, &[], None, &Checkouts::default());
-        let command = Entry::Command(ShellCommand::ShowTutorial);
-        assert!(sections[0].1.contains(&command));
+        let offered = |canvas_shown| {
+            let views = Views {
+                canvas_shown,
+                ..Views::default()
+            };
+            let sections = sections(views, &current, &[], None, &Checkouts::default());
+            let command = Entry::Command(ShellCommand::ShowTutorial);
+            sections[0].1.contains(&command)
+        };
+        // It points at a canvas.
+        assert!(offered(true));
+        assert!(!offered(false));
         assert_eq!(ShellCommand::ShowTutorial.title(), "Show Tutorial");
         assert!(command_action(ShellCommand::ShowTutorial).partial_eq(
             &super::super::app_menu::RunCommand(ShellCommand::ShowTutorial)

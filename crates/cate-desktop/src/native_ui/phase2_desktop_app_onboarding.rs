@@ -61,7 +61,6 @@ fn finishing_and_skipping_both_request_completion_only_once() {
     for title in [
         "Your infinite canvas",
         "Add anything",
-        "Your workspaces",
         "One shortcut for everything",
     ] {
         assert_eq!(tour.step().unwrap().title, title);
@@ -82,7 +81,7 @@ fn finishing_and_skipping_both_request_completion_only_once() {
 fn the_palette_spotlight_is_active_for_only_the_command_palette_step() {
     let mut tour = Tour::default();
     tour.start();
-    for _ in 0..3 {
+    for _ in 0..2 {
         assert!(!tour.step().unwrap().opens_palette);
         assert!(!tour.apply(Move::Next));
     }

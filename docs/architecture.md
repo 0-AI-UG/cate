@@ -260,8 +260,8 @@ reports success, and a gate that is not implemented fails.
   live in the runtime. Agent control never takes a person's input or focus.
 - Every prompt to an agent takes one path, whoever sends it. Once sent, the
   runtime owns it and its outcome is state.
-- A panel's context is compiled when its prompt goes, from what relations lead
-  to it. Position connects nothing, and no agent passes context on by itself.
+- A prompt's context is compiled as it goes, from what relations lead to the
+  panel. A relation carries only that; position and agents pass nothing on.
 - The canvas world is laid out as at 100% and scaled as a whole (`in_world`).
 - What an agent edited comes from snapshots of its checkout during its tool
   calls. What Cate cannot know is marked as such, never guessed.

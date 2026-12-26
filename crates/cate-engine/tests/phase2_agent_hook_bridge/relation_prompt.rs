@@ -93,14 +93,12 @@ async fn generated_native_prompt_preserves_always_on_context_through_two_turns()
 }
 
 #[tokio::test]
-async fn generated_native_prompt_only_says_where_the_context_of_a_giving_terminal_goes() {
-    // Context flows from the start of a line to its end: a terminal that
-    // only gives context gets none, and is told once who takes its own.
+async fn a_terminal_that_only_gives_context_is_told_nothing() {
+    // Context flows from the start of a line to its end, and a line carries
+    // nothing else.
     let (first, second, mode) = codex_relation_replies(CodexRoute::Outgoing).await;
     assert_eq!(mode, None);
-    let text = first.expect("the terminal is not told where its context goes");
-    assert!(text.contains("Your context flows to: \"Checkout investigation Browser\""));
-    assert!(!text.contains("From "));
+    assert_eq!(first, None);
     assert_eq!(second, None);
 }
 

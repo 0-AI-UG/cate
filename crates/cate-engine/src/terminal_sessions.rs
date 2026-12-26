@@ -3320,7 +3320,8 @@ mod tests {
                 checkout.to_str().unwrap()
             );
             assert!(checkout.join(".codex/hooks.json").is_file());
-            assert!(!root.join(".codex/hooks.json").exists());
+            // Codex reads these in the linked worktree.
+            assert!(root.join(".codex/hooks.json").is_file());
 
             let old = fixture_root.join("former-checkout");
             git(&[

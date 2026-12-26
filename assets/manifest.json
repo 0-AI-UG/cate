@@ -1227,7 +1227,7 @@
     },
     {
       "path": "assets/skills/cate-cli/SKILL.md",
-      "sha256": "297a0bec981f72cad429447f8ea7c9f71bb926f29b8a5d38454828e80d2bc07d",
+      "sha256": "9460c4a53c4f109189f4b6dae4b6baf99563d934941ef2b63317d8b8f008abe3",
       "source": "https://raw.githubusercontent.com/0-AI-UG/cate/52f4d860f14038fa38c9b416de255642c879ca3a/skills/cate-cli/SKILL.md",
       "license": "MIT",
       "license_file": "assets/licenses/cate-cli-MIT.txt",

@@ -338,10 +338,10 @@ fn an_agents_footer_shows_what_flows_in_what_was_sent_and_where_it_goes() {
         line("out", agent_end, panel_end("worker")),
     ]);
     app.wait_element("AXButton", "Connected context: Next message");
-    let gives = app.wait_element("AXButton", "Insert note Use pnpm");
-    let arrow = app.wait_element("AXImage", "Flows to");
-    let gets = app.wait_element("AXButton", "Insert reference to Worker");
-    assert!(gives.x < arrow.x && arrow.x < gets.x);
+    app.wait_element("AXButton", "Insert note Use pnpm");
+    // Where the panel's own context goes is not told.
+    assert!(app.find("AXImage", "Flows to").is_none());
+    assert!(app.find("AXButton", "Insert reference to Worker").is_none());
     app.picture("context-footer.png");
 
     // It goes with the next prompt, and the footer says so for a while.

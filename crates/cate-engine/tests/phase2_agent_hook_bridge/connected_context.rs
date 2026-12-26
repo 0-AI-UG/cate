@@ -359,18 +359,20 @@ async fn an_agent_gets_what_flows_to_it_with_its_content_and_nothing_else() {
             "Skill \"missing\":\nIts files are missing",
             "* \"\" https://docs.example/start",
             "src/a.ts",
-            "Your context flows to: \"aside\"",
         ] {
             assert!(text.contains(shown), "{shown:?} is missing in {text}");
         }
         assert!(!text.contains("A private thought"), "{text}");
+        // Where the panel's own context goes is the receiver's to know.
+        assert!(!text.contains("aside"), "{text}");
         // Against the arrow nothing flows but what the line says.
         let aside = workspace.text("aside").await.unwrap();
         assert!(aside.contains("\"agent\""));
         for hidden in ["Use pnpm", "from-42-shell", "docs.example", "src/a.ts"] {
             assert!(!aside.contains(hidden), "{hidden:?} went two lines far");
         }
-        assert!(!workspace.text("shell").await.unwrap().contains("Use pnpm"));
+        // What only gives context is told nothing.
+        assert_eq!(workspace.text("shell").await, None);
 
         let lines = workspace.document.snapshot().await.unwrap();
         let docs = RelationEnd::from(panel("docs"));

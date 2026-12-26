@@ -1087,6 +1087,20 @@ impl WorkspacesView {
             let notice = self.snapshot.notice.take();
             self.take_notice(notice);
         }
+        // A failed worktree action is said in the error dialog, which
+        // outlives the menu it was picked in.
+        if let Screen::Workspace {
+            folder,
+            worktree_lifecycle,
+            ..
+        } = &self.snapshot.screen
+            && self.errors.take_worktree(worktree_lifecycle.error.as_ref())
+        {
+            let _ = self.requests.try_send(Request::WorktreeLifecycle {
+                folder: folder.clone(),
+                intent: worktree_lifecycle::WorktreeIntent::DismissError,
+            });
+        }
         if state_arrived {
             self.record_whats_new_launch(cx);
             self.start_tour_once();
@@ -1706,7 +1720,6 @@ impl Render for WorkspacesView {
             let blocker = self.connection_blocker(status.as_ref(), cx);
             let main = self
                 .main_column(cx)
-                .children(self.tour.track_main())
                 .when_some(
                     self.canvas
                         .as_ref()

@@ -5997,10 +5997,10 @@ fn admitted_worktree_update_keeps_native_conflicts_in_the_linked_checkout() {
                 panic!("expected one linked checkout");
             };
             let mut request = repo::UpdateWorktreeRequest {
-                checkout: repo::WorktreeRepositorySelection {
+                checkout: Some(repo::WorktreeRepositorySelection {
                     registration: entry.registration.clone(),
                     observation: entry.observation.clone().unwrap(),
-                },
+                }),
                 base: repo::Branch {
                     name: FilePath::Utf8("refs/heads/main".into()),
                     commit: oid(primary, "HEAD"),
@@ -6019,8 +6019,8 @@ fn admitted_worktree_update_keeps_native_conflicts_in_the_linked_checkout() {
             ok::<repo::AdoptWorktree>(
                 &mut peer,
                 &repo::AdoptWorktreeRequest {
-                    registration: request.checkout.registration.clone(),
-                    observation: request.checkout.observation.clone(),
+                    registration: request.checkout.as_ref().unwrap().registration.clone(),
+                    observation: request.checkout.as_ref().unwrap().observation.clone(),
                 },
             )
             .await;

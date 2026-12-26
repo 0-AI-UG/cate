@@ -278,10 +278,6 @@ impl TrustHandle {
             let kind = |id: &PanelId| document.panels.get(id).map(|panel| panel.kind);
             let trust = self.clone();
             match item {
-                ContextItem::Receiver(id) => {
-                    let id = id.clone();
-                    reads.spawn(async move { (index, trust.receiver(id).await) });
-                }
                 ContextItem::Panel(id) if kind(id) == Some(PanelKind::Terminal) => {
                     let id = id.clone();
                     reads.spawn(async move { (index, trust.terminal(id).await) });
@@ -357,16 +353,6 @@ impl TrustHandle {
             .await
             .ok()?
             .ok()?
-    }
-
-    async fn receiver(&self, panel: PanelId) -> Gathered {
-        match self.live(panel).await {
-            Some(Some(Live::Agent(name, _))) => Gathered::Agent {
-                name,
-                messages: None,
-            },
-            _ => Gathered::Nothing,
-        }
     }
 
     /// An agent gives its conversation, any other terminal the end of its

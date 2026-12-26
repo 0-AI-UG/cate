@@ -109,8 +109,7 @@ pub(super) struct DockState {
     pub corner_dragged: bool,
     /// Whether the compact toolbar is held open.
     pub toolbar_pinned: bool,
-    /// Where the toolbar or the empty window's chooser painted, for the
-    /// first-run tour.
+    /// Where the toolbar painted, for the first-run tour.
     pub tour_toolbar: crate::native_ui::onboarding::Anchor,
     /// The click ending a marquee keeps its selection.
     pub suppress_click: bool,

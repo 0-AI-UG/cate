@@ -8,17 +8,13 @@ use super::{
     MenuRow, RowKey, WorktreeMenu,
 };
 use crate::native_ui::{
-    bind_button_action,
-    design::{self, ActiveCateTheme, Glyph, ui_px},
     worker::Request,
     worktree_lifecycle::{
         Fetch, WorktreeBusy, WorktreeConfirmation, WorktreeIntent, WorktreeLifecycleScreen,
     },
 };
 use cate_model::WorktreeId;
-use gpui_kit::{
-    AnyElement, Context, PromptLevel, Role, Window, component::Sizable, div, prelude::*,
-};
+use gpui_kit::{Context, PromptLevel, Window};
 use std::sync::Arc;
 
 /// The worktrees a row's Discard removes (legacy `deleteSelected`): the
@@ -239,49 +235,5 @@ impl WorkspaceCanvas {
                 intent,
             })
             .is_err();
-    }
-
-    /// The session's last error, above the rows.
-    pub(super) fn worktree_error(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let error = self.dock_state.worktree_menu.lifecycle.error.clone()?;
-        Some(
-            div()
-                .px_3()
-                .pt_2()
-                .flex()
-                .items_start()
-                .gap(ui_px(6.0))
-                .text_size(ui_px(11.0))
-                .text_color(cx.cate().app.git_deleted)
-                .child(
-                    div()
-                        .id("canvas-worktree-error")
-                        .role(Role::Label)
-                        .aria_value(error.clone())
-                        .flex_1()
-                        .min_w_0()
-                        .child(error),
-                )
-                .child(bind_button_action(
-                    design::Tone::Muted
-                        .of(
-                            design::icon_button(
-                                "canvas-worktree-error-dismiss",
-                                Glyph::Close,
-                                "Dismiss",
-                            ),
-                            cx,
-                        )
-                        .xsmall(),
-                    cx,
-                    |view, window, cx| {
-                        cx.stop_propagation();
-                        view.focus_worktree_menu(window, cx);
-                        view.send_worktree_intent(WorktreeIntent::DismissError);
-                        cx.notify();
-                    },
-                ))
-                .into_any_element(),
-        )
     }
 }

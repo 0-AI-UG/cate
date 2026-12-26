@@ -532,15 +532,17 @@ fn work_that_came_after_the_question_stops_a_discard() {
     app.wait_element("AXButton", "Cancel");
     fs::write(topic.join("late.txt"), "late\n").unwrap();
     app.click("AXButton", "Discard");
-    // The card closes with the question unless the pointer is on it, and has
-    // the refusal when it opens again.
-    app.press_in_worktrees("Dismiss");
+    // The refusal is said in the error dialog.
+    app.click("AXButton", "OK");
+    app.wait_gone("AXButton", "OK");
     assert_eq!(
         fs::read_to_string(topic.join("late.txt")).unwrap(),
         "late\n"
     );
     git(&project, &["rev-parse", "--verify", "refs/heads/topic"]);
-    app.wait_gone("AXButton", "Dismiss");
+    if app.find("AXMenu", "Worktrees").is_none() {
+        app.key("alt-cmd-w");
+    }
     app.wait_element("AXGroup", "topic");
 }
 
@@ -566,6 +568,8 @@ fn a_worktree_that_cannot_be_made_keeps_what_was_typed() {
             .filter(|part| part.label.contains("topic/more"))
             .find(|part| part.role == "AXStaticText")
     });
+    app.click("AXButton", "OK");
+    app.wait_gone("AXButton", "OK");
     let field = app.wait_element("AXTextField", NAME);
     assert_eq!(field.value, "topic/more");
     assert_eq!(git(&project, &["for-each-ref"]), before);

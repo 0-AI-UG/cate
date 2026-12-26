@@ -240,6 +240,11 @@ pub(super) struct CanvasPorts {
 
 impl WorkspaceCanvas {
     /// Where the toolbar or the empty window's chooser painted last.
+    /// Whether the main window shows a canvas.
+    pub(super) fn canvas_on_screen(&self) -> bool {
+        self.dock_state.canvas_visible
+    }
+
     pub(super) fn tour_toolbar(&self) -> super::onboarding::Anchor {
         self.dock_state.tour_toolbar.clone()
     }
