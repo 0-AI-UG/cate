@@ -160,7 +160,7 @@ fn another_computer_joins_works_and_is_removed_through_the_service() {
         let elements = app.elements();
         let device = elements.windows(2).find(|pair| {
             pair[1].label == "Remove Cate Desktop"
-                && !pair[0].help.starts_with("Joined as this machine's user")
+                && !pair[0].help.starts_with("Joined as this computer's user")
         })?;
         Some(device[1].clone())
     });

@@ -223,7 +223,7 @@ impl SkillSources {
                     .is_some_and(|pending| !matches!(pending.operation, Operation::List))
                 {
                     self.screen.error = Some(
-                        "The connection closed before the runtime confirmed the operation.".into(),
+                        "The connection closed before the computer confirmed the operation.".into(),
                     );
                 }
             }
@@ -289,7 +289,7 @@ impl SkillSources {
             }
             _ => {
                 self.screen.error =
-                    Some("The runtime returned an unexpected skill source result.".into())
+                    Some("The computer returned an unexpected skill source result.".into())
             }
         }
         if !listing {

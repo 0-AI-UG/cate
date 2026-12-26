@@ -228,7 +228,7 @@ impl WorkspacesView {
             "add-ssh-machine",
             Section::Computers,
             Glyph::Plus,
-            "Add an SSH machine…",
+            "Add an SSH computer…",
             Pick::AddMachine,
         ));
         rows.extend(
@@ -613,7 +613,7 @@ impl WorkspacesView {
         cx.notify();
     }
 
-    /// Opens a picker field: Add an SSH machine… or Join Workspace… (with a
+    /// Opens a picker field: Add an SSH computer… or Join Workspace… (with a
     /// pairing link's code, when one was opened with the app). The other
     /// field folds back to its row, as legacy keeps one open.
     pub(super) fn open_picker_form(

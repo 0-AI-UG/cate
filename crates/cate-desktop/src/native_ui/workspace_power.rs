@@ -289,7 +289,7 @@ impl WorkspacePower {
                     self.screen.error = Some(if error.code == RpcErrorCode::Conflict {
                         "Power settings changed. Review the current status and try again."
                     } else {
-                        "The runtime did not confirm the keep-awake change."
+                        "The computer did not confirm the keep-awake change."
                     });
                 }
                 _ => {

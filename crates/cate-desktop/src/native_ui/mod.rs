@@ -637,7 +637,7 @@ struct WorkspacesView {
     trust_question: Option<workspace_opening::TrustQuestion>,
     errors: errors::Errors,
     workspace_picker_trigger: workspace_picker::TriggerBounds,
-    /// The picker's Add an SSH machine… field, while it is open.
+    /// The picker's Add an SSH computer… field, while it is open.
     machine_form: Option<workspace_picker::InlineForm>,
     /// The picker's Join Workspace… field, while it is open.
     join_form: Option<workspace_picker::InlineForm>,

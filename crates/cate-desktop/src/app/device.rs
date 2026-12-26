@@ -773,14 +773,14 @@ impl DesktopWorkspaces {
         let turn = timeout_at(deadline, setup.turn()).await.map_err(|_| {
             io::Error::new(
                 io::ErrorKind::TimedOut,
-                "Another window is still setting up this machine",
+                "Another window is still setting up this computer",
             )
         })?;
         if host.target.as_deref() != Some(self.pins.target()) {
             let target = host.target.as_deref().ok_or_else(|| {
                 io::Error::new(
                     io::ErrorKind::Unsupported,
-                    "Unsupported SSH machine platform",
+                    "Unsupported SSH computer platform",
                 )
             })?;
             let (catalog, assets) = catalog
@@ -981,7 +981,7 @@ impl DesktopWorkspaces {
                     if resume.is_some() {
                         return Err(io::Error::new(
                             io::ErrorKind::Unsupported,
-                            "start the workspace on its runtime host",
+                            "start the workspace on its computer",
                         )
                         .into());
                     }
@@ -1365,7 +1365,7 @@ impl DesktopWorkspaceConnection {
             Self::Machine(workspace) => workspace.decide_busy_update(prompt, approved),
             Self::Direct(_) => Err(io::Error::new(
                 io::ErrorKind::Unsupported,
-                "runtime updates belong to its host",
+                "updates of Cate belong to its computer",
             )),
         }
     }

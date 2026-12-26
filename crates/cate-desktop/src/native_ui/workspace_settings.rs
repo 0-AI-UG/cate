@@ -40,7 +40,7 @@ const RETRY_DELAY: Duration = Duration::from_secs(1);
 
 const READ_ERROR: &str = "Could not read workspace settings. Retrying…";
 const CHANGED: &str = "Workspace settings changed outside Cate. Review them and try again.";
-const SAVE_ERROR: &str = "The runtime did not confirm the workspace setting.";
+const SAVE_ERROR: &str = "The computer did not confirm the workspace setting.";
 const CLOSED: &str = "The connection closed before confirming the workspace setting.";
 
 /// A view that shows workspace settings.

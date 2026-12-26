@@ -17,7 +17,7 @@ pub(in crate::native_ui) enum CloseOutcome {
     Closed,
     /// Nothing was removed: new work turned up, or the panels changed.
     Refused,
-    /// The connection ended before the runtime answered.
+    /// The connection ended before the computer answered.
     Unconfirmed,
 }
 

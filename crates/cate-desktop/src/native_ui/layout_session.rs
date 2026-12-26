@@ -556,7 +556,7 @@ impl LayoutWrites {
             if client.withdraw(*edit).is_err() {
                 return Some("The workspace could not reconcile a pending layout change.");
             }
-            Some("The runtime rejected the layout history change.")
+            Some("The computer rejected the layout history change.")
         } else if waiting {
             return None;
         } else if snapshot.epoch != *epoch {

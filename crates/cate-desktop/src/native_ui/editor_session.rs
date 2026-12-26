@@ -1384,7 +1384,7 @@ impl EditorSession {
         let (start, delete_bytes, insert) = text_splice(synced, text);
         if text.len() > wire::MAX_TEXT_BYTES as usize || insert.len() > wire::MAX_SPLICE_BYTES {
             self.save = None;
-            self.fail("This edit exceeds the runtime's text or single-edit limit. Reduce the edit before saving.".into());
+            self.fail("This edit exceeds Cate's text or single-edit limit. Reduce the edit before saving.".into());
             return None;
         }
         Some(EditorCommand::Edit(wire::Edit {
@@ -1806,12 +1806,12 @@ impl EditorSession {
                 self.fail(match error {
                     EditorFailure::Remote(error) => error.message,
                     other => {
-                        format!("The runtime could not confirm this editor operation ({other:?}).")
+                        format!("The computer could not confirm this editor operation ({other:?}).")
                     }
                 });
                 self.lost_save = save_lost;
             }
-            _ => self.fail("The runtime returned an unexpected editor response.".into()),
+            _ => self.fail("The computer returned an unexpected editor response.".into()),
         }
     }
 

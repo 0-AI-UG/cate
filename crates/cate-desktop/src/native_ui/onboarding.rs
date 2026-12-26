@@ -72,7 +72,7 @@ pub(super) const STEPS: [Step; 5] = [
     Step {
         id: "sidebar",
         title: "Your projects",
-        body: "Switch, open and join workspaces, including ones shared from another device, from the sidebar.",
+        body: "Open and switch workspaces from the sidebar.",
         target: Some(Target::Sidebar),
         keys: &[],
         tight: true,

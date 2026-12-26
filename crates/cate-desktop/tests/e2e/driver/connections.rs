@@ -178,7 +178,7 @@ fn a_failed_ssh_open_says_why_and_tries_again_from_the_keyboard() {
     app.wait_element("AXGroup", "Could not start");
     app.wait_element(
         "AXStaticText",
-        "The runtime did not start: box could not be reached over SSH.",
+        "Cate did not start: box could not be reached over SSH.",
     );
     let before = asked();
     assert!(before > 0);
@@ -429,7 +429,7 @@ fn a_busy_older_runtime_is_updated_after_a_question() {
     let engines = installed.unwrap();
     engines.install(&artifact("CATE_E2E_ENGINE"), |_| {});
     (app.driver, app.desktop) = start_desktop(&app.program, app.fixture.root(), true);
-    app.wait_element("AXGroup", "Update workspace runtime");
+    app.wait_element("AXGroup", "Update Cate");
     let ours = VersionInfo::default().product;
     app.wait_element("AXStaticText", &format!("0.0.0 \u{2192} {ours}"));
     app.wait_element(
@@ -439,7 +439,7 @@ fn a_busy_older_runtime_is_updated_after_a_question() {
     // It ends work, so Enter alone does nothing.
     app.key("enter");
     std::thread::sleep(Duration::from_millis(300));
-    app.wait_element("AXGroup", "Update workspace runtime");
+    app.wait_element("AXGroup", "Update Cate");
     app.key("down");
     app.key("enter");
     app.wait_for("the update", |app| {

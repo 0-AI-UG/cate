@@ -182,7 +182,7 @@ impl RepositorySession {
             }
             Ok(_) => {
                 commit.preparation_error =
-                    Some("The runtime returned an invalid commit preview.".into())
+                    Some("The computer returned an invalid commit preview.".into())
             }
             Err(error) if access_withdrawn(&error) => {
                 self.close();
@@ -232,7 +232,7 @@ impl RepositorySession {
                 }
                 message
             }
-            Ok(_) => "The runtime returned an invalid commit receipt.".into(),
+            Ok(_) => "The computer returned an invalid commit receipt.".into(),
             Err(error) => format!("Could not commit staged changes. {error}"),
         });
     }

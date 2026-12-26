@@ -359,7 +359,7 @@ impl SkillCatalog {
                         "The skills catalog is already refreshing.".into()
                     }
                     Err(error) => error.message,
-                    _ => "The runtime returned an unexpected catalog refresh result.".into(),
+                    _ => "The computer returned an unexpected catalog refresh result.".into(),
                 });
             }
             SkillCatalogCommand::Page(request) => {
@@ -396,7 +396,7 @@ impl SkillCatalog {
                     Err(error) => self.screen.error = Some(error.message),
                     _ => {
                         self.screen.error =
-                            Some("The runtime returned an unexpected catalog result.".into())
+                            Some("The computer returned an unexpected catalog result.".into())
                     }
                 }
             }
@@ -416,9 +416,9 @@ impl SkillCatalog {
                             Ok(snapshot)
                         }
                         Err(error) => Err(error.message),
-                        _ => {
-                            Err("The runtime returned an unexpected installation inventory.".into())
-                        }
+                        _ => Err(
+                            "The computer returned an unexpected installation inventory.".into(),
+                        ),
                     });
                 }
             }

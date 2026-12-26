@@ -135,7 +135,7 @@ pub(super) use windows::{WindowOpener, WindowPorts};
 pub(in crate::native_ui) use browser_page::AutofillOffer;
 
 const WINDOW: NonZeroU64 = NonZeroU64::MIN;
-const EDITOR_HOLDS_STOP: &str = "Finish the open editor action before stopping the runtime.";
+const EDITOR_HOLDS_STOP: &str = "Finish the open editor action before stopping Cate.";
 
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(super) struct CanvasDemand {
@@ -695,7 +695,7 @@ pub(super) const TRUSTED_STATUS: &str = "Trusted workspace";
 pub(super) const CONNECTING_STATUS: &str = "Connecting to workspace";
 /// A workspace the runtime refuses this client; it shows a blocking card.
 pub(super) const BLOCKED_STATUS: &str = "Workspace access blocked";
-pub(super) const STOPPED_STATUS: &str = "Workspace runtime stopped";
+pub(super) const STOPPED_STATUS: &str = "Workspace stopped";
 
 #[derive(Clone)]
 pub(super) struct Snapshot {
@@ -1014,7 +1014,7 @@ fn update_step(stage: IdleUpdateProgress, approved: bool) -> Option<RuntimeUpdat
 fn update_failure(result: io::Result<Option<IdleUpdateResult>>) -> Option<String> {
     match result {
         Ok(Some(IdleUpdateResult::RepairUnsupported)) => {
-            Some("The workspace runtime could not be repaired from this device.".into())
+            Some("Cate on the computer could not be repaired from this device.".into())
         }
         Err(error) => Some(format!("The workspace engine update failed. {error}")),
         Ok(_) => None,
@@ -1869,7 +1869,7 @@ impl Owner {
                         Some((folder, stopped))
                     }
                     Err(_) => {
-                        self.show(Screen::Welcome, Some("The workspace runtime is stopped. Start it from a device with this workspace open.".into()));
+                        self.show(Screen::Welcome, Some("The workspace is stopped. Start it from a device with this workspace open.".into()));
                         None
                     }
                 },
@@ -1995,7 +1995,7 @@ impl Owner {
                         }
                         DesktopWorkspace::Remote { folder, .. } => {
                             let prepared = machine
-                                .ok_or_else(|| io::Error::other("SSH machine is unavailable"))?
+                                .ok_or_else(|| io::Error::other("SSH computer is unavailable"))?
                                 .prepared();
                             Box::pin(open.open_selected_machine_folder(
                                 workspaces, folder, prepared, deadline,
@@ -2166,7 +2166,7 @@ impl Owner {
                                 show_update(&self.updates, Some(RuntimeUpdateStep::Updating));
                             }
                             Ok(()) => return Err(io::Error::other(
-                                "Update the workspace runtime to open this workspace.",
+                                "Update Cate on the computer to open this workspace.",
                             )),
                             Err(error) => {
                                 update_failed = Some(format!("Could not confirm the engine update. {error}"));
@@ -2246,7 +2246,7 @@ impl Owner {
             }
             .await
             .err()
-            .map(|error| format!("Saving SSH machine history: {error}")),
+            .map(|error| format!("Saving SSH computer history: {error}")),
             _ => None,
         };
         let history_notice = history_notice.or(machine_notice).or(self
@@ -3294,9 +3294,9 @@ impl Owner {
                     notice = match answered {
                         Ok(None | Some(UpdateOutcome::Committed)) => None,
                         Ok(Some(_)) => {
-                            Some("The runtime changed. Check its stop status again.".into())
+                            Some("The computer changed. Check its stop status again.".into())
                         }
-                        Err(error) => Some(format!("Could not confirm runtime stop. {error}")),
+                        Err(error) => Some(format!("Could not confirm the stop. {error}")),
                     };
                 }
                 Some(Request::AnswerRuntimeUpdate {
@@ -3309,9 +3309,7 @@ impl Owner {
                         .is_some_and(|(control, _)| control.request == request) =>
                 {
                     if approved && !files.can_leave_editor() {
-                        notice = Some(
-                            "Finish the open editor action before updating the runtime.".into(),
-                        );
+                        notice = Some("Finish the open editor action before updating Cate.".into());
                         continue;
                     }
                     let (_, displayed) = update_prompt.take().expect("displayed runtime update");
@@ -4626,7 +4624,7 @@ impl Owner {
         forgotten
             .and(self.refresh_history(workspaces).await)
             .err()
-            .map(|error| format!("Could not remove the SSH machine. {error}"))
+            .map(|error| format!("Could not remove the SSH computer. {error}"))
     }
 
     async fn refresh_history(&self, workspaces: &DesktopWorkspaces) -> io::Result<()> {
@@ -4976,7 +4974,7 @@ fn handoff_workspace(
         FilePath::WindowsUtf16(_) => return Err("The worktree path uses an unsupported encoding."),
     };
     if !path.is_absolute() {
-        return Err("The runtime did not return an absolute worktree path.");
+        return Err("The computer did not return an absolute worktree path.");
     }
     match source {
         DesktopWorkspace::Local(_) => Ok(DesktopWorkspace::Local(path)),

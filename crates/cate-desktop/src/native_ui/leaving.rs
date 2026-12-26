@@ -67,7 +67,7 @@ pub(super) fn stop_warning(
     let again = if starts_again {
         ""
     } else {
-        " Only its own machine can start it again."
+        " Only its own computer can start it again."
     };
     (
         format!("Stop {name}?"),
@@ -113,7 +113,7 @@ pub(super) fn warning(
         .collect();
     if !remote.is_empty() {
         lines.push(format!(
-            "{} can only be started again on {} own machine.",
+            "{} can only be started again on {} own computer.",
             remote.join(", "),
             if remote.len() == 1 { "its" } else { "their" }
         ));
@@ -270,7 +270,7 @@ mod tests {
         );
         assert_eq!(
             stop_warning("api", &work(&["Claude", "npm"]), false).1,
-            "Still running: Claude and npm. They end for everyone in the workspace. Only its own machine can start it again."
+            "Still running: Claude and npm. They end for everyone in the workspace. Only its own computer can start it again."
         );
         assert_eq!(
             stop_warning("api", &[], true).1,
@@ -309,7 +309,7 @@ mod tests {
         assert_eq!(
             detail,
             format!(
-                "Still running:\napi: a, b, c and 2 more\n{name}: vim\n\n{name} can only be started again on its own machine.\nKeep workspaces running via Availability → After closing."
+                "Still running:\napi: a, b, c and 2 more\n{name}: vim\n\n{name} can only be started again on its own computer.\nKeep workspaces running via Availability → After closing."
             )
         );
     }
