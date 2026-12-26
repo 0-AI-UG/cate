@@ -3,7 +3,7 @@ use crate::{
     negotiation::handshake_deadline,
     tls::{dial_tls, listen_tls},
 };
-use cate_protocol::{BulkHandle, ClientDeclaration, VersionInfo};
+use cate_protocol::{BulkHandle, ClientDeclaration, HelloInfo, VersionInfo};
 use std::{future::Future, io};
 use tokio::{
     io::{AsyncRead, AsyncWrite, copy_bidirectional_with_sizes},
@@ -30,7 +30,7 @@ pub async fn connect_relay<S>(
     stream: S,
     identity: &DirectIdentity,
     runtime_pin: [u8; 44],
-    version: VersionInfo,
+    version: impl Into<HelloInfo>,
     client: ClientDeclaration,
     deadline: Instant,
 ) -> io::Result<NegotiatedConnection<RelayStream<S>>>
@@ -89,7 +89,7 @@ pub async fn connect_relay_mux<S>(
     stream: S,
     identity: &DirectIdentity,
     runtime_pin: [u8; 44],
-    version: VersionInfo,
+    version: impl Into<HelloInfo>,
     client: ClientDeclaration,
     deadline: Instant,
 ) -> io::Result<(mux::Connection, NegotiatedConnection<mux::Substream>)>
@@ -153,7 +153,7 @@ where
 /// connection. The declaration must match the one sent on control.
 pub async fn connect_relay_bulk(
     connection: &mut mux::Connection,
-    version: VersionInfo,
+    version: impl Into<HelloInfo>,
     client: ClientDeclaration,
     handle: BulkHandle,
     deadline: Instant,

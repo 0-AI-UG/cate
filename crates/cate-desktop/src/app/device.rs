@@ -2,6 +2,7 @@ use super::{
     DesktopNavigation, DesktopWindowRequest, DesktopWorkspace, DeviceWorkspaceHistory,
     workspace_history::{check_remote_folder, machine_recovery_key},
 };
+use crate::workspace_host::LocalPlace;
 use crate::{
     BusyUpdatePrompt, DeviceEnginePins, DeviceIdentity, DeviceSshMachines, DocumentTransportError,
     EngineArchivePruning, EngineFeedPoller, EngineReleaseAssets, EngineReleaseFeed,
@@ -31,7 +32,7 @@ use std::{
     collections::BTreeMap,
     future::Future,
     io,
-    num::{NonZeroU16, NonZeroU64},
+    num::NonZeroU64,
     path::{Path, PathBuf},
     pin::Pin,
     process::Child,
@@ -797,7 +798,14 @@ impl DesktopWorkspaces {
                 public_key: self.release_key,
             };
             return bootstrap
-                .prepare_catalog(&host, source, assets, turn.report(), deadline)
+                .prepare_catalog(
+                    &host,
+                    source,
+                    assets,
+                    turn.report(),
+                    self.declaration.clone(),
+                    deadline,
+                )
                 .await;
         }
         let installed = timeout_at(deadline, self.pins.selected_installation(self.release_key))
@@ -806,7 +814,14 @@ impl DesktopWorkspaces {
                 io::Error::new(io::ErrorKind::TimedOut, "Selecting the engine for SSH")
             })??;
         bootstrap
-            .prepare_installed(&host, installed, self.release_key, turn.report(), deadline)
+            .prepare_installed(
+                &host,
+                installed,
+                self.release_key,
+                turn.report(),
+                self.declaration.clone(),
+                deadline,
+            )
             .await
     }
 
@@ -857,6 +872,7 @@ impl DesktopWorkspaces {
             direct_bind(invitation.direct),
             invitation,
             &self.identity,
+            self.declaration.clone(),
             deadline,
             self.ways.clone(),
         )
@@ -971,7 +987,6 @@ impl DesktopWorkspaces {
                         remote.data_root,
                         deadline,
                         true,
-                        resume,
                     ))
                     .await?;
                     workspace.track_history(publish);
@@ -1026,28 +1041,8 @@ impl DesktopWorkspaces {
         data_root: String,
         deadline: Instant,
     ) -> Result<MachineSelectedWorkspace, DocumentTransportError> {
-        self.open_machine_folder(machine, folder, data_root, deadline, false, None)
+        self.open_machine_folder(machine, folder, data_root, deadline, false)
             .await
-    }
-
-    /// An explicit Start for the stopped epoch shown for this prepared machine.
-    pub async fn start_stopped_machine(
-        &self,
-        machine: &PreparedMachine,
-        folder: &str,
-        data_root: String,
-        stopped: &WorkspaceStopped,
-        deadline: Instant,
-    ) -> Result<MachineSelectedWorkspace, DocumentTransportError> {
-        self.open_machine_folder(
-            machine,
-            folder,
-            data_root,
-            deadline,
-            true,
-            Some(&stopped.epoch),
-        )
-        .await
     }
 
     pub(super) async fn open_machine_folder(
@@ -1057,7 +1052,6 @@ impl DesktopWorkspaces {
         data_root: String,
         deadline: Instant,
         exact: bool,
-        resume: Option<&cate_model::EpochId>,
     ) -> Result<MachineSelectedWorkspace, DocumentTransportError> {
         self.ensure_open()?;
         if machine.release_key() != self.release_key {
@@ -1068,17 +1062,6 @@ impl DesktopWorkspaces {
             .into());
         }
         check_remote_folder(&data_root)?;
-        let idle = self.idle_grace;
-        let idle = u16::try_from(idle.as_secs())
-            .ok()
-            .and_then(NonZeroU16::new)
-            .filter(|seconds| seconds.get() <= 3600 && idle.subsec_nanos() == 0)
-            .ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "invalid machine runtime idle grace",
-                )
-            })?;
         let resolved = machine.resolve_workspace(folder, deadline).await?;
         if exact && resolved != folder {
             return Err(changed_workspace().into());
@@ -1102,9 +1085,8 @@ impl DesktopWorkspaces {
             io::Error::new(io::ErrorKind::TimedOut, "machine recovery startup deadline")
         })??;
         let mut workspace = Box::pin(machine.open_workspace_for(
-            (folder, resume),
+            folder,
             data_root,
-            idle,
             session,
             self.declaration.clone(),
             deadline,
@@ -1157,6 +1139,7 @@ impl DesktopWorkspaces {
         open: LocalOpen,
     ) -> Result<LocalSelectedWorkspace, DocumentTransportError> {
         let recovery = self.data.device.join("documents").join(paths.runtime_id());
+        let place = LocalPlace::serving(paths.clone()).await?;
         let pins = self.pins.clone();
         let bundled = self.bundled_engine.clone();
         let release_key = self.release_key;
@@ -1198,7 +1181,7 @@ impl DesktopWorkspaces {
                 let mut workspace = self
                     .host
                     .open_selected_for(
-                        &paths,
+                        &place,
                         selection,
                         release_key,
                         start,
@@ -1217,7 +1200,7 @@ impl DesktopWorkspaces {
             // Nobody opened it, so it does not become the latest one.
             LocalOpen::Attach => {
                 LocalSelectedWorkspace::attach_selected(
-                    &paths,
+                    &place,
                     selection,
                     release_key,
                     recovery,

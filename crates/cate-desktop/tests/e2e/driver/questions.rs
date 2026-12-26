@@ -1,6 +1,6 @@
 //! Questions before work is lost or a workspace is trusted.
 
-use super::{App, Command, MouseButton, engines, fs};
+use super::{App, Command, MouseButton, fs};
 use cate_foundation::paths::{DataPaths, WorkspacePaths};
 use std::os::unix::fs::PermissionsExt;
 
@@ -97,32 +97,6 @@ fn closing_an_unsaved_editor_asks_and_undo_brings_it_back() {
 }
 
 #[test]
-fn stopping_the_workspace_names_the_running_program_first() {
-    let mut app = App::start("stop-workspace", &[], None);
-    app.click("AXButton", "Terminal");
-    let pid = app.run_program();
-    app.click("AXButton", "Settings");
-    app.show_settings_page("Availability");
-    for answer in ["Cancel", "Stop workspace"] {
-        app.click("AXButton", "Stop Workspace\u{2026}");
-        app.wait_for("the question that names the program", |app| {
-            app.elements().into_iter().find(|element| {
-                element.value == "Still running: sleep. It ends for everyone in the workspace."
-            })
-        });
-        assert!(runs(&pid));
-        app.click("AXButton", answer);
-        if answer == "Cancel" {
-            app.wait_gone("AXGroup", "Stop workspace");
-            app.wait_element("AXButton", "Stop Workspace\u{2026}");
-            assert!(runs(&pid));
-        }
-    }
-    app.wait_for("the program to end", |_| (!runs(&pid)).then_some(()));
-    app.wait_element("AXGroup", "Workspace stopped");
-}
-
-#[test]
 fn closing_a_canvas_asks_about_its_running_program_and_undo_restores_it() {
     const CANVAS: &str = "Close this canvas and its 1 panel?";
     const WORK: Option<&str> = Some("Open work: 1 running program.");
@@ -152,34 +126,6 @@ fn closing_a_canvas_asks_about_its_running_program_and_undo_restores_it() {
     app.wait_for("the program to end", |_| (!runs(&pid)).then_some(()));
     app.key("cmd-z");
     app.wait_element("AXRadioButton", "Canvas");
-    app.wait_element("AXButton", "Focus terminal");
-}
-
-/// Whether the test's own child has ended.
-fn ended(pid: u32) -> bool {
-    let output = Command::new("/bin/ps")
-        .args(["-o", "stat=", "-p", &pid.to_string()])
-        .output()
-        .unwrap();
-    let state = String::from_utf8_lossy(&output.stdout);
-    state.trim().is_empty() || state.contains('Z')
-}
-
-/// Nothing runs, so nothing is asked. Opening it again shows what was there.
-#[test]
-fn a_stopped_workspace_opens_again_with_its_canvas() {
-    let mut app = App::start_prepared("stop-and-open", None, |root, _| engines::install(root));
-    app.click("AXButton", "Terminal");
-    app.wait_element("AXButton", "Focus terminal");
-    app.click("AXButton", "Settings");
-    app.show_settings_page("Availability");
-    app.click("AXButton", "Stop Workspace\u{2026}");
-    app.wait_element("AXGroup", "Workspace stopped");
-    // The fixture's own runtime is gone; what opens now is another one.
-    app.wait_for("the runtime to end", |app| {
-        ended(app.engine.id()).then_some(())
-    });
-    app.click("AXButton", "Open Workspace");
     app.wait_element("AXButton", "Focus terminal");
 }
 

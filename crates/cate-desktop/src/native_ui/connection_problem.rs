@@ -127,8 +127,8 @@ pub(super) fn describe(problem: &ConnectionProblem, workspace: &DesktopWorkspace
                 "contains"
             };
             view(
-                &format!("{other} is still running"),
-                format!("This folder {lies} {other}. It opens when {other} stops."),
+                &format!("{other} is open"),
+                format!("This folder {lies} {other}. Only one of them can be open at a time."),
                 &problem.to_string(),
             )
         }

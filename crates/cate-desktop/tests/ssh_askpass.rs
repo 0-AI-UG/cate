@@ -1,6 +1,7 @@
 #![cfg(unix)]
 
 use cate_desktop::{MachineFolderBrowser, SshAskpass, SshPromptKind};
+use cate_protocol::ClientDeclaration;
 use cate_test_support::TestRun;
 use cate_transport::{
     connect_local,
@@ -11,6 +12,29 @@ use tokio::{
     io::AsyncWriteExt,
     time::{Instant, timeout},
 };
+
+/// The folders of a machine whose daemon the built engine runs here, on data
+/// of its own.
+fn browser(
+    root: &Path,
+    target: SshTarget,
+    launcher: std::path::PathBuf,
+    askpass: &SshAskpass,
+) -> MachineFolderBrowser {
+    MachineFolderBrowser {
+        target: MachineTarget::Ssh(target),
+        launcher,
+        bootstrap: std::env::var("CATE_TEST_ENGINE").expect("use cargo xtask test"),
+        askpass: Some(askpass.client()),
+        data_root: root.join("data").to_str().unwrap().into(),
+        install_root: None,
+        declaration: ClientDeclaration {
+            public_key: vec![5],
+            name: "askpass fixture".into(),
+            features: vec![],
+        },
+    }
+}
 
 #[test]
 fn native_askpass_answers_and_withdraws_prompts_for_owned_machine_commands() {
@@ -32,7 +56,9 @@ reply=$(SSH_ASKPASS_PROMPT=confirm "$SSH_ASKPASS" 'Confirm fixture host?') || ex
 [ "$reply" = yes ] || exit 3
 reply=$("$SSH_ASKPASS" 'Enter fixture passphrase:') || exit 1
 [ "$reply" = 'synthetic fixture answer' ] || exit 3
-printf '%s' '{"status":"listed","path":"/fixture","folders":["workspace"],"incomplete":false}'
+mkdir -p "${0%/*}/home/workspace"
+for command; do :; done
+exec /usr/bin/env -i PATH=/usr/bin:/bin HOME="${0%/*}/home" /bin/sh -c "$command"
 "#,
         ).unwrap();
         fs::set_permissions(&launcher, fs::Permissions::from_mode(0o700)).unwrap();
@@ -44,13 +70,8 @@ printf '%s' '{"status":"listed","path":"/fixture","folders":["workspace"],"incom
             io::ErrorKind::PermissionDenied
         );
         drop(invalid);
-        let mut browser = MachineFolderBrowser {
-            target: MachineTarget::Ssh(target),
-            launcher,
-            bootstrap: "/fixture/bootstrap".into(),
-            askpass: Some(askpass.client()),
-        };
-        let deadline = || Instant::now() + Duration::from_secs(5);
+        let mut browser = browser(fixture.root(), target, launcher, &askpass);
+        let deadline = || Instant::now() + Duration::from_secs(15);
         let mut listing = Box::pin(browser.list(None, deadline()));
         let prompt = tokio::select! {
             prompt = askpass.accept(deadline()) => prompt.unwrap(),
@@ -117,21 +138,18 @@ fn withdrawing_one_ssh_command_preserves_the_other_pending_prompt() {
 name=${0##*/}
 reply=$("$SSH_ASKPASS" "$name") || exit 1
 [ "$reply" = "fixture answer for $name" ] || exit 3
-printf '{"status":"listed","path":"/fixture/%s","folders":["workspace"],"incomplete":false}' "$name"
+mkdir -p "${0%/*}/home-$name/workspace"
+for command; do :; done
+exec /usr/bin/env -i PATH=/usr/bin:/bin HOME="${0%/*}/home-$name" /bin/sh -c "$command"
 "#,
                 )
                 .unwrap();
                 fs::set_permissions(&launcher, fs::Permissions::from_mode(0o700)).unwrap();
-                MachineFolderBrowser {
-                    target: MachineTarget::Ssh(target.clone()),
-                    launcher,
-                    bootstrap: "/fixture/bootstrap".into(),
-                    askpass: Some(askpass.client()),
-                }
+                self::browser(fixture.root(), target.clone(), launcher, &askpass)
             };
             let cancelled_browser = browser("cancelled");
             let kept_browser = browser("kept");
-            let deadline = || Instant::now() + Duration::from_secs(5);
+            let deadline = || Instant::now() + Duration::from_secs(15);
             let mut cancelled = Box::pin(cancelled_browser.list(None, deadline()));
             let mut cancelled_prompt = tokio::select! {
                 prompt = askpass.accept(deadline()) => prompt.unwrap(),
@@ -159,7 +177,7 @@ printf '{"status":"listed","path":"/fixture/%s","folders":["workspace"],"incompl
             assert!(cancelled_prompt.answer("late fixture answer", deadline()).await.is_err());
             kept_prompt.answer("fixture answer for kept", deadline()).await.unwrap();
             let listing = kept.await.unwrap();
-            assert_eq!(listing.path, "/fixture/kept");
+            assert!(listing.path.ends_with("/home-kept"), "{}", listing.path);
             assert_eq!(listing.folders, ["workspace"]);
         });
 }
@@ -182,7 +200,9 @@ case "$2" in
     ControlMaster=auto)
         [ "$1" = -o ] && [ "$3" = -o ] && [ "$4" = ControlPersist=60 ] && [ "$5" = -S ] || exit 2
         printf '%s\n' "$6" >> "$0.calls"
-        printf '%s' '{"status":"listed","path":"/fixture","folders":[],"incomplete":false}'
+        mkdir -p "${0%/*}/home"
+        for command; do :; done
+        exec /usr/bin/env -i PATH=/usr/bin:/bin HOME="${0%/*}/home" /bin/sh -c "$command"
         ;;
     ControlMaster=no)
         [ "$#" -eq 8 ] && [ "$1" = -o ] && [ "$3" = -S ] && [ "$5" = -O ] &&
@@ -203,20 +223,14 @@ esac
             let second =
                 SshAskpass::bind(fixture.root().join("other.sock"), helper, target.clone())
                     .unwrap();
-            let make_browser = |askpass: &SshAskpass| MachineFolderBrowser {
-                target: MachineTarget::Ssh(target.clone()),
-                bootstrap: "/fixture/bootstrap".into(),
-                launcher: launcher.clone(),
-                askpass: Some(askpass.client()),
+            let make_browser = |askpass: &SshAskpass| {
+                browser(fixture.root(), target.clone(), launcher.clone(), askpass)
             };
             let first_browser = make_browser(&first);
             let other_browser = make_browser(&second);
-            let deadline = || Instant::now() + Duration::from_secs(5);
+            let deadline = || Instant::now() + Duration::from_secs(15);
             first_browser.list(None, deadline()).await.unwrap();
-            first_browser
-                .list(Some("/fixture"), deadline())
-                .await
-                .unwrap();
+            first_browser.list(Some("~/"), deadline()).await.unwrap();
             other_browser.list(None, deadline()).await.unwrap();
             let log = fs::read_to_string(&calls).unwrap();
             let paths: Vec<_> = log.lines().collect();

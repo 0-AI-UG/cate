@@ -42,7 +42,6 @@ fn machine_workspace_tunnel_uses_private_ssh_transport() {
             workspace: config.runtime.workspace().to_str().unwrap().into(),
             data_root: config.data.root.to_str().unwrap().into(),
             install_root: fixture.root().join("install").to_str().unwrap().into(),
-            idle_timeout_seconds: NonZeroU16::new(2).unwrap(),
         };
         let runtime = config.start_local_terminals().await.unwrap();
         let (stop, stopped) = oneshot::channel();

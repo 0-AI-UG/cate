@@ -247,8 +247,19 @@ pub(super) async fn serve(listener: LocalListener, peer: Arc<Mutex<AvailabilityP
     loop {
         tokio::select! {
             result = listener.accept() => {
-                let Ok(stream) = result else { return };
-                connections.spawn(connection(stream, Arc::clone(&peer)));
+                match result {
+                    Ok(stream) => {
+                        connections.spawn(connection(stream, Arc::clone(&peer)));
+                    }
+                    // One that only asked whether something answers is gone
+                    // before it is accepted; a runtime goes on.
+                    Err(error) if matches!(error.kind(),
+                        std::io::ErrorKind::ConnectionAborted
+                            | std::io::ErrorKind::ConnectionReset
+                            | std::io::ErrorKind::NotConnected
+                            | std::io::ErrorKind::PermissionDenied) => {}
+                    Err(_) => return,
+                }
             }
             next = connections.join_next(), if !connections.is_empty() => {
                 next.unwrap().unwrap();

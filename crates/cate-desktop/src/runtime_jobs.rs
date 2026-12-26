@@ -89,6 +89,10 @@ impl LocalRuntimeJobs {
             .and_then(|entry| entry.child.as_ref().map(Child::id)))
     }
     pub fn reserve(&self, paths: &WorkspacePaths) -> io::Result<RuntimeJob> {
+        self.reserve_endpoint(paths.socket())
+    }
+    /// A job for the runtime that will serve `endpoint`.
+    pub(crate) fn reserve_endpoint(&self, endpoint: PathBuf) -> io::Result<RuntimeJob> {
         let mut state = self.shared.lock()?;
         if state.closing {
             return Err(closing());
@@ -107,7 +111,7 @@ impl LocalRuntimeJobs {
         state.entries.insert(
             id,
             Entry {
-                endpoint: paths.socket(),
+                endpoint,
                 child: None,
                 active: true,
                 reported: false,

@@ -60,16 +60,30 @@ impl Service {
     }
 }
 
-/// Opens a trusted workspace whose runtime and app know the service.
+/// Opens a trusted workspace whose daemon and app know the service. The
+/// daemon is this computer's, not a folder's own runtime, so `cate serve` and
+/// the app serve the same workspace.
 fn start(name: &'static str) -> (App, Service) {
     let mut service = None;
     let app = App::start_prepared(name, None, |root, serve| {
         let started = Service::start(root);
         fs::write(root.join("connect-service"), &started.address).unwrap();
-        serve
+        let mut daemon = Command::new(artifact("CATE_E2E_ENGINE"));
+        daemon
+            .env_clear()
+            .current_dir(root)
+            .args(["serve", "--data-root"])
+            .arg(root)
+            .args(["--shell", "/bin/sh", "--shell-home"])
+            .arg(root.join("home"))
+            .arg(format!(
+                "--shell-env=PATH={0}/tools:/usr/bin:/bin:{0}/bin",
+                root.display()
+            ))
             .env("CATE_CONNECT_SERVICE", &started.address)
             // Nobody answers at the second address: no direct path leads here.
             .env("CATE_ENGINE_CONNECT_ADDRESSES", "127.0.0.1,127.0.0.2");
+        *serve = daemon;
         service = Some(started);
     });
     (app, service.unwrap())

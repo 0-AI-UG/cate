@@ -593,7 +593,6 @@ exec /bin/sh -c "$4"
             workspace: config.runtime.workspace().to_str().unwrap().into(),
             data_root: config.data.root.to_str().unwrap().into(),
             install_root: selected_root.to_str().unwrap().into(),
-            idle_timeout_seconds: std::num::NonZeroU16::new(1).unwrap(),
         };
         let incomplete = selected_root.join(&manifest.build);
         prepare_private_directory(&incomplete).unwrap();
@@ -671,6 +670,53 @@ exec /bin/sh -c "$4"
     });
 }
 
+/// The socket of the daemon that serves the fixture's data.
+fn daemon_socket(config: &EngineConfig) -> std::path::PathBuf {
+    cate_foundation::prepare_machine_socket(&config.data.root).unwrap()
+}
+
+/// End the daemon that serves the fixture's data.
+async fn end_daemon(config: &EngineConfig) {
+    let socket = daemon_socket(config);
+    let status = socket.with_file_name("runtime.json");
+    let status: serde_json::Value = serde_json::from_slice(&fs::read(status).unwrap()).unwrap();
+    let pid = status["pid"].as_u64().unwrap().to_string();
+    assert!(
+        Command::new("/bin/kill")
+            .arg(&pid)
+            .status()
+            .unwrap()
+            .success()
+    );
+    timeout(Duration::from_secs(8), async {
+        while socket.exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+/// A connection to the workspace on the daemon, as another client.
+async fn observe(
+    config: &EngineConfig,
+    version: VersionInfo,
+    declaration: ClientDeclaration,
+    deadline: Instant,
+) -> NegotiatedConnection<impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + use<>> {
+    NegotiatedConnection::connect_workspace(
+        cate_transport::connect_local(&daemon_socket(config))
+            .await
+            .unwrap(),
+        version,
+        declaration,
+        config.runtime.runtime_id().to_owned(),
+        deadline,
+    )
+    .await
+    .unwrap()
+}
+
 fn signed_fixture_release(
     source: &Path,
     version: VersionInfo,
@@ -714,6 +760,7 @@ fn fixture_machine_launcher(
         &script,
         r#"#!/bin/sh
 [ "$#" -eq 4 ] && [ "$1" = -T ] && [ "$2" = -- ] && [ "$3" = fixture ] || exit 2
+export HOME="${0%/*}"
 case "$4" in
     *"'--existing-only'"*) printf '%s\n' attach >>"$0.calls";;
     *"'install-engine'"*) printf '%s\n' install >>"$0.calls";;
@@ -737,7 +784,6 @@ exec /bin/sh -c "$4"
         workspace: config.runtime.workspace().to_str().unwrap().into(),
         data_root: config.data.root.to_str().unwrap().into(),
         install_root: fixture.root().join("install").to_str().unwrap().into(),
-        idle_timeout_seconds: std::num::NonZeroU16::new(2).unwrap(),
     }
 }
 
@@ -896,13 +942,7 @@ fn machine_workspace_session_transfers_bulk_and_reconnects_to_the_live_runtime()
 
         driver.stop();
         driver.persist().await.unwrap();
-        timeout(Duration::from_secs(5), async {
-            while config.runtime.socket().exists() {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .unwrap();
+        end_daemon(&config).await;
         driver.retry().unwrap();
         assert_eq!(
             driver.step().await.unwrap(),
@@ -912,7 +952,7 @@ fn machine_workspace_session_transfers_bulk_and_reconnects_to_the_live_runtime()
             driver.step().await.unwrap(),
             LocalReconnectProgress::ConnectionFailed
         );
-        assert!(!config.runtime.socket().exists());
+        assert!(!daemon_socket(&config).exists());
         assert_eq!(fs::read_to_string(&calls).unwrap(), started + "attach\n");
     });
 }
@@ -1038,7 +1078,7 @@ fn machine_workspace_updates_only_after_staging_and_confirms_a_fresh_epoch() {
             Outcome::Shared
         );
         assert_eq!(phases, [Progress::Checking]);
-        assert_eq!(fs::read_to_string(&calls).unwrap(), before);
+        assert_eq!(fs::read_to_string(&calls).unwrap(), before + "attach\n");
         assert_eq!(client.session().peer_version(), Some(&previous_version));
         observer.stop();
         observer.persist().await.unwrap();
@@ -1125,13 +1165,6 @@ fn machine_workspace_updates_only_after_staging_and_confirms_a_fresh_epoch() {
         assert_eq!(fs::read_to_string(&calls).unwrap(), after);
         client.stop();
         client.persist().await.unwrap();
-        timeout(Duration::from_secs(5), async {
-            while config.runtime.socket().exists() {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .unwrap();
     });
 }
 
@@ -1425,13 +1458,6 @@ fn selected_machine_update(busy: bool) {
         warm.client_mut().unwrap().stop();
         client.stop();
         client.persist().await.unwrap();
-        timeout(Duration::from_secs(5), async {
-            while config.runtime.socket().exists() {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .unwrap();
     }));
 }
 
@@ -1511,8 +1537,7 @@ fn selected_machine_repair(busy: bool) {
         let (key, _) = SigningKey::generate().unwrap();
         let previous = signed_fixture_release(&older, previous_version.clone(), &key);
         let selected = signed_fixture_release(source, VersionInfo::default(), &key);
-        let mut launcher = fixture_machine_launcher(&fixture, &config, source);
-        launcher.idle_timeout_seconds = std::num::NonZeroU16::new(15).unwrap();
+        let launcher = fixture_machine_launcher(&fixture, &config, source);
         let deadline = || Instant::now() + Duration::from_secs(12);
         let boot = Box::pin(launcher.open(
             &previous,
@@ -1525,10 +1550,28 @@ fn selected_machine_repair(busy: bool) {
         .unwrap();
         assert_eq!(boot.peer_version(), &previous_version);
         drop(boot);
-        let observer = NegotiatedConnection::connect_client(
-            cate_transport::connect_local(&config.runtime.socket())
+        let machine = NegotiatedConnection::connect_machine(
+            cate_transport::connect_local(&daemon_socket(&config))
                 .await
                 .unwrap(),
+            previous_version.clone(),
+            declaration(),
+            deadline(),
+        )
+        .await
+        .unwrap();
+        let (mut read, mut write) = machine.into_parts();
+        let folder = config.runtime.workspace().to_str().unwrap().to_owned();
+        call::<cate_protocol::workspaces_rpc::Add>(
+            &mut read,
+            &mut write,
+            1,
+            &cate_protocol::workspaces_rpc::AddWorkspace { root: folder },
+        )
+        .await;
+        drop((read, write));
+        let observer = observe(
+            &config,
             previous_version.clone(),
             ClientDeclaration {
                 public_key: vec![20],
@@ -1536,8 +1579,7 @@ fn selected_machine_repair(busy: bool) {
             },
             deadline(),
         )
-        .await
-        .unwrap();
+        .await;
         let (mut read, mut write) = observer.into_parts();
         let epoch = call::<runtime_rpc::UpdateReadiness>(&mut read, &mut write, 1, &())
             .await
@@ -1570,7 +1612,6 @@ fn selected_machine_repair(busy: bool) {
             None
         };
 
-        launcher.idle_timeout_seconds = std::num::NonZeroU16::new(2).unwrap();
         let mut client = cate_desktop::LocalDocumentSession::open_recoverable(
             cate_model::ClientId::new("machine-repair").unwrap(),
             config.runtime.runtime_id().to_owned(),
@@ -1673,16 +1714,8 @@ fn selected_machine_repair(busy: bool) {
         assert!(!client.session().workspace_ready());
 
         if let Some(edited) = edited {
-            let observer = NegotiatedConnection::connect_client(
-                cate_transport::connect_local(&config.runtime.socket())
-                    .await
-                    .unwrap(),
-                VersionInfo::default(),
-                declaration(),
-                deadline(),
-            )
-            .await
-            .unwrap();
+            let observer =
+                observe(&config, VersionInfo::default(), declaration(), deadline()).await;
             let (mut read, mut write) = observer.into_parts();
             let restored = call::<file_rpc::TextHead>(
                 &mut read,
@@ -1727,13 +1760,6 @@ fn selected_machine_repair(busy: bool) {
         }
         client.stop();
         client.persist().await.unwrap();
-        timeout(Duration::from_secs(5), async {
-            while config.runtime.socket().exists() {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .unwrap();
     }));
 }
 
@@ -1755,6 +1781,9 @@ fn machine_folder_browser_lists_and_creates_literal_paths_before_engine_startup(
             launcher: launcher.launcher,
             bootstrap: launcher.bootstrap,
             askpass: None,
+            data_root: config.data.root.to_str().unwrap().into(),
+            install_root: None,
+            declaration: declaration(),
         };
         let root = config.runtime.workspace();
         let literal = "a ' ; $(false)\nfolder";
@@ -1852,70 +1881,29 @@ fn machine_folder_browser_rejects_invalid_output_and_bounds_command_lifetime() {
             launcher: launcher.launcher,
             bootstrap: launcher.bootstrap,
             askpass: None,
+            data_root: config.data.root.to_str().unwrap().into(),
+            install_root: None,
+            declaration: declaration(),
         };
-        for (command, expected) in [
-            (
-                r#"printf '%s' '{"status":"listed","path":"/safe","folders":["../other"],"incomplete":false}'"#,
-                io::ErrorKind::InvalidData,
-            ),
-            (
-                r#"printf '%s' '{"status":"listed","path":"/safe","folders":[],"incomplete":false}'; exit 9"#,
-                io::ErrorKind::Other,
-            ),
-            (
-                "exec /usr/bin/head -c 2097153 /dev/zero",
-                io::ErrorKind::InvalidData,
-            ),
+        for command in [
+            "printf '%s' 'not a runtime'",
+            "exit 9",
+            "exec /usr/bin/head -c 2097153 /dev/zero",
         ] {
             fs::write(&browser.launcher, format!("#!/bin/sh\n{command}\n")).unwrap();
             fs::set_permissions(&browser.launcher, fs::Permissions::from_mode(0o700)).unwrap();
-            assert_eq!(
+            assert!(
                 browser
                     .list(Some("/safe"), Instant::now() + Duration::from_secs(3))
                     .await
-                    .unwrap_err()
-                    .kind(),
-                expected
-            );
-        }
-        for path in ["/safe/../other", "//safe", "/safe/./nested", "/safe/"] {
-            fs::write(
-                &browser.launcher,
-                format!(
-                    "#!/bin/sh\nprintf '%s' '{{\"status\":\"listed\",\"path\":\"{path}\",\"folders\":[],\"incomplete\":false}}'\n"
-                ),
-            )
-            .unwrap();
-            assert_eq!(
-                browser
-                    .list(Some("/safe"), Instant::now() + Duration::from_secs(3))
-                    .await
-                    .unwrap_err()
-                    .kind(),
-                io::ErrorKind::InvalidData,
-                "{path}"
-            );
-            fs::write(
-                &browser.launcher,
-                format!(
-                    "#!/bin/sh\nprintf '%s' '{{\"status\":\"created\",\"path\":\"{path}\"}}'\n"
-                ),
-            )
-            .unwrap();
-            assert_eq!(
-                browser
-                    .create("/safe", Instant::now() + Duration::from_secs(3))
-                    .await
-                    .unwrap_err()
-                    .kind(),
-                io::ErrorKind::InvalidData,
-                "{path}"
+                    .is_err(),
+                "{command}"
             );
         }
         fs::write(&browser.launcher, "#!/bin/sh\nexec /bin/sleep 20\n").unwrap();
         assert_eq!(
             browser
-                .list(Some("/safe"), Instant::now() + Duration::from_millis(100))
+                .list(Some("/safe"), Instant::now() + Duration::from_secs(1))
                 .await
                 .unwrap_err()
                 .kind(),
@@ -2053,6 +2041,9 @@ fn dropping_a_machine_folder_request_reaps_its_owned_command() {
             launcher: launcher.launcher,
             bootstrap: launcher.bootstrap,
             askpass: None,
+            data_root: config.data.root.to_str().unwrap().into(),
+            install_root: None,
+            declaration: declaration(),
         };
         let request = tokio::spawn(async move {
             browser
@@ -2116,6 +2107,9 @@ fn machine_folder_auth_refusal_exposes_a_readable_login_error() {
             launcher: launcher.launcher,
             bootstrap: launcher.bootstrap,
             askpass: None,
+            data_root: config.data.root.to_str().unwrap().into(),
+            install_root: None,
+            declaration: declaration(),
         };
         let error = browser
             .list(None, Instant::now() + Duration::from_secs(3))
@@ -2150,7 +2144,7 @@ fn machine_bridge_delivers_the_first_snapshot_after_an_ssh_login_banner() {
                     key.public_key(),
                     source,
                     declaration(),
-                    Instant::now() + Duration::from_secs(6),
+                    Instant::now() + Duration::from_secs(12),
                 )
                 .await
         };
@@ -2205,9 +2199,7 @@ fn picker_remembers_only_answering_ssh_machines_and_synchronized_folders() {
             &bootstrap,
             r#"#!/bin/sh
 base="${0%/*}"
-if [ "$#" -eq 1 ] && [ "$1" = machine-folder ]; then
-    exec "$base/fixture engine" machine-folder -- "$base/machine home"
-fi
+export HOME="$base/machine home"
 exec "$base/fixture engine" "$@"
 "#,
         )
@@ -2219,6 +2211,9 @@ exec "$base/fixture engine" "$@"
             launcher: launcher.launcher.clone(),
             bootstrap: launcher.bootstrap.clone(),
             askpass: None,
+            data_root: config.data.root.to_str().unwrap().into(),
+            install_root: None,
+            declaration: declaration(),
         };
         let MachineTarget::Ssh(target) = &browser.target else {
             panic!("expected SSH fixture")
@@ -2311,13 +2306,6 @@ exec "$base/fixture engine" "$@"
         let client = opened.client_mut().unwrap();
         client.stop();
         client.persist().await.unwrap();
-        timeout(Duration::from_secs(5), async {
-            while config.runtime.socket().exists() {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .unwrap();
         fs::rename(path, fixture.root().join("moved workspace")).unwrap();
         assert_eq!(
             reopened
@@ -2342,6 +2330,9 @@ exec "$base/fixture engine" "$@"
             launcher: wsl_launcher,
             bootstrap: browser.bootstrap.clone(),
             askpass: None,
+            data_root: config.data.root.to_str().unwrap().into(),
+            install_root: None,
+            declaration: declaration(),
         };
         reopened.browse(&wsl, None, deadline()).await.unwrap();
         assert_eq!(reopened.list().await.unwrap().len(), 1);
@@ -2463,6 +2454,9 @@ exec env HOME="${0%/*}" /bin/sh -c "$4"
             launcher: bootstrap.launcher.clone(),
             bootstrap: path.clone(),
             askpass: None,
+            data_root: config.data.root.to_str().unwrap().into(),
+            install_root: None,
+            declaration: declaration(),
         };
         let folder = browser
             .list(config.runtime.workspace().to_str(), deadline())
@@ -2484,13 +2478,6 @@ exec env HOME="${0%/*}" /bin/sh -c "$4"
             .unwrap();
         assert_eq!(bridge.peer_version(), &expected);
         drop(bridge);
-        timeout(Duration::from_secs(5), async {
-            while config.runtime.socket().exists() {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .unwrap();
         assert!(fs::read_dir(&root).unwrap().all(|entry| {
             !entry
                 .unwrap()
@@ -2505,9 +2492,8 @@ exec env HOME="${0%/*}" /bin/sh -c "$4"
 fn first_machine_setup_fetches_signed_assets_and_defers_reused_binary_download() {
     use cate_desktop::{
         DesktopDevice, DesktopDeviceConfig, DesktopWorkspace, DesktopWorkspaceConnection,
-        DesktopWorkspaces, DeviceSshMachines, DocumentTransportError, EngineReleaseAssets,
-        EngineReleaseSource, LocalReconnectProgress, MachineBootstrap, MachineInstallOutcome,
-        PreparedWorkspace, SelectedWorkspaceProgress,
+        DeviceSshMachines, EngineReleaseAssets, EngineReleaseSource, LocalReconnectProgress,
+        MachineBootstrap, MachineInstallOutcome, PreparedWorkspace, SelectedWorkspaceProgress,
     };
     use cate_protocol::runtime_rpc::{Readiness, UpdateOutcome};
     use std::os::unix::fs::PermissionsExt;
@@ -2518,7 +2504,6 @@ fn first_machine_setup_fetches_signed_assets_and_defers_reused_binary_download()
         opened: &mut DesktopWorkspaceConnection,
         observer_config: DesktopDeviceConfig,
         prepared: PreparedWorkspace<'_>,
-        socket: &Path,
     ) {
         let DesktopWorkspace::Remote { folder, .. } = remote else {
             panic!("expected a machine workspace");
@@ -2545,17 +2530,16 @@ fn first_machine_setup_fetches_signed_assets_and_defers_reused_binary_download()
         })
         .await
         .unwrap();
-        observer.retry().unwrap();
-
         let mut navigation = Box::pin(desktop.workspaces().navigation()).await.unwrap();
         let window = std::num::NonZeroU64::new(1).unwrap();
         navigation.open_window(window, Some(remote)).unwrap();
-        let stopped = timeout(Duration::from_secs(5), async {
+        // The workspace is shared, so closing it asks first and says so.
+        let shared = timeout(Duration::from_secs(5), async {
             loop {
                 let prompt = Box::pin(opened.request_runtime_stop(&mut navigation, window))
                     .await
                     .unwrap();
-                if prompt.readiness() != Readiness::Shared {
+                if prompt.readiness() == Readiness::Shared {
                     break prompt;
                 }
                 tokio::time::sleep(Duration::from_millis(10)).await;
@@ -2563,29 +2547,24 @@ fn first_machine_setup_fetches_signed_assets_and_defers_reused_binary_download()
         })
         .await
         .unwrap();
-        assert_eq!(stopped.readiness(), Readiness::Idle);
         assert_eq!(
-            Box::pin(opened.answer_runtime_stop(stopped, true))
+            Box::pin(opened.answer_runtime_stop(shared, true))
                 .await
                 .unwrap(),
             Some(UpdateOutcome::Committed)
         );
         let acknowledged = opened.client().unwrap().stopped_runtime().unwrap().clone();
         timeout(Duration::from_secs(5), async {
-            while socket.exists() {
-                tokio::time::sleep(Duration::from_millis(10)).await;
+            loop {
+                match Box::pin(observer.step()).await.unwrap() {
+                    LocalReconnectProgress::RuntimeStopped => break,
+                    LocalReconnectProgress::Document(_) => {}
+                    event => panic!("observer disconnected before the Stop notice: {event:?}"),
+                }
             }
         })
         .await
         .unwrap();
-        assert_eq!(
-            Box::pin(observer.step()).await.unwrap(),
-            LocalReconnectProgress::AttemptStarted
-        );
-        assert_eq!(
-            Box::pin(observer.step()).await.unwrap(),
-            LocalReconnectProgress::RuntimeStopped
-        );
         assert_eq!(observer.stopped_runtime(), Some(&acknowledged));
         assert!(!observer.wake().unwrap());
         observer.persist().await.unwrap();
@@ -2596,37 +2575,6 @@ fn first_machine_setup_fetches_signed_assets_and_defers_reused_binary_download()
                 .unwrap()
                 .is_empty()
         );
-    }
-
-    async fn start_in_window(
-        workspaces: &DesktopWorkspaces,
-        workspace: &DesktopWorkspace,
-        preparation: PreparedWorkspace<'_>,
-        stopped: cate_foundation::WorkspaceStopped,
-        deadline: Instant,
-    ) -> DesktopWorkspaceConnection {
-        assert!(workspaces.history().restore(workspace).await.unwrap());
-        let mut navigation = Box::pin(workspaces.navigation()).await.unwrap();
-        let window = std::num::NonZeroU64::new(1).unwrap();
-        navigation.open_window(window, Some(workspace)).unwrap();
-        let start = navigation.begin_workspace_start(window, stopped).unwrap();
-        assert_eq!(start.workspace(), workspace);
-        let mut opening = Box::pin(start.start(workspaces, Some(preparation), deadline))
-            .await
-            .unwrap();
-        loop {
-            if let Some(prompt) = opening.trust_prompt() {
-                opening.answer_trust(prompt, false).unwrap();
-            }
-            match Box::pin(opening.step(workspaces.host())).await.unwrap() {
-                Some(SelectedWorkspaceProgress::HistoryRecorded(result)) => {
-                    assert!(!result.unwrap());
-                    return opening.take_connection().unwrap();
-                }
-                Some(SelectedWorkspaceProgress::Connection(_)) => {}
-                event => panic!("unexpected machine Start event: {event:?}"),
-            }
-        }
     }
 
     run(Box::pin(async {
@@ -2736,9 +2684,10 @@ exec /bin/cat "${0%/*}/$asset"
         let deadline = || Instant::now() + Duration::from_secs(15);
         let (prepared, outcome) = bootstrap
             .prepare_from_release(
-                launcher.install_root,
+                (launcher.install_root, launcher.data_root.clone()),
                 std::sync::Arc::new(source),
                 select,
+                declaration(),
                 deadline(),
             )
             .await
@@ -2895,7 +2844,6 @@ exec /bin/cat "${0%/*}/$asset"
                 machine: &prepared,
                 data_root: machine_data_root.clone(),
             },
-            &config.runtime.socket(),
         ))
         .await;
         drop(opened);
@@ -2920,61 +2868,24 @@ exec /bin/cat "${0%/*}/$asset"
                 data_root: machine_data_root.clone(),
             })
         };
-        let ordinary = Box::pin(workspaces.open_saved(&remote, preparation(), deadline())).await;
-        let Err(DocumentTransportError::WorkspaceStopped(stopped)) = ordinary else {
-            panic!("saved machine workspace did not report its deliberate stop");
-        };
-        assert_eq!(
-            cate_foundation::read_workspace_stop(&config.runtime).unwrap(),
-            Some(stopped.clone())
-        );
-        let outdated = cate_foundation::WorkspaceStopped {
-            epoch: cate_model::EpochId::new("outdated-machine-stop").unwrap(),
-        };
-        let start = |approval| {
-            Box::pin(workspaces.start_stopped_machine(
-                &prepared,
-                project,
-                machine_data_root.clone(),
-                approval,
-                deadline(),
-            ))
-        };
-        assert!(start(&outdated).await.is_err());
-        assert!(!config.runtime.socket().exists());
-        assert_eq!(
-            cate_foundation::read_workspace_stop(&config.runtime).unwrap(),
-            Some(stopped.clone())
-        );
-        assert_eq!(
-            history.list().await.unwrap().sidebar,
-            std::slice::from_ref(&local)
-        );
-        let mut saved = Box::pin(start_in_window(
-            workspaces,
-            &remote,
-            preparation().unwrap(),
-            stopped.clone(),
-            deadline(),
-        ))
-        .await;
+        // A closed workspace opens again when it is asked for.
+        assert!(history.restore(&remote).await.unwrap());
+        let mut saved = Box::pin(workspaces.open_saved(&remote, preparation(), deadline()))
+            .await
+            .unwrap();
+        timeout(Duration::from_secs(12), async {
+            while !matches!(
+                saved.client().unwrap().state(),
+                cate_client::ReconnectState::Live { .. }
+            ) {
+                saved.step(workspaces.host()).await.unwrap();
+            }
+        })
+        .await
+        .unwrap();
         assert_eq!(
             saved.client().unwrap().session().peer_version(),
             Some(&VersionInfo::default())
-        );
-        let epoch = &saved
-            .client()
-            .unwrap()
-            .session()
-            .core()
-            .projection()
-            .unwrap()
-            .confirmed()
-            .epoch;
-        assert_ne!(epoch, &stopped.epoch);
-        assert_eq!(
-            cate_foundation::read_workspace_stop(&config.runtime).unwrap(),
-            None
         );
         assert_eq!(binary_requests(), 2);
         // What a refused folder beside it does: reach the running workspace,
@@ -2984,12 +2895,9 @@ exec /bin/cat "${0%/*}/$asset"
         assert!(running.work(at(project)).await.unwrap().is_empty());
         assert!(running.work(at(nested.to_str().unwrap())).await.is_err());
         running.stop(at(project)).await.unwrap();
-        timeout(Duration::from_secs(5), async {
-            while cate_foundation::read_workspace_stop(&config.runtime)
-                .unwrap()
-                .is_none()
-            {
-                tokio::time::sleep(Duration::from_millis(10)).await;
+        timeout(Duration::from_secs(8), async {
+            while saved.client().unwrap().stopped_runtime().is_none() {
+                saved.step(workspaces.host()).await.unwrap();
             }
         })
         .await
@@ -3004,15 +2912,6 @@ exec /bin/cat "${0%/*}/$asset"
         );
         assert!(history.forget(&remote).await.unwrap());
         assert_eq!(history.list().await.unwrap().recent, [local]);
-        timeout(Duration::from_secs(5), async {
-            while config.runtime.socket().exists() {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .unwrap();
-        assert!(start(&stopped).await.is_err());
-        assert!(!config.runtime.socket().exists());
         assert!(reopened.finish_exit().await.unwrap().is_empty());
     }));
 }

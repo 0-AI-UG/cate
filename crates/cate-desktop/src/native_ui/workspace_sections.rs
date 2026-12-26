@@ -22,11 +22,7 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use std::{
-    collections::BTreeMap,
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::{collections::BTreeMap, path::PathBuf, time::Duration};
 use tokio::{sync::oneshot, time::Instant};
 
 /// How long a dropped connection stays in use, so a short break (sleep, a
@@ -138,7 +134,7 @@ fn in_use(connection: OpenConnection, now: Instant) -> bool {
 pub(super) enum Section {
     Workspaces,
     Shared,
-    NotOpen,
+    NotConnected,
     Background,
 }
 
@@ -147,7 +143,7 @@ impl Section {
         match self {
             Self::Workspaces => "Workspaces",
             Self::Shared => "Shared with you",
-            Self::NotOpen => "Not open",
+            Self::NotConnected => "Not connected",
             Self::Background => "Running in background",
         }
     }
@@ -157,21 +153,22 @@ impl Section {
         match self {
             Self::Workspaces => "workspaces",
             Self::Shared => "shared",
-            Self::NotOpen => "notOpen",
+            Self::NotConnected => "unknown",
             Self::Background => "background",
         }
     }
 }
 
 /// The sections of the listed workspaces, each with their positions in
-/// `listed`. The shown one, if any, is in use.
+/// `listed`. One is reachable (Electron `workspaceReachable`) while this
+/// window shows or holds it, and one of this computer always is.
 pub(super) fn sections(
     listed: &[DesktopWorkspace],
     shown: Option<&DesktopWorkspace>,
     kept: &BTreeMap<u64, OpenWorkspace>,
     now: Instant,
 ) -> [(Section, Vec<usize>); 3] {
-    let mut sections = [Section::Workspaces, Section::Shared, Section::NotOpen]
+    let mut sections = [Section::Workspaces, Section::Shared, Section::NotConnected]
         .map(|section| (section, Vec::new()));
     for (index, workspace) in listed.iter().enumerate() {
         let used = shown == Some(workspace)
@@ -179,6 +176,7 @@ pub(super) fn sections(
                 .values()
                 .any(|open| open.workspace == *workspace && in_use(open.connection, now));
         let section = match workspace {
+            DesktopWorkspace::Local(_) => 0,
             _ if !used => 2,
             DesktopWorkspace::Direct { .. } => 1,
             _ => 0,
@@ -400,36 +398,10 @@ impl WorkspacesView {
                     .opacity(0.7)
                     .child(name.clone()),
             )
-            .child(
-                div()
-                    .opacity(0.0)
-                    .group_hover(id, |stop| stop.opacity(1.0))
-                    .child(super::bind_button_action(
-                        design::icon_button(
-                            format!("stop-{}", root.display()),
-                            Glyph::Square,
-                            format!("Stop {name}"),
-                        ),
-                        cx,
-                        move |view, window, cx| {
-                            cx.stop_propagation();
-                            view.stop_background(&root, window, cx);
-                        },
-                    )),
-            )
             .into_any_element()
     }
 
-    pub(super) fn stop_background(
-        &mut self,
-        root: &Path,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.stop_running(DesktopWorkspace::Local(root.to_owned()), None, window, cx);
-    }
-
-    /// Stops a workspace for everyone, after asking when work would end.
+    /// Closes a workspace for everyone, after asking when work would end.
     /// `waiting` could not open because of it and is tried again then.
     pub(super) fn stop_running(
         &mut self,
@@ -450,7 +422,7 @@ impl WorkspacesView {
         cx.spawn_in(window, async move |view, cx| {
             let Ok(Ok(work)) = work.await else {
                 let _ = view.update(cx, |view, cx| {
-                    view.show_error(format!("Could not stop {name}."), cx);
+                    view.show_error(format!("Could not close {name}."), cx);
                 });
                 return;
             };
@@ -461,7 +433,7 @@ impl WorkspacesView {
                         PromptLevel::Critical,
                         &message,
                         Some(&detail),
-                        &["Stop", "Cancel"],
+                        &["Close", "Cancel"],
                         cx,
                     )
                 });
@@ -556,9 +528,9 @@ mod tests {
         assert_eq!(
             sections(&listed, Some(&shown), &kept, now),
             [
-                (Section::Workspaces, vec![1, 4]),
+                (Section::Workspaces, vec![0, 1, 3, 4]),
                 (Section::Shared, vec![2]),
-                (Section::NotOpen, vec![0, 3, 5]),
+                (Section::NotConnected, vec![5]),
             ]
         );
     }

@@ -67,7 +67,7 @@ use cate_protocol::{
     VersionInfo, document_rpc, terminal_rpc::LaunchOutcome, tunnel_rpc,
 };
 use cate_transport::{
-    BulkTransferLimits, Frame, FrameLimits, LocalClientStream, NegotiatedConnection,
+    BulkTransferLimits, Frame, FrameLimits, LocalAddress, LocalClientStream, NegotiatedConnection,
 };
 use direct_access_requests::DirectAccessRequests;
 pub use direct_access_requests::{DirectAccessCommand, DirectAccessResponse};
@@ -2382,6 +2382,18 @@ impl LocalDocumentSession {
         generation: DocumentConnectionId,
     ) -> Result<DocumentTransportProgress, DocumentTransportError> {
         let now = Instant::now();
+        // A session nobody drove for a while has not tried its write yet: it
+        // only fails once the write does not go through now.
+        if self.writing.is_some_and(|at| at <= now)
+            && let Some(control) = self.control.as_mut()
+        {
+            let flush = std::pin::pin!(control.write.flush());
+            let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+            if let std::task::Poll::Ready(flushed) = flush.poll(&mut context) {
+                flushed?;
+                self.writing = None;
+            }
+        }
         if self.writing.is_some_and(|at| at <= now) {
             return Err(io::Error::new(io::ErrorKind::TimedOut, "document write deadline").into());
         }
@@ -2609,17 +2621,18 @@ impl LocalDocumentSession {
         declaration: ClientDeclaration,
     ) -> Result<(), DocumentTransportError> {
         self.disconnect();
-        let connection = dial_document(endpoint, declaration.clone()).await?;
-        self.attach_negotiated(endpoint, declaration, connection)
+        let address = LocalAddress::from(endpoint.to_owned());
+        let connection = dial_document(&address, declaration.clone(), None).await?;
+        self.attach_negotiated(address, declaration, connection)
     }
     pub(crate) fn attach_negotiated(
         &mut self,
-        endpoint: &Path,
+        address: LocalAddress,
         declaration: ClientDeclaration,
         connection: NegotiatedConnection<LocalClientStream>,
     ) -> Result<(), DocumentTransportError> {
         self.attach_control(
-            &WorkspaceEndpoint::Local(endpoint.to_owned()),
+            &WorkspaceEndpoint::Local(address),
             declaration,
             Control::new(connection, None),
         )

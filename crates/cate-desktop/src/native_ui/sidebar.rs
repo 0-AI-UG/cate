@@ -916,7 +916,7 @@ impl WorkspacesView {
             if entries.is_empty() {
                 continue;
             }
-            let in_use = section != Section::NotOpen;
+            let in_use = section != Section::NotConnected;
             let mut rows: Vec<AnyElement> = Vec::new();
             if !self.section_collapsed(section) {
                 for index in entries {

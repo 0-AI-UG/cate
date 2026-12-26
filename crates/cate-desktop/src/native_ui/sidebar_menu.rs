@@ -54,7 +54,6 @@ pub(super) struct PanelRename {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Item {
     OpenWorkspace,
-    StopWorkspace,
     SelectWorkspace,
     Share,
     WorkspaceSettings,
@@ -118,7 +117,6 @@ impl Item {
     fn label(self) -> &'static str {
         match self {
             Self::OpenWorkspace => "Open Workspace",
-            Self::StopWorkspace => "Stop Workspace",
             Self::SelectWorkspace => "Select Workspace",
             Self::Share => "Share Workspace…",
             Self::WorkspaceSettings => "Workspace Settings…",
@@ -256,13 +254,9 @@ impl WorkspacesView {
                 });
                 return ("Panel Menu", groups.unwrap_or_default());
             }
-            MenuTarget::Background(_) => (
-                "Workspace Menu",
-                vec![
-                    vec![(Item::OpenWorkspace, true)],
-                    vec![(Item::StopWorkspace, true)],
-                ],
-            ),
+            MenuTarget::Background(_) => {
+                ("Workspace Menu", vec![vec![(Item::OpenWorkspace, true)]])
+            }
             MenuTarget::Selection(_) => {
                 ("Workspaces Menu", vec![vec![(Item::CloseSelected, true)]])
             }
@@ -304,9 +298,6 @@ impl WorkspacesView {
         match (target, item) {
             (MenuTarget::Background(root), Item::OpenWorkspace) => {
                 self.request(Request::Open(root.clone()), cx)
-            }
-            (MenuTarget::Background(root), Item::StopWorkspace) => {
-                self.stop_background(root, window, cx)
             }
             (MenuTarget::Selection(_), _) => self.close_selected_workspaces(window, cx),
             (MenuTarget::Workspace(workspace), Item::RenameWorkspace) => {

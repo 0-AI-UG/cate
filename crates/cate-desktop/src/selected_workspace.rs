@@ -5,7 +5,7 @@ use crate::{
     LocalReconnectProgress, LocalReconnectSession, LocalWorkspaceHost, LocalWorkspaceStartup,
     MachineWorkspaceLauncher,
     machine_install::{MachineBinary, MachineReleaseSelection, release_version},
-    workspace_host::{RepairOutcome, installed_version},
+    workspace_host::{LocalPlace, RepairOutcome, installed_version},
 };
 use cate_client::{
     ConnectionAttempt, ConnectionFailure, ReconnectError, ReconnectState, RuntimeUpdateOrder,
@@ -50,6 +50,7 @@ pub struct BusyUpdatePrompt(Arc<UpdateVersions>);
 struct UpdateVersions {
     current: Option<VersionInfo>,
     target: VersionInfo,
+    every_workspace: bool,
 }
 
 impl PartialEq for BusyUpdatePrompt {
@@ -65,7 +66,20 @@ impl BusyUpdatePrompt {
         Self(Arc::new(UpdateVersions {
             current: current.cloned(),
             target,
+            every_workspace: false,
         }))
+    }
+
+    /// The engine serves every workspace of this computer.
+    fn for_every_workspace(mut self, every: bool) -> Self {
+        if let Some(versions) = Arc::get_mut(&mut self.0) {
+            versions.every_workspace = every;
+        }
+        self
+    }
+
+    pub fn every_workspace(&self) -> bool {
+        self.0.every_workspace
     }
 
     /// The version that runs now.
@@ -119,7 +133,8 @@ impl PendingBusyUpdate {
             prompt: BusyUpdatePrompt::new(
                 repair_peer.as_ref().or(client.session().peer_version()),
                 installed_version(&installed),
-            ),
+            )
+            .for_every_workspace(client.on_machine().is_some()),
             attempt,
             epoch,
             installed,
@@ -173,7 +188,7 @@ impl<P> AutomaticUpdate<P> {
 /// The connection is available between updates. Drive `step` to receive each
 /// restart stage and recover the same connection after completion or refusal.
 pub struct LocalSelectedWorkspace {
-    paths: WorkspacePaths,
+    place: LocalPlace,
     client: Option<LocalReconnectSession>,
     selection: Selection,
     public_key: [u8; 44],
@@ -204,7 +219,7 @@ impl LocalWorkspaceHost {
         idle_grace: Duration,
     ) -> Result<LocalSelectedWorkspace, DocumentTransportError> {
         Box::pin(self.open_selected_for(
-            paths,
+            &LocalPlace::folder(paths.clone()),
             pins,
             public_key,
             LocalWorkspaceStart {
@@ -224,7 +239,7 @@ impl LocalWorkspaceHost {
         F: Future<Output = io::Result<DeviceEnginePins>> + Send + 'static,
     >(
         &self,
-        paths: &WorkspacePaths,
+        place: &LocalPlace,
         pins: impl Fn() -> F + Send + Sync + 'static,
         public_key: [u8; 44],
         start: LocalWorkspaceStart,
@@ -232,7 +247,7 @@ impl LocalWorkspaceHost {
         idle_grace: Duration,
     ) -> Result<LocalSelectedWorkspace, DocumentTransportError> {
         let selection: Selection = Arc::new(move || Box::pin(pins()));
-        let mut startup = self.reserve(paths)?;
+        let mut startup = self.reserve_at(place)?;
         let client = startup
             .open_selected_for(
                 async { selection().await },
@@ -243,7 +258,7 @@ impl LocalWorkspaceHost {
             )
             .await?;
         Ok(LocalSelectedWorkspace::with_client(
-            paths, client, selection, public_key, idle_grace,
+            place, client, selection, public_key, idle_grace,
         ))
     }
 
@@ -276,14 +291,14 @@ impl LocalWorkspaceHost {
 
 impl LocalSelectedWorkspace {
     fn with_client(
-        paths: &WorkspacePaths,
+        place: &LocalPlace,
         client: LocalReconnectSession,
         selection: Selection,
         public_key: [u8; 44],
         idle_grace: Duration,
     ) -> Self {
         Self {
-            paths: paths.clone(),
+            place: place.clone(),
             client: Some(client),
             selection,
             public_key,
@@ -303,16 +318,16 @@ impl LocalSelectedWorkspace {
     pub(crate) async fn attach_selected<
         F: Future<Output = io::Result<DeviceEnginePins>> + Send + 'static,
     >(
-        paths: &WorkspacePaths,
+        place: &LocalPlace,
         pins: impl Fn() -> F + Send + Sync + 'static,
         public_key: [u8; 44],
         recovery: PathBuf,
         declaration: ClientDeclaration,
         idle_grace: Duration,
     ) -> Result<Self, DocumentTransportError> {
-        let client = attach_local_workspace(paths, recovery, declaration).await?;
+        let client = attach_local_workspace(place, recovery, declaration).await?;
         Ok(Self::with_client(
-            paths,
+            place,
             client,
             Arc::new(move || Box::pin(pins())),
             public_key,
@@ -321,11 +336,11 @@ impl LocalSelectedWorkspace {
     }
 
     pub(crate) fn runtime_id(&self) -> &str {
-        self.paths.runtime_id()
+        self.place.paths.runtime_id()
     }
 
     pub(crate) fn workspace_path(&self) -> &Path {
-        self.paths.workspace()
+        self.place.paths.workspace()
     }
 
     pub(crate) fn track_feed(&mut self, updates: Option<watch::Receiver<Option<VersionInfo>>>) {
@@ -379,7 +394,7 @@ impl LocalSelectedWorkspace {
         &mut self,
         host: &LocalWorkspaceHost,
     ) -> Result<(), DocumentTransportError> {
-        let mut startup = host.reserve(&self.paths)?;
+        let mut startup = host.reserve_at(&self.place)?;
         let selection = Arc::clone(&self.selection);
         let public_key = self.public_key;
         let idle_grace = self.idle_grace;
@@ -424,7 +439,7 @@ impl LocalSelectedWorkspace {
             .ok_or_else(|| io::Error::other("The previous engine has no signed build identity."))?;
         let failed = build_id(&displayed.failed)
             .ok_or_else(|| io::Error::other("The failed engine has no signed build identity."))?;
-        let mut startup = host.reserve(&self.paths)?;
+        let mut startup = host.reserve_at(&self.place)?;
         startup.require_vacant_recovery_endpoint()?;
         let pins = (self.selection)().await?;
         let previous = pins.installed_build(self.public_key, previous).await?;
@@ -498,7 +513,7 @@ impl LocalSelectedWorkspace {
             ));
         }
         if approved {
-            let job = host.reserve(&self.paths)?;
+            let job = host.reserve_at(&self.place)?;
             let pending = self.busy.take().expect("matched busy update prompt");
             let mode = match pending.repair_peer {
                 Some(peer) => UpdateMode::Repair {
@@ -575,7 +590,7 @@ impl LocalSelectedWorkspace {
                     return Ok(SelectedWorkspaceProgress::UpdateFinished(Ok(Some(outcome))));
                 }
             };
-            let job = match host.reserve(&self.paths) {
+            let job = match host.reserve_at(&self.place) {
                 Ok(job) => job,
                 Err(error) => return Ok(SelectedWorkspaceProgress::UpdateFinished(Err(error))),
             };
@@ -881,7 +896,6 @@ impl MachineWorkspaceLauncher {
             public_key,
             declaration,
             deadline,
-            None,
         )
         .await
     }
@@ -895,15 +909,10 @@ impl MachineWorkspaceLauncher {
         public_key: [u8; 44],
         declaration: ClientDeclaration,
         deadline: Instant,
-        resume: Option<&EpochId>,
     ) -> Result<MachineSelectedWorkspace, DocumentTransportError> {
         session.disconnect();
         let selection: MachineSelection = Arc::new(move || Box::pin(select()));
-        let existing = if resume.is_some() {
-            None
-        } else {
-            self.probe(declaration.clone(), deadline).await?
-        };
+        let existing = self.probe(declaration.clone(), deadline).await?;
         let bridge = match existing {
             Some(bridge) => bridge,
             None => {
@@ -916,7 +925,6 @@ impl MachineWorkspaceLauncher {
                     &selected.binary,
                     declaration.clone(),
                     deadline,
-                    resume,
                 )
                 .await?
             }

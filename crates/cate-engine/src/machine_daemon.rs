@@ -209,7 +209,9 @@ impl MachineDaemon {
             tokio::select! {
                 biased;
                 () = &mut shutdown => break Ok(Stopping::Dropped),
-                Ok(_) = stop.wait_for(|stop| *stop) => break Ok(Stopping::Asked),
+                how = stop.wait_for(Option::is_some) => {
+                    break Ok(how.ok().and_then(|how| *how).unwrap_or(Stopping::Asked));
+                }
                 () = &mut idle => break Ok(Stopping::Dropped),
                 Some(_) = connections.join_next() => {}
                 accepted = self.socket.listener.accept() => match accepted {

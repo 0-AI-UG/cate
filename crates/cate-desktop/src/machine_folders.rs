@@ -1,15 +1,15 @@
-use crate::{SshAskpassClient, reconnect::FolderMissing, ssh_askpass::machine_command};
-use cate_protocol::machine_folders::{
-    FolderFailure, FolderListing, FolderReply, MAX_FOLDERS, MAX_NAME_BYTES, MAX_PATH_BYTES,
-    MAX_REPLY_BYTES, canonical_machine_path,
+use crate::{SshAskpassClient, reconnect::FolderMissing};
+use cate_protocol::{
+    ClientDeclaration,
+    machine_folders::{
+        FolderFailure, FolderListing, FolderReply, MAX_FOLDERS, MAX_NAME_BYTES, MAX_PATH_BYTES,
+        canonical_machine_path,
+    },
+    workspaces_rpc::{self as rpc, FolderQuery, NewFolder},
 };
 use cate_transport::machine::MachineTarget;
-use std::{io, path::PathBuf, process::Stdio};
-use tokio::{
-    io::AsyncReadExt,
-    process::Command,
-    time::{Instant, timeout_at},
-};
+use std::{io, path::PathBuf};
+use tokio::time::{Instant, timeout_at};
 
 /// Folder operations against an already available machine bootstrap.
 pub struct MachineFolderBrowser {
@@ -17,6 +17,11 @@ pub struct MachineFolderBrowser {
     pub launcher: PathBuf,
     pub bootstrap: String,
     pub askpass: Option<SshAskpassClient>,
+    /// Where Cate keeps its data on the machine.
+    pub data_root: String,
+    /// The installation the daemon is started from.
+    pub install_root: Option<String>,
+    pub declaration: ClientDeclaration,
 }
 
 impl MachineFolderBrowser {
@@ -26,20 +31,7 @@ impl MachineFolderBrowser {
         directory: Option<&str>,
         deadline: Instant,
     ) -> io::Result<FolderListing> {
-        match self.request(directory, false, deadline).await? {
-            FolderReply::Listed(list)
-                if canonical_machine_path(&list.path)
-                    && list.folders.len() <= MAX_FOLDERS
-                    && list.folders.iter().all(|name| valid_name(name))
-                    && list.folders.windows(2).all(|pair| {
-                        let key = |name: &str| name.starts_with('.');
-                        (key(&pair[0]), &pair[0]) < (key(&pair[1]), &pair[1])
-                    }) =>
-            {
-                Ok(list)
-            }
-            _ => Err(invalid_reply()),
-        }
+        listed(Box::pin(self.request(directory, false, deadline)).await?)
     }
 
     /// Explicitly create a folder and any missing parents, returning its path.
@@ -50,113 +42,61 @@ impl MachineFolderBrowser {
                 "machine folder is empty",
             ));
         }
-        match self.request(Some(directory), true, deadline).await? {
-            FolderReply::Created { path } if canonical_machine_path(&path) => Ok(path),
-            _ => Err(invalid_reply()),
-        }
+        created(Box::pin(self.request(Some(directory), true, deadline)).await?)
     }
 
+    /// Ask the machine's daemon, which starts when none runs.
     async fn request(
         &self,
         directory: Option<&str>,
         create: bool,
         deadline: Instant,
     ) -> io::Result<FolderReply> {
-        let mut args = vec!["machine-folder"];
-        if create {
-            args.push("--create");
+        if directory.is_some_and(|directory| directory.len() > MAX_PATH_BYTES) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "machine folder path is too long",
+            ));
         }
-        if let Some(directory) = directory {
-            if directory.len() > MAX_PATH_BYTES {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "machine folder path is too long",
-                ));
-            }
-            args.extend(["--", directory]);
+        let mut args = vec!["bridge", "--data-root", self.data_root.as_str()];
+        if let Some(root) = &self.install_root {
+            args.extend(["--install-root", root]);
         }
-        let command = machine_command(
+        let mut machine = Box::pin(crate::machine_workspace::start_machine(
             &self.target,
             &self.launcher,
             &self.bootstrap,
             &args,
             self.askpass.as_ref(),
-        )?;
-        let bytes = bounded_machine_output(
-            &self.target,
-            command,
-            MAX_REPLY_BYTES,
+            self.declaration.clone(),
             deadline,
-            "machine folder",
-        )
+        ))
         .await?;
-        match cate_protocol::decode_json(&bytes).map_err(|_| invalid_reply())? {
+        let asked = timeout_at(deadline, async {
+            match directory {
+                Some(directory) if create => {
+                    let folder = NewFolder {
+                        directory: directory.into(),
+                    };
+                    machine.call::<rpc::CreateFolder>(&folder).await
+                }
+                _ => {
+                    let query = FolderQuery {
+                        directory: directory.map(str::to_owned),
+                    };
+                    machine.call::<rpc::ListFolders>(&query).await
+                }
+            }
+        })
+        .await
+        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "machine folder command deadline"))?;
+        machine.leave().await;
+        match asked? {
             FolderReply::Failed { kind } => Err(folder_failure(kind)),
             result => Ok(result),
         }
     }
 }
-
-pub(crate) async fn bounded_machine_output(
-    target: &MachineTarget,
-    mut command: Command,
-    limit: usize,
-    deadline: Instant,
-    operation: &'static str,
-) -> io::Result<Vec<u8>> {
-    let deadline_error = || {
-        io::Error::new(
-            io::ErrorKind::TimedOut,
-            format!("{operation} command deadline"),
-        )
-    };
-    if Instant::now() >= deadline {
-        return Err(deadline_error());
-    }
-    let mut child = command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()?;
-    let mut output = child
-        .stdout
-        .take()
-        .expect("piped machine command output")
-        .take((limit + 1) as u64);
-    let mut diagnostics = child
-        .stderr
-        .take()
-        .expect("piped machine command diagnostics")
-        .take(MAX_DIAGNOSTIC_BYTES);
-    timeout_at(deadline, async {
-        let mut bytes = Vec::new();
-        let mut stderr = Vec::new();
-        let (read, _) = tokio::join!(
-            output.read_to_end(&mut bytes),
-            diagnostics.read_to_end(&mut stderr)
-        );
-        read?;
-        if bytes.len() > limit {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("invalid {operation} reply"),
-            ));
-        }
-        let status = child.wait().await?;
-        if !status.success() {
-            return Err(io::Error::other(
-                machine_failure(target, &String::from_utf8_lossy(&stderr))
-                    .unwrap_or_else(|| format!("{operation} command exited with {status}")),
-            ));
-        }
-        Ok(bytes)
-    })
-    .await
-    .map_err(|_| deadline_error())?
-}
-
-const MAX_DIAGNOSTIC_BYTES: u64 = 16 * 1024;
 
 /// A readable message for the SSH client's own failure (legacy
 /// `machineErrorMessage`), never its raw diagnostic.
@@ -200,6 +140,31 @@ pub(crate) fn machine_error_message(target: &MachineTarget, stderr: &str) -> Opt
     })
 }
 
+/// A listing is taken only in the shape a chooser can follow.
+fn listed(reply: FolderReply) -> io::Result<FolderListing> {
+    match reply {
+        FolderReply::Listed(list)
+            if canonical_machine_path(&list.path)
+                && list.folders.len() <= MAX_FOLDERS
+                && list.folders.iter().all(|name| valid_name(name))
+                && list.folders.windows(2).all(|pair| {
+                    let key = |name: &str| name.starts_with('.');
+                    (key(&pair[0]), &pair[0]) < (key(&pair[1]), &pair[1])
+                }) =>
+        {
+            Ok(list)
+        }
+        _ => Err(invalid_reply()),
+    }
+}
+
+fn created(reply: FolderReply) -> io::Result<String> {
+    match reply {
+        FolderReply::Created { path } if canonical_machine_path(&path) => Ok(path),
+        _ => Err(invalid_reply()),
+    }
+}
+
 fn valid_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= MAX_NAME_BYTES
@@ -227,6 +192,31 @@ fn folder_failure(failure: FolderFailure) -> io::Error {
 mod tests {
     use super::*;
     use cate_transport::machine::SshTarget;
+
+    #[test]
+    fn a_folder_reply_of_the_wrong_shape_is_refused() {
+        let listing = |path: &str, folders: &[&str]| {
+            listed(FolderReply::Listed(FolderListing {
+                path: path.into(),
+                folders: folders.iter().map(|name| (*name).into()).collect(),
+                incomplete: false,
+            }))
+        };
+        assert!(listing("/safe", &["a", ".b"]).is_ok());
+        for folders in [&["../other"][..], &[".."], &["b", "a"], &[".b", "a"]] {
+            assert!(listing("/safe", folders).is_err(), "{folders:?}");
+        }
+        for path in [
+            "/safe/../other",
+            "//safe",
+            "/safe/./nested",
+            "/safe/",
+            "safe",
+        ] {
+            assert!(listing(path, &[]).is_err(), "{path}");
+            assert!(created(FolderReply::Created { path: path.into() }).is_err());
+        }
+    }
 
     #[test]
     fn ssh_failures_read_like_the_legacy_messages() {

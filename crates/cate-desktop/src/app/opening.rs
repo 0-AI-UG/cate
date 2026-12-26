@@ -130,7 +130,6 @@ impl DesktopWindowOpening {
                 remote.data_root,
                 deadline,
                 true,
-                None,
             ))
             .await?;
             Ok(DesktopWorkspaceConnection::Machine(Box::new(workspace)))

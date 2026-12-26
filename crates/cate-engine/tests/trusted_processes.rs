@@ -499,7 +499,7 @@ fn owned_child_fixture() {
             assert!(!output.stdout.windows(12).any(|s| s == b"cate-pty-v2:"));
             assert!(!output.stderr.windows(12).any(|s| s == b"cate-pty-v2:"));
         }
-        let evidence = serde_json::json!({"panels":panels,"success":listed.status.success() && version.status.success(),"serve_refused":!serve.status.success() && String::from_utf8_lossy(&serve.stderr).contains("cannot share the host"),"targeting":targeting});
+        let evidence = serde_json::json!({"panels":panels,"success":listed.status.success() && version.status.success(),"serve_refused":!serve.status.success() && String::from_utf8_lossy(&serve.stderr).contains("cannot run inside a Cate terminal"),"targeting":targeting});
         fs::write(
             marker.with_extension("cli"),
             serde_json::to_vec(&evidence).unwrap(),

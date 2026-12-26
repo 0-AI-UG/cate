@@ -220,10 +220,10 @@ async fn a_real_nested_workspace_refusal_exposes_its_exact_parent_to_the_connect
             &view,
             &DesktopWorkspace::Local(nested.workspace().to_owned()),
         );
-        assert_eq!(view.title, "p is still running");
+        assert_eq!(view.title, "p is open");
         assert_eq!(
             view.message,
-            "This folder is inside p. It opens when p stops."
+            "This folder is inside p. Only one of them can be open at a time."
         );
     })
     .await

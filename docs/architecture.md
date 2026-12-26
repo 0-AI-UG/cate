@@ -192,9 +192,9 @@ the workspace. Secrets are never logged and never added to the repository.
 it and applies nothing from the repository. The gate sits inside the runtime,
 in `workspace/trust`, so no caller can go around it.
 
-**Lifetime.** The daemon is nobody's child. A workspace setting says what
-keeps it running; leaving is deliberate, and asks first when it would end
-work. Only one runtime serves a folder, and workspaces never nest.
+**Lifetime.** A workspace stays open while a client uses it, its agents work,
+the machine is kept awake, or a program runs on a machine that never sleeps;
+nobody stops one by hand. Leaving asks first. Workspaces never nest.
 
 **The `cate` API.** Everything outside the UI drives Cate through one service.
 A command is declared once, as an `ApiCommand` with its access, target and

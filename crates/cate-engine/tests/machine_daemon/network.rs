@@ -190,6 +190,21 @@ fn network_access_is_off_until_chosen_and_keeps_its_files_private_to_the_user() 
         assert_eq!(network.mode, DirectNetworkMode::Off);
         assert_eq!(network.bound, None);
         assert!(network.can_change);
+        // A workspace's connection knows the daemon's policy under its own
+        // epoch, and changes it with that.
+        let mut inside = machine.workspace(&id, 1).await.unwrap();
+        let access = inside.call::<runtime::DirectAccess>(&()).await;
+        let seen = inside.call::<runtime::DirectNetwork>(&()).await;
+        assert_eq!(seen.epoch, access.epoch);
+        let set = inside
+            .call::<runtime::SetDirectNetwork>(&DirectNetworkChange {
+                epoch: access.epoch.clone(),
+                expected_revision: seen.revision,
+                mode: DirectNetworkMode::Off,
+            })
+            .await;
+        assert_eq!(set.epoch, access.epoch);
+        drop(inside);
         machine.stop().await;
 
         machine.direct = Some(loopback());
@@ -197,6 +212,19 @@ fn network_access_is_off_until_chosen_and_keeps_its_files_private_to_the_user() 
         let mut control = machine.control().await;
         let device = Device::new(&machine, "device").await;
         let way = device.pair(&machine, &mut control).await;
+        // Joining asked the machine for its workspaces and kept the one to name.
+        let record = std::fs::read_dir(machine.fixture.root())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| {
+                path.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with("record-")
+            })
+            .unwrap();
+        let record = std::fs::read_to_string(record.join("pairing.json")).unwrap();
+        assert!(record.contains(&format!("\"{id}\"")), "{record}");
         let (_dialer, mut peer) = device.dial(way, Some(&id)).await.unwrap();
         peer.call::<runtime::WorkspaceLocation>(&()).await;
         let directory = machine.socket().parent().unwrap().to_owned();

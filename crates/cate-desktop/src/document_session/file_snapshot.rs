@@ -136,7 +136,7 @@ mod tests {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
         let socket = fixture.root().join("bulk.sock");
         let listener = LocalListener::bind(&socket).unwrap();
-        let resources = Arc::new(ResourceEndpoint::Local(socket));
+        let resources = Arc::new(ResourceEndpoint::Local(socket.into()));
         let declaration = ClientDeclaration {
             public_key: vec![3],
             name: "PDF snapshot fixture".into(),

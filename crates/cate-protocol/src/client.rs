@@ -38,6 +38,15 @@ impl From<crate::VersionInfo> for HelloInfo {
     }
 }
 
+impl HelloInfo {
+    /// Name the workspace of the machine this connection is for; none leaves
+    /// it to the machine or to a folder's own runtime.
+    pub fn naming(mut self, workspace: Option<String>) -> Self {
+        self.workspace = workspace;
+        self
+    }
+}
+
 /// Declared abilities, independent of platform and transport.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

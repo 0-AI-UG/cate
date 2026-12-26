@@ -206,6 +206,13 @@ async fn ssh_folder_picker_lists_and_creates_paths_under_the_remote_home() {
         launcher: machine.launcher,
         bootstrap: remote_engine.to_str().unwrap().into(),
         askpass: None,
+        data_root: fixture.root().join("data").to_str().unwrap().into(),
+        install_root: None,
+        declaration: cate_protocol::ClientDeclaration {
+            public_key: vec![5],
+            name: "folder picker".into(),
+            features: vec![],
+        },
     };
     for folder in ["b", "a dir", ".hidden"] {
         fs::create_dir(home.join(folder)).unwrap();

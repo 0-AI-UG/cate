@@ -47,10 +47,7 @@ impl DesktopWorkspaceConnection {
         let client = self.client_mut().ok_or_else(expired)?;
         let state = client.state();
         let status = client.runtime_stop_readiness().await?;
-        let work = client
-            .leave_outcome()
-            .await
-            .map_or_else(Vec::new, |outcome| outcome.work);
+        let work = client.stop_work().await;
         if client.state() != state || !scope.is_active() {
             return Err(expired());
         }
