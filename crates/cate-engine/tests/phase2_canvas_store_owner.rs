@@ -9,7 +9,7 @@ use cate_model::{
     Batch, Canvas, CanvasId, CanvasNode, CanvasRectChange, ClientId, Dock, DockId, Document,
     NodeId, Operation, Panel, PanelId, PanelKind, PanelSize, Placement, PlacementTarget, Point,
     Rect, WindowId, Worktree, WorktreeId, WorktreeStatus,
-    canvas::{PlacementContext, PlacementPlan, plan_placement},
+    canvas::{CanvasSpace, MAX_PLACEMENTS, PlacementContext, PlacementPlan, plan_placement},
     node_minimum,
 };
 use cate_protocol::{ClientDeclaration, DocumentSnapshot, trust_rpc::TrustChange};
@@ -455,13 +455,14 @@ async fn a_numbered_free_placement_moves_the_existing_panel_once_and_preserves_n
         .values()
         .map(|node| node.rect)
         .collect::<Vec<_>>();
+    let space = CanvasSpace::of(occupied.as_slice());
     let PlacementPlan::Pick(candidates) = plan_placement(
-        &occupied,
+        &space,
         PanelSize {
             width: 400.0,
             height: 300.0,
         },
-        PlacementContext {
+        &PlacementContext {
             view: Some(Rect {
                 x: 0.0,
                 y: 0.0,
@@ -470,7 +471,7 @@ async fn a_numbered_free_placement_moves_the_existing_panel_once_and_preserves_n
             }),
             ..Default::default()
         },
-        true,
+        MAX_PLACEMENTS,
     ) else {
         panic!("a populated Canvas should offer numbered candidates");
     };
@@ -480,7 +481,7 @@ async fn a_numbered_free_placement_moves_the_existing_panel_once_and_preserves_n
     let intersects = |a: Rect, b: Rect| {
         a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
     };
-    assert!(occupied.iter().all(|other| !intersects(*first, *other)));
+    assert!(occupied.iter().all(|other| !intersects(first.rect, *other)));
     assert_eq!(tracked(&workspace.viewer).sequence, before.sequence);
     let node = NodeId::new("picked-free-node").unwrap();
     let stack = DockId::new("picked-free-stack").unwrap();
@@ -491,7 +492,7 @@ async fn a_numbered_free_placement_moves_the_existing_panel_once_and_preserves_n
                 canvas: canvas.clone(),
                 node: node.clone(),
                 stack: stack.clone(),
-                rect: *first,
+                rect: first.rect,
             },
         }])
         .await;
@@ -502,7 +503,7 @@ async fn a_numbered_free_placement_moves_the_existing_panel_once_and_preserves_n
         document.panels[&dock_panel],
         before.document.panels[&dock_panel]
     );
-    assert_eq!(document.canvases[&canvas].nodes[&node].rect, *first);
+    assert_eq!(document.canvases[&canvas].nodes[&node].rect, first.rect);
     assert_eq!(
         document.placements().unwrap()[&dock_panel],
         Placement::Canvas {

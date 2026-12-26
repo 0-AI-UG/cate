@@ -8,7 +8,7 @@ use crate::repository::{
     upstream::{self, Upstream},
     user_git::{HostedGit, UserGit, ahead_behind},
 };
-use cate_model::{Discard, Document, Operation, PanelId, PanelKind, WorktreeId};
+use cate_model::{Discard, Document, Operation, PanelId, WorktreeId};
 use cate_protocol::repository_rpc::{
     BaseStanding, CheckoutSummary, DiscardWorktreeRequest, DiscardedWorktree,
 };
@@ -191,41 +191,22 @@ pub(crate) fn answers_only(discard: &BTreeMap<PanelId, Discard>) -> Result<(), R
     Ok(())
 }
 
-/// The edits that take every panel but `kept` off worktree `id`: closed with
-/// `close`, else moved to the primary checkout. A terminal's session and an editor's unsaved
-/// edits belong to the checkout, so those panels start again.
+/// The edits that close every panel of worktree `id` but `kept`, and the
+/// panels they retire.
 pub(crate) fn panel_operations(
     document: &Document,
     id: &WorktreeId,
-    close: bool,
     kept: &BTreeSet<PanelId>,
 ) -> (Vec<Operation>, BTreeSet<PanelId>) {
-    let bound = || {
-        document
-            .panels
-            .iter()
-            .filter(|(name, panel)| panel.worktree.as_ref() == Some(id) && !kept.contains(*name))
-    };
-    let starts_again = |kind| matches!(kind, PanelKind::Terminal | PanelKind::Editor);
-    let operations = bound()
-        .map(|(panel, record)| match record.kind {
-            _ if close => Operation::RemovePanel { id: panel.clone() },
-            kind if starts_again(kind) => Operation::ReplacePanel {
-                id: panel.clone(),
-                panel: cate_model::Panel {
-                    worktree: None,
-                    ..record.clone()
-                },
-            },
-            _ => Operation::SetPanelWorktree {
-                id: panel.clone(),
-                worktree: None,
-            },
-        })
+    let retired: BTreeSet<PanelId> = document
+        .panels
+        .iter()
+        .filter(|(name, panel)| panel.worktree.as_ref() == Some(id) && !kept.contains(*name))
+        .map(|(name, _)| name.clone())
         .collect();
-    let retired = bound()
-        .filter(|(_, record)| close || starts_again(record.kind))
-        .map(|(panel, _)| panel.clone())
+    let operations = retired
+        .iter()
+        .map(|id| Operation::RemovePanel { id: id.clone() })
         .collect();
     (operations, retired)
 }

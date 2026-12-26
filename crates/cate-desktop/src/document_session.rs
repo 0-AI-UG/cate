@@ -110,6 +110,8 @@ use tokio::{
 
 const WRITE: Duration = Duration::from_secs(5);
 const DOWNLOAD: Duration = Duration::from_secs(30);
+/// Up to 512 MB, over the relay too. A stalled transfer ends after [`WRITE`].
+const BROWSER_DOWNLOAD: Duration = Duration::from_secs(60 * 60);
 /// How long a runtime that may be gone has to say anything.
 const ALIVE: Duration = Duration::from_secs(5);
 const MAX_EFFECTS: usize = 8;
@@ -785,9 +787,6 @@ impl LocalDocumentSession {
         self.agent_notification_connection()?;
         self.github_requests.take_remotes()
     }
-    pub(crate) fn request_worktree_bases(&mut self, fetch: bool) -> bool {
-        self.agent_notification_connection().is_some() && self.github_requests.bases(fetch)
-    }
     pub(crate) fn request_worktree_reports(
         &mut self,
         request: &cate_protocol::repository_rpc::WorktreePullRequestsRequest,
@@ -796,7 +795,8 @@ impl LocalDocumentSession {
     }
     pub(crate) fn take_worktree_summaries(
         &mut self,
-    ) -> Option<cate_protocol::repository_rpc::WorktreeReports> {
+    ) -> Option<Result<cate_protocol::repository_rpc::WorktreeReports, cate_protocol::RpcErrorCode>>
+    {
         self.agent_notification_connection()?;
         self.github_requests.take_summaries()
     }
@@ -805,15 +805,6 @@ impl LocalDocumentSession {
     ) -> Option<cate_protocol::repository_rpc::WorktreePullRequestReport> {
         self.agent_notification_connection()?;
         self.github_requests.take_worktree_pulls()
-    }
-    pub(crate) fn worktree_bases_requested(&self) -> bool {
-        self.github_requests.bases_requested()
-    }
-    pub(crate) fn take_worktree_bases(
-        &mut self,
-    ) -> Option<Result<cate_protocol::repository_rpc::WorktreeBases, cate_protocol::RpcError>> {
-        self.agent_notification_connection()?;
-        self.github_requests.take_bases()
     }
     pub(crate) fn request_github_connection(&mut self) -> bool {
         self.agent_notification_connection().is_some() && self.github_requests.connection()
@@ -3688,7 +3679,7 @@ impl LocalDocumentSession {
                                         let publishing = Arc::new(AtomicBool::new(false));
                                         self.browser_save = Some(Box::new(BrowserSave::Receiving(publishing.clone())));
                                         BrowserTransfer::Save(Box::pin(save_download_stream(
-                                            endpoint, declaration, handle, destination, publishing, (DOWNLOAD, WRITE), report,
+                                            endpoint, declaration, handle, destination, publishing, (BROWSER_DOWNLOAD, WRITE), report,
                                         )))
                                     } else {
                                         BrowserTransfer::Read(download_with_progress(endpoint, declaration, handle, MAX_BUFFERED_DOWNLOAD_BYTES, report))
@@ -3831,7 +3822,7 @@ fn send_bulk(
     report: impl FnMut(u64) + Send + 'static,
 ) -> Upload {
     Box::pin(async move {
-        timeout(DOWNLOAD, async {
+        timeout(BROWSER_DOWNLOAD, async {
             let (channel, _child) = endpoint.bulk(declaration, handle.clone()).await?;
             channel
                 .send_with_progress(

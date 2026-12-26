@@ -655,11 +655,6 @@ impl LocalReconnectSession {
         }
         self.session.take_repository_remotes()
     }
-    /// Asks what a new worktree can start from, after a fetch if wanted.
-    pub fn request_worktree_bases(&mut self, fetch: bool) -> bool {
-        matches!(self.state(), ReconnectState::Live { .. })
-            && self.session.request_worktree_bases(fetch)
-    }
     /// Asks how every checkout stands, and which pull request it has.
     pub fn request_worktree_reports(
         &mut self,
@@ -670,25 +665,14 @@ impl LocalReconnectSession {
     }
     pub fn take_worktree_summaries(
         &mut self,
-    ) -> Option<cate_protocol::repository_rpc::WorktreeReports> {
+    ) -> Option<Result<cate_protocol::repository_rpc::WorktreeReports, cate_protocol::RpcErrorCode>>
+    {
         self.session.take_worktree_summaries()
     }
     pub fn take_worktree_pull_requests(
         &mut self,
     ) -> Option<cate_protocol::repository_rpc::WorktreePullRequestReport> {
         self.session.take_worktree_pull_requests()
-    }
-    /// Whether the last request for them still has an answer to come.
-    pub fn worktree_bases_requested(&self) -> bool {
-        self.session.worktree_bases_requested()
-    }
-    pub fn take_worktree_bases(
-        &mut self,
-    ) -> Option<Result<cate_protocol::repository_rpc::WorktreeBases, cate_protocol::RpcError>> {
-        if !matches!(self.state(), ReconnectState::Live { .. }) {
-            return None;
-        }
-        self.session.take_worktree_bases()
     }
     /// Asks for the GitHub CLI account of the workspace's computer.
     pub fn request_github_connection(&mut self) -> bool {
@@ -1216,6 +1200,15 @@ impl LocalReconnectSession {
         }
         Ok(actual)
     }
+    /// The address that shows a workspace file in a Browser.
+    pub async fn serve_workspace_page(
+        &mut self,
+        path: &cate_protocol::file_rpc::FilePath,
+    ) -> Result<String, DocumentTransportError> {
+        self.session
+            .runtime_request::<cate_protocol::file_rpc::ServeUrl>(path)
+            .await
+    }
     pub async fn remove_workspace_entry(
         &mut self,
         request: &cate_protocol::file_rpc::RemoveEntryRequest,
@@ -1742,6 +1735,40 @@ impl LocalReconnectSession {
         self.session
             .runtime_request::<cate_protocol::agent_rpc::Prompts>(session)
             .await
+    }
+
+    /// Queues a prompt for an agent; whether the runtime took it. A queue that
+    /// changed meanwhile is read once more.
+    pub async fn send_agent_prompt(
+        &mut self,
+        agent: &cate_protocol::external_api::TerminalResource,
+        text: String,
+    ) -> bool {
+        use cate_protocol::agent_rpc::{
+            ChangeTerminalPrompt, PromptAction, TerminalPromptChange, TerminalPrompts,
+        };
+        for _ in 0..2 {
+            let queue = self.session.runtime_request::<TerminalPrompts>(agent).await;
+            let Ok(queue) = queue else {
+                return false;
+            };
+            let change = TerminalPromptChange {
+                terminal: agent.clone(),
+                expected_revision: queue.revision,
+                action: PromptAction::Enqueue { text: text.clone() },
+            };
+            let change = self
+                .session
+                .runtime_request::<ChangeTerminalPrompt>(&change);
+            match change.await {
+                Ok(_) => return true,
+                Err(DocumentTransportError::Controller(DocumentConnectionIssue::Remote(
+                    refused,
+                ))) if refused.code == cate_protocol::RpcErrorCode::Conflict => {}
+                Err(_) => return false,
+            }
+        }
+        false
     }
 
     pub async fn interrupt_agent(

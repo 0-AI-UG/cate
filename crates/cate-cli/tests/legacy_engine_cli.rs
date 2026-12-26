@@ -55,7 +55,8 @@ fn native_help_and_version_are_available_without_a_runtime() {
 fn each_declared_command_renders_its_native_synopsis_and_summary() {
     for spec in cate_protocol::external_api::COMMANDS {
         let [group, action] = spec.words;
-        let output = cate(&[group, action, "--help"]);
+        let words: Vec<_> = action.split(' ').collect();
+        let output = cate(&[&[group], words.as_slice(), &["--help"]].concat());
         assert!(
             output.status.success(),
             "{group} {action}: {}",
@@ -83,6 +84,9 @@ fn malformed_commands_exit_with_usage_before_caller_admission() {
         (&["panel", "set"], "<PANEL"),
         (&["panel", "close"], "<PANEL"),
         (&["panel", "title"], "<TITLE>"),
+        (&["canvas", "note"], "canvas note"),
+        (&["canvas", "note", "add"], "<TEXT>"),
+        (&["canvas", "note", "remove"], "<ID>"),
         (&["panels", "list"], "'panels'"),
         (&["terminal", "read", "--target", "p"], "--target"),
         (&["agent", "read"], "<PANEL>"),
@@ -125,7 +129,8 @@ fn native_browser_exposes_snapshot_output_in_command_help() {
 fn native_each_visible_json_option_explains_its_output() {
     for spec in cate_protocol::external_api::COMMANDS {
         let [group, action] = spec.words;
-        let output = cate(&[group, action, "--help"]);
+        let words: Vec<_> = action.split(' ').collect();
+        let output = cate(&[&[group], words.as_slice(), &["--help"]].concat());
         assert!(output.status.success());
         let help = stdout(&output);
         let option = help
@@ -622,6 +627,77 @@ mod caller {
             assert!(output.status.success(), "{}", stderr(&output));
             assert_eq!(stdout(&output), "panel-7\n");
         }
+    }
+
+    #[test]
+    fn canvas_notes_and_areas_print_as_electron_lists_them() {
+        use cate_model::{AreaId, NoteId, WorktreeId};
+        use cate_protocol::external_api::{
+            AddNote, AreaRow, EditNote, ListAreas, ListNotes, NoteAddRequest, NoteEditRequest,
+            NoteNamed, NoteRow,
+        };
+
+        let named = NoteNamed {
+            note: NoteId::new("note-7").unwrap(),
+        };
+        let add = NoteAddRequest {
+            text: "Use pnpm here".into(),
+        };
+        let words = ["canvas", "note", "add", "Use", "pnpm", "here"];
+        let added = exchange::<AddNote>(&words, &add, AddNote::reply(&named).unwrap());
+        assert_eq!(stdout(&added), "noteId  note-7\n");
+        let edit = NoteEditRequest {
+            note: "note-7".into(),
+            text: "New text".into(),
+        };
+        let words = ["canvas", "note", "edit", "--json", "note-7", "New text"];
+        let edited = exchange::<EditNote>(&words, &edit, EditNote::reply(&named).unwrap());
+        assert_eq!(stdout(&edited), "{\"noteId\":\"note-7\"}\n");
+
+        let note = |id: &str, text: &str, author: Option<&str>, area: Option<&str>| NoteRow {
+            id: NoteId::new(id).unwrap(),
+            text: text.into(),
+            author: author.map(str::to_owned),
+            area: area.map(str::to_owned),
+        };
+        let notes = vec![
+            note(
+                "note-aaaaaaaa1",
+                "Use pnpm\nnot npm",
+                Some("Anna"),
+                Some("API"),
+            ),
+            note("note-bbbbbbbb2", "Loose", None, None),
+        ];
+        let words = ["canvas", "note", "list"];
+        let listed = exchange::<ListNotes>(&words, &(), ListNotes::reply(&notes).unwrap());
+        assert_eq!(
+            stdout(&listed),
+            "ID             AREA  AUTHOR  TEXT\n\
+             note-aaaaaaaa  API   Anna    Use pnpm\n\
+             note-bbbbbbbb                Loose\n"
+        );
+        let none = exchange::<ListNotes>(&words, &(), ListNotes::reply(&Vec::new()).unwrap());
+        assert_eq!(stdout(&none), "(no notes)\n");
+
+        let area = |id: &str, title: &str, worktree: Option<&str>, here| AreaRow {
+            id: AreaId::new(id).unwrap(),
+            title: title.into(),
+            worktree: worktree.map(|id| WorktreeId::new(id).unwrap()),
+            here,
+        };
+        let areas = vec![
+            area("outer", "Feature", None, false),
+            area("inner", "API", Some("wt"), true),
+        ];
+        let words = ["canvas", "area", "list"];
+        let listed = exchange::<ListAreas>(&words, &(), ListAreas::reply(&areas).unwrap());
+        assert_eq!(
+            stdout(&listed),
+            "   ID     WORKTREE  TITLE\n   outer            Feature\n*  inner  wt        API\n"
+        );
+        let none = exchange::<ListAreas>(&words, &(), ListAreas::reply(&Vec::new()).unwrap());
+        assert_eq!(stdout(&none), "(no areas)\n");
     }
 
     #[test]

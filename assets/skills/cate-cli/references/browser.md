@@ -44,10 +44,12 @@ cate browser find --role link      # only the matching elements, with their ids
 cate browser attr 42 href
 cate browser wait --text "Saved"
 cate browser wait --element 42 --state enabled
+cate browser wait --url '**/done'  # * stands for any part of the address
 
 # Acting on elements
 cate browser click 42              # or a point: cate browser click '[400,300]'
 cate browser click --role button --name "Save"   # by role and name instead of an id
+cate browser click 42 --count 2    # double click; --button right or middle
 cate browser hover 42              # opens hover menus and tooltips
 cate browser fill 17 "user@example.com"
 cate browser type "more text"      # inserts at the focused field
@@ -58,6 +60,8 @@ cate browser scroll down           # up, left, right; --target 12 scrolls an ele
 cate browser drag '[100,100]' '[300,200]'
 cate browser select-text 17 "word"
 cate browser upload 42 report.pdf  # see "Files"
+cate browser download /report.pdf  # a URL relative to the page, or the page itself
+cate browser downloads             # what the panel's pages saved, newest first
 cate browser dialog accept         # see "Dialogs"
 
 # Logs
@@ -66,6 +70,7 @@ cate browser network --failed      # requests (--filter api/ narrows)
 
 # The panel
 cate browser viewport mobile       # desktop, compact (the panel's size), custom --width --height
+cate browser resize 900 700        # the panel's size on its canvas
 ```
 
 ## Snapshots and element ids
@@ -95,8 +100,8 @@ to act on it; `cate browser find` prints the matches and acts on nothing.
 
 ## How actions wait
 
-A click waits a few seconds for its element to be visible, enabled and not
-covered; if something stays on top, the error names it. Actions print that the
+A click waits a few seconds (--timeout in ms) for its element to be visible,
+enabled and not covered; if something stays on top, the error names it. Actions print that the
 page took the input, not what changed: use `cate browser wait`, then
 `cate browser snapshot`.
 
@@ -110,10 +115,10 @@ Meta+v. It never reads or changes the person's clipboard.
 ## Tabs
 
 ```bash
-cate browser tabs                       # tabs of the target browser panel
-cate browser new-tab https://example.com   # opens a tab and makes it active
-cate browser select-tab 2
-cate browser close-tab                  # the active tab, or: --tab 3
+cate browser tab list                   # tabs of the target browser panel
+cate browser tab new https://example.com   # opens a tab and makes it active
+cate browser tab select t2
+cate browser tab close                  # the active tab, or: tab close t3
 ```
 
 `cate browser goto`, `cate browser back`, `cate browser forward` and
@@ -131,6 +136,10 @@ If a click of yours opened a file chooser, answer it with
 `--drop` drops the files on the element.
 
 Files must be inside the workspace; copy anything else into it first.
+
+A download lands in the Downloads folder of the computer that shows the page,
+up to 512 MB of it is also copied to the workspace. `cate browser downloads`
+prints the file's path when the workspace is on that computer.
 
 ## Dialogs
 

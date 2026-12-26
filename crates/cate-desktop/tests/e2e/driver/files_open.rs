@@ -141,7 +141,10 @@ fn one_or_several_files_open_in_panels_of_their_own_on_the_canvas() {
     let rows = app.wait_for("the first tree to stand still", |app| {
         std::thread::sleep(Duration::from_millis(150));
         let rows = ["a.txt", "b.txt"].map(|label| {
-            let shown = |row: &Element| row.label == label && row.role == "AXButton" && row.y > 0.0;
+            let shown = |row: &Element| {
+                let (x, y) = row.center();
+                row.label == label && row.role == "AXButton" && x < 1100.0 && y > 0.0
+            };
             app.elements()
                 .iter()
                 .find(|row| shown(row))

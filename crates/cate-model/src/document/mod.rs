@@ -1,9 +1,13 @@
+mod areas;
 mod dock;
 mod items;
 mod operations;
+mod placement;
 mod relation;
 mod shared_resize;
+mod suggest;
 mod validation;
+pub use areas::CanvasThings;
 pub use operations::{
     Batch, Change, Discard, Operation, PlacementTarget, SplitLayout, WindowPlace, discards,
 };
@@ -14,6 +18,7 @@ pub use items::{
     AreaPatch, CanvasArea, CanvasItem, CanvasItemId, CanvasItemPatch, CanvasNote, CanvasSkill,
     MAX_ITEM_NAME, MAX_NOTE_TEXT, NotePatch, SkillPatch,
 };
+pub use placement::{PlacementSubject, Placing};
 pub use placement_history::PlacementRootChange;
 pub use relation::{AreaPort, Relation, RelationEnd};
 mod worktree_colors;

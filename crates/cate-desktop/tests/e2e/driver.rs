@@ -2,6 +2,7 @@
 //! someone else uses the Mac; the driver module names what they cannot prove.
 
 mod agent_setup;
+mod areas;
 mod availability;
 mod branches;
 mod browser_focus;
@@ -57,13 +58,19 @@ mod usage;
 mod wallpaper;
 mod windows;
 mod workspaces;
+mod worktree_menu;
 mod worktrees;
 mod zoom;
 
 use super::artifact;
+use cate_client::{DocumentConnectionState, TrustState};
 use cate_desktop::e2e_channel::driver::{
     DriverClient, DriverListener, DriverRequest, DriverWindow, Element, MouseButton, MousePhase,
 };
+use cate_desktop::{LocalDocumentSession, LocalReconnectSession};
+use cate_foundation::paths::{DataPaths, WorkspacePaths};
+use cate_model::{Batch, ClientId, Document, Operation};
+use cate_protocol::ClientDeclaration;
 use cate_test_support::{FixtureProcess, TestRun};
 use std::{
     fs, io,
@@ -286,6 +293,58 @@ impl App {
 
     fn project(&self) -> PathBuf {
         self.fixture.root().join("project")
+    }
+
+    /// Lets another client of the workspace do this.
+    fn as_client<T>(&self, run: impl AsyncFnOnce(&mut LocalReconnectSession) -> T) -> T {
+        let root = self.fixture.root().to_path_buf();
+        let work = async {
+            let paths =
+                WorkspacePaths::new(&self.project(), &DataPaths::new(&root).unwrap()).unwrap();
+            let mut client = LocalReconnectSession::new(
+                LocalDocumentSession::new(ClientId::new("another").unwrap()),
+                paths.socket(),
+                ClientDeclaration {
+                    public_key: vec![8],
+                    name: "Another device".into(),
+                    features: vec![],
+                },
+            );
+            client.enable_trust().unwrap();
+            while client.session().core().state() != DocumentConnectionState::Live
+                || client.session().trust().unwrap().state() != TrustState::Trusted
+            {
+                client.step().await.unwrap();
+            }
+            run(&mut client).await
+        };
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async { tokio::time::timeout(PATIENCE, work).await })
+            .expect("another client to be served")
+    }
+
+    /// The document of the workspace as the runtime holds it.
+    fn document(&self) -> Document {
+        self.as_client(async |client| confirmed(client).clone())
+    }
+
+    /// Lets another client change the document.
+    fn edit_document(&self, operations: Vec<Operation>) {
+        self.as_client(async |client| {
+            let discard = Default::default();
+            client
+                .submit(Batch {
+                    operations,
+                    discard,
+                })
+                .unwrap();
+            while client.session().core().projection().unwrap().visible() != confirmed(client) {
+                client.step().await.unwrap();
+            }
+        });
     }
 
     fn window(&mut self) -> Option<DriverWindow> {
@@ -560,6 +619,16 @@ fn start_engine(serve: &mut Command) -> FixtureProcess {
     engine
 }
 
+fn confirmed(client: &LocalReconnectSession) -> &Document {
+    &client
+        .session()
+        .core()
+        .projection()
+        .unwrap()
+        .confirmed()
+        .document
+}
+
 fn unique(elements: &[Element], role: &str, label: &str) -> Option<Element> {
     let mut matches = elements
         .iter()
@@ -693,7 +762,7 @@ fn open_worktrees_menu(app: &mut App) {
             .then_some(())
     });
     app.key("alt-cmd-w");
-    app.wait_element("AXButton", "Create new worktree\u{2026}");
+    app.wait_element("AXMenuItem", worktree_menu::NEW);
     app.standing_still("AXMenu", "Worktrees");
 }
 
@@ -701,57 +770,21 @@ fn open_worktrees_menu(app: &mut App) {
 fn worktrees_menu_creates_a_worktree_by_keyboard_alone() {
     let mut app = App::start("worktrees", &[("shared.txt", "BASE\n")], None);
     open_worktrees_menu(&mut app);
-    let mut presses = 0;
-    while !app
-        .wait_element("AXButton", "Create new worktree\u{2026}")
-        .focused
-    {
-        presses += 1;
-        assert!(presses <= 18, "Tab never reached Create new worktree");
-        app.key("tab");
-    }
-    app.key("space");
-    app.wait_for("the name field to take the keyboard focus", |app| {
-        app.find("AXTextField", "What are you working on?")
-            .filter(|field| field.focused)
-    });
+    // The last row.
+    app.key("up");
+    app.key("enter");
+    app.wait_element("AXTextField", worktree_menu::NAME);
     app.text("typed-name");
+    app.wait_for("the branches to be known", |app| {
+        app.find("AXMenuItem", "Create typed-name")
+            .filter(|row| row.enabled)
+    });
     app.key("enter");
     let project = app.project();
     app.wait_for("the checkout of the typed name", |_| {
         checkouts(&project)
             .iter()
-            .any(|(branch, _)| branch.contains("typed-name"))
-            .then_some(())
-    });
-}
-
-#[test]
-fn worktree_base_chooser_opens_and_starts_from_the_clicked_branch() {
-    let mut app = App::start("worktree-base", &[("shared.txt", "BASE\n")], None);
-    let project = app.project();
-    let tree = git(&project, &["rev-parse", "HEAD^{tree}"]);
-    let topic = git(
-        &project,
-        &["commit-tree", "-p", "HEAD", "-m", "Topic", tree.trim()],
-    );
-    git(&project, &["branch", "topic", topic.trim()]);
-    open_worktrees_menu(&mut app);
-    app.click("AXButton", "Create new worktree\u{2026}");
-    // This button sits in the part of the menu whose clicks once closed it.
-    app.click("AXButton", "based on main");
-    let row = app.wait_for("topic among the base branches", |app| {
-        app.find_in("Base branch or pull request", "AXStaticText", "topic")
-    });
-    app.press_at(MouseButton::Left, row.center());
-    app.wait_element("AXButton", "based on topic");
-    app.click("AXTextField", "What are you working on?");
-    app.text("from-topic");
-    app.key("enter");
-    app.wait_for("a checkout on the commit of topic", |_| {
-        checkouts(&project)
-            .iter()
-            .any(|(branch, commit)| branch.contains("from-topic") && commit == topic.trim())
+            .any(|(branch, _)| branch == "typed-name")
             .then_some(())
     });
 }

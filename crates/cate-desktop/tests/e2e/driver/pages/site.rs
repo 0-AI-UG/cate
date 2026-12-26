@@ -29,7 +29,8 @@ pub(super) struct Site {
 impl Site {
     /// Serves these paths. Each page gets the script above. A page that starts
     /// with `!` misbehaves on its first visit, see `trouble`. `!file <name>
-    /// <text>` is a file to save, and `!slow` one that stops halfway.
+    /// <text>` is a file to save, `!slow` one that stops halfway, and `!to
+    /// <path>` sends the browser on.
     pub(super) fn serve(pages: &'static [(&'static str, &'static str)]) -> Self {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let address = listener.local_addr().unwrap();
@@ -150,8 +151,21 @@ fn answer(
     {
         return attach(stream, file, way == "!slow");
     }
+    if let Some((_, page)) = page
+        && let Some(to) = page.strip_prefix("!to ")
+    {
+        let _ = write!(
+            stream,
+            "HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\n\
+             Connection: close\r\n\r\n"
+        );
+        return;
+    }
     let page = match page {
-        Some((name, page)) => match page.strip_prefix('!') {
+        Some((name, page)) => match page
+            .strip_prefix('!')
+            .filter(|_| !page.starts_with("!keep "))
+        {
             Some(page) => {
                 let (trouble, page) = page.split_once(' ').unwrap();
                 if first || trouble == "circle" {
@@ -163,6 +177,12 @@ fn answer(
         },
         None => None,
     };
+    // `!keep` lets the browser keep the page it left.
+    let keep = page.and_then(|(name, page)| Some((name, page.strip_prefix("!keep ")?)));
+    let (page, cache) = match keep {
+        Some(page) => (Some(page), "no-cache"),
+        None => (page, "no-store"),
+    };
     let (status, body) = match page {
         Some((_, page)) => ("200 OK", format!("<!doctype html>{SCRIPT}{page}")),
         None if path.starts_with("/say/") => ("200 OK", String::new()),
@@ -171,7 +191,7 @@ fn answer(
     let _ = write!(
         stream,
         "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\n\
-         Cache-Control: no-store\r\nConnection: close\r\n\r\n{body}",
+         Cache-Control: {cache}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
 }

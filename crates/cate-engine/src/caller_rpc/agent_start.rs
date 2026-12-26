@@ -5,17 +5,17 @@
 //! the prompt for it like any other.
 use super::CallerService;
 use cate_model::{
-    AgentProvider, BROWSER_DEFINITION, CANVAS_DEFINITION, CanvasId, DockId, Document,
+    AgentProvider, BROWSER_DEFINITION, Batch, CANVAS_DEFINITION, CanvasId, DockId, Document,
     EDITOR_DEFINITION, NodeId, Operation, Panel, PanelDefinition, PanelId, PanelKind, Placement,
-    PlacementTarget, Point, REVIEW_DEFINITION, Rect, SURFACE_DEFINITION, TERMINAL_DEFINITION,
-    TERMINAL_TITLE_OVERRIDE, WorktreeId, WorktreeStatus,
-    canvas::{find_free_position, nudge_to_free},
+    PlacementSubject, PlacementTarget, Point, REVIEW_DEFINITION, Rect, SURFACE_DEFINITION,
+    TERMINAL_DEFINITION, TERMINAL_TITLE_OVERRIDE, WorktreeId, WorktreeStatus,
+    canvas::{new_node_spot, nudge_to_free},
 };
 use cate_protocol::{
     DocumentCommandError as CommandError, RpcError, RpcErrorCode as Code, external_api as api,
     terminal_rpc as rpc,
 };
-use std::collections::BTreeMap;
+use std::{borrow::Cow, collections::BTreeMap};
 
 /// The IDs of agent panels begin with it.
 const AGENT_PANEL: &str = "agent";
@@ -169,6 +169,17 @@ impl CallerService {
         let worktree =
             crate::repository::start_agent_worktree(&self.trust, &self.document, sessions, name)
                 .await?;
+        let lent = reused.clone();
+        let was = match &lent {
+            Some(panel) => self
+                .workspace_document()
+                .await?
+                .document
+                .panels
+                .get(panel)
+                .and_then(|panel| panel.worktree.clone()),
+            None => None,
+        };
         let started = self
             .run_agent(
                 sessions,
@@ -180,6 +191,13 @@ impl CallerService {
                 viewport,
             )
             .await;
+        // Removing the worktree closes its panels; a person's terminal that
+        // was lent to the agent goes back first.
+        if started.is_err()
+            && let Some(panel) = lent
+        {
+            self.return_panel(panel, &worktree, was).await;
+        }
         if started.is_err()
             && let Err(cause) = crate::repository::discard_agent_worktree(
                 &self.trust,
@@ -195,6 +213,35 @@ impl CallerService {
             );
         }
         started
+    }
+
+    /// Puts `panel` back into checkout `was`, if it still works in `made`.
+    async fn return_panel(&self, panel: PanelId, made: &WorktreeId, was: Option<WorktreeId>) {
+        let made = made.clone();
+        let returned = self
+            .document
+            .create_agent_panel(Box::new(move |document, _| {
+                let record = document
+                    .panels
+                    .get(&panel)
+                    .filter(|record| record.worktree.as_ref() == Some(&made))
+                    .ok_or_else(|| invalid("terminal-not-found"))?;
+                let record = Panel {
+                    worktree: was,
+                    ..record.clone()
+                };
+                let operation = Operation::ReplacePanel {
+                    id: panel.clone(),
+                    panel: record,
+                };
+                Ok((panel, vec![operation]))
+            }))
+            .await;
+        if let Err(cause) = returned {
+            eprintln!(
+                "The terminal of an agent that did not start stayed in its worktree: {cause:?}"
+            );
+        }
     }
 
     async fn workspace_document(
@@ -374,7 +421,7 @@ fn plan_reused_panel(
     caller: &PanelId,
     id: PanelId,
     worktree: Option<WorktreeId>,
-) -> Result<(PanelId, Operation), CommandError> {
+) -> Result<(PanelId, Vec<Operation>), CommandError> {
     let caller = document
         .panels
         .get(caller)
@@ -384,11 +431,16 @@ fn plan_reused_panel(
         .get(&id)
         .filter(|panel| panel.kind == PanelKind::Terminal)
         .ok_or_else(|| invalid("terminal-not-found"))?;
+    // An asked worktree goes first, then the area's, then the caller's.
+    let worktree = worktree.or_else(|| {
+        let (canvas, _, node) = document.canvas_node_of(&id)?;
+        worktree_there(document, &[], canvas, node.rect)
+    });
     let panel = Panel {
         worktree: agent_checkout(document, caller, worktree)?,
         ..panel.clone()
     };
-    Ok((id.clone(), Operation::ReplacePanel { id, panel }))
+    Ok((id.clone(), vec![Operation::ReplacePanel { id, panel }]))
 }
 
 pub(super) fn panel_definition(kind: PanelKind) -> &'static PanelDefinition {
@@ -404,10 +456,12 @@ pub(super) fn panel_definition(kind: PanelKind) -> &'static PanelDefinition {
 
 /// A new panel an agent asked for: on a canvas (a canvas panel ID or unique
 /// prefix) at the free spot nearest to the given point or beside its newest
-/// node, else next to the caller: beside it on its canvas, or right after it in
+/// node, else next to the caller: at the spot the picker would offer first for
+/// what belongs to it on its canvas, or right after it in
 /// its window. A panel that cannot sit on a canvas becomes the tab after the
-/// canvas the caller is on. An agent runs in `worktree`, else the caller's
-/// checkout; other panels belong to a worktree only when one is given.
+/// canvas the caller is on. It runs in `worktree`, else in the one of the bound
+/// area it lands in; an agent without either runs in the caller's checkout.
+/// The room a full area makes for it comes before the panel.
 pub(super) fn plan_agent_panel(
     document: &Document,
     caller: &PanelId,
@@ -416,7 +470,7 @@ pub(super) fn plan_agent_panel(
     prefix: &str,
     mut panel: Panel,
     counter: u64,
-) -> Result<(PanelId, Operation), CommandError> {
+) -> Result<(PanelId, Vec<Operation>), CommandError> {
     let definition = panel_definition(panel.kind);
     let id = PanelId::new(format!("{prefix}-{counter}")).map_err(|_| invalid("panel ID"))?;
     let node = NodeId::new(format!("{prefix}-{counter}-node")).map_err(|_| invalid("node ID"))?;
@@ -432,6 +486,7 @@ pub(super) fn plan_agent_panel(
         .panels
         .get(caller)
         .ok_or_else(|| invalid("the calling panel is gone"))?;
+    let picked = worktree.is_some();
     panel.worktree = if worktree.is_none() && prefix != AGENT_PANEL {
         None
     } else {
@@ -440,36 +495,31 @@ pub(super) fn plan_agent_panel(
     let placements = document
         .placements()
         .map_err(|_| invalid("the workspace layout is invalid"))?;
-    let on_canvas = |canvas: &CanvasId, beside: Option<&NodeId>, position: Option<Point>| {
-        let size = definition.default_size;
-        let shown = document.canvases.get(canvas);
-        let nodes: Vec<Rect> = shown.map_or_else(Vec::new, |canvas| {
-            canvas
-                .nodes_by_creation()
-                .into_iter()
-                .map(|(_, node)| node.rect)
-                .collect()
-        });
-        let beside = beside.and_then(|node| Some(shown?.nodes.get(node)?.rect));
-        let origin = match position {
-            Some(position) => nudge_to_free(&nodes, size, position),
-            None => find_free_position(&nodes, beside, size),
-        };
-        PlacementTarget::CanvasNode {
-            canvas: canvas.clone(),
-            node: node.clone(),
-            stack: stack.clone(),
-            rect: Rect {
-                x: origin.x,
-                y: origin.y,
-                width: size.width,
-                height: size.height,
-            },
-        }
+    let size = definition.default_size;
+    let node_at = |canvas: &CanvasId, rect: Rect| PlacementTarget::CanvasNode {
+        canvas: canvas.clone(),
+        node: node.clone(),
+        stack: stack.clone(),
+        rect,
     };
+    let mut room = Vec::new();
     let mut near = placements.get_key_value(caller);
     let target = if let Some((selector, position)) = canvas {
-        on_canvas(&resolve_canvas(document, selector)?, None, position)
+        let canvas = resolve_canvas(document, selector)?;
+        let space = document.canvas_space(&canvas);
+        let rect = match position {
+            Some(position) => {
+                let origin = nudge_to_free(&space, size, position);
+                Rect {
+                    x: origin.x,
+                    y: origin.y,
+                    width: size.width,
+                    height: size.height,
+                }
+            }
+            None => new_node_spot(&space, size, None, None).rect,
+        };
+        node_at(&canvas, rect)
     } else {
         if let Some((_, Placement::Canvas { canvas, .. })) = near
             && !definition.can_live_on_canvas
@@ -481,8 +531,11 @@ pub(super) fn plan_agent_panel(
                 .and_then(|(host, _)| placements.get_key_value(host));
         }
         match near {
-            Some((_, Placement::Canvas { canvas, node, .. })) => {
-                on_canvas(canvas, Some(node), None)
+            Some((_, Placement::Canvas { canvas, .. })) => {
+                let subject = PlacementSubject::Panel(panel.kind);
+                let spot = document.spot_for(canvas, subject, size, &[caller.clone().into()]);
+                room = document.growth_changes(canvas, &spot.grows);
+                node_at(canvas, spot.rect)
             }
             Some((panel, Placement::Window { window, .. })) => {
                 PlacementTarget::after(window.clone(), panel.clone())
@@ -490,7 +543,43 @@ pub(super) fn plan_agent_panel(
             None => return Err(invalid("the calling panel is not placed")),
         }
     };
-    Ok((id.clone(), Operation::CreatePanel { id, panel, target }))
+    // The file an editor shows says which checkout it is in.
+    if !picked
+        && definition.holds_worktree()
+        && panel.kind != PanelKind::Editor
+        && let PlacementTarget::CanvasNode { canvas, rect, .. } = &target
+        && let Some(bound) = worktree_there(document, &room, canvas, *rect)
+    {
+        panel.worktree = Some(bound);
+    }
+    let create = Operation::CreatePanel {
+        id: id.clone(),
+        panel,
+        target,
+    };
+    room.push(create);
+    Ok((id, room))
+}
+
+/// The ready worktree of the bound area a panel at `rect` lands in, once the
+/// areas made `room` for it.
+fn worktree_there(
+    document: &Document,
+    room: &[Operation],
+    canvas: &CanvasId,
+    rect: Rect,
+) -> Option<WorktreeId> {
+    let mut document = Cow::Borrowed(document);
+    if !room.is_empty() {
+        let batch = Batch {
+            operations: room.to_vec(),
+            discard: Default::default(),
+        };
+        document.to_mut().apply_batch(&batch, |_| Ok(())).ok()?;
+    }
+    let id = document.area_worktree_at(canvas, rect)?;
+    let ready = document.worktrees.get(id)?.status == WorktreeStatus::Ready;
+    ready.then(|| id.clone())
 }
 
 /// A terminal panel by its ID or a unique prefix.
@@ -538,7 +627,7 @@ fn resolve_canvas(document: &Document, selector: &str) -> Result<CanvasId, Comma
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cate_model::{Batch, Dock, Placement};
+    use cate_model::{AreaId, CanvasArea, CanvasItem, Dock, Worktree};
 
     fn terminal(title: &str) -> Panel {
         Panel {
@@ -551,10 +640,14 @@ mod tests {
     }
 
     fn apply(document: &mut Document, operation: Operation) {
+        apply_all(document, vec![operation]);
+    }
+
+    fn apply_all(document: &mut Document, operations: Vec<Operation>) {
         document
             .apply_batch(
                 &Batch {
-                    operations: vec![operation],
+                    operations,
                     discard: Default::default(),
                 },
                 |_| Ok(()),
@@ -605,7 +698,7 @@ mod tests {
     }
 
     fn placed(document: &Document, caller: &str, canvas: Option<&str>) -> (Document, PanelId) {
-        let (id, operation) = plan_agent_panel(
+        let (id, operations) = plan_agent_panel(
             document,
             &PanelId::new(caller).unwrap(),
             canvas.map(|canvas| (canvas, None)),
@@ -616,7 +709,7 @@ mod tests {
         )
         .unwrap();
         let mut next = document.clone();
-        apply(&mut next, operation);
+        apply_all(&mut next, operations);
         (next, id)
     }
 
@@ -634,6 +727,89 @@ mod tests {
         };
         assert_eq!(canvas.as_str(), "c");
         assert_eq!(next.canvases[&canvas].nodes[&node].rect, rect(0.0, 540.0));
+    }
+
+    /// P1-C14: a picked checkout goes before the one of the area, and that one
+    /// before the caller's.
+    #[test]
+    fn a_full_bound_area_grows_for_the_agent_which_starts_in_its_worktree() {
+        let mut document = Document::default();
+        on_canvas(&mut document, "caller", rect(40.0, 40.0));
+        let canvas = CanvasId::new("c").unwrap();
+        let area = AreaId::new("api").unwrap();
+        let worktree = |id: &str| Worktree {
+            path: format!("/{id}"),
+            color: "blue".into(),
+            label: None,
+            pr_number: None,
+            status: WorktreeStatus::Ready,
+        };
+        for id in ["bound", "picked"] {
+            apply(
+                &mut document,
+                Operation::SetWorktree {
+                    id: WorktreeId::new(id).unwrap(),
+                    worktree: worktree(id),
+                },
+            );
+        }
+        let full = Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 620.0,
+            height: 580.0,
+        };
+        apply(
+            &mut document,
+            Operation::AddItem {
+                canvas: canvas.clone(),
+                item: CanvasItem::Area {
+                    id: area.clone(),
+                    area: CanvasArea {
+                        rect: full,
+                        title: "API".into(),
+                        worktree: Some(WorktreeId::new("bound").unwrap()),
+                        creation: 1,
+                    },
+                },
+            },
+        );
+        let (next, id) = placed(&document, "caller", None);
+        assert_eq!(next.panels[&id].worktree, WorktreeId::new("bound").ok());
+        let Some(Placement::Canvas { node, .. }) = next.placements().unwrap().remove(&id) else {
+            panic!("agent panel is not on the canvas");
+        };
+        let grown = next.canvases[&canvas].areas[&area].rect;
+        assert!(grown.width > full.width || grown.height > full.height);
+        assert!(grown.contains(next.canvases[&canvas].nodes[&node].rect));
+
+        // A terminal of the area that an agent takes over moves there too.
+        let reused = |worktree: Option<&str>| {
+            let mut moved = next.clone();
+            let caller = PanelId::new("caller").unwrap();
+            let worktree = worktree.map(|id| WorktreeId::new(id).unwrap());
+            moved.panels.get_mut(&id).unwrap().worktree = None;
+            let (_, operations) = plan_reused_panel(&moved, &caller, id.clone(), worktree).unwrap();
+            apply_all(&mut moved, operations);
+            moved.panels[&id].worktree.clone()
+        };
+        assert_eq!(reused(None), WorktreeId::new("bound").ok());
+        assert_eq!(reused(Some("picked")), WorktreeId::new("picked").ok());
+
+        let (_, operations) = plan_agent_panel(
+            &document,
+            &PanelId::new("caller").unwrap(),
+            None,
+            WorktreeId::new("picked").ok(),
+            AGENT_PANEL,
+            terminal("task"),
+            8,
+        )
+        .unwrap();
+        let Some(Operation::CreatePanel { panel, .. }) = operations.last() else {
+            panic!("no panel is created");
+        };
+        assert_eq!(panel.worktree, WorktreeId::new("picked").ok());
     }
 
     #[test]
@@ -665,7 +841,7 @@ mod tests {
             panic!("agent panel is not on the canvas");
         };
         let placed_node = &next.canvases[&canvas].nodes[&node];
-        assert_eq!(placed_node.rect, rect(2000.0, 640.0));
+        assert_eq!(placed_node.rect, rect(2000.0, -440.0));
         assert_eq!(
             placed_node.dock,
             Dock::Stack {
@@ -692,7 +868,7 @@ mod tests {
         let mut document = Document::default();
         on_canvas(&mut document, "caller", rect(0.0, 0.0));
         let at = |x, y| {
-            let (_, operation) = plan_agent_panel(
+            let (_, operations) = plan_agent_panel(
                 &document,
                 &PanelId::new("caller").unwrap(),
                 Some(("canvas", Some(Point { x, y }))),
@@ -702,10 +878,12 @@ mod tests {
                 9,
             )
             .unwrap();
-            let Operation::CreatePanel {
-                target: PlacementTarget::CanvasNode { rect, .. },
-                ..
-            } = operation
+            let [
+                Operation::CreatePanel {
+                    target: PlacementTarget::CanvasNode { rect, .. },
+                    ..
+                },
+            ] = operations.as_slice()
             else {
                 panic!("the agent panel is not on the canvas");
             };
@@ -726,24 +904,21 @@ mod tests {
                 ..terminal(prefix)
             };
             let caller = PanelId::new("caller").unwrap();
-            let (id, operation) =
+            let (id, operations) =
                 plan_agent_panel(&document, &caller, None, None, prefix, panel, 1).unwrap();
             let mut next = document.clone();
-            apply(&mut next, operation);
+            apply_all(&mut next, operations);
             (next.placements().unwrap().remove(&id).unwrap(), next)
         };
         let (placement, next) = created(PanelKind::Canvas, "canvas");
         assert!(matches!(placement, Placement::Window { index: 1, .. }));
         assert_eq!(next.canvases.len(), 2);
-        // Other types go beside the caller in their own size.
+        // Other types go beside the caller in its size, as every new panel.
         let (placement, next) = created(PanelKind::Browser, "browser");
         let Placement::Canvas { canvas, node, .. } = placement else {
             panic!("the browser is not on the canvas");
         };
-        let size = BROWSER_DEFINITION.default_size;
-        let placed = next.canvases[&canvas].nodes[&node].rect;
-        assert_eq!((placed.width, placed.height), (size.width, size.height));
-        assert_eq!((placed.x, placed.y), (0.0, 540.0));
+        assert_eq!(next.canvases[&canvas].nodes[&node].rect, rect(580.0, 0.0));
     }
 
     #[test]

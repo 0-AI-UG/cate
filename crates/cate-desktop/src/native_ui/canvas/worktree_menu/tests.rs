@@ -1,6 +1,6 @@
-use super::*;
+use super::{super::tools::SpawnKind, *};
 use crate::native_ui::canvas::Losses;
-use cate_model::{Panel, PanelId, PanelKind};
+use cate_protocol::repository_rpc::CheckoutPlace;
 
 fn worktree(path: &str, color: &str, label: Option<&str>) -> Worktree {
     Worktree {
@@ -9,16 +9,6 @@ fn worktree(path: &str, color: &str, label: Option<&str>) -> Worktree {
         label: label.map(Into::into),
         pr_number: None,
         status: WorktreeStatus::Ready,
-    }
-}
-
-fn terminal(worktree: Option<&WorktreeId>) -> Panel {
-    Panel {
-        kind: PanelKind::Terminal,
-        title: "Terminal".into(),
-        canvas: None,
-        worktree: worktree.cloned(),
-        fields: Default::default(),
     }
 }
 
@@ -36,58 +26,57 @@ fn fixture() -> (Document, WorktreeId, WorktreeId) {
     (document, feature, hotfix)
 }
 
-/// Legacy "lists worktrees with open panel counts and launches a terminal
-/// on this canvas": primary first, each row with its color and the number
-/// of terminals bound to it, which the launch button announces. Unbound
-/// terminals in the primary checkout are not counted, as in legacy.
 #[test]
-fn rows_list_the_primary_first_with_open_terminal_counts() {
-    let (mut document, feature, hotfix) = fixture();
-    for (index, panel) in [
-        terminal(Some(&feature)),
-        terminal(Some(&feature)),
-        terminal(None),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        document
-            .panels
-            .insert(PanelId::new(format!("p{index}")).unwrap(), panel);
-    }
-    let rows = menu_rows(&document, Some("/work/repo"), &Checkouts::default());
-    assert_eq!(
-        rows.iter()
-            .map(|row| (
+fn rows_list_the_primary_first_with_where_their_checkouts_are() {
+    let (document, feature, hotfix) = fixture();
+    let place = |path: &str, branch: &str| CheckoutPlace {
+        path: path.into(),
+        branch: Some(branch.into()),
+    };
+    let git = Checkouts {
+        primary: Some(place("/work/repo", "main")),
+        linked: vec![place("/work/feature", "feat/a")],
+        ..Checkouts::default()
+    };
+    let rows = menu_rows(&document, Some("/work/repo"), &git);
+    let told: Vec<_> = rows
+        .iter()
+        .map(|row| {
+            let branch = row.branch.as_deref();
+            (
                 row.key.clone(),
-                row.name.as_str(),
+                row.label.as_str(),
                 row.color.as_str(),
-                row.open.clone()
-            ))
-            .collect::<Vec<_>>(),
+                row.path.as_str(),
+                branch,
+            )
+        })
+        .collect();
+    assert_eq!(
+        told,
         [
-            (None, "repo (primary)", PRIMARY_WORKTREE_COLOR, vec![]),
+            (
+                None,
+                "main",
+                PRIMARY_WORKTREE_COLOR,
+                "/work/repo",
+                Some("main")
+            ),
             (
                 Some(feature.clone()),
                 "Feature A",
                 "cyan",
-                vec![(SpawnKind::Terminal, 2)]
+                "/work/feature",
+                Some("feat/a")
             ),
-            (Some(hotfix.clone()), "hotfix", "magenta", vec![]),
+            (Some(hotfix), "hotfix", "magenta", "/work/hotfix", None),
         ]
     );
     assert!(rows[0].primary && rows[0].record.is_none());
-    assert_eq!(rows[0].label, "repo");
     assert_eq!(rows[1].record, Some(feature));
     assert_eq!(
-        rows.iter()
-            .map(|row| launch::launch_label(row, SpawnKind::Terminal))
-            .collect::<Vec<_>>(),
-        [
-            "New Terminal in repo (primary)",
-            "New Terminal in Feature A (2 open panels)",
-            "New Terminal in hotfix",
-        ]
+        launch::launch_label(&rows[1], SpawnKind::Terminal),
+        "New Terminal in Feature A"
     );
 }
 
@@ -118,25 +107,17 @@ fn a_worktree_being_removed_keeps_its_row_and_is_offered_nowhere() {
 }
 
 #[test]
-fn a_primary_with_a_record_is_editable_and_counts_its_bound_terminals() {
+fn a_primary_with_a_record_can_be_renamed_and_recolored() {
     let (mut document, _, _) = fixture();
     let main = WorktreeId::new("main").unwrap();
     document
         .worktrees
         .insert(main.clone(), worktree("/work/repo/", "blue", Some("trunk")));
-    document
-        .panels
-        .insert(PanelId::new("bound").unwrap(), terminal(Some(&main)));
     let rows = menu_rows(&document, Some("/work/repo"), &Checkouts::default());
     assert_eq!(rows[0].record, Some(main));
     assert_eq!(rows[0].name, "trunk (primary)");
     assert_eq!(rows[0].label, "trunk");
     assert_eq!(rows[0].color, "blue");
-    assert_eq!(rows[0].open, [(SpawnKind::Terminal, 1)]);
-    assert_eq!(
-        launch::launch_label(&rows[0], SpawnKind::Terminal),
-        "New Terminal in trunk (primary) (1 open panel)"
-    );
 }
 
 /// Legacy "extends existing row selection with Shift": a click selects one
@@ -225,18 +206,6 @@ fn rename_and_recolor_write_conditional_record_edits() {
     assert_eq!(*expected, current);
     assert_eq!(replacement.color, "brightBlue");
     assert!(expected.same_lifecycle(&replacement));
-}
-
-#[test]
-fn the_palette_drops_keys_that_resolve_to_a_color_already_shown() {
-    let red = gpui_kit::rgb(0xff0000).into();
-    let blue = gpui_kit::rgb(0x0000ff).into();
-    let options = palette(|key| match key {
-        "green" | "brightGreen" => Some(red),
-        "blue" => Some(blue),
-        _ => None,
-    });
-    assert_eq!(options, [("green", red), ("blue", blue)]);
 }
 
 /// Legacy row Discard: the selected linked worktrees when the row is one of

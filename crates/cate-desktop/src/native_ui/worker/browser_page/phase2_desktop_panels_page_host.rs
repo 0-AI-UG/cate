@@ -397,6 +397,7 @@ fn a_new_active_tab_accepts_a_click_only_after_its_own_first_frame() {
     let now = Instant::now();
     let click = PageAction::Click {
         at: PagePoint { x: 25, y: 30 },
+        options: Default::default(),
     };
     let mut work = PageWork::default();
     work.observe(Some((&first, first_url)), now);
@@ -471,6 +472,7 @@ fn a_parked_browser_page_can_be_staged_for_an_operation() {
     let now = Instant::now();
     let click = PageAction::Click {
         at: PagePoint { x: 25, y: 30 },
+        options: Default::default(),
     };
     let mut work = PageWork::default();
     work.observe(Some((&demand, url)), now);

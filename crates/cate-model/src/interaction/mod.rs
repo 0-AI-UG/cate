@@ -56,6 +56,8 @@ pub enum CanvasAction {
     SelectTool,
     HandTool,
     ToggleCanvasToolbar,
+    NewNote,
+    NewArea,
 }
 
 pub struct CanvasActionSpec {
@@ -63,7 +65,8 @@ pub struct CanvasActionSpec {
     /// The id a custom shortcut is stored under.
     pub id: &'static str,
     pub title: &'static str,
-    pub key: Shortcut,
+    /// None until a person records one.
+    pub key: Option<Shortcut>,
     /// Further fixed keys that also run the action while it is bound.
     pub aliases: &'static [Shortcut],
     /// A panel that owns the keyboard (a terminal) keeps the key.
@@ -113,12 +116,19 @@ const fn spec(
         action,
         id,
         title,
-        key,
+        key: Some(key),
         aliases: &[],
         yields_to_keyboard_owner: false,
         yields_to_text: false,
         yields_to_list: false,
         no_repeat: false,
+    }
+}
+
+const fn unbound(action: CanvasAction, id: &'static str, title: &'static str) -> CanvasActionSpec {
+    CanvasActionSpec {
+        key: None,
+        ..spec(action, id, title, key(""))
     }
 }
 
@@ -172,7 +182,7 @@ pub const CANVAS_ACTIONS: &[CanvasActionSpec] = {
         spec(
             TidyGrid,
             "tidyGrid",
-            "Tidy Selected Panels into Grid",
+            "Tidy Selection into Grid",
             command("g"),
         )
         .yields_to_owner()
@@ -229,15 +239,10 @@ pub const CANVAS_ACTIONS: &[CanvasActionSpec] = {
         .yields_to_owner()
         .yields_to_text()
         .no_repeat(),
-        spec(
-            SelectAllNodes,
-            "selectAllNodes",
-            "Select All Panels",
-            command("a"),
-        )
-        .yields_to_owner()
-        .yields_to_text()
-        .yields_to_list(),
+        spec(SelectAllNodes, "selectAllNodes", "Select All", command("a"))
+            .yields_to_owner()
+            .yields_to_text()
+            .yields_to_list(),
         CanvasActionSpec {
             aliases: &[key("delete")],
             ..spec(
@@ -282,6 +287,8 @@ pub const CANVAS_ACTIONS: &[CanvasActionSpec] = {
             option(command("b")),
         )
         .no_repeat(),
+        unbound(NewNote, "newNote", "New Note"),
+        unbound(NewArea, "newArea", "New Area (Around Selection)"),
     ]
 };
 
@@ -302,7 +309,7 @@ pub fn canvas_action(
     };
     CANVAS_ACTIONS
         .iter()
-        .find(|spec| pressed(&spec.key) || spec.aliases.iter().any(pressed))
+        .find(|spec| spec.key.iter().chain(spec.aliases).any(pressed))
 }
 
 #[cfg(test)]
@@ -314,7 +321,7 @@ mod tests {
     fn every_binding_is_unique() {
         let mut seen = Vec::new();
         for spec in CANVAS_ACTIONS {
-            for binding in std::iter::once(&spec.key).chain(spec.aliases) {
+            for binding in spec.key.iter().chain(spec.aliases) {
                 assert!(!seen.contains(binding), "{binding:?} bound twice");
                 seen.push(*binding);
             }
@@ -326,13 +333,17 @@ mod tests {
     #[test]
     fn declared_canvas_actions_resolve_to_their_default_bindings() {
         for spec in CANVAS_ACTIONS {
-            let Shortcut {
+            let Some(Shortcut {
                 key,
                 command,
                 shift,
                 option,
                 control,
-            } = spec.key;
+            }) = spec.key
+            else {
+                assert!(spec.aliases.is_empty());
+                continue;
+            };
             assert_eq!(
                 canvas_action(key, command, shift, option, control).map(|bound| bound.action),
                 Some(spec.action)

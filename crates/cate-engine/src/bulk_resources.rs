@@ -1,7 +1,8 @@
 use crate::{LocalClient, RuntimeEndpoint};
 use cate_foundation::{fill_random, open_unlinked_file};
 use cate_protocol::{
-    BULK_CHUNK_BYTES, BulkDescriptor, BulkHandle, BulkTicket, file_rpc::MAX_FILE_PDF_CAPTURE_BYTES,
+    BULK_CHUNK_BYTES, BulkDescriptor, BulkHandle, BulkTicket, browser_data_rpc::MAX_DOWNLOAD_BYTES,
+    file_rpc::MAX_FILE_PDF_CAPTURE_BYTES,
 };
 use cate_transport::{BulkChannel, BulkTransferLimits};
 use serde::Serialize;
@@ -43,6 +44,9 @@ const MAX_WORKSPACE_TUNNELS: usize = 32;
 /// by side, and a denied connection is a failed load.
 const MAX_SESSION_TUNNELS: usize = 16;
 const LIFETIME: Duration = Duration::from_secs(60);
+/// A browser download of the largest size takes longer than other payloads,
+/// over the relay above all. A transfer that stalls ends long before.
+const DOWNLOAD_LIFETIME: Duration = Duration::from_secs(60 * 60);
 
 pub trait BulkTicketSource: Send + Sync + 'static {
     fn fresh(&self) -> io::Result<[u8; 16]>;
@@ -136,6 +140,9 @@ struct SessionUsage {
 enum ResourceKind {
     Ordinary,
     PdfCapture,
+    /// A browser download, always on disk. It does not count against the
+    /// bytes of the others; each session holds at most its two resources.
+    Download,
 }
 
 struct Reservation {
@@ -154,6 +161,7 @@ impl Drop for Reservation {
                 match self.kind {
                     ResourceKind::Ordinary => usage.ordinary_bytes -= self.bytes,
                     ResourceKind::PdfCapture => usage.pdf_capture = false,
+                    ResourceKind::Download => {}
                 }
                 if usage.resources == 0 {
                     budget.per_session.remove(&self.session);
@@ -201,6 +209,11 @@ fn reserve(
         let session_full = match kind {
             ResourceKind::Ordinary => usage.ordinary_bytes + length > MAX_SESSION_BYTES,
             ResourceKind::PdfCapture => usage.pdf_capture,
+            ResourceKind::Download => false,
+        };
+        let length = match kind {
+            ResourceKind::Download => 0,
+            _ => length,
         };
         if budget.usage.resources >= MAX_RESOURCES
             || budget.usage.bytes + length > MAX_BYTES
@@ -215,6 +228,7 @@ fn reserve(
         match kind {
             ResourceKind::Ordinary => usage.ordinary_bytes += length,
             ResourceKind::PdfCapture => usage.pdf_capture = true,
+            ResourceKind::Download => {}
         }
         budget.per_session.insert(session.id, usage);
         Reservation {
@@ -387,6 +401,15 @@ impl BulkCapture {
         work: impl FnOnce() -> Result<(File, u64, [u8; 32]), E> + Send + 'static,
     ) -> Result<Result<BulkPublication, E>, BulkResourceError> {
         self.publish_file_of_kind(ResourceKind::Ordinary, work)
+            .await
+    }
+
+    /// A stored browser download, far larger than other files.
+    pub(crate) async fn publish_download_file<E: Send + 'static>(
+        self,
+        work: impl FnOnce() -> Result<(File, u64, [u8; 32]), E> + Send + 'static,
+    ) -> Result<Result<BulkPublication, E>, BulkResourceError> {
+        self.publish_file_of_kind(ResourceKind::Download, work)
             .await
     }
 
@@ -1052,6 +1075,7 @@ impl BulkPublisher {
         let limit = match kind {
             ResourceKind::Ordinary => MAX_PAYLOAD as u64,
             ResourceKind::PdfCapture => u64::from(MAX_FILE_PDF_CAPTURE_BYTES),
+            ResourceKind::Download => MAX_DOWNLOAD_BYTES,
         };
         if length > limit {
             return Err(BulkResourceError::TooLarge);
@@ -1095,7 +1119,12 @@ impl BulkPublisher {
         sha256: [u8; 32],
         backing: UploadBacking,
     ) -> Result<BulkHandle, BulkResourceError> {
-        if length > MAX_PAYLOAD as u64 {
+        // Only browser downloads are received on disk.
+        let (kind, limit) = match backing {
+            UploadBacking::Memory => (ResourceKind::Ordinary, MAX_PAYLOAD as u64),
+            UploadBacking::Disk => (ResourceKind::Download, MAX_DOWNLOAD_BYTES),
+        };
+        if length > limit {
             return Err(BulkResourceError::TooLarge);
         }
         let session = self.session.upgrade().ok_or(BulkResourceError::Closed)?;
@@ -1112,7 +1141,7 @@ impl BulkPublisher {
                 return Err(BulkResourceError::Closed);
             }
         }
-        let reservation = reserve(&session, length as usize, ResourceKind::Ordinary)?;
+        let reservation = reserve(&session, length as usize, kind)?;
         Self::insert(
             &session,
             length,
@@ -1155,6 +1184,10 @@ impl BulkPublisher {
             if state.tickets.contains_key(&ticket) {
                 continue;
             }
+            let lifetime = match reservation.kind {
+                ResourceKind::Download => DOWNLOAD_LIFETIME,
+                _ => LIFETIME,
+            };
             let descriptor = BulkDescriptor {
                 id: next_id(&mut state)?,
                 length,
@@ -1165,7 +1198,7 @@ impl BulkPublisher {
                 descriptor: descriptor.clone(),
                 session: Arc::downgrade(session),
                 data: payload,
-                expires: Instant::now() + LIFETIME,
+                expires: Instant::now() + lifetime,
                 stopped,
                 reading: AtomicBool::new(false),
                 _reservation: reservation,

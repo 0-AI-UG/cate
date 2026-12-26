@@ -563,7 +563,6 @@ impl TrustHandle {
         document: &crate::DocumentHandle,
         request: cate_protocol::repository_rpc::DiscardWorktreeRequest,
         git: crate::repository::HostedGit,
-        close_panels: bool,
     ) -> Result<cate_protocol::repository_rpc::DiscardedWorktree, cate_protocol::RpcError> {
         use crate::repository::worktrees::discard;
         use cate_protocol::{RpcError, RpcErrorCode};
@@ -581,7 +580,7 @@ impl TrustHandle {
             let (_operation, reservation) =
                 trust.worktree_binding_reservation(&document, reserved).await?;
             let newer = document
-                .check_worktree_panels(&request.worktree, close_panels, &request.discard)
+                .check_worktree_panels(&request.worktree, &request.discard)
                 .await
                 .map_err(|_| {
                     conflict("The worktree's panels could not be checked. Nothing was removed.")
@@ -622,7 +621,7 @@ impl TrustHandle {
                 .await?;
             let kept = "The worktree was removed, but its panels and entry are still there. Discard it again.";
             let stay = document
-                .release_worktree_panels(&worktree, close_panels, &agreed)
+                .release_worktree_panels(&worktree, &agreed)
                 .await
                 .map_err(|_| conflict(kept))?;
             receipt.panels_kept = stay.len() as u32;
@@ -657,7 +656,6 @@ impl TrustHandle {
         document: &crate::DocumentHandle,
         request: cate_protocol::repository_rpc::ForgetMissingWorktreesRequest,
         git: crate::repository::HostedGit,
-        close_panels: bool,
     ) -> Result<(), cate_protocol::RpcError> {
         use crate::repository::worktrees::{discard, overview};
         use cate_protocol::{RpcError, RpcErrorCode};
@@ -692,7 +690,7 @@ impl TrustHandle {
             // One refusal keeps them all.
             for worktree in &missing {
                 let newer = document
-                    .check_worktree_panels(worktree, close_panels, &request.discard)
+                    .check_worktree_panels(worktree, &request.discard)
                     .await
                     .map_err(|_| conflict("The panels in one of them could not be checked."))?;
                 if !newer.is_empty() {
@@ -724,7 +722,7 @@ impl TrustHandle {
                 };
                 let kept = |_| conflict("An entry could not be removed. Clean up again.");
                 let stay = document
-                    .release_worktree_panels(&worktree, close_panels, &request.discard)
+                    .release_worktree_panels(&worktree, &request.discard)
                     .await
                     .map_err(kept)?;
                 if !stay.is_empty() {

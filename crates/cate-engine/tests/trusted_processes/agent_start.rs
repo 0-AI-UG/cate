@@ -482,7 +482,7 @@ done
         };
         assert_eq!(placed, canvas);
         let rect = document.canvases[&canvas].nodes[&node].rect;
-        assert_eq!((rect.x, rect.y), (40.0, 580.0));
+        assert_eq!((rect.x, rect.y), (620.0, 40.0));
 
         let first = workspace.join("agent-first-prompt");
         timeout(Duration::from_secs(15), async {

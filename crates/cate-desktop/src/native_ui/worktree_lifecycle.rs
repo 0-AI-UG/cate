@@ -1,7 +1,7 @@
 //! Worktree lifecycle from the canvas Worktrees menu, ported from the
 //! legacy `parallelWork` flows: create a worktree from a branch or a pull
-//! request, update a linked worktree from the primary branch, and
-//! merge or discard one after a confirmation. Merge and discard first read
+//! request, publish, pull, update one from the base, and merge or discard
+//! one after a confirmation. Merge and discard first read
 //! the exact branches and checkout observations the runtime will check, and
 //! the confirmation carries them, so the runtime refuses the request if
 //! either side moved in between. Discard deletes the checkout and its branch
@@ -14,26 +14,26 @@ use super::{
     background::Background, canvas::Losses, checkout_names::folder_name,
     repository::attached_branch, terminal_file_link::worktree_selection, worker::admitted_epoch,
 };
-use cate_client::{DocumentConnectionIssue, TrustState};
+use cate_client::DocumentConnectionIssue;
 use cate_desktop::{DocumentTransportError, LocalReconnectSession, RepositoryRequests};
 use cate_model::{Document, EpochId, PanelId, WorktreeId};
 use cate_protocol::{
-    RpcError,
+    RpcError, RpcErrorCode,
     file_rpc::FilePath,
     repository_rpc::{
-        self as rpc, Branch, BranchInventory, CheckoutSummary, Checkouts, CheckoutsState,
-        CheckoutsWatch, DiscardWorktreeRequest, FetchRemoteRequest, ForgetMissingWorktreesRequest,
-        LinkedCheckout, MergeWorktreeRequest, MoveEditorOutcome, MoveEditorRequest,
-        PushBranchRequest, StartWorktreeRequest, UpdateWorktreeOutcome, UpdateWorktreeRequest,
-        WorktreeBases, WorktreeInventory, WorktreePullRequest, WorktreePullRequestsRequest,
+        self as rpc, Branch, BranchComparisonRequest, BranchInventory, CheckoutSummary, Checkouts,
+        CheckoutsState, CheckoutsWatch, DiscardWorktreeRequest, FetchRemoteRequest,
+        ForgetMissingWorktreesRequest, LinkedCheckout, MergeWorktreeRequest, MoveEditorOutcome,
+        MoveEditorRequest, OpenPullRequest, PushBranchRequest, StartWorktreeRequest,
+        UpdateWorktreeOutcome, UpdateWorktreeRequest, WorktreeBases, WorktreeInventory,
+        WorktreePullRequest, WorktreePullRequestReport, WorktreePullRequestsRequest,
         WorktreeReports, WorktreeRepositorySelection, WorktreeSummaryRequest,
     },
-    runtime_rpc::{WorkspaceSettings, WorkspaceSettingsFeed},
 };
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::sync::Notify;
 
@@ -41,21 +41,35 @@ use tokio::sync::Notify;
 mod tests;
 
 const RETRY_INTERVAL: Duration = Duration::from_secs(5);
+/// How long the menu trusts what it fetched last.
+const FETCH_FRESH: Duration = Duration::from_secs(60);
+
+/// Whether a look at the checkouts asks the remote too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Fetch {
+    No,
+    /// Unless that was done a moment ago.
+    IfOld,
+    Now,
+}
 
 /// What the Worktrees menu asks of the session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum WorktreeIntent {
-    /// Read what a worktree can start from, after a fetch if wanted.
-    LoadBases {
-        fetch: bool,
-    },
-    /// Read the status and pull request of every checkout.
-    LoadReports(WorktreePullRequestsRequest),
+    /// Read what a worktree can start from.
+    LoadBases,
+    /// Read the status and pull request of every checkout. A fetch goes on
+    /// beside it.
+    LoadReports(WorktreePullRequestsRequest, Fetch),
     Create(StartWorktreeRequest),
     /// Push the checkout's branch to origin; `None` is the primary checkout.
     Publish(Option<WorktreeId>),
     CreatePullRequest(Option<WorktreeId>),
-    /// Bring the primary branch into worktree `id`; conflicts stay there.
+    /// Take what the branch's upstream has.
+    Pull(Option<WorktreeId>),
+    /// Show what the branch adds to its base, under this title.
+    Review(Option<WorktreeId>, String),
+    /// Bring the base into worktree `id`; conflicts stay there.
     Update(WorktreeId),
     PrepareMerge(WorktreeId),
     /// With what the panels of each worktree would lose.
@@ -85,6 +99,16 @@ pub(super) enum WorktreeBusy {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct WorktreeLifecycleScreen {
     pub busy: Option<WorktreeBusy>,
+    /// Nothing is known of the checkouts yet, and their status is asked for.
+    pub loading: bool,
+    /// Worktrees are about to go, from the question on.
+    pub discarding: bool,
+    pub fetching: bool,
+    /// The remote did not answer the last fetch.
+    pub fetch_failed: bool,
+    /// How many fetches were answered: one may be over before the menu has
+    /// seen it run.
+    pub fetches: u64,
     pub error: Option<String>,
     pub confirmation: Option<Arc<WorktreeConfirmation>>,
     pub bases: BasesScreen,
@@ -110,7 +134,10 @@ pub(super) struct KeptEditor {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct Reports {
     pub summaries: BTreeMap<Option<String>, CheckoutSummary>,
+    /// The primary is listed under its path here.
     pub pull_requests: BTreeMap<String, WorktreePullRequest>,
+    /// The checkouts GitHub could not be asked about.
+    pub unknown: BTreeSet<String>,
     /// The folder is known not to be a Git repository.
     pub plain_folder: bool,
 }
@@ -129,8 +156,16 @@ impl Reports {
             .collect();
     }
 
-    fn find_pull_requests(&mut self, found: Vec<WorktreePullRequest>) {
-        self.pull_requests = found
+    fn find_pull_requests(&mut self, report: WorktreePullRequestReport) {
+        let unknown = report.unknown.into_iter();
+        self.unknown = unknown
+            .filter_map(|path| match path {
+                FilePath::Utf8(path) => Some(path),
+                _ => None,
+            })
+            .collect();
+        self.pull_requests = report
+            .found
             .into_iter()
             .filter_map(|found| match &found.path {
                 FilePath::Utf8(path) => Some((path.clone(), found)),
@@ -144,8 +179,18 @@ impl Reports {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct BasesScreen {
     pub list: Option<Arc<WorktreeBases>>,
+    pub pull_requests: Arc<Vec<OpenPullRequest>>,
+    /// GitHub can answer long after the branches are known.
     pub loading: bool,
     pub error: Option<String>,
+}
+
+/// A checkout's branch against its base, for the repository view.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct BranchReview {
+    pub title: String,
+    pub checkout: Option<WorktreeRepositorySelection>,
+    pub comparison: BranchComparisonRequest,
 }
 
 /// A prepared merge or discard waiting for the person's answer.
@@ -188,6 +233,8 @@ enum Job {
     Create(StartWorktreeRequest),
     Publish(Option<WorktreeId>),
     CreatePullRequest(Option<WorktreeId>),
+    Pull(Option<WorktreeId>),
+    Review(Option<WorktreeId>, String),
     Update(WorktreeId),
     PrepareMerge(WorktreeId),
     PrepareDiscard(Vec<(WorktreeId, Losses)>),
@@ -200,8 +247,13 @@ enum Job {
 pub(super) struct WorktreeLifecycle {
     screen: WorktreeLifecycleScreen,
     job: Option<Job>,
-    /// The bases to ask for, and whether to fetch first.
-    bases_wanted: Option<bool>,
+    bases_wanted: bool,
+    branches: Background<Result<WorktreeBases, String>>,
+    pull_requests: Background<Result<Vec<OpenPullRequest>, String>>,
+    fetch_wanted: bool,
+    fetch: Background<Result<(), DocumentTransportError>>,
+    fetched: Option<Instant>,
+    review: Option<BranchReview>,
     reports_wanted: Option<WorktreePullRequestsRequest>,
     editor_moves: VecDeque<MoveEditorRequest>,
     running: Background<Done>,
@@ -393,17 +445,12 @@ fn warnings(
     id: &WorktreeId,
     checkout: &Checkout,
     lost: Option<&str>,
-    close_panels: bool,
 ) -> Vec<String> {
     let bound = bound_panels(document, id).count();
     let mut lines = Vec::new();
     if bound > 0 {
         let panels = plural(bound, "open panel", "open panels");
-        lines.push(if close_panels {
-            format!("Its {panels} will be closed.")
-        } else {
-            format!("Its {panels} will move to the primary checkout.")
-        });
+        lines.push(format!("Its {panels} will be closed."));
     }
     if matches!(checkout, Checkout::Known(summary, _) if summary.dirty()) {
         lines.push("WARNING: uncommitted changes here will be lost.".into());
@@ -437,13 +484,12 @@ fn discard_confirmation(
     document: &Document,
     worktrees: Vec<(WorktreeId, Losses)>,
     checkouts: Vec<Checkout>,
-    close_panels: bool,
 ) -> Result<WorktreeConfirmation, String> {
     let mut entries = Vec::new();
     let mut lost = Vec::new();
     for ((id, panels), checkout) in worktrees.into_iter().zip(checkouts) {
         let work = panels.lost.as_deref();
-        lost.push(warnings(document, &id, &checkout, work, close_panels));
+        lost.push(warnings(document, &id, &checkout, work));
         let shown = match checkout {
             Checkout::Known(summary, _) => Some(summary),
             Checkout::Missing | Checkout::Unknown => None,
@@ -470,12 +516,9 @@ fn discard_confirmation(
         }
         ([], _) => return Err("Select a worktree to discard.".into()),
         _ => {
-            let panels = if close_panels {
-                "This deletes their checkouts and branches and closes their panels."
-            } else {
-                "This deletes their checkouts and branches."
-            };
-            let mut parts = vec![panels.to_owned()];
+            let mut parts = vec![
+                "This deletes their checkouts and branches and closes their panels.".to_owned(),
+            ];
             parts.extend(entries.iter().zip(&lost).map(|(entry, lost)| {
                 let mut lines = vec![format!("“{}”", entry.label)];
                 lines.extend(lost.iter().cloned());
@@ -495,16 +538,6 @@ fn discard_confirmation(
     })
 }
 
-/// Whether discarding a worktree closes its panels.
-fn closes_panels(settings: &WorkspaceSettingsFeed) -> bool {
-    let (WorkspaceSettingsFeed::Snapshot { values, .. }
-    | WorkspaceSettingsFeed::Change { patch: values, .. }) = settings;
-    values
-        .get("closeWorktreePanelsOnDelete")
-        .and_then(serde_json::Value::as_bool)
-        .unwrap_or(true)
-}
-
 async fn prepare_discard(
     client: &RepositoryRequests,
     document: &Document,
@@ -522,10 +555,6 @@ async fn prepare_discard(
             Some(FilePath::Utf8(format!("refs/heads/{branch}")))
         })
         .collect();
-    let settings = client
-        .call::<WorkspaceSettings>(&())
-        .await
-        .map_err(|error| failed("Reading the workspace settings", &error))?;
     let inventory = client
         .call::<rpc::Worktrees>(&())
         .await
@@ -534,7 +563,7 @@ async fn prepare_discard(
     for (id, _) in &worktrees {
         read.push(read_checkout(client, document, &inventory, id, &discarding).await);
     }
-    discard_confirmation(document, worktrees, read, closes_panels(&settings))
+    discard_confirmation(document, worktrees, read)
 }
 
 /// Why the runtime refused, in its own words, so that a person can read it.
@@ -577,8 +606,17 @@ impl WorktreeLifecycle {
                 self.screen.error = Some(error);
                 return;
             }
-            WorktreeIntent::LoadReports(request) => {
+            WorktreeIntent::LoadReports(request, fetch) => {
                 self.reports_wanted = Some(request);
+                let known = &self.screen.reports;
+                self.screen.loading = known.summaries.is_empty() && !known.plain_folder;
+                let old = |at: Instant| at.elapsed() > FETCH_FRESH;
+                self.fetch_wanted |= match fetch {
+                    Fetch::No => false,
+                    Fetch::IfOld => self.fetched.is_none_or(old),
+                    Fetch::Now => true,
+                } && !self.fetch.running();
+                self.screen.fetching |= self.fetch_wanted;
                 return;
             }
             // A tab does not wait for the menu's confirmations.
@@ -586,14 +624,11 @@ impl WorktreeLifecycle {
                 self.editor_moves.push_back(request);
                 return;
             }
-            WorktreeIntent::LoadBases { fetch } => {
-                self.bases_wanted = Some(fetch);
-                let bases = &mut self.screen.bases;
-                *bases = BasesScreen {
-                    // A refresh keeps the rows it replaces.
-                    list: bases.list.take().filter(|_| fetch),
+            WorktreeIntent::LoadBases => {
+                self.bases_wanted = true;
+                self.screen.bases = BasesScreen {
                     loading: true,
-                    error: None,
+                    ..BasesScreen::default()
                 };
                 return;
             }
@@ -601,6 +636,7 @@ impl WorktreeLifecycle {
                 if self.shows(&confirmation) {
                     self.screen.confirmation = None;
                     self.screen.busy = None;
+                    self.screen.discarding = false;
                 }
                 return;
             }
@@ -627,6 +663,14 @@ impl WorktreeLifecycle {
                 let busy = busy_checkout(&id);
                 (Job::CreatePullRequest(id), Some(busy))
             }
+            WorktreeIntent::Pull(id) => {
+                let busy = busy_checkout(&id);
+                (Job::Pull(id), Some(busy))
+            }
+            WorktreeIntent::Review(id, title) => {
+                let busy = busy_checkout(&id);
+                (Job::Review(id, title), Some(busy))
+            }
             WorktreeIntent::Update(id) => {
                 (Job::Update(id.clone()), Some(WorktreeBusy::Worktree(id)))
             }
@@ -636,6 +680,7 @@ impl WorktreeLifecycle {
             ),
             WorktreeIntent::PrepareDiscard(worktrees) => {
                 let first = worktrees.first().map(|(id, _)| id.clone());
+                self.screen.discarding = true;
                 (
                     Job::PrepareDiscard(worktrees),
                     first.map(WorktreeBusy::Worktree),
@@ -651,76 +696,102 @@ impl WorktreeLifecycle {
         self.job = Some(job);
     }
 
-    /// Asks for the bases the form wants and takes the answer, which can wait
-    /// for the remote and for GitHub.
+    /// Takes what arrived about the checkouts, and asks what is wanted.
     pub fn reconcile(&mut self, client: &mut LocalReconnectSession) {
         if let Some(reports) = client.take_worktree_summaries() {
-            Arc::make_mut(&mut self.screen.reports).summarize(reports);
+            self.screen.loading = false;
+            if let Ok(reports) = reports {
+                Arc::make_mut(&mut self.screen.reports).summarize(reports);
+            }
         }
-        if let Some(found) = client.take_worktree_pull_requests() {
-            Arc::make_mut(&mut self.screen.reports).find_pull_requests(found.found);
+        if let Some(report) = client.take_worktree_pull_requests() {
+            Arc::make_mut(&mut self.screen.reports).find_pull_requests(report);
         }
         if let Some(request) = &self.reports_wanted
             && client.request_worktree_reports(request)
         {
             self.reports_wanted = None;
         }
-        let answer = client.take_worktree_bases();
-        self.settle_bases(answer, client.worktree_bases_requested());
-        if let Some(fetch) = self.bases_wanted {
-            let trust = client.session().trust().map(|trust| trust.state());
-            if client.request_worktree_bases(fetch) {
-                self.bases_wanted = None;
-            } else if matches!(
-                trust,
-                Some(
-                    TrustState::Untrusted
-                        | TrustState::AwaitingDecision
-                        | TrustState::Blocked
-                        | TrustState::Stopped
-                )
-            ) {
-                // The runtime answers this only for a trusted folder.
-                self.bases_wanted = None;
-                self.accept_bases(Err(RpcError {
-                    code: cate_protocol::RpcErrorCode::Unauthorized,
-                    message: String::new(),
-                }));
-            }
+    }
+
+    /// The bases of the form and the fetch of the list, which block nothing.
+    fn drive_reads(&mut self, client: &LocalReconnectSession, ended: &Arc<Notify>) {
+        if std::mem::take(&mut self.bases_wanted) {
+            let requests = client.repository_requests();
+            self.branches.start(ended, async move {
+                let answer = requests.call::<rpc::ReadWorktreeBases>(&()).await;
+                answer.map_err(|error| error.to_string())
+            });
+            let requests = client.repository_requests();
+            self.pull_requests.start(ended, async move {
+                let answer = requests.call::<rpc::OpenPullRequests>(&()).await;
+                answer.map_err(|error| error.to_string())
+            });
+        }
+        if let Some(answer) = self.branches.take() {
+            self.accept_branches(answer);
+        }
+        if let Some(answer) = self.pull_requests.take() {
+            self.accept_pull_requests(answer);
+        }
+        if std::mem::take(&mut self.fetch_wanted) {
+            let requests = client.repository_requests();
+            self.fetch.start(ended, async move {
+                let request = FetchRemoteRequest { remote: None };
+                requests.call::<rpc::FetchRemote>(&request).await
+            });
+        }
+        if let Some(answer) = self.fetch.take() {
+            self.accept_fetch(answer);
         }
     }
 
-    /// Takes the answer, or asks again when the connection lost the request.
-    fn settle_bases(&mut self, answer: Option<Result<WorktreeBases, RpcError>>, requested: bool) {
-        if self.bases_wanted.is_some() || !self.screen.bases.loading {
-            return;
-        }
+    fn accept_branches(&mut self, answer: Result<WorktreeBases, String>) {
         match answer {
-            Some(answer) => self.accept_bases(answer),
-            None if !requested => self.bases_wanted = Some(false),
-            None => {}
+            Ok(list) => self.screen.bases.list = Some(Arc::new(list)),
+            Err(error) => self.screen.bases.error = Some(error),
         }
+        self.screen.bases.loading = self.pull_requests.running();
     }
 
-    fn accept_bases(&mut self, answer: Result<WorktreeBases, RpcError>) {
+    fn accept_pull_requests(&mut self, answer: Result<Vec<OpenPullRequest>, String>) {
         let bases = &mut self.screen.bases;
-        bases.loading = false;
         match answer {
-            Ok(list) => bases.list = Some(Arc::new(list)),
-            Err(error) => {
-                bases.error = Some(if error.message.is_empty() {
-                    "Could not load branches and pull requests.".into()
-                } else {
-                    error.message
-                });
-            }
+            Ok(list) => bases.pull_requests = Arc::new(list),
+            Err(error) => bases.error = Some(error),
         }
+        bases.loading = self.branches.running();
+    }
+
+    fn accept_fetch(&mut self, answer: Result<(), DocumentTransportError>) {
+        self.screen.fetching = false;
+        self.screen.fetches += 1;
+        self.screen.fetch_failed = match answer {
+            Ok(()) => {
+                self.fetched = Some(Instant::now());
+                false
+            }
+            // Nothing to fetch for: no trust, or no repository.
+            Err(DocumentTransportError::Controller(DocumentConnectionIssue::Remote(
+                RpcError {
+                    code: RpcErrorCode::Unauthorized | RpcErrorCode::Gone,
+                    ..
+                },
+            ))) => false,
+            Err(_) => true,
+        };
+    }
+
+    /// The comparison the repository view is to show, once.
+    pub fn take_review(&mut self) -> Option<BranchReview> {
+        self.review.take()
     }
 
     /// Takes what finished and starts what is queued. It runs beside the
     /// workspace's other work; `ended` wakes the worker for the next call.
     /// Answers whether a Git operation ended, also one that was refused.
     pub fn drive(&mut self, client: &LocalReconnectSession, ended: &Arc<Notify>) -> bool {
+        self.drive_reads(client, ended);
         let mut changed = false;
         match self.running.take() {
             Some(Done::Moved(request, error)) => {
@@ -823,6 +894,10 @@ impl WorktreeLifecycle {
                 self.screen.pull_request = Some((count + 1, url));
                 Ok(())
             }
+            JobResult::Review(review) => {
+                self.review = Some(*review);
+                Ok(())
+            }
             JobResult::Confirm(confirmation) => {
                 self.screen.confirmation = Some(Arc::new(*confirmation));
                 Ok(())
@@ -831,6 +906,7 @@ impl WorktreeLifecycle {
         // The row stays busy only while its confirmation is open.
         if self.screen.confirmation.is_none() {
             self.screen.busy = None;
+            self.screen.discarding = false;
         }
         self.screen.error = outcome.err();
     }
@@ -847,6 +923,7 @@ enum JobResult {
     Done,
     Created(Option<String>),
     PullRequest(String),
+    Review(Box<BranchReview>),
     Confirm(Box<WorktreeConfirmation>),
 }
 
@@ -862,6 +939,10 @@ async fn run(
         Job::CreatePullRequest(id) => create_pull_request(client, document, id.as_ref())
             .await
             .map(JobResult::PullRequest),
+        Job::Pull(id) => pull(client, document, id.as_ref()).await.map(done),
+        Job::Review(id, title) => review(client, document, id.as_ref(), title)
+            .await
+            .map(|review| JobResult::Review(Box::new(review))),
         Job::Update(id) => update(client, document, &id).await.map(done),
         Job::PrepareMerge(id) => prepare_merge(client, document, checkouts, &id)
             .await
@@ -965,6 +1046,42 @@ async fn create_pull_request(
         .await
         .map(|created| created.url)
         .map_err(|error| failed("Creating the pull request", &error))
+}
+
+async fn pull(
+    client: &RepositoryRequests,
+    document: &Document,
+    id: Option<&WorktreeId>,
+) -> Result<(), String> {
+    let request = displayed(client, document, id).await?;
+    client
+        .call::<rpc::PullFastForward>(&request)
+        .await
+        .map_err(|error| failed("Pull", &error))
+}
+
+/// The branch of checkout `id` against the branch work starts from.
+async fn review(
+    client: &RepositoryRequests,
+    document: &Document,
+    id: Option<&WorktreeId>,
+    title: String,
+) -> Result<BranchReview, String> {
+    let shown = displayed(client, document, id).await?;
+    let inventory = client.call::<rpc::ReadWorktreeBases>(&()).await;
+    let bases = inventory.map_err(|error| failed("Reading the branches", &error))?;
+    let mut branches = bases.branches.branches.into_iter();
+    let base = branches
+        .find(|branch| bases.default.as_ref() == Some(&branch.name))
+        .ok_or(NO_BASE)?;
+    Ok(BranchReview {
+        title,
+        checkout: shown.checkout,
+        comparison: BranchComparisonRequest {
+            base: base.commit,
+            target: shown.expected_head,
+        },
+    })
 }
 
 /// Drops the entries at once, as legacy `pruneWorktrees` and

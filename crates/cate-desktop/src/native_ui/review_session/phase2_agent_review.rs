@@ -53,6 +53,7 @@ fn scope(source: Option<PanelId>) -> cate_protocol::agent_rpc::ReviewPromptReque
     cate_protocol::agent_rpc::ReviewPromptRequest {
         checkout: None,
         source,
+        among: None,
     }
 }
 

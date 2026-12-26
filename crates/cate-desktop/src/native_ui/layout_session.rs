@@ -190,6 +190,22 @@ pub(super) fn arrange_canvas(
         .map_err(|_| "The canvas arrangement could not be queued.")
 }
 
+/// One edit of what is on a canvas. An item that is gone by then refuses it.
+pub(super) fn edit_items(
+    client: Option<&mut LocalReconnectSession>,
+    epoch: &EpochId,
+    operations: Vec<Operation>,
+) -> Result<LocalEditId, &'static str> {
+    client
+        .filter(|client| editable_epoch(client) == Some(epoch))
+        .ok_or("The workspace cannot change the canvas right now.")?
+        .submit(Batch {
+            operations,
+            discard: Default::default(),
+        })
+        .map_err(|_| "The canvas change could not be queued.")
+}
+
 pub(super) fn change_shared_border(
     client: Option<&mut LocalReconnectSession>,
     change: CanvasSharedResize,
@@ -372,6 +388,8 @@ fn dock_edit_allowed(document: &Document, operation: &Operation) -> bool {
                 && panel.kind != PanelKind::Surface
                 && fresh_panel(document, panel)
         }
+        // A worktree's name or color, which applies only to the record seen.
+        Operation::CompareWorktree { .. } => true,
         // A tab menu Rename.
         Operation::SetTitle { id, title } => {
             kind(id).is_some() && super::terminal_caption_session::valid_caption(title)

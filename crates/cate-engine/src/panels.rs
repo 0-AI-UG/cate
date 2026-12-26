@@ -67,7 +67,15 @@ impl PanelDocumentGuard {
         struct PendingWorktrees;
         impl DocumentGuard for PendingWorktrees {
             fn check(&self, change: Change<'_>) -> Result<(), DocumentError> {
-                if change.before.worktrees == change.after.worktrees {
+                // A person's name and color for one are the clients' to
+                // write; which there are and where is the runtime's.
+                let (before, after) = (&change.before.worktrees, &change.after.worktrees);
+                let same = before.len() == after.len()
+                    && before
+                        .iter()
+                        .zip(after)
+                        .all(|((id, old), (now, new))| id == now && old.same_lifecycle(new));
+                if same {
                     Ok(())
                 } else {
                     Err(DocumentError::InvalidOperation(
@@ -405,5 +413,51 @@ mod tests {
         assert_eq!(buffer("/elsewhere", Some(&id)), None);
         let unknown = WorktreeId::new("unknown").unwrap();
         assert_eq!(buffer("/repo", Some(&unknown)), None);
+    }
+
+    #[test]
+    fn a_client_names_and_colors_a_worktree_but_does_not_move_or_add_one() {
+        let guard = PanelDocumentGuard::stateless().unwrap();
+        let id = WorktreeId::new("feature").unwrap();
+        let record = Worktree {
+            path: "/repo/.cate/worktrees/feature".into(),
+            color: "green".into(),
+            label: None,
+            pr_number: None,
+            status: WorktreeStatus::Ready,
+        };
+        let mut before = Document::default();
+        before.worktrees.insert(id.clone(), record.clone());
+        let allows = |after: &Document| {
+            let none = BTreeSet::new();
+            guard
+                .check(Change {
+                    before: &before,
+                    after,
+                    removed: &none,
+                    replaced: &none,
+                    discard: &BTreeMap::new(),
+                })
+                .is_ok()
+        };
+        let changed = |edit: fn(&mut Worktree)| {
+            let mut after = before.clone();
+            edit(after.worktrees.get_mut(&id).unwrap());
+            after
+        };
+        assert!(allows(&changed(|worktree| worktree.color = "red".into())));
+        assert!(allows(&changed(
+            |worktree| worktree.label = Some("Pay".into())
+        )));
+        assert!(!allows(
+            &changed(|worktree| worktree.path = "/other".into())
+        ));
+        assert!(!allows(&changed(|worktree| worktree.pr_number = Some(7))));
+        let mut added = before.clone();
+        added
+            .worktrees
+            .insert(WorktreeId::new("other").unwrap(), record);
+        assert!(!allows(&added));
+        assert!(!allows(&Document::default()));
     }
 }

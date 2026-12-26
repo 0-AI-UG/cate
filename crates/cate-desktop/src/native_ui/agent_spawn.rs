@@ -137,14 +137,19 @@ impl AgentSpawnScreen {
         )
     }
 
+    /// The lines the agent of a panel changed, when it changed any.
+    pub fn panel_lines(&self, panel: &PanelId) -> Option<&SourceLines> {
+        self.changed_lines
+            .iter()
+            .find(|lines| lines.source == *panel)
+    }
+
     /// The lines an agent terminal session changed, when it changed any.
     pub fn changed_lines(
         &self,
         session: &cate_protocol::terminal_rpc::SessionId,
     ) -> Option<&SourceLines> {
-        self.changed_lines
-            .iter()
-            .find(|lines| lines.source == session.panel)
+        self.panel_lines(&session.panel)
     }
 }
 

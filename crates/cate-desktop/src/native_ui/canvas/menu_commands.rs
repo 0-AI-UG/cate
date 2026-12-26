@@ -275,7 +275,7 @@ impl WorkspaceCanvas {
     /// one selected, else the panel last pressed in the one selected node, else
     /// its shown tab.
     pub(in crate::native_ui) fn focused_panel(&self) -> Option<PanelId> {
-        let selected = self.selection.first().filter(|_| self.selection.len() == 1);
+        let selected = self.sole_node();
         focused_panel(
             self.terminal_focus.as_ref(),
             self.dock_state.surface_focus.as_ref(),

@@ -4,8 +4,9 @@ use cate_protocol::{
     RpcErrorCode,
     file_rpc::FilePath,
     repository_rpc::{
-        LinkedCheckout, OpenPullRequest, ReadWorktreeBases, StartWorktree, StartWorktreeRequest,
-        StartedWorktree, WorktreeBase, WorktreeBases, WorktreeBasesRequest,
+        FetchRemote, FetchRemoteRequest, LinkedCheckout, OpenPullRequest, OpenPullRequests,
+        ReadWorktreeBases, StartWorktree, StartWorktreeRequest, StartedWorktree, WorktreeBase,
+        WorktreeBases,
     },
 };
 use std::{fs, path::PathBuf};
@@ -23,8 +24,8 @@ fn branch(name: &str) -> WorktreeBase {
     WorktreeBase::Branch(FilePath::Utf8(name.into()))
 }
 
-async fn bases(workspace: &mut Workspace, fetch: bool) -> WorktreeBases {
-    call::<ReadWorktreeBases>(&mut workspace.peer, &WorktreeBasesRequest { fetch }).await
+async fn bases(workspace: &mut Workspace) -> WorktreeBases {
+    call::<ReadWorktreeBases>(&mut workspace.peer, &()).await
 }
 
 /// The folder of a started worktree.
@@ -127,11 +128,14 @@ fn a_worktree_starts_from_a_fetched_branch() {
                 })
                 .collect()
         };
-        let known = names(&bases(&mut workspace, false).await);
+        let known = names(&bases(&mut workspace).await);
         assert_eq!(known, ["refs/heads/main", "refs/remotes/origin/main"]);
-        let fetched = bases(&mut workspace, true).await;
+        let origin = FetchRemoteRequest { remote: None };
+        call::<FetchRemote>(&mut workspace.peer, &origin).await;
+        let fetched = bases(&mut workspace).await;
         assert!(names(&fetched).contains(&"refs/remotes/origin/topic".to_owned()));
-        assert!(fetched.pull_requests.is_empty());
+        let listed = call::<OpenPullRequests>(&mut workspace.peer, &()).await;
+        assert!(listed.is_empty(), "no gh, no pull requests");
 
         let remote = request("from remote", branch("refs/remotes/origin/topic"));
         let started = call::<StartWorktree>(&mut workspace.peer, &remote).await;
@@ -193,7 +197,7 @@ fn the_users_gh_lists_and_checks_out_a_pull_request() {
         assert!(error.message.contains("GitHub CLI (gh)"), "{error:?}");
 
         install_program(&workspace.home.join("bin"), "gh", GH);
-        let listed = bases(&mut workspace, false).await.pull_requests;
+        let listed = call::<OpenPullRequests>(&mut workspace.peer, &()).await;
         let [first, second] = listed.as_slice() else {
             panic!("{listed:?}");
         };
@@ -241,7 +245,8 @@ fn an_untrusted_workspace_starts_no_worktree() {
         install_program(&workspace.home.join("bin"), "gh", GH);
         let peer = &mut workspace.peer;
         for error in [
-            refused::<ReadWorktreeBases>(peer, &WorktreeBasesRequest { fetch: true }).await,
+            refused::<ReadWorktreeBases>(peer, &()).await,
+            refused::<OpenPullRequests>(peer, &()).await,
             refused::<StartWorktree>(peer, &request("topic", WorktreeBase::Head)).await,
             refused::<StartWorktree>(peer, &request("pr", WorktreeBase::PullRequest(7))).await,
         ] {

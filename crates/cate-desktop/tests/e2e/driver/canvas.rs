@@ -60,7 +60,7 @@ fn going_back_to_a_start_page_puts_the_keyboard_in_its_address_field() {
         }),
         ("Next Panel", |app| app.key("ctrl-tab")),
         ("Enter on the selected panel", |app| {
-            app.key("cmd-down");
+            app.key("cmd-left");
             app.key("enter");
         }),
         ("Reveal", |app| app.click("AXButton", "Reveal Browser")),
@@ -161,7 +161,7 @@ fn a_press_on_a_start_page_selected_with_an_arrow_key_focuses_its_address() {
     standing_still(&mut app, "Untitled");
     app.click("AXRadioButton", "Untitled");
     address_focused(&mut app, false, "a press on Files");
-    app.key("cmd-down");
+    app.key("cmd-left");
     standing_still(&mut app, "Browser");
     address_focused(&mut app, false, "the arrow key");
     press_start_page(&mut app);

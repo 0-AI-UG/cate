@@ -128,12 +128,11 @@ struct MacOSWindowProbe {
                                 "desktop-browser-title-drag", "desktop-browser-address-drag", "desktop-browser-tab-close",
                                 "desktop-browser-concurrent"]
             let workspaceModes = ["desktop-files", "desktop-file-drop", "desktop-canvas-drop", "desktop-browser-library",
-                                  "desktop-canvas-worktrees",
                                   "desktop-remote-picker", "desktop-shell"] + browserModes
             let extendedWorkspaceModes = ["desktop-review", "desktop-pdf", "desktop-app-shell"]
             if let mode = args.first, args.count == (extendedWorkspaceModes.contains(mode) ? 5 : workspaceModes.contains(mode) ? 4 : 3),
                ["desktop-live-agent",
-                "desktop-canvas-worktrees", "desktop-files", "desktop-pdf", "desktop-file-drop", "desktop-canvas-drop", "desktop-browser-library",
+                "desktop-files", "desktop-pdf", "desktop-file-drop", "desktop-canvas-drop", "desktop-browser-library",
                 "desktop-review", "desktop-relations", "desktop-dock", "desktop-warnings",
                 "desktop-remote-picker",
                 "desktop-shell", "desktop-app-shell"].contains(mode) ||
@@ -156,9 +155,6 @@ struct MacOSWindowProbe {
                 } else if args[0] == "desktop-remote-picker" {
                     try await MacOSProbeInput.verifyRemotePicker(pid: pid, report: report,
                         workspace: URL(fileURLWithPath: args[3], isDirectory: true))
-                } else if args[0] == "desktop-canvas-worktrees" {
-                    try await MacOSProbeInput.verifyCanvasWorktrees(
-                        pid: pid, report: report, workspace: URL(fileURLWithPath: args[3], isDirectory: true))
                 } else if args[0] == "desktop-files" {
                     let workspace = URL(fileURLWithPath: args[3], isDirectory: true)
                     try await MacOSProbeInput.verifyFiles(

@@ -2,11 +2,17 @@
 //! docks. Rectangles here are in whatever space the caller lays out in; the
 //! desktop passes logical screen points.
 
+mod areas;
+mod curve;
 mod dock_frames;
 mod drop;
+mod geometry;
 mod minimap;
+mod model;
 mod placement;
 
+pub use areas::{area_at, area_chain, area_of_rect, is_within_area, largest_first, parent_area};
+pub use curve::{ConnectionCurve, PAIR_BEND, beside, normal, opposite};
 pub use dock_frames::{
     DockFrames, SPLIT_DIVIDER, SplitHandle, StackFrame, can_split_stack, dock_frames,
     dock_frames_with, resize_split,
@@ -17,9 +23,11 @@ pub use drop::{
     window_edge_drop,
 };
 pub use minimap::Minimap;
+pub use model::PlacementSource;
 pub use placement::{
-    MAX_PLACEMENTS, PLACEMENT_GAP, PlacementContext, PlacementPlan, find_free_position,
-    nudge_to_free, plan_placement, recommend_placements,
+    CanvasSpace, MAX_PLACEMENTS, PLACEMENT_GAP, PlacementContext, PlacementHints, PlacementPlan,
+    RegionGrowth, Spot, best_spot, find_free_position, new_node_spot, nudge_to_free,
+    plan_placement, recommend_placements,
 };
 
 /// Distance between canvas grid lines, in canvas units.

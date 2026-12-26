@@ -163,5 +163,4 @@ pub static CATALOG: &[SettingDef] = &[
     )),
     // Relations and repository (workspace).
     def!("panelRelationsEnabled", Workspace, true),
-    def!("closeWorktreePanelsOnDelete", Workspace, true),
 ];

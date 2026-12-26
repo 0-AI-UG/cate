@@ -3,6 +3,7 @@ use clap::{Arg, ArgAction, Command};
 use std::{collections::BTreeMap, process::ExitCode};
 
 mod browser_page;
+mod canvas;
 #[cfg(test)]
 mod named_commands;
 mod panel;
@@ -64,6 +65,11 @@ enum Input {
     PanelCreate(api::PanelCreateRequest),
     PanelClose(api::PanelCloseRequest),
     PanelTitle(api::PanelTitleRequest),
+    NoteAdd(api::NoteAddRequest),
+    NoteEdit(api::NoteEditRequest),
+    NoteRemove(api::NoteRemoveRequest),
+    NoteList,
+    AreaList,
     BrowserTabs(api::BrowserTabsRequest),
     BrowserEdit(api::BrowserEditRequest),
     BrowserDrive(api::BrowserDriveRequest),
@@ -108,6 +114,9 @@ enum Output {
     PanelCreated(api::PanelCreated),
     PanelsClosed(api::PanelsClosed),
     PanelTitled(api::PanelTitled),
+    NoteNamed(api::NoteNamed),
+    NoteList(Vec<api::NoteRow>),
+    AreaList(Vec<api::AreaRow>),
     BrowserTabs(api::BrowserTabsReply),
     BrowserEdit(api::BrowserEditReply),
     BrowserDrive(api::BrowserDriveReply),
@@ -226,6 +235,13 @@ impl Output {
             }
             Self::PanelTitled(r) => {
                 serde_json::to_string(&serde_json::json!({ "panelId": r.panel, "title": r.title }))
+            }
+            Self::NoteNamed(r) => serde_json::to_string(&serde_json::json!({ "noteId": r.note })),
+            Self::NoteList(rows) => {
+                serde_json::to_string(&rows.iter().map(canvas::note_json).collect::<Vec<_>>())
+            }
+            Self::AreaList(rows) => {
+                serde_json::to_string(&rows.iter().map(canvas::area_json).collect::<Vec<_>>())
             }
             Self::BrowserTabs(r) => serde_json::to_string(r),
             Self::BrowserEdit(r) => serde_json::to_string(r),
@@ -526,6 +542,9 @@ impl Output {
             Self::PanelTitled(r) => {
                 println!("panelId  {}\ntitle    {}", r.panel.as_str(), r.title);
             }
+            Self::NoteNamed(r) => println!("noteId  {}", r.note.as_str()),
+            Self::NoteList(rows) => println!("{}", canvas::note_table(rows)),
+            Self::AreaList(rows) => println!("{}", canvas::area_table(rows)),
             Self::BrowserTabs(r) => match &r.outcome {
                 api::BrowserTabsOutcome::Listed {
                     panel: p,
@@ -673,6 +692,14 @@ fn serve_command() -> Command {
     Command::new("serve").about("Serve a workspace (not available on this platform)")
 }
 
+/// A command of two words (`note add`) as its parent and its own name.
+fn nested(words: &'static str) -> (Option<&'static str>, &'static str) {
+    match words.split_once(' ') {
+        Some((parent, action)) => (Some(parent), action),
+        None => (None, words),
+    }
+}
+
 fn commands() -> Command {
     let mut root = Command::new("cate")
         .version(cate_model::PRODUCT_VERSION)
@@ -686,11 +713,13 @@ fn commands() -> Command {
         )
         .subcommand(serve_command());
     let mut groups = BTreeMap::new();
+    // Commands of three words, such as `browser tab list`.
     for spec in api::COMMANDS {
         let group = groups
             .remove(spec.words[0])
             .unwrap_or_else(|| Command::new(spec.words[0]).subcommand_required(true));
-        let mut command = Command::new(spec.words[1]).about(spec.help).arg(json_arg());
+        let (parent, action) = nested(spec.words[1]);
+        let mut command = Command::new(action).about(spec.help).arg(json_arg());
         match spec.arguments {
             arguments @ (api::ApiArguments::BrowserClick
             | api::ApiArguments::BrowserSnapshot
@@ -710,7 +739,10 @@ fn commands() -> Command {
             | api::ApiArguments::BrowserDialog
             | api::ApiArguments::BrowserConsole
             | api::ApiArguments::BrowserNetwork
-            | api::ApiArguments::BrowserViewport) => {
+            | api::ApiArguments::BrowserViewport
+            | api::ApiArguments::BrowserResize
+            | api::ApiArguments::BrowserDownload
+            | api::ApiArguments::BrowserDownloads) => {
                 command = browser_page::arguments(command, arguments);
             }
             api::ApiArguments::AgentPrompts
@@ -803,6 +835,13 @@ fn commands() -> Command {
                             .trailing_var_arg(true),
                     );
             }
+            api::ApiArguments::NoteList
+            | api::ApiArguments::NoteAdd
+            | api::ApiArguments::NoteEdit
+            | api::ApiArguments::NoteRemove
+            | api::ApiArguments::AreaList => {
+                command = canvas::arguments(command, spec.arguments);
+            }
             api::ApiArguments::PanelSet
             | api::ApiArguments::PanelClear
             | api::ApiArguments::PanelCreate
@@ -837,7 +876,10 @@ fn commands() -> Command {
                             .required(true)
                             .help("Tab to make active"),
                     ),
-                    _ => command.arg(tab.help("Tab to close (default: the active one)")),
+                    _ => command.arg(
+                        tab.long(None::<&str>)
+                            .help("Tab to close (default: the active one)"),
+                    ),
                 };
             }
             api::ApiArguments::BrowserBack
@@ -1084,34 +1126,25 @@ fn commands() -> Command {
                 }
             }
         }
-        groups.insert(spec.words[0], group.subcommand(command));
+        let group = match parent {
+            None => group.subcommand(command),
+            Some(parent) if group.find_subcommand(parent).is_some() => {
+                group.mut_subcommand(parent, |parent| parent.subcommand(command))
+            }
+            Some(parent) => {
+                let parent = Command::new(parent).subcommand_required(true);
+                group.subcommand(parent.subcommand(command))
+            }
+        };
+        groups.insert(spec.words[0], group);
+    }
+    if let Some(canvas) = groups.remove("canvas") {
+        groups.insert("canvas", canvas.about(api::CANVAS_HELP));
     }
     for group in groups.into_values() {
         root = root.subcommand(group);
     }
     help_width(root)
-}
-
-/// Legacy `cate browser tab list|new|select|close [tN]` as the flat
-/// `tabs`, `new-tab`, `select-tab` and `close-tab` commands.
-fn grouped_browser_tab_arguments(mut argv: Vec<std::ffi::OsString>) -> Vec<std::ffi::OsString> {
-    let word = |argv: &[std::ffi::OsString], index: usize| {
-        argv.get(index)
-            .and_then(|word| word.to_str())
-            .map(str::to_owned)
-    };
-    if word(&argv, 1).as_deref() != Some("browser") || word(&argv, 2).as_deref() != Some("tab") {
-        return argv;
-    }
-    let flat = match word(&argv, 3).as_deref() {
-        Some("list") => "tabs",
-        Some("new") => "new-tab",
-        Some("select") => "select-tab",
-        Some("close") => "close-tab",
-        _ => return argv,
-    };
-    argv.splice(2..4, [std::ffi::OsString::from(flat)]);
-    argv
 }
 
 /// A tab as `tab list` prints it (`t2`) or its bare number.
@@ -1126,8 +1159,7 @@ fn browser_tab_handle(value: &str) -> Result<u64, String> {
 }
 
 fn main() -> ExitCode {
-    let args =
-        commands().get_matches_from(grouped_browser_tab_arguments(std::env::args_os().collect()));
+    let args = commands().get_matches();
     let (name, matches) = args.subcommand().expect("required command");
     if name == AGENT_HOOK_COMMAND {
         return match relay_agent_hook() {
@@ -1163,9 +1195,13 @@ fn main() -> ExitCode {
         }
     }
     let (action, args) = matches.subcommand().expect("required action");
+    let (parent, (action, args)) = match args.subcommand() {
+        Some(nested) => (Some(action), nested),
+        None => (None, (action, args)),
+    };
     let spec = api::COMMANDS
         .iter()
-        .find(|c| c.words == [name, action])
+        .find(|c| c.words[0] == name && nested(c.words[1]) == (parent, action))
         .expect("declared command");
     let input = match spec.arguments {
         arguments @ (api::ApiArguments::BrowserClick
@@ -1185,7 +1221,9 @@ fn main() -> ExitCode {
         | api::ApiArguments::BrowserUpload
         | api::ApiArguments::BrowserDialog
         | api::ApiArguments::BrowserConsole
-        | api::ApiArguments::BrowserNetwork) => {
+        | api::ApiArguments::BrowserNetwork
+        | api::ApiArguments::BrowserDownload
+        | api::ApiArguments::BrowserDownloads) => {
             let actions = match browser_page::actions(args, arguments) {
                 Ok(actions) => actions,
                 Err(problem) => {
@@ -1212,8 +1250,12 @@ fn main() -> ExitCode {
                 _ => Input::BrowserDrives(requests),
             }
         }
-        api::ApiArguments::BrowserViewport => {
-            let request = match browser_page::viewport(args) {
+        arguments @ (api::ApiArguments::BrowserViewport | api::ApiArguments::BrowserResize) => {
+            let edit = match arguments {
+                api::ApiArguments::BrowserResize => browser_page::resize(args),
+                _ => browser_page::viewport(args),
+            };
+            let request = match edit {
                 Ok(action) => api::BrowserEditRequest {
                     target: args.get_one::<String>(api::TARGET_ARG).cloned(),
                     action,
@@ -1224,7 +1266,7 @@ fn main() -> ExitCode {
                 }
             };
             if !request.valid() {
-                eprintln!("cate: invalid target selector or viewport size");
+                eprintln!("cate: invalid target selector or size");
                 return ExitCode::FAILURE;
             }
             Input::BrowserEdit(request)
@@ -1658,6 +1700,17 @@ fn main() -> ExitCode {
                 }
             }
         }
+        api::ApiArguments::NoteList
+        | api::ApiArguments::NoteAdd
+        | api::ApiArguments::NoteEdit
+        | api::ApiArguments::NoteRemove
+        | api::ApiArguments::AreaList => match canvas::input(args, spec.arguments) {
+            Some(input) => input,
+            None => {
+                eprintln!("cate: invalid note id or text");
+                return ExitCode::FAILURE;
+            }
+        },
         api::ApiArguments::PanelSet
         | api::ApiArguments::PanelClear
         | api::ApiArguments::PanelCreate
@@ -2623,6 +2676,34 @@ mod native {
                                 .await?;
                         Ok(Output::PanelTitled(reply))
                     }
+                    Input::NoteAdd(request) => {
+                        let reply =
+                            call::<api::AddNote>(&mut read, &mut write, &mut next, &request)
+                                .await?;
+                        Ok(Output::NoteNamed(reply))
+                    }
+                    Input::NoteEdit(request) => {
+                        let reply =
+                            call::<api::EditNote>(&mut read, &mut write, &mut next, &request)
+                                .await?;
+                        Ok(Output::NoteNamed(reply))
+                    }
+                    Input::NoteRemove(request) => {
+                        let reply =
+                            call::<api::RemoveNote>(&mut read, &mut write, &mut next, &request)
+                                .await?;
+                        Ok(Output::NoteNamed(reply))
+                    }
+                    Input::NoteList => {
+                        let rows =
+                            call::<api::ListNotes>(&mut read, &mut write, &mut next, &()).await?;
+                        Ok(Output::NoteList(rows))
+                    }
+                    Input::AreaList => {
+                        let rows =
+                            call::<api::ListAreas>(&mut read, &mut write, &mut next, &()).await?;
+                        Ok(Output::AreaList(rows))
+                    }
                     Input::BrowserEdit(request) => {
                         let reply = call::<api::BrowserEdit>(
                             &mut read, &mut write, &mut next, &request,
@@ -2632,7 +2713,7 @@ mod native {
                             io::Error::new(
                                 e.kind(),
                                 format!(
-                                    "browser edit result unavailable ({e}); check cate browser tabs"
+                                    "browser edit result unavailable ({e}); check cate browser tab list"
                                 ),
                             )
                         })?;

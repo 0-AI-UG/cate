@@ -21,10 +21,10 @@ pub(super) use flyout::{Slide, attached, beside, popup_height};
 pub(super) use hover::{Does, Due, HoverIntent, HoverPart, Leave, Next};
 pub(super) use icons::{Assets, Glyph};
 pub(super) use keys::{kbd, keys_of};
-pub(super) use list_nav::digit_of;
+pub(super) use list_nav::{ListKey, ListNav, digit_of};
 pub(super) use menu::{
-    At, Bar, Menu, MenuButton, MenuRow, Picked, RowIcon, active_row, close_menu, in_field,
-    install_menus, menu_covers, menu_open, menu_shows, select, show_choices, show_flyout,
+    At, Bar, Menu, MenuButton, MenuList, MenuRow, Picked, RowIcon, active_row, close_menu,
+    in_field, install_menus, menu_covers, menu_open, menu_shows, select, show_choices, show_flyout,
     show_menu, top_layer, update_menu,
 };
 #[cfg(test)]
@@ -35,10 +35,7 @@ pub(super) use theme::{
 };
 pub(super) use tip::{Tip, Tipped};
 #[allow(unused_imports, reason = "only the sample menus use them so far")]
-pub(super) use {
-    controls::slider,
-    menu::{MenuList, MenuView},
-};
+pub(super) use {controls::slider, menu::MenuView};
 
 use gpui_kit::{Bounds, Pixels, Point, Window};
 

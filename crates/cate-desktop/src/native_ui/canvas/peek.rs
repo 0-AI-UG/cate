@@ -4,9 +4,9 @@
 //! it back; a reveal meanwhile keeps it.
 
 use super::{WorkspaceCanvas, camera::Place, reveal::RevealPlan};
-use cate_model::{CanvasId, DockId, NodeId, PanelId};
+use cate_model::{CanvasId, CanvasThings, DockId, NodeId, PanelId};
 use gpui_kit::{Context, Window};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 type Tabs = BTreeMap<DockId, PanelId>;
 
@@ -23,7 +23,7 @@ pub(super) struct Peek {
 #[derive(Clone)]
 struct Before {
     canvas: Option<CanvasId>,
-    selection: BTreeSet<NodeId>,
+    selection: CanvasThings,
     revealed: Option<(NodeId, PanelId)>,
     terminal_focus: Option<PanelId>,
 }
@@ -77,7 +77,7 @@ impl WorkspaceCanvas {
             tabs: self.active_tabs.clone(),
             before: Before {
                 canvas: self.canvas.clone(),
-                selection: self.selection.clone(),
+                selection: self.selected_things(),
                 revealed: self.dock_state.revealed.clone(),
                 terminal_focus: self.terminal_focus.clone(),
             },
@@ -95,7 +95,7 @@ impl WorkspaceCanvas {
             .is_none_or(|id| self.document.canvases.contains_key(id))
         {
             self.show_peeked_canvas(saved.before.canvas);
-            self.selection = saved.before.selection;
+            self.select_things(saved.before.selection);
             self.dock_state.revealed = saved.before.revealed;
             self.terminal_focus = saved.before.terminal_focus;
             self.return_at_once(saved.place);
@@ -123,7 +123,7 @@ impl WorkspaceCanvas {
             None => (
                 Before {
                     canvas: self.canvas.clone(),
-                    selection: self.selection.clone(),
+                    selection: self.selected_things(),
                     revealed: self.dock_state.revealed.clone(),
                     terminal_focus: self.terminal_focus.clone(),
                 },
@@ -178,7 +178,7 @@ impl WorkspaceCanvas {
                 .is_none_or(|canvas| self.document.canvases.contains_key(canvas))
         {
             self.show_peeked_canvas(before.canvas);
-            self.selection = before.selection;
+            self.select_things(before.selection);
             self.dock_state.revealed = before.revealed;
             self.terminal_focus = before.terminal_focus;
         }

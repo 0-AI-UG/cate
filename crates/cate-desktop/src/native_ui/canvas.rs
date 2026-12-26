@@ -53,6 +53,7 @@ mod editor_close;
 mod editor_panel;
 mod flyouts;
 pub(super) mod grid;
+mod items;
 mod keep_awake;
 mod layout_history;
 mod menu_commands;
@@ -146,7 +147,8 @@ pub(super) struct WorkspaceCanvas {
     relations_enabled: bool,
     wallpaper: Option<Arc<RenderImage>>,
     /// Settings › Canvas: new panels wait for a picked spot.
-    placement_picker: bool,
+    /// How many spots something new can be put at (Settings › Canvas).
+    placement_spots: usize,
     /// The terminal whose connected context is previewed.
     agent_context_preview: Option<PanelId>,
     /// The terminal whose agent changes Review never opened.
@@ -286,7 +288,7 @@ impl WorkspaceCanvas {
             grid_style: Default::default(),
             relations_enabled: true,
             wallpaper: None,
-            placement_picker: true,
+            placement_spots: cate_model::canvas::MAX_PLACEMENTS,
             agent_context_preview: None,
             agent_changes_failed: None,
             agents: Arc::default(),
@@ -345,6 +347,44 @@ impl WorkspaceCanvas {
         view
     }
 
+    /// The dock of a closed node, drawn from what it showed.
+    fn render_leaving(
+        &mut self,
+        exit: &node_motion::Exit,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let Some(held) = &exit.held else {
+            return Vec::new();
+        };
+        let document = std::mem::replace(&mut self.document, Arc::clone(&held.document));
+        let terminals = std::mem::replace(&mut self.terminals, Arc::clone(&held.terminals));
+        let review = std::mem::replace(&mut self.review, Arc::clone(&held.review));
+        let views = std::mem::replace(&mut self.files_views, held.files_views.clone());
+        let sidebars = std::mem::replace(&mut self.files_sidebars, held.files_sidebars.clone());
+        let mut shown = Vec::new();
+        self.active_panels(&exit.node.dock, &mut shown);
+        let terminal = |panel: &&PanelId| {
+            let record = self.document.panels.get(*panel);
+            record.is_some_and(|record| record.kind == PanelKind::Terminal)
+        };
+        let shown_terminals: BTreeSet<PanelId> =
+            shown.into_iter().filter(terminal).cloned().collect();
+        let browsers = BTreeSet::new();
+        let bodies = node_dock::NodeBodies {
+            terminals: &shown_terminals,
+            browsers: &browsers,
+            window,
+        };
+        let drawn = self.render_node_dock(&exit.id, &exit.node, exit.node.rect, &bodies, cx);
+        self.document = document;
+        self.terminals = terminals;
+        self.review = review;
+        self.files_views = views;
+        self.files_sidebars = sidebars;
+        drawn
+    }
+
     pub fn update_workspace(
         &mut self,
         document: &CanvasDocument,
@@ -386,6 +426,22 @@ impl WorkspaceCanvas {
         }
         self.windows = Arc::clone(&document.windows);
         if document_changed {
+            let closed = self.document.panels.keys();
+            if closed
+                .into_iter()
+                .any(|panel| !document.document.panels.contains_key(panel))
+            {
+                // Closing nodes keep their content while they fade.
+                let (shown, terminals, review) = (&self.document, &self.terminals, &self.review);
+                let (views, sidebars) = (&self.files_views, &self.files_sidebars);
+                self.dock_state.node_motion.hold(|| node_motion::Held {
+                    document: Arc::clone(shown),
+                    terminals: Arc::clone(terminals),
+                    review: Arc::clone(review),
+                    files_views: views.clone(),
+                    files_sidebars: sidebars.clone(),
+                });
+            }
             self.document = Arc::clone(&document.document);
             self.browser_open_focus
                 .retain(|panel, _| self.document.panels.contains_key(panel));
@@ -487,6 +543,7 @@ impl WorkspaceCanvas {
         } else {
             self.selection.clear();
         }
+        self.reconcile_items();
     }
 
     fn select_canvas(&mut self, canvas: Option<CanvasId>) {
@@ -506,6 +563,7 @@ impl WorkspaceCanvas {
             self.browser_chrome.addresses = Default::default();
             self.terminal_caption = None;
             self.node_drag = None;
+            self.dock_state.items = Default::default();
             self.selection.clear();
             self.terminal_focus = None;
             self.terminal_keys.observe(None);
@@ -527,7 +585,7 @@ impl WorkspaceCanvas {
     fn select_node(&mut self, node: Option<NodeId>) {
         self.dock_state.revealed = None;
         self.dock_state.only_selected = false;
-        self.selection.clear();
+        self.clear_canvas_selection();
         if let Some(node) = &node {
             self.dock_state.node_order.raise(node);
         }
@@ -602,8 +660,13 @@ impl WorkspaceCanvas {
         }
     }
 
+    /// Without the picker the best spot is taken.
     pub fn update_placement_picker(&mut self, enabled: bool) {
-        self.placement_picker = enabled;
+        self.placement_spots = if enabled {
+            cate_model::canvas::MAX_PLACEMENTS
+        } else {
+            1
+        };
     }
 
     pub(super) fn update_grid_style(
@@ -1438,6 +1501,8 @@ impl WorkspaceCanvas {
         self.apply_file_open(window, cx);
         self.apply_pull_request_panels(window, cx);
         self.focus_placement(window, cx);
+        self.follow_selection(window, cx);
+        self.write_in_new_item(window, cx);
         // A detached window holding the keyboard syncs it as it draws.
         let active_window = cx.active_window();
         let detached_active = active_window.is_some_and(|active| {
@@ -1478,6 +1543,7 @@ impl WorkspaceCanvas {
         let primary = cx.theme().primary;
         let node_background = cx.cate().app.node_active;
         let node_dim = cx.cate().app.node_dim;
+        let canvas_background = cx.cate().app.canvas;
         let document = Arc::clone(&self.document);
         let Some(canvas) = self
             .canvas
@@ -1533,16 +1599,19 @@ impl WorkspaceCanvas {
                     view.begin_background_drag(event, window, cx);
                 }),
             )
-            .on_click(cx.listener(|view, event: &ClickEvent, _, cx| {
+            .on_click(cx.listener(|view, event: &ClickEvent, window, cx| {
                 // GPUI can generate a click on the focused canvas from Enter or Space.
                 if event.is_keyboard() || std::mem::take(&mut view.dock_state.suppress_click) {
+                    return;
+                }
+                if view.click_floor(event, window, cx) {
                     return;
                 }
                 view.terminal_focus = None;
                 view.terminal_keys.observe(None);
                 view.terminal_ime.observe(None);
-                let changed = !view.selection.is_empty() || view.focused_checkout().is_some();
-                view.selection.clear();
+                let changed = view.selection_size() > 0 || view.focused_checkout().is_some();
+                view.clear_canvas_selection();
                 view.focus_checkout(None);
                 // A terminal selection stays, as xterm's did, so Copy still
                 // takes it once the user comes back to the node.
@@ -1570,7 +1639,8 @@ impl WorkspaceCanvas {
             let preview = |id: &NodeId| previews.get(id).copied();
             let relations = self.render_relations(canvas, &previews, window, cx);
             scene = scene.children(relations.pointer);
-            let mut world: Vec<AnyElement> = relations.lines.into_iter().collect();
+            let mut world = self.render_areas(cx);
+            world.extend(relations.lines);
             world.extend(relations.controls);
             let mut projected: Vec<_> = viewport
                 .projected_node_rects(canvas, preview)
@@ -1660,7 +1730,7 @@ impl WorkspaceCanvas {
                 let frame = self.dock_state.node_motion.frame(id, rect, now);
                 let emphasis = match node_dock::NodeEmphasis::of(
                     self.selection.contains(id),
-                    self.selection.len(),
+                    self.selection_size(),
                 ) {
                     node_dock::NodeEmphasis::Idle if relations.connected.contains(id) => {
                         node_dock::NodeEmphasis::Connected
@@ -1707,8 +1777,7 @@ impl WorkspaceCanvas {
                 }
                 viewed.extend(titles.iter().map(|(panel, _)| (*panel).clone()));
                 viewed.extend(shown.into_iter().cloned());
-                let opacity =
-                    self.dock_state.node_motion.opacity(id, now) * if recedes { 0.5 } else { 1.0 };
+                let opacity = self.dock_state.node_motion.opacity(id, now);
                 let bodies = node_dock::NodeBodies {
                     terminals: &terminals,
                     browsers: &demanded_browsers,
@@ -1752,34 +1821,54 @@ impl WorkspaceCanvas {
                                 })
                                 .children(self.node_resize_handles(id, rect, cx)),
                         )
+                        // Over all of it, so that the canvas does not show
+                        // through its content. It takes no presses.
+                        .when(recedes, |frame| {
+                            frame.child(
+                                div()
+                                    .absolute()
+                                    .inset_0()
+                                    .bg(canvas_background.opacity(0.5)),
+                            )
+                        })
                         .into_any_element(),
                 )
             }));
-            // Closed nodes' frames, leaving.
-            world.extend(
-                self.dock_state
-                    .node_motion
-                    .exits(now)
-                    .into_iter()
-                    .filter_map(|exit| {
-                        scene_rect(viewport, exit.rect, width, height)?;
-                        let rect = exit.rect;
-                        Some(
+            // Closed nodes, leaving with what they showed.
+            for exit in self.dock_state.node_motion.exits(now) {
+                if scene_rect(viewport, exit.rect, width, height).is_none() {
+                    continue;
+                }
+                let (rect, inner) = (exit.rect, exit.node.rect);
+                let content = self.render_leaving(&exit, window, cx);
+                world.push(
+                    div()
+                        .absolute()
+                        .left(px(rect.x as f32))
+                        .top(px(rect.y as f32))
+                        .w(px(rect.width as f32))
+                        .h(px(rect.height as f32))
+                        .overflow_hidden()
+                        .rounded(px(node_dock::NODE_RADIUS))
+                        .border_1()
+                        .border_color(border)
+                        .bg(background)
+                        .opacity(exit.opacity)
+                        .child(
                             div()
                                 .absolute()
-                                .left(px(rect.x as f32))
-                                .top(px(rect.y as f32))
-                                .w(px(rect.width as f32))
-                                .h(px(rect.height as f32))
-                                .rounded(px(node_dock::NODE_RADIUS))
-                                .border_1()
-                                .border_color(border)
-                                .bg(background)
-                                .opacity(exit.opacity)
-                                .into_any_element(),
+                                .left(px(((rect.width - inner.width) / 2.0) as f32))
+                                .top(px(((rect.height - inner.height) / 2.0) as f32))
+                                .w(px(inner.width as f32))
+                                .h(px(inner.height as f32))
+                                .children(content),
                         )
-                    }),
-            );
+                        // It takes no keys or clicks.
+                        .child(div().absolute().size_full().occlude())
+                        .into_any_element(),
+                );
+            }
+            world.extend(self.render_notes(cx));
             world.extend(self.render_relation_port(window, cx));
             scene = scene.child(self.in_world(world));
             // On-screen terminals come first when screens run out.
@@ -1800,7 +1889,7 @@ impl WorkspaceCanvas {
         scene = scene.child(self.relation_port_pointer(cx));
         scene = scene.child(self.relation_drag_capture(cx));
         scene = scene.children(self.render_tool_layer(cx));
-        scene = scene.children(self.render_placement(cx));
+        scene = scene.children(self.render_placement(window, cx));
         scene = scene.children(self.render_canvas_chrome(window, cx));
         scene = scene.children(self.screenshot_preview(cx));
         scene = scene.children(self.render_relation_drag(window, cx));
@@ -1839,31 +1928,10 @@ fn panel_of_kind<'a>(document: &Document, dock: &'a Dock, kind: PanelKind) -> Op
     }
 }
 
+/// The rectangle around everything on the canvas.
 fn canvas_bounds(canvas: &Canvas) -> Option<Rect> {
-    let first = canvas.nodes.values().next()?.rect;
-    let (left, top, right, bottom) = canvas.nodes.values().fold(
-        (
-            first.x,
-            first.y,
-            first.x + first.width,
-            first.y + first.height,
-        ),
-        |(left, top, right, bottom), node| {
-            let rect = node.rect;
-            (
-                left.min(rect.x),
-                top.min(rect.y),
-                right.max(rect.x + rect.width),
-                bottom.max(rect.y + rect.height),
-            )
-        },
-    );
-    Some(Rect {
-        x: left,
-        y: top,
-        width: right - left,
-        height: bottom - top,
-    })
+    let nodes = canvas.nodes.values().map(|node| node.rect);
+    Rect::around(nodes.chain(canvas.items().map(|item| item.rect())))
 }
 
 fn scene_rect(viewport: CanvasViewport, rect: Rect, width: f64, height: f64) -> Option<Rect> {

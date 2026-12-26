@@ -8,6 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- The canvas in the Rust desktop shows areas and notes: an area with its name and worktree around what lies in it, a note with its text and who wrote it. The minimap and Zoom to Fit include them.
+- New Note and New Area in the Rust desktop, from the canvas menu, the toolbar, the command palette or a shortcut you choose in Settings. Notes and areas are selected, moved, resized, written in place, deleted and brought back like panels. An area goes around what is selected and moves with all it holds. Deleting one asks whether what is in it goes too.
+- An area in the Rust desktop can be bound to a worktree: it shows the color of the worktree, its panels move there after one question about work that would be lost, and new panels and agents in it start there. Areas and notes have no color of their own.
+- An area in the Rust desktop shows how many of its agents work and wait and how many lines they changed. A click on the lines opens a Review of only this area.
+- Send to Agent in the menu of a note in the Rust desktop hands its text to an agent as a prompt.
+- New panels, notes and areas in the Rust desktop go to better spots: beside what they belong to, clear of notes, areas and connections, and into the area you work in, which grows when it is full. While you pick a spot, A puts an area around things that belong together.
+- `cate canvas note add`, `list`, `edit` and `remove` and `cate canvas area list` in the Rust runtime.
 - A workspace in the Rust desktop can be shared with "Anywhere": a paired device then reaches it from other networks, directly where that works and through Cate Connect otherwise. What passes through the service is encrypted between the two devices. The Share dialog says when the service cannot be reached or is not set up, and the sidebar marks the workspace with a globe.
 - `cate serve` of the Rust version shares a workspace of a machine without a desktop and prints a QR code and a pairing code, or one JSON line with `--json`. `--connect` makes it reachable from other networks.
 - Joining a workspace in the Rust desktop says why it did not work, such as a code that was refused or expired, or a machine that is asleep or off.
@@ -442,11 +449,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Fixed
 
+- Resting on another toolbar button in the Rust desktop no longer replaces the Worktrees menu while it asks a question, and its rows are in the order of their paths.
+- Discarding a worktree in the Rust desktop always closes its panels. The setting that moved them to the main checkout instead is gone.
 - Dismissing a recent screenshot in the Rust desktop no longer opens it as well.
 - An Editor that opens while the workspace is busy with other files waits for it instead of showing an error.
 - Setting up another computer names a wrong Cate version there instead of a broken transfer.
 - Update of a worktree in the Rust desktop takes the base branch as origin has it now and says how many commits it is behind. Fetch works without a remote named origin, and is no error without any remote.
 - Review branch in the Rust desktop shows what the current branch would bring into the picked one, as in Electron. Before, it showed the opposite.
+- The Worktrees menu of the Rust desktop has one line per worktree, which says the one thing that matters about its work: its pull request and checks, uncommitted files, or what there is to pull, push or publish. Pointing at a line shows its buttons, and its menu starts with the next step. The arrow keys, Enter and digits work, and merged worktrees collapse into one line that cleans them all up.
+- "New worktree…" in the Rust desktop is one field over one list: type a name for a new branch, or find a branch or pull request and open it. One that has a worktree already takes you there, and a worktree's menu starts a new one from its branch.
+- The Worktrees menu of the Rust desktop fetches from the remote when it opens, at most once a minute, and says when that failed. It can pull the base branch, show a branch's changes in Cate and copy a worktree's path.
+- Focusing a worktree on the canvas of the Rust desktop covers the other panels in the canvas color, so nothing shines through them. Moving a panel to another worktree ends the focus.
 - New worktrees in the Rust desktop get colours that differ more: green, magenta, blue, yellow, red and cyan come before any bright shade, and a freed colour comes again first.
 - Discarding worktrees in the Rust desktop counts the commits that are really lost: a commit on two of them is named when both go, and what a merged pull request holds is not, also when it was squashed.
 - A new worktree in the Rust desktop starts from the default branch of origin when no branch is picked, not from what the main checkout shows, and its branch does not follow the one it started from.

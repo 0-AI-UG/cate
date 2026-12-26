@@ -44992,7 +44992,7 @@
         },
         {
           "path": "crates/cate-desktop/src/native_ui/canvas/tools.rs",
-          "test": "a_marquee_selects_the_nodes_it_overlaps_from_either_corner"
+          "test": "a_marquee_selects_what_it_touches_but_an_area_only_when_it_holds_it"
         },
         {
           "path": "crates/cate-desktop/src/native_ui/canvas/placement_picker.rs",
@@ -57009,9 +57009,8 @@
             "line": 53,
             "column": 1
           },
-          "path": "xtask/tests/phase2_desktop_worktree_toolbar.rs",
-          "test": "a_terminal_tab_worktree_switch_highlights_and_focuses_its_checkout",
-          "gap": "canvas-worktree-tab-switch-hover-focus"
+          "path": "crates/cate-desktop/tests/e2e/driver/worktree_menu.rs",
+          "test": "a_focused_worktree_covers_other_panels_until_one_moves_there"
         }
       ],
       "targets": [
@@ -57070,9 +57069,8 @@
             "line": 25,
             "column": 1
           },
-          "path": "xtask/tests/phase2_desktop_worktree_toolbar.rs",
-          "test": "worktree_menu_shows_the_open_panel_count_for_the_linked_checkout",
-          "gap": "canvas-worktree-toolbar-panel-count"
+          "path": "crates/cate-desktop/tests/e2e/driver/worktree_menu.rs",
+          "test": "a_row_is_one_line_that_shows_its_buttons_only_while_pointed_at"
         },
         {
           "source": {
@@ -57095,18 +57093,16 @@
             "line": 40,
             "column": 1
           },
-          "path": "crates/cate-engine/tests/trusted_processes/legacy_api_router.rs",
-          "test": "plain_workspace_accepts_repository_initialization_and_reports_the_new_repository",
-          "gap": "worktree-toolbar-initialize-git-repository"
+          "path": "crates/cate-desktop/tests/e2e/driver/worktree_menu.rs",
+          "test": "the_worktrees_menu_initializes_a_repository"
         },
         {
           "source": {
             "line": 57,
             "column": 1
           },
-          "path": "xtask/tests/phase2_desktop_worktree_toolbar.rs",
-          "test": "worktree_menu_shift_extends_row_selection_and_preserves_normal_controls",
-          "gap": "canvas-worktree-toolbar-shift-selection"
+          "path": "crates/cate-desktop/tests/e2e/driver/worktree_menu.rs",
+          "test": "shift_click_extends_the_worktree_selection"
         }
       ],
       "targets": [
@@ -57490,8 +57486,7 @@
             "line": 35,
             "column": 1
           },
-          "path": "crates/cate-engine/tests/phase2_desktop_workspace_files.rs",
-          "test": "closing_worktree_panels_setting_writes_through_the_workspace_service"
+          "exclusion": "Electron PR #904 removes closeWorktreePanelsOnDelete: discarding a worktree always closes its panels."
         },
         {
           "source": {

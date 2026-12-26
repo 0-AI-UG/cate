@@ -39,6 +39,8 @@ pub(super) struct ReviewView<'a> {
     pub search: Option<&'a Entity<InputState>>,
     /// The open terminals and the names on their tabs.
     pub terminals: &'a BTreeMap<PanelId, String>,
+    /// The canvas area it is of, as its scope says it.
+    pub area: Option<String>,
     /// What matches the search, and how far its rows are scrolled.
     pub tree: &'a Tree,
     pub list: &'a ListState,
@@ -158,7 +160,13 @@ pub(super) fn render(
                 .min_w_0()
                 .flex()
                 .items_center()
-                .child(scope_chip(panel, screen, view, scope, cx)),
+                .child(scope_chip(
+                    panel,
+                    screen,
+                    view,
+                    scope.or(view.area.as_deref()),
+                    cx,
+                )),
         )
         .when_some(view.search, |bar, search| {
             let canvas = cx.entity().downgrade();

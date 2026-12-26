@@ -19,8 +19,8 @@ use crate::native_ui::{
     worker::{CloseOutcome, Request},
 };
 use cate_model::{
-    Batch, Discard, Document, EpochId, FilePath, Operation, Panel, PanelId, PanelKind, Placement,
-    PlacementTarget, WindowId, WorktreeId,
+    Batch, CanvasId, CanvasItemId, CanvasThings, Discard, Document, EpochId, FilePath, Operation,
+    Panel, PanelId, PanelKind, Placement, PlacementTarget, WindowId, WorktreeId,
 };
 use cate_protocol::{CloseBlocker, ClosingWork};
 use gpui_kit::{App, AsyncApp, AsyncWindowContext, Context, PromptLevel, Task, WeakEntity, Window};
@@ -46,6 +46,32 @@ type Moves = Vec<(PanelId, PlacementTarget)>;
 enum Target {
     Panels(Vec<PanelId>),
     Window(WindowId),
+    /// Panels of a canvas and items on it, as one step.
+    Things {
+        canvas: CanvasId,
+        panels: Vec<PanelId>,
+        items: Vec<CanvasItemId>,
+        /// The person already chose to close them all.
+        agreed: bool,
+    },
+}
+
+impl Target {
+    /// Its items that are still on their canvas.
+    fn items(&self, document: &Document) -> Vec<Operation> {
+        let Self::Things { canvas, items, .. } = self else {
+            return Vec::new();
+        };
+        let Some(record) = document.canvases.get(canvas) else {
+            return Vec::new();
+        };
+        let left = items.iter().filter(|id| record.has_item(id));
+        let remove = left.map(|id| Operation::RemoveItem {
+            canvas: canvas.clone(),
+            item: id.clone(),
+        });
+        remove.collect()
+    }
 }
 
 /// The closes this view has started, oldest first. They run one at a time.
@@ -68,7 +94,7 @@ struct Removal {
 fn removal(document: &Document, target: &Target, moves: &Moves) -> Option<Removal> {
     let placements = document.placements().ok()?;
     let roots: Vec<PanelId> = match target {
-        Target::Panels(panels) => panels
+        Target::Panels(panels) | Target::Things { panels, .. } => panels
             .iter()
             .filter(|panel| document.panels.contains_key(*panel))
             .cloned()
@@ -84,7 +110,8 @@ fn removal(document: &Document, target: &Target, moves: &Moves) -> Option<Remova
                 .collect()
         }
     };
-    if roots.is_empty() && matches!(target, Target::Panels(_)) {
+    if roots.is_empty() && !matches!(target, Target::Window(_)) && target.items(document).is_empty()
+    {
         return None;
     }
     let canvases: BTreeSet<_> = roots
@@ -133,7 +160,8 @@ fn batch(
             target: target.clone(),
         })
         .collect();
-    let recover = recover && operations.is_empty() && discard.is_empty();
+    let items = target.items(document);
+    let recover = recover && operations.is_empty() && items.is_empty() && discard.is_empty();
     match target {
         Target::Window(window) => {
             let window = window.clone();
@@ -152,7 +180,7 @@ fn batch(
                 Operation::CloseWindow { window }
             });
         }
-        Target::Panels(_) => match removal.roots.as_slice() {
+        Target::Panels(_) | Target::Things { .. } => match removal.roots.as_slice() {
             [id] if recover && finished(id) => {
                 operations.push(Operation::CloseRecoverableTerminal { id: id.clone() });
             }
@@ -163,6 +191,7 @@ fn batch(
             ),
         },
     }
+    operations.extend(items);
     Batch {
         operations,
         discard,
@@ -242,11 +271,13 @@ fn close_message(document: &Document, target: &Target, removal: &Removal) -> (St
     let count = removal.removed.len();
     let (container, held) = match target {
         Target::Window(_) => ("this window", count),
-        Target::Panels(named) => {
+        Target::Panels(named) | Target::Things { panels: named, .. } => {
+            // What was agreed to is not asked again.
+            let asks = !matches!(target, Target::Things { agreed: true, .. });
             let mut named = named.iter().filter_map(|id| document.panels.get(id));
             let first = named.next();
             if named.next().is_some() || first.is_none_or(|panel| panel.canvas.is_none()) {
-                return (format!("Close {}?", panels(count)), count > 1);
+                return (format!("Close {}?", panels(count)), asks && count > 1);
             }
             ("this canvas", count - 1)
         }
@@ -401,6 +432,29 @@ impl WorkspaceCanvas {
         }
     }
 
+    /// Takes nodes with their panels and items off a canvas as one step.
+    /// `agreed`: the person already chose to close them all.
+    pub(super) fn close_things(
+        &mut self,
+        canvas: CanvasId,
+        things: CanvasThings,
+        agreed: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let panels = self.document.panels_of_nodes(&canvas, &things.nodes);
+        if things.items.is_empty() {
+            return self.close(&panels, window, cx);
+        }
+        let target = Target::Things {
+            canvas,
+            panels,
+            items: things.items.into_iter().collect(),
+            agreed,
+        };
+        self.start_close(target, window, cx);
+    }
+
     /// Closes detached `id` and its panels. The native window goes once the
     /// document no longer has it.
     pub(super) fn close_window(
@@ -459,6 +513,40 @@ impl WorkspaceCanvas {
             }
         })
         .detach();
+    }
+
+    /// Moves the panels of an area into the worktree it was bound to, asking
+    /// once about all that would lose work. Those stay on a no, the others
+    /// move (Electron `switchPanelsWorktree`).
+    pub(super) fn switch_area_panels(
+        &mut self,
+        panels: Vec<PanelId>,
+        target: WorktreeId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if panels.is_empty() {
+            return;
+        }
+        let turn = Arc::clone(&self.closes.turn);
+        cx.spawn_in(window, async move |view, cx| {
+            let _turn = turn.lock().await;
+            if let Err(stop) = move_panels(&view, &panels, &target, cx).await {
+                let _ = cx.update(|window, cx| {
+                    let unconfirmed = Ending::Switch.unconfirmed();
+                    stop.show("Could not switch the worktree", unconfirmed, window, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Whether moving `panel` would leave its unsaved text behind: a draft
+    /// travels with it.
+    fn keeps_draft(&self, panel: &PanelId) -> bool {
+        let file = self.document.panels.get(panel);
+        let file = file.and_then(Panel::editor_file_path);
+        matches!(file, Some(FilePath::Utf8(path)) if path.starts_with(".cate/tmp/"))
     }
 
     /// Shows `path` in Files `panel` instead of the file it shows now, after
@@ -577,7 +665,7 @@ async fn run(
         return Ok(());
     };
     let (chosen, alone) = match target {
-        Target::Panels(panels) => (panels, panels.len() == 1),
+        Target::Panels(panels) | Target::Things { panels, .. } => (panels, panels.len() == 1),
         Target::Window(_) => (&first.roots, false),
     };
     // Already agreed to by the answer about its canvas.
@@ -652,6 +740,125 @@ async fn run(
     Err(Stop::Failed(
         "The panels changed meanwhile. Try again.".into(),
     ))
+}
+
+/// The one question about the panels of `blockers` that change worktree.
+fn move_question(blockers: &[CloseBlocker]) -> Question {
+    const SWITCH: Buttons = &[("Switch", Some(Answer::Discard)), ("Cancel", None)];
+    let unsaved = blockers
+        .iter()
+        .any(|blocker| blocker.work == ClosingWork::UnsavedFile);
+    let message = match blockers {
+        [
+            CloseBlocker {
+                work: ClosingWork::Program { name },
+                ..
+            },
+        ] => switch_question(name.as_deref()),
+        [_] => "Switch the worktree anyway?".into(),
+        _ => format!("Switch these {} panels anyway?", blockers.len()),
+    };
+    Question {
+        level: if unsaved {
+            PromptLevel::Warning
+        } else {
+            PromptLevel::Critical
+        },
+        message,
+        detail: Some(format!("Open work: {}.", describe(blockers))),
+        buttons: SWITCH,
+    }
+}
+
+async fn move_panels(
+    view: &WeakEntity<WorkspaceCanvas>,
+    panels: &[PanelId],
+    target: &WorktreeId,
+    cx: &mut AsyncWindowContext,
+) -> Result<(), Stop> {
+    // None until it has asked.
+    let mut agreed: Option<BTreeMap<PanelId, Discard>> = None;
+    // Editors are moved by the runtime, once.
+    let mut sent = BTreeSet::new();
+    for _ in 0..ROUNDS {
+        let epoch = epoch(view, cx)?;
+        let left: Vec<PanelId> = view
+            .read_with(cx, |view, _| {
+                let left = panels.iter().filter(|panel| !sent.contains(*panel));
+                let records = &view.document.panels;
+                left.filter(|panel| {
+                    let record = records.get(*panel);
+                    record.is_some_and(|record| record.worktree.as_ref() != Some(target))
+                })
+                .cloned()
+                .collect()
+            })
+            .map_err(|_| Stop::Kept)?;
+        if left.is_empty() {
+            return Ok(());
+        }
+        let mut blockers = losses(view, &epoch, &left, cx).await?;
+        view.read_with(cx, |view, _| {
+            blockers.retain(|blocker| !view.keeps_draft(&blocker.panel));
+        })
+        .map_err(|_| Stop::Kept)?;
+        if agreed.is_none() && !blockers.is_empty() {
+            agreed = Some(match ask(view, move_question(&blockers), cx).await {
+                Ok(_) => blockers.iter().cloned().map(discarded).collect(),
+                Err(Stop::Kept) => BTreeMap::new(),
+                Err(stop) => return Err(stop),
+            });
+        }
+        let discard = agreed.clone().unwrap_or_default();
+        let stays: BTreeSet<_> = newer(blockers, &discard)
+            .into_iter()
+            .map(|blocker| blocker.panel)
+            .collect();
+        let window = cx.window_handle();
+        let (operations, discard) = view
+            .update(cx, |view, _| {
+                let mut operations = Vec::new();
+                let mut lost = BTreeMap::new();
+                for panel in left.iter().filter(|panel| !stays.contains(*panel)) {
+                    let Some(record) = view.document.panels.get(panel).cloned() else {
+                        continue;
+                    };
+                    let worktree = Some(target.clone());
+                    let work = discard.get(panel);
+                    if record.kind == PanelKind::Editor {
+                        sent.insert(panel.clone());
+                        view.move_editor_to(panel.clone(), worktree, work.is_some(), window);
+                    } else if let Some(work) = work {
+                        lost.insert(panel.clone(), work.clone());
+                        operations.push(Operation::ReplacePanel {
+                            id: panel.clone(),
+                            panel: Panel { worktree, ..record },
+                        });
+                    } else {
+                        operations.push(Operation::SetPanelWorktree {
+                            id: panel.clone(),
+                            worktree,
+                        });
+                    }
+                }
+                (operations, lost)
+            })
+            .map_err(|_| Stop::Kept)?;
+        if operations.is_empty() {
+            return Ok(());
+        }
+        let batch = Batch {
+            operations,
+            discard,
+        };
+        match send(view, &epoch, batch, cx).await {
+            CloseOutcome::Closed => return Ok(()),
+            CloseOutcome::Refused => {}
+            CloseOutcome::Unconfirmed => return Err(Stop::Unconfirmed),
+        }
+        cx.background_executor().timer(REFUSED_PAUSE).await;
+    }
+    Err(Stop::Failed(Ending::Switch.refused().into()))
 }
 
 /// Sends the edit that starts `panel` again, once the person let its work go.

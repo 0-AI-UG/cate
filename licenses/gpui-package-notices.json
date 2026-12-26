@@ -1,5 +1,13 @@
 [
   {
+    "path": "licenses/qrcodegen-1.8.0-LICENSE-MIT",
+    "sha256": "20d146460a4aabc00ef4518d63c3f4b415ea8a56b3174b8a1cd6b7698ee49db5",
+    "source": "https://static.crates.io/crates/qrcodegen/qrcodegen-1.8.0.crate",
+    "packages": [
+      ["qrcodegen", "1.8.0"]
+    ]
+  },
+  {
     "path": "licenses/accesskit-0.24.1-LICENSE-APACHE",
     "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
     "source": "https://raw.githubusercontent.com/AccessKit/accesskit/a55d3e1a18bb9ef0e4bccc9083fb13c3e0ad8969/LICENSE-APACHE",

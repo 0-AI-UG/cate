@@ -1,10 +1,36 @@
 use cate_model::{
     PanelSize, Point, Rect,
     canvas::{
-        CANVAS_GRID_SIZE, MAX_PLACEMENTS, PlacementContext, PlacementPlan, find_free_position,
-        nudge_to_free, plan_placement, recommend_placements,
+        self, CANVAS_GRID_SIZE, CanvasSpace, MAX_PLACEMENTS, PlacementContext, PlacementPlan,
     },
 };
+
+fn plan_placement(
+    nodes: &[Rect],
+    size: PanelSize,
+    context: PlacementContext,
+    spots: usize,
+) -> PlacementPlan {
+    canvas::plan_placement(&CanvasSpace::of(nodes), size, &context, spots)
+}
+
+fn recommend_placements(
+    nodes: &[Rect],
+    size: PanelSize,
+    context: PlacementContext,
+    max: usize,
+) -> Vec<Rect> {
+    let spots = canvas::recommend_placements(&CanvasSpace::of(nodes), size, &context, max);
+    spots.into_iter().map(|spot| spot.rect).collect()
+}
+
+fn find_free_position(nodes: &[Rect], beside: Option<Rect>, size: PanelSize) -> Point {
+    canvas::find_free_position(&CanvasSpace::of(nodes), beside, size, None)
+}
+
+fn nudge_to_free(nodes: &[Rect], size: PanelSize, desired: Point) -> Point {
+    canvas::nudge_to_free(&CanvasSpace::of(nodes), size, desired)
+}
 
 const TERMINAL: PanelSize = size(640.0, 400.0);
 const EDITOR: PanelSize = size(600.0, 500.0);
@@ -79,22 +105,22 @@ fn anchored(view: Rect, x: f64, y: f64) -> PlacementContext {
 
 #[test]
 fn placement_plan_centers_empty_canvases_and_uses_the_fixed_unmeasured_origin() {
-    for pick in [true, false] {
+    for spots in [6, 1] {
         let context = PlacementContext {
             view: Some(VIEW),
             ..Default::default()
         };
         assert_eq!(
-            plan_placement(&[], TERMINAL, context, pick),
-            PlacementPlan::Place(rect(280.0, 200.0, 640.0, 400.0)),
+            plan_placement(&[], TERMINAL, context.clone(), spots),
+            PlacementPlan::Place(rect(280.0, 200.0, 640.0, 400.0).into()),
         );
         let unmeasured = PlacementContext {
             view: Some(rect(0.0, 0.0, 0.0, 0.0)),
             ..context
         };
         assert_eq!(
-            plan_placement(&[], TERMINAL, unmeasured, pick),
-            PlacementPlan::Place(rect(100.0, 100.0, 640.0, 400.0)),
+            plan_placement(&[], TERMINAL, unmeasured, spots),
+            PlacementPlan::Place(rect(100.0, 100.0, 640.0, 400.0).into()),
         );
     }
 }
@@ -105,20 +131,20 @@ fn placement_plan_offers_ranked_choices_or_places_directly() {
     let context = PlacementContext {
         focused: Some(nodes[0]),
         view: Some(VIEW),
-        anchor: None,
+        ..Default::default()
     };
     assert_eq!(
-        plan_placement(&nodes, TERMINAL, context, true),
-        PlacementPlan::Pick(recommend_placements(
-            &nodes,
-            TERMINAL,
-            context,
-            MAX_PLACEMENTS
-        )),
+        plan_placement(&nodes, TERMINAL, context.clone(), 6),
+        PlacementPlan::Pick(
+            recommend_placements(&nodes, TERMINAL, context.clone(), MAX_PLACEMENTS)
+                .into_iter()
+                .map(Into::into)
+                .collect()
+        ),
     );
     assert_eq!(
-        plan_placement(&nodes, TERMINAL, context, false),
-        PlacementPlan::Place(rect(0.0, 440.0, 640.0, 400.0)),
+        plan_placement(&nodes, TERMINAL, context, 1),
+        PlacementPlan::Place(rect(0.0, 440.0, 640.0, 400.0).into()),
     );
 }
 
@@ -157,7 +183,7 @@ fn focused_picker_keeps_grid_spacing_and_ranks_nearest_first() {
     let context = PlacementContext {
         focused: Some(nodes[0]),
         view: Some(rect(-1500.0, -1200.0, 4000.0, 3000.0)),
-        anchor: None,
+        ..Default::default()
     };
     let options = recommend_placements(&nodes, TERMINAL, context, 6);
     assert!((3..=6).contains(&options.len()));
@@ -215,7 +241,7 @@ fn panning_away_recommends_at_the_new_view_center() {
     let context = PlacementContext {
         focused: Some(nodes[0]),
         view: Some(rect(10000.0, 0.0, 1200.0, 800.0)),
-        anchor: None,
+        ..Default::default()
     };
     let options = recommend_placements(&nodes, TERMINAL, context, 6);
     assert_eq!(origin(options[0]), point(10280.0, 200.0));
@@ -228,7 +254,7 @@ fn placement_limit_is_observed() {
     let context = PlacementContext {
         focused: Some(nodes[0]),
         view: Some(VIEW),
-        anchor: None,
+        ..Default::default()
     };
     assert!((1..=2).contains(&recommend_placements(&nodes, TERMINAL, context, 2).len()));
 }
@@ -239,7 +265,7 @@ fn neighbors_override_requested_size_at_adjacent_spots() {
     let context = PlacementContext {
         focused: Some(nodes[0]),
         view: Some(VIEW),
-        anchor: None,
+        ..Default::default()
     };
     let requested = size(400.0, 300.0);
     let options = recommend_placements(&nodes, requested, context, 6);
@@ -301,7 +327,7 @@ fn open_space_does_not_inflate_default_sized_candidates() {
     let context = PlacementContext {
         focused: Some(nodes[0]),
         view: Some(VIEW),
-        anchor: None,
+        ..Default::default()
     };
     let options = recommend_placements(&nodes, TERMINAL, context, 6);
     assert!(!options.is_empty());
@@ -318,7 +344,7 @@ fn placement_order_is_deterministic() {
         focused: Some(nodes[0]),
         ..anchored(VIEW, 777.0, 333.0)
     };
-    let initial = recommend_placements(&nodes, TERMINAL, context, 6);
+    let initial = recommend_placements(&nodes, TERMINAL, context.clone(), 6);
     assert!(!initial.is_empty());
     assert_eq!(recommend_placements(&nodes, TERMINAL, context, 6), initial);
 }
@@ -333,7 +359,7 @@ fn zero_size_input_still_produces_finite_nonnegative_candidates() {
             PlacementContext {
                 focused: Some(nodes[0]),
                 view: Some(VIEW),
-                anchor: None,
+                ..Default::default()
             },
         ),
     ] {
@@ -357,7 +383,7 @@ fn extreme_zoom_viewports_produce_bounded_collision_free_options() {
         let context = PlacementContext {
             focused: Some(nodes[0]),
             view: Some(view),
-            anchor: None,
+            ..Default::default()
         };
         let options = recommend_placements(&nodes, TERMINAL, context, 6);
         assert!((1..=6).contains(&options.len()));
@@ -496,7 +522,7 @@ fn fractional_guide_coordinates_survive_candidate_selection() {
     let context = PlacementContext {
         focused: Some(nodes[1]),
         view: Some(rect(0.0, 0.0, 3000.0, 2500.0)),
-        anchor: None,
+        ..Default::default()
     };
     let options = recommend_placements(&nodes, size(800.0, 600.0), context, 6);
     assert_eq!(options.len(), 6);
@@ -522,7 +548,7 @@ fn mirror_grid_does_not_offer_an_overwide_tile() {
     let context = PlacementContext {
         focused: Some(nodes[0]),
         view: Some(LARGE_VIEW),
-        anchor: None,
+        ..Default::default()
     };
     let options = recommend_placements(&nodes, size(600.0, 400.0), context, 8);
     assert!(!options.is_empty());

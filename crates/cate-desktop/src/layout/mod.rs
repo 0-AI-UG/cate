@@ -6,11 +6,11 @@ mod relations;
 mod resize;
 mod shared_resize;
 mod snap;
-pub use arrange::{ArrangedNode, CanvasArrangement};
+pub use arrange::{ArrangedNode, CanvasArrangement, arrange_boxes};
+pub use cate_model::canvas::{ConnectionCurve, opposite};
 pub use mount_linger::MountLinger;
 pub use relations::{
-    CanvasRelation, ConnectionCurve, facing_side, nearest_port, node_at_connection_end, opposite,
-    port, takes_connection,
+    CanvasRelation, facing_side, nearest_port, node_at_connection_end, port, takes_connection,
 };
 pub use resize::ResizeEdge;
 pub use shared_resize::{SharedBorderResize, SharedResizeMember};

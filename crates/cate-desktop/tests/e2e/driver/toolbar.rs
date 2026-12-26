@@ -1,14 +1,16 @@
 //! The canvas toolbar: its tool button, its popups and what is dragged out of
 //! it.
 
-use super::{App, MouseButton, MousePhase};
+use super::{
+    App, MouseButton, MousePhase,
+    worktree_menu::{NAME, NEW},
+};
 use std::{process::Command, time::Duration};
 
 /// Longer than a popup takes to open or to close.
 const REST: Duration = Duration::from_millis(600);
 /// Far from the toolbar and every popup.
 const AWAY: (f64, f64) = (700.0, 200.0);
-const NAME: &str = "What are you working on?";
 const GHOST: &str = "Drop to place";
 const LEFT: MouseButton = MouseButton::Left;
 
@@ -59,10 +61,8 @@ fn one_button_shows_the_tool_in_use_and_takes_the_other() {
 fn a_popup_with_work_in_it_stays_until_another_one_opens() {
     let mut app = App::start("toolbar-pinned", &[], None);
     super::open_worktrees_menu(&mut app);
-    app.click("AXButton", "Create new worktree\u{2026}");
-    app.wait_active("AXTextField", NAME);
-    // Out of the field, on something that is no text.
-    app.key("tab");
+    app.click("AXMenuItem", NEW);
+    // The list has the keyboard, so nothing is being typed.
     app.wait_for("the field without the keyboard", |app| {
         app.find("AXTextField", NAME).filter(|field| !field.focused)
     });
@@ -82,18 +82,12 @@ fn a_popup_with_work_in_it_stays_until_another_one_opens() {
 fn a_question_in_a_popup_outlasts_a_press_outside() {
     let mut app = App::start("toolbar-held", &[("notes.txt", "")], None);
     super::open_worktrees_menu(&mut app);
-    app.click("AXButton", "Create new worktree\u{2026}");
-    app.wait_element("AXTextField", NAME);
-    app.text("side");
-    app.key("enter");
-    app.wait_element("AXGroup", "side");
-    let more = app.wait_for("the actions of side", |app| {
-        app.find_in("side", "AXButton", "More actions")
-    });
-    app.press_at(LEFT, more.center());
+    app.create_worktree("side");
+    app.open_row_menu("side");
     app.click("AXMenuItem", "Discard this work\u{2026}");
     app.wait_element("AXButton", "Cancel");
-    app.press_at(LEFT, AWAY);
+    // Beside the card and the question, which covers `AWAY`.
+    app.press_at(LEFT, (400.0, 450.0));
     std::thread::sleep(REST);
     app.click("AXButton", "Cancel");
     app.wait_gone("AXButton", "Cancel");
@@ -116,6 +110,8 @@ fn a_popup_closes_when_its_button_is_disabled() {
 fn dragging_a_panel_out_of_a_popup_closes_it_and_selecting_text_does_not() {
     let mut app = App::start("toolbar-drag-out", &[], None);
     super::open_worktrees_menu(&mut app);
+    let row = app.wait_element("AXGroup", "main");
+    app.point_at((row.x + 20.0, row.center().1));
     let launch = app.wait_for("New Terminal in …", |app| {
         let mut elements = app.elements().into_iter();
         elements.find(|element| {
@@ -142,7 +138,7 @@ fn dragging_a_panel_out_of_a_popup_closes_it_and_selecting_text_does_not() {
     app.key("alt-cmd-w");
     app.wait_element("AXMenu", "Worktrees");
     app.standing_still("AXMenu", "Worktrees");
-    app.click("AXButton", "Create new worktree\u{2026}");
+    app.click("AXMenuItem", NEW);
     let field = app.wait_element("AXTextField", NAME);
     app.text("some words");
     app.mouse(MousePhase::Down, LEFT, field.center(), 1);
@@ -180,14 +176,9 @@ fn a_long_popup_scrolls_at_the_height_the_window_has_for_it() {
     });
     app.resize(1100.0, 480.0);
     super::open_worktrees_menu(&mut app);
-    app.click("AXButton", "Create new worktree\u{2026}");
+    app.click("AXMenuItem", NEW);
     app.wait_element("AXTextField", NAME);
-    app.standing_still("AXMenu", "Worktrees");
-    let base = app.wait_for("the base of the worktree", |app| {
-        let mut elements = app.elements().into_iter();
-        elements.find(|element| element.label.starts_with("based on "))
-    });
-    app.press_at(LEFT, base.center());
+    app.wait_element("AXMenuItem", "side-0");
     for height in [480.0, 440.0] {
         app.resize(1100.0, height);
         app.wait_for("a popup of 60 percent", |app| {

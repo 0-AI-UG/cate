@@ -6,7 +6,7 @@ use cate_protocol::{
     RpcError, RpcErrorCode as Code,
     agent_rpc::{EditCheckout, EditCoverage, MAX_PROMPT_BYTES},
 };
-use std::fmt::Write as _;
+use std::{collections::BTreeSet, fmt::Write as _};
 
 const INTRODUCTION: &str = "Review only the recorded agent edits below. These are historical recorded edits, not the current working-tree diff. Other agents may have changed the checkout since capture. Do not attribute unrelated Git changes to this review. Report findings without editing files. ";
 const INCOMPLETE: &str =
@@ -19,21 +19,24 @@ const CLOSING: &str = "Report actionable findings in your response with file pat
 const MAX_REVIEW_CHARACTERS: usize = 120_000;
 
 impl EditStore {
-    /// Every retained edit of `checkout` and `source`, newest first; `None`
-    /// takes all of them.
+    /// Every retained edit of `checkout`, of `source` and of a terminal in
+    /// `among`, newest first; `None` takes all of them.
     pub(super) fn review_prompt(
         &self,
         checkout: Option<&EditCheckout>,
         source: Option<&PanelId>,
+        among: Option<&BTreeSet<PanelId>>,
     ) -> Result<String, RpcError> {
         let fragments = self
             .within(checkout, source)
+            .filter(|record| among.is_none_or(|among| among.contains(&record.source.panel)))
             .flat_map(|record| &record.files)
             .any(|file| file.coverage == EditCoverage::Fragment);
         let mut prompt = INTRODUCTION.to_owned();
         prompt.push_str(if fragments { FRAGMENTS } else { INCOMPLETE });
         let (mut edits, mut characters) = (0, 0);
-        for record in self.within(checkout, source) {
+        let among = |record: &&Edit| among.is_none_or(|among| among.contains(&record.source.panel));
+        for record in self.within(checkout, source).filter(among) {
             for file in &record.files {
                 edits += 1;
                 prompt.push_str("\n\n");
@@ -101,7 +104,7 @@ mod tests {
             date: None,
         });
         let history = store([edit(1, &first, "a", "b"), committed]);
-        let all = history.review_prompt(None, None).unwrap();
+        let all = history.review_prompt(None, None, None).unwrap();
         assert!(all.starts_with(&format!("{INTRODUCTION}{FRAGMENTS}\n")));
         assert!(all.ends_with(CLOSING));
         let newer = format!(
@@ -115,11 +118,18 @@ mod tests {
         );
         assert!(all.contains("Record 1 · claude-code: other-1.rs (unavailable)\n"));
 
-        let scoped = history.review_prompt(None, Some(&first.panel)).unwrap();
+        let scoped = history
+            .review_prompt(None, Some(&first.panel), None)
+            .unwrap();
         assert!(scoped.contains(older) && !scoped.contains("file-2.rs"));
+        let area = BTreeSet::from([first.panel.clone()]);
+        assert_eq!(
+            history.review_prompt(None, None, Some(&area)).unwrap(),
+            scoped
+        );
         assert_eq!(
             history
-                .review_prompt(None, Some(&source("closed").panel))
+                .review_prompt(None, Some(&source("closed").panel), None)
                 .unwrap_err()
                 .message,
             "There are no recorded edits to review."
@@ -134,7 +144,7 @@ mod tests {
                 file.coverage = EditCoverage::Patch;
             }
         }
-        let prompt = store([whole]).review_prompt(None, None).unwrap();
+        let prompt = store([whole]).review_prompt(None, None, None).unwrap();
         assert!(prompt.starts_with(&format!("{INTRODUCTION}{INCOMPLETE}\n")));
         assert!(!prompt.to_lowercase().contains("fragment"), "{prompt}");
     }
@@ -143,8 +153,9 @@ mod tests {
     /// partial review".
     #[test]
     fn an_oversized_review_is_refused_whole() {
-        let review =
-            |text: String| store([edit(1, &source("one"), "a", &text)]).review_prompt(None, None);
+        let review = |text: String| {
+            store([edit(1, &source("one"), "a", &text)]).review_prompt(None, None, None)
+        };
         // The hunk header, the removed line and the added line's own marks.
         let marks = "@@ -1,1 +1,1 @@\n-a\n+\n".len();
         let fits = review("x".repeat(MAX_REVIEW_CHARACTERS - marks) + "\n").unwrap();

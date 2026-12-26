@@ -28,6 +28,7 @@ crate::rpc::methods! {
     ReadWorktree, READ_WORKTREE, "files.readWorktree", WorktreeFileReadRequest => BulkHandle, Workspace, 10000;
     ReadHandoff, READ_HANDOFF, "files.readHandoff", HandoffFileReadRequest => BulkHandle, Workspace, 10000;
     ReadRepositorySides, READ_REPOSITORY_SIDES, "files.readRepositorySides", RepositorySidesReadRequest => BulkHandle, Workspace, 30000;
+    ServeUrl, SERVE_URL, "files.serveUrl", FilePath => String, Workspace, 10000;
     CapturePdf, CAPTURE_PDF, "files.pdf.capture", FilePdfCaptureRequest => BulkHandle, Workspace, 10000;
     Release, RELEASE, "files.release", BulkHandle => bool, Workspace, 1000;
     List, LIST, "files.list", FileListRequest => FileListPage, Workspace, 10000;
