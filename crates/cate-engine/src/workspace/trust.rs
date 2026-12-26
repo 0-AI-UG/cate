@@ -143,15 +143,6 @@ impl TrustHandle {
         self.inner.changed.subscribe()
     }
 
-    /// Live terminal screens adopt a changed workspace scrollback.
-    pub(crate) async fn apply_workspace_scrollback(&self, lines: u16) {
-        let _ = self
-            .process_work_with_capacity(true, move |_, state| {
-                state.processes.apply_workspace_scrollback(Some(lines));
-            })
-            .await;
-    }
-
     /// The workspace default shell a new terminal launch prefers.
     pub(crate) fn default_shell_path(&self) -> Option<std::path::PathBuf> {
         self.inner.settings.default_shell_path()

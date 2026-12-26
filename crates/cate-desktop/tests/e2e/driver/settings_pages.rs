@@ -1,6 +1,6 @@
 //! The Settings dialog and its device pages.
 
-use super::{App, Element, MouseButton, fs, unique};
+use super::{App, Element, MouseButton, unique};
 
 const SEARCH: (&str, &str) = ("AXTextField", "Search settings");
 
@@ -236,41 +236,4 @@ fn turning_the_cate_cli_off_disables_what_needs_it() {
     app.wait_switches(&[(CLI, true, true), (CONTROL, false, true)]);
     app.click("AXCheckBox", CONTROL);
     app.wait_switches(&all_on);
-}
-
-#[test]
-fn applied_scrollback_lines_are_saved_and_can_be_changed_back() {
-    const LINES: (&str, &str) = ("AXTextField", "Scrollback lines");
-    let mut app = App::start("scrollback", &[], None);
-    let saved = |app: &App| {
-        let workspaces = fs::read_dir(app.fixture.root().join("workspaces")).unwrap();
-        workspaces.flatten().find_map(|folder| {
-            let text = fs::read_to_string(folder.path().join("workspace-settings.json")).ok()?;
-            let settings: serde_json::Value = serde_json::from_str(&text).ok()?;
-            settings.get("terminalScrollback")?.as_u64()
-        })
-    };
-    app.open_settings("Tools settings", "Terminal Settings");
-    let default = app.wait_element(LINES.0, LINES.1).value;
-    for lines in ["250", &default] {
-        app.click(LINES.0, LINES.1);
-        app.wait_active(LINES.0, LINES.1);
-        app.key("cmd-a");
-        app.text(lines);
-        let field = app.wait_element(LINES.0, LINES.1);
-        // The shell path above has an Apply button too.
-        let apply = app.wait_for("the Apply button of the lines", |app| {
-            let mut shown = app.elements().into_iter();
-            shown.find(|button| {
-                button.role == "AXButton"
-                    && button.label == "Apply"
-                    && button.enabled
-                    && (button.center().1 - field.center().1).abs() < 8.0
-            })
-        });
-        app.press_at(MouseButton::Left, apply.center());
-        app.wait_for(&format!("{lines} lines in the file"), |app| {
-            (saved(app)?.to_string() == lines).then_some(())
-        });
-    }
 }

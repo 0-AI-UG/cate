@@ -5844,7 +5844,7 @@
       "foundation_tests": [
         {
           "path": "crates/cate-engine/tests/trusted_processes/terminal_scrollback.rs",
-          "test": "workspace_scrollback_persists_and_changes_the_live_pty_without_a_restart"
+          "test": "a_live_pty_keeps_two_thousand_lines_whatever_the_launch_asked"
         },
         {
           "path": "crates/cate-engine/tests/trusted_processes.rs",
@@ -5900,8 +5900,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal.rs",
-          "test": "desktop_screen_reaches_the_oldest_row_of_a_5000_line_workspace_history",
-          "gap": "terminal-history-reported-limit-exceeds-reachable-rows"
+          "test": "desktop_screen_reaches_the_oldest_row_of_the_workspace_history"
         }
       ],
       "targets": [],
@@ -5931,7 +5930,7 @@
             "column": 1
           },
           "path": "crates/cate-engine/tests/trusted_processes/terminal_scrollback.rs",
-          "test": "workspace_scrollback_persists_and_changes_the_live_pty_without_a_restart"
+          "test": "a_live_pty_keeps_two_thousand_lines_whatever_the_launch_asked"
         },
         {
           "source": {
@@ -5939,8 +5938,7 @@
             "column": 1
           },
           "path": "crates/cate-engine/tests/phase2_shared_e2e_terminal.rs",
-          "test": "desktop_screen_reaches_the_oldest_row_of_a_5000_line_workspace_history",
-          "gap": "terminal-history-reported-limit-exceeds-reachable-rows"
+          "test": "desktop_screen_reaches_the_oldest_row_of_the_workspace_history"
         }
       ],
       "targets": [
@@ -5959,7 +5957,7 @@
       "foundation_tests": [
         {
           "path": "crates/cate-engine/tests/trusted_processes/terminal_scrollback.rs",
-          "test": "workspace_scrollback_persists_and_changes_the_live_pty_without_a_restart"
+          "test": "a_live_pty_keeps_two_thousand_lines_whatever_the_launch_asked"
         }
       ]
     },
@@ -51755,7 +51753,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/src/terminal_screen.rs",
-          "test": "workspace_history_shrinks_and_grows_without_replaying_or_changing_live_cells"
+          "test": "a_workspace_terminal_keeps_two_thousand_lines_whatever_the_launch_asked"
         },
         {
           "source": {
@@ -51779,7 +51777,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/terminal_session/auto_start_test.rs",
-          "test": "workspace_scrollback_changes_reach_the_same_live_desktop_terminal"
+          "test": "a_desktop_terminal_reaches_two_thousand_lines_of_its_history"
         },
         {
           "source": {
@@ -51787,7 +51785,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/terminal_session/auto_start_test.rs",
-          "test": "workspace_scrollback_keeps_the_exact_configured_history_limits"
+          "test": "a_desktop_terminal_reaches_two_thousand_lines_of_its_history"
         },
         {
           "source": {
@@ -51907,7 +51905,7 @@
       "foundation_tests": [
         {
           "path": "crates/cate-engine/tests/trusted_processes/terminal_scrollback.rs",
-          "test": "workspace_scrollback_persists_and_changes_the_live_pty_without_a_restart"
+          "test": "a_live_pty_keeps_two_thousand_lines_whatever_the_launch_asked"
         },
         {
           "path": "crates/cate-desktop/src/native_ui/terminal_session/auto_start_test.rs",

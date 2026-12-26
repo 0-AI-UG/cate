@@ -152,9 +152,6 @@ pub static CATALOG: &[SettingDef] = &[
     )),
     // Terminal (workspace). An empty shell resolves at spawn time.
     def!("defaultShellPath", Workspace, ""),
-    def!("terminalScrollback", Workspace, 2000, |v| number_in(
-        v, 100.0, 10_000.0, true
-    )),
     // Relations and repository (workspace).
     def!("panelRelationsEnabled", Workspace, true),
 ];

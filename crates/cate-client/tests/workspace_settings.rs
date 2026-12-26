@@ -127,9 +127,9 @@ fn a_snapshot_keeps_valid_keys_beside_invalid_ones() {
     let mut settings = WorkspaceSettings::new(SettingsTable::workspace());
     settings.apply(snapshot(
         0,
-        map(json!({"terminalScrollback": 5, "browserSearchEngine": "brave", "junk": 1})),
+        map(json!({"cliEnabled": "no", "browserSearchEngine": "brave", "junk": 1})),
     ));
-    assert_eq!(settings.get("terminalScrollback"), Some(json!(2000)));
+    assert_eq!(settings.get("cliEnabled"), Some(json!(true)));
     assert_eq!(settings.get("browserSearchEngine"), Some(json!("brave")));
     assert_eq!(settings.get("junk"), None);
 }

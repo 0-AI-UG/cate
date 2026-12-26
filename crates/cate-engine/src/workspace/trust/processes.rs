@@ -837,18 +837,6 @@ impl Entry {
 }
 
 impl Processes {
-    pub(super) fn apply_workspace_scrollback(&mut self, lines: Option<u16>) {
-        for screen in self
-            .entries
-            .values_mut()
-            .filter_map(|entry| entry.screen.as_mut())
-        {
-            if screen.set_workspace_history(lines).is_err() {
-                screen.block();
-            }
-        }
-    }
-
     pub(super) fn active(&self) -> usize {
         self.entries.values().filter(|entry| entry.active()).count()
     }
@@ -949,7 +937,7 @@ impl Inner {
                 checkout.cwd.as_path()
             });
         let transcript = stamp.transcript.recover(provider, spec, cwd)?;
-        let screen = stamp.screen(Some(self.settings.terminal_scrollback()))?;
+        let screen = stamp.screen()?;
         let next = state.processes.next.checked_add(1)?;
         let id = TrustedProcessId(next);
         let mut activity = cate_model::AgentActivity::new(provider);
@@ -2557,11 +2545,7 @@ impl TrustHandle {
                         return Err(TrustedProcessError::Capacity);
                     }
                     let size = size.ok_or(TrustedProcessError::InvalidCommand)?;
-                    let screen = TerminalScreen::new_with_workspace_history(
-                        size,
-                        options,
-                        Some(inner.settings.terminal_scrollback()),
-                    );
+                    let screen = TerminalScreen::new_workspace(size, options);
                     Some(screen.map_err(TrustedProcessError::Screen)?)
                 } else {
                     None

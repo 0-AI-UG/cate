@@ -1,5 +1,4 @@
 use super::{key_down, key_down_with_option, paste_shortcut};
-use crate::native_ui::terminal_settings;
 use cate_client::encode_terminal_input;
 use cate_desktop::TerminalPreferences;
 use gpui_kit::{KeyDownEvent, Keystroke, Modifiers};

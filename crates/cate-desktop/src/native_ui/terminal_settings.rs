@@ -4,13 +4,10 @@
 //! `WorkspaceTerminalPage`). Settings → Browser shows its "Open links" row.
 
 use super::{WorkspacesView, design, worker::Request};
-use crate::native_ui::design::ui_px;
 use cate_desktop::{EditorPreferences, LinkOpenTarget, TerminalPreferences};
 use gpui_kit::{
     AnyElement, App, Context, Global, IntoElement, ParentElement, Styled, Window, WindowId,
-    component::switch::Switch,
-    div,
-    prelude::*,
+    component::switch::Switch, div,
 };
 use std::{
     collections::HashMap,

@@ -402,7 +402,7 @@ impl Drivers {
     }
 }
 
-/// Act on changed settings: terminals adopt a new scrollback, agents observe
+/// Act on changed settings: agents observe
 /// the Cate API policy and the bundled skills follow the skill install
 /// permission. Admission reads the policy on demand, so other policy changes
 /// take no trust worker.
@@ -412,13 +412,7 @@ async fn follow_settings(
     skills: Arc<crate::skill_catalog::BundledSkills>,
 ) {
     let mut policy = settings.cli_policy();
-    let mut scrollback = settings.terminal_scrollback();
     while settings.changed().await.is_ok() {
-        let lines = settings.terminal_scrollback();
-        if lines != scrollback {
-            scrollback = lines;
-            trust.apply_workspace_scrollback(lines).await;
-        }
         let next = settings.cli_policy();
         if next != policy {
             let skills_changed = next.skills != policy.skills;

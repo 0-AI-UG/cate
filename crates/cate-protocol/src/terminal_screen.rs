@@ -24,8 +24,9 @@ impl ScreenEncoding {
     }
 }
 pub const FORMAT: u16 = 4;
-/// The most history the `terminalScrollback` setting allows. A full one takes
-/// 20 MiB in the runtime at 80 columns and 51 MiB at 200.
+/// The history a workspace terminal keeps.
+pub const SCROLLBACK: u16 = 2_000;
+/// The most history a screen's wire format can name.
 pub const MAX_HISTORY_OFFSET: u16 = 10_000;
 /// One run of equal cells covers any screen.
 pub const MAX_CELLS: usize = u16::MAX as usize;

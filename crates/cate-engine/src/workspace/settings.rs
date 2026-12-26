@@ -7,7 +7,7 @@
 //! accepted write or outside edit moves the revision by one and records the
 //! keys it moved, so a subscriber one revision behind gets only that change.
 //! Owners that act on a key, such as caller admission on the `cli*` policy or
-//! terminals on `terminalScrollback`, read it through a [`SettingsView`].
+//! terminals on `defaultShellPath`, read it through a [`SettingsView`].
 //!
 //! A corrupt or unreadable file fails closed: it moves aside as quarantine
 //! evidence, the workspace warns, and every `cli*` API permission area is
@@ -123,17 +123,6 @@ impl SettingsView {
     /// The Cate API policy callers are admitted under.
     pub(crate) fn cli_policy(&self) -> CliPolicy {
         CliPolicy::from_settings(&self.0.borrow().values)
-    }
-
-    /// The history lines a workspace terminal keeps (`terminalScrollback`).
-    pub(crate) fn terminal_scrollback(&self) -> u16 {
-        self.0
-            .borrow()
-            .values
-            .get("terminalScrollback")
-            .and_then(Value::as_u64)
-            .and_then(|lines| u16::try_from(lines).ok())
-            .expect("the catalog bounds terminalScrollback")
     }
 
     /// Whether relations give agents context (`panelRelationsEnabled`).

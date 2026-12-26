@@ -4,10 +4,9 @@ use super::{
 };
 use cate_engine::EngineConfig;
 use cate_protocol::{
-    Reply, RpcErrorCode, RpcMethod, runtime_rpc, screen_rpc as screen, terminal_rpc as terminal,
+    Reply, RpcMethod, screen_rpc as screen, terminal_rpc as terminal,
     terminal_screen::{Frame, MAX_HISTORY_OFFSET, Packet},
 };
-use serde_json::{Value, json};
 use std::{
     fs::{self, OpenOptions},
     io::{self, IsTerminal, Read, Write},
@@ -17,8 +16,7 @@ use std::{
 use tokio::time::{sleep, timeout};
 
 const ROWS: u16 = 4;
-/// The catalog's smallest `terminalScrollback`.
-const HISTORY: u16 = 100;
+const HISTORY: u16 = cate_protocol::terminal_screen::SCROLLBACK;
 const CLIENT_KEY: u8 = 242;
 
 #[test]
@@ -60,7 +58,7 @@ fn owned_scrollback_child() {
         std::thread::sleep(Duration::from_millis(5));
     }
     out.write_all(b"\r\x1b[2K").unwrap();
-    for row in 220..240 {
+    for row in 220..2240 {
         write!(out, "row-{row:03}\r\n").unwrap();
     }
     out.write_all(b"workspace-history-ready").unwrap();
@@ -137,28 +135,8 @@ async fn oldest_rows(
     .expect("configured history cap to expose the exact oldest rows")
 }
 
-async fn scrollback(peer: &mut ScreenPeer) -> Value {
-    let Reply::Ok(value) = peer.call::<runtime_rpc::WorkspaceSettings>(&()).await else {
-        panic!("workspace settings unavailable");
-    };
-    let runtime_rpc::WorkspaceSettingsFeed::Snapshot { values, .. } =
-        runtime_rpc::WorkspaceSettings::decode_output(value).unwrap()
-    else {
-        panic!("workspace settings did not answer with a snapshot");
-    };
-    values["terminalScrollback"].clone()
-}
-
-async fn set_scrollback(peer: &mut ScreenPeer, lines: Value) -> Reply {
-    peer.call::<runtime_rpc::SetWorkspaceSetting>(&runtime_rpc::WorkspaceSettingChange {
-        key: "terminalScrollback".into(),
-        value: lines,
-    })
-    .await
-}
-
 #[test]
-fn workspace_scrollback_persists_and_changes_the_live_pty_without_a_restart() {
+fn a_live_pty_keeps_two_thousand_lines_whatever_the_launch_asked() {
     run(async {
         let (fixture, config) = config();
         let runtime = config.start_local_terminals().await.unwrap();
@@ -171,12 +149,6 @@ fn workspace_scrollback_persists_and_changes_the_live_pty_without_a_restart() {
         }));
 
         let mut peer = ScreenPeer::open(&config, Some(CLIENT_KEY), false).await;
-        // The catalog default, then the smallest limit the catalog allows.
-        assert_eq!(scrollback(&mut peer).await, json!(2000));
-        assert!(matches!(
-            set_scrollback(&mut peer, json!(HISTORY)).await,
-            Reply::Ok(_)
-        ));
         create_caller_panels(&mut peer, &epoch, &["scrollback"]).await;
         let session = session_catalog(&mut peer).await.sessions.remove(0).id;
         let marker = fixture.root().join("owned-scrollback");
@@ -190,17 +162,17 @@ fn workspace_scrollback_persists_and_changes_the_live_pty_without_a_restart() {
         .map(str::to_owned)
         .into();
         launch.size.rows = ROWS;
-        launch.history_lines = HISTORY;
+        launch.history_lines = 100;
         let Reply::Ok(value) = launch_rpc(&mut peer, &launch).await else {
-            panic!("configured scrollback launch failed");
+            panic!("scrollback launch failed");
         };
         let launched = terminal::Launch::decode_output(value).unwrap();
         assert!(launched.matches(&launch));
         let terminal::LaunchOutcome::Started { terminal } = launched.outcome else {
-            panic!("configured scrollback PTY did not start");
+            panic!("scrollback PTY did not start");
         };
 
-        let before = oldest_rows(&config, &mut peer, 1, terminal, (17, HISTORY), None).await;
+        let before = oldest_rows(&config, &mut peer, 1, terminal, (0, 117), None).await;
         let spawns = fs::read_to_string(&marker).unwrap();
         assert_eq!(spawns.lines().count(), 1);
         let Reply::Ok(value) = peer
@@ -212,75 +184,29 @@ fn workspace_scrollback_persists_and_changes_the_live_pty_without_a_restart() {
         assert!(screen::Close::decode_output(value).unwrap());
         screen_counts(&monitor, 0).await;
 
+        // Output arrives while no view is open.
         fs::write(marker.with_extension("continue"), []).unwrap();
         while !marker.with_extension("detached-written").exists() {
             sleep(Duration::from_millis(5)).await;
         }
         screen_counts(&monitor, 0).await;
-        // The next eight rows should push every prior history row out, while
-        // retaining the old live rows and the first new row in order.
-        let after = oldest_rows(&config, &mut peer, 2, terminal, (117, HISTORY), None).await;
+        let after = oldest_rows(&config, &mut peer, 2, terminal, (0, 217), None).await;
         assert_eq!(after.cursor.terminal, before.cursor.terminal);
         assert!(after.cursor.revision > before.cursor.revision);
         assert_eq!(fs::read_to_string(&marker).unwrap(), spawns);
-        let sessions = session_catalog(&mut peer).await.sessions;
-        assert_eq!(sessions.len(), 1);
-        assert_eq!(sessions[0].id, session);
-        assert_eq!(sessions[0].state, terminal::SessionState::Running);
-        assert_eq!(sessions[0].terminal, Some(terminal));
-        assert_eq!(sessions[0].launch_operation, 1);
 
-        assert!(matches!(
-            set_scrollback(&mut peer, json!(99)).await,
-            Reply::Error(error) if error.code == RpcErrorCode::InvalidRequest
-        ));
-        assert!(matches!(
-            set_scrollback(&mut peer, json!(500)).await,
-            Reply::Ok(_)
-        ));
-        assert!(matches!(
-            set_scrollback(&mut peer, json!(500)).await,
-            Reply::Ok(_)
-        ));
-
-        let mut other = ScreenPeer::open(&config, Some(CLIENT_KEY + 1), false).await;
-        assert_eq!(scrollback(&mut other).await, json!(500));
         fs::write(marker.with_extension("grow"), []).unwrap();
-        let expanded = oldest_rows(&config, &mut peer, 2, terminal, (117, 120), Some(&after)).await;
-        assert!(expanded.cursor.revision > after.cursor.revision);
-        assert!(matches!(
-            set_scrollback(&mut other, json!(HISTORY)).await,
-            Reply::Ok(_)
-        ));
-        let shrunk = oldest_rows(
+        let full = oldest_rows(
             &config,
             &mut peer,
             2,
             terminal,
-            (137, HISTORY),
-            Some(&expanded),
+            (237, HISTORY),
+            Some(&after),
         )
         .await;
-        assert!(shrunk.cursor.revision > expanded.cursor.revision);
+        assert!(full.cursor.revision > after.cursor.revision);
         assert_eq!(fs::read_to_string(&marker).unwrap(), spawns);
-
-        assert!(matches!(
-            set_scrollback(&mut other, json!(500)).await,
-            Reply::Ok(_)
-        ));
-        drop(other);
-        drop(peer);
-        shutdown.send(()).unwrap();
-        serving.await.unwrap().unwrap();
-
-        let runtime = config.start_local_terminals().await.unwrap();
-        assert_ne!(runtime.endpoint().epoch(), &epoch);
-        let (shutdown, stopped) = tokio::sync::oneshot::channel();
-        let serving = tokio::spawn(runtime.serve(async {
-            let _ = stopped.await;
-        }));
-        let mut peer = ScreenPeer::open(&config, Some(CLIENT_KEY), false).await;
-        assert_eq!(scrollback(&mut peer).await, json!(500));
         drop(peer);
         shutdown.send(()).unwrap();
         serving.await.unwrap().unwrap();
@@ -460,22 +386,6 @@ fn scrolled_back_views_keep_their_lines_during_output_and_after_the_lines_are_dr
         );
 
         // Row 107 is dropped: the oldest retained row takes its place.
-        assert!(matches!(
-            set_scrollback(&mut peer, json!(HISTORY)).await,
-            Reply::Ok(_)
-        ));
-        assert_eq!(
-            anchored_rows(
-                &config,
-                &mut peer,
-                &mut request,
-                &mut frame,
-                skipped,
-                (217, HISTORY)
-            )
-            .await[0],
-            "row-117"
-        );
         fs::write(marker.with_extension("grow"), []).unwrap();
         assert_eq!(
             anchored_rows(
@@ -484,10 +394,10 @@ fn scrolled_back_views_keep_their_lines_during_output_and_after_the_lines_are_dr
                 &mut request,
                 &mut frame,
                 skipped,
-                (237, HISTORY)
+                (2237, HISTORY)
             )
             .await[0],
-            "row-137"
+            "row-237"
         );
         drop(peer);
         shutdown.send(()).unwrap();

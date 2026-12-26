@@ -271,7 +271,6 @@ fn admitted_epoch(client: &LocalReconnectSession) -> Option<&cate_model::EpochId
 /// Text inputs survive renders until the runtime value they edit changes.
 #[derive(Default)]
 pub(super) struct WorkspaceSettingsInputs {
-    scrollback: Option<(Entity<InputState>, String)>,
     shell: Option<(Entity<InputState>, String)>,
 }
 
@@ -411,44 +410,13 @@ pub(super) fn render_terminal(
     window: &mut Window,
     cx: &mut Context<WorkspacesView>,
 ) -> AnyElement {
-    let (Some(lines), Some(shell)) = (
-        screen.value("terminalScrollback").and_then(Value::as_u64),
-        screen.value("defaultShellPath").and_then(Value::as_str),
-    ) else {
-        inputs.scrollback = None;
+    let Some(shell) = screen.value("defaultShellPath").and_then(Value::as_str) else {
         inputs.shell = None;
         return div()
             .text_sm()
             .child(screen.error.unwrap_or("Waiting for workspace settings…"))
             .into_any_element();
     };
-    let state = text_input(&mut inputs.scrollback, &lines.to_string(), window, cx);
-    let entered = entered_scrollback(&state.read(cx).value());
-    let apply = {
-        let folder = folder.clone();
-        let state = state.clone();
-        bind_button_action(
-            Button::new("workspace-scrollback-apply")
-                .small()
-                .label("Apply")
-                .disabled(screen.saving || entered.is_none_or(|entered| entered == lines)),
-            cx,
-            move |view, _, cx| {
-                if let Some(lines) = entered_scrollback(&state.read(cx).value()) {
-                    send(
-                        view,
-                        &folder,
-                        WorkspaceSettingsIntent::Set {
-                            key: "terminalScrollback",
-                            value: json!(lines),
-                        },
-                        cx,
-                    );
-                }
-            },
-        )
-    };
-    let invalid = entered.is_none() && !state.read(cx).value().trim().is_empty();
     let shell = shell.to_owned();
     let shell_state = text_input(&mut inputs.shell, &shell, window, cx);
     let entered_shell_path = entered_shell(&shell_state.read(cx).value());
@@ -505,38 +473,10 @@ pub(super) fn render_terminal(
                 .child(apply_shell),
             cx,
         ))
-        .child(design::setting_row(
-            "Scrollback lines",
-            Some("History every terminal in this workspace keeps, 100 to 10,000 lines.".into()),
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(
-                    div().w(ui_px(120.)).child(
-                        Input::new(&state)
-                            .id("workspace-scrollback-lines")
-                            .aria_label("Scrollback lines"),
-                    ),
-                )
-                .child(apply),
-            cx,
-        ))
-        .when(invalid, |page| {
-            page.child(div().text_sm().child("Enter 100 to 10,000 lines."))
-        })
         .when_some(screen.error, |page, error| {
             page.child(div().text_sm().child(error))
         })
         .into_any_element()
-}
-
-/// Whole lines the catalog accepts for `terminalScrollback`.
-fn entered_scrollback(value: &str) -> Option<u64> {
-    let lines = design::whole_number(value)?;
-    SettingsTable::workspace_service()
-        .validate("terminalScrollback", &json!(lines))
-        .then_some(lines)
 }
 
 /// The trimmed shell path the catalog accepts for `defaultShellPath`;
@@ -713,16 +653,6 @@ mod tests {
         owner.reconcile(None);
         assert_eq!(owner.screen().value("cliEnabled"), None);
         assert_eq!(owner.settings.get("cliEnabled"), Some(json!(true)));
-    }
-
-    #[test]
-    fn scrollback_input_rounds_to_whole_lines_in_the_catalog_bounds() {
-        assert_eq!(entered_scrollback(" 100 "), Some(100));
-        assert_eq!(entered_scrollback("10000"), Some(10_000));
-        assert_eq!(entered_scrollback("100.5"), Some(101));
-        for invalid in ["", "0", "99", "10001", "99.4", "-100", "many", "65536"] {
-            assert_eq!(entered_scrollback(invalid), None, "accepted {invalid}");
-        }
     }
 
     #[test]
