@@ -3,6 +3,7 @@
 #import <CoreVideo/CoreVideo.h>
 #import <IOSurface/IOSurfaceRef.h>
 #import <Metal/Metal.h>
+#import <Security/Security.h>
 #include <mach/mach.h>
 #include <objc/runtime.h>
 
@@ -40,6 +41,26 @@
 - (void)activate {
 }
 @end
+
+bool cate_host_signed_by_a_team(void) {
+    SecCodeRef running = NULL;
+    SecRequirementRef rule = NULL;
+    bool valid = SecCodeCopySelf(kSecCSDefaultFlags, &running) == errSecSuccess &&
+        SecRequirementCreateWithString(
+            CFSTR("anchor apple generic and certificate leaf[subject.OU] exists"),
+            kSecCSDefaultFlags, &rule) == errSecSuccess &&
+        SecCodeCheckValidity(running, kSecCSDefaultFlags, rule) == errSecSuccess;
+    if (rule) CFRelease(rule);
+    if (running) CFRelease(running);
+    return valid;
+}
+
+bool cate_host_language(char *name, size_t capacity) {
+    @autoreleasepool {
+        NSString *first = NSLocale.preferredLanguages.firstObject;
+        return first && [first getCString:name maxLength:capacity encoding:NSASCIIStringEncoding];
+    }
+}
 
 static NSPasteboard *own;
 
@@ -82,11 +103,38 @@ void cate_host_pasteboard_write(const uint8_t *text, size_t length) {
     }
 }
 
+void cate_host_pasteboard_files(const uint8_t *paths, size_t length) {
+    @autoreleasepool {
+        [own clearContents];
+        NSString *all = [[NSString alloc] initWithBytes:paths
+                                                 length:length
+                                               encoding:NSUTF8StringEncoding];
+        NSMutableArray<NSURL *> *files = [NSMutableArray array];
+        for (NSString *path in [all componentsSeparatedByString:@"\0"]) {
+            [files addObject:[NSURL fileURLWithPath:path]];
+        }
+        [own writeObjects:files];
+    }
+}
+
+void cate_host_pasteboard_picture(const uint8_t *path, size_t length) {
+    @autoreleasepool {
+        [own clearContents];
+        NSString *name = [[NSString alloc] initWithBytes:path
+                                                  length:length
+                                                encoding:NSUTF8StringEncoding];
+        NSData *data = name ? [NSData dataWithContentsOfFile:name] : nil;
+        NSBitmapImageRep *picture = data ? [NSBitmapImageRep imageRepWithData:data] : nil;
+        NSData *png = [picture representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+        if (png) [own setData:png forType:NSPasteboardTypePNG];
+    }
+}
+
 int64_t cate_host_pasteboard_changes(void) {
     return own.changeCount;
 }
 
-enum { Pictures = 3, None = -1, NumberedSurface = 4, SendTimeoutMs = 1000 };
+enum { Pictures = 6, None = -1, NumberedSurface = 4, SendTimeoutMs = 1000 };
 
 typedef struct {
     IOSurfaceRef surface;
@@ -98,7 +146,6 @@ typedef struct {
 struct CateHostPictures {
     PagePicture pictures[Pictures];
     int newest;
-    int lent;
 };
 
 typedef struct {
@@ -182,7 +229,7 @@ static bool blit(id<MTLTexture> from, MTLRegion part, const PagePicture *to, uin
 
 CateHostPictures *cate_host_pictures_create(void) {
     CateHostPictures *pictures = calloc(1, sizeof(*pictures));
-    if (pictures) pictures->newest = pictures->lent = None;
+    if (pictures) pictures->newest = None;
     return pictures;
 }
 
@@ -190,6 +237,18 @@ void cate_host_pictures_destroy(CateHostPictures *pictures) {
     if (!pictures) return;
     for (int index = 0; index < Pictures; index++) drop(&pictures->pictures[index]);
     free(pictures);
+}
+
+// One that nobody reads. macOS counts a surface as in use while a port to it is
+// on its way and while a pixel buffer of any process holds it, so also until the
+// graphics chip has drawn the desktop's last frame with it. Were all in use, the
+// newest would tear rather than get lost.
+static int unused(const CateHostPictures *pictures) {
+    for (int index = 0; index < Pictures; index++) {
+        IOSurfaceRef surface = pictures->pictures[index].surface;
+        if (index != pictures->newest && (!surface || !IOSurfaceIsInUse(surface))) return index;
+    }
+    return pictures->newest;
 }
 
 bool cate_host_pictures_copy(CateHostPictures *pictures, void *source, uint32_t width,
@@ -201,8 +260,7 @@ bool cate_host_pictures_copy(CateHostPictures *pictures, void *source, uint32_t 
             || IOSurfaceGetPixelFormat(surface) != kCVPixelFormatType_32BGRA) {
             return false;
         }
-        int free = 0;
-        while (free == pictures->newest || free == pictures->lent) free++;
+        int free = unused(pictures);
         PagePicture *picture = &pictures->pictures[free];
         if (!fit(picture, width, height)) return false;
         id<MTLTexture> from = texture(surface, (uint32_t)IOSurfaceGetWidth(surface),
@@ -230,6 +288,10 @@ void cate_host_pictures_cover(CateHostPictures *pictures, const CateHostPictures
     }
 }
 
+void *cate_host_pictures_newest(const CateHostPictures *pictures) {
+    return pictures->newest == None ? NULL : pictures->pictures[pictures->newest].surface;
+}
+
 // The private port the broker gave this process.
 static mach_port_t desktop_port(void) {
     static mach_port_t port = MACH_PORT_NULL;
@@ -249,7 +311,7 @@ static mach_port_t desktop_port(void) {
 }
 
 bool cate_host_pictures_publish(CateHostPictures *pictures, uint64_t sequence) {
-    if (pictures->newest == None || pictures->lent != None) return false;
+    if (pictures->newest == None) return false;
     mach_port_t port = desktop_port();
     if (!MACH_PORT_VALID(port)) return false;
     mach_port_t right = IOSurfaceCreateMachPort(pictures->pictures[pictures->newest].surface);
@@ -276,10 +338,5 @@ bool cate_host_pictures_publish(CateHostPictures *pictures, uint64_t sequence) {
         mach_msg_destroy(&message.header);
         return false;
     }
-    pictures->lent = pictures->newest;
     return true;
-}
-
-void cate_host_pictures_release(CateHostPictures *pictures) {
-    pictures->lent = None;
 }

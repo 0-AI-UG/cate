@@ -8,7 +8,7 @@ pub use stream::{FrameReader, FrameWriter};
 mod tunnel;
 pub use tunnel::TunnelChannel;
 mod negotiation;
-pub use negotiation::NegotiatedConnection;
+pub use negotiation::{Greeting, NegotiatedConnection};
 mod direct;
 #[cfg(target_os = "macos")]
 pub mod local_discovery;

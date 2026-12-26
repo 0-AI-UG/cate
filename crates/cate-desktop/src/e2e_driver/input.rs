@@ -92,6 +92,7 @@ pub(super) fn mouse(
         (MousePhase::Up, MouseButton::Middle) => NSEventType::OtherMouseUp,
     };
     let location = CGPoint::new(x, content_size(window).1 - y);
+    emulation::pointer_is_at(location);
     let pressure: f32 = if matches!(phase, MousePhase::Down | MousePhase::Drag) {
         1.0
     } else {

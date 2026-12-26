@@ -159,10 +159,14 @@ fn a_refused_push_says_why() {
         remote.commit_here(NOTES, "mine\n");
         let before = remote.on_server(&["rev-parse", "main"]);
         let request = remote.displayed().await;
+        let refs = ["for-each-ref", "--format=%(objectname) %(refname)"];
+        let (here, there) = (remote.workspace.git(&refs), remote.on_server(&refs));
         let error = refused::<PushBranch>(&mut remote.workspace.peer, &request).await;
         assert!(error.message.contains("[rejected]"), "{error:?}");
         assert!(!error.message.contains("hint:"), "{error:?}");
         assert_eq!(remote.on_server(&["rev-parse", "main"]), before);
+        assert_eq!(remote.on_server(&refs), there);
+        assert_eq!(remote.workspace.git(&refs), here);
         remote.workspace.stop().await;
     });
 }

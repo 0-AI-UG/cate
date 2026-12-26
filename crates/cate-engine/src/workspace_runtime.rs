@@ -1,0 +1,635 @@
+//! One open workspace: its owners, what serves a connection into it, the
+//! drivers that keep it current and its ordered close. It binds no socket.
+use crate::{
+    BulkResources, BulkSession, DocumentGuard, DocumentService, DocumentTask, LocalClient,
+    PresenceOwner, RuntimeEndpoint,
+};
+use std::{io, sync::Arc};
+use tokio::task::JoinError;
+
+type DocumentExit = Result<Result<(), cate_protocol::DocumentCommandError>, JoinError>;
+
+pub(crate) struct Workspace {
+    pub(crate) document: DocumentTask,
+    pub(crate) resources: BulkResources,
+    pub(crate) presence: PresenceOwner,
+    pub(crate) files: Arc<crate::workspace::FileOwner>,
+    pub(crate) browser_data: crate::browser_data_rpc::BrowserData,
+    pub(crate) lifetime: crate::workspace::LifetimeSettings,
+    pub(crate) settings: crate::workspace::WorkspaceSettings,
+    pub(crate) terminals: Option<crate::terminal_sessions::TerminalOwner>,
+    pub(crate) trust: crate::TrustOwner,
+    pub(crate) screens: crate::screen_rpc::ScreenFeeds,
+    pub(crate) panel_registry: Option<cate_model::PanelRegistry>,
+}
+
+/// What the machine lends a workspace while it serves connections.
+pub(crate) struct Hosting {
+    pub(crate) runtime: crate::runtime_rpc::RuntimeUpdateService,
+    pub(crate) direct: crate::direct_access_rpc::DirectAccessService,
+    pub(crate) power: crate::workspace::PowerHandle,
+    pub(crate) departures: crate::workspace::Departures,
+    pub(crate) stops_when_idle: bool,
+    pub(crate) github_credential: Option<Arc<crate::repository::pull_request::GitHubCredential>>,
+    pub(crate) git_identity: Arc<crate::repository::GitIdentity>,
+    pub(crate) browser_passwords: Option<Arc<crate::browser_passwords::PasswordStore>>,
+    pub(crate) bundled_skills: Arc<crate::skill_catalog::BundledSkills>,
+}
+
+/// Owned handles of the tasks that keep an open workspace current.
+pub(crate) struct Drivers {
+    text_buffers: crate::TextBuffers,
+    files: Arc<crate::workspace::FileOwner>,
+    bundled_skills: Arc<crate::skill_catalog::BundledSkills>,
+    trust: crate::TrustHandle,
+    repository: Arc<crate::repository::RepositoryMonitor>,
+    document: crate::DocumentHandle,
+    checkout_clients: tokio::sync::watch::Receiver<usize>,
+    sessions: Option<crate::TerminalSessions>,
+    settings: crate::workspace::WorkspaceSettings,
+    lifetime: crate::workspace::LifetimeSettings,
+}
+
+/// Why the drivers of a workspace ended; a healthy workspace never does.
+#[derive(Default)]
+pub(crate) struct Driven {
+    pub(crate) failure: Option<io::Error>,
+    pub(crate) document: Option<DocumentExit>,
+}
+
+/// What closing could not finish. Every owner was closed either way.
+pub(crate) struct Closed {
+    pub(crate) owners: io::Result<()>,
+    pub(crate) document: io::Result<()>,
+}
+
+impl Workspace {
+    /// Restore the document and security records behind an acquired endpoint.
+    pub(crate) async fn open(
+        endpoint: RuntimeEndpoint,
+        guard: Arc<dyn DocumentGuard>,
+        text: crate::TextBufferOptions,
+        git_silence: Option<std::time::Duration>,
+        bundled_skills: &Arc<crate::skill_catalog::BundledSkills>,
+    ) -> io::Result<Self> {
+        // Hold writer admission through the cleanup, including if startup is canceled.
+        let endpoint = tokio::task::spawn_blocking(move || {
+            let directory = endpoint.paths().directory();
+            cate_foundation::remove_stale_state_temporaries(directory).map_err(io::Error::other)?;
+            crate::repository::cleanup_signing_stages(directory)?;
+            Ok::<_, io::Error>(endpoint)
+        })
+        .await
+        .map_err(io::Error::other)??;
+        let document = endpoint
+            .start_document(guard)
+            .await
+            .map_err(io::Error::other)?;
+        let startup = async {
+            let resources = document.endpoint.clone().open_bulk_resources()?;
+            let presence = document
+                .endpoint
+                .clone()
+                .open_presence()
+                .map_err(io::Error::other)?;
+            let files = crate::workspace::FileOwner::open(document.endpoint.clone(), text).await?;
+            let lifetime =
+                crate::workspace::LifetimeSettings::open(document.endpoint.clone()).await?;
+            let settings = crate::workspace::WorkspaceSettings::open_reporting(
+                document.endpoint.clone(),
+                document.notifications.clone(),
+            )
+            .await?;
+            let trust = document
+                .endpoint
+                .clone()
+                .open_trust(settings.view())
+                .await?;
+            if let Some(silence) = git_silence {
+                trust.handle().set_git_silence(silence);
+            }
+            trust
+                .handle()
+                .recover_worktree_document(&document.handle)
+                .await;
+            bundled_skills.reconcile(&trust.handle()).await;
+            Ok::<_, io::Error>((resources, presence, files, trust, lifetime, settings))
+        }
+        .await;
+        match startup {
+            Ok((resources, presence, files, trust, lifetime, settings)) => Ok(Self {
+                screens: crate::screen_rpc::ScreenFeeds::new(trust.handle()),
+                terminals: None,
+                panel_registry: None,
+                trust,
+                files,
+                lifetime,
+                settings,
+                browser_data: crate::browser_data_rpc::BrowserData::new(
+                    document.endpoint.clone(),
+                    document.handle.clone(),
+                ),
+                presence,
+                document,
+                resources,
+            }),
+            Err(error) => {
+                // Even failed security startup must drain the document owner
+                // before allowing another process to acquire this endpoint.
+                let shutdown = document.handle.shutdown().await;
+                let joined = document.task.await;
+                shutdown.map_err(document_error)?;
+                joined.map_err(io::Error::other)?.map_err(document_error)?;
+                Err(error)
+            }
+        }
+    }
+
+    fn sessions(&self) -> Option<crate::TerminalSessions> {
+        self.terminals.as_ref().map(|owner| owner.0.clone())
+    }
+
+    /// What admits a `cate` caller of this workspace.
+    pub(crate) fn callers(&self) -> crate::caller_rpc::CallerAdmission {
+        crate::caller_rpc::CallerAdmission::new(
+            self.trust.handle(),
+            self.document.handle.clone(),
+            self.presence.clone(),
+            self.sessions(),
+            Some(self.browser_data.page_operations()),
+            self.files.text_buffers(),
+        )
+    }
+
+    /// The service of each connection into this workspace, and the drivers
+    /// that keep it current.
+    pub(crate) fn serving(
+        &self,
+        hosting: Hosting,
+        checkout_clients: tokio::sync::watch::Receiver<usize>,
+    ) -> (
+        impl Fn(Option<LocalClient>, Option<BulkSession>) -> Arc<WorkspaceService>
+        + Send
+        + Sync
+        + 'static,
+        Drivers,
+    ) {
+        let endpoint = &self.document.endpoint;
+        let service_sessions = self.sessions();
+        let repository = Arc::new(
+            crate::repository::RepositoryMonitor::new(endpoint.epoch().clone())
+                .with_sessions(service_sessions.clone()),
+        );
+        let drivers = Drivers {
+            text_buffers: self.files.text_buffers(),
+            files: self.files.clone(),
+            bundled_skills: hosting.bundled_skills.clone(),
+            trust: self.trust.handle(),
+            repository: repository.clone(),
+            document: self.document.handle.clone(),
+            checkout_clients,
+            sessions: service_sessions.clone(),
+            settings: self.settings.clone(),
+            lifetime: self.lifetime.clone(),
+        };
+        let Hosting {
+            runtime: service_runtime,
+            direct: service_direct,
+            power: service_power,
+            departures,
+            stops_when_idle,
+            github_credential,
+            git_identity,
+            browser_passwords,
+            bundled_skills,
+        } = hosting;
+        let service_document = self.document.handle.clone();
+        let notifications = self.document.notifications.clone();
+        let service_lifetime = self.lifetime.clone();
+        let leaving_lifetime = self.lifetime.subscribe();
+        let leaving_processes = self.trust.handle().process_lifetime();
+        let settings = self.settings.clone();
+        let screens = self.screens.clone();
+        let service_presence = self.presence.clone();
+        let service_browser_data = self.browser_data.clone();
+        let service_trust = self.trust.handle();
+        let files = self.files.clone();
+        let workspace_folder = endpoint
+            .paths()
+            .workspace()
+            .to_str()
+            .filter(|path| cate_protocol::machine_folders::canonical_machine_path(path))
+            .map(str::to_owned);
+        let machine = crate::workspace::this_machine();
+        let pull_requests = crate::repository::github::PullRequestList::default();
+        let factory = move |client: Option<LocalClient>, scope: Option<BulkSession>| {
+            let scope = scope.map(Arc::new);
+            let browser_data = service_browser_data.service(scope.clone(), client.as_ref());
+            let document = match &scope {
+                Some(scope) => {
+                    DocumentService::with_shared_bulk(service_document.clone(), scope.clone())
+                }
+                None => DocumentService::new(service_document.clone()),
+            }
+            .with_page_titles(browser_data.title_access());
+            Arc::new(WorkspaceService {
+                workspace_folder: workspace_folder.clone(),
+                machine: machine.clone(),
+                tunnel_scope: scope.clone(),
+                direct: crate::direct_access_rpc::DirectAccessService {
+                    host_local: client.as_ref().is_some_and(crate::LocalClient::host_local),
+                    device: client.as_ref().map(|client| client.device_id().to_owned()),
+                    ..service_direct.clone()
+                },
+                runtime: service_runtime.clone(),
+                lifetime: service_lifetime.clone(),
+                leaving: crate::runtime_rpc::LeavingService {
+                    client: client.as_ref().map(|client| departures.connected(client)),
+                    stops_when_idle,
+                    trust: service_trust.clone(),
+                    document: service_document.clone(),
+                    lifetime: leaving_lifetime.clone(),
+                    processes: leaving_processes.clone(),
+                    power: service_power.subscribe(),
+                },
+                settings: settings.clone(),
+                power: service_power.clone(),
+                screens: screens.service(scope.clone()),
+                terminals: crate::terminal_rpc::TerminalService::with_sessions(
+                    service_trust.clone(),
+                    client.is_some(),
+                    service_sessions.clone(),
+                    scope.clone(),
+                ),
+                trust: crate::trust_rpc::TrustService::new(
+                    service_trust.clone(),
+                    service_document.clone(),
+                    service_sessions.clone(),
+                ),
+                project_trust: service_trust.clone(),
+                github_credential: github_credential.clone(),
+                git_identity: Arc::clone(&git_identity),
+                repository: repository.clone(),
+                github: crate::repository::github::GitHubService::new(
+                    service_sessions.clone(),
+                    pull_requests.clone(),
+                ),
+                notifications: notifications.service(),
+                browser_data,
+                passwords: crate::browser_passwords::PasswordService::new(
+                    browser_passwords.clone(),
+                    client.as_ref(),
+                ),
+                bundled_skills: bundled_skills.clone(),
+                files: crate::file_rpc::FileService::new(
+                    files.clone(),
+                    scope.clone(),
+                    client.as_ref(),
+                    service_trust.clone(),
+                    service_sessions.clone(),
+                ),
+                presence: crate::presence_rpc::PresenceService::new(&service_presence, client),
+                document,
+            })
+        };
+        (factory, drivers)
+    }
+
+    /// End every session and process of this workspace and write its state.
+    /// Call once no connection serves it; the process may live on. One owner
+    /// that fails to close never keeps the next one open.
+    pub(crate) async fn close(self, finished: Option<DocumentExit>) -> Closed {
+        let Self {
+            document,
+            resources,
+            presence,
+            files,
+            browser_data,
+            lifetime: _,
+            settings: _,
+            terminals,
+            trust,
+            screens: _,
+            panel_registry: _,
+        } = self;
+        let DocumentTask { handle, task, .. } = document;
+        drop(terminals);
+        browser_data.drain().await;
+        files.text_buffers().shutdown().await;
+        let presence_stopped = presence.shutdown();
+        let trust_stopped = trust.shutdown().await;
+        let resources_stopped = resources.shutdown().await;
+        let stopped = if finished.is_none() {
+            handle.shutdown().await
+        } else {
+            Ok(())
+        };
+        let joined = match finished {
+            Some(result) => result,
+            None => task.await,
+        };
+        Closed {
+            owners: presence_stopped
+                .map_err(io::Error::other)
+                .and(trust_stopped.map_err(io::Error::other))
+                .and(resources_stopped.map_err(io::Error::other)),
+            document: stopped
+                .map_err(document_error)
+                .and_then(|()| joined.map_err(io::Error::other)?.map_err(document_error)),
+        }
+    }
+}
+
+impl Drivers {
+    /// Run until a driver or the document owner ends.
+    pub(crate) async fn run(
+        self,
+        task: &mut tokio::task::JoinHandle<Result<(), cate_protocol::DocumentCommandError>>,
+    ) -> Driven {
+        let Self {
+            text_buffers,
+            files,
+            bundled_skills,
+            trust,
+            repository,
+            document,
+            checkout_clients,
+            sessions,
+            settings,
+            lifetime,
+        } = self;
+        let settings_view = settings.view();
+        let mut driven = Driven::default();
+        tokio::select! {
+            () = text_buffers.drive_disk() => {},
+            () = files.drive_disk_watches() => {},
+            () = bundled_skills.drive_catalog_worktrees(trust.clone()) => {},
+            () = async {
+                // Without terminals nothing here could use a checkout.
+                match &sessions {
+                    Some(_) => repository
+                        .drive_checkouts(trust.clone(), document.clone(), checkout_clients)
+                        .await,
+                    None => std::future::pending().await,
+                }
+            } => {},
+            () = follow_settings(settings_view, trust.clone(), bundled_skills.clone()) => {},
+            result = lifetime.drive_disk() => { driven.failure = result.err(); },
+            result = settings.drive_disk() => { driven.failure = result.err(); },
+            result = trust.drive_processes() => { driven.failure = result.err().map(io::Error::other); },
+            () = trust.drive_agent_captions(document.clone()) => {},
+            () = trust.drive_edit_captures(sessions.clone(), document.clone()) => {},
+            () = async {
+                match &sessions {
+                    Some(sessions) => sessions.drive_continuations().await,
+                    None => std::future::pending().await,
+                }
+            } => {},
+            result = task => { driven.document = Some(result); },
+        }
+        driven
+    }
+}
+
+/// Act on changed settings: terminals adopt a new scrollback, agents observe
+/// the Cate API policy and the bundled skills follow the skill install
+/// permission. Admission reads the policy on demand, so other policy changes
+/// take no trust worker.
+async fn follow_settings(
+    mut settings: crate::workspace::SettingsView,
+    trust: crate::TrustHandle,
+    skills: Arc<crate::skill_catalog::BundledSkills>,
+) {
+    let mut policy = settings.cli_policy();
+    let mut scrollback = settings.terminal_scrollback();
+    while settings.changed().await.is_ok() {
+        let lines = settings.terminal_scrollback();
+        if lines != scrollback {
+            scrollback = lines;
+            trust.apply_workspace_scrollback(lines).await;
+        }
+        let next = settings.cli_policy();
+        if next != policy {
+            let skills_changed = next.skills != policy.skills;
+            policy = next;
+            trust.cli_policy_changed();
+            if skills_changed {
+                skills.reconcile(&trust).await;
+            }
+        }
+    }
+    std::future::pending().await
+}
+
+pub(crate) fn document_error(error: cate_protocol::DocumentCommandError) -> io::Error {
+    io::Error::other(format!("document owner failed: {error:?}"))
+}
+
+pub(crate) struct WorkspaceService {
+    workspace_folder: Option<String>,
+    machine: cate_protocol::runtime_rpc::RuntimeMachine,
+    tunnel_scope: Option<Arc<BulkSession>>,
+    direct: crate::direct_access_rpc::DirectAccessService,
+    runtime: crate::runtime_rpc::RuntimeUpdateService,
+    lifetime: crate::workspace::LifetimeSettings,
+    leaving: crate::runtime_rpc::LeavingService,
+    settings: crate::workspace::WorkspaceSettings,
+    power: crate::workspace::PowerHandle,
+    terminals: crate::terminal_rpc::TerminalService,
+    screens: crate::screen_rpc::ScreenService,
+    trust: crate::trust_rpc::TrustService,
+    project_trust: crate::TrustHandle,
+    github_credential: Option<Arc<crate::repository::pull_request::GitHubCredential>>,
+    git_identity: Arc<crate::repository::GitIdentity>,
+    repository: Arc<crate::repository::RepositoryMonitor>,
+    github: crate::repository::github::GitHubService,
+    notifications: crate::workspace_notifications::NotificationService,
+    browser_data: crate::browser_data_rpc::BrowserDataService,
+    passwords: crate::browser_passwords::PasswordService,
+    bundled_skills: Arc<crate::skill_catalog::BundledSkills>,
+    document: DocumentService,
+    presence: crate::presence_rpc::PresenceService,
+    files: crate::file_rpc::FileService,
+}
+impl cate_transport::RpcService for WorkspaceService {
+    fn methods(&self) -> &'static [cate_protocol::MethodSpec] {
+        cate_protocol::workspace_rpc::METHODS
+    }
+    async fn respond(&self, request: cate_transport::RpcRequest) -> cate_transport::RpcResponse {
+        if matches!(
+            request.method,
+            cate_protocol::runtime_rpc::COMMIT_IDLE_UPDATE
+                | cate_protocol::runtime_rpc::COMMIT_CONFIRMED_UPDATE
+                | cate_protocol::runtime_rpc::COMMIT_IDLE_STOP
+                | cate_protocol::runtime_rpc::COMMIT_CONFIRMED_STOP
+                | cate_protocol::runtime_rpc::COMMIT_IDLE_REPAIR
+                | cate_protocol::runtime_rpc::COMMIT_CONFIRMED_REPAIR
+        ) {
+            self.runtime.commit(request).await
+        } else {
+            self.call(request).await.into()
+        }
+    }
+    async fn call(&self, request: cate_transport::RpcRequest) -> cate_protocol::Reply {
+        if request.method == cate_protocol::tunnel_rpc::OPEN {
+            return crate::server::open_tunnel(self.tunnel_scope.as_deref(), request.params);
+        }
+        if request.method == cate_protocol::runtime_rpc::WORKSPACE_LOCATION {
+            use cate_protocol::{
+                Reply, RpcError, RpcErrorCode, RpcMethod, runtime_rpc::WorkspaceLocation,
+            };
+            return match WorkspaceLocation::decode_params(request.params) {
+                Ok(()) => WorkspaceLocation::reply(&self.workspace_folder)
+                    .expect("workspace location serializes"),
+                Err(_) => Reply::Error(RpcError {
+                    code: RpcErrorCode::InvalidRequest,
+                    message: "invalid RPC parameters".into(),
+                }),
+            };
+        }
+        if request.method == cate_protocol::runtime_rpc::MACHINE {
+            use cate_protocol::{RpcMethod, runtime_rpc::Machine};
+            return match cate_protocol::runtime_rpc::Call::decode(request.method, request.params) {
+                Ok(_) => Machine::reply(&self.machine).expect("machine serializes"),
+                Err(error) => cate_protocol::Reply::Error(error),
+            };
+        }
+        if matches!(
+            request.method,
+            cate_protocol::runtime_rpc::DIRECT_NETWORK
+                | cate_protocol::runtime_rpc::SET_DIRECT_NETWORK
+                | cate_protocol::runtime_rpc::DIRECT_ACCESS
+                | cate_protocol::runtime_rpc::INVITE_DIRECT_DEVICE
+                | cate_protocol::runtime_rpc::CANCEL_DIRECT_INVITATION
+                | cate_protocol::runtime_rpc::REVOKE_DIRECT_DEVICE
+                | cate_protocol::runtime_rpc::DEVICE_PUSH_STATUS
+                | cate_protocol::runtime_rpc::REGISTER_DEVICE_PUSH
+                | cate_protocol::runtime_rpc::UNREGISTER_DEVICE_PUSH
+        ) {
+            return self.direct.call(request).await;
+        }
+        if matches!(
+            request.method,
+            cate_protocol::runtime_rpc::POWER_STATUS
+                | cate_protocol::runtime_rpc::POLL_POWER_STATUS
+                | cate_protocol::runtime_rpc::SET_KEEP_AWAKE
+        ) {
+            return self.power.call(request).await;
+        }
+        if matches!(
+            request.method,
+            cate_protocol::runtime_rpc::WHEN_LEFT | cate_protocol::runtime_rpc::LEAVE
+        ) {
+            return self.leaving.call(request).await;
+        }
+        if matches!(
+            request.method,
+            cate_protocol::runtime_rpc::LIFETIME_POLICY
+                | cate_protocol::runtime_rpc::SET_ALWAYS_AVAILABLE
+                | cate_protocol::runtime_rpc::SET_LIFETIME_ACTIVITY
+                | cate_protocol::runtime_rpc::POLL_LIFETIME_POLICY
+        ) {
+            return self.lifetime.call(request).await;
+        }
+        if matches!(
+            request.method,
+            cate_protocol::runtime_rpc::WORKSPACE_SETTINGS
+                | cate_protocol::runtime_rpc::SET_WORKSPACE_SETTING
+                | cate_protocol::runtime_rpc::POLL_WORKSPACE_SETTINGS
+        ) {
+            return self.settings.call(request).await;
+        }
+        if matches!(
+            request.method,
+            cate_protocol::runtime_rpc::UPDATE_READINESS
+                | cate_protocol::runtime_rpc::REPAIR_READINESS
+                | cate_protocol::runtime_rpc::STOP_READINESS
+        ) {
+            self.runtime.call(request)
+        } else if cate_protocol::terminal_rpc::METHODS
+            .iter()
+            .any(|method| method.name == request.method)
+        {
+            self.terminals.call(request).await
+        } else if cate_protocol::screen_rpc::METHODS
+            .iter()
+            .any(|method| method.name == request.method)
+        {
+            self.screens.call(request).await
+        } else if cate_protocol::presence_rpc::METHODS
+            .iter()
+            .any(|method| method.name == request.method)
+        {
+            self.presence.call(request).await
+        } else if cate_protocol::file_rpc::METHODS
+            .iter()
+            .any(|method| method.name == request.method)
+        {
+            self.files.call(request).await
+        } else if cate_protocol::trust_rpc::METHODS
+            .iter()
+            .any(|method| method.name == request.method)
+        {
+            let changed = request.method == cate_protocol::trust_rpc::CHANGE;
+            let reply = self.trust.call(request).await;
+            if changed && matches!(reply, cate_protocol::Reply::Ok(_)) {
+                self.bundled_skills.reconcile(&self.project_trust).await;
+            }
+            reply
+        } else if cate_protocol::agent_rpc::METHODS
+            .iter()
+            .any(|method| method.name == request.method)
+        {
+            self.trust.agent_policy(request).await
+        } else if cate_protocol::skill_rpc::METHODS
+            .iter()
+            .any(|method| method.name == request.method)
+        {
+            self.bundled_skills.call(&self.project_trust, request).await
+        } else if cate_protocol::repository_rpc::METHODS
+            .iter()
+            .any(|method| method.name == request.method)
+        {
+            crate::repository::call(
+                &self.project_trust,
+                self.document.handle(),
+                &self.repository,
+                crate::repository::HostGit {
+                    credential: self.github_credential.as_ref(),
+                    identity: &self.git_identity,
+                    sessions: self.github.sessions(),
+                },
+                self.files.text_buffers(),
+                request,
+            )
+            .await
+        } else if cate_protocol::github_rpc::METHODS
+            .iter()
+            .any(|method| method.name == request.method)
+        {
+            self.github.call(request).await
+        } else if cate_protocol::notification_rpc::METHODS
+            .iter()
+            .any(|method| method.name == request.method)
+        {
+            self.notifications.call(request).await
+        } else if cate_protocol::browser_data_rpc::METHODS
+            .iter()
+            .any(|method| method.name == request.method)
+        {
+            self.browser_data.call(request).await
+        } else if cate_protocol::browser_history_rpc::METHODS
+            .iter()
+            .any(|method| method.name == request.method)
+        {
+            self.browser_data.history(request).await
+        } else if cate_protocol::browser_password_rpc::METHODS
+            .iter()
+            .any(|method| method.name == request.method)
+        {
+            self.passwords.call(request).await
+        } else {
+            self.document.call(request).await
+        }
+    }
+}

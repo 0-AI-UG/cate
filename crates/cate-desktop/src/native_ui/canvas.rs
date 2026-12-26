@@ -171,6 +171,7 @@ pub(super) struct WorkspaceCanvas {
     /// The workspace's search engine for words typed in an address field.
     pub(in crate::native_ui) search_engine: String,
     browser_open_focus: BTreeMap<PanelId, (cate_model::EpochId, u64)>,
+    browser_targets: BTreeMap<PanelId, browser_panel::BrowserTarget>,
     browser_chrome: browser_panel::BrowserChrome,
     browser_surface: browser_panel::BrowserSurfaces,
     requests: mpsc::Sender<Request>,
@@ -305,6 +306,7 @@ impl WorkspaceCanvas {
             browser_selection: BTreeMap::new(),
             search_engine: String::new(),
             browser_open_focus: BTreeMap::new(),
+            browser_targets: BTreeMap::new(),
             browser_chrome: Default::default(),
             browser_surface: browser_panel::BrowserSurfaces::default(),
             requests: ports.requests,
@@ -446,6 +448,7 @@ impl WorkspaceCanvas {
         }
         if document_changed || browser_focus_changed {
             self.reconcile_browser_selection();
+            self.draw_browsers_in_hidden_windows(cx);
         }
         self.browser_traversal = Arc::clone(&document.browser_traversal);
         self.reconcile_browser_address();
@@ -1540,6 +1543,7 @@ impl WorkspaceCanvas {
         let primary = cx.theme().primary;
         let node_background = cx.cate().app.node_active;
         let node_dim = cx.cate().app.node_dim;
+        let canvas_background = cx.cate().app.canvas;
         let document = Arc::clone(&self.document);
         let Some(canvas) = self
             .canvas
@@ -1773,8 +1777,7 @@ impl WorkspaceCanvas {
                 }
                 viewed.extend(titles.iter().map(|(panel, _)| (*panel).clone()));
                 viewed.extend(shown.into_iter().cloned());
-                let opacity =
-                    self.dock_state.node_motion.opacity(id, now) * if recedes { 0.5 } else { 1.0 };
+                let opacity = self.dock_state.node_motion.opacity(id, now);
                 let bodies = node_dock::NodeBodies {
                     terminals: &terminals,
                     browsers: &demanded_browsers,
@@ -1818,6 +1821,16 @@ impl WorkspaceCanvas {
                                 })
                                 .children(self.node_resize_handles(id, rect, cx)),
                         )
+                        // Over all of it, so that the canvas does not show
+                        // through its content. It takes no presses.
+                        .when(recedes, |frame| {
+                            frame.child(
+                                div()
+                                    .absolute()
+                                    .inset_0()
+                                    .bg(canvas_background.opacity(0.5)),
+                            )
+                        })
                         .into_any_element(),
                 )
             }));

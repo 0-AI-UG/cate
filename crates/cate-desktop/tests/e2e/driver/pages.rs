@@ -7,6 +7,7 @@ use super::{App, MouseButton, artifact};
 use cate_desktop::e2e_channel::driver::{DrawnPicture, DriverRequest, MousePhase};
 use site::Site;
 use std::{
+    path::Path,
     process::Command,
     time::{Duration, Instant},
 };
@@ -491,6 +492,364 @@ fn a_page_asks_with_dialogs_menus_and_the_file_panel() {
     pages.app.wait_element("AXStaticText", "Saved");
 }
 
+const SAVING_PAGE: &str =
+    "<title>Files</title><style>body { background: #1d67bb; font: 20px monospace }</style>
+<a id=script href=/script>script</a> <a id=slow href=/slow>slow</a> <a id=made>made</a><script>
+    made.onclick = () => {
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(new Blob(['made here']));
+        link.download = 'made.txt';
+        link.click();
+    };
+    onload = () => { for (const name of ['script', 'slow', 'made']) place(name); };
+</script>";
+
+/// The files in a folder without the number Cate puts before a name.
+fn names_in(folder: &Path) -> Vec<String> {
+    let mut names: Vec<_> = std::fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .map(|file| {
+            let name = file.unwrap().file_name().into_string().unwrap();
+            let (number, rest) = name.split_once('-').unwrap();
+            assert!(number.parse::<u64>().is_ok(), "{name}");
+            rest.to_owned()
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_page_saves_files_in_the_downloads_folder_and_nothing_opens_them() {
+    let mut pages = Pages::open(
+        "page-saves",
+        &[
+            ("/", SAVING_PAGE),
+            ("/script", "!file ../../bin/run.command echo no"),
+            ("/slow", "!slow slow.bin 0123456789"),
+        ],
+    );
+    let [script, slow, made] = ["script", "slow", "made"].map(|name| pages.place(name));
+    let folder = pages.app.fixture.root().join("home/Downloads");
+
+    // The list opens by itself. Nothing else happens with the file.
+    pages.app.press_at(MouseButton::Left, script);
+    pages.app.wait_element("AXGroup", "Downloads");
+    let row = pages.app.wait_for("the saved file", |app| {
+        app.elements()
+            .into_iter()
+            .find(|row| row.label.ends_with("run.command, 7 B"))
+    });
+    let [name] = names_in(&folder).try_into().unwrap();
+    assert_eq!(row.label, format!("{name}, 7 B"));
+    let file = std::fs::read_dir(&folder)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "echo no");
+    // macOS asks before a person starts what came from a website.
+    let marked = Command::new("/usr/bin/xattr")
+        .args(["-p", "com.apple.quarantine"])
+        .arg(&file)
+        .status()
+        .unwrap();
+    assert!(marked.success(), "the file does not say where it came from");
+    pages.app.read_outside().unwrap();
+    assert!(pages.app.outside.is_empty(), "{:?}", pages.app.outside);
+    pages
+        .app
+        .click("AXButton", &format!("Show {name} in folder"));
+    pages
+        .app
+        .expect_outside(&format!("reveal {}", file.display()));
+    // The workspace gets a copy, which is not listed a second time.
+    let project = pages.app.project();
+    let device = pages.app.fixture.root().to_owned();
+    pages.app.wait_for("the copy in the workspace", |_| {
+        let found = Command::new("/usr/bin/find")
+            .args([&device, &project])
+            .args(["-path", "*browser/downloads/*", "-type", "f", "-size", "7c"])
+            .output()
+            .unwrap();
+        (!found.stdout.is_empty()).then_some(())
+    });
+    assert!(pages.app.find("AXButton", &name).is_none());
+    pages.app.click("AXButton", "Close downloads");
+
+    pages.app.press_at(MouseButton::Left, slow);
+    pages.app.wait_element("AXButton", "slow.bin, 10 B of 20 B");
+    pages.app.click("AXButton", "Cancel slow.bin");
+    pages.app.wait_element("AXButton", "slow.bin, Cancelled");
+    pages.app.wait_for("the half file to be gone", |_| {
+        (names_in(&folder) == [name.as_str()]).then_some(())
+    });
+    pages.app.click("AXButton", "Close downloads");
+
+    pages.app.press_at(MouseButton::Left, made);
+    pages.app.click("AXButton", "made.txt, 9 B");
+    let path = pages.app.wait_for("the file the page made", |_| {
+        std::fs::read_dir(&folder)
+            .unwrap()
+            .map(|file| file.unwrap().path())
+            .find(|path| path.to_str().unwrap().ends_with("-made.txt"))
+    });
+    pages
+        .app
+        .expect_outside(&format!("open -- {}", path.display()));
+}
+
+/// One red pixel.
+const PICTURE: &[u8] = b"\x89PNG\x0d\x0a\x1a\x0a\x00\x00\x00\x0dIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\xcf\xc0\x00\x00\x03\x01\x01\x00\xc9\xfe\x92\xef\x00\x00\x00\x00IEND\xaeB`\x82";
+
+/// Shows its drop place only while files are over the page, as mail pages do.
+const TAKING_PAGE: &str = "<title>Takes</title><style>
+    body { margin: 0; background: #1d67bb; height: 100vh } #zone { display: none; height: 50vh }
+    body.over #zone { display: block; background: #f1a92b }</style><div id=zone></div><script>
+    const read = async (how, files) => {
+        for (const file of files) {
+            const bytes = new Uint8Array(await file.arrayBuffer());
+            say(`${how} ${file.name} ${file.type} ${bytes.length} ${String.fromCharCode(...bytes.slice(0, 5))}`);
+        }
+    };
+    ondragenter = event => {
+        document.body.className = 'over';
+        say('over ' + [...event.dataTransfer.items].map(item => item.kind + ' ' + item.type));
+    };
+    ondragleave = event => { if (!event.relatedTarget) { document.body.className = ''; say('left'); } };
+    zone.ondragover = event => event.preventDefault();
+    zone.ondrop = event => { event.preventDefault(); read('dropped', event.dataTransfer.files); };
+    // Chromium calls no `onpaste` set on the window itself.
+    addEventListener('paste', event => read('pasted', event.clipboardData.files));
+    onkeydown = event => { if (event.key == 'b') say('typed'); };
+</script>";
+
+#[test]
+fn a_page_takes_files_that_are_dropped_or_pasted() {
+    let mut pages = Pages::open("page-takes", &[("/", TAKING_PAGE)]);
+    let root = pages.app.fixture.root().to_owned();
+    let (note, table) = (root.join("note.txt"), root.join("table.csv"));
+    std::fs::write(&note, "hello").unwrap();
+    std::fs::write(&table, "a,b").unwrap();
+    let files = [&note, &table].map(|path| path.to_str().unwrap().to_owned());
+    let (page, _) = pages.picture();
+    let at = |down: f64| (page.x + page.width / 2.0, page.y + page.height * down);
+    let drag = |pages: &mut Pages, phase, at: (f64, f64), paths: &[String]| {
+        let window = pages.app.window().unwrap().id;
+        let (x, y) = at;
+        let paths = paths.to_vec();
+        pages
+            .app
+            .driver
+            .send(&DriverRequest::DragFiles {
+                window,
+                phase,
+                x,
+                y,
+                paths,
+            })
+            .unwrap();
+    };
+
+    drag(&mut pages, MousePhase::Down, at(0.75), &files);
+    pages.hear_exactly("over file text/plain,file text/csv");
+    // Where the page takes nothing, nothing happens to it.
+    drag(&mut pages, MousePhase::Up, at(0.75), &files);
+    pages.hear("left");
+    drag(&mut pages, MousePhase::Down, at(0.75), &files);
+    pages.hear("over");
+    drag(&mut pages, MousePhase::Drag, at(0.25), &files);
+    drag(&mut pages, MousePhase::Up, at(0.25), &files);
+    pages.hear_exactly("dropped note.txt text/plain 5 hello");
+    pages.hear_exactly("dropped table.csv text/csv 3 a,b");
+    assert!(
+        pages.app.find("AXRadioButton", "note.txt").is_none(),
+        "the workspace opened the file too"
+    );
+
+    pages.app.press_at(MouseButton::Left, at(0.75));
+    pages
+        .app
+        .driver
+        .send(&DriverRequest::CopyFiles(files.to_vec()))
+        .unwrap();
+    pages.app.key("b");
+    pages.app.key("cmd-v");
+    pages.hear("typed");
+    pages.hear_exactly("pasted note.txt text/plain 5 hello");
+    pages.hear_exactly("pasted table.csv text/csv 3 a,b");
+    let picture = root.join("picture.png");
+    std::fs::write(&picture, PICTURE).unwrap();
+    pages
+        .app
+        .driver
+        .send(&DriverRequest::CopyPicture(
+            picture.to_str().unwrap().into(),
+        ))
+        .unwrap();
+    pages.app.key("cmd-v");
+    let pasted = pages.hear("pasted image.png image/png ");
+    assert!(pasted.contains("PNG"), "{pasted}");
+
+    // A folder is not a file, and the page hears nothing of it.
+    let folder = [root.join("home").to_str().unwrap().to_owned()];
+    drag(&mut pages, MousePhase::Down, at(0.25), &folder);
+    drag(&mut pages, MousePhase::Up, at(0.25), &folder);
+    pages
+        .app
+        .wait_element("AXStaticText", "The page did not get these files");
+}
+
+const MEMBER_PAGE: &str = "<body style='background: #1d67bb'><script>
+    say('member ' + document.cookie + ' ' + localStorage.name);
+    document.cookie = 'login=yes; max-age=86400';
+    document.cookie = 'visit=now';
+    localStorage.name = 'Ada';
+</script>";
+
+#[test]
+fn a_page_knows_the_person_after_the_app_was_started_again() {
+    let mut pages = Pages::open("page-member", &[("/", MEMBER_PAGE)]);
+    pages.hear_exactly("member  undefined");
+    pages.app.restart_desktop();
+    // A login for one visit ends with it, as in every browser.
+    pages.hear_exactly("member login=yes Ada");
+}
+
+/// Asks for everything a page may ask the person for, and the page inside it
+/// for its own cookies.
+const WISHES_PAGE: &str = "<title>Wishes</title><style>body { margin: 0; background: #1d67bb }
+    iframe { width: 200px; height: 100px; border: 0 }</style><iframe id=inner></iframe><button id=ask>ask</button><script>
+    inner.src = `http://localhost:${location.port}/inner`;
+    ask.onclick = async () => {
+        say('notifications ' + await Notification.requestPermission());
+        navigator.geolocation.getCurrentPosition(() => say('place yes'), () => say('place no'));
+        const denied = promise => promise.then(() => 'yes', () => 'no');
+        say('microphone ' + await denied(navigator.mediaDevices.getUserMedia({ audio: true })));
+        say('clipboard ' + await denied(navigator.clipboard.readText()));
+        say('midi ' + await denied(navigator.requestMIDIAccess({ sysex: true })));
+    };
+    onload = () => { place('ask'); say('ready'); };
+</script>";
+
+const INNER_PAGE: &str = "<body style='margin: 0; background: #f1a92b'><script>
+    onclick = () => document.requestStorageAccess().then(
+        () => { document.cookie = 'inner=yes; SameSite=None'; say('cookies yes'); }, () => say('cookies no'));
+    onload = () => say('inner');
+</script>";
+
+#[test]
+fn a_page_gets_its_cookies_and_no_other_permission() {
+    let mut pages = Pages::open("page-wishes", &[("/", WISHES_PAGE), ("/inner", INNER_PAGE)]);
+    let ask = pages.place("ask");
+    pages.hear("inner");
+    let (page, _) = pages.picture();
+    pages
+        .app
+        .press_at(MouseButton::Left, (page.x + 40.0, page.y + 40.0));
+    pages.hear_exactly("cookies yes");
+    pages.app.press_at(MouseButton::Left, ask);
+    pages.hear_exactly("notifications denied");
+    for wish in ["place", "microphone", "clipboard", "midi"] {
+        pages.hear_exactly(&format!("{wish} no"));
+    }
+}
+
+#[test]
+fn a_tab_behind_another_takes_the_title_of_its_page() {
+    let mut pages = Pages::open(
+        "page-behind",
+        &[(
+            "/",
+            "<body style='background: #1d67bb'><script>
+                setInterval(() => fetch('/later').then(() => { document.title = 'Came late'; }), 50);
+            </script>",
+        ), ("/later", "!drop <p>later")],
+    );
+    pages.hear("get /later");
+    pages.app.wait_element("AXButton", "127.0.0.1");
+    pages.app.click("AXButton", "Open New Tab");
+    pages.site.mend("/later");
+    pages.app.wait_element("AXButton", "Came late");
+    assert!(pages.app.find(PAGE.0, PAGE.1).is_none());
+}
+
+/// Plays the clip with its sound led past the loudspeaker, and fills the panel.
+const PLAYING_PAGE: &str = "<style>body { margin: 0; background: #1d67bb } button { width: 90px; height: 30px } video { display: block }</style>
+<button id=play>play</button><button id=grow>grow</button><video id=film loop></video><script>
+    play.onclick = async () => {
+        const text = await (await fetch('/clip')).text();
+        const bytes = Uint8Array.from(atob(text.split('</' + 'script>').pop().replace(/\\s/g, '')), (one) => one.charCodeAt(0));
+        film.onerror = () => say('broken ' + film.error.message);
+        film.src = URL.createObjectURL(new Blob([bytes], { type: 'video/webm; codecs=\"vp9,opus\"' }));
+        const sound = new AudioContext(), ear = sound.createAnalyser(), quiet = sound.createGain();
+        quiet.gain.value = 0;
+        sound.createMediaElementSource(film).connect(ear).connect(quiet).connect(sound.destination);
+        await film.play();
+        const heard = new Float32Array(ear.fftSize);
+        const look = setInterval(() => {
+            ear.getFloatTimeDomainData(heard);
+            if (sound.currentTime < 0.5 || !heard.some((one) => Math.abs(one) > 0.01)) return;
+            clearInterval(look);
+            say('plays ' + film.videoWidth + ' by ' + film.videoHeight + ' with sound');
+        }, 50);
+    };
+    grow.onclick = () => film.requestFullscreen().catch((refused) => say('refused ' + refused));
+    document.onfullscreenchange = () => setTimeout(() => {
+        const box = film.getBoundingClientRect();
+        const full = box.width === innerWidth && box.height === innerHeight;
+        say(document.fullscreenElement ? 'fills ' + full : 'small again');
+    }, 100);
+    onload = () => { place('play'); place('grow'); };
+</script>";
+
+/// The clip is two seconds of one color and a tone, in VP9 and Opus.
+#[test]
+fn a_page_plays_a_film_with_sound_and_fills_its_panel_with_it() {
+    let mut pages = Pages::open(
+        "page-film",
+        &[
+            ("/", PLAYING_PAGE),
+            ("/clip", include_str!("pages/clip.base64")),
+        ],
+    );
+    pages.click("play");
+    pages.hear_exactly("plays 64 by 36 with sound");
+    pages.click("grow");
+    pages.hear_exactly("fills true");
+    // The clip's orange as Chromium decodes it.
+    pages.shows("#f9a824");
+    pages.app.key("escape");
+    pages.hear_exactly("small again");
+}
+
+/// Another client goes on while nobody sees the window.
+#[test]
+fn a_window_nobody_sees_opens_the_page_it_is_sent_to() {
+    let mut pages = Pages::open(
+        "page-unseen",
+        &[
+            ("/", "<body style='background: #1d67bb'>"),
+            (
+                "/next",
+                "<body style='background: #f1a92b'><script>say('here')</script>",
+            ),
+        ],
+    );
+    pages.app.driver.send(&DriverRequest::Unseen(true)).unwrap();
+    let next = pages.site.url("/next");
+    pages.app.send_page_to(&next);
+    pages.hear_exactly("here");
+    pages
+        .app
+        .driver
+        .send(&DriverRequest::Unseen(false))
+        .unwrap();
+    pages.shows("#f1a92b");
+}
+
 /// Opens other pages in every way a page can.
 const OPENING_PAGE: &str = "<title>Opener</title><style>body { margin: 8px; background: #1d67bb; font: 20px monospace }</style>
 <p><a id=blank target=_blank href=/plain>blank</a> <a id=link href=/plain>link</a>
@@ -510,7 +869,13 @@ const CHILD_PAGE: &str =
 <button id=tell>tell</button><button id=leave>leave</button><script>
     tell.onclick = () => opener.postMessage('hello', '*');
     leave.onclick = () => close();
-    onload = () => { say('child ' + !!opener); place('tell'); place('leave'); };
+    // Before and in `onload` it has the size of a page, the one of its opener.
+    const early = innerWidth > 0 && innerHeight > 0;
+    onload = () => {
+        say('child ' + !!opener);
+        say(`sized ${early} ${innerWidth} ${innerHeight} of ${opener.innerWidth} ${opener.innerHeight}`);
+        place('tell'); place('leave');
+    };
 </script>";
 
 const PLAIN_PAGE: &str = "<title>Plain</title><style>body { background: #2f9e44 }</style>
@@ -549,6 +914,9 @@ fn a_page_opens_others_in_tabs_that_keep_their_opener() {
     pages.app.press_at(MouseButton::Left, popup);
     pages.hear_exactly("opened true false");
     pages.hear_exactly("child true");
+    let sized = pages.hear("sized ");
+    let size: Vec<&str> = sized.split(' ').collect();
+    assert_eq!((size[1], &size[2..4]), ("true", &size[5..7]), "{sized}");
     pages.shows("#f1a92b");
     pages.click("tell");
     pages.hear_exactly("message hello");
@@ -901,7 +1269,9 @@ fn helpers(app: &App) -> Vec<(i32, String)> {
         .map(|line| {
             let pid = line.split_whitespace().next().unwrap().parse().unwrap();
             let kind = line.split("--type=").nth(1).unwrap();
-            (pid, kind.split(' ').next().unwrap().to_owned())
+            let kind = kind.split(' ').next().unwrap();
+            let extension = line.contains("--extension-process");
+            (pid, if extension { "extension" } else { kind }.to_owned())
         })
         .collect()
 }
@@ -937,6 +1307,12 @@ fn pages_run_in_sandboxed_processes_that_end_with_the_app() {
                 .all(|(process, _)| is_sandboxed(*process))
                 .then_some(())
         });
+    // Chromium's own extensions would cost memory and do nothing here.
+    let running_now = helpers(&pages.app);
+    assert!(
+        running_now.iter().all(|(_, kind)| kind != "extension"),
+        "{running_now:?}"
+    );
     drop(pages);
     let deadline = Instant::now() + Duration::from_secs(10);
     let left = || {

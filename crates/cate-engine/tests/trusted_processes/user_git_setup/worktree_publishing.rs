@@ -180,6 +180,27 @@ fn the_users_gh_finds_the_pull_request_of_each_checkout() {
     });
 }
 
+#[test]
+fn the_primary_checkout_has_a_pull_request_only_off_the_base_branch() {
+    run(async {
+        let mut workspace = Workspace::start("", true).await;
+        install_program(&workspace.home.join("bin"), "gh", GH);
+        let all = WorktreePullRequestsRequest::default();
+        let on_base = call::<WorktreePullRequests>(&mut workspace.peer, &all).await;
+        assert!(on_base.found.is_empty() && on_base.unknown.is_empty());
+        assert!(!workspace.home.join("gh-ran").exists(), "gh was asked");
+
+        workspace.git(&["checkout", "--quiet", "-b", "topic"]);
+        let report = call::<WorktreePullRequests>(&mut workspace.peer, &all).await;
+        let [pull] = report.found.as_slice() else {
+            panic!("{report:?}");
+        };
+        let root = workspace.root.to_str().unwrap().to_owned();
+        assert_eq!((pull.number, &pull.path), (9, &FilePath::Utf8(root)));
+        workspace.stop().await;
+    });
+}
+
 /// A stand-in for `gh` that prints the file of the asked name.
 const RECORDED: &str = r#"case "$1 $2" in
 "pr view") if [ -e "$HOME/pulls/$3" ]; then cat "$HOME/pulls/$3"

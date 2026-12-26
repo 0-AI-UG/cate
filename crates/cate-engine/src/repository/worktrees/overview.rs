@@ -5,7 +5,7 @@ use super::{
     super::user_git::{HostedGit, UserGit},
     discard, error, inventory, list, read_selected,
 };
-use crate::repository::{RepositoryRead, branch_mutation::read_head, common_git_dir};
+use crate::repository::{RepositoryRead, branch_mutation::read_head, common_git_dir, upstream};
 use cate_model::{Document, WorktreeId, WorktreeStatus};
 use cate_protocol::{
     RpcError, RpcErrorCode,
@@ -154,30 +154,60 @@ pub(crate) fn summaries(
     })
 }
 
-/// A linked checkout, its short branch and its commit.
+/// A checkout, its short branch and its commit.
 pub(crate) struct Displayed {
     pub(crate) path: FilePath,
     pub(crate) branch: Option<String>,
     head: String,
 }
 
-pub(crate) fn branches(root: &Path, storage: &Path) -> Result<Vec<Displayed>, RpcError> {
-    Ok(ready(root, storage)?
+impl Displayed {
+    fn read(path: FilePath, read: &RepositoryRead<'_>) -> Result<Self, RpcError> {
+        let (head, branch) = read_head(read)?;
+        let branch = match branch {
+            Some(FilePath::Utf8(name)) => name.strip_prefix("refs/heads/").map(str::to_owned),
+            _ => None,
+        };
+        Ok(Self {
+            path,
+            branch,
+            head: head.map_or_else(String::new, |head| head.to_string()),
+        })
+    }
+}
+
+/// The checkouts whose work can have a pull request: every linked one, and the
+/// primary while it is not on the branch new work starts from.
+pub(crate) fn branches(
+    root: &Path,
+    storage: &Path,
+    git: &HostedGit,
+) -> Result<Vec<Displayed>, RpcError> {
+    let linked = ready(root, storage)?
         .into_iter()
         .filter_map(|(path, selection)| {
-            let (head, branch) =
-                read_selected(root, storage, &selection, |read, _| read_head(read)).ok()?;
-            let branch = match branch {
-                Some(FilePath::Utf8(name)) => name.strip_prefix("refs/heads/").map(str::to_owned),
-                _ => None,
-            };
-            Some(Displayed {
-                path,
-                branch,
-                head: head.map_or_else(String::new, |head| head.to_string()),
+            read_selected(root, storage, &selection, |read, _| {
+                Displayed::read(path, read)
             })
-        })
+            .ok()
+        });
+    Ok(primary_off_base(root, git)
+        .into_iter()
+        .chain(linked)
         .collect())
+}
+
+fn primary_off_base(root: &Path, git: &HostedGit) -> Option<Displayed> {
+    let hosted = git.as_deref()?;
+    let read = RepositoryRead::open_with(root, git.clone()).ok()??;
+    let patience = (Instant::now() + CHANGE_TIMEOUT).into();
+    let base = upstream::default_base(hosted, &read, &patience, &AtomicBool::new(false)).ok()??;
+    let base = base.to_str()?;
+    let base = base
+        .strip_prefix("refs/remotes/origin/")
+        .or_else(|| base.strip_prefix("refs/heads/"))?;
+    let shown = Displayed::read(FilePath::Utf8(root.to_str()?.to_owned()), &read).ok()?;
+    (shown.branch.as_deref()? != base).then_some(shown)
 }
 
 /// Adds how many commits each checkout has past the last one of its pull

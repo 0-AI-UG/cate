@@ -9,17 +9,19 @@ use cate_transport::local_discovery::Bonjour;
 use std::{io, sync::atomic::AtomicBool};
 
 mod takeover;
+use std::path::PathBuf;
 #[cfg(target_os = "macos")]
-use std::{
-    os::unix::fs::PermissionsExt,
-    path::{Path, PathBuf},
-};
+use std::{os::unix::fs::PermissionsExt, path::Path};
 
-/// Acquired local endpoint, not a running workspace service. The owner must hold
-/// this lease throughout service lifetime and resource shutdown.
+/// The lease on one workspace folder, not a running workspace service. The
+/// owner must hold it throughout service lifetime and resource shutdown.
 pub struct RuntimeEndpoint {
     paths: WorkspacePaths,
-    listener: LocalListener,
+    /// The folder's own socket, the present way in. A workspace the machine's
+    /// daemon opens has none: its connections are handed to it.
+    listener: Option<LocalListener>,
+    /// The socket `cate` in this workspace's terminals dials.
+    caller_socket: PathBuf,
     epoch: EpochId,
     #[cfg(target_os = "macos")]
     bonjour_helper: Option<PathBuf>,
@@ -76,7 +78,14 @@ impl EngineConfig {
         prepare_private_directory(self.runtime.directory())?;
         self.validate_paths()?;
         match (
-            cate_foundation::read_workspace_stop(&self.runtime).map_err(io::Error::other)?,
+            // A stop marker belongs to the folder's own socket; the machine
+            // opens a workspace whenever a client asks for it.
+            match self.machine_socket {
+                Some(_) => None,
+                None => {
+                    cate_foundation::read_workspace_stop(&self.runtime).map_err(io::Error::other)?
+                }
+            },
             resume,
         ) {
             (Some(stopped), Some(expected)) if &stopped.epoch == expected => {}
@@ -88,6 +97,10 @@ impl EngineConfig {
                     "workspace stop epoch changed",
                 ));
             }
+        }
+        if let Some(machine) = &self.machine_socket {
+            let activity = registry.lease(&self.runtime)?;
+            return Ok(self.endpoint(None, machine.clone(), epoch, activity));
         }
         let listener = match LocalListener::bind(&self.runtime.socket()) {
             Ok(listener) => listener,
@@ -105,9 +118,20 @@ impl EngineConfig {
             Err(error) => return Err(error),
         };
         let activity = registry.register(&self.runtime)?;
-        Ok(RuntimeEndpoint {
+        Ok(self.endpoint(Some(listener), self.runtime.socket(), epoch, activity))
+    }
+
+    fn endpoint(
+        &self,
+        listener: Option<LocalListener>,
+        caller_socket: PathBuf,
+        epoch: EpochId,
+        activity: PrivateFileLock,
+    ) -> RuntimeEndpoint {
+        RuntimeEndpoint {
             paths: self.runtime.clone(),
             listener,
+            caller_socket,
             epoch,
             #[cfg(target_os = "macos")]
             bonjour_helper: self.bonjour_helper.clone(),
@@ -116,7 +140,7 @@ impl EngineConfig {
             presence_started: AtomicBool::new(false),
             trust_started: AtomicBool::new(false),
             _activity: activity,
-        })
+        }
     }
 
     pub(crate) fn validate_paths(&self) -> io::Result<()> {
@@ -150,6 +174,15 @@ impl RuntimeEndpoint {
         &self.paths
     }
 
+    pub(crate) fn caller_socket(&self) -> &std::path::Path {
+        &self.caller_socket
+    }
+
+    /// Whether this is the lease of a workspace the machine serves.
+    pub(crate) fn machine_hosted(&self) -> bool {
+        self.listener.is_none()
+    }
+
     #[cfg(target_os = "macos")]
     pub(crate) async fn bonjour(&self) -> Option<Bonjour> {
         let helper = self.bonjour_helper.clone()?;
@@ -171,7 +204,13 @@ impl RuntimeEndpoint {
     /// Accept an OS-user-verified connection. Protocol/device admission must
     /// still finish before dispatching any workspace operations.
     pub async fn accept(&self) -> io::Result<tokio::net::UnixStream> {
-        self.listener.accept().await
+        match &self.listener {
+            Some(listener) => listener.accept().await,
+            None => Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "this workspace has no socket of its own",
+            )),
+        }
     }
 }
 

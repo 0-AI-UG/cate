@@ -39,8 +39,12 @@ impl Page {
     }
 
     pub(in super::super) fn drag_offered(&self, operation: DragOperationsMask) {
-        if let Some(dragged) = &mut self.keys.borrow_mut().dragged {
+        let mut keys = self.keys.borrow_mut();
+        if let Some(dragged) = &mut keys.dragged {
             dragged.offered = operation;
+        }
+        if let Some(dropping) = &mut keys.dropping {
+            dropping.offered = operation;
         }
     }
 

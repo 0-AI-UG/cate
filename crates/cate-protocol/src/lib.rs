@@ -39,6 +39,7 @@ pub mod terminal_screen;
 pub mod trust_rpc;
 pub mod tunnel_rpc;
 pub mod workspace_rpc;
+pub mod workspaces_rpc;
 pub use document_rpc::{
     CloseBlocker, ClosePreparation, ClosingWork, DocumentChanges, DocumentFeedFailure,
     DocumentFeedItem, DocumentPollReply, DocumentPollRequest, DocumentResumeRequest,
@@ -56,7 +57,7 @@ pub use document::{
 pub use rpc::{Message, MethodScope, MethodSpec, Reply, RpcError, RpcErrorCode, RpcMethod};
 
 /// Compatibility for the native protocol. This is independent of product releases.
-pub const COMPATIBILITY_VERSION: u32 = 300;
+pub const COMPATIBILITY_VERSION: u32 = 305;
 /// The native protocol is separate from the TypeScript application's wire format.
 pub const PROTOCOL_NAME: &str = "cate-native";
 /// Identity marker in the engine executable's path-free metadata response.

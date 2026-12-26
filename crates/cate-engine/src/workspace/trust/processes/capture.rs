@@ -261,7 +261,9 @@ mod tests {
                         super::super::TerminalLaunchScope {
                             open: Arc::new(AtomicBool::new(true)),
                             caller: None,
-                            authorized_by: Some(cate_protocol::CallerToken::from_bytes([9; 32])),
+                            authorized_by: Some(
+                                cate_protocol::CallerToken::new(&"0".repeat(32), [9; 32]).unwrap(),
+                            ),
                             worktree: None,
                         },
                         |r| r,

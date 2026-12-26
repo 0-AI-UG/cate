@@ -184,6 +184,10 @@ impl DirectNetworkOwner {
     ) -> (Self, DirectNetwork) {
         let loading = endpoint.clone();
         let (store, stored) = tokio::task::spawn_blocking(move || {
+            // The machine's workspaces have no listener of their own.
+            if loading.machine_hosted() {
+                return Err(StoreError::Io(io::ErrorKind::Unsupported.into()));
+            }
             let mut store = JsonStore::new(
                 &loading.paths().directory().join("direct-network.json"),
                 4096,

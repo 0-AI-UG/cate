@@ -11,9 +11,9 @@ use objc2::{Message, rc::Retained, runtime::ProtocolObject};
 use objc2_core_foundation::{CFRetained, CGSize};
 use objc2_core_graphics::{CGColorSpace, kCGColorSpaceDisplayP3};
 use objc2_core_video::{
-    CVMetalTexture, CVMetalTextureCache, CVMetalTextureGetTexture, CVPixelBuffer,
-    CVPixelBufferGetHeight, CVPixelBufferGetHeightOfPlane, CVPixelBufferGetPixelFormatType,
-    CVPixelBufferGetWidth, CVPixelBufferGetWidthOfPlane, CVPixelBufferIsPlanar,
+    CVMetalTexture, CVMetalTextureCache, CVMetalTextureGetTexture, CVPixelBufferGetHeight,
+    CVPixelBufferGetHeightOfPlane, CVPixelBufferGetPixelFormatType, CVPixelBufferGetWidth,
+    CVPixelBufferGetWidthOfPlane, CVPixelBufferIsPlanar,
     kCVPixelFormatType_32BGRA as BGRA_PIXEL_FORMAT,
     kCVPixelFormatType_420YpCbCr8BiPlanarFullRange as NV12_FULL_RANGE_PIXEL_FORMAT,
     kCVReturnSuccess,
@@ -243,7 +243,7 @@ impl MetalRenderer {
     }
 
     #[cfg(target_os = "macos")]
-    pub(crate) fn create_device() -> Result<Retained<ProtocolObject<dyn MTLDevice>>> {
+    fn create_device() -> Result<Retained<ProtocolObject<dyn MTLDevice>>> {
         // Prefer low‐power integrated GPUs on Intel Mac. On Apple
         // Silicon, there is only ever one GPU, so this is equivalent to
         // `metal::Device::system_default()`.
@@ -413,7 +413,18 @@ impl MetalRenderer {
             reason = "PlatformWindow::sprite_atlas requires Arc, not Send or Sync"
         )]
         let sprite_atlas = Arc::new(MetalAtlas::new(device.clone(), supports_shared_storage));
-        let core_video_texture_cache = create_core_video_texture_cache(&device)?;
+        let mut cache = ptr::null_mut();
+        // SAFETY: The output pointer is writable and both optional attribute dictionaries are absent.
+        let status = unsafe {
+            CVMetalTextureCache::create(None, None, &device, None, ptr::NonNull::from(&mut cache))
+        };
+        anyhow::ensure!(
+            status == kCVReturnSuccess,
+            "creating CoreVideo Metal texture cache: status {status}"
+        );
+        let cache = ptr::NonNull::new(cache).context("retrieving CoreVideo Metal texture cache")?;
+        // SAFETY: The successful create call transfers ownership of this non-null cache.
+        let core_video_texture_cache = unsafe { CFRetained::from_raw(cache) };
 
         Ok(Self {
             device,
@@ -1411,16 +1422,33 @@ impl MetalRenderer {
                 DevicePixels::from(height as i32),
             );
 
-            let texture_for_plane = |plane, format, width, height| {
-                core_video_texture(
-                    &self.core_video_texture_cache,
-                    image_buffer,
-                    format,
-                    width,
-                    height,
-                    plane,
-                )
-            };
+            let texture_for_plane =
+                |plane, format, width, height| -> Result<CFRetained<CVMetalTexture>> {
+                    let mut texture = ptr::null_mut();
+                    // SAFETY: Each caller matches the buffer's pixel format and plane dimensions.
+                    // The output pointer is writable.
+                    let status = unsafe {
+                        CVMetalTextureCache::create_texture_from_image(
+                            None,
+                            &self.core_video_texture_cache,
+                            image_buffer,
+                            None,
+                            format,
+                            width,
+                            height,
+                            plane,
+                            ptr::NonNull::from(&mut texture),
+                        )
+                    };
+                    anyhow::ensure!(
+                        status == kCVReturnSuccess,
+                        "creating CoreVideo Metal texture for plane {plane}: status {status}"
+                    );
+                    let texture =
+                        ptr::NonNull::new(texture).context("retrieving CoreVideo Metal texture")?;
+                    // SAFETY: The successful create call transfers ownership of this non-null texture.
+                    Ok(unsafe { CFRetained::from_raw(texture) })
+                };
 
             let (pipeline, texture, cb_cr_texture) =
                 match CVPixelBufferGetPixelFormatType(image_buffer) {
@@ -1502,55 +1530,6 @@ impl MetalRenderer {
         }
         Ok(())
     }
-}
-
-pub(crate) fn create_core_video_texture_cache(
-    device: &ProtocolObject<dyn MTLDevice>,
-) -> Result<CFRetained<CVMetalTextureCache>> {
-    let mut cache = ptr::null_mut();
-    // SAFETY: The output pointer is writable and both optional attribute dictionaries are absent.
-    let status = unsafe {
-        CVMetalTextureCache::create(None, None, device, None, ptr::NonNull::from(&mut cache))
-    };
-    anyhow::ensure!(
-        status == kCVReturnSuccess,
-        "creating CoreVideo Metal texture cache: status {status}"
-    );
-    let cache = ptr::NonNull::new(cache).context("retrieving CoreVideo Metal texture cache")?;
-    // SAFETY: The successful create call transfers ownership of this non-null cache.
-    Ok(unsafe { CFRetained::from_raw(cache) })
-}
-
-pub(crate) fn core_video_texture(
-    cache: &CVMetalTextureCache,
-    image_buffer: &CVPixelBuffer,
-    format: MTLPixelFormat,
-    width: usize,
-    height: usize,
-    plane: usize,
-) -> Result<CFRetained<CVMetalTexture>> {
-    let mut texture = ptr::null_mut();
-    // SAFETY: The format and dimensions describe a plane of the live buffer. The output is writable.
-    let status = unsafe {
-        CVMetalTextureCache::create_texture_from_image(
-            None,
-            cache,
-            image_buffer,
-            None,
-            format,
-            width,
-            height,
-            plane,
-            ptr::NonNull::from(&mut texture),
-        )
-    };
-    anyhow::ensure!(
-        status == kCVReturnSuccess,
-        "creating CoreVideo Metal texture for plane {plane}: status {status}"
-    );
-    let texture = ptr::NonNull::new(texture).context("retrieving CoreVideo Metal texture")?;
-    // SAFETY: The successful create call transfers ownership of this non-null texture.
-    Ok(unsafe { CFRetained::from_raw(texture) })
 }
 
 fn new_command_encoder_for_texture(

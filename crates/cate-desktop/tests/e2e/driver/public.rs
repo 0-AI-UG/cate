@@ -421,6 +421,28 @@ fn the_proxy_from_settings_carries_every_page_of_a_workspace_elsewhere() {
     assert!(!log.contains("word") && !log.contains(LOGIN), "{log}");
 }
 
+#[test]
+fn a_file_from_a_workspace_elsewhere_is_saved_on_this_device() {
+    let mut public = Public::open("public-file", &["files.example"], |request| {
+        match request.path.as_str() {
+            "/report" => Answer::Full(
+                "200 OK",
+                "Content-Disposition: attachment; filename=report.txt\r\n".into(),
+                b"from far away".to_vec(),
+            ),
+            _ => Answer::Page("<script>location = '/report'</script>".into()),
+        }
+    });
+    public.go_to("http://files.example/");
+    public.app.wait_element("AXButton", "report.txt, 13 B");
+    let folder = public.app.fixture.root().join("home/Downloads");
+    let files: Vec<_> = fs::read_dir(folder)
+        .unwrap()
+        .map(|file| fs::read_to_string(file.unwrap().path()).unwrap())
+        .collect();
+    assert_eq!(files, ["from far away"]);
+}
+
 /// Tells the site which packets a page of it could send beside its
 /// connections: calls between browsers and QUIC.
 const AROUND: &str = "<title>Around</title><script>

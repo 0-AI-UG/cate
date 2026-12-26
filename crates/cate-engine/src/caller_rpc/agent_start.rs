@@ -169,6 +169,17 @@ impl CallerService {
         let worktree =
             crate::repository::start_agent_worktree(&self.trust, &self.document, sessions, name)
                 .await?;
+        let lent = reused.clone();
+        let was = match &lent {
+            Some(panel) => self
+                .workspace_document()
+                .await?
+                .document
+                .panels
+                .get(panel)
+                .and_then(|panel| panel.worktree.clone()),
+            None => None,
+        };
         let started = self
             .run_agent(
                 sessions,
@@ -180,6 +191,13 @@ impl CallerService {
                 viewport,
             )
             .await;
+        // Removing the worktree closes its panels; a person's terminal that
+        // was lent to the agent goes back first.
+        if started.is_err()
+            && let Some(panel) = lent
+        {
+            self.return_panel(panel, &worktree, was).await;
+        }
         if started.is_err()
             && let Err(cause) = crate::repository::discard_agent_worktree(
                 &self.trust,
@@ -195,6 +213,35 @@ impl CallerService {
             );
         }
         started
+    }
+
+    /// Puts `panel` back into checkout `was`, if it still works in `made`.
+    async fn return_panel(&self, panel: PanelId, made: &WorktreeId, was: Option<WorktreeId>) {
+        let made = made.clone();
+        let returned = self
+            .document
+            .create_agent_panel(Box::new(move |document, _| {
+                let record = document
+                    .panels
+                    .get(&panel)
+                    .filter(|record| record.worktree.as_ref() == Some(&made))
+                    .ok_or_else(|| invalid("terminal-not-found"))?;
+                let record = Panel {
+                    worktree: was,
+                    ..record.clone()
+                };
+                let operation = Operation::ReplacePanel {
+                    id: panel.clone(),
+                    panel: record,
+                };
+                Ok((panel, vec![operation]))
+            }))
+            .await;
+        if let Err(cause) = returned {
+            eprintln!(
+                "The terminal of an agent that did not start stayed in its worktree: {cause:?}"
+            );
+        }
     }
 
     async fn workspace_document(

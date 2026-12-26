@@ -1,7 +1,7 @@
 //! What a page asks the person for: dialogs, files and the lists, colors and
 //! dates of its fields. The desktop shows them and answers. Chosen files
 //! arrive as bytes, so a page host never reads the person's files.
-use super::{Page, devtools::Evaluated};
+use super::{Page, devtools::Evaluated, files::store};
 use cate_protocol::browser_host::{
     MAX_PAGE_CHOICE_CHARS, MAX_PAGE_CHOICES, MAX_PAGE_CONSOLE_MESSAGES, MAX_PAGE_MESSAGE_CHARS,
     PageAnswer, PageArea, PageAsk, PageChoice, PageReply, PageRequest, ProbeFrameStatus, page_text,
@@ -14,7 +14,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
-    path::{Path, PathBuf},
+    path::Path,
     sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -382,50 +382,9 @@ impl Page {
     }
 }
 
-fn store(folder: &Path, files: Vec<(String, Vec<u8>)>) -> std::io::Result<Vec<PathBuf>> {
-    /// Counts the answers of this host. The first one removes the files of the
-    /// hosts before it.
-    static ANSWERS: AtomicU64 = AtomicU64::new(0);
-    let answer = ANSWERS.fetch_add(1, Ordering::Relaxed);
-    if answer == 0 {
-        let _ = std::fs::remove_dir_all(folder);
-    }
-    let folder = folder.join(answer.to_string());
-    let mut paths = Vec::with_capacity(files.len());
-    for (index, (name, bytes)) in files.into_iter().enumerate() {
-        // Each file keeps its own name in its own folder.
-        let directory = folder.join(index.to_string());
-        std::fs::create_dir_all(&directory)?;
-        let path = directory.join(safe_name(&name));
-        std::fs::write(&path, bytes)?;
-        paths.push(path);
-    }
-    Ok(paths)
-}
-
-/// The file's last path component without separators or a leading dot.
-fn safe_name(name: &str) -> String {
-    let name = name.rsplit(['/', '\\']).next().unwrap_or_default();
-    let name = name.trim_start_matches('.');
-    if name.is_empty() {
-        "file".into()
-    } else {
-        name.chars().filter(|c| !c.is_control()).collect()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn chosen_file_names_stay_inside_their_folder() {
-        assert_eq!(safe_name("report.pdf"), "report.pdf");
-        assert_eq!(safe_name("../../etc/passwd"), "passwd");
-        assert_eq!(safe_name(".hidden"), "hidden");
-        assert_eq!(safe_name("a\\b.txt"), "b.txt");
-        assert_eq!(safe_name(""), "file");
-    }
 
     #[test]
     fn a_field_becomes_a_request_in_pixels() {

@@ -149,11 +149,10 @@ dbg_macro = "deny"
 todo = "deny"
 unimplemented = "deny"
 
-# Panics keep file and line; full debug data made builds slow and folders huge.
+# Panics name file and line without it. Debug data makes every build slower and
+# keeps some 250 object files per test program. For a debugger, set
+# CARGO_PROFILE_DEV_DEBUG=true.
 [profile.dev]
-debug = "line-tables-only"
-
-[profile.dev.package."*"]
 debug = false
 
 [profile.release]

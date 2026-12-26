@@ -19,7 +19,6 @@ pub(super) enum FixtureKind {
     EmptyDock,
     RemotePicker,
     LiveAgent,
-    WorktreeIntegration,
     Files,
     Warnings,
     BrowserLibrary,
@@ -75,7 +74,6 @@ fn pinned_fixture(kind: FixtureKind) -> Result<Option<(PathBuf, PathBuf)>> {
             | FixtureKind::EmptyDock
             | FixtureKind::Files
             | FixtureKind::Review
-            | FixtureKind::WorktreeIntegration
             | FixtureKind::BrowserDrag
     );
     if !supports_pinned_engine {
@@ -203,7 +201,6 @@ impl Fixture {
         match kind {
             FixtureKind::Review => fixture.seed_review(report)?,
             FixtureKind::LiveAgent => fixture.seed_live_agent(report)?,
-            FixtureKind::WorktreeIntegration => fixture.seed_worktree_integration()?,
             FixtureKind::Files => {
                 fs::create_dir(fixture.folder.join("fixture-folder"))?;
                 fs::write(fixture.fixture_file(), "CATEFILEFIXTURE\n")?;
@@ -618,113 +615,6 @@ exit 7
         Ok(())
     }
 
-    fn seed_worktree_integration(&self) -> Result {
-        let mode = std::env::var("CATE_NATIVE_WORKTREE_TOOLBAR_CASE").unwrap_or_default();
-        if mode.starts_with("repository-") {
-            self.seed_round6_gh()?;
-        }
-        if mode == "repository-init" {
-            return Ok(());
-        }
-        let git = |args: &[&str]| fixture_git(&self.folder, args);
-        git(&["init", "--quiet", "--template=", "-b", "fixture-main"])?;
-        git(&["config", "user.name", "Cate Fixture"])?;
-        git(&["config", "user.email", "fixture@example.invalid"])?;
-        fs::write(self.folder.join("shared.txt"), "BASE\n")?;
-        git(&["add", "--", "shared.txt"])?;
-        git(&[
-            "commit",
-            "--quiet",
-            "--no-gpg-sign",
-            "-m",
-            "Fixture baseline",
-        ])?;
-
-        for (name, branch, file, contents) in [
-            ("fixture-integrate", "fixture-topic", "topic.txt", "TOPIC\n"),
-            (
-                "fixture-conflict",
-                "fixture-conflicting",
-                "shared.txt",
-                "CONFLICT\n",
-            ),
-        ] {
-            let checkout = self.root.join(name);
-            git(&[
-                "worktree",
-                "add",
-                "--quiet",
-                "-b",
-                branch,
-                checkout.to_str().ok_or("non-UTF-8 fixture path")?,
-                "HEAD",
-            ])?;
-            fs::write(checkout.join(file), contents)?;
-            fixture_git(&checkout, &["add", "--", file])?;
-            fixture_git(
-                &checkout,
-                &["commit", "--quiet", "--no-gpg-sign", "-m", branch],
-            )?;
-        }
-
-        fs::write(self.folder.join("shared.txt"), "PRIMARY\n")?;
-        fs::write(self.folder.join("primary.txt"), "PRIMARY ONLY\n")?;
-        git(&["add", "--", "shared.txt", "primary.txt"])?;
-        git(&[
-            "commit",
-            "--quiet",
-            "--no-gpg-sign",
-            "-m",
-            "Fixture primary change",
-        ])?;
-        if mode.starts_with("repository-") {
-            self.seed_round6_repository()?;
-        }
-        Ok(())
-    }
-
-    fn seed_round6_repository(&self) -> Result {
-        let git = |args: &[&str]| fixture_git(&self.folder, args);
-        let remote = self.root.join("fixture-origin.git");
-        let remote = remote.to_str().ok_or("non-UTF-8 fixture remote")?;
-        git(&["init", "--quiet", "--bare", remote])?;
-        git(&["remote", "add", "origin", remote])?;
-        let source = "fixture-main:refs/heads/fixture-main";
-        git(&["push", "--quiet", "origin", source])?;
-        git(&["config", "branch.fixture-main.remote", "origin"])?;
-        git(&[
-            "config",
-            "branch.fixture-main.merge",
-            "refs/heads/fixture-main",
-        ])?;
-        git(&["config", "pull.rebase", "false"])?;
-        Ok(())
-    }
-
-    fn seed_round6_gh(&self) -> Result {
-        let bin = self.root.join("fixture-bin");
-        fs::create_dir(&bin)?;
-        let gh = bin.join("gh");
-        fs::write(
-            &gh,
-            br#"#!/bin/sh
-set -eu
-case "$1 ${2-}" in
-  '--version ') echo 'gh version 2.96.0' ;;
-  'auth status') exit 0 ;;
-  'pr list') echo '[{"number":42,"title":"Fixture pull request","headRefName":"fixture-pr","author":{"login":"cate-fixture"},"isCrossRepository":false}]' ;;
-  'pr checkout')
-    [ "$3" = 42 ] && [ "$4" = --branch ] && [ "$#" = 5 ]
-    exec /usr/bin/git switch -c "$5" fixture-topic ;;
-  'pr view') echo '{"number":42,"state":"OPEN","url":"https://example.invalid/fixture/pull/42","isDraft":false}' ;;
-  *) exit 99 ;;
-esac
-"#,
-        )?;
-        fs::set_permissions(gh, fs::Permissions::from_mode(0o700))?;
-        Ok(())
-    }
-
     pub(super) async fn start(&self, report: &Path) -> Result<tokio::process::Child> {
         let endpoint = WorkspacePaths::new(&self.folder, &DataPaths::new(&self.data)?)?;
         let ready = report.join("engine-ready.json");
@@ -811,27 +701,6 @@ int main(void) {
                 ])
                 .arg(format!("--shell-arg={cli}"))
                 .arg(format!("--shell-arg={mode}"));
-        } else if self.kind == FixtureKind::WorktreeIntegration
-            && std::env::var("CATE_NATIVE_WORKTREE_TOOLBAR_CASE")
-                .is_ok_and(|mode| mode.starts_with("repository-"))
-        {
-            let bin = self.root.join("fixture-bin");
-            let path = format!("{}:/usr/bin:/bin", bin.display());
-            command
-                .env_clear()
-                .env("HOME", &self.root)
-                .env("PATH", &path)
-                .env("GIT_ALLOW_PROTOCOL", "file")
-                .env("GIT_CONFIG_NOSYSTEM", "1")
-                .env("GIT_CONFIG_GLOBAL", "/dev/null")
-                .args(["--shell", "/bin/sh", "--shell-home"])
-                .arg(&self.root)
-                .arg(format!("--shell-env=PATH={path}"))
-                .args([
-                    "--shell-env=GIT_ALLOW_PROTOCOL=file",
-                    "--shell-env=GIT_CONFIG_NOSYSTEM=1",
-                    "--shell-env=GIT_CONFIG_GLOBAL=/dev/null",
-                ]);
         } else if self.kind == FixtureKind::Canvas
             || (self.kind == FixtureKind::EmptyDock
                 && std::env::var("CATE_NATIVE_DOCK_LAYOUT_CASE")
@@ -923,19 +792,6 @@ int main(void) {
         }
         Ok(child)
     }
-}
-
-fn fixture_git(root: &Path, args: &[&str]) -> Result {
-    crate::run(
-        std::process::Command::new("/usr/bin/git")
-            .env_clear()
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_ATTR_NOSYSTEM", "1")
-            .arg("-C")
-            .arg(root)
-            .args(args),
-    )
 }
 
 impl Drop for Fixture {

@@ -108,6 +108,8 @@ pub(in crate::native_ui) struct MenuRow {
     /// Of a row that turns something on or off.
     checked: Option<bool>,
     icon: Option<RowIcon>,
+    /// Quiet text at its end.
+    hint: Option<SharedString>,
     keys: Option<Keys>,
     does: Does,
     /// What a right click offers, and the "…" of a group.
@@ -173,6 +175,7 @@ impl MenuRow {
             enabled: true,
             checked: None,
             icon: None,
+            hint: None,
             keys: None,
             does,
             menu: None,
@@ -199,6 +202,11 @@ impl MenuRow {
 
     pub fn icon(mut self, icon: RowIcon) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
+        self.hint = Some(hint.into());
         self
     }
 
@@ -871,6 +879,12 @@ impl MenuList {
         list
     }
 
+    /// Its rows scroll beyond this height.
+    pub fn up_to(mut self, height: f32) -> Self {
+        self.max_height = Some(height);
+        self
+    }
+
     /// Whether it belongs to the window's open menu.
     fn is_menu(&self, window: &Window, cx: &App) -> bool {
         open_in(window, cx).is_some_and(|open| open.list.entity_id() == self.root)
@@ -885,7 +899,8 @@ impl MenuList {
                     Does::Switch(on, _) => Some(on),
                     _ => row.checked,
                 };
-                (row.id.clone(), row.label.clone(), row.enabled, on)
+                let label = (row.label.clone(), row.hint.clone());
+                (row.id.clone(), label, row.enabled, on)
             })
             .collect::<Vec<_>>()
         };
@@ -1469,7 +1484,12 @@ impl MenuList {
             .when(row.checked == Some(true), |row| {
                 row.child(icon(Glyph::Check).xsmall())
             })
-            .children(keys.map(|keys| div().flex_none().text_color(theme.text_muted).child(keys)))
+            .children(
+                [row.hint.clone(), keys.map(SharedString::from)]
+                    .into_iter()
+                    .flatten()
+                    .map(|text| div().flex_none().text_color(theme.text_muted).child(text)),
+            )
             .when(opens, |row| {
                 row.child(div().flex_none().text_color(theme.text_muted).child("›"))
             })

@@ -13,7 +13,7 @@ use crate::repository::{
 use cate_foundation::ConfinedFileWriter;
 use cate_model::Document;
 use cate_protocol::repository_rpc::{
-    BranchInventory, StartWorktreeRequest, StartedWorktree, WorktreeBase,
+    BranchInventory, StartWorktreeRequest, StartedWorktree, WorktreeBase, branch_name,
 };
 use std::{
     io,
@@ -33,19 +33,6 @@ const CATE_IGNORE: &str = "\
 !.gitignore
 !skills.json
 ";
-
-/// Free text ("fix the login bug") as a branch name ("fix-the-login-bug").
-/// Deliberate branch paths ("feat/x") stay.
-fn branch_name(typed: &str) -> String {
-    let words: Vec<_> = typed.split_whitespace().collect();
-    words
-        .join("-")
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '/' | '-'))
-        .collect::<String>()
-        .trim_matches('-')
-        .to_owned()
-}
 
 /// One folder name for a branch.
 fn folder_name(branch: &str) -> String {
