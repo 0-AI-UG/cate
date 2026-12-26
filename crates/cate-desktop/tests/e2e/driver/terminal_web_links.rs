@@ -36,7 +36,8 @@ fn place(app: &mut App, address: &str, count: usize) {
         app.key("cmd-1");
         (browsers(app, address) == count).then_some(())
     });
-    app.key("cmd-0");
+    // The rows of the terminal are clicked at their size at 100%.
+    app.zoom_to(100);
 }
 
 fn asks_for_a_place(app: &mut App) -> bool {

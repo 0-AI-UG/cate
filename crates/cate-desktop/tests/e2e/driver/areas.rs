@@ -396,6 +396,20 @@ fn binding_an_area_moves_its_panels_and_asks_once() {
         (terminal_in(app).as_ref() == Some(&side)).then_some(())
     });
     app.wait_for("the program to end", |_| (!runs(&pid)).then_some(()));
+    // What the canvas menu makes inside the area starts there too.
+    let shown = app.wait_element("AXGroup", "Area API");
+    let floor = (shown.x + 25.0, shown.y + shown.height - 25.0);
+    app.pick_at(floor, "New Terminal");
+    app.wait_for("a second terminal in the worktree", |app| {
+        let panels = app.document().panels.into_values();
+        let terminals: Vec<_> = panels
+            .filter(|panel| panel.kind == PanelKind::Terminal)
+            .collect();
+        let all_there = terminals
+            .iter()
+            .all(|panel| panel.worktree.as_ref() == Some(&side));
+        (terminals.len() == 2 && all_there).then_some(())
+    });
 }
 
 /// P1-C24 on: the picker offers an area around new work that belongs together.
