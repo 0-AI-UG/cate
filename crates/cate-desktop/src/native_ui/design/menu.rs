@@ -562,6 +562,8 @@ impl Global for OpenMenus {}
 
 struct Open {
     list: Entity<MenuList>,
+    /// The list's own, known also while it is being updated.
+    id: SharedString,
     at: At,
     /// What had the keyboard before.
     before: Option<FocusHandle>,
@@ -660,6 +662,7 @@ fn push_menu(
     });
     list.read(cx).focus.clone().focus(window, cx);
     let open = Open {
+        id: list.read(cx).id.clone(),
         list,
         at,
         before,
@@ -732,7 +735,7 @@ pub(in crate::native_ui) fn menu_open(window: &Window, cx: &App) -> bool {
 /// Whether the menu called `id` is open in this window.
 pub(in crate::native_ui) fn menu_shows(id: &str, window: &Window, cx: &App) -> bool {
     let mut open = all_in(window, cx).iter();
-    open.any(|open| open.list.read(cx).id == id)
+    open.any(|open| open.id == id)
 }
 
 /// Whether an open menu is drawn at this point of the window.
@@ -757,8 +760,11 @@ pub(in crate::native_ui) fn update_menu(
     window: &Window,
     cx: &mut App,
 ) {
-    let mut open = all_in(window, cx).iter().map(|open| open.list.clone());
-    let Some(list) = open.find(|list| list.read(cx).id == id) else {
+    let mut open = all_in(window, cx).iter();
+    let Some(list) = open
+        .find(|open| open.id == id)
+        .map(|open| open.list.clone())
+    else {
         return;
     };
     list.update(cx, |list, cx| list.replace(groups, window, cx));
@@ -771,8 +777,11 @@ pub(in crate::native_ui) fn show_menu_view(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let mut open = all_in(window, cx).iter().map(|open| open.list.clone());
-    if let Some(list) = open.find(|list| list.read(cx).id == id) {
+    let mut open = all_in(window, cx).iter();
+    if let Some(list) = open
+        .find(|open| open.id == id)
+        .map(|open| open.list.clone())
+    {
         list.update(cx, |list, cx| list.show_view(Some(row.into()), window, cx));
     }
 }
@@ -1649,7 +1658,13 @@ impl MenuList {
                 } else {
                     theme.text_muted
                 };
-                div().flex_none().text_color(color).child(text)
+                div()
+                    .id("row-state")
+                    .role(Role::Label)
+                    .aria_label(text.clone())
+                    .flex_none()
+                    .text_color(color)
+                    .child(text)
             }))
             .children(row.busy.as_ref().map(|work| spinner(work, cx)))
             .when_some(row.tip.clone(), |cell, tip| cell.tip(tip))
@@ -2022,9 +2037,18 @@ impl Render for MenuList {
                         let on_button = open_in(window, cx)
                             .and_then(|open| open.at.button())
                             .is_some_and(|button| button.contains(&event.position));
-                        if !on_button && !menu_covers(event.position, window, cx) {
-                            close_later(cx.entity_id(), window, cx);
+                        // A press on a question one of its rows asked is
+                        // no press elsewhere.
+                        if on_button || window.has_active_prompt() {
+                            return;
                         }
+                        // Asked once this list is free: it is one of the menus.
+                        let (list, at) = (cx.entity_id(), event.position);
+                        window.defer(cx, move |window, cx| {
+                            if !menu_covers(at, window, cx) {
+                                close_later(list, window, cx);
+                            }
+                        });
                     }))
                 })
             })

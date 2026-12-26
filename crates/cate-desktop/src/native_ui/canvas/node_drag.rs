@@ -447,7 +447,8 @@ impl WorkspaceCanvas {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.gesture_active() {
+        // A dragged skill follows the pointer itself.
+        if !self.gesture_active() || self.skill_dragged() {
             return;
         }
         if event.pressed_button != Some(MouseButton::Left) {

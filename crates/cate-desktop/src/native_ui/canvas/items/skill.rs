@@ -183,6 +183,9 @@ impl WorkspaceCanvas {
                 .gap(px(8.0))
                 .child(
                     div()
+                        .id("skill-state")
+                        .role(Role::Label)
+                        .aria_label(says)
                         .text_size(px(11.0))
                         .text_color(if wrong { danger } else { muted })
                         .child(says),

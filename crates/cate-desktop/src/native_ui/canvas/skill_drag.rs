@@ -215,6 +215,9 @@ impl WorkspaceCanvas {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.dock_state.skills.drag.is_none() {
+            return;
+        }
         let at = event.position;
         let snap = self.snap_to_grid && !event.modifiers.alt;
         let on_canvas =
@@ -340,9 +343,9 @@ impl WorkspaceCanvas {
         Some(edit)
     }
 
-    /// Follows the drag wherever the pointer goes, until its release.
-    pub(super) fn skill_drag_capture(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        self.dock_state.skills.drag.as_ref()?;
+    /// Follows a drag wherever the pointer goes, until its release. It
+    /// listens all along: a release can come before the press is drawn.
+    pub(super) fn skill_drag_capture(&self, cx: &Context<Self>) -> AnyElement {
         let follow = cx.listener(Self::move_skill_drag);
         let release = cx.listener(|view, _: &MouseUpEvent, window, cx| {
             view.finish_skill_drag(window, cx);
@@ -362,7 +365,7 @@ impl WorkspaceCanvas {
                 });
             },
         );
-        Some(capture.absolute().into_any_element())
+        capture.absolute().into_any_element()
     }
 
     /// The outline of what will land, on the canvas and at its scale.

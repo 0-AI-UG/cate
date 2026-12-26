@@ -91,7 +91,8 @@ impl App {
         self.point_at((640.0, 60.0));
         let button = self.wait_element("AXButton", SKILLS).center();
         self.point_at(button);
-        let row = self.wait_element("AXMenuItem", "Skills").center();
+        self.wait_element("AXMenuItem", "Skills");
+        let row = self.standing_still("AXMenuItem", "Skills");
         self.point_at(row);
         self.wait_element("AXMenuItem", "Add skill\u{2026}");
         self.standing_still("AXMenuItem", "Add skill\u{2026}");
@@ -160,7 +161,7 @@ fn a_skill_dropped_on_a_terminal_lands_beside_it_connected() {
     app.skills_menu();
     app.picture("skills-menu.png");
     let from = app.menu_row("release-notes").center();
-    let node = app.standing_still("AXGroup", "Terminal");
+    let node = app.standing_still("AXButton", "Focus terminal");
     app.grab(from, node);
     app.wait_element("AXStaticText", "Dragging release-notes");
     app.picture("skills-drag-onto.png");
@@ -177,7 +178,11 @@ fn a_skill_dropped_on_a_terminal_lands_beside_it_connected() {
     app.wait_gone("AXStaticText", "Dragging release-notes");
     app.wait_element("AXGroup", "Skill release-notes");
     app.picture("skills-connected.png");
-    // Both came with one step.
+    // Both came with one step. The terminal had the keyboard until the skill
+    // is pressed, which may have landed behind the sidebar.
+    app.key("cmd-1");
+    let item = app.standing_still("AXGroup", "Skill release-notes");
+    app.press_at(MouseButton::Left, item);
     app.key("cmd-z");
     app.wait_items(&[]);
     assert!(app.document().relations.is_empty());
@@ -214,8 +219,9 @@ fn a_skill_dropped_on_an_areas_way_in_lands_beside_it_connected() {
         },
     };
     app.edit_document(vec![Operation::AddItem { canvas, item }]);
+    let center = app.standing_still("AXGroup", "Area Work");
     let shown = app.wait_element("AXGroup", "Area Work");
-    let way_in = (shown.x, shown.y + shown.height / 2.0);
+    let way_in = (center.0 - shown.width / 2.0, center.1);
     app.skills_menu();
     let from = app.menu_row("release-notes").center();
     app.grab(from, way_in);
@@ -268,7 +274,7 @@ fn a_skill_is_added_from_the_catalog_and_goes_in_and_out_of_a_list() {
     app.wait_element("AXGroup", "2 skills");
     app.picture("skills-list.png");
     // Let go in its own list it stays there.
-    let row = app.standing_still("AXRow", "pdf");
+    let row = app.standing_still("AXGroup", "pdf");
     app.grab(row, (row.0 + 30.0, row.1 + 4.0));
     app.drop_at((row.0 + 30.0, row.1 + 4.0));
     app.wait_items(&["release-notes+pdf"]);
@@ -278,7 +284,7 @@ fn a_skill_is_added_from_the_catalog_and_goes_in_and_out_of_a_list() {
     app.key("cmd-z");
     app.wait_items(&["release-notes+pdf"]);
     // One of a list is removed by its menu; it stays installed.
-    let row = app.standing_still("AXRow", "release-notes");
+    let row = app.standing_still("AXGroup", "release-notes");
     app.press_at(MouseButton::Right, row);
     app.wait_element("AXMenu", "Skill menu");
     app.click("AXMenuItem", "Remove from Canvas");
@@ -342,7 +348,13 @@ fn uninstalling_asks_and_takes_the_skill_off_the_canvas() {
         app.point_at(row);
         app.click("AXButton", "release-notes actions");
         app.click_at_rest("AXMenuItem", "Uninstall\u{2026}");
-        app.wait_text_shown("removes it from the canvas");
+        app.wait_for("the question", |app| {
+            let first = app.find("AXButton", "Uninstall")?;
+            first
+                .help
+                .contains("removes it from the canvas")
+                .then_some(())
+        });
         app.picture("skills-uninstall.png");
         app.click("AXButton", answer);
         app.wait_gone("AXButton", answer);
@@ -371,7 +383,8 @@ fn a_listed_skill_without_files_says_so_and_is_installed_again() {
     app.wait_for("the state to go", |app| {
         app.texts("Failed").is_empty().then_some(())
     });
-    assert!(app.project().join(".cate/skills/gone/SKILL.md").is_file());
+    let file = app.project().join(".cate/skills/gone/SKILL.md");
+    app.wait_for("the file", |_| file.is_file().then_some(()));
     // Its item opens the file.
     let at = app.standing_still("AXGroup", "Skill gone");
     app.mouse(MousePhase::Down, MouseButton::Left, at, 1);
@@ -389,7 +402,12 @@ fn a_listed_skill_without_files_says_so_and_is_installed_again() {
             .any(|panel| panel.kind == PanelKind::Editor)
             .then_some(())
     });
-    app.wait_text_shown("What gone is for.");
+    // Markdown opens as its preview.
+    app.click("AXButton", "Source");
+    app.wait_for("the file's text", |app| {
+        let editor = app.find("AXTextArea", "File contents")?;
+        editor.value.contains("What gone is for.").then_some(())
+    });
 }
 
 #[test]

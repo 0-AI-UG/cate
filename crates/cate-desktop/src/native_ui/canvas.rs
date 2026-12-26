@@ -1894,7 +1894,7 @@ impl WorkspaceCanvas {
         scene = scene.child(self.relation_bend_capture(cx));
         scene = scene.child(self.relation_port_pointer(cx));
         scene = scene.child(self.relation_drag_capture(cx));
-        scene = scene.children(self.skill_drag_capture(cx));
+        scene = scene.child(self.skill_drag_capture(cx));
         scene = scene.children(self.render_tool_layer(cx));
         scene = scene.children(self.render_placement(window, cx));
         scene = scene.children(self.render_canvas_chrome(window, cx));
