@@ -1,6 +1,8 @@
 use crate::{
     DeviceIdentity, NetworkWorkspaceEndpoint,
-    workspace_connection::{NO_WAY_THROUGH, SERVICE_FAILED, no_way, service_failure},
+    workspace_connection::{
+        NO_WAY_THROUGH, SERVICE_FAILED, machine_workspaces, no_way, service_failure,
+    },
 };
 use cate_foundation::{
     ConfinedAppendPin, ConfinedAppendStamp, ConfinedDirectory, ConfinedFileWriter,
@@ -228,7 +230,7 @@ pub(crate) async fn join_direct_workspace_for(
         .await
         .map_err(pairing_failure)?;
 
-    let listed = tokio::time::timeout_at(deadline, direct.machine_workspaces(declaration))
+    let listed = tokio::time::timeout_at(deadline, machine_workspaces(&direct, declaration))
         .await
         .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))
         .and_then(|listed| listed)

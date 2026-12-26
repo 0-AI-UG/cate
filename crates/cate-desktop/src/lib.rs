@@ -130,6 +130,8 @@ pub use runtime_shell::RuntimeShell;
 #[cfg(unix)]
 mod workspace_host;
 #[cfg(unix)]
+pub use cate_transport::{NetworkWorkspaceEndpoint, WorkspaceRelay, WorkspaceRendezvous};
+#[cfg(unix)]
 pub use device_identity::{DeviceIdentity, DeviceIdentityError};
 #[cfg(unix)]
 pub use direct_pairing::{
@@ -178,10 +180,7 @@ pub use ssh_askpass::{
     SshAskpass, SshAskpassClient, SshPrompt, SshPromptKind, run_ssh_askpass_helper,
 };
 #[cfg(unix)]
-pub use workspace_connection::{
-    NetworkWorkspaceEndpoint, WorkspaceRelay, WorkspaceRendezvous, WorkspaceTunnel,
-    WorkspaceTunnelOpening,
-};
+pub use workspace_connection::{WorkspaceTunnel, WorkspaceTunnelOpening};
 #[cfg(unix)]
 pub use workspace_host::{
     IdleUpdateProgress, IdleUpdateResult, LocalWorkspaceHost, LocalWorkspaceStartup,

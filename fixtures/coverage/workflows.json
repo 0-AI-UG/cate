@@ -21444,7 +21444,7 @@
             "line": 165,
             "column": 3
           },
-          "path": "crates/cate-desktop/src/workspace_connection.rs",
+          "path": "crates/cate-transport/src/network.rs",
           "test": "network_dial_failure_retains_both_direct_timeout_and_relay_offline",
           "gap": "workspace-dial-reports-only-the-last-path-failure"
         },

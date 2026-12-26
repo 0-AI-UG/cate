@@ -99,7 +99,13 @@ impl ComputerRoute {
     async fn connect(&self, declaration: ClientDeclaration) -> io::Result<MachineControl> {
         match &self.0 {
             Route::Machine(route) => Box::pin(route.connect(declaration)).await,
-            Route::Direct(endpoint) => Box::pin(endpoint.computer(declaration)).await,
+            Route::Direct(endpoint) => {
+                Box::pin(crate::workspace_connection::computer_control(
+                    endpoint,
+                    declaration,
+                ))
+                .await
+            }
         }
     }
 }
