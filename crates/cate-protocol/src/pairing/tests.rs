@@ -53,10 +53,10 @@ fn both_pairing_links_carry_the_code_and_nothing_else_does() {
         assert_eq!(read.secret, invitation.secret);
     }
     for other in [
-        "https://connect.cate.cero-ai.com/pair?",
-        "https://connect.cate.cero-ai.com.example.com/pair#",
-        "http://connect.cate.cero-ai.com/pair#",
-        "cate://newtab?",
+        "https://connect-rs.cate.cero-ai.com/pair?",
+        "https://connect-rs.cate.cero-ai.com.example.com/pair#",
+        "http://connect-rs.cate.cero-ai.com/pair#",
+        "cate://pair?",
     ] {
         let text = format!("{other}{}", code.as_str());
         assert_eq!(pairing_link_code(&text), None);

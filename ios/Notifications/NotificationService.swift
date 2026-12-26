@@ -1,22 +1,29 @@
-// The notification service extension: opens each push sealed for this device
-// and shows what it says. Cate Connect adds only a generic alert, which stays
-// when the push cannot be opened.
+// The notification service extension: opens each push sealed for this
+// device and shows what it says. Cate Connect only adds a generic alert,
+// which stays if the push cannot be opened.
 
 import UserNotifications
 
 final class NotificationService: UNNotificationServiceExtension {
-    /// Injected by fixtures; the extension uses the shared production store.
-    var keys = PushKeyStore.production()
-
-    override func didReceive(
-        _ request: UNNotificationRequest,
-        withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void
-    ) {
+    override func didReceive(_ request: UNNotificationRequest, withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void) {
         guard let content = request.content.mutableCopy() as? UNMutableNotificationContent else {
             contentHandler(request.content)
             return
         }
-        SealedPush.present(content, keys: keys)
+        if let sealed = content.userInfo["s"] as? String, let key = PushKey.load(), let message = PushKey.open(sealed, with: key) {
+            content.title = message.title
+            content.subtitle = message.workspace.name
+            content.body = message.body
+            content.categoryIdentifier = NotificationCategory.of(kind: message.kind, panelId: message.panelId)
+            content.threadIdentifier = "\(message.machineId)/\(message.workspace.id)"
+            var info = content.userInfo
+            info.removeValue(forKey: "s")
+            info["machineId"] = message.machineId
+            info["workspace"] = message.workspace.id
+            info["kind"] = message.kind
+            if let panelId = message.panelId { info["panelId"] = panelId }
+            content.userInfo = info
+        }
         contentHandler(content)
     }
 }

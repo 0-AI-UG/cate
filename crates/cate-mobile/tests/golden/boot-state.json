@@ -1,0 +1,105 @@
+{
+  "clientId": "client",
+  "contextModes": [
+    {
+      "label": "Auto",
+      "mode": "auto"
+    },
+    {
+      "label": "Next",
+      "mode": "once"
+    },
+    {
+      "label": "Always",
+      "mode": "always"
+    },
+    {
+      "label": "Off",
+      "mode": "off"
+    }
+  ],
+  "linkOpenTarget": "ask",
+  "linkPrompt": null,
+  "machines": [],
+  "search": {
+    "query": "",
+    "workspaceIds": []
+  },
+  "theme": {
+    "ansi": [
+      "#141414ff",
+      "#d17a72ff",
+      "#8bb072ff",
+      "#d0a95fff",
+      "#7f9cf0ff",
+      "#c08ae8ff",
+      "#5cc8c0ff",
+      "#ccccccff",
+      "#808080ff",
+      "#e0928aff",
+      "#a4c48cff",
+      "#e0bd7cff",
+      "#9db4f6ff",
+      "#d4a6f0ff",
+      "#82dcd4ff",
+      "#f2f2f2ff"
+    ],
+    "appearance": "dark",
+    "colors": {
+      "activity-green": "#5cae72ff",
+      "activity-orange": "#cc8a4aff",
+      "agent-light-rgb": "#d6dce6ff",
+      "agent-rgb": "#b0b8c4ff",
+      "border-focus": "#b0b8c4ff",
+      "border-strong": "#ffffff2e",
+      "border-subtle": "#ffffff17",
+      "canvas-backdrop-scrim": "#00000059",
+      "canvas-bg": "#121212ff",
+      "canvas-bg-alt": "#131313ff",
+      "focus-blue": "#b0b8c4ff",
+      "git-added": "#5cae72ff",
+      "git-deleted": "#d16a6aff",
+      "git-modified": "#c9a24bff",
+      "git-renamed": "#a884c0ff",
+      "git-untracked": "#b0b8c4ff",
+      "grid-dot": "#ffffff12",
+      "grid-line": "#ffffff08",
+      "node-bg-active": "#141414ff",
+      "node-dim-overlay": "#00000038",
+      "panel-browser": "#8f9bb0ff",
+      "panel-canvas": "#b0b8c4ff",
+      "panel-editor": "#b0834aff",
+      "panel-terminal": "#5c9e7eff",
+      "scrollbar-thumb": "#ffffff24",
+      "scrollbar-thumb-hover": "#ffffff3d",
+      "shadow-node": "#0000008c",
+      "shadow-node-focused": "#b0b8c44d",
+      "surface-0": "#141414ff",
+      "surface-1": "#171717ff",
+      "surface-2": "#202020ff",
+      "surface-3": "#272727ff",
+      "surface-4": "#2e2e2eff",
+      "surface-5": "#363636ff",
+      "surface-6": "#3e3e3eff",
+      "surface-hover": "#ffffff0f",
+      "surface-hover-strong": "#ffffff1c",
+      "text-inverse": "#101010ff",
+      "text-muted": "#858585ff",
+      "text-primary": "#ecececff",
+      "text-secondary": "#b0b0b0ff",
+      "titlebar-bg": "#171717ff"
+    },
+    "id": "graphite",
+    "name": "Graphite",
+    "terminal": {
+      "background": "#141414ff",
+      "cursor": "#b0b8c4ff",
+      "foreground": "#e2e2e2ff",
+      "selectionBackground": "#b0b8c447"
+    }
+  },
+  "threads": [],
+  "trustPrompt": null,
+  "unreportedAgents": null,
+  "workspaces": []
+}

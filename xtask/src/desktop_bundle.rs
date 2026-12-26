@@ -473,7 +473,7 @@ mod macos {
     <dict>
       <key>CFBundleTypeRole</key><string>Viewer</string>
       <key>CFBundleURLName</key><string>Cate links</string>
-      <key>CFBundleURLSchemes</key><array><string>cate</string></array>
+      <key>CFBundleURLSchemes</key><array><string>cate-beta</string></array>
     </dict>
   </array>
   <key>CFBundleVersion</key><string>{PRODUCT}</string>

@@ -139,7 +139,8 @@ multiversion-macros = { path = "third_party/gpui-sources/multiversion-macros-0.8
 
 [workspace.lints.rust]
 # Module-level exceptions: the Desktop macOS browser broker ABI, the macOS side
-# of the browser host, and the test driver that only the `e2e` feature compiles.
+# of the browser host, the phone app's C interface, and the test driver that only
+# the `e2e` feature compiles.
 unsafe_code = "deny"
 unused_must_use = "deny"
 

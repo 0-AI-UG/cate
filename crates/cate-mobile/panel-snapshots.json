@@ -1,0 +1,91 @@
+{
+  "about": "The panel snapshots, ops and replies the app decodes. The contract typed them as unknown, so the Swift decoders in ios/Cate/App are the spec; this is one example of each. A `snapshot` view event is {\"kind\":\"snapshot\",\"snapshot\":<one of these>}. An op is answered {\"ok\":true,\"result\":...} or {\"ok\":false,\"message\":...,\"code\":...}; code `dirty` offers to discard.",
+  "editor": {
+    "snapshot": {
+      "filePath": "/work/api/src/main.rs",
+      "checkout": "/work/api",
+      "draft": false,
+      "documentType": null,
+      "dirty": true,
+      "conflict": null,
+      "merging": false,
+      "connectedDraft": { "syncError": null },
+      "loading": false,
+      "error": null
+    },
+    "ops": [
+      { "kind": "openFile", "path": "/work/api/README.md", "discard": true },
+      { "kind": "save" },
+      { "kind": "resolveConflict", "resolution": "theirs" }
+    ]
+  },
+  "review": {
+    "snapshot": {
+      "review": {
+        "repoPath": "/work/api",
+        "agentChanges": { "panelId": "p1", "sessionId": null, "turnId": null }
+      },
+      "recorded": {
+        "loading": false,
+        "error": null,
+        "files": [
+          {
+            "recordId": "r1",
+            "path": "src/main.rs",
+            "oldPath": null,
+            "additions": 2,
+            "deletions": 1,
+            "commit": { "hash": "1a2b3c", "message": "Serve the health check" },
+            "uncommitted": false
+          }
+        ]
+      },
+      "loading": false,
+      "agentBusy": false,
+      "error": null
+    },
+    "fileDiff": {
+      "hunks": [
+        {
+          "header": "@@ -1,2 +1,3 @@",
+          "lines": [
+            { "kind": "context", "text": "fn main() {", "oldLine": 1, "newLine": 1 },
+            { "kind": "add", "text": "    serve();", "oldLine": null, "newLine": 2 }
+          ]
+        }
+      ],
+      "page": 0,
+      "pageCount": 1,
+      "coverage": "patch"
+    },
+    "ops": [
+      { "kind": "refresh" },
+      { "kind": "updateFilter", "patch": { "panelId": null, "sessionId": null, "turnId": null } },
+      { "kind": "recordedDiff", "recordId": "r1", "path": "src/main.rs", "page": 0 },
+      { "kind": "reviewWithAgent", "agentId": "claude-code" }
+    ]
+  },
+  "browser": {
+    "snapshot": {
+      "tabs": [
+        {
+          "id": "t1",
+          "url": "http://localhost:3000/",
+          "title": "App",
+          "pinned": false,
+          "nav": 3,
+          "navSource": null
+        }
+      ],
+      "activeTabId": "t1",
+      "activeSource": null
+    },
+    "ops": [
+      { "kind": "navigate", "input": "localhost:3000", "tabId": "t1" },
+      { "kind": "newTab" },
+      { "kind": "closeTab", "tabId": "t1" },
+      { "kind": "selectTab", "tabId": "t1" },
+      { "kind": "pin", "tabId": "t1", "pinned": true }
+    ]
+  }
+}

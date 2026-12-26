@@ -18,12 +18,21 @@ pub const MAX_INVITATION_BYTES: usize = 32 * 3 + 1 + 16 + 4;
 const CODE_PREFIX: &str = "cate-direct-v2.";
 const KEY_PREFIX: &str = "cate-device-v1.";
 
+macro_rules! connect_host {
+    () => {
+        "connect-rs.cate.cero-ai.com"
+    };
+}
+/// The web host of our Cate Connect: not the host of the released Electron
+/// Connect, so that the released phone app never claims these links.
+pub const CONNECT_HOST: &str = connect_host!();
 /// Opens the app where it is installed and a page that leads to it
 /// elsewhere. The code rides in the fragment, which browsers never send, so
 /// the page's server never sees it.
-pub const PAIRING_WEB_LINK: &str = "https://connect.cate.cero-ai.com/pair#";
-/// The app's own scheme, which that page hands the code to.
-pub const PAIRING_APP_LINK: &str = "cate://pair?";
+pub const PAIRING_WEB_LINK: &str = concat!("https://", connect_host!(), "/pair#");
+/// The app's own scheme, which that page hands the code to. The released app
+/// keeps `cate://`.
+pub const PAIRING_APP_LINK: &str = "cate-beta://pair?";
 
 /// The code a pairing link carries, or `None` for any other text.
 pub fn pairing_link_code(text: &str) -> Option<&str> {

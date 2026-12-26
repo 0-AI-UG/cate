@@ -839,6 +839,7 @@ name = "cate-mobile"
 version = "2.1.0"
 dependencies = [
  "cate-client",
+ "cate-foundation",
  "cate-model",
  "cate-protocol",
  "cate-transport",

@@ -1,0 +1,139 @@
+# The iOS shell: a SwiftUI app over the Rust client core (crates/cate-mobile).
+# Generate the Xcode project with `xcodegen generate`; Cate.xcodeproj is not
+# checked in.
+
+name: Cate
+options:
+  bundleIdPrefix: com.0ai.cate
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+# Team, bundle id and entitlements: Signing.xcconfig, which a Mac may
+# override for its own team in Local.xcconfig.
+configFiles:
+  Debug: Signing.xcconfig
+  Release: Signing.xcconfig
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "0.1.6"
+    CURRENT_PROJECT_VERSION: "30"
+packages:
+  # The terminal screen (TerminalPanelView.swift). Pinned below 1.19, whose
+  # build-info plugin breaks iOS builds from xcodebuild.
+  SwiftTerm:
+    url: https://github.com/migueldeicaza/SwiftTerm
+    exactVersion: 1.18.0
+  # An agent's reply as GitHub-flavored Markdown (MarkdownText.swift).
+  Textual:
+    url: https://github.com/gonzalezreal/textual
+    exactVersion: 0.5.0
+targets:
+  CateChatUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: Tests/ChatScrollingUITests.swift
+    dependencies:
+      - target: Cate
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Cate
+  Cate:
+    type: application
+    platform: iOS
+    sources:
+      - path: Cate
+      # The push key and opening a push, shared with the extension.
+      - path: Shared
+    dependencies:
+      - package: SwiftTerm
+      - package: Textual
+      - target: CateNotifications
+    preBuildScripts:
+      - name: Build the Rust core
+        basedOnDependencyAnalysis: false
+        script: |
+          case "$PLATFORM_NAME" in
+            iphoneos) target=aarch64-apple-ios ;;
+            *) target=aarch64-apple-ios-sim ;;
+          esac
+          if [ "$CONFIGURATION" = Release ]; then profile=release; flag=--release; else profile=debug; flag=; fi
+          out="${CATE_CARGO_TARGET_DIR:-$SRCROOT/../target/ios-core}"
+          # Cargo builds its own host tools: Xcode's SDK settings must not leak in.
+          cd "$SRCROOT/.." && env -i HOME="$HOME" PATH="$HOME/.cargo/bin:/usr/bin:/bin" \
+            CARGO_TARGET_DIR="$out" IPHONEOS_DEPLOYMENT_TARGET="$IPHONEOS_DEPLOYMENT_TARGET" \
+            cargo build --locked -p cate-mobile --lib --target "$target" $flag
+          mkdir -p "$BUILT_PRODUCTS_DIR"
+          cp "$out/$target/$profile/libcate_mobile.a" "$BUILT_PRODUCTS_DIR/"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(CATE_BUNDLE_ID)
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        GENERATE_INFOPLIST_FILE: NO
+        # The core build reads the Cargo workspace above this folder.
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        # Cate.entitlements (push, the shared keychain group) or, for a
+        # team that cannot sign push, CateLocal.entitlements.
+        CODE_SIGN_ENTITLEMENTS: $(CATE_APP_ENTITLEMENTS)
+        SWIFT_OBJC_BRIDGING_HEADER: Cate/Core/CateCore.h
+        LIBRARY_SEARCH_PATHS: $(BUILT_PRODUCTS_DIR)
+        OTHER_LDFLAGS: -lcate_mobile
+    info:
+      path: Cate/Info.plist
+      properties:
+        CateSharedKeychainGroup: $(AppIdentifierPrefix)$(CATE_BUNDLE_ID).shared
+        CFBundleDisplayName: Cate Beta
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UIApplicationSupportsIndirectInputEvents: true
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        # Pairing links (`cate-beta://pair?...`) from a scanned QR code open the
+        # app. The released app keeps `cate://`.
+        CFBundleURLTypes:
+          - CFBundleURLName: com.cate.beta.pair
+            CFBundleURLSchemes:
+              - cate-beta
+        # Same network: the LAN WebSocket and mDNS `_cate._tcp`.
+        NSLocalNetworkUsageDescription: Cate connects to your computers on this network.
+        NSBonjourServices:
+          - _cate._tcp
+        # Runtimes are reached over TLS between pinned keys.
+        # Browser panels load any page the session names, http:// included.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+          NSAllowsArbitraryLoadsInWebContent: true
+        # Scanning the pairing QR (client feature `camera`).
+        NSCameraUsageDescription: Cate scans the pairing code shown by the computer you connect to, and takes photos you send to agents.
+
+  # Opens each push sealed for this device (the runtime seals it; Cate
+  # Connect and APNs only carry ciphertext) and shows what it says.
+  CateNotifications:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Notifications
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(CATE_BUNDLE_ID).notifications
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_ENTITLEMENTS: Notifications/Notifications.entitlements
+    info:
+      path: Notifications/Info.plist
+      properties:
+        CFBundleDisplayName: Cate Beta Notifications
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CateSharedKeychainGroup: $(AppIdentifierPrefix)$(CATE_BUNDLE_ID).shared
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
