@@ -169,10 +169,7 @@ impl SettingsTable {
 /// them: runtime lifetime, network binding and agent hook installation. Every
 /// other workspace key is pure storage in the generic settings service.
 pub fn has_typed_owner(key: &str) -> bool {
-    matches!(
-        key,
-        "keepRunningWhile" | "runtimeNetwork" | "agentHookInjection"
-    )
+    matches!(key, "runtimeNetwork" | "agentHookInjection")
 }
 
 #[derive(PartialEq, Eq)]

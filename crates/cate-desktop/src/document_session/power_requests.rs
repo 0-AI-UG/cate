@@ -1,15 +1,12 @@
 use cate_protocol::{
     Message, Reply, RpcError, RpcErrorCode, RpcMethod,
     runtime_rpc::{
-        LifetimeActivityChange, LifetimeChange, LifetimeCursor, LifetimePolicy, PollLifetimePolicy,
-        PollPowerStatus, PowerChange, PowerCursor, PowerStatus, SetAlwaysAvailable, SetKeepAwake,
-        SetKeepScreenOn, SetLid, SetLifetimeActivity, SetWorkspaceSetting, WorkspaceSettingChange,
-        WorkspaceSettingsCursor,
+        PollPowerStatus, PowerChange, PowerCursor, PowerStatus, SetKeepAwake, SetKeepScreenOn,
+        SetLid, SetWorkspaceSetting, WorkspaceSettingChange, WorkspaceSettingsCursor,
     },
 };
 
 pub(super) type PowerRequests = SettingRequests<PowerStatus>;
-pub(super) type LifetimeRequests = SettingRequests<LifetimePolicy>;
 pub(super) type WorkspaceSettingsRequests =
     SettingRequests<cate_protocol::runtime_rpc::WorkspaceSettings>;
 
@@ -54,25 +51,6 @@ impl PowerRequests {
     pub(super) fn run_with_lid_closed(&mut self, on: bool) -> bool {
         self.cancel_observation();
         self.queue::<SetLid>(&on, false)
-    }
-}
-
-impl LifetimeRequests {
-    pub(super) fn observe(&mut self, after: Option<LifetimeCursor>) -> bool {
-        match after {
-            Some(after) => self.queue::<PollLifetimePolicy>(&after, true),
-            None => self.queue::<LifetimePolicy>(&(), true),
-        }
-    }
-
-    pub(super) fn change_availability(&mut self, change: &LifetimeChange) -> bool {
-        self.cancel_observation();
-        self.queue::<SetAlwaysAvailable>(change, false)
-    }
-
-    pub(super) fn change_activity(&mut self, change: &LifetimeActivityChange) -> bool {
-        self.cancel_observation();
-        self.queue::<SetLifetimeActivity>(change, false)
     }
 }
 
@@ -190,79 +168,7 @@ impl<M: RpcMethod> SettingRequests<M> {
 mod tests {
     use super::*;
     use cate_model::EpochId;
-    use cate_protocol::runtime_rpc::{
-        KeepAwake, LifetimeActivity, LifetimeSnapshot, POLL_LIFETIME_POLICY, POLL_POWER_STATUS,
-        PowerSnapshot, SET_ALWAYS_AVAILABLE, SET_KEEP_AWAKE, SET_LIFETIME_ACTIVITY,
-    };
-
-    #[test]
-    fn lifetime_settings_reuse_exact_observation_and_mutation_fences() {
-        let mut requests = LifetimeRequests::default();
-        let before = LifetimeSnapshot {
-            epoch: EpochId::new("lifetime-fixture").unwrap(),
-            revision: 2,
-            always_available: false,
-            activity: LifetimeActivity::default(),
-        };
-        assert!(requests.observe(Some(before.cursor())));
-        assert!(matches!(
-            requests.take_request(),
-            Some(Message::Request { id: 1, method, .. }) if method == POLL_LIFETIME_POLICY
-        ));
-        let availability = LifetimeChange {
-            epoch: before.epoch.clone(),
-            expected_revision: before.revision,
-            always_available: true,
-        };
-        assert!(requests.change_availability(&availability));
-        assert_eq!(requests.take_request(), Some(Message::Cancel { id: 1 }));
-        let Some(Message::Request {
-            id: 2,
-            method,
-            params,
-        }) = requests.take_request()
-        else {
-            panic!("missing lifetime availability change");
-        };
-        assert_eq!(method, SET_ALWAYS_AVAILABLE);
-        assert_eq!(
-            SetAlwaysAvailable::decode_params(params).unwrap(),
-            availability
-        );
-        requests.receive(1, PollLifetimePolicy::reply(&before).unwrap());
-        assert!(requests.take_result().is_none());
-        let after = LifetimeSnapshot {
-            always_available: true,
-            revision: 3,
-            ..before
-        };
-        requests.cancel_observation();
-        requests.receive(2, SetAlwaysAvailable::reply(&after).unwrap());
-        assert_eq!(requests.take_result(), Some(Ok(after.clone())));
-        let activity = LifetimeActivityChange {
-            epoch: after.epoch,
-            expected_revision: after.revision,
-            activity: LifetimeActivity {
-                agents: true,
-                commands: false,
-                clients: true,
-            },
-        };
-        assert!(requests.change_activity(&activity));
-        let Some(Message::Request {
-            id: 3,
-            method,
-            params,
-        }) = requests.take_request()
-        else {
-            panic!("missing lifetime activity change");
-        };
-        assert_eq!(method, SET_LIFETIME_ACTIVITY);
-        assert_eq!(
-            SetLifetimeActivity::decode_params(params).unwrap(),
-            activity
-        );
-    }
+    use cate_protocol::runtime_rpc::{KeepAwake, POLL_POWER_STATUS, PowerSnapshot, SET_KEEP_AWAKE};
 
     fn snapshot(mode: KeepAwake, revision: u64) -> PowerSnapshot {
         PowerSnapshot {

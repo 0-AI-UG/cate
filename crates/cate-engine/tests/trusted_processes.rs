@@ -4281,7 +4281,7 @@ async fn stop_rpc(
 }
 
 #[test]
-fn opting_out_of_command_retention_allows_idle_shutdown_during_a_command() {
+fn a_command_does_not_keep_a_runtime_its_clients_left() {
     use cate_protocol::{Reply, RpcMethod, runtime_rpc as policy, terminal_rpc as terminal};
 
     run(async {
@@ -4290,7 +4290,7 @@ fn opting_out_of_command_retention_allows_idle_shutdown_during_a_command() {
         let epoch = runtime.endpoint().epoch().clone();
         grant(&runtime.trust()).await;
         let grace = Duration::from_millis(200);
-        let mut serving = tokio::spawn(runtime.serve_with_idle(pending(), Some(grace)));
+        let serving = tokio::spawn(runtime.serve_with_idle(pending(), Some(grace)));
         let mut peer = ScreenPeer::open(&config, Some(74), false).await;
         create_caller_panels(&mut peer, &epoch, &["work"]).await;
         let session = session_catalog(&mut peer).await.sessions.remove(0).id;
@@ -4304,42 +4304,6 @@ fn opting_out_of_command_retention_allows_idle_shutdown_during_a_command() {
             terminal::LaunchOutcome::Started { .. }
         ));
         ready(&marker).await;
-        finish_running_work(&mut peer, &epoch).await;
-        drop(peer);
-        assert!(timeout(grace * 2, &mut serving).await.is_err());
-
-        let mut peer = ScreenPeer::open(&config, Some(74), false).await;
-        let change = policy::LifetimeActivityChange {
-            epoch,
-            expected_revision: 1,
-            activity: policy::LifetimeActivity {
-                agents: true,
-                commands: false,
-                clients: true,
-            },
-        };
-        let Reply::Ok(value) = peer.call::<policy::SetLifetimeActivity>(&change).await else {
-            panic!("lifetime activity change failed");
-        };
-        assert_eq!(
-            policy::SetLifetimeActivity::decode_output(value)
-                .unwrap()
-                .activity,
-            change.activity
-        );
-        timeout(Duration::from_secs(2), async {
-            loop {
-                let Reply::Ok(value) = peer.call::<policy::PowerStatus>(&()).await else {
-                    panic!("power status unavailable");
-                };
-                if !policy::PowerStatus::decode_output(value).unwrap().automatic {
-                    break;
-                }
-                sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .unwrap();
         let Reply::Ok(value) = peer.call::<policy::StopReadiness>(&()).await else {
             panic!("stop readiness unavailable");
         };
@@ -4382,35 +4346,14 @@ fn leaving_names_the_command_it_would_end_and_then_ends_it() {
         ));
         ready(&marker).await;
 
-        let default = value::<policy::WhenLeft>(&mut peer, &()).await;
-        assert!(default.stops, "the default policy stops a left workspace");
-        finish_running_work(&mut peer, &epoch).await;
-        let held = value::<policy::WhenLeft>(&mut peer, &()).await;
-        assert!(!held.stops, "this policy finishes commands");
-        assert_eq!(default.work, held.work);
-        let [work] = held.work.as_slice() else {
-            panic!("expected one running command, got {:?}", held.work);
+        let stopping = value::<policy::WhenLeft>(&mut peer, &()).await;
+        assert!(stopping.stops, "a command does not keep a left workspace");
+        let [work] = stopping.work.as_slice() else {
+            panic!("expected one running command, got {:?}", stopping.work);
         };
         assert_eq!(work.kind, policy::WorkKind::Commands);
         assert_eq!(work.panel.as_ref().unwrap().as_str(), "work");
         assert_ne!(work.label, "A command", "the program's name was not read");
-
-        value::<policy::SetLifetimeActivity>(
-            &mut peer,
-            &policy::LifetimeActivityChange {
-                epoch,
-                expected_revision: 1,
-                activity: policy::LifetimeActivity {
-                    agents: false,
-                    commands: false,
-                    clients: true,
-                },
-            },
-        )
-        .await;
-        let stopping = value::<policy::WhenLeft>(&mut peer, &()).await;
-        assert!(stopping.stops);
-        assert_eq!(stopping.work, held.work);
         value::<policy::Leave>(&mut peer, &()).await;
         drop(peer);
         timeout(Duration::from_secs(8), serving)
@@ -4677,7 +4620,6 @@ fn owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn() {
             .await,
             Reply::Ok(_)
         ));
-        finish_running_work(&mut workspace_peer, &epoch).await;
         create_caller_panels(&mut workspace_peer, &epoch, &["agent"]).await;
         let session = session_catalog(&mut workspace_peer)
             .await
@@ -8545,27 +8487,9 @@ fn saved_agent_hook_policy_survives_restart_and_controls_launch() {
 }
 
 #[test]
-fn interactive_foreground_job_retains_runtime_until_shell_returns_to_prompt() {
+fn the_catalog_names_an_interactive_foreground_job_until_the_shell_returns_to_its_prompt() {
     use cate_engine::{ShellCandidate, ShellLaunchRequest, TerminalShellProfile};
-    use cate_protocol::{Reply, RpcMethod, runtime_rpc as power, terminal_rpc as terminal};
-
-    async fn wait_for_power(peer: &mut ScreenPeer, active: bool) {
-        if cfg!(target_os = "macos") {
-            timeout(Duration::from_secs(3), async {
-                loop {
-                    let Reply::Ok(value) = peer.call::<power::PowerStatus>(&()).await else {
-                        panic!("missing power status");
-                    };
-                    if power::PowerStatus::decode_output(value).unwrap().automatic == active {
-                        break;
-                    }
-                    sleep(Duration::from_millis(10)).await;
-                }
-            })
-            .await
-            .unwrap();
-        }
-    }
+    use cate_protocol::{Reply, terminal_rpc as terminal};
 
     run(async {
         let (fixture, config) = config();
@@ -8593,10 +8517,11 @@ fn interactive_foreground_job_retains_runtime_until_shell_returns_to_prompt() {
         let epoch = runtime.endpoint().epoch().clone();
         let sessions = runtime.terminal_sessions().unwrap();
         grant(&runtime.trust()).await;
-        let grace = Duration::from_millis(350);
-        let mut serving = tokio::spawn(runtime.serve_with_idle(pending(), Some(grace)));
+        let (stop, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stopped.await;
+        }));
         let mut peer = ScreenPeer::open(&config, Some(74), false).await;
-        finish_running_work(&mut peer, &epoch).await;
         create_caller_panels(&mut peer, &epoch, &["shell"]).await;
         let session = session_catalog(&mut peer).await.sessions.remove(0).id;
         let shell = sessions
@@ -8635,7 +8560,6 @@ fn interactive_foreground_job_retains_runtime_until_shell_returns_to_prompt() {
         )
         .await
         .unwrap();
-        wait_for_power(&mut peer, true).await;
         // The catalog names the foreground job's program for titles and
         // close confirmation.
         timeout(Duration::from_secs(5), async {
@@ -8658,12 +8582,7 @@ fn interactive_foreground_job_retains_runtime_until_shell_returns_to_prompt() {
         })
         .await
         .unwrap();
-        drop(peer);
-        assert!(timeout(grace * 2, &mut serving).await.is_err());
-
-        let mut peer = ScreenPeer::open(&config, Some(74), false).await;
         fs::write(workspace.join("foreground-release"), b"").unwrap();
-        wait_for_power(&mut peer, false).await;
         timeout(Duration::from_secs(5), async {
             while !terminal_catalog(&mut peer)
                 .await
@@ -8681,12 +8600,8 @@ fn interactive_foreground_job_retains_runtime_until_shell_returns_to_prompt() {
         .await
         .unwrap();
         drop(peer);
-        timeout(Duration::from_secs(3), serving)
-            .await
-            .unwrap()
-            .unwrap()
-            .unwrap();
-        assert!(!config.runtime.socket().exists());
+        stop.send(()).unwrap();
+        serving.await.unwrap().unwrap();
     });
 }
 
@@ -9137,177 +9052,6 @@ fn shell_links_resolve_in_its_directory_and_only_a_running_program_guards_close(
         serving.await.unwrap().unwrap();
     });
 }
-
-#[cfg(target_os = "macos")]
-#[test]
-fn one_shot_terminal_commands_hold_automatic_power_until_the_last_command_exits() {
-    use cate_engine::{ShellCandidate, ShellLaunchRequest, TerminalShellProfile};
-    use cate_protocol::{Reply, RpcMethod, runtime_rpc as power, terminal_rpc as terminal};
-
-    async fn state(peer: &mut ScreenPeer) -> power::PowerSnapshot {
-        let Reply::Ok(value) = peer.call::<power::PowerStatus>(&()).await else {
-            panic!("missing power status");
-        };
-        power::PowerStatus::decode_output(value).unwrap()
-    }
-
-    run(async {
-        let (fixture, config) = config();
-        let home = fixture.root().join("shell-home");
-        fs::create_dir(&home).unwrap();
-        let runtime = config
-            .start_local_terminals_with_shell(TerminalShellProfile {
-                preferred: Some(ShellCandidate {
-                    program: "/bin/sh".into(),
-                    args: vec![],
-                }),
-                fallbacks: vec![],
-                home,
-                terminal_type: "xterm-256color".into(),
-                environment: BTreeMap::new(),
-            })
-            .await
-            .unwrap();
-        let epoch = runtime.endpoint().epoch().clone();
-        let sessions = runtime.terminal_sessions().unwrap();
-        grant(&runtime.trust()).await;
-        let (stop, stopped) = tokio::sync::oneshot::channel();
-        let serving = tokio::spawn(runtime.serve(async {
-            let _ = stopped.await;
-        }));
-        let mut peer = ScreenPeer::open(&config, Some(74), false).await;
-        finish_running_work(&mut peer, &epoch).await;
-        create_caller_panels(&mut peer, &epoch, &["shell", "first", "second"]).await;
-        let catalog = session_catalog(&mut peer).await;
-        let session = |name: &str| {
-            catalog
-                .sessions
-                .iter()
-                .find(|item| item.id.panel.as_str() == name)
-                .unwrap()
-                .id
-                .clone()
-        };
-        let shell = sessions
-            .launch_shell(ShellLaunchRequest {
-                session: session("shell"),
-                operation: 1,
-                size: cate_protocol::terminal_screen::Size {
-                    rows: 24,
-                    cols: 80,
-                    pixel_width: 0,
-                    pixel_height: 0,
-                },
-                history_lines: 0,
-                palette: terminal_options().palette,
-            })
-            .await
-            .unwrap();
-        let terminal::LaunchOutcome::Started { terminal: shell_id } = shell.launch.outcome else {
-            panic!("idle shell fixture did not start");
-        };
-        assert!(
-            timeout(Duration::from_millis(150), async {
-                while !state(&mut peer).await.automatic {
-                    sleep(Duration::from_millis(10)).await;
-                }
-            })
-            .await
-            .is_err(),
-            "idle shell activated automatic power"
-        );
-
-        for name in ["first", "second"] {
-            let marker = fixture.root().join(name);
-            let request = wire_launch(session(name), &marker, "sleep");
-            let Reply::Ok(value) = launch_rpc(&mut peer, &request).await else {
-                panic!("command launch failed")
-            };
-            assert!(matches!(
-                terminal::Launch::decode_output(value).unwrap().outcome,
-                terminal::LaunchOutcome::Started { .. }
-            ));
-            ready(&marker).await;
-        }
-        let active = timeout(Duration::from_secs(3), async {
-            loop {
-                let status = state(&mut peer).await;
-                if status.automatic {
-                    break status;
-                }
-                sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .unwrap();
-        assert_eq!(active.mode, power::KeepAwake::Off);
-        let Reply::Ok(value) = peer
-            .call::<power::SetKeepAwake>(&power::PowerChange {
-                epoch: epoch.clone(),
-                expected_revision: active.revision,
-                mode: power::KeepAwake::UntilStopped,
-            })
-            .await
-        else {
-            panic!("manual assertion failed")
-        };
-        let both = power::SetKeepAwake::decode_output(value).unwrap();
-        let Reply::Ok(value) = peer
-            .call::<power::SetKeepAwake>(&power::PowerChange {
-                epoch,
-                expected_revision: both.revision,
-                mode: power::KeepAwake::Off,
-            })
-            .await
-        else {
-            panic!("manual release failed")
-        };
-        assert!(power::SetKeepAwake::decode_output(value).unwrap().automatic);
-
-        for name in ["first", "second"] {
-            let request = terminal::StopRequest {
-                session: session(name),
-                operation: 1,
-                discard: true,
-            };
-            let result = timeout(Duration::from_secs(3), async {
-                loop {
-                    let reply = stop_rpc(&mut peer, &request).await;
-                    if reply.outcome != terminal::StopOutcome::Pending {
-                        break reply;
-                    }
-                    sleep(Duration::from_millis(5)).await;
-                }
-            })
-            .await
-            .unwrap();
-            assert!(matches!(
-                result.outcome,
-                terminal::StopOutcome::Stopped { .. }
-            ));
-            if name == "first" {
-                assert!(state(&mut peer).await.automatic);
-            }
-        }
-        timeout(Duration::from_secs(3), async {
-            while state(&mut peer).await.automatic {
-                sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .unwrap();
-        assert!(
-            terminal_catalog(&mut peer)
-                .await
-                .terminals
-                .iter()
-                .any(|item| item.cursor.terminal == shell_id && item.exit.is_none())
-        );
-        drop(peer);
-        stop.send(()).unwrap();
-        serving.await.unwrap().unwrap();
-    });
-}
 #[test]
 fn admitted_session_launch_and_stop_are_retry_safe_across_disconnect_and_preserve_final_screen() {
     use cate_model::*;
@@ -9675,25 +9419,6 @@ async fn caller_identity(
         }
     }
 }
-/// The policy "finish what's running" instead of the default, which stops a
-/// runtime its clients left.
-async fn finish_running_work(peer: &mut ScreenPeer, epoch: &cate_model::EpochId) {
-    use cate_protocol::{Reply, runtime_rpc as policy};
-
-    let finish = policy::LifetimeActivityChange {
-        epoch: epoch.clone(),
-        expected_revision: 0,
-        activity: policy::LifetimeActivity {
-            agents: true,
-            commands: true,
-            clients: true,
-        },
-    };
-    let Reply::Ok(_) = peer.call::<policy::SetLifetimeActivity>(&finish).await else {
-        panic!("lifetime activity change failed");
-    };
-}
-
 async fn create_caller_panels(peer: &mut ScreenPeer, epoch: &cate_model::EpochId, names: &[&str]) {
     let mut batch = cate_model::Batch {
         operations: vec![],

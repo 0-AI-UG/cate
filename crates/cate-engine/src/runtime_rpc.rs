@@ -30,7 +30,7 @@ pub(crate) enum Quiet {
     /// between turns and open texts end.
     NamedWork,
     /// What holds a runtime that nobody uses.
-    Retaining(rpc::LifetimeActivity),
+    Retaining,
     /// Every process.
     Processes,
 }
@@ -87,18 +87,12 @@ impl StopAdmission {
 
     /// No client is left to edit, and unsaved texts are recovered when the
     /// runtime starts again, so they do not hold a runtime left on purpose.
-    pub(crate) fn freeze_after_leaving(
-        &self,
-        activity: rpc::LifetimeActivity,
-    ) -> io::Result<Freeze> {
-        self.freeze_texts_and(false, 0, Quiet::Retaining(activity), None)
+    pub(crate) fn freeze_after_leaving(&self) -> io::Result<Freeze> {
+        self.freeze_texts_and(false, 0, Quiet::Retaining, None)
     }
 
-    pub(crate) fn freeze_after_idle_grace(
-        &self,
-        activity: rpc::LifetimeActivity,
-    ) -> io::Result<Freeze> {
-        self.freeze_texts_and(true, 0, Quiet::Retaining(activity), None)
+    pub(crate) fn freeze_after_idle_grace(&self) -> io::Result<Freeze> {
+        self.freeze_texts_and(true, 0, Quiet::Retaining, None)
     }
     fn freeze_texts_and(
         &self,
@@ -150,7 +144,6 @@ pub(crate) struct LeavingService {
     pub(crate) server: bool,
     pub(crate) trust: TrustHandle,
     pub(crate) document: DocumentHandle,
-    pub(crate) lifetime: watch::Receiver<rpc::LifetimeSnapshot>,
     pub(crate) processes: watch::Receiver<crate::workspace::ProcessLifetime>,
     pub(crate) power: watch::Receiver<rpc::PowerSnapshot>,
 }
@@ -192,12 +185,10 @@ impl LeavingService {
         let work = running_work(&self.trust, &self.document)
             .await
             .map_err(unavailable)?;
+        // Agents under way do not count: the runtime stops once they are done.
         let held = {
-            let policy = self.lifetime.borrow();
             let processes = self.processes.borrow();
-            policy.always_available
-                || processes.retains(policy.activity)
-                || (self.server && processes.program_active)
+            processes.retains(false) || (self.server && processes.program_active)
         };
         Ok(rpc::LeaveOutcome {
             stops: self.stops_when_idle

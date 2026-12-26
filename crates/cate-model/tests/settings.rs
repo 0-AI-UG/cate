@@ -76,12 +76,6 @@ fn catalog_scopes_are_disjoint_and_every_default_is_valid() {
 fn catalog_defaults_runtime_keys_and_validates_hook_injection_as_one_value() {
     let workspace = SettingsTable::workspace();
     assert_eq!(
-        workspace.default_value("keepRunningWhile"),
-        Some(json!(["clients"]))
-    );
-    assert!(workspace.validate("keepRunningWhile", &json!(["agents", "always"])));
-    assert!(!workspace.validate("keepRunningWhile", &json!(["sometimes"])));
-    assert_eq!(
         workspace.default_value("runtimeNetwork"),
         Some(json!("off"))
     );

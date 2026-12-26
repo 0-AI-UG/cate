@@ -2,20 +2,6 @@
 
 use super::App;
 
-#[test]
-fn availability_changes_in_the_runtime_settings() {
-    let mut app = App::start("workspace-settings", &[], None);
-    app.click("AXButton", "Settings");
-    app.show_settings_page("Availability");
-    app.click("AXButton", "After closing: Stop it");
-    for choice in ["Stop it", "Finish running work"] {
-        app.wait_element("AXMenuItem", choice);
-    }
-    // A Mac sleeps on its own, so staying available is not recommended.
-    app.click("AXMenuItem", "Keep available");
-    app.wait_element("AXButton", "After closing: Keep available");
-}
-
 /// The value of the open list's row named `option`.
 fn marked(app: &mut App, option: &str) -> bool {
     app.wait_element("AXMenuItem", option).value == "1"

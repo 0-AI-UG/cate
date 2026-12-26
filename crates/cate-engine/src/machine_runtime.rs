@@ -8,7 +8,7 @@ use crate::{
     workspace_runtime::{Driven, Hosting, Workspace},
 };
 use cate_protocol::{
-    runtime_rpc::{LifetimeActivity, LifetimeSnapshot, RunningWork, RuntimeStopped},
+    runtime_rpc::{RunningWork, RuntimeStopped},
     workspaces_rpc::DeviceInWorkspace,
 };
 use std::{future::Future, io, path::PathBuf, sync::Arc, time::Duration};
@@ -188,7 +188,6 @@ impl Machine {
         let endpoint = workspace.document.endpoint.clone();
         let resources = workspace.resources.clone();
         let presence = workspace.presence.clone();
-        let lifetime = workspace.lifetime.clone();
         let trust = workspace.trust.handle();
         let text_buffers = workspace.files.text_buffers();
         let mut text_activity = text_buffers.activity();
@@ -212,40 +211,13 @@ impl Machine {
             document: workspace.document.handle.clone(),
             shutdown: update_shutdown,
         };
-        // A workspace of the machine has no policy of its own: its agents'
-        // turns and a client in use keep it, and on a server any program in
-        // a terminal does too.
+        // Agents' turns and a client in use keep a workspace; on a server any
+        // program in a terminal does too. A command does not.
         let server = link.as_ref().is_some_and(|link| link.server);
-        let fixed = |agents: bool| {
-            watch::channel(LifetimeSnapshot {
-                epoch: endpoint.epoch().clone(),
-                revision: 0,
-                always_available: false,
-                activity: LifetimeActivity {
-                    agents,
-                    commands: false,
-                    clients: true,
-                },
-            })
-        };
-        let (_kept_rule, kept_rule) = fixed(true);
-        // Leaving a workspace of the machine stops it once its agents are
-        // done, so a turn under way does not say it stays.
-        let (_leaving_rule, leaving_rule) = fixed(false);
         let hosted = link.is_some();
-        let (mut lifetime_state, leaving_lifetime) = if hosted {
-            (kept_rule, leaving_rule)
-        } else {
-            (lifetime.subscribe(), lifetime.subscribe())
-        };
         let (demand, demanded) = watch::channel(false);
-        let follow = crate::workspace::follow_demand(
-            process_lifetime.clone(),
-            presence,
-            lifetime_state.clone(),
-            demand,
-            server,
-        );
+        let follow =
+            crate::workspace::follow_demand(process_lifetime.clone(), presence, demand, server);
         let (power, service_power, kept) = match &link {
             Some(link) => (None, link.power.clone(), demanded),
             None => {
@@ -286,13 +258,9 @@ impl Machine {
                 // hold only a runtime whose clients dropped.
                 let buffers = *text_activity.borrow_and_update() != 0 && !left;
                 let grace = if left { grace.min(LEFT_GRACE) } else { grace };
-                let (always_available, retained) = {
-                    let policy = lifetime_state.borrow_and_update();
-                    (policy.always_available, policy.activity)
-                };
                 let retaining_processes = {
                     let processes = process_lifetime.borrow_and_update();
-                    processes.retains(retained) || (server && processes.program_active)
+                    processes.retains(true) || (server && processes.program_active)
                 };
                 let keep_awake = power_state.borrow_and_update().mode
                     != cate_protocol::runtime_rpc::KeepAwake::Off;
@@ -302,25 +270,18 @@ impl Machine {
                     result = process_lifetime.changed() => { if result.is_err() { return Err(io::Error::other("process activity owner stopped")); } },
                     result = left_on_purpose.changed() => { if result.is_err() { return Err(io::Error::other("client departure owner stopped")); } },
                     result = text_activity.changed() => { if result.is_err() { return Err(io::Error::other("text buffer owner stopped")); } },
-                    result = lifetime_state.changed() => { if result.is_err() { return Err(io::Error::other("workspace settings owner stopped")); } },
                         result = power_state.changed() => { if result.is_err() { return Err(io::Error::other("workspace power owner stopped")); } },
-                        () = tokio::time::sleep(grace), if count == 0 && !retaining_processes && !buffers && !always_available && !keep_awake => {
-                            let freeze = |activity| if left {
-                                admission.freeze_after_leaving(activity)
-                            } else {
-                                admission.freeze_after_idle_grace(activity)
-                            };
-                            if (hosted || lifetime.refresh_external().await?)
-                                && crate::runtime_rpc::freeze_past_locks(|| {
-                                    if power_state.borrow().mode != cate_protocol::runtime_rpc::KeepAwake::Off {
-                                        return Ok(crate::runtime_rpc::Freeze::Refused);
-                                    }
-                                    if hosted {
-                                        freeze(retained)
-                                    } else {
-                                        lifetime.freeze_idle(freeze)
-                                    }
-                                }).await? {
+                        () = tokio::time::sleep(grace), if count == 0 && !retaining_processes && !buffers && !keep_awake => {
+                            if crate::runtime_rpc::freeze_past_locks(|| {
+                                if power_state.borrow().mode != cate_protocol::runtime_rpc::KeepAwake::Off {
+                                    return Ok(crate::runtime_rpc::Freeze::Refused);
+                                }
+                                if left {
+                                    admission.freeze_after_leaving()
+                                } else {
+                                    admission.freeze_after_idle_grace()
+                                }
+                            }).await? {
                             return Ok(());
                         }
                     },
@@ -339,7 +300,6 @@ impl Machine {
                 },
                 power: service_power,
                 departures,
-                leaving_lifetime,
                 server,
                 stops_when_idle: idle_grace.is_some(),
                 machine_hosted: hosted,

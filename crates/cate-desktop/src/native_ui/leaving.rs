@@ -118,7 +118,7 @@ pub(super) fn warning(
             if remote.len() == 1 { "its" } else { "their" }
         ));
     }
-    lines.push("Keep workspaces running via Availability → After closing.".to_owned());
+    lines.push("To keep it running, turn on “Keep awake” first.".to_owned());
     Some((message, lines.join("\n")))
 }
 
@@ -291,7 +291,8 @@ mod tests {
             ),
             Some((
                 "Closing stops cate".into(),
-                "Still running: Claude and npm.\n\nKeep workspaces running via Availability → After closing.".into()
+                "Still running: Claude and npm.\n\nTo keep it running, turn on “Keep awake” first."
+                    .into()
             ))
         );
         let shared = DesktopWorkspace::Direct { scope: [1; 32] };
@@ -309,7 +310,7 @@ mod tests {
         assert_eq!(
             detail,
             format!(
-                "Still running:\napi: a, b, c and 2 more\n{name}: vim\n\n{name} can only be started again on its own computer.\nKeep workspaces running via Availability → After closing."
+                "Still running:\napi: a, b, c and 2 more\n{name}: vim\n\n{name} can only be started again on its own computer.\nTo keep it running, turn on “Keep awake” first."
             )
         );
     }

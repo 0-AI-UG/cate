@@ -272,50 +272,36 @@ async fn wait_until(deadline: Option<Instant>) {
     }
 }
 
-/// Whether a workspace under `lifetime`'s rule is kept going: a turn or a
-/// command it counts, a client in use, or always. Runs until the rule ends.
+/// Whether a workspace is kept going: an agent's turn, a client in use, or on
+/// a server any program in a terminal. Runs while the workspace's presence is
+/// there.
 pub(crate) async fn follow_demand(
     mut process_lifetime: watch::Receiver<ProcessLifetime>,
     presence: PresenceOwner,
-    mut lifetime: watch::Receiver<rpc::LifetimeSnapshot>,
     demand: watch::Sender<bool>,
     server: bool,
 ) {
     let mut activity_open = true;
     let mut presence_changes = presence.changes();
     loop {
-        let (always_available, activity) = {
-            let policy = lifetime.borrow_and_update();
-            (policy.always_available, policy.activity)
-        };
-        let (command_active, agent_active, program_active) = {
+        let (agent_active, program_active) = {
             let lifetime = process_lifetime.borrow_and_update();
             (
-                activity_open && lifetime.command_active,
                 activity_open && lifetime.agent_active,
                 activity_open && lifetime.program_active,
             )
         };
-        let attentive_until = if activity.clients {
-            presence.attentive_until()
-        } else {
-            None
-        };
-        let requested = always_available
-            || (server && program_active)
-            || (activity.agents && agent_active)
-            || (activity.commands && command_active)
-            || attentive_until.is_some();
+        let attentive_until = presence.attentive_until();
+        let requested = (server && program_active) || agent_active || attentive_until.is_some();
         demand.send_if_modified(|last| std::mem::replace(last, requested) != requested);
         tokio::select! {
             changed = process_lifetime.changed(), if activity_open => {
                 activity_open = changed.is_ok();
             }
-            _ = presence_changes.changed() => {}
-            () = wait_until(attentive_until) => {}
-            changed = lifetime.changed() => {
+            changed = presence_changes.changed() => {
                 if changed.is_err() { return; }
             }
+            () = wait_until(attentive_until) => {}
         }
     }
 }
@@ -843,25 +829,10 @@ exec /bin/sleep 30
             );
 
             let mut active = ProcessLifetime::default();
-            active.command_active = true;
+            active.agent_active = true;
             let (activity, process_lifetime) = watch::channel(active);
-            let (_policy, lifetime) = watch::channel(rpc::LifetimeSnapshot {
-                epoch: epoch.clone(),
-                revision: 0,
-                always_available: false,
-                activity: rpc::LifetimeActivity {
-                    commands: true,
-                    ..Default::default()
-                },
-            });
             let (demand, demanded) = watch::channel(false);
-            tokio::spawn(follow_demand(
-                process_lifetime,
-                presence,
-                lifetime,
-                demand,
-                false,
-            ));
+            tokio::spawn(follow_demand(process_lifetime, presence, demand, false));
             let owner = PowerOwner::start(epoch.clone(), demanded, Computer::default());
             let handle = owner.handle();
             let mut status = handle.subscribe();
