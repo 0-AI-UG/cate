@@ -10,6 +10,7 @@ use cate_protocol::{
         PageConsoleLevel, PageImageFormat, PageOperationResult, PagePoint, PageResult, PageTarget,
         ScrollDirection,
     },
+    browser_host::LoginCommand,
     browser_host::{
         MAX_PAGE_SCROLL_DELTA, PageKey, PageKeyModifiers, PageMouse, PageMouseAction,
         PageMouseButton, PagePointer,
@@ -47,6 +48,9 @@ pub(super) fn is_semantic(action: &PageAction) -> bool {
             | PageAction::Dialog { .. }
             | PageAction::Console { .. }
             | PageAction::Network { .. }
+            | PageAction::FindLogin { .. }
+            | PageAction::FillLogin { .. }
+            | PageAction::FillSignup { .. }
     )
 }
 
@@ -194,6 +198,30 @@ impl Page<'_> {
         Ok(Ok(Ok((x as u16, y as u16))))
     }
 
+    /// Where `target` is in the CSS pixels of the page, if one is named.
+    async fn point(
+        &self,
+        target: Option<&PageTarget>,
+    ) -> io::Result<Result<Result<Option<(u16, u16)>, String>, PageScrollOutcome>> {
+        let Some(target) = target else {
+            return Ok(Ok(Ok(None)));
+        };
+        if let PageTarget::Point { at } = target {
+            return Ok(Ok(Ok(Some((at.x, at.y)))));
+        }
+        let reply = match self
+            .until("locate", json!({ "target": target }), ACTION_WAIT, false)
+            .await?
+        {
+            Ok(reply) => reply,
+            Err(outcome) => return Ok(Err(outcome)),
+        };
+        Ok(Ok(match (reply.x, reply.y) {
+            (Some(x), Some(y)) => Ok(Some((x.max(0.0) as u16, y.max(0.0) as u16))),
+            _ => Err(reply.message),
+        }))
+    }
+
     async fn key(&self, key: PageKey) -> io::Result<Result<(), PageScrollOutcome>> {
         if self.watched.taken() {
             return Ok(Err(PageScrollOutcome::Busy));
@@ -228,6 +256,22 @@ struct ConsoleEntry {
 
 fn controls(json: &str) -> io::Result<Controls> {
     serde_json::from_str(json).map_err(|_| invalid("browser page controls"))
+}
+
+/// The page's answer to a command about its sign-in form, as the runtime
+/// reads it.
+async fn login(
+    page: &Page<'_>,
+    command: LoginCommand,
+) -> io::Result<Result<PageOperationResult, PageScrollOutcome>> {
+    let reply = match page.source.login(page.launch, page.frame, command).await? {
+        Ok(reply) => reply,
+        Err(outcome) => return Ok(Err(outcome)),
+    };
+    let text = serde_json::to_string(&reply).map_err(|_| invalid("browser page login"))?;
+    Ok(Ok(PageOperationResult::Done {
+        result: Some(PageResult::Text { text }),
+    }))
 }
 
 async fn click_notice(page: &Page<'_>) -> Option<PageResult> {
@@ -436,6 +480,45 @@ pub(super) async fn run(
         };
     }
     let result = match action {
+        PageAction::FindLogin { target } => {
+            let at = reply!(page.point(target.as_ref()).await);
+            match at {
+                Ok(at) => reply!(login(&page, LoginCommand::Resolve { at }).await),
+                Err(why) => failed(why),
+            }
+        }
+        PageAction::FillLogin {
+            field,
+            origin,
+            username,
+            password,
+        } => {
+            let fill = LoginCommand::Fill {
+                field,
+                origin,
+                username,
+                password,
+            };
+            reply!(login(&page, fill).await)
+        }
+        PageAction::FillSignup {
+            target,
+            origin,
+            password,
+        } => {
+            let at = reply!(page.point(target.as_ref()).await);
+            match at {
+                Ok(at) => {
+                    let signup = LoginCommand::Signup {
+                        at,
+                        origin,
+                        password,
+                    };
+                    reply!(login(&page, signup).await)
+                }
+                Err(why) => failed(why),
+            }
+        }
         PageAction::Snapshot { element, baseline } => answered(reply!(
             page.call(
                 "snapshot",

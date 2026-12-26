@@ -83,11 +83,15 @@ impl BrowserData {
         bulk: Option<Arc<BulkSession>>,
         client: Option<&crate::LocalClient>,
     ) -> BrowserDataService {
+        let driver_owner = client
+            .filter(|client| client.features().contains(&ClientFeature::PageDriver))
+            .map(|_| Arc::new(()));
+        if let (Some(owner), Some(false)) = (&driver_owner, client.map(|c| c.host_local())) {
+            self.operations.drives_from_away(owner);
+        }
         BrowserDataService {
             data: self.clone(),
-            driver_owner: client
-                .filter(|client| client.features().contains(&ClientFeature::PageDriver))
-                .map(|_| Arc::new(())),
+            driver_owner,
             polling: Mutex::new(()),
             history_polling: Mutex::new(()),
             download_polling: Mutex::new(()),

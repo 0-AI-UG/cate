@@ -226,6 +226,8 @@ pub enum ApiArguments {
     BrowserSnapshot,
     BrowserFind,
     BrowserFill,
+    BrowserLogin,
+    BrowserSignup,
     BrowserAttribute,
     BrowserWait,
     BrowserSelectText,
@@ -543,6 +545,8 @@ pub const COMMANDS: &[ApiCommand] = &[
     BROWSER_SNAPSHOT,
     BROWSER_FIND,
     BROWSER_FILL,
+    BROWSER_LOGIN,
+    BROWSER_SIGNUP,
     BROWSER_ATTRIBUTE,
     BROWSER_WAIT,
     BROWSER_SELECT_TEXT,
@@ -682,6 +686,27 @@ pub const BROWSER_FILL: ApiCommand = browser_drive(
     ["browser", "fill"],
     "Replace a field's text by typing it",
     ApiArguments::BrowserFill,
+);
+/// A command that uses saved passwords has a switch of its own.
+const fn browser_passwords(
+    words: [&'static str; 2],
+    help: &'static str,
+    arguments: ApiArguments,
+) -> ApiCommand {
+    ApiCommand {
+        opt_in: Some(ApiOptIn::BrowserPasswords),
+        ..browser_drive(words, help, arguments)
+    }
+}
+pub const BROWSER_LOGIN: ApiCommand = browser_passwords(
+    ["browser", "login"],
+    "Fill a saved login into the sign-in form (the password never reaches you)",
+    ApiArguments::BrowserLogin,
+);
+pub const BROWSER_SIGNUP: ApiCommand = browser_passwords(
+    ["browser", "signup"],
+    "Fill a supplied or generated password into the sign-up form and save it as this site's login (generated passwords are never returned)",
+    ApiArguments::BrowserSignup,
 );
 pub const BROWSER_ATTRIBUTE: ApiCommand = browser_read(
     ["browser", "attr"],

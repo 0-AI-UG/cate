@@ -203,6 +203,9 @@ impl Workspace {
             browser_passwords,
             bundled_skills,
         } = hosting;
+        self.browser_data
+            .page_operations()
+            .keep_passwords(browser_passwords.clone());
         let service_document = self.document.handle.clone();
         let notifications = self.document.notifications.clone();
         let service_lifetime = self.lifetime.clone();

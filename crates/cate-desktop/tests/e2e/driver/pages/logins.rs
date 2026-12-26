@@ -3,8 +3,12 @@
 //! tests keeps them in memory.
 
 use super::{PAGE, Pages, Site};
-use crate::driver::{App, artifact};
-use std::{fs, path::Path};
+use crate::driver::{App, artifact, public::READER};
+use cate_foundation::{
+    paths::{DataPaths, WorkspacePaths},
+    prepare_private_directory,
+};
+use std::{fs, os::unix::fs::PermissionsExt, path::Path};
 
 impl Pages {
     /// As `open`, with a runtime that keeps saved logins.
@@ -21,11 +25,12 @@ impl Pages {
         pages: &'static [(&'static str, &'static str)],
         prepare: impl FnOnce(&Path),
     ) -> Self {
+        let reader = READER.replace("{cli}", artifact("CATE_E2E_CLI").to_str().unwrap());
         let mut app = App::launch_program(
             artifact("CATE_E2E_PAGE_APP"),
             name,
             &[],
-            None,
+            Some(&reader),
             &[],
             true,
             |root, serve| {
@@ -43,6 +48,7 @@ impl Pages {
             app,
             site: Site::serve(pages),
             heard: Vec::new(),
+            place_of_show: (0.0, 0.0),
         };
         pages.go_to("/");
         pages.picture();
@@ -91,7 +97,7 @@ for (const field of [user, word]) {
     field.addEventListener('input', () => say(`${field.id}=${field.value}`));
 }
 form.onsubmit = event => { event.preventDefault(); say(`sent ${user.value} ${word.value}`); form.reset(); };
-show.onclick = () => say(`holds [${user.value}] [${word.value}]`);
+show.onclick = () => { if (word.value) word.type = 'text'; say(`holds [${user.value}] [${word.value}]`); };
 addEventListener('load', () => { for (const name of ['user', 'word', 'send', 'show']) place(name); });
 // Nothing of the saved logins is in the page's own world, and events it makes
 // up send nothing.
@@ -337,4 +343,97 @@ fn logins_are_added_changed_removed_and_imported_in_the_passwords_tab() {
     pages.says("Saved passwords removed.");
     pages.gone("AXGroup", "Saved login dee https://chrome.test");
     pages.says("No saved passwords.");
+}
+
+/// Lets agents use saved passwords, which the person has to switch on.
+fn passwords_for_agents(root: &Path) {
+    let paths = WorkspacePaths::new(&root.join("project"), &DataPaths::new(root).unwrap()).unwrap();
+    prepare_private_directory(paths.directory()).unwrap();
+    let settings = paths.directory().join("workspace-settings.json");
+    fs::write(&settings, r#"{"cliBrowserPasswordsEnabled":true}"#).unwrap();
+    fs::set_permissions(&settings, fs::Permissions::from_mode(0o600)).unwrap();
+}
+
+impl Pages {
+    /// What a terminal behind the page prints for `cate browser` with these
+    /// words.
+    fn cate(&mut self, words: &str) -> String {
+        let home = self.app.fixture.root().join("home");
+        let script = format!("\"$CATE\" browser {words} 2>&1\necho \"exit $?\"\n");
+        fs::write(home.join("asked"), script).unwrap();
+        fs::rename(home.join("asked"), home.join("look")).unwrap();
+        self.app.wait_for("the terminal to have run it", |_| {
+            (!home.join("look").exists()).then_some(())
+        });
+        fs::read_to_string(home.join("seen")).unwrap_or_default()
+    }
+
+    fn agent_is_told(&mut self, words: &str, part: &str) {
+        let said = self.cate(words);
+        assert!(said.contains(part), "cate browser {words}: {said}");
+    }
+
+    /// What the two fields of the form hold.
+    fn holds(&mut self) -> (String, String) {
+        self.forget();
+        let show = self.place_of_show;
+        self.app.press_at(crate::driver::MouseButton::Left, show);
+        let said = self.hear("holds [");
+        let (user, word) = said["holds [".len()..].split_once("] [").unwrap();
+        (user.to_owned(), word.trim_end_matches(']').to_owned())
+    }
+}
+
+#[test]
+fn an_agent_signs_up_and_in_without_ever_seeing_the_password() {
+    let mut pages = Pages::with_logins_in("logins-agent", &[("/", FORM)], passwords_for_agents);
+    pages.hear_exactly("world undefined undefined");
+    pages.place_of_show = pages.place("show");
+    // The shell starts once its terminal is drawn.
+    pages.app.key("cmd-t");
+    pages.app.click("AXRadioButton", "Terminal");
+    let reads = pages.app.fixture.root().join("home/reads");
+    pages
+        .app
+        .wait_for("the terminal's shell", |_| reads.exists().then_some(()));
+    pages.app.click("AXRadioButton", "Browser");
+    pages.picture();
+
+    pages.agent_is_told("login", "browser-login-no-saved-password");
+    pages.agent_is_told(
+        "signup --user ann",
+        "Filled a password into the password field",
+    );
+    let (_, made) = pages.holds();
+    assert_eq!(made.len(), 20, "a generated password");
+
+    // Nothing the agent reads holds it, even once the field shows its text.
+    let shown = pages.cate("snapshot");
+    assert!(shown.contains("Sign in"), "{shown}");
+    assert!(!shown.contains(&made));
+
+    pages.agent_is_told("signup --user ann", "browser-signup-exists");
+    pages.agent_is_told("reload", "exit 0");
+    pages.hear("world");
+    pages.place_of_show = pages.place("show");
+    assert_eq!(pages.holds(), (String::new(), String::new()));
+    pages.agent_is_told("login", "Filled the saved login for ann; the password is hidden.");
+    assert_eq!(pages.holds(), ("ann".to_owned(), made.clone()));
+
+    pages.agent_is_told("reload", "exit 0");
+    pages.hear("world");
+    pages.place_of_show = pages.place("show");
+    pages.agent_is_told(
+        "signup --user bob --password paper-clip",
+        "Filled a password into the password field",
+    );
+    let said = pages.cate("login");
+    assert!(
+        said.contains("browser-login-ambiguous") && said.contains("ann, bob"),
+        "{said}"
+    );
+    assert!(!said.contains(&made) && !said.contains("paper-clip"));
+    pages.agent_is_told("login --user zed", "browser-login-no-such-user");
+    pages.agent_is_told("login --user bob", "Filled the saved login for bob");
+    assert_eq!(pages.holds(), ("bob".to_owned(), "paper-clip".to_owned()));
 }

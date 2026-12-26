@@ -21,6 +21,8 @@ struct Pages {
     app: App,
     site: Site,
     heard: Vec<String>,
+    /// Where the sign-in form of `logins` says what its fields hold.
+    place_of_show: (f64, f64),
 }
 
 impl Drop for Pages {
@@ -70,6 +72,7 @@ impl Pages {
             app,
             site: Site::serve(pages),
             heard: Vec::new(),
+            place_of_show: (0.0, 0.0),
         };
         browser(&mut pages.app);
         pages

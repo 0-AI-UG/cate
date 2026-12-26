@@ -7,6 +7,7 @@ use cate_protocol::{
         PageClickButton, PageConsoleLevel, PageElementState, PageImageFormat, PageLocator,
         PagePoint, PagePress, PageResult, PageTarget, PageWait, ScrollDirection,
     },
+    browser_password_rpc::Secret,
     external_api::{self as api, ApiArguments},
 };
 use clap::{Arg, ArgAction, ArgMatches, Command};
@@ -36,6 +37,8 @@ const TEXT_ANSWER: &str = "text";
 const LEVEL: &str = "level";
 const LIMIT: &str = "limit";
 const CLEAR: &str = "clear";
+const USER: &str = "user";
+const PASSWORD: &str = "password";
 const FAILED: &str = "failed";
 const FILTER: &str = "filter";
 const WIDTH: &str = "width";
@@ -121,6 +124,26 @@ pub fn arguments(command: Command, arguments: ApiArguments) -> Command {
                     .value_name("MS")
                     .value_parser(clap::value_parser!(u32).range(..=i64::from(MAX_PAGE_WAIT_MS)))
                     .help("How long to wait for the element (default 5000)"),
+            ),
+        ApiArguments::BrowserLogin => locator_args(command)
+            .arg(
+                Arg::new(VALUES)
+                    .value_name("ID")
+                    .help("A field of the sign-in form (default: the one the page shows)"),
+            )
+            .arg(user_arg().help("Which saved login, when the site has several")),
+        ApiArguments::BrowserSignup => locator_args(command)
+            .arg(
+                Arg::new(VALUES)
+                    .value_name("ID")
+                    .help("A field of the sign-up form (default: the one the page shows)"),
+            )
+            .arg(user_arg().required(true).help("The username to save"))
+            .arg(
+                Arg::new(PASSWORD)
+                    .long(PASSWORD)
+                    .value_name("PASSWORD")
+                    .help("The password to use (default: a generated one)"),
             ),
         ApiArguments::BrowserDownload => command.arg(
             Arg::new(URL)
@@ -486,6 +509,20 @@ fn point(value: &str) -> Option<PagePoint> {
     })
 }
 
+fn user_arg() -> Arg {
+    Arg::new(USER).long(USER).value_name("USERNAME")
+}
+
+/// The field a sign-in or sign-up command names, if it names one.
+fn login_target(args: &ArgMatches, values: &[String]) -> Result<Option<PageTarget>, String> {
+    Ok(match (values, locator(args)) {
+        ([], None) => None,
+        ([], Some(locator)) => Some(PageTarget::Locator { locator }),
+        ([id], None) => Some(PageTarget::Element { id: element(id)? }),
+        _ => return Err("give one field, as an element id or with --role/--name".into()),
+    })
+}
+
 /// An element by id (first of two values) or by locator (one value).
 fn target(args: &ArgMatches, values: &[String]) -> Result<(PageTarget, String), String> {
     match (values, locator(args)) {
@@ -508,6 +545,15 @@ pub fn actions(args: &ArgMatches, arguments: ApiArguments) -> Result<Vec<PageAct
             url: args.get_one::<String>(URL).cloned(),
         },
         ApiArguments::BrowserDownloads => PageAction::Downloads,
+        ApiArguments::BrowserLogin => PageAction::Login {
+            target: login_target(args, &values)?,
+            username: args.get_one::<String>(USER).cloned(),
+        },
+        ApiArguments::BrowserSignup => PageAction::Signup {
+            target: login_target(args, &values)?,
+            username: args.get_one::<String>(USER).cloned().ok_or("give --user")?,
+            password: args.get_one::<String>(PASSWORD).cloned().map(Secret),
+        },
         ApiArguments::BrowserClick => match (values.as_slice(), locator(args)) {
             ([], Some(locator)) => PageAction::ClickElement {
                 target: PageTarget::Locator { locator },
