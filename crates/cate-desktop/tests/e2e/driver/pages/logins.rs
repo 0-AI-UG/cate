@@ -97,6 +97,8 @@ for (const field of [user, word]) {
     field.addEventListener('input', () => say(`${field.id}=${field.value}`));
 }
 form.onsubmit = event => { event.preventDefault(); say(`sent ${user.value} ${word.value}`); form.reset(); };
+// A field that shows its text is no password field again at the next press.
+addEventListener('pointerdown', event => { if (event.target !== show) word.type = 'password'; }, true);
 show.onclick = () => { if (word.value) word.type = 'text'; say(`holds [${user.value}] [${word.value}]`); };
 addEventListener('load', () => { for (const name of ['user', 'word', 'send', 'show']) place(name); });
 // Nothing of the saved logins is in the page's own world, and events it makes
@@ -441,21 +443,26 @@ fn an_agent_signs_up_and_in_without_ever_seeing_the_password() {
     assert_eq!(pages.holds(), ("bob".to_owned(), "paper-clip".to_owned()));
 }
 
-/// Asks for a passkey in every way, with no time limit of its own.
-const PASSKEYS: &str = "<script>
+/// Looks for passkeys, and asks for one in every way when pressed, with no time
+/// limit of its own.
+const PASSKEYS: &str = "<button id=ask>Ask</button><script>
 const challenge = new Uint8Array(32);
 const asked = (name, request) => request.then(() => say(name + ' answered'), e => say(`${name} ${e.name}`));
-asked('get', navigator.credentials.get({ publicKey: { challenge } }));
-asked('create', navigator.credentials.create({ publicKey: { challenge, rp: { name: 'x' },
-    user: { id: challenge, name: 'ann', displayName: 'Ann' },
-    pubKeyCredParams: [{ type: 'public-key', alg: -7 }] } }));
-PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable().then(yes => say('platform ' + yes));
+ask.onclick = () => {
+    asked('get', navigator.credentials.get({ publicKey: { challenge } }));
+    asked('create', navigator.credentials.create({ publicKey: { challenge, rp: { name: 'x' },
+        user: { id: challenge, name: 'ann', displayName: 'Ann' },
+        pubKeyCredParams: [{ type: 'public-key', alg: -7 }] } }));
+};
+say('passkeys ' + typeof PublicKeyCredential);
+addEventListener('load', () => place('ask'));
 </script>";
 
 #[test]
-fn a_page_that_asks_for_a_passkey_is_refused_at_once() {
+fn a_page_finds_no_passkeys_and_one_that_asks_anyway_is_refused_at_once() {
     let mut pages = Pages::open("page-passkeys", &[("/", PASSKEYS)]);
+    pages.hear_exactly("passkeys undefined");
+    pages.click("ask");
     pages.hear_exactly("get NotAllowedError");
     pages.hear_exactly("create NotAllowedError");
-    pages.hear_exactly("platform false");
 }
