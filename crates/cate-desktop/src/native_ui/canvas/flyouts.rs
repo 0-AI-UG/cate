@@ -397,6 +397,7 @@ impl WorkspaceCanvas {
         }
         self.refresh_skills_menu(window, cx);
         self.refill_worktree_create(window, cx);
+        self.tell_lid_refusal(window, cx);
         for flyout in [Flyout::Agents, Flyout::NewItem, Flyout::KeepAwake] {
             if let Some(id) = flyout.menu()
                 && design::menu_shows(id, window, cx)

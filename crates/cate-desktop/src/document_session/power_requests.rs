@@ -3,7 +3,8 @@ use cate_protocol::{
     runtime_rpc::{
         LifetimeActivityChange, LifetimeChange, LifetimeCursor, LifetimePolicy, PollLifetimePolicy,
         PollPowerStatus, PowerChange, PowerCursor, PowerStatus, SetAlwaysAvailable, SetKeepAwake,
-        SetLifetimeActivity, SetWorkspaceSetting, WorkspaceSettingChange, WorkspaceSettingsCursor,
+        SetKeepScreenOn, SetLid, SetLifetimeActivity, SetWorkspaceSetting, WorkspaceSettingChange,
+        WorkspaceSettingsCursor,
     },
 };
 
@@ -43,6 +44,16 @@ impl PowerRequests {
     pub(super) fn change(&mut self, change: &PowerChange) -> bool {
         self.cancel_observation();
         self.queue::<SetKeepAwake>(change, false)
+    }
+
+    pub(super) fn keep_screen_on(&mut self, on: bool) -> bool {
+        self.cancel_observation();
+        self.queue::<SetKeepScreenOn>(&on, false)
+    }
+
+    pub(super) fn run_with_lid_closed(&mut self, on: bool) -> bool {
+        self.cancel_observation();
+        self.queue::<SetLid>(&on, false)
     }
 }
 
@@ -261,6 +272,10 @@ mod tests {
             mode,
             expires_at_ms: None,
             automatic: false,
+            keep_screen_on: false,
+            can_keep_screen_on: true,
+            lid: None,
+            lid_refusal: None,
         }
     }
 
