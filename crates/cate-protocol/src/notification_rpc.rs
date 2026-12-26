@@ -52,4 +52,16 @@ pub struct NotificationSnapshot {
     pub cursor: NotificationCursor,
     /// Oldest first. Warnings remain available to subsequent connections.
     pub warnings: Vec<WorkspaceWarning>,
+    /// The unreadable files this runtime reset, and where the old ones went.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reset: Vec<ResetFile>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ResetFile {
+    /// The warning that tells of it.
+    pub warning: WorkspaceWarning,
+    pub file: String,
+    pub kept: String,
 }

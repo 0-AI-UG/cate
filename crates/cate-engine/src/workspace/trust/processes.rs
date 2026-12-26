@@ -337,7 +337,7 @@ struct AgentEntry {
     context: context::Memory,
     boot: boot::Boot,
     /// Could take a prompt when its clients were last told.
-    receivable: bool,
+    receivable: (bool, Option<cate_protocol::agent_rpc::AgentHooksIssue>),
     confirm_interrupt: Option<interrupt::Confirmation>,
     transcript: Option<conversation::Transcript>,
     resume_binding: Option<resume::Binding>,
@@ -961,7 +961,7 @@ impl Inner {
                     prompts: prompts::Queue::default(),
                     context: context::Memory::default(),
                     boot: boot::Boot::new(provider, false, None),
-                    receivable: false,
+                    receivable: (false, None),
                     confirm_interrupt: None,
                     transcript: Some(transcript),
                     resume_binding: Some(binding),
@@ -2751,7 +2751,7 @@ impl TrustHandle {
                                 prompts,
                                 context: context::Memory::default(),
                                 boot: boot::Boot::new(provider, installed, codex_hooks.clone()),
-                                receivable: false,
+                                receivable: (false, None),
                                 confirm_interrupt: None,
                                 transcript: conversation::Transcript::configured(
                                     provider, &spec, cwd,
@@ -3226,7 +3226,7 @@ impl TrustHandle {
             let now = Instant::now();
             for entry in state.processes.entries.values_mut() {
                 if let (Some(agent), Some(screen)) = (&mut entry.agent, &entry.screen) {
-                    agent.boot.observe_cursor(screen.cursor_shown(), now);
+                    agent.boot.observe_input(screen.reads_input(), now);
                 }
             }
             if allowed
@@ -3280,7 +3280,7 @@ impl TrustHandle {
                     .values_mut()
                     .filter_map(|entry| entry.agent.as_mut())
                 {
-                    let receivable = agent.can_receive_prompt();
+                    let receivable = (agent.can_receive_prompt(), agent.hooks_issue());
                     if std::mem::replace(&mut agent.receivable, receivable) != receivable {
                         inner.agent_changes.send_replace(());
                     }

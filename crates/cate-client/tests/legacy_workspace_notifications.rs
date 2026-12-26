@@ -30,6 +30,7 @@ fn workspace_notification_polls_follow_each_attachment_and_cancel_only_the_detac
             revision: 1,
         },
         warnings: vec![WorkspaceWarning::DocumentQuarantined],
+        reset: Vec::new(),
     };
     let mut second_snapshot = NotificationSnapshot {
         cursor: NotificationCursor {
@@ -39,6 +40,7 @@ fn workspace_notification_polls_follow_each_attachment_and_cancel_only_the_detac
         warnings: vec![WorkspaceWarning::DocumentPersistenceBlocked {
             problem: PersistenceProblem::ExternalEdit,
         }],
+        reset: Vec::new(),
     };
     for (requests, snapshot) in [
         (&mut first, &first_snapshot),

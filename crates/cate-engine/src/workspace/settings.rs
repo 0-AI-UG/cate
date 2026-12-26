@@ -168,13 +168,17 @@ impl WorkspaceSettings {
             let mut store = store(&endpoint)?;
             // Unreadable JSON moves aside as quarantine evidence; the
             // workspace opens with defaults and the API areas closed.
+            let mut reset = None;
             let (stored, sealed) = match store.load().map_err(io::Error::other)? {
                 Load::Value(value) => (value, false),
                 Load::Missing => (
                     Value::Null,
                     store.has_quarantined_artifact().map_err(io::Error::other)?,
                 ),
-                Load::Quarantined { .. } => (Value::Null, true),
+                Load::Quarantined { path, .. } => {
+                    reset = Some(path);
+                    (Value::Null, true)
+                }
             };
             let values = SettingsTable::workspace_service().normalize(&stored);
             let (state, _) = watch::channel(State {
@@ -184,7 +188,10 @@ impl WorkspaceSettings {
                 patch: Map::new(),
                 sealed,
             });
-            if sealed {
+            if let Some(kept) = reset {
+                let warning = WorkspaceWarning::SettingsQuarantined;
+                warnings.publish_reset(warning, FILE, &kept);
+            } else if sealed {
                 warnings.publish(WorkspaceWarning::SettingsQuarantined);
             }
             Ok(Self {
@@ -231,10 +238,9 @@ impl WorkspaceSettings {
                     SettingsTable::workspace_service().normalize(&Value::Null),
                     false,
                 ),
-                Ok(Load::Quarantined { .. }) => {
-                    owner
-                        .warnings
-                        .publish(WorkspaceWarning::SettingsQuarantined);
+                Ok(Load::Quarantined { path, .. }) => {
+                    let warning = WorkspaceWarning::SettingsQuarantined;
+                    owner.warnings.publish_reset(warning, FILE, &path);
                     (closed(current_values), true)
                 }
                 Err(StoreError::Conflict) => return Ok(false),

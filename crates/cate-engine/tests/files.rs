@@ -1561,6 +1561,12 @@ fn workspace_notifications_retain_quarantine_for_later_admitted_clients() {
         let warning = snapshot(first.call::<notices::Poll>(&request).await);
         assert_eq!(warning.cursor.revision, 1);
         assert_eq!(warning.warnings, [WorkspaceWarning::DocumentQuarantined]);
+        // Which file was reset, and where the old one is.
+        let [reset] = warning.reset.as_slice() else {
+            panic!("one reset file: {:?}", warning.reset);
+        };
+        assert!(reset.file.ends_with("document.json"), "{reset:?}");
+        assert_eq!(std::fs::read(&reset.kept).unwrap(), b"{broken document");
         drop(first);
 
         let mut desktop = LocalReconnectSession::new(

@@ -2,11 +2,12 @@ use cate_model::EpochId;
 use cate_protocol::{
     Reply, RpcError, RpcErrorCode, RpcMethod,
     notification_rpc::{
-        self as rpc, MAX_WORKSPACE_WARNINGS, NotificationCursor, NotificationSnapshot,
+        self as rpc, MAX_WORKSPACE_WARNINGS, NotificationCursor, NotificationSnapshot, ResetFile,
         WorkspaceWarning,
     },
 };
 use cate_transport::RpcRequest;
+use std::path::Path;
 use std::time::Duration;
 use tokio::sync::{Mutex, watch};
 
@@ -23,6 +24,7 @@ impl WorkspaceNotifications {
         let (warnings, _) = watch::channel(NotificationSnapshot {
             cursor: NotificationCursor { epoch, revision: 0 },
             warnings: Vec::new(),
+            reset: Vec::new(),
         });
         Self { warnings }
     }
@@ -44,6 +46,26 @@ impl WorkspaceNotifications {
         });
     }
 
+    /// Publish a warning about a state file that was reset, with where the
+    /// unreadable one was kept.
+    pub(crate) fn publish_reset(&self, warning: WorkspaceWarning, file: &str, kept: &Path) {
+        self.warnings.send_modify(|snapshot| {
+            snapshot.reset.retain(|reset| reset.warning != warning);
+            snapshot.reset.push(ResetFile {
+                warning,
+                file: kept.with_file_name(file).display().to_string(),
+                kept: kept.display().to_string(),
+            });
+            snapshot.cursor.revision = snapshot.cursor.revision.saturating_add(1);
+            if !snapshot.warnings.contains(&warning) {
+                if snapshot.warnings.len() == MAX_WORKSPACE_WARNINGS {
+                    snapshot.warnings.remove(0);
+                }
+                snapshot.warnings.push(warning);
+            }
+        });
+    }
+
     /// Withdraw a warning whose condition no longer holds.
     pub(crate) fn retract(&self, warning: WorkspaceWarning) {
         self.warnings.send_if_modified(|snapshot| {
@@ -54,6 +76,7 @@ impl WorkspaceNotifications {
                 return false;
             };
             snapshot.warnings.remove(index);
+            snapshot.reset.retain(|reset| reset.warning != warning);
             snapshot.cursor.revision = revision;
             true
         });
