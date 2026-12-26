@@ -6,6 +6,37 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+## [2.2.0-beta.9] - 2026-12-26
+
+This beta simplifies workspaces, connections and the first start. Connection compatibility version stays 4, so paired devices keep working; Cate Mobile 0.1.6 (build 30) has the matching changes.
+
+### Added
+
+- **Check out origin/main** from the main checkout's menu in the worktree menu. Cate refuses while there are uncommitted changes. (#907)
+
+### Changed
+
+- **Workspaces** no longer have Stop or Close. Selecting one opens it, it closes by itself once nothing needs it, and Remove takes it off the list. The "Not open" group is gone. (#907)
+- **Overlapping folders**: when a folder overlaps an open workspace, Cate offers to close that one and open the folder. (#907)
+- **Computers that never sleep**, such as servers: a workspace closes once no device is connected and no program runs in it. (#907)
+- **Connections** only carry context to the panel they point at. Agents are no longer told where their own context goes, and a terminal's status line shows only what flows in. (#907)
+- **First start**: the tour begins when a canvas is on screen, and it is one step shorter. (#907)
+- **Declining to trust a folder** leads back to the welcome screen. (#907)
+
+### Fixed
+
+- **Update from origin/main** works in the main checkout. (#907)
+- **Worktree errors** show in the same dialog as other errors. (#907)
+- **Opening and reconnecting** show at the same height as other dialogs. (#907)
+
+## [iOS 0.1.6 (30)] - 2026-12-26
+
+### Changed
+
+- **Workspaces** no longer have Stop or Close. Opening one is enough, and it closes by itself once nothing needs it.
+- **Overlapping folders**: when a folder overlaps an open workspace, you can close that one and add the folder.
+- **An agent's connections** list only what gives it context.
+
 ## [2.2.0-beta.8] - 2026-12-25
 
 With this beta a computer runs one Cate daemon for all its workspaces, and devices connect to the computer instead of to each workspace. Connection compatibility version is now 4; Cate Mobile 0.1.6 (build 29) matches it.
