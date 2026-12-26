@@ -39,7 +39,7 @@ impl Public {
         names: &[&str],
         site: impl Fn(&Request) -> Answer + Send + Sync + 'static,
     ) -> Self {
-        Self::launch(name, Some(names), site)
+        Self::launch(name, Some(names), &[], site)
     }
 
     /// Opens a Browser that uses the network of this device itself. Its pages
@@ -48,12 +48,13 @@ impl Public {
         name: &'static str,
         site: impl Fn(&Request) -> Answer + Send + Sync + 'static,
     ) -> Self {
-        Self::launch(name, None, site)
+        Self::launch(name, None, &[], site)
     }
 
     fn launch(
         name: &'static str,
         names: Option<&[&str]>,
+        device: &[(&str, &str)],
         site: impl Fn(&Request) -> Answer + Send + Sync + 'static,
     ) -> Self {
         let mut web = None;
@@ -62,7 +63,7 @@ impl Public {
             name,
             &[],
             Some(&READER.replace("{cli}", artifact("CATE_E2E_CLI").to_str().unwrap())),
-            &[],
+            device,
             true,
             |root, _| {
                 let secure = certificates::untrusted(&root.join("certificates"));
@@ -531,4 +532,31 @@ fn a_snapshot_reads_a_page_with_unnamed_sections() {
         });
     public.go_to("http://section.example/");
     public.read("Inside a section");
+}
+
+#[test]
+fn a_browser_that_starts_asks_nothing_outside() {
+    // The proxy is set before Chromium starts, so that whatever it asks by
+    // itself is heard here.
+    let proxy = r#"{"browserProxyUrl":"http://name:word@proxy.example:3128"}"#;
+    let mut public = Public::launch(
+        "public-quiet",
+        Some(&["far.example", "proxy.example"]),
+        &[("browser-settings.json", proxy)],
+        |_| Answer::Page("<title>Far away</title>".into()),
+    );
+    public.go_to("http://far.example/plain");
+    public.hear(&format!("proxy GET http://far.example/plain {LOGIN}"));
+    // Chromium's own services ask within a second of the start; this is what
+    // there is to wait for when nothing may happen.
+    std::thread::sleep(std::time::Duration::from_secs(10));
+    public.heard.extend(public.web.heard());
+    assert!(
+        public
+            .heard
+            .iter()
+            .all(|line| line.contains("far.example/")),
+        "{:?}",
+        public.heard
+    );
 }

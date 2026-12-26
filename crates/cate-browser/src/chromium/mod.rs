@@ -130,6 +130,30 @@ fn keychain() -> Option<[&'static str; 2]> {
     native::signed_by_a_team().then_some(["Cate Browser Safe Storage", "Cate Browser"])
 }
 
+/// What would have Chromium ask Google by itself soon after it starts: whether
+/// its search has an AI mode, a connection to the search engine ahead of the
+/// person, and the time. No other switch stops these.
+const ASKS_GOOGLE: [&str; 5] = [
+    "AimEnabled",
+    "AimServerEligibilityEnabled",
+    "AimServerRequestOnStartupEnabled",
+    "PreconnectToSearch",
+    "NetworkTimeServiceQuerying",
+];
+
+/// Adds to the features that are off, as the switch can stand only once.
+fn disable_features(command_line: &CommandLine, names: &[&str]) {
+    let key = cef::CefString::from("disable-features");
+    let mut off = cef::CefString::from(&command_line.switch_value(Some(&key))).to_string();
+    for name in names {
+        if !off.is_empty() {
+            off.push(',');
+        }
+        off.push_str(name);
+    }
+    command_line.append_switch_with_value(Some(&key), Some(&off.as_str().into()));
+}
+
 wrap_app! {
     struct CateApp {}
 
@@ -158,6 +182,7 @@ wrap_app! {
             ] {
                 command_line.append_switch(Some(&switch.into()));
             }
+            disable_features(command_line, &ASKS_GOOGLE);
             if keychain().is_none() {
                 command_line.append_switch(Some(&"use-mock-keychain".into()));
             }
