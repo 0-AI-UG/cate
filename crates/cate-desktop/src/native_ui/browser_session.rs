@@ -3,12 +3,12 @@
 //! toolbar popover, and address suggestions.
 
 use super::{
-    browser_downloads::{DownloadAction, DownloadSession, DownloadSnapshot},
+    browser_downloads::{DownloadAction, DownloadSession, DownloadSnapshot, LocalDownload},
     browser_tabs::web_url,
     layout_session::editable_epoch,
 };
 use cate_client::{BookmarkChange, DocumentConnectionState, HistoryChange};
-use cate_desktop::LocalReconnectSession;
+use cate_desktop::{BrowserDownloadFile, LocalReconnectSession};
 use cate_model::{BrowserPanelState, BrowserTabOperation, EpochId, Operation, PanelId};
 use cate_protocol::{
     browser_data_rpc::{BookmarkDraft, BrowserBookmark, BrowserUrl},
@@ -153,6 +153,16 @@ impl BrowserSession {
         if !self.history_busy {
             self.history_busy = client.submit_browser_history_change(change);
         }
+    }
+
+    /// What pages saved on this device, and the finished files for the
+    /// workspace.
+    pub fn saved_here(
+        &mut self,
+        downloads: &[LocalDownload],
+        finished: Vec<((u64, u64), BrowserDownloadFile)>,
+    ) {
+        self.downloads.saved_here(downloads, finished);
     }
 
     pub fn download(&mut self, client: &mut LocalReconnectSession, action: DownloadAction) {

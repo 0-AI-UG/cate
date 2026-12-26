@@ -30,9 +30,18 @@ impl App {
         self.key("enter");
     }
 
-    /// A page that moves by itself: another client sends its only Browser on,
-    /// and this waits until the app shows the new address.
+    /// A page that moves by itself: this waits until the app shows the new
+    /// address.
     fn page_goes_to(&mut self, url: &str) {
+        self.send_page_to(url);
+        self.wait_for(&format!("the app to show {url}"), |app| {
+            app.find(ADDRESS.0, ADDRESS.1)
+                .filter(|field| field.value == url)
+        });
+    }
+
+    /// Another client sends the only Browser on.
+    pub(super) fn send_page_to(&mut self, url: &str) {
         let root = self.fixture.root().to_path_buf();
         let project = self.project();
         let moved = async {
@@ -74,10 +83,6 @@ impl App {
             .unwrap()
             .block_on(async { tokio::time::timeout(Duration::from_secs(10), moved).await })
             .expect("the other client to change the page");
-        self.wait_for(&format!("the app to show {url}"), |app| {
-            app.find(ADDRESS.0, ADDRESS.1)
-                .filter(|field| field.value == url)
-        });
     }
 }
 

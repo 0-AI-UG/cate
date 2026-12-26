@@ -1,7 +1,7 @@
 use super::{DesktopPdfPreview, DesktopWorkspaceConnection, DesktopWorkspaces, PreviewAttachment};
 use crate::{
-    BrowserPagePull, FrameDemand, MacosPageRelease, PageLaunch, PageNews, PageObservations,
-    PageScrollOutcome, PageSetup, PdfInteractionOutcome, PdfPageAction,
+    BrowserPagePull, FrameDemand, PageLaunch, PageNews, PageObservations, PageScrollOutcome,
+    PageSetup, PdfInteractionOutcome, PdfPageAction, SavedByPage,
     browser::{BrowserHosts, PageAnswer, PageInput, PageQuery},
 };
 use cate_model::PanelId;
@@ -71,10 +71,33 @@ impl DesktopBrowserPageSource {
         self.browsers.page_news(&self.profile, launch).await
     }
 
+    /// The files its pages save, after `cancel` ended these.
+    pub async fn downloads(
+        &self,
+        launch: &PageLaunch,
+        cancel: &[u64],
+    ) -> io::Result<Vec<SavedByPage>> {
+        self.browsers
+            .page_downloads(&self.profile, launch, cancel)
+            .await
+    }
+
     /// This window no longer shows the page of that tab.
     pub async fn hide(&self, launch: &PageLaunch, panel: &PanelId, tab: u64) -> io::Result<()> {
         self.browsers
             .hide_page(&self.profile, launch, panel, tab)
+            .await
+    }
+
+    /// The title of a tab in the back that this window showed.
+    pub async fn title(
+        &self,
+        launch: &PageLaunch,
+        panel: &PanelId,
+        tab: u64,
+    ) -> io::Result<Option<String>> {
+        self.browsers
+            .page_title(&self.profile, launch, panel, tab)
             .await
     }
 
@@ -161,12 +184,6 @@ impl DesktopBrowserPageSource {
                 preview.origin(),
                 changed_only,
             )
-            .await
-    }
-
-    pub async fn release(&self, launch: &PageLaunch, frame: MacosPageRelease) -> io::Result<bool> {
-        self.browsers
-            .release_page(&self.profile, launch, frame)
             .await
     }
 
@@ -345,6 +362,21 @@ impl DesktopBrowserPageSource {
     ) -> io::Result<PageScrollOutcome> {
         self.browsers
             .page_input(&self.profile, launch, demand, PageInput::Files(files))
+            .await
+    }
+
+    /// Files the person drags over the page, drops there or pastes.
+    pub async fn give_files(
+        &self,
+        launch: &PageLaunch,
+        demand: &FrameDemand,
+        used: cate_protocol::browser_host::PageFilesUse,
+        at: (u16, u16),
+        files: Vec<(String, Vec<u8>)>,
+    ) -> io::Result<PageScrollOutcome> {
+        let given = PageInput::Given { used, at, files };
+        self.browsers
+            .page_input(&self.profile, launch, demand, given)
             .await
     }
 

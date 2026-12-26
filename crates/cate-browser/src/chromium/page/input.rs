@@ -35,6 +35,8 @@ pub(super) struct Keys {
     /// Parts of a point the wheel has not moved yet.
     wheel: (f32, f32),
     dragged: Option<drag::Dragged>,
+    /// Where the files are that the person drags over the page.
+    pub(super) dropping: Option<super::files::Dropping>,
 }
 
 struct Waiting {
@@ -50,6 +52,7 @@ impl Keys {
     pub(super) fn page_left(&mut self) {
         self.held.clear();
         self.dragged = None;
+        self.dropping = None;
         if let Some(waiting) = self.waiting.take() {
             let _ = waiting.reply.send(Ok((PageKeyUse::Unknown, None)));
         }
@@ -350,12 +353,25 @@ impl Page {
             return drop(reply.send(Err(ProbeFrameStatus::Busy)));
         }
         self.focus(&browser);
+        // As in every browser, a page cannot keep a person in full screen.
+        if press.key == "Escape"
+            && let Some(host) = browser.host()
+            && host.is_fullscreen() != 0
+        {
+            // The page stays the size of its panel, so no resize follows.
+            host.exit_fullscreen(0);
+            return drop(reply.send(Ok((PageKeyUse::Used, None))));
+        }
         let waits = press.answer || press.copies() || press.pastes();
         if !waits {
             self.type_key(&press.key, &press.code, press.modifiers, press.repeat);
             return drop(reply.send(Ok((PageKeyUse::Unknown, None))));
         }
-        host().set_pasteboard(press.clipboard.as_deref());
+        if press.pastes() {
+            self.lend(press.clipboard.as_deref());
+        } else {
+            host().set_pasteboard(press.clipboard.as_deref());
+        }
         let command = press.edit_command();
         let physical = physical(&press.key, &press.code);
         let modifiers = flags(press.modifiers)

@@ -46,6 +46,7 @@ mod canvas_close;
 mod closing;
 pub(super) use browser_panel::{KEYBOARD_CONTEXT, bind_browser_keys, key_code, page_key};
 mod detached;
+pub(super) use closing::Losses;
 pub(super) use detached::{Covered, DetachedWindow};
 mod dropped_files;
 mod editor_close;
@@ -168,6 +169,7 @@ pub(super) struct WorkspaceCanvas {
     /// The workspace's search engine for words typed in an address field.
     pub(in crate::native_ui) search_engine: String,
     browser_open_focus: BTreeMap<PanelId, (cate_model::EpochId, u64)>,
+    browser_targets: BTreeMap<PanelId, browser_panel::BrowserTarget>,
     browser_chrome: browser_panel::BrowserChrome,
     browser_surface: browser_panel::BrowserSurfaces,
     requests: mpsc::Sender<Request>,
@@ -302,6 +304,7 @@ impl WorkspaceCanvas {
             browser_selection: BTreeMap::new(),
             search_engine: String::new(),
             browser_open_focus: BTreeMap::new(),
+            browser_targets: BTreeMap::new(),
             browser_chrome: Default::default(),
             browser_surface: browser_panel::BrowserSurfaces::default(),
             requests: ports.requests,
@@ -389,6 +392,7 @@ impl WorkspaceCanvas {
         }
         if document_changed || browser_focus_changed {
             self.reconcile_browser_selection();
+            self.draw_browsers_in_hidden_windows(cx);
         }
         self.browser_traversal = Arc::clone(&document.browser_traversal);
         self.reconcile_browser_address();

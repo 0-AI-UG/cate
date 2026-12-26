@@ -137,34 +137,6 @@ fn cleaning_up_runs_alone() {
     assert!(matches!(&session.job, Some(Job::ForgetMissing(request)) if *request == all));
 }
 
-/// Saving an Editor while its worktree closes changes the checkout. That file
-/// goes with it, as in legacy `discardWorktrees`; a new commit does not.
-#[test]
-fn a_file_saved_while_closing_goes_with_the_worktree() {
-    let shown = CheckoutSummary {
-        head: Some(LINKED_TIP.into()),
-        unshared: 1,
-        ..CheckoutSummary::default()
-    };
-    let saved = CheckoutSummary {
-        unstaged: 1,
-        ..shown.clone()
-    };
-    assert_eq!(after_asking(shown.clone(), saved.clone()), saved);
-    for moved in [
-        CheckoutSummary {
-            head: Some(PRIMARY_TIP.into()),
-            ..saved.clone()
-        },
-        CheckoutSummary {
-            unshared: 2,
-            ..saved.clone()
-        },
-    ] {
-        assert_eq!(after_asking(shown.clone(), moved), shown);
-    }
-}
-
 /// The form can create while GitHub still thinks, and says what failed.
 #[test]
 fn branches_and_pull_requests_arrive_apart() {
@@ -336,6 +308,8 @@ fn one_confirmation_names_everything_a_discard_loses() {
         ..CheckoutSummary::default()
     };
     let confirm = |document: &Document, worktrees: &[WorktreeId], checkout| {
+        let lost = |id: &WorktreeId| (id.clone(), Losses::default());
+        let worktrees = worktrees.iter().map(lost).collect();
         discard_confirmation(document, worktrees, vec![checkout]).unwrap()
     };
     let shown = confirm(
@@ -395,12 +369,36 @@ fn one_confirmation_names_everything_a_discard_loses() {
     }));
     let dirty = Checkout::Known(summary, lost);
     assert_eq!(
-        confirm(&document, std::slice::from_ref(&id), dirty).detail,
+        confirm(&document, std::slice::from_ref(&id), dirty.clone()).detail,
         "This deletes the parallel branch and everything in it.\n\
          Its 2 open panels will be closed.\n\
          WARNING: uncommitted changes here will be lost.\n\
          WARNING: 2 unpublished commits will be lost."
     );
+
+    // The one question covers the work in its panels, which goes along.
+    let agreed: BTreeMap<_, _> = [(
+        PanelId::new("terminal").unwrap(),
+        cate_model::Discard::Work("vim".into()),
+    )]
+    .into();
+    let losses = Losses {
+        lost: Some("1 running program".into()),
+        discard: agreed.clone(),
+    };
+    let shown = discard_confirmation(&document, vec![(id, losses)], vec![dirty]).unwrap();
+    assert!(
+        shown.detail.contains(
+            "WARNING: uncommitted changes here will be lost.\n\
+             WARNING: 1 running program will be lost."
+        ),
+        "{}",
+        shown.detail
+    );
+    let Confirmed::Discard(entries) = shown.action else {
+        panic!("a discard");
+    };
+    assert_eq!(entries[0].request.discard, agreed);
 }
 
 #[test]
@@ -413,7 +411,7 @@ fn a_missing_or_unreadable_checkout_says_so() {
     document.worktrees.insert(other.clone(), record);
     let shown = discard_confirmation(
         &document,
-        &[id.clone(), other],
+        [id, other].map(|id| (id, Losses::default())).into(),
         vec![Checkout::Missing, Checkout::Unknown],
     )
     .unwrap();
@@ -431,7 +429,7 @@ fn a_missing_or_unreadable_checkout_says_so() {
         panic!("{shown:?}");
     };
     assert!(entries.iter().all(|entry| entry.request.shown.is_none()));
-    assert!(discard_confirmation(&document, &[], Vec::new()).is_err());
+    assert!(discard_confirmation(&document, Vec::new(), Vec::new()).is_err());
 }
 
 /// One operation at a time: a request while another runs or while a
@@ -442,10 +440,16 @@ fn requests_wait_for_the_running_operation_and_the_open_confirmation() {
     let (document, id, _) = fixture();
     let confirmation = || {
         let checkouts = vec![Checkout::Missing];
-        Arc::new(discard_confirmation(&document, std::slice::from_ref(&id), checkouts).unwrap())
+        Arc::new(
+            discard_confirmation(&document, vec![(id.clone(), Losses::default())], checkouts)
+                .unwrap(),
+        )
     };
     let mut session = WorktreeLifecycle::default();
-    session.act(WorktreeIntent::PrepareDiscard(vec![id.clone()]));
+    session.act(WorktreeIntent::PrepareDiscard(vec![(
+        id.clone(),
+        Losses::default(),
+    )]));
     assert!(session.working() && session.screen().discarding);
     assert_eq!(
         session.screen().busy,
@@ -465,19 +469,13 @@ fn requests_wait_for_the_running_operation_and_the_open_confirmation() {
     assert!(!session.working());
 
     let stale = confirmation();
-    session.act(WorktreeIntent::Confirm(
-        Arc::clone(&stale),
-        CloseAnswers::new(),
-    ));
+    session.act(WorktreeIntent::Confirm(Arc::clone(&stale)));
     assert!(
         !session.working(),
         "only the shown confirmation is answered"
     );
-    session.act(WorktreeIntent::Confirm(
-        Arc::clone(&shown),
-        CloseAnswers::new(),
-    ));
-    assert!(matches!(&session.job, Some(Job::Apply(applied, _)) if Arc::ptr_eq(applied, &shown)));
+    session.act(WorktreeIntent::Confirm(Arc::clone(&shown)));
+    assert!(matches!(&session.job, Some(Job::Apply(applied)) if Arc::ptr_eq(applied, &shown)));
     assert!(session.screen().confirmation.is_none());
 
     session.job = None;

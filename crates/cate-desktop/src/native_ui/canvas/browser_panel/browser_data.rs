@@ -4,19 +4,24 @@
 
 use super::{AddressEdit, BrowserAddresses, WorkspaceCanvas};
 use crate::native_ui::{
-    browser_downloads::{AfterSave, DownloadAction, download_directory, format_bytes},
+    browser_downloads::{
+        AfterSave, DownloadAction, LocalDownload, download_directory, format_bytes,
+    },
     browser_favicons::thumbnail,
     browser_session::{BrowserBookmarkTarget, BrowserData},
     browser_tabs,
-    design::{ActiveCateTheme, Glyph, Tipped, icon, icon_button, metrics, ui_px},
+    design::{ActiveCateTheme, Glyph, Palette, Tipped, icon, icon_button, metrics, ui_px},
     saved_passwords::{self, SavedPasswordsIntent, SavedPasswordsScreen},
     worker::{BrowserIntent, Request},
 };
 use cate_client::HistoryChange;
 use cate_model::{BrowserPanelState, BrowserTabOperation, PanelId};
-use cate_protocol::browser_data_rpc::{BrowserDownload, BrowserUrl};
+use cate_protocol::{
+    browser_data_rpc::{BrowserDownload, BrowserUrl},
+    browser_host::PageDownloadState,
+};
 use gpui_kit::{
-    AnyElement, AnyWindowHandle, Context, Entity, IntoElement, MouseButton, PromptLevel, Role,
+    AnyElement, AnyWindowHandle, Context, Div, Entity, IntoElement, MouseButton, PromptLevel, Role,
     Window,
     base::{Disableable, Selectable, StyledExt},
     component::{
@@ -28,7 +33,7 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
 pub(in crate::native_ui) const BROWSER_HISTORY_URL: &str = "chrome://history/";
 pub(in crate::native_ui) const BROWSER_PASSWORDS_URL: &str = "chrome://password-manager/passwords";
@@ -45,9 +50,134 @@ pub(in crate::native_ui) struct BrowserChrome {
     passwords_open: bool,
     /// The latest finished download save this canvas already acted on.
     handled_save: Option<u64>,
-    downloads_open: Option<(AnyWindowHandle, PanelId)>,
+    /// In which panel, and in which window when a person opened it.
+    downloads_open: Option<(Option<AnyWindowHandle>, PanelId)>,
     /// The Browser the user just opened, went back to or added a tab to.
     pub(in crate::native_ui::canvas) open_focus: Option<PanelId>,
+}
+
+impl BrowserChrome {
+    fn shows_downloads(&self, window: &Window, panel: &PanelId) -> bool {
+        self.downloads_open.as_ref().is_some_and(|(shown, of)| {
+            of == panel && shown.is_none_or(|shown| shown == window.window_handle())
+        })
+    }
+}
+
+/// What a row says about its file, with how far it is.
+fn download_text(
+    name: &str,
+    status: String,
+    progress: Option<(u64, u64)>,
+    palette: &Palette,
+) -> Vec<Div> {
+    let bar = progress.map(|(received, total)| {
+        let fraction = if total == 0 {
+            0.0
+        } else {
+            (received as f32 / total as f32).min(1.0)
+        };
+        div()
+            .mt_1p5()
+            .h(px(4.0))
+            .rounded_full()
+            .bg(palette.surface[4])
+            .child(
+                div()
+                    .h_full()
+                    .rounded_full()
+                    .bg(palette.agent)
+                    .w(gpui_kit::relative(fraction)),
+            )
+    });
+    [
+        div()
+            .truncate()
+            .text_size(px(metrics::TEXT_MD))
+            .text_color(palette.text_primary)
+            .child(name.to_owned()),
+        div()
+            .mt_0p5()
+            .text_size(px(metrics::TEXT_XS))
+            .text_color(palette.text_muted)
+            .child(status),
+    ]
+    .into_iter()
+    .chain(bar)
+    .collect()
+}
+
+/// A file a page saves on this device. Only a person opens it.
+fn local_download_row(local: &LocalDownload, cx: &Context<WorkspaceCanvas>) -> Div {
+    let palette = &cx.cate().app;
+    let hover = palette.hover;
+    let (key, file) = (local.key, &local.download);
+    let id = format!("{}-{}", key.0, key.1);
+    let path = PathBuf::from(&file.path);
+    let completed = file.state == PageDownloadState::Completed;
+    let (glyph, color) = match file.state {
+        PageDownloadState::Completed => (Glyph::CircleCheck, palette.agent),
+        PageDownloadState::Interrupted => (Glyph::CircleAlert, palette.git_deleted),
+        _ => (Glyph::FileText, palette.text_secondary),
+    };
+    let progress = (local.is_active() && file.total > 0).then_some((file.received, file.total));
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_2()
+        .py_1p5()
+        .rounded(px(metrics::RADIUS))
+        .hover(move |row| row.bg(hover))
+        .child(icon(glyph).size(px(18.0)).text_color(color))
+        .child(
+            div()
+                .id(format!("local-download-{id}"))
+                .flex_1()
+                .min_w_0()
+                .role(Role::Button)
+                .aria_label(format!("{}, {}", file.filename, local.status()))
+                .when(completed, |row| {
+                    let path = path.clone();
+                    row.cursor_pointer()
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.stop_propagation();
+                            cx.open_with_system(&path);
+                        }))
+                })
+                .children(download_text(
+                    &file.filename,
+                    local.status(),
+                    progress,
+                    palette,
+                )),
+        )
+        .when(local.is_active(), |row| {
+            row.child(
+                icon_button(
+                    format!("local-download-cancel-{id}"),
+                    Glyph::Close,
+                    format!("Cancel {}", file.filename),
+                )
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    cx.stop_propagation();
+                    view.browser_intent(BrowserIntent::Download(DownloadAction::CancelLocal(key)));
+                })),
+            )
+        })
+        .when(completed, |row| {
+            row.child(
+                icon_button(
+                    format!("local-download-show-{id}"),
+                    Glyph::FolderOpen,
+                    format!("Show {} in folder", file.filename),
+                )
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.stop_propagation();
+                    cx.reveal_path(&path);
+                })),
+            )
+        })
 }
 
 impl WorkspaceCanvas {
@@ -76,8 +206,20 @@ impl WorkspaceCanvas {
             _ => {}
         }
         chrome.handled_save = Some(latest);
-        if data.downloads.records().is_empty() {
+        if data.downloads.is_empty() {
             chrome.downloads_open = None;
+        }
+        // A file a page begins to save shows itself, as in the Electron app.
+        if let Some(new) = data.downloads.local().last()
+            && let Some(panel) = &new.panel
+            && chrome
+                .data
+                .downloads
+                .local()
+                .last()
+                .is_none_or(|known| known.key < new.key)
+        {
+            chrome.downloads_open = Some((None, panel.clone()));
         }
         chrome.data = Arc::clone(data);
         chrome.passwords = Arc::clone(passwords);
@@ -179,10 +321,8 @@ impl WorkspaceCanvas {
     ) -> Vec<AnyElement> {
         let mut actions = Vec::new();
         let downloads = &self.browser_chrome.data.downloads;
-        if !downloads.records().is_empty() {
-            let handle = window.window_handle();
-            let open =
-                self.browser_chrome.downloads_open.as_ref() == Some(&(handle, panel.clone()));
+        if !downloads.is_empty() {
+            let open = self.browser_chrome.shows_downloads(window, panel);
             let target = panel.clone();
             actions.push(
                 div()
@@ -198,18 +338,16 @@ impl WorkspaceCanvas {
                             .selected(open)
                             .on_click(cx.listener(move |view, _, window, cx| {
                                 cx.stop_propagation();
-                                let key = (window.window_handle(), target.clone());
                                 let chrome = &mut view.browser_chrome;
-                                chrome.downloads_open =
-                                    if chrome.downloads_open.as_ref() == Some(&key) {
-                                        None
-                                    } else {
-                                        Some(key)
-                                    };
+                                chrome.downloads_open = if chrome.shows_downloads(window, &target) {
+                                    None
+                                } else {
+                                    Some((Some(window.window_handle()), target.clone()))
+                                };
                                 cx.notify();
                             })),
                     )
-                    .when(downloads.is_saving(), |button| {
+                    .when(downloads.is_busy(), |button| {
                         button.child(
                             div()
                                 .absolute()
@@ -262,140 +400,100 @@ impl WorkspaceCanvas {
         window: &Window,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
-        let key = (window.window_handle(), panel.clone());
-        if self.browser_chrome.downloads_open.as_ref() != Some(&key) {
+        if !self.browser_chrome.shows_downloads(window, panel) {
             return None;
         }
         let downloads = &self.browser_chrome.data.downloads;
         let palette = &cx.cate().app;
         let hover = palette.hover;
-        let rows = downloads
-            .records()
+        let local = downloads
+            .local()
             .iter()
-            .enumerate()
-            .map(|(index, record)| {
-                let saving = downloads.saving(record);
-                let saved = downloads.saved(record).cloned();
-                let status = match saving {
-                    Some((_, Some((received, total)))) => {
-                        format!("{} of {}", format_bytes(received), format_bytes(total))
-                    }
-                    Some((_, None)) => format!("0 B of {}", format_bytes(record.length)),
-                    None => format_bytes(record.length),
-                };
-                let open_record = record.clone();
-                let open_saved = saved.clone();
-                let reveal_record = record.clone();
-                let progress = saving.and_then(|(_, progress)| progress);
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .px_2()
-                    .py_1p5()
-                    .rounded(px(metrics::RADIUS))
-                    .hover(move |row| row.bg(hover))
-                    .child(
-                        icon(if saved.is_some() {
-                            Glyph::Check
-                        } else {
-                            Glyph::FileText
-                        })
-                        .size(px(18.0))
-                        .text_color(palette.text_secondary),
-                    )
-                    .child(
-                        div()
-                            .id(("browser-download-open", index))
-                            .role(Role::Button)
-                            .aria_label(record.filename.clone())
-                            .flex_1()
-                            .min_w_0()
-                            .cursor_pointer()
-                            .on_click(cx.listener(move |view, _, _, cx| {
-                                cx.stop_propagation();
-                                match &open_saved {
-                                    Some(path) => cx.open_with_system(path),
-                                    None => {
-                                        view.save_download(open_record.clone(), AfterSave::Open, cx)
-                                    }
-                                }
-                            }))
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(metrics::TEXT_MD))
-                                    .text_color(palette.text_primary)
-                                    .child(record.filename.clone()),
-                            )
-                            .child(
-                                div()
-                                    .mt_0p5()
-                                    .text_size(px(metrics::TEXT_XS))
-                                    .text_color(palette.text_muted)
-                                    .child(status),
-                            )
-                            .when_some(progress, |row, (received, total)| {
-                                let fraction = if total == 0 {
-                                    0.0
-                                } else {
-                                    (received as f32 / total as f32).min(1.0)
-                                };
-                                row.child(
-                                    div()
-                                        .mt_1p5()
-                                        .h(px(4.0))
-                                        .rounded_full()
-                                        .bg(palette.surface[4])
-                                        .child(
-                                            div()
-                                                .h_full()
-                                                .rounded_full()
-                                                .bg(palette.agent)
-                                                .w(gpui_kit::relative(fraction)),
-                                        ),
-                                )
-                            }),
-                    )
-                    .map(|row| match saving {
-                        Some((sequence, _)) => row.child(
-                            icon_button(
-                                ("browser-download-cancel", index),
-                                Glyph::Close,
-                                format!("Cancel {}", record.filename),
-                            )
-                            .on_click(cx.listener(
-                                move |view, _, _, cx| {
-                                    cx.stop_propagation();
-                                    view.browser_intent(BrowserIntent::Download(
-                                        DownloadAction::Cancel(sequence),
-                                    ));
-                                },
-                            )),
-                        ),
-                        None => row.child(
-                            icon_button(
-                                ("browser-download-show", index),
-                                Glyph::FolderOpen,
-                                format!("Show {} in folder", record.filename),
-                            )
-                            .disabled(downloads.is_saving())
-                            .on_click(cx.listener(
-                                move |view, _, _, cx| {
-                                    cx.stop_propagation();
-                                    match &saved {
-                                        Some(path) => cx.reveal_path(path),
-                                        None => view.save_download(
-                                            reveal_record.clone(),
-                                            AfterSave::Reveal,
-                                            cx,
-                                        ),
-                                    }
-                                },
-                            )),
-                        ),
+            .rev()
+            .map(|download| local_download_row(download, cx));
+        let rows = downloads.others().enumerate().map(|(index, record)| {
+            let saving = downloads.saving(record);
+            let saved = downloads.saved(record).cloned();
+            let status = match saving {
+                Some((_, Some((received, total)))) => {
+                    format!("{} of {}", format_bytes(received), format_bytes(total))
+                }
+                Some((_, None)) => format!("0 B of {}", format_bytes(record.length)),
+                None => format_bytes(record.length),
+            };
+            let open_record = record.clone();
+            let open_saved = saved.clone();
+            let reveal_record = record.clone();
+            let progress = saving.and_then(|(_, progress)| progress);
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_2()
+                .py_1p5()
+                .rounded(px(metrics::RADIUS))
+                .hover(move |row| row.bg(hover))
+                .child(
+                    icon(if saved.is_some() {
+                        Glyph::Check
+                    } else {
+                        Glyph::FileText
                     })
-            });
+                    .size(px(18.0))
+                    .text_color(palette.text_secondary),
+                )
+                .child(
+                    div()
+                        .id(("browser-download-open", index))
+                        .role(Role::Button)
+                        .aria_label(record.filename.clone())
+                        .flex_1()
+                        .min_w_0()
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            cx.stop_propagation();
+                            match &open_saved {
+                                Some(path) => cx.open_with_system(path),
+                                None => {
+                                    view.save_download(open_record.clone(), AfterSave::Open, cx)
+                                }
+                            }
+                        }))
+                        .children(download_text(&record.filename, status, progress, palette)),
+                )
+                .map(|row| match saving {
+                    Some((sequence, _)) => row.child(
+                        icon_button(
+                            ("browser-download-cancel", index),
+                            Glyph::Close,
+                            format!("Cancel {}", record.filename),
+                        )
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            cx.stop_propagation();
+                            view.browser_intent(BrowserIntent::Download(DownloadAction::Cancel(
+                                sequence,
+                            )));
+                        })),
+                    ),
+                    None => row.child(
+                        icon_button(
+                            ("browser-download-show", index),
+                            Glyph::FolderOpen,
+                            format!("Show {} in folder", record.filename),
+                        )
+                        .disabled(downloads.is_saving())
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            cx.stop_propagation();
+                            match &saved {
+                                Some(path) => cx.reveal_path(path),
+                                None => {
+                                    view.save_download(reveal_record.clone(), AfterSave::Reveal, cx)
+                                }
+                            }
+                        })),
+                    ),
+                })
+        });
         Some(
             div()
                 .id("browser-downloads-popover")
@@ -447,6 +545,7 @@ impl WorkspaceCanvas {
                         .max_h(px(320.0))
                         .overflow_y_scroll()
                         .p_1()
+                        .children(local)
                         .children(rows),
                 )
                 .into_any_element(),

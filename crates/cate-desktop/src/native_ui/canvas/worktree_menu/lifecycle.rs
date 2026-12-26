@@ -4,7 +4,7 @@
 //! session calls the runtime.
 
 use super::{
-    super::{WorkspaceCanvas, detached::update_in_window},
+    super::{Losses, WorkspaceCanvas, detached::update_in_window},
     MenuRow, RowKey, WorktreeMenu,
 };
 use crate::native_ui::{
@@ -12,8 +12,7 @@ use crate::native_ui::{
     design::{self, ActiveCateTheme, Glyph, ui_px},
     worker::Request,
     worktree_lifecycle::{
-        CloseAnswers, Fetch, PanelAnswers, WorktreeBusy, WorktreeConfirmation, WorktreeIntent,
-        WorktreeLifecycleScreen,
+        Fetch, WorktreeBusy, WorktreeConfirmation, WorktreeIntent, WorktreeLifecycleScreen,
     },
 };
 use cate_model::WorktreeId;
@@ -145,9 +144,11 @@ impl WorkspaceCanvas {
             return;
         }
         self.focus_worktree_menu(window, cx);
-        self.expect_worktree_question(window);
-        self.send_worktree_intent(WorktreeIntent::PrepareDiscard(worktrees));
-        cx.notify();
+        self.with_losses(worktrees, window, cx, |view, losses, window, cx| {
+            view.expect_worktree_question(window);
+            view.send_worktree_intent(WorktreeIntent::PrepareDiscard(losses));
+            cx.notify();
+        });
     }
 
     /// A question whose window closed before it was answered comes back.
@@ -176,57 +177,55 @@ impl WorkspaceCanvas {
         );
         cx.spawn_in(window, async move |view, cx| {
             let agreed = answer.await == Ok(0);
-            let _ = update_in_window(&view, cx, |view, window, cx| {
-                if !agreed {
-                    view.send_worktree_intent(WorktreeIntent::Cancel(question));
-                    return;
-                }
-                view.ask_then(question.discards(), window, cx, move |view, answers| {
-                    view.send_worktree_intent(match answers {
-                        Some(answers) => WorktreeIntent::Confirm(question, answers),
-                        None => WorktreeIntent::Cancel(question),
-                    });
+            let _ = view.update(cx, |view, cx| {
+                view.send_worktree_intent(if agreed {
+                    WorktreeIntent::Confirm(question)
+                } else {
+                    WorktreeIntent::Cancel(question)
                 });
+                cx.notify();
             });
         })
         .detach();
     }
 
-    /// Asks about the panels of every one of `worktrees` before the first of
-    /// them goes (legacy `prepareWorktreeClose`), then hands over the answers.
-    /// One Cancel gives `None` and keeps them all.
-    pub(super) fn ask_then(
+    /// Reads what the panels of every one of `worktrees` would lose, so that
+    /// one question can name it. Without that nothing is removed.
+    pub(super) fn with_losses(
         &mut self,
         worktrees: Vec<WorktreeId>,
         window: &mut Window,
         cx: &mut Context<Self>,
-        then: impl FnOnce(&mut Self, Option<CloseAnswers>) + 'static,
+        then: impl FnOnce(&mut Self, Vec<(WorktreeId, Losses)>, &mut Window, &mut Context<Self>)
+        + 'static,
     ) {
         if std::mem::replace(&mut self.dock_state.worktree_menu.asking, true) {
             return;
         }
         cx.notify();
+        let reads: Vec<_> = worktrees
+            .into_iter()
+            .map(|id| (self.worktree_losses(&id, cx), id))
+            .collect();
         cx.spawn_in(window, async move |view, cx| {
-            let answers = async {
-                let mut answers = CloseAnswers::new();
-                for worktree in worktrees {
-                    let (edited, asked) = update_in_window(&view, cx, |view, window, cx| {
-                        let edited = view.document.panels.iter().any(|(panel, record)| {
-                            record.worktree.as_ref() == Some(&worktree)
-                                && view.unsaved_editor(panel, cx).is_some()
-                        });
-                        (edited, view.ask_worktree_close(&worktree, window, cx))
-                    })?;
-                    let discard = asked.await?;
-                    answers.insert(worktree, PanelAnswers { discard, edited });
+            let read = async {
+                let mut read = Vec::new();
+                for (losses, id) in reads {
+                    read.push((id, losses.await?));
                 }
-                Some(answers)
+                Ok::<_, String>(read)
             }
             .await;
+            // Also when the window that asked is gone.
             let _ = view.update(cx, |view, cx| {
                 view.dock_state.worktree_menu.asking = false;
-                then(view, answers);
                 cx.notify();
+            });
+            let _ = update_in_window(&view, cx, |view, window, cx| match read {
+                Ok(losses) => then(view, losses, window, cx),
+                Err(reason) => view.send_worktree_intent(WorktreeIntent::ShowError(format!(
+                    "Could not check the panels. Nothing was removed. {reason}"
+                ))),
             });
         })
         .detach();

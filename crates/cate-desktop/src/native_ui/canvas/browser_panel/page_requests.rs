@@ -301,10 +301,7 @@ impl WorkspaceCanvas {
                 _ => Vec::new(),
             };
             let sizes = paths.clone();
-            let bytes = cx
-                .background_spawn(async move { sizes.iter().map(file_size).sum::<u64>() })
-                .await;
-            let fits = paths.len() <= MAX_PAGE_FILES && bytes <= MAX_PAGE_FILES_BYTES as u64;
+            let fits = cx.background_spawn(async move { page_takes(&sizes) }).await;
             let _ = view.update_in(cx, |view, window, cx| {
                 let picked = if paths.is_empty() || !fits {
                     PagePicked::Reply(PageReply::Dismiss)
@@ -313,16 +310,7 @@ impl WorkspaceCanvas {
                 };
                 view.answer_page(&asker.panel, asker.id, picked, window, cx);
                 if !fits {
-                    drop(window.prompt(
-                        PromptLevel::Info,
-                        "The page did not get these files",
-                        Some(&format!(
-                            "A page takes up to {MAX_PAGE_FILES} files at a time, {} MB together.",
-                            MAX_PAGE_FILES_BYTES / 1024 / 1024
-                        )),
-                        &[PromptButton::ok("OK")],
-                        cx,
-                    ));
+                    say_too_much(window, cx);
                 }
             });
         })
@@ -330,8 +318,30 @@ impl WorkspaceCanvas {
     }
 }
 
-fn file_size(path: &PathBuf) -> u64 {
-    std::fs::metadata(path).map_or(0, |file| file.len())
+/// Files up to the bounds of a page. It gets no folders.
+pub(super) fn page_takes(paths: &[PathBuf]) -> bool {
+    let sizes: Option<Vec<u64>> = paths
+        .iter()
+        .map(|path| {
+            let file = std::fs::metadata(path).ok()?;
+            file.is_file().then_some(file.len())
+        })
+        .collect();
+    paths.len() <= MAX_PAGE_FILES
+        && sizes.is_some_and(|sizes| sizes.iter().sum::<u64>() <= MAX_PAGE_FILES_BYTES as u64)
+}
+
+pub(super) fn say_too_much(window: &mut Window, cx: &mut gpui_kit::App) {
+    drop(window.prompt(
+        PromptLevel::Info,
+        "The page did not get these files",
+        Some(&format!(
+            "A page takes up to {MAX_PAGE_FILES} files at a time, {} MB together, and no folders.",
+            MAX_PAGE_FILES_BYTES / 1024 / 1024
+        )),
+        &[PromptButton::ok("OK")],
+        cx,
+    ));
 }
 
 fn show_picker(

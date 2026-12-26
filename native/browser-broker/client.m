@@ -96,6 +96,9 @@ static int receive_frame(mach_port_t endpoint, pid_t pid, uint64_t sequence,
         audit->msgh_trailer_size >= sizeof(*audit) && audit_token_to_pid(audit->msgh_audit) == pid &&
         numbered == sequence;
     IOSurfaceRef surface = matched ? IOSurfaceLookupFromMachPort(message->right.name) : NULL;
+    // Until the caller lets go of it, the host draws nothing else into it. The
+    // port held that so far.
+    if (surface) IOSurfaceIncrementUseCount(surface);
     mach_msg_destroy(&message->header);
     if (!surface) return EPROTO;
 
@@ -106,6 +109,7 @@ static int receive_frame(mach_port_t endpoint, pid_t pid, uint64_t sequence,
         IOSurfaceGetPlaneCount(surface) != 0 || IOSurfaceGetBytesPerElement(surface) != 4 ||
         format != kCVPixelFormatType_32BGRA || row < (size_t)width * 4 || row > MaxSide * 4 ||
         row > allocation / height) {
+        IOSurfaceDecrementUseCount(surface);
         CFRelease(surface);
         return EPROTO;
     }
@@ -346,7 +350,10 @@ static bool valid_pipe(int fd, int direction) {
         dispatch_async(self.queue, ^{
             self->_receiving = false;
             if (self->_closed || status) {
-                if (received.surface) CFRelease(received.surface);
+                if (received.surface) {
+                    IOSurfaceDecrementUseCount(received.surface);
+                    CFRelease(received.surface);
+                }
                 int error = self->_closed ? ECANCELED : status;
                 [self retire];
                 dispatch_async(worker(), ^{ callback(context, error, (CateBrowserFrame){0}); });

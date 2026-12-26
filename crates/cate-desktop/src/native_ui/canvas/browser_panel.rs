@@ -16,7 +16,6 @@ use crate::native_ui::{
         BrowserPageSource, PageStep, PageStroke, Request,
     },
 };
-use cate_desktop::MacosPageFrameCopy;
 use cate_model::{
     BROWSER_DEFINITION, BROWSER_NEW_TAB_URL, BrowserPanelState, BrowserTabOperation,
     BrowserViewport, Document, EpochId, MAX_BROWSER_TABS, MAX_BROWSER_VIEWPORT_SIDE, NodeId,
@@ -31,7 +30,6 @@ use objc2_core_video::CVPixelBuffer;
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet},
-    io,
     rc::Rc,
     sync::{
         Arc,
@@ -188,21 +186,6 @@ impl BrowserSurfaces {
             .get(panel)
             .filter(|surface| surface.window == window.window_handle())
     }
-
-    fn finish_copy(
-        &mut self,
-        panel: &PanelId,
-        original: &Rc<RefCell<BrowserVisual>>,
-        copier: Option<MacosPageFrameCopy>,
-    ) -> Option<&mut BrowserSurface> {
-        let surface = self
-            .0
-            .get_mut(panel)
-            .filter(|surface| Rc::ptr_eq(&surface.visual, original))?;
-        surface.copying = false;
-        surface.copier = copier;
-        Some(surface)
-    }
 }
 
 struct BrowserSurface {
@@ -210,8 +193,6 @@ struct BrowserSurface {
     in_viewport: bool,
     visual: Rc<RefCell<BrowserVisual>>,
     focus: FocusHandle,
-    copier: Option<MacosPageFrameCopy>,
-    copying: bool,
     keyboard_focus_observers: Option<[Subscription; 2]>,
 }
 
@@ -222,8 +203,6 @@ impl BrowserSurface {
             in_viewport: false,
             visual: Rc::default(),
             focus,
-            copier: None,
-            copying: false,
             keyboard_focus_observers: None,
         }
     }
@@ -245,6 +224,8 @@ struct BrowserVisual {
     keeps_keyboard: bool,
     /// The page and the buttons pressed in it that it waits to see released.
     pressed: Option<(u64, Vec<PageMouseButton>)>,
+    /// Where files from outside are dragged over the page.
+    files_over: Option<(u16, u16)>,
     state: PageState,
     keyboard_focus: Option<Arc<BrowserKeyboardFocus>>,
     ime: ime::BrowserIme,
@@ -715,6 +696,31 @@ impl WorkspaceCanvas {
         })
     }
 
+    /// A window nobody sees draws nothing, but a page takes its size from a
+    /// drawing: one is made when a Browser there goes to another page, which an
+    /// agent may ask for.
+    pub(super) fn draw_browsers_in_hidden_windows(&mut self, cx: &mut Context<Self>) {
+        let targets: BTreeMap<_, _> = self
+            .document
+            .panels
+            .keys()
+            .filter_map(|panel| Some((panel.clone(), self.browser_target(panel)?)))
+            .collect();
+        if self.browser_targets == targets {
+            return;
+        }
+        self.browser_targets = targets;
+        cx.defer(|cx| {
+            for window in cx.windows() {
+                let _ = window.update(cx, |_, window, cx| {
+                    if !window.is_visible() {
+                        window.draw(cx).clear(cx);
+                    }
+                });
+            }
+        });
+    }
+
     pub(super) fn prepare_browser_surfaces<'a>(
         &mut self,
         panels: impl IntoIterator<Item = &'a PanelId>,
@@ -964,12 +970,7 @@ impl WorkspaceCanvas {
         });
     }
 
-    pub fn copy_browser_frame(
-        &mut self,
-        frame: BrowserFrameImport,
-        _window: &Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn show_browser_frame(&mut self, frame: BrowserFrameImport, cx: &mut Context<Self>) {
         let BrowserFrameImport {
             demand,
             import,
@@ -985,112 +986,31 @@ impl WorkspaceCanvas {
                 visual.demand.as_ref() == Some(&demand) && visual.target == target
             })
         else {
-            demand.trace(format_args!("copy skipped stale demand"));
-            let _ = reply.send(Ok(import.discard()));
+            demand.trace(format_args!("picture of a stale demand"));
+            let _ = reply.send(false);
             return;
         };
-        if surface.copying {
-            demand.trace(format_args!("copy refused already pending"));
-            let _ = reply.send(Err(io::Error::new(
-                io::ErrorKind::WouldBlock,
-                "a browser frame copy is already pending",
-            )));
-            return;
-        }
-        let mut copier = match surface
-            .copier
-            .take()
-            .map_or_else(MacosPageFrameCopy::new, Ok)
-        {
-            Ok(copier) => copier,
-            Err(error) => {
-                demand.trace(format_args!("copy setup error kind={:?}", error.kind()));
-                let _ = reply.send(Err(error));
-                return;
-            }
+        let frame = BrowserFrame {
+            wheel_input: import.supports_wheel_input(),
+            mouse: import.supports_mouse(),
+            keyboard_input: import.supports_keyboard_input(),
+            reload: import.supports_reload(),
+            paint_traced: Cell::new(false),
+            demand,
+            buffer: match import.into_buffer() {
+                Ok(buffer) => buffer,
+                Err(_) => {
+                    let _ = reply.send(false);
+                    return;
+                }
+            },
         };
-        let wheel_input = import.supports_wheel_input();
-        let mouse = import.supports_mouse();
-        let keyboard_input = import.supports_keyboard_input();
-        let reload = import.supports_reload();
-        let owner = surface.window;
-        let original = Rc::clone(&surface.visual);
-        let panel = demand.panel.clone();
-        surface.copying = true;
-        demand.trace(format_args!("copy start"));
-        // A window can close during the transfer. Finish the copy and reply to
-        // the producer even when its presentation surface has retired.
-        cx.spawn(async move |view, cx| {
-            let released = match copier.copy(import).await {
-                Ok((buffer, release)) => {
-                    let mut copier = Some(copier);
-                    let selected = owner
-                        .update(cx, |_, window, app| {
-                            view.update(app, |view, cx| {
-                                let target = view.browser_target(&panel);
-                                let Some(surface) = view.browser_surface.finish_copy(
-                                    &panel,
-                                    &original,
-                                    copier.take(),
-                                ) else {
-                                    return false;
-                                };
-                                let mut visual = surface.visual.borrow_mut();
-                                if reply.is_closed()
-                                    || visual.target != target
-                                    || visual.demand.as_ref() != Some(&demand)
-                                {
-                                    demand
-                                        .trace(format_args!("copy completed after demand retired"));
-                                    return false;
-                                }
-                                demand.trace(format_args!(
-                                    "copy admitted active={} visible={}",
-                                    window.is_window_active(),
-                                    window.is_visible()
-                                ));
-                                visual.unavailable = false;
-                                visual.frame = Some(BrowserFrame {
-                                    demand,
-                                    buffer,
-                                    wheel_input,
-                                    mouse,
-                                    keyboard_input,
-                                    reload,
-                                    paint_traced: Cell::new(false),
-                                });
-                                drop(visual);
-                                window.on_next_frame(|window, _| window.refresh());
-                                cx.notify();
-                                true
-                            })
-                            .unwrap_or(false)
-                        })
-                        .unwrap_or(false);
-                    if let Some(copier) = copier {
-                        let _ = view.update(cx, |view, _| {
-                            let _ =
-                                view.browser_surface
-                                    .finish_copy(&panel, &original, Some(copier));
-                        });
-                    }
-                    Ok(if selected {
-                        release
-                    } else {
-                        release.discard_copy()
-                    })
-                }
-                Err(error) => {
-                    demand.trace(format_args!("copy error kind={:?}", error.kind()));
-                    let _ = view.update(cx, |view, _| {
-                        let _ = view.browser_surface.finish_copy(&panel, &original, None);
-                    });
-                    Err(error)
-                }
-            };
-            let _ = reply.send(released);
-        })
-        .detach();
+        let mut visual = surface.visual.borrow_mut();
+        visual.unavailable = false;
+        visual.frame = Some(frame);
+        drop(visual);
+        cx.notify();
+        let _ = reply.send(true);
     }
 
     pub fn browser_unavailable(&mut self, demand: &BrowserCanvasDemand, cx: &mut Context<Self>) {
@@ -1220,6 +1140,7 @@ impl WorkspaceCanvas {
             painted: Rc::clone(&painted),
             focus: surface.focus.clone(),
         };
+        mouse.files_left(self, window, cx);
         let dragged = mouse.clone();
         let drag_view = cx.weak_entity();
         let scrolled = Rc::clone(&painted);
@@ -1993,37 +1914,16 @@ impl WorkspaceCanvas {
                 })
                 .checked(checked)
             });
+            let size =
+                BrowserSizeForm::new(&entity, &panel, epoch.as_ref(), [width, height], window, cx);
+            let size = MenuRow::control("browser-size", move |_, _| size.render());
             let zoom = (entity.clone(), panel.clone(), epoch.clone());
-            let mut view = vec![
+            let view = vec![
                 MenuRow::control("browser-zoom", move |_, cx| {
                     browser_zoom_row(&zoom.0, &zoom.1, zoom.2.as_ref(), cx)
                 }),
-                MenuRow::submenu("viewport", "Viewport", vec![viewports.into()]),
+                MenuRow::submenu("viewport", "Viewport", vec![viewports.into(), vec![size]]),
             ];
-            if current.dimensions().is_some() {
-                let mut field = |side: u16| {
-                    cx.new(|cx| InputState::new(window, cx).default_value(side.to_string()))
-                };
-                let size = BrowserSizeForm {
-                    owner: entity.clone(),
-                    panel: panel.clone(),
-                    epoch: epoch.clone(),
-                    width: field(width),
-                    height: field(height),
-                };
-                for input in [&size.width, &size.height] {
-                    let size = size.clone();
-                    cx.subscribe(input, move |_, event: &InputEvent, cx| {
-                        if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
-                            size.apply(cx);
-                        }
-                    })
-                    .detach();
-                }
-                view.push(MenuRow::control("browser-size", move |_, cx| {
-                    size.render(cx)
-                }));
-            }
             let detached = detached_workspace.clone();
             let settings = MenuRow::new(
                 "browser-settings",
@@ -2591,85 +2491,118 @@ impl WorkspaceCanvas {
     }
 }
 
-/// The Browser menu's Width and Height fields for a sized viewport.
+/// The width and height in the Browser menu. Any size but a preset's is a
+/// custom one.
 #[derive(Clone)]
 struct BrowserSizeForm {
     owner: gpui_kit::WeakEntity<WorkspaceCanvas>,
     panel: PanelId,
     epoch: Option<EpochId>,
-    width: Entity<InputState>,
-    height: Entity<InputState>,
+    size: Rc<Cell<[u16; 2]>>,
+    fields: [Entity<InputState>; 2],
 }
 
 impl BrowserSizeForm {
-    fn apply(&self, cx: &mut App) {
-        let Some(viewport) =
-            custom_viewport(&self.width.read(cx).value(), &self.height.read(cx).value())
-        else {
-            return;
+    fn new(
+        owner: &gpui_kit::WeakEntity<WorkspaceCanvas>,
+        panel: &PanelId,
+        epoch: Option<&EpochId>,
+        size: [u16; 2],
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
+        let fields = size
+            .map(|side| cx.new(|cx| InputState::new(window, cx).default_value(side.to_string())));
+        let form = Self {
+            owner: owner.clone(),
+            panel: panel.clone(),
+            epoch: epoch.cloned(),
+            size: Rc::new(Cell::new(size)),
+            fields,
         };
-        let _ = self.owner.update(cx, |view, cx| {
-            let Some(expected) = view.browser_state(&self.panel).map(|state| state.viewport) else {
-                return;
-            };
-            if self.epoch.is_some()
-                && view.editable_epoch() == self.epoch.as_ref()
-                && expected.dimensions().is_some()
-                && expected != viewport
-            {
-                view.edit_browser(
-                    self.panel.clone(),
-                    BrowserTabOperation::SetViewport { expected, viewport },
-                );
-                cx.notify();
-            }
-        });
+        for (side, field) in form.fields.iter().enumerate() {
+            let take = form.taking(side);
+            window
+                .subscribe(field, cx, {
+                    let take = take.clone();
+                    move |field, event: &InputEvent, window, cx| {
+                        if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                            let side = take(&field.read(cx).value(), cx);
+                            field.update(cx, |field, cx| {
+                                field.set_value(side.to_string(), window, cx);
+                            });
+                        }
+                    }
+                })
+                .detach();
+            // A menu that closes keeps what was typed.
+            cx.observe_release(field, move |field, cx| {
+                take(&field.value(), cx);
+            })
+            .detach();
+        }
+        form
     }
 
-    fn render(&self, cx: &App) -> AnyElement {
+    /// Takes the text of one field, and says which side holds after it.
+    fn taking(&self, side: usize) -> impl Fn(&str, &mut App) -> u16 + Clone + 'static {
+        let (owner, panel, epoch) = (self.owner.clone(), self.panel.clone(), self.epoch.clone());
+        let known = Rc::clone(&self.size);
+        move |text, cx| {
+            let mut size = known.get();
+            let Some(typed) = typed_side(text).filter(|typed| *typed != size[side]) else {
+                return size[side];
+            };
+            size[side] = typed;
+            known.set(size);
+            let [width, height] = size;
+            let viewport = BrowserViewport::Custom { width, height };
+            let _ = owner.update(cx, |view, cx| {
+                let state = view.browser_state(&panel);
+                if let Some(expected) = state.map(|state| state.viewport)
+                    && epoch.is_some()
+                    && view.editable_epoch() == epoch.as_ref()
+                    && expected != viewport
+                {
+                    view.edit_browser(
+                        panel.clone(),
+                        BrowserTabOperation::SetViewport { expected, viewport },
+                    );
+                    cx.notify();
+                }
+            });
+            typed
+        }
+    }
+
+    fn render(&self) -> AnyElement {
         let field = |label: &'static str, id: &'static str, input: &Entity<InputState>| {
             div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .text_xs()
-                .text_color(cx.theme().muted_foreground)
-                .child(label)
+                .w_16()
+                .flex_none()
                 .child(Input::new(input).small().id(id).aria_label(label))
         };
-        let form = self.clone();
+        let [width, height] = &self.fields;
         div()
             .id("browser-viewport-size")
             .w_full()
             .flex()
-            .items_end()
+            .items_center()
             .gap_1p5()
-            .py_1()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(|_, _, cx| cx.stop_propagation())
-            .child(field("Width", "browser-viewport-width", &self.width))
-            .child(field("Height", "browser-viewport-height", &self.height))
-            .child(
-                Button::new("browser-apply-viewport")
-                    .small()
-                    .label("Apply")
-                    .on_click(move |_, _, cx| {
-                        cx.stop_propagation();
-                        form.apply(cx);
-                    }),
-            )
+            .child(div().flex_1().child("Size"))
+            .child(field("Viewport width", "browser-viewport-width", width))
+            .child("×")
+            .child(field("Viewport height", "browser-viewport-height", height))
             .into_any_element()
     }
 }
 
-fn custom_viewport(width: &str, height: &str) -> Option<BrowserViewport> {
-    let viewport = BrowserViewport::Custom {
-        width: design::whole_number(width)?.try_into().ok()?,
-        height: design::whole_number(height)?.try_into().ok()?,
-    };
-    viewport.valid().then_some(viewport)
+/// A whole number of points, as near to the typed one as a page can be.
+fn typed_side(text: &str) -> Option<u16> {
+    let side = design::whole_number(text)?.clamp(1, u64::from(MAX_BROWSER_VIEWPORT_SIDE));
+    u16::try_from(side).ok()
 }
 
 #[cfg(test)]
@@ -3053,20 +2986,17 @@ mod browser_tests {
     }
 
     #[test]
-    fn custom_browser_viewport_accepts_bounded_integer_pairs() {
-        assert_eq!(
-            custom_viewport(" 800 ", "600"),
-            Some(BrowserViewport::Custom {
-                width: 800,
-                height: 600
-            })
-        );
-        assert_eq!(
-            custom_viewport("799.5", "600"),
-            custom_viewport("800", "600")
-        );
-        for (width, height) in [("", "600"), ("0", "600"), ("800", "4097"), ("two", "600")] {
-            assert_eq!(custom_viewport(width, height), None);
+    fn a_typed_page_side_is_a_whole_number_a_page_can_have() {
+        for (typed, side) in [
+            (" 800 ", Some(800)),
+            ("0", Some(1)),
+            ("12.6", Some(13)),
+            ("99999", Some(MAX_BROWSER_VIEWPORT_SIDE)),
+            ("", None),
+            ("wide", None),
+            ("NaN", None),
+        ] {
+            assert_eq!(typed_side(typed), side, "{typed:?}");
         }
     }
 

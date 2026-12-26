@@ -656,13 +656,12 @@ impl WorkspacesView {
                             if let Some((_, _, pane)) = view.files.pdf()
                                 && pane.read(cx).owns_demand(&frame.demand)
                             {
-                                pane.update(cx, |pane, cx| pane.copy_frame(frame, window, cx));
+                                pane.update(cx, |pane, cx| pane.show_frame(frame, cx));
                             } else if let Some((_, canvas)) = &view.canvas {
-                                canvas.update(cx, |canvas, cx| {
-                                    canvas.copy_browser_frame(frame, window, cx)
-                                });
+                                canvas
+                                    .update(cx, |canvas, cx| canvas.show_browser_frame(frame, cx));
                             } else {
-                                let _ = frame.reply.send(Ok(frame.import.discard()));
+                                let _ = frame.reply.send(false);
                             }
                         }
                         worker::BrowserUpdate::Unavailable {

@@ -432,7 +432,10 @@ async fn discard_a_worktree(mut worker: Worker, source: &Path, project: &Path) {
         folder: folder.clone(),
         intent,
     };
-    let prepare = ask(WorktreeIntent::PrepareDiscard(vec![worktree.clone()]));
+    let prepare = ask(WorktreeIntent::PrepareDiscard(vec![(
+        worktree.clone(),
+        Default::default(),
+    )]));
     worker.requests.send(prepare).await.unwrap();
     let settled = worker
         .snapshots
@@ -453,7 +456,7 @@ async fn discard_a_worktree(mut worker: Worker, source: &Path, project: &Path) {
          Its 1 open panel will be closed.\n\
          WARNING: uncommitted changes here will be lost."
     );
-    let confirm = ask(WorktreeIntent::Confirm(confirmation, Default::default()));
+    let confirm = ask(WorktreeIntent::Confirm(confirmation));
     worker.requests.send(confirm).await.unwrap();
     let settled = worker
         .snapshots
@@ -600,7 +603,7 @@ async fn work_while_a_hook_waits(mut worker: Worker, source: &Path, project: &Pa
         .await;
     let asked = lifecycle(&asked).unwrap();
     assert_eq!(asked.error, None);
-    let confirm = WorktreeIntent::Confirm(asked.confirmation.clone().unwrap(), Default::default());
+    let confirm = WorktreeIntent::Confirm(asked.confirmation.clone().unwrap());
     worker.requests.send(ask(confirm)).await.unwrap();
     tokio::time::timeout(Duration::from_secs(15), async {
         while !held.exists() {

@@ -102,9 +102,9 @@ fn save_as_onto_a_taken_name_asks_before_it_replaces() {
 }
 
 #[test]
-fn closing_a_canvas_asks_for_each_unsaved_file_and_undo_restores_them() {
-    const CANVAS: &str = "Close this canvas?";
-    const FILES: [&str; 2] = ["one.txt", "two.txt"];
+fn closing_a_canvas_without_saving_drops_every_draft_and_undo_restores_the_files() {
+    const CANVAS: &str = "Close this canvas and its 2 panels?";
+    const WORK: &str = "Open work: 2 editors with unsaved edits.";
     let files = [("one.txt", "one\n"), ("two.txt", "two\n")];
     let mut app = App::start("canvas-unsaved", &files, None);
     let project = app.project();
@@ -148,28 +148,18 @@ fn closing_a_canvas_asks_for_each_unsaved_file_and_undo_restores_them() {
     let drafts = ["draft one\n", "draft two\n"];
     app.wait_for("both drafts", |app| (texts(app) == drafts).then_some(()));
 
-    // The last answer decides: Cancel keeps both, Don't Save closes both.
-    for last in ["Cancel", "Don't Save"] {
+    for answer in ["Cancel", "Close Without Saving"] {
         let tab = app.wait_element("AXRadioButton", "Canvas").center();
         app.press_at(MouseButton::Right, tab);
         app.click("AXMenuItem", "Close Panel");
-        app.wait_element("AXWindow", CANVAS);
-        app.click("AXButton", "Close");
-        let mut asked = Vec::new();
-        for answer in ["Don't Save", last] {
-            let question = app.wait_for("the question about a file", |app| {
-                FILES
-                    .map(|file| format!("Save changes to {file}?"))
-                    .into_iter()
-                    .find(|question| {
-                        !asked.contains(question) && app.find("AXWindow", question).is_some()
-                    })
-            });
-            app.click("AXButton", answer);
-            app.wait_gone("AXWindow", &question);
-            asked.push(question);
-        }
-        if last == "Cancel" {
+        app.wait_choices(
+            CANVAS,
+            Some(WORK),
+            &["Save and Close", "Close Without Saving", "Cancel"],
+        );
+        app.click("AXButton", answer);
+        app.wait_gone("AXWindow", CANVAS);
+        if answer == "Cancel" {
             app.wait_for("both drafts", |app| (texts(app) == drafts).then_some(()));
         }
     }

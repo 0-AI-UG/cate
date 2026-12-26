@@ -86,8 +86,8 @@ mod browser_tabs;
 #[cfg(test)]
 mod canvas_editor_test;
 pub(super) use browser_page::{
-    BrowserCanvasDemand, BrowserFrameImport, BrowserKeyboardFocus, BrowserUpdate, PagePicked,
-    PagePressed, PageStep, PageStroke,
+    BrowserCanvasDemand, BrowserFrameImport, BrowserKeyboardFocus, BrowserUpdate, GivenFiles,
+    PagePicked, PagePressed, PageStep, PageStroke,
 };
 #[cfg(test)]
 mod canvas_drop_test;
@@ -2716,6 +2716,8 @@ impl Owner {
                         .err()
                         .map(|error| format!("Could not open the local copy. {error}"));
                 }
+                let finished = browser_pages.take_finished_downloads();
+                browser.saved_here(browser_pages.downloads(), finished);
                 browser.reconcile(client);
                 if let Some(result) = client.take_terminal_action_result() {
                     if let Some(probe) = &mut terminal_startup_probe {
@@ -4442,6 +4444,9 @@ impl Owner {
                             }
                             BrowserIntent::ChangeHistory(change) => {
                                 browser.change_history(client, change);
+                            }
+                            BrowserIntent::Download(DownloadAction::CancelLocal(key)) => {
+                                browser_pages.cancel_download(key);
                             }
                             BrowserIntent::Download(action) => browser.download(client, action),
                         }

@@ -28,7 +28,8 @@ pub(super) struct Site {
 
 impl Site {
     /// Serves these paths. Each page gets the script above. A page that starts
-    /// with `!` misbehaves on its first visit, see `trouble`.
+    /// with `!` misbehaves on its first visit, see `trouble`. `!file <name>
+    /// <text>` is a file to save, and `!slow` one that stops halfway.
     pub(super) fn serve(pages: &'static [(&'static str, &'static str)]) -> Self {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let address = listener.local_addr().unwrap();
@@ -91,6 +92,23 @@ fn misbehave(mut stream: TcpStream, path: &str, trouble: &str, page: &str) {
     }
 }
 
+/// A file named by the site.
+fn attach(mut stream: TcpStream, file: &str, stops: bool) {
+    let (name, text) = file.split_once(' ').unwrap();
+    let length = text.len() * if stops { 2 } else { 1 };
+    let _ = write!(
+        stream,
+        "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n\
+         Content-Disposition: attachment; filename=\"{name}\"\r\n\
+         Content-Length: {length}\r\nConnection: close\r\n\r\n{text}"
+    );
+    if stops {
+        // Until the browser gives up.
+        let _ = stream.set_read_timeout(None);
+        let _ = stream.read(&mut [0]);
+    }
+}
+
 fn answer(
     mut stream: TcpStream,
     pages: &[(&str, &str)],
@@ -126,6 +144,12 @@ fn answer(
         }
     };
     heard.lock().unwrap().push(line);
+    if let Some((_, file)) = page
+        && let Some((way, file)) = file.split_once(' ')
+        && matches!(way, "!file" | "!slow")
+    {
+        return attach(stream, file, way == "!slow");
+    }
     let page = match page {
         Some((name, page)) => match page.strip_prefix('!') {
             Some(page) => {

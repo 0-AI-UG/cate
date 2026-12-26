@@ -80,6 +80,8 @@ pub use cate_foundation::WorkspaceOverlap;
 mod workspace;
 #[cfg(unix)]
 mod workspace_notifications;
+#[cfg(unix)]
+mod workspace_runtime;
 pub(crate) use workspace::TerminalWork;
 #[cfg(unix)]
 pub use workspace::{
@@ -99,6 +101,8 @@ pub use direct_identity::read_direct_host_key;
 mod direct_network;
 #[cfg(unix)]
 mod local_runtime;
+#[cfg(unix)]
+mod machine_runtime;
 #[cfg(unix)]
 mod repository;
 #[cfg(unix)]

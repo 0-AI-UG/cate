@@ -572,7 +572,8 @@ fn a_worktree_that_cannot_be_made_keeps_what_was_typed() {
 /// worktree and its branch.
 #[test]
 fn discarding_a_worktree_asks_about_unsaved_text_first() {
-    const QUESTION: &str = "Save changes to shared.txt?";
+    const QUESTION: &str = "Discard \u{201c}topic\u{201d}?";
+    const LOST: &str = "WARNING: 1 editor with unsaved edits will be lost.";
     let mut app = App::start("wt-draft", &[("shared.txt", "PRIMARY\n")], None);
     let project = app.project();
     // An Editor shows only files below the workspace folder.
@@ -600,10 +601,10 @@ fn discarding_a_worktree_asks_about_unsaved_text_first() {
         app.key("alt-cmd-w");
         app.open_row_menu("topic");
         app.click("AXMenuItem", DISCARD);
-        app.click("AXButton", "Discard");
         app.wait_element("AXWindow", QUESTION);
+        app.wait_labelled_part(LOST);
         if agreed {
-            app.click("AXButton", "Don't Save");
+            app.click("AXButton", "Discard");
             app.wait_gone("AXGroup", "topic");
             app.wait_for("the checkout to go", |_| (!topic.exists()).then_some(()));
         } else {
@@ -622,9 +623,11 @@ fn discarding_a_worktree_asks_about_unsaved_text_first() {
     );
 }
 
-/// Cancel keeps the worktree and its program; agreeing takes both.
+/// One question names the program: Cancel keeps it and the worktree, agreeing
+/// takes both.
 #[test]
 fn discarding_a_worktree_closes_its_terminal() {
+    const LOST: &str = "WARNING: 1 running program will be lost.";
     let mut app = App::start("wt-discard", &[("a.txt", "a\n")], None);
     let project = app.project();
     let topic = linked(&project, "topic");
@@ -637,10 +640,10 @@ fn discarding_a_worktree_closes_its_terminal() {
         app.key("alt-cmd-w");
         app.open_row_menu("topic");
         app.click("AXMenuItem", DISCARD);
-        app.wait_element("AXButton", "Cancel");
+        app.wait_element("AXWindow", "Discard \u{201c}topic\u{201d}?");
+        app.wait_labelled_part(LOST);
         if agreed {
             app.click("AXButton", "Discard");
-            app.answer_running();
             app.wait_gone("AXGroup", "topic");
             app.wait_for("the program to end", |_| (!runs(&pid)).then_some(()));
             assert!(!topic.exists());
@@ -656,13 +659,6 @@ fn discarding_a_worktree_closes_its_terminal() {
     app.key("cmd-z");
     app.wait_gone("AXButton", "Focus terminal");
     assert!(!topic.exists());
-}
-
-impl App {
-    /// Agrees to end the program that the question about its panel names.
-    fn answer_running(&mut self) {
-        self.click("AXButton", "Close");
-    }
 }
 
 /// The canvas color at half strength lies over the panel of another checkout,

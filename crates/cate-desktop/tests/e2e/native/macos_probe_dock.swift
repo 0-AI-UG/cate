@@ -470,8 +470,8 @@ extension MacOSProbeInput {
                     throw ProbeError("the selected Canvas tab offered no Close panel button")
                 }
                 try press(close, until: deadline, name: "Close Canvas containing the running terminal")
-                try await answerDockDialog("Delete All Panels", in: window, pid: pid, titled: "Close this canvas?",
-                                           offering: ["Move to Another Canvas", "Delete All Panels", "Cancel"], until: deadline)
+                try await answerDockDialog("Close All Panels", in: window, pid: pid, titled: "Close this canvas?",
+                                           offering: ["Move to Another Canvas", "Close All Panels", "Cancel"], until: deadline)
             }
             let directory = workspace.appendingPathComponent("dockcwd", isDirectory: true)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)

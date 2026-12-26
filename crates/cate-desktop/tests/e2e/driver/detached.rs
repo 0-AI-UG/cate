@@ -38,8 +38,7 @@ fn a_detached_window_saves_its_file_before_it_closes() {
     let window = app.detach("Untitled");
     app.driver.send(&DriverRequest::Close { window }).unwrap();
     app.wait_question(CLOSE, window, main);
-    app.click("AXButton", "OK");
-    app.click("AXButton", "Save");
+    app.click("AXButton", "Save and Close");
     app.wait_closed(window);
     assert!(fs::read_to_string(&file).unwrap().contains("draft"));
 }
@@ -53,16 +52,15 @@ fn a_detached_window_asks_about_its_running_program_itself() {
     // The tab is named after the program.
     let window = app.detach("sleep");
 
-    const RUNNING: &str = "\u{201c}sleep\u{201d} is still running. Close this terminal?";
+    const WORK: Option<&str> = Some("Open work: 1 running program.");
     for answer in ["Cancel", "Close"] {
         app.driver.send(&DriverRequest::Close { window }).unwrap();
         app.wait_question(CLOSE, window, main);
-        app.click("AXButton", "OK");
-        app.wait_question(RUNNING, window, main);
+        app.wait_choices(CLOSE, WORK, &["Close", "Cancel"]);
         assert!(runs(&pid));
         app.click("AXButton", answer);
         if answer == "Cancel" {
-            app.wait_gone("AXStaticText", RUNNING);
+            app.wait_gone("AXStaticText", CLOSE);
             assert!(runs(&pid));
         }
     }
