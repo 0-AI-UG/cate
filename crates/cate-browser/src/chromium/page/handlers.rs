@@ -7,7 +7,7 @@ use super::{
     load::Icon,
     requests::{Pending, message},
 };
-use cate_protocol::browser_host::{PAGE_FAVICON_SIDE, PageAsk};
+use cate_protocol::browser_host::{PAGE_FAVICON_SIDE, PageAsk, page_icon_allowed};
 use cef::{rc::Rc as _, *};
 use std::rc::Rc;
 
@@ -335,6 +335,35 @@ wrap_life_span_handler! {
     }
 }
 
+wrap_resource_request_handler! {
+    struct IconRequests;
+
+    impl ResourceRequestHandler {
+        /// Every address an icon is asked for at, so also where a redirect
+        /// leads, is one the page could have named. Chromium does not let a
+        /// redirect be rewritten to another origin, only the next request
+        /// be refused.
+        fn on_before_resource_load(
+            &self,
+            browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            _callback: Option<&mut Callback>,
+        ) -> ReturnValue {
+            let page = browser
+                .and_then(|browser| browser.main_frame())
+                .map(|frame| CefString::from(&frame.url()).to_string())
+                .unwrap_or_default();
+            match request {
+                Some(request) if page_icon_allowed(&page, &CefString::from(&request.url()).to_string()) => {
+                    ReturnValue::CONTINUE
+                }
+                _ => ReturnValue::CANCEL,
+            }
+        }
+    }
+}
+
 wrap_request_handler! {
     struct Requests {
         page: u64,
@@ -373,6 +402,19 @@ wrap_request_handler! {
                 page.open_link(&url);
             }
             1
+        }
+
+        fn resource_request_handler(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            _is_navigation: std::os::raw::c_int,
+            _is_download: std::os::raw::c_int,
+            _request_initiator: Option<&CefString>,
+            _disable_default_handling: Option<&mut std::os::raw::c_int>,
+        ) -> Option<ResourceRequestHandler> {
+            (request?.resource_type() == ResourceType::FAVICON).then(IconRequests::new)
         }
 
         fn on_certificate_error(

@@ -1,5 +1,6 @@
 use super::{browser_tabs::web_url, worker::BrowserCanvasDemand};
 use cate_model::{BrowserTab, PanelId};
+use cate_protocol::browser_host::page_icon_allowed;
 use gpui_kit::{
     AnyElement, App, Context, IntoElement, ObjectFit, RenderImage, Window, img, prelude::*, px,
 };
@@ -12,7 +13,8 @@ const BYTES: usize = SIDE as usize * SIDE as usize * 4;
 const RETAINED: usize = 64;
 
 /// Private Desktop frame metadata. A host must prove the observation's
-/// document identity and initiating and final origins before forwarding it.
+/// document identity and the icon's initiating and final addresses before
+/// forwarding it.
 pub(super) struct FaviconObservation {
     pub page_url: String,
     pub request_url: String,
@@ -23,10 +25,12 @@ pub(super) struct FaviconObservation {
 impl FaviconObservation {
     fn validate(self, expected: &str) -> Option<(Url, RgbaImage)> {
         let page = web_url(expected)?;
-        let origin = page.origin();
+        let allowed = |url: &str| {
+            web_url(url).is_some_and(|url| page_icon_allowed(page.as_str(), url.as_str()))
+        };
         if web_url(&self.page_url)? != page
-            || web_url(&self.request_url)?.origin() != origin
-            || web_url(&self.response_url)?.origin() != origin
+            || !allowed(&self.request_url)
+            || !allowed(&self.response_url)
             || self.rgba.len() != BYTES
         {
             return None;
@@ -195,26 +199,46 @@ mod tests {
     }
 
     #[test]
-    fn favicon_requires_the_exact_page_both_origins_and_a_bounded_bitmap() {
+    fn an_icon_is_https_of_any_origin_or_http_of_the_pages_own() {
+        let admitted = |page: &str, icon: &str| {
+            let mut request = observed();
+            request.page_url = page.into();
+            request.request_url = icon.into();
+            let mut response = observed();
+            response.page_url = page.into();
+            response.response_url = icon.into();
+            let both = [request, response].map(|icon| icon.validate(page).is_some());
+            assert_eq!(both[0], both[1]);
+            both[0]
+        };
+        let https = "https://example.test/view";
+        let http = "http://localhost:3000/view";
+        for (page, icon) in [
+            (https, "https://elsewhere.test/icon.png"),
+            (https, "https://example.test:444/icon.png"),
+            (http, "http://localhost:3000/icon.png"),
+            (http, "https://elsewhere.test/icon.png"),
+        ] {
+            assert!(admitted(page, icon), "{page} {icon}");
+        }
+        for (page, icon) in [
+            (https, "http://example.test/icon.png"),
+            (http, "http://localhost:3001/icon.png"),
+            (http, "http://127.0.0.1:3000/icon.png"),
+            (https, "https://user@example.test/icon.png"),
+            (https, "data:image/png;base64,"),
+        ] {
+            assert!(!admitted(page, icon), "{page} {icon}");
+        }
+    }
+
+    #[test]
+    fn favicon_requires_the_exact_page_and_a_bounded_bitmap() {
         let page = "https://example.test/view";
         let (_, image) = observed().validate(page).unwrap();
         assert_eq!(image.dimensions(), (SIDE, SIDE));
         assert_eq!(image.get_pixel(0, 0).0, [127, 0, 255, 255]);
         assert!(observed().validate("https://example.test/other").is_none());
-        for url in [
-            "http://example.test/icon.png",
-            "https://example.test:444/icon.png",
-            "https://elsewhere.test/icon.png",
-            "https://user@example.test/icon.png",
-            "data:image/png;base64,",
-        ] {
-            let mut request = observed();
-            request.request_url = url.into();
-            assert!(request.validate(page).is_none());
-            let mut response = observed();
-            response.response_url = url.into();
-            assert!(response.validate(page).is_none());
-        }
         let mut oversized = observed();
         oversized.rgba.push(0);
         assert!(oversized.validate(page).is_none());

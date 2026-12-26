@@ -12,7 +12,7 @@ use cate_protocol::{
     },
     browser_host::LoginCommand,
     browser_host::{
-        MAX_PAGE_SCROLL_DELTA, PageKey, PageKeyModifiers, PageMouse, PageMouseAction,
+        MAX_PAGE_SCROLL_DELTA, PageFilesUse, PageKey, PageKeyModifiers, PageMouse, PageMouseAction,
         PageMouseButton, PagePointer,
     },
 };
@@ -27,6 +27,12 @@ const AUTOMATION: &str = include_str!("automation.js");
 /// How long an action waits for its element to appear, enable and uncover.
 const ACTION_WAIT: Duration = Duration::from_secs(5);
 const POLL: Duration = Duration::from_millis(100);
+/// Two rendered frames, or 50 ms where the page renders none, as Electron
+/// waits to see whether an element stays where it is.
+const NEXT_FRAMES: &str = "new Promise(resolve => {
+    const timer = setTimeout(() => resolve(false), 50);
+    requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(timer); resolve(true); }));
+})";
 
 pub(super) fn is_semantic(action: &PageAction) -> bool {
     matches!(
@@ -71,6 +77,11 @@ struct Reply {
     width: Option<f64>,
     empty: Option<bool>,
     id: Option<u32>,
+}
+
+fn moved(before: &Reply, after: &Reply) -> bool {
+    let apart = |a: Option<f64>, b: Option<f64>| a.zip(b).is_some_and(|(a, b)| (a - b).abs() > 0.5);
+    apart(before.x, after.x) || apart(before.y, after.y)
 }
 
 fn invalid(message: &'static str) -> io::Error {
@@ -121,10 +132,32 @@ impl Page<'_> {
     ) -> io::Result<Result<Reply, PageScrollOutcome>> {
         let deadline = Instant::now() + within;
         loop {
-            let reply = match self.call(call, arguments.clone()).await? {
+            let mut reply = match self.call(call, arguments.clone()).await? {
                 Ok(reply) => reply,
                 Err(outcome) => return Ok(Err(outcome)),
             };
+            // As Electron, an element that still moves is not acted on.
+            if reply.ok && call == "locate" {
+                if let Err(outcome) = self
+                    .source
+                    .evaluate(self.launch, self.frame, NEXT_FRAMES.to_owned())
+                    .await?
+                {
+                    return Ok(Err(outcome));
+                }
+                let settled = match self.call(call, arguments.clone()).await? {
+                    Ok(settled) => settled,
+                    Err(outcome) => return Ok(Err(outcome)),
+                };
+                if settled.ok && moved(&reply, &settled) {
+                    reply.ok = false;
+                    reply.retry = true;
+                    (reply.x, reply.y) = (None, None);
+                    reply.message = "element-not-stable: the element is still moving".into();
+                } else {
+                    reply = settled;
+                }
+            }
             if reply.ok
                 || !(reply.retry || always_retry)
                 || Instant::now() >= deadline
@@ -405,12 +438,7 @@ pub(super) async fn upload(
     (width, height): (u16, u16),
     watched: &Watched,
 ) -> Answer {
-    let PageAction::Upload {
-        target,
-        drop: false,
-        ..
-    } = action
-    else {
+    let PageAction::Upload { target, drop, .. } = action else {
         return Ok(Err(PageScrollOutcome::Unavailable));
     };
     let page = Page {
@@ -419,6 +447,24 @@ pub(super) async fn upload(
         frame,
         watched,
     };
+    if drop {
+        let Some(target) = target else {
+            return Ok(Ok(failed("name the element to drop the files on")));
+        };
+        let at = match page.center(&target, width, height).await? {
+            Ok(Ok(at)) => at,
+            Ok(Err(message)) => return Ok(Ok(failed(message))),
+            Err(outcome) => return Ok(Err(outcome)),
+        };
+        watched.point(at);
+        let outcome = source
+            .give_files(launch, frame, PageFilesUse::Drop, at, files)
+            .await?;
+        return Ok(match outcome {
+            PageScrollOutcome::Applied => Ok(PageOperationResult::Done { result: None }),
+            outcome => Err(outcome),
+        });
+    }
     match page.controls(false).await? {
         Ok(Controls {
             control: Some(control),
@@ -740,7 +786,8 @@ pub(super) async fn run(
                     }
                     if Instant::now() >= deadline {
                         return Ok(Ok(failed(format!(
-                            "the click did not make it {wanted}; the page may have refused it"
+                            "browser-check-postcondition-failed: the click did not make it {wanted}; \
+                             the page may have refused it"
                         ))));
                     }
                     tokio::time::sleep(POLL).await;
@@ -804,9 +851,6 @@ pub(super) async fn run(
                 }
                 _ => failed("no alert, confirm or prompt is open on the page"),
             }
-        }
-        PageAction::Upload { .. } => {
-            failed("dropping workspace files onto the page is unavailable")
         }
         _ => return Ok(Err(PageScrollOutcome::Unavailable)),
     };

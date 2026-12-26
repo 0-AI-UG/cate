@@ -179,10 +179,7 @@ impl BrowserPages {
                 (demand.panel.clone(), demand.tab),
                 Instant::now() + super::AUTOMATION_DRAW_GRACE,
             );
-            let PageAction::Upload {
-                files, drop: false, ..
-            } = &driven.action
-            else {
+            let PageAction::Upload { files, .. } = &driven.action else {
                 continue;
             };
             let Some(client) = connection.client_mut() else {

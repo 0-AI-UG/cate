@@ -56,7 +56,7 @@ impl Pages {
     }
 
     /// Forgets what the page has said, so that the next `hear` waits for news.
-    fn forget(&mut self) {
+    pub(super) fn forget(&mut self) {
         self.site.heard();
         self.heard.clear();
     }

@@ -102,8 +102,6 @@ const A =
           return "cell";
         case "IFRAME":
           return "Iframe";
-        case "P":
-          return "paragraph";
         case "DIALOG":
           return "dialog";
         default:
@@ -114,7 +112,7 @@ const A =
     // Roles whose name is their text; their text is not listed again inside.
     const NAMED_BY_CONTENT = new Set([
       "link", "button", "heading", "option", "checkbox", "radio", "tab",
-      "menuitem", "cell", "columnheader", "listitem", "paragraph", "treeitem",
+      "menuitem", "cell", "columnheader", "listitem", "treeitem",
     ]);
     const labelText = (element) => {
       const labels = element.labels ? Array.from(element.labels) : [];
@@ -161,6 +159,8 @@ const A =
       const expanded = element.getAttribute("aria-expanded");
       if (expanded === "true") list.push("expanded");
       if (expanded === "false") list.push("collapsed");
+      const level = element.getAttribute("aria-level");
+      if (kind !== "heading" && level) list.push("level=" + level);
       if (document.activeElement === element) list.push("focused");
       if (element.tagName === "INPUT" && element.type === "file") {
         list.push(element.multiple ? "file input, multiple" : "file input");
@@ -217,6 +217,8 @@ const A =
           childDepth = depth + 1;
           named = named || NAMED_BY_CONTENT.has(kind);
         }
+        // A label's words are already the name of its control.
+        named = named || (element.tagName === "LABEL" && !!element.control && !hidden(element.control));
         if (element.tagName === "SELECT") {
           for (const option of element.options) visit(option, "option", childDepth);
           return;
@@ -356,7 +358,8 @@ const A =
         const y = rect.top + rect.height / 2;
         const top = document.elementFromPoint(x, y);
         if (top && top !== element && !element.contains(top) && !top.contains(element)) {
-          return fail("element " + idOf(element) + " is covered by " + describeElement(top), true);
+          return fail("element " + idOf(element) + " is covered by " + describeElement(top) +
+            "; close or dismiss it (a dialog, banner or menu), then retry", true);
         }
         return ok({ x, y, width: innerWidth });
       },

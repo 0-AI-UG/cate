@@ -1,6 +1,6 @@
 //! Loading an address and what comes of it.
 use super::{Page, handlers::IconArrived, same_place};
-use cate_protocol::browser_host::{PageLoad, ProbeFrameStatus};
+use cate_protocol::browser_host::{PageLoad, ProbeFrameStatus, page_icon_allowed};
 use cef::{
     Errorcode, ImplBrowser, ImplBrowserHost, ImplFrame, ImplTask, ImplTaskManager,
     ImplUnresponsiveProcessCallback, PaintElementType, Task, ThreadId, UnresponsiveProcessCallback,
@@ -277,7 +277,7 @@ impl Page {
 
     pub(super) fn icons(&self, urls: Vec<String>) {
         let page = self.state().address.clone();
-        let icon = urls.into_iter().find(|url| url.starts_with("http"));
+        let icon = urls.into_iter().find(|url| page_icon_allowed(&page, url));
         let (Some(url), Some(host)) = (icon, self.host()) else {
             return;
         };

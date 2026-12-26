@@ -410,6 +410,18 @@ pub fn valid_page_navigation_url(url: &str) -> bool {
         })
 }
 
+/// The icons a page may name for its tab, and be redirected to: any https
+/// address, or http of the page's own origin, for a local server. Both are
+/// addresses as a browser writes them.
+pub fn page_icon_allowed(page: &str, icon: &str) -> bool {
+    fn authority(url: &str) -> Option<&str> {
+        url.strip_prefix("http://")?.split(['/', '?', '#']).next()
+    }
+    valid_page_navigation_url(icon)
+        && (icon.starts_with("https://")
+            || authority(page).is_some_and(|page| authority(icon) == Some(page)))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PageFrameRequest {
     pub navigation: u64,

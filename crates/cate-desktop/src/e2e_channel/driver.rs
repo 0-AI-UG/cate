@@ -80,6 +80,10 @@ pub enum DriverRequest {
     Key(String),
     /// Typed text for the key window, one key press per character.
     Text(String),
+    /// Composes this text in the first responder, as an input method does.
+    Mark(String),
+    /// The input method's final text for what it composed.
+    Insert(String),
     /// Presses the window's close button.
     Close {
         window: isize,
@@ -138,6 +142,12 @@ pub enum DriverRequest {
     },
     /// The web page drawn at this point, and its color there.
     Page {
+        window: isize,
+        x: f64,
+        y: f64,
+    },
+    /// The colors of the areas drawn over the web page at this point.
+    Over {
         window: isize,
         x: f64,
         y: f64,
@@ -456,6 +466,15 @@ impl DriverClient {
     ) -> io::Result<Option<(DrawnPicture, String)>> {
         match self.request(&DriverRequest::Page { window, x, y })? {
             DriverReply::Page(page) => Ok(page),
+            reply => Err(unexpected(&reply)),
+        }
+    }
+
+    /// The colors of what is drawn over the page at this point, the lowest
+    /// first; none when nothing covers it there. Fails without a page there.
+    pub fn over(&mut self, window: isize, (x, y): (f64, f64)) -> io::Result<Vec<String>> {
+        match self.request(&DriverRequest::Over { window, x, y })? {
+            DriverReply::Colors(colors) => Ok(colors),
             reply => Err(unexpected(&reply)),
         }
     }
