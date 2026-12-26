@@ -1,5 +1,5 @@
 use super::phase2_desktop_app_opening::{
-    open_after_trust, start_fixture_runtime, start_fixture_runtime_with,
+    open_after_trust, start_fixture_runtime,
 };
 use super::*;
 use crate::native_ui::files_session::FilesScreen;
@@ -350,11 +350,12 @@ async fn a_launch_keeps_the_workspaces_that_ran_on_and_starts_none() {
         let running = fixture.root().join("p").canonicalize().unwrap();
         let ended = fixture.root().join("ended").canonicalize().unwrap();
         let mut device = lifecycle_test::fixture_device(fixture.root(), data.clone()).await;
-        let mut runtimes = Vec::new();
+        // It waits minutes for a client that dropped, so only leaving on
+        // purpose ends what is open.
+        let _daemon = cate_test_support::FixtureDaemon::start(&data, |_| {})
+            .await
+            .unwrap();
         for root in [&running, &ended] {
-            // Long, so that only leaving on purpose ends them.
-            let options = ["--idle-timeout-seconds".as_ref(), "60".as_ref()];
-            runtimes.push(start_fixture_runtime_with(fixture.root(), root, &data, &options).await);
             let workspaces = device.workspaces();
             let mut opened = Box::pin(workspaces.open(root)).await.unwrap();
             let listed = DesktopWorkspace::Local(root.clone());
@@ -376,9 +377,10 @@ async fn a_launch_keeps_the_workspaces_that_ran_on_and_starts_none() {
             client.stop();
             client.persist().await.unwrap();
         }
-        let mut gone = runtimes.pop().unwrap();
-        gone.kill().unwrap();
-        gone.wait().await.unwrap();
+        let here = device.workspaces().running_here();
+        here.stop(cate_desktop::RunningAt::Here(&ended))
+            .await
+            .unwrap();
 
         let before = device.workspaces().history().list().await.unwrap();
         let (_requests, incoming) = mpsc::channel(8);
@@ -427,8 +429,10 @@ async fn a_launch_keeps_the_workspaces_that_ran_on_and_starts_none() {
         };
         let (finished, ()) = tokio::join!(Box::pin(owner.drive(device.workspaces())), actions);
         finished.unwrap();
-        // Quitting left the last client's workspace: its runtime ends.
-        assert!(runtimes.pop().unwrap().wait().await.unwrap().success());
+        // Quitting left the last client's workspace: it closes.
+        while !here.list().await.unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
         assert!(device.finish_exit().await.unwrap().is_empty());
     })
     .await

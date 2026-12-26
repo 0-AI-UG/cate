@@ -134,7 +134,7 @@ fn choosing_another_workspace_leaves_the_one_that_opens() {
 
     // A workspace that does not answer says so and can be left too.
     signal(&beside.engine, "-STOP");
-    app.click("AXButton", "Open Elsewhere");
+    app.open_folder(&beside.folder);
     app.wait_element("AXGroup", "Opening workspace");
     app.click_row(&project);
     app.wait_element("AXGroup", "Open a surface");
