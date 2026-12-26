@@ -4,7 +4,8 @@
 
 use super::{bridge::Bridge, words};
 use cate_client::{
-    ComputerState, ComputerTarget, Computers, ComputersFile, forget_warning, pairing_invitation,
+    ComputerState, ComputerTarget, Computers, ComputersFile, Redial, forget_warning, lost,
+    pairing_invitation,
 };
 use cate_protocol::{
     ClientDeclaration, Compatibility, VersionInfo,
@@ -35,11 +36,6 @@ const DOCUMENT: &str = "computers";
 const PAIRING: Duration = Duration::from_secs(20);
 /// How long the app looks for a computer on this network.
 const BROWSE: Duration = Duration::from_millis(1500);
-/// The wait before the first redial of a computer that is down, and the most
-/// it grows to.
-const FIRST_REDIAL: Duration = Duration::from_millis(500);
-const MAX_REDIAL: Duration = Duration::from_secs(30);
-
 /// What a task of this list found out.
 pub(super) enum Update {
     Followed {
@@ -373,41 +369,45 @@ async fn follow(
             })
             .is_ok()
     };
-    let mut wait = FIRST_REDIAL;
+    let mut redial = Redial::default();
     let mut last_seen = None;
     loop {
         if !tell(News::State(ComputerState::Connecting)) {
             return;
         }
         let before = last_seen;
-        let ended = watch_list(&endpoint, declaration.clone(), &tell, &mut last_seen).await;
-        // What was asked while this dial or connection lasted is answered.
+        // What is asked while this dial fails is still to be done.
         asked.mark_unchanged();
-        if last_seen != before {
-            wait = FIRST_REDIAL;
+        let ended = watch_list(&endpoint, declaration.clone(), &tell, &mut last_seen).await;
+        let reached = last_seen != before;
+        // A connection that worked answered what was asked while it lasted.
+        if reached {
+            asked.mark_unchanged();
         }
+        let wait = redial.after(reached);
         let news = match ended {
             Ok((version, newer)) => News::Incompatible { version, newer },
-            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
-                News::State(ComputerState::Refused {
+            Err(error) => {
+                let mut state = lost(&error, last_seen, || ComputerState::Refused {
                     message: error.to_string(),
                     unpaired: true,
-                })
-            }
-            Err(error) => News::State(ComputerState::Offline {
-                last_seen,
+                });
                 // Only the words written for people.
-                error: (error.kind() == io::ErrorKind::NetworkUnreachable)
-                    .then(|| error.to_string()),
-            }),
+                if let ComputerState::Offline { error: words, .. } = &mut state
+                    && error.kind() != io::ErrorKind::NetworkUnreachable
+                {
+                    *words = None;
+                }
+                News::State(state)
+            }
         };
         if !tell(news) {
             return;
         }
         match tokio::time::timeout(wait, asked.changed()).await {
             Ok(Err(_)) => return,
-            Ok(Ok(())) => wait = FIRST_REDIAL,
-            Err(_) => wait = (wait * 2).min(MAX_REDIAL),
+            Ok(Ok(())) => redial = Redial::default(),
+            Err(_) => {}
         }
     }
 }

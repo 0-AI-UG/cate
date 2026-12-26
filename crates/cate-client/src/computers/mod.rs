@@ -6,6 +6,7 @@
 mod list;
 mod pairing;
 mod placement;
+mod redial;
 mod target;
 mod warnings;
 
@@ -16,6 +17,7 @@ pub use pairing::{NOT_A_PAIRING_CODE, pairing_invitation};
 pub use placement::{
     ComputerState, RECONNECT_GRACE, placement_changes_at, reachable, reconnecting,
 };
+pub use redial::{Redial, lost};
 pub use target::{
     ComputerKind, ComputerTarget, THIS_COMPUTER, computer_of, id_on_computer, paired_key,
     workspace_id_on,
