@@ -75,8 +75,8 @@ async fn workspace_presence_shares_exact_focus_and_retires_old_attachments() {
                 let mut peer = LocalDocumentSession::new(ClientId::new("presence-peer").unwrap());
                 peer.enable_trust().unwrap();
                 peer.enable_presence().unwrap();
-                peer.connect(
-                    &paths.socket(),
+                peer.connect_to(
+                    crate::native_ui::worker::lifecycle_test::served(&paths),
                     ClientDeclaration {
                         public_key: key,
                         name: "Fixture collaborator".into(),
@@ -209,8 +209,8 @@ async fn workspace_presence_shares_exact_focus_and_retires_old_attachments() {
                 observer.enable_trust().unwrap();
                 observer.enable_presence().unwrap();
                 observer
-                    .connect(
-                        &paths.socket(),
+                    .connect_to(
+                        crate::native_ui::worker::lifecycle_test::served(&paths),
                         ClientDeclaration {
                             public_key: vec![19],
                             name: "Reopen observer".into(),

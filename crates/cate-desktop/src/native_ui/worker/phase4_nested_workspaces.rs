@@ -1,4 +1,4 @@
-use super::{phase2_desktop_app_opening::open_after_trust, *};
+use super::{lifecycle_test::open_folders, phase2_desktop_app_opening::open_after_trust, *};
 use crate::native_ui::connection_problem;
 
 struct OverlapRun {
@@ -25,7 +25,6 @@ async fn request_overlap(enclosing: bool) -> OverlapRun {
         let data_root = fixture.root().join("d");
         let data = DataPaths::new(&data_root).unwrap();
         let active = WorkspacePaths::new(&active_path, &data).unwrap();
-        let blocked_paths = WorkspacePaths::new(&requested, &data).unwrap();
         let original = DesktopWorkspace::Local(active.workspace().to_owned());
         let mut device = fixture_device(fixture.root(), data_root).await;
         let (requests, incoming) = mpsc::channel(8);
@@ -56,7 +55,8 @@ async fn request_overlap(enclosing: bool) -> OverlapRun {
                 .unwrap();
             open_after_trust(&requests, &mut snapshots, active_path, None, true).await;
             let epoch = synchronized_epoch(&snapshots.borrow(), &original).unwrap();
-            assert!(active.socket().exists());
+            let served = [active.workspace().to_str().unwrap().to_owned()];
+            assert_eq!(open_folders(&active).await, served);
             requests.send(Request::Open(requested.clone())).await.unwrap();
             let active_request = tokio::time::timeout(
                 Duration::from_secs(2),
@@ -83,8 +83,7 @@ async fn request_overlap(enclosing: bool) -> OverlapRun {
                 requests.send(Request::Open(requested)).await.unwrap();
                 wait_for_refusal(&mut snapshots, &blocked).await
             };
-            assert!(!blocked_paths.socket().exists());
-            assert!(active.socket().exists());
+            assert_eq!(open_folders(&active).await, served);
 
             let after_action = if enclosing {
                 requests
@@ -120,7 +119,7 @@ async fn request_overlap(enclosing: bool) -> OverlapRun {
             };
             let same_runtime = synchronized_epoch(&after_action, &original)
                 .is_some_and(|new_epoch| new_epoch == epoch);
-            assert!(active.socket().exists());
+            assert_eq!(open_folders(&active).await, served);
             shutdown.send_replace(true);
             OverlapRun {
                 active,
