@@ -896,7 +896,6 @@ mod tests {
             waits::<rpc::MergeWorktree>(),
             waits::<rpc::UpdateWorktree>(),
             waits::<rpc::OpenPullRequestWorktree>(),
-            waits::<rpc::ReadWorktreeBases>(),
             waits::<rpc::StartWorktree>(),
             waits::<rpc::PublishBranch>(),
             waits::<rpc::CreatePullRequest>(),

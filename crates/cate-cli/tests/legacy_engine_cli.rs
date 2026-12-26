@@ -350,7 +350,7 @@ mod caller {
         use std::{io::Write, process::Stdio};
 
         let address = fixture.0.join("s");
-        let token = CallerToken::from_bytes([32; 32]);
+        let token = CallerToken::new(&"0".repeat(32), [32; 32]).unwrap();
         let mut command = Command::new(env!("CARGO_BIN_EXE_cate"));
         command
             .args(arguments)
@@ -440,7 +440,12 @@ mod caller {
             .arg("agent-hook")
             .env_clear()
             .env("CATE_SOCKET", "/nonexistent/cate.sock")
-            .env("CATE_TOKEN", CallerToken::from_bytes([32; 32]).as_str())
+            .env(
+                "CATE_TOKEN",
+                CallerToken::new(&"0".repeat(32), [32; 32])
+                    .unwrap()
+                    .as_str(),
+            )
             .env("CATE_HOOK_PROVIDER", "kiro")
             .stdin(std::process::Stdio::null())
             .output()

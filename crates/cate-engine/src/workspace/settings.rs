@@ -146,17 +146,6 @@ impl SettingsView {
             .unwrap_or(true)
     }
 
-    /// Whether discarding a worktree closes its panels
-    /// (`closeWorktreePanelsOnDelete`); otherwise they move to the primary.
-    pub(crate) fn close_worktree_panels(&self) -> bool {
-        self.0
-            .borrow()
-            .values
-            .get("closeWorktreePanelsOnDelete")
-            .and_then(Value::as_bool)
-            .unwrap_or(true)
-    }
-
     /// The workspace default shell (`defaultShellPath`); empty means the
     /// runtime's resolved shell.
     pub(crate) fn default_shell_path(&self) -> Option<std::path::PathBuf> {
@@ -669,13 +658,10 @@ mod tests {
         // baseline without a conflict.
         assert!(settings.refresh_external().await.unwrap());
         assert_eq!(settings.state.borrow().revision, 1);
-        settings
-            .set(set("closeWorktreePanelsOnDelete", json!(false)))
-            .await
-            .unwrap();
+        settings.set(set("cliEnabled", json!(false))).await.unwrap();
         let stored: Value = serde_json::from_slice(&fs::read(fixture.path()).unwrap()).unwrap();
         assert_eq!(stored["defaultShellPath"], json!("/bin/b"));
-        assert_eq!(stored["closeWorktreePanelsOnDelete"], json!(false));
+        assert_eq!(stored["cliEnabled"], json!(false));
     }
 
     #[tokio::test]

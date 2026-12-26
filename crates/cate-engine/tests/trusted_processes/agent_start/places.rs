@@ -330,12 +330,27 @@ fn an_agent_starts_in_an_idle_terminal_or_a_new_worktree_and_never_in_a_busy_one
 #[test]
 fn a_worktree_made_for_an_agent_that_cannot_start_is_removed_again() {
     run(async {
-        let mut places = Places::open(&[], true).await;
+        let mut places = Places::open(&["idle"], true).await;
         let refused = places
             .cate(&["agent", "start", "--new-worktree", "side-work", "task"])
             .await
             .unwrap_err();
         assert!(refused.contains("could not start"), "{refused}");
+        // A terminal that was lent to the agent is not closed with it.
+        let lent = [
+            "agent",
+            "start",
+            "--panel",
+            "idle",
+            "--new-worktree",
+            "side-work",
+            "task",
+        ];
+        let refused = places.cate(&lent).await.unwrap_err();
+        assert!(refused.contains("could not start"), "{refused}");
+        let document = places.document().await.document;
+        let idle = &document.panels[&PanelId::new("idle").unwrap()];
+        assert_eq!(idle.worktree, None);
         assert!(!places.workspace.join(".cate/worktrees/side-work").exists());
         assert_eq!(
             git(

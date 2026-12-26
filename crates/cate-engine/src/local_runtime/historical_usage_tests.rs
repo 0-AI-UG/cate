@@ -136,7 +136,7 @@ async fn historical_codex_usage_scopes_real_worktree_and_revalidates_git_and_tru
         .unwrap();
     let linked = trust
         .create_worktree(
-            &runtime.document.handle,
+            runtime.document_handle(),
             CreateWorktreeRequest {
                 name: "historical-usage".into(),
                 commit: git(&["rev-parse", "HEAD"]),

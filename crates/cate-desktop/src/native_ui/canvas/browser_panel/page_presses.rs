@@ -1,13 +1,18 @@
 //! The keys of a web page that are more than typed text: what a keystroke is
 //! in the DOM, the clipboard it may use and what the app does with a key the
 //! page leaves alone.
+use super::page_requests::{page_takes, say_too_much};
 use super::{BrowserCanvasDemand, WorkspaceCanvas, page_key};
-use crate::native_ui::worker::{PagePressed, PageStroke, Request};
+use crate::native_ui::worker::{GivenFiles, PagePicked, PagePressed, PageStroke, Request};
 use cate_model::PanelId;
 use cate_protocol::browser_host::{
-    MAX_PAGE_CLIPBOARD_BYTES, PageEditCommand, PageKey, PageKeyModifiers, PageKeyPress, PageKeyUse,
+    MAX_PAGE_CLIPBOARD_BYTES, MAX_PAGE_FILES_BYTES, PageEditCommand, PageFilesUse, PageKey,
+    PageKeyModifiers, PageKeyPress, PageKeyUse,
 };
-use gpui_kit::{Action, App, ClipboardItem, Context, Keystroke, Modifiers, PromptLevel, Window};
+use gpui_kit::{
+    Action, App, ClipboardEntry, ClipboardItem, Context, Keystroke, Modifiers, PromptLevel, Window,
+};
+use std::sync::Arc;
 use tokio::sync::oneshot;
 
 const PASTE_TOO_LARGE: &str = "The copied text is too long to paste into a web page.";
@@ -195,6 +200,24 @@ fn after_press(
     }
 }
 
+/// The files or the picture the person copied last.
+fn copied_files(item: &ClipboardItem) -> Option<(PageFilesUse, GivenFiles)> {
+    item.entries().iter().find_map(|entry| match entry {
+        ClipboardEntry::ExternalPaths(paths) => Some((
+            PageFilesUse::Paste,
+            GivenFiles::Paths(paths.paths().to_vec()),
+        )),
+        ClipboardEntry::Image(image) => Some((
+            PageFilesUse::PastePicture,
+            GivenFiles::Picture(
+                image.format.mime_type().rsplit('/').next()?.to_owned(),
+                Arc::new(image.bytes.clone()),
+            ),
+        )),
+        ClipboardEntry::String(_) => None,
+    })
+}
+
 fn say(message: &str, window: &mut Window, cx: &mut App) {
     drop(window.prompt(PromptLevel::Warning, message, None, &["OK"], cx));
 }
@@ -240,7 +263,22 @@ impl WorkspaceCanvas {
         cx: &mut Context<Self>,
     ) {
         if press.pastes() {
-            let text = cx.read_from_clipboard().and_then(|item| item.text());
+            let copied = cx.read_from_clipboard();
+            if let Some((used, files)) = copied.as_ref().and_then(copied_files) {
+                if !match &files {
+                    GivenFiles::Paths(paths) => page_takes(paths),
+                    GivenFiles::Picture(_, bytes) => bytes.len() <= MAX_PAGE_FILES_BYTES,
+                } {
+                    return say_too_much(window, cx);
+                }
+                let _ = self.requests.try_send(Request::BrowserPageAnswer {
+                    folder: self.folder.clone(),
+                    demand: demand.clone(),
+                    id: 0,
+                    picked: PagePicked::Given(used, (0, 0), files),
+                });
+            }
+            let text = copied.and_then(|item| item.text());
             if text
                 .as_ref()
                 .is_some_and(|text| text.len() > MAX_PAGE_CLIPBOARD_BYTES)

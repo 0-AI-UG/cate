@@ -2582,12 +2582,13 @@ impl TrustHandle {
                         return Err(TrustedProcessError::Closing);
                     }
                     let (token, credential) =
-                        Credential::mint(scope).map_err(TrustedProcessError::Io)?;
+                        Credential::mint(inner._endpoint.paths().runtime_id(), scope)
+                            .map_err(TrustedProcessError::Io)?;
                     // The child gets only these actual runtime values, even
                     // when the explicit native caller supplied stale ones.
                     spec.environment.insert(
                         OsString::from("CATE_SOCKET"),
-                        inner._endpoint.paths().socket().into_os_string(),
+                        inner._endpoint.caller_socket().as_os_str().to_owned(),
                     );
                     spec.environment
                         .insert(OsString::from("CATE_TOKEN"), OsString::from(token.as_str()));

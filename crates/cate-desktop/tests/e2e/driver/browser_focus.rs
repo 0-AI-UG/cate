@@ -24,9 +24,18 @@ impl App {
         self.key("enter");
     }
 
-    /// A page that moves by itself: another client sends its only Browser on,
-    /// and this waits until the app shows the new address.
+    /// A page that moves by itself: this waits until the app shows the new
+    /// address.
     fn page_goes_to(&mut self, url: &str) {
+        self.send_page_to(url);
+        self.wait_for(&format!("the app to show {url}"), |app| {
+            app.find(ADDRESS.0, ADDRESS.1)
+                .filter(|field| field.value == url)
+        });
+    }
+
+    /// Another client sends the only Browser on.
+    pub(super) fn send_page_to(&mut self, url: &str) {
         self.as_client(async |client| {
             let (id, tab) = browser(client).unwrap();
             let operation = BrowserTabOperation::Navigate {
@@ -43,10 +52,6 @@ impl App {
             while browser(client).is_none_or(|(_, tab)| tab.2 != url) {
                 client.step().await.unwrap();
             }
-        });
-        self.wait_for(&format!("the app to show {url}"), |app| {
-            app.find(ADDRESS.0, ADDRESS.1)
-                .filter(|field| field.value == url)
         });
     }
 }

@@ -799,21 +799,6 @@ import Vision
         return try output.fileHandleForReading.read(upToCount: 4096) ?? Data()
     }
 
-    static func selectRepositoryWorktree(_ label: String, app: AXUIElement, pid: Int32,
-                                         until deadline: ContinuousClock.Instant) async throws {
-        let row = try await desktopControl(label, role: kAXButtonRole, app: app, pid: pid,
-                                           until: deadline, activate: true)
-        try press(row.element, until: deadline, name: label)
-        let _: Bool = try await waitFor(
-            until: min(deadline, ContinuousClock().now.advanced(by: .seconds(8))),
-            failure: "the Repository did not finish selecting \(label)"
-        ) {
-            guard let window = focusedWindow(app, pid: pid), CFEqual(window, row.window),
-                  try unique(in: window, pid: pid, role: kAXButtonRole, label: label) == nil else { return nil }
-            return true
-        }
-    }
-
     static func verifyFiles(pid: Int32, report: URL, workspace: URL) async throws {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: .seconds(140))

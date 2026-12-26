@@ -267,7 +267,6 @@ enum Command {
     /// cover; those stay.
     ReleaseWorktreePanels {
         worktree: WorktreeId,
-        close: bool,
         agreed: BTreeMap<PanelId, Discard>,
         commit: bool,
         reply: oneshot::Sender<Result<BTreeSet<PanelId>, CommandError>>,
@@ -826,31 +825,28 @@ impl DocumentHandle {
     }
 
     /// Which panels of `worktree` hold a running program or unsaved edits that
-    /// `agreed` does not cover, if they were closed, or moved without `close`.
+    /// `agreed` does not cover, if they were closed.
     pub(crate) async fn check_worktree_panels(
         &self,
         worktree: &WorktreeId,
-        close: bool,
         agreed: &BTreeMap<PanelId, Discard>,
     ) -> Result<BTreeSet<PanelId>, CommandError> {
-        self.worktree_panels(worktree, close, agreed, false).await
+        self.worktree_panels(worktree, agreed, false).await
     }
 
-    /// Close or move the panels of `worktree`, whose checkout is gone. Answers
+    /// Close the panels of `worktree`, whose checkout is gone. Answers
     /// those that stay because they gained work `agreed` does not cover.
     pub(crate) async fn release_worktree_panels(
         &self,
         worktree: &WorktreeId,
-        close: bool,
         agreed: &BTreeMap<PanelId, Discard>,
     ) -> Result<BTreeSet<PanelId>, CommandError> {
-        self.worktree_panels(worktree, close, agreed, true).await
+        self.worktree_panels(worktree, agreed, true).await
     }
 
     async fn worktree_panels(
         &self,
         worktree: &WorktreeId,
-        close: bool,
         agreed: &BTreeMap<PanelId, Discard>,
         commit: bool,
     ) -> Result<BTreeSet<PanelId>, CommandError> {
@@ -859,7 +855,6 @@ impl DocumentHandle {
             let (reply, receive) = oneshot::channel();
             self.enqueue_mutation(Command::ReleaseWorktreePanels {
                 worktree: worktree.clone(),
-                close,
                 agreed: agreed.clone(),
                 commit,
                 reply,
@@ -1165,13 +1160,12 @@ impl Owner {
     fn release_worktree_panels(
         &mut self,
         worktree: &WorktreeId,
-        close: bool,
         mut agreed: BTreeMap<PanelId, Discard>,
         commit: bool,
     ) -> Result<BTreeSet<PanelId>, CommandError> {
         use crate::repository::worktrees::discard::panel_operations;
         let document = &self.state.document;
-        let (_, retired) = panel_operations(document, worktree, close, &BTreeSet::new());
+        let (_, retired) = panel_operations(document, worktree, &BTreeSet::new());
         let newer: BTreeSet<_> = self
             .guard
             .close_blockers(document, &retired)
@@ -1184,7 +1178,7 @@ impl Owner {
             })
             .map(|blocker| blocker.panel)
             .collect();
-        let (operations, retired) = panel_operations(document, worktree, close, &newer);
+        let (operations, retired) = panel_operations(document, worktree, &newer);
         if operations.is_empty() {
             return Ok(newer);
         }
@@ -2006,8 +2000,8 @@ impl Owner {
                             if result.is_ok() { due = None; }
                             let _ = reply.send(result);
                         }
-                        Some(Command::ReleaseWorktreePanels { worktree, close, agreed, commit, reply }) => {
-                            let result = self.release_worktree_panels(&worktree, close, agreed, commit);
+                        Some(Command::ReleaseWorktreePanels { worktree, agreed, commit, reply }) => {
+                            let result = self.release_worktree_panels(&worktree, agreed, commit);
                             if commit && result.is_ok() {
                                 due.get_or_insert(Instant::now() + FLUSH_DELAY);
                             }

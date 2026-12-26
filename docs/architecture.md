@@ -242,7 +242,7 @@ reports success, and a gate that is not implemented fails.
 
 | Module | Owns |
 |---|---|
-| `local_runtime`, `runtime`, `server` | Composition, the endpoint and its connections |
+| `local_runtime`, `machine_daemon`, `runtime`, `server` | Composition, the machine's workspaces, endpoints and connections |
 | `workspace/document` | Order, checks and persistence of the document |
 | `workspace/trust` | The trust gate, agent processes, prompts, recorded edits |
 | `workspace/files`, `text_buffers`, `file_rpc` | Files, search, and one shared buffer per open file |

@@ -1,7 +1,9 @@
 //! What Chromium calls about a page. Each callback only knows the page's key,
 //! as Chromium may keep it longer than the page.
 use super::{
-    Page, get,
+    Page,
+    downloads::Saves,
+    get,
     load::Icon,
     requests::{Pending, message},
 };
@@ -55,10 +57,10 @@ wrap_client! {
             Some(NoMenu::new())
         }
         fn permission_handler(&self) -> Option<PermissionHandler> {
-            Some(NoPermission::new())
+            Some(Permissions::new())
         }
         fn download_handler(&self) -> Option<DownloadHandler> {
-            Some(NoDownload::new())
+            Some(Saves::new(self.page))
         }
     }
 }
@@ -558,8 +560,20 @@ wrap_context_menu_handler! {
     }
 }
 
+/// As in the Electron app: a page inside another may use its own cookies, and
+/// one page may save several files, which nothing opens. The rest is refused.
+fn allowed(requested: u32) -> bool {
+    let granted = [
+        sys::cef_permission_request_types_t::CEF_PERMISSION_TYPE_STORAGE_ACCESS,
+        sys::cef_permission_request_types_t::CEF_PERMISSION_TYPE_MULTIPLE_DOWNLOADS,
+    ]
+    .into_iter()
+    .fold(0, |granted, one| granted | one as u32);
+    requested != 0 && requested & !granted == 0
+}
+
 wrap_permission_handler! {
-    struct NoPermission {}
+    struct Permissions {}
 
     impl PermissionHandler {
         fn on_request_media_access_permission(
@@ -581,28 +595,17 @@ wrap_permission_handler! {
             _browser: Option<&mut Browser>,
             _prompt_id: u64,
             _requesting_origin: Option<&CefString>,
-            _requested_permissions: u32,
+            requested_permissions: u32,
             callback: Option<&mut PermissionPromptCallback>,
         ) -> std::os::raw::c_int {
             if let Some(callback) = callback {
-                callback.cont(PermissionRequestResult::DENY);
+                callback.cont(if allowed(requested_permissions) {
+                    PermissionRequestResult::ACCEPT
+                } else {
+                    PermissionRequestResult::DENY
+                });
             }
             1
-        }
-    }
-}
-
-wrap_download_handler! {
-    struct NoDownload {}
-
-    impl DownloadHandler {
-        fn can_download(
-            &self,
-            _browser: Option<&mut Browser>,
-            _url: Option<&CefString>,
-            _request_method: Option<&CefString>,
-        ) -> std::os::raw::c_int {
-            0
         }
     }
 }

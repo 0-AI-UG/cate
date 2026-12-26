@@ -503,6 +503,23 @@ async fn loopback_tunnel_uses_admitted_local_direct_and_relay_resources() {
             relay_control.snapshot(),
         );
         result.unwrap();
+        // The relay carries as many side by side.
+        let mut side_by_side = Vec::new();
+        for _ in 0..16 {
+            let ticket = relay_control.call::<Open>(&request).await;
+            let stream = NegotiatedConnection::connect_tunnel(
+                relay.open().await.unwrap(),
+                VersionInfo::default(),
+                declare(&device),
+                ticket,
+                Instant::now() + WAIT,
+            )
+            .await
+            .unwrap();
+            let channel = resource_channel(stream).await;
+            side_by_side.push((channel, listener.accept().await.unwrap()));
+        }
+        drop(side_by_side);
 
         // Pair revocation must close an already established loopback stream.
         let live_ticket = direct_control.call::<Open>(&request).await;

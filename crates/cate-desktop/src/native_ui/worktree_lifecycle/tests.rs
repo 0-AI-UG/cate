@@ -63,9 +63,8 @@ fn selection() -> WorktreeRepositorySelection {
 #[test]
 fn reports_fill_in_by_path_and_publishing_runs_on_one_row() {
     let mut session = WorktreeLifecycle::default();
-    session.act(WorktreeIntent::LoadReports(
-        WorktreePullRequestsRequest::default(),
-    ));
+    let ask = WorktreePullRequestsRequest::default();
+    session.act(WorktreeIntent::LoadReports(ask, Fetch::No));
     assert!(!session.working() && session.reports_wanted.is_some());
     let mut reports = Reports::default();
     let path = FilePath::Utf8("/w/topic".into());
@@ -96,7 +95,11 @@ fn reports_fill_in_by_path_and_publishing_runs_on_one_row() {
         checks: None,
         ahead: None,
     };
-    reports.find_pull_requests(vec![pull]);
+    reports.find_pull_requests(WorktreePullRequestReport {
+        found: vec![pull],
+        unknown: vec![FilePath::Utf8("/w/other".into())],
+    });
+    assert!(reports.unknown.contains("/w/other"));
     assert_eq!(reports.summaries[&Some("/w/topic".to_owned())].ahead, 2);
     assert!(reports.summaries.contains_key(&None));
     assert_eq!(reports.pull_requests["/w/topic"].number, 7);
@@ -134,56 +137,70 @@ fn cleaning_up_runs_alone() {
     assert!(matches!(&session.job, Some(Job::ForgetMissing(request)) if *request == all));
 }
 
-/// The form shows the bases as they arrive, next to whatever else runs.
+/// The form can create while GitHub still thinks, and says what failed.
 #[test]
-fn a_refresh_keeps_the_bases_it_replaces_until_the_answer() {
+fn branches_and_pull_requests_arrive_apart() {
     let mut session = WorktreeLifecycle::default();
-    session.act(WorktreeIntent::LoadBases { fetch: false });
+    session.act(WorktreeIntent::LoadBases);
     assert!(!session.working(), "loading blocks nothing");
-    assert_eq!(session.bases_wanted, Some(false));
-    assert!(session.screen().bases.loading);
+    assert!(session.bases_wanted && session.screen().bases.loading);
     let list = WorktreeBases {
         branches: inventory("main", PRIMARY_TIP),
         default: None,
-        pull_requests: Vec::new(),
     };
-    session.accept_bases(Ok(list.clone()));
-    let shown = session.screen().bases.clone();
-    assert_eq!(shown.list.as_deref(), Some(&list));
-    assert!(!shown.loading);
-
-    session.act(WorktreeIntent::LoadBases { fetch: true });
-    assert!(session.screen().bases.loading);
-    assert_eq!(session.screen().bases.list.as_deref(), Some(&list));
-    session.accept_bases(Err(RpcError {
-        code: cate_protocol::RpcErrorCode::Conflict,
-        message: "Permission denied (publickey).".into(),
-    }));
+    let ended = Arc::new(Notify::new());
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let _inside = runtime.enter();
+    session.pull_requests.start(&ended, std::future::pending());
+    session.accept_branches(Ok(list.clone()));
     let bases = &session.screen().bases;
     assert_eq!(bases.list.as_deref(), Some(&list));
-    assert_eq!(
-        bases.error.as_deref(),
-        Some("Permission denied (publickey).")
-    );
-
-    // An answer still to come is waited for, a lost request asked again.
-    session.act(WorktreeIntent::LoadBases { fetch: true });
-    session.bases_wanted = None;
-    session.settle_bases(None, true);
-    assert_eq!(session.bases_wanted, None);
-    session.settle_bases(None, false);
-    assert_eq!(session.bases_wanted, Some(false));
-    assert!(session.screen().bases.loading);
-    session.bases_wanted = None;
-    session.settle_bases(Some(Ok(list.clone())), false);
-    assert!(!session.screen().bases.loading);
-    session.settle_bases(None, false);
-    assert_eq!(session.bases_wanted, None, "nothing is loading");
+    assert!(bases.loading, "GitHub has not answered");
+    session.accept_pull_requests(Err("No answer.".into()));
+    let bases = &session.screen().bases;
+    assert_eq!(bases.error.as_deref(), Some("No answer."));
+    assert_eq!(bases.list.as_deref(), Some(&list));
 
     // Opening the form again starts over.
-    session.act(WorktreeIntent::LoadBases { fetch: false });
+    session.act(WorktreeIntent::LoadBases);
     assert_eq!(session.screen().bases.list, None);
     assert_eq!(session.screen().bases.error, None);
+}
+
+/// Electron `useWorktreeStatuses`.
+#[test]
+fn opening_the_menu_fetches_at_most_once_a_minute() {
+    let mut session = WorktreeLifecycle::default();
+    let wants = |session: &mut WorktreeLifecycle, fetch| {
+        let ask = WorktreePullRequestsRequest::default();
+        session.act(WorktreeIntent::LoadReports(ask, fetch));
+        std::mem::take(&mut session.fetch_wanted)
+    };
+    assert!(!wants(&mut session, Fetch::No));
+    assert!(wants(&mut session, Fetch::IfOld));
+    assert!(session.screen().fetching && !session.working());
+    let offline = std::io::Error::other("no network");
+    session.accept_fetch(Err(offline.into()));
+    assert!(!session.screen().fetching && session.screen().fetch_failed);
+    assert!(
+        wants(&mut session, Fetch::IfOld),
+        "a failed one is no fetch"
+    );
+    session.accept_fetch(Ok(()));
+    assert!(!session.screen().fetch_failed);
+    assert!(!wants(&mut session, Fetch::IfOld));
+    assert!(wants(&mut session, Fetch::Now), "Retry always asks");
+    session.fetched = Instant::now().checked_sub(FETCH_FRESH * 2);
+    assert!(wants(&mut session, Fetch::IfOld));
+    // A folder without a repository has nothing to fetch.
+    let gone = DocumentConnectionIssue::Remote(RpcError {
+        code: RpcErrorCode::Gone,
+        message: String::new(),
+    });
+    session.accept_fetch(Err(gone.into()));
+    assert!(!session.screen().fetch_failed);
 }
 
 fn on(primary: &str, linked: &str) -> Checkouts {
@@ -290,16 +307,15 @@ fn one_confirmation_names_everything_a_discard_loses() {
         branch: Some(FilePath::Utf8("refs/heads/feature".into())),
         ..CheckoutSummary::default()
     };
-    let confirm = |document: &Document, worktrees: &[WorktreeId], checkout, close| {
+    let confirm = |document: &Document, worktrees: &[WorktreeId], checkout| {
         let lost = |id: &WorktreeId| (id.clone(), Losses::default());
         let worktrees = worktrees.iter().map(lost).collect();
-        discard_confirmation(document, worktrees, vec![checkout], close).unwrap()
+        discard_confirmation(document, worktrees, vec![checkout]).unwrap()
     };
     let shown = confirm(
         &document,
         std::slice::from_ref(&id),
         Checkout::Known(clean.clone(), 0),
-        true,
     );
     assert_eq!(shown.message, "Discard “Feature A”?");
     assert_eq!(
@@ -353,16 +369,11 @@ fn one_confirmation_names_everything_a_discard_loses() {
     }));
     let dirty = Checkout::Known(summary, lost);
     assert_eq!(
-        confirm(&document, std::slice::from_ref(&id), dirty.clone(), true).detail,
+        confirm(&document, std::slice::from_ref(&id), dirty.clone()).detail,
         "This deletes the parallel branch and everything in it.\n\
          Its 2 open panels will be closed.\n\
          WARNING: uncommitted changes here will be lost.\n\
          WARNING: 2 unpublished commits will be lost."
-    );
-    assert!(
-        confirm(&document, std::slice::from_ref(&id), dirty.clone(), false)
-            .detail
-            .contains("Its 2 open panels will move to the primary checkout.")
     );
 
     // The one question covers the work in its panels, which goes along.
@@ -375,7 +386,7 @@ fn one_confirmation_names_everything_a_discard_loses() {
         lost: Some("1 running program".into()),
         discard: agreed.clone(),
     };
-    let shown = discard_confirmation(&document, vec![(id, losses)], vec![dirty], true).unwrap();
+    let shown = discard_confirmation(&document, vec![(id, losses)], vec![dirty]).unwrap();
     assert!(
         shown.detail.contains(
             "WARNING: uncommitted changes here will be lost.\n\
@@ -402,7 +413,6 @@ fn a_missing_or_unreadable_checkout_says_so() {
         &document,
         [id, other].map(|id| (id, Losses::default())).into(),
         vec![Checkout::Missing, Checkout::Unknown],
-        true,
     )
     .unwrap();
     assert_eq!(shown.message, "Delete 2 worktrees?");
@@ -419,7 +429,7 @@ fn a_missing_or_unreadable_checkout_says_so() {
         panic!("{shown:?}");
     };
     assert!(entries.iter().all(|entry| entry.request.shown.is_none()));
-    assert!(discard_confirmation(&document, Vec::new(), Vec::new(), true).is_err());
+    assert!(discard_confirmation(&document, Vec::new(), Vec::new()).is_err());
 }
 
 /// One operation at a time: a request while another runs or while a
@@ -431,13 +441,8 @@ fn requests_wait_for_the_running_operation_and_the_open_confirmation() {
     let confirmation = || {
         let checkouts = vec![Checkout::Missing];
         Arc::new(
-            discard_confirmation(
-                &document,
-                vec![(id.clone(), Losses::default())],
-                checkouts,
-                true,
-            )
-            .unwrap(),
+            discard_confirmation(&document, vec![(id.clone(), Losses::default())], checkouts)
+                .unwrap(),
         )
     };
     let mut session = WorktreeLifecycle::default();
@@ -445,7 +450,7 @@ fn requests_wait_for_the_running_operation_and_the_open_confirmation() {
         id.clone(),
         Losses::default(),
     )]));
-    assert!(session.working());
+    assert!(session.working() && session.screen().discarding);
     assert_eq!(
         session.screen().busy,
         Some(WorktreeBusy::Worktree(id.clone()))

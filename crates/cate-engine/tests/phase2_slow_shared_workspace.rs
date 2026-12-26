@@ -4,7 +4,7 @@ use cate_client::{LayoutHistoryDirection, LocalEditId, ReconnectState};
 use cate_desktop::{LocalDocumentSession, LocalReconnectProgress, LocalReconnectSession};
 use cate_engine::EngineConfig;
 use cate_model::{
-    Batch, ClientId, DockId, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId,
+    Batch, ClientId, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId,
 };
 use cate_protocol::{ClientDeclaration, DocumentSnapshot};
 use cate_test_support::TestRun;

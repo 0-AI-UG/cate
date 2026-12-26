@@ -176,7 +176,6 @@ fn the_workspace_service_owns_every_workspace_key_without_a_typed_owner() {
     for key in [
         "browserSearchEngine",
         "panelRelationsEnabled",
-        "closeWorktreePanelsOnDelete",
         "cliEnabled",
         "cliBrowserPasswordsEnabled",
         "terminalScrollback",

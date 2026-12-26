@@ -76,10 +76,11 @@ impl Credential {
         self.target_receipt = Some((request, reply.clone()));
         Ok(reply)
     }
-    pub fn mint(scope: CallerScope) -> std::io::Result<(CallerToken, Self)> {
+    pub fn mint(workspace: &str, scope: CallerScope) -> std::io::Result<(CallerToken, Self)> {
         let mut bytes = [0; 32];
         cate_foundation::fill_random(&mut bytes)?;
-        let token = CallerToken::from_bytes(bytes);
+        let token = CallerToken::new(workspace, bytes)
+            .ok_or_else(|| std::io::Error::other("invalid workspace ID"))?;
         let digest = digest(&token);
         let target = cate_protocol::external_api::TargetState {
             cursor: cate_protocol::external_api::TargetCursor {
@@ -261,7 +262,7 @@ mod tests {
         })
         .await
         .unwrap();
-        let token = CallerToken::from_bytes([7; 32]);
+        let token = CallerToken::new(&"0".repeat(32), [7; 32]).unwrap();
         let mut listing = std::pin::pin!(trust.authorize_cli_caller(&token, Some(PANEL_LIST)));
         let early = tokio::time::timeout(std::time::Duration::from_millis(100), &mut listing).await;
         assert!(early.is_err(), "gave up on a busy worker: {early:?}");

@@ -200,6 +200,10 @@ impl BrowserHistory {
         self.title.as_ref().map(|title| &title.demand.panel)
     }
 
+    pub(super) fn title_demand(&self) -> Option<&BrowserCanvasDemand> {
+        self.title.as_ref().map(|title| &title.demand)
+    }
+
     pub(super) fn can_report_another_title(&self) -> bool {
         self.pending.is_none() && matches!(self.command, Command::Idle)
     }

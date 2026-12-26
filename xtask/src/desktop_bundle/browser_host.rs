@@ -20,7 +20,7 @@ const HELPERS: [&str; 5] = ["", " (Alerts)", " (GPU)", " (Plugin)", " (Renderer)
 /// The programs of a browser host that shows pages.
 pub(crate) struct Built {
     pub(crate) host: PathBuf,
-    helper: PathBuf,
+    pub(crate) helper: PathBuf,
 }
 
 /// The browser host of a development app, or `None` where Chromium is not

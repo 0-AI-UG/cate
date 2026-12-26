@@ -17,7 +17,7 @@ pub struct MobileTerminalConversationInterruptReceipt {
 }
 
 enum Request {
-    Queued(Message),
+    Queued(Box<Message>),
     Awaiting(u64),
 }
 
@@ -62,7 +62,7 @@ impl MobileConversationInterrupt {
         let id = self.next.checked_add(1)?;
         let request = agent_rpc::Interrupt::request(id, target).ok()?;
         self.next = id;
-        self.request = Some(Request::Queued(request));
+        self.request = Some(Request::Queued(Box::new(request)));
         self.receipt = Some(MobileTerminalConversationInterruptReceipt {
             id,
             phase: MobileTerminalConversationInterruptPhase::Pending,
@@ -84,7 +84,7 @@ impl MobileConversationInterrupt {
         {
             let id = self.receipt.expect("queued interrupt receipt").id;
             self.request = Some(Request::Awaiting(id));
-            requests.push(message);
+            requests.push(*message);
         }
         requests
     }

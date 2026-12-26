@@ -229,10 +229,18 @@ impl WorkspaceCanvas {
         self.dock_state.flyouts.timer = Some(cx.spawn_in(window, async move |view, cx| {
             timer.await;
             let _ = update_in_window(&view, cx, |view, window, cx| match due.does {
+                // A picked menu row can leave the pointer over another button.
+                Does::Open(_) if view.worktrees_hold() => {}
                 Does::Open(flyout) => view.open_flyout(flyout, window, cx),
                 Does::Close => view.leave_flyout(window, cx),
             });
         }));
+    }
+
+    /// The Worktrees card has a question open or on its way, which resting on
+    /// another button must not put away.
+    fn worktrees_hold(&self) -> bool {
+        self.dock_state.flyouts.hover.open == Some(Flyout::Worktrees) && self.worktrees_ask()
     }
 
     fn leave_flyout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -384,6 +392,7 @@ impl WorkspaceCanvas {
         if open.is_some_and(|open| !self.flyout_enabled(open)) {
             self.close_flyout(window, cx);
         }
+        self.refill_worktree_create(window, cx);
         for flyout in [Flyout::Agents, Flyout::NewItem, Flyout::KeepAwake] {
             if let Some(id) = flyout.menu()
                 && design::menu_shows(id, window, cx)

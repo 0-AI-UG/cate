@@ -38,7 +38,7 @@ async fn terminal_step_child() {
             let unknown = NegotiatedConnection::connect_caller(
                 connect_local(&socket).await.unwrap(),
                 VersionInfo::default(),
-                CallerToken::from_bytes([0; 32]),
+                CallerToken::new(&"0".repeat(32), [0; 32]).unwrap(),
                 Instant::now() + Duration::from_secs(5),
             )
             .await

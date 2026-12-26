@@ -77,6 +77,11 @@ pub(super) struct EditorSession {
     in_panel: bool,
 }
 
+/// The runtime works on one file at a time and refuses the rest meanwhile. An
+/// editor asks again for about five seconds before it shows that.
+const BUSY_RETRIES: u32 = 40;
+const LONGEST_BUSY_PAUSE: Duration = Duration::from_millis(150);
+
 const SAVE_UNAVAILABLE: &str =
     "This file was not saved because Cate is not connected to it. Save again once it is.";
 
@@ -1579,9 +1584,10 @@ impl EditorSession {
         }
         // The file owner emits this specific conflict before admitting any
         // native work. Other failures may follow a committed edit or save.
-        if Self::text_owner_busy(&result) && self.ready && self.busy_retries < 4 {
+        if Self::text_owner_busy(&result) && self.ready && self.busy_retries < BUSY_RETRIES {
             self.busy_retries += 1;
-            let delay = Duration::from_millis(30 * u64::from(self.busy_retries));
+            let delay =
+                Duration::from_millis(30 * u64::from(self.busy_retries)).min(LONGEST_BUSY_PAUSE);
             let request = if let Some((direction, head)) = history {
                 EditorRequest::History(direction, head)
             } else if let Some(observed) = reconciliation {
@@ -2536,11 +2542,16 @@ mod tests {
         };
         let mut editor = EditorSession::new(path.clone(), None);
         editor.ready = true;
-        for _ in 0..4 {
+        let mut waited = Duration::ZERO;
+        for _ in 0..BUSY_RETRIES {
+            let asked = Instant::now();
             editor.receive(reply("text owner busy"));
+            waited += editor.retry_deadline().unwrap() - asked;
             assert!(editor.retry.take().is_some());
             assert!(editor.snapshot.error.is_none());
         }
+        // Reading other files on a busy Mac takes longer than a moment.
+        assert!((5..10).contains(&waited.as_secs()));
         editor.receive(reply("text owner busy"));
         assert!(editor.retry.is_none());
         assert!(editor.snapshot.error.is_some());
