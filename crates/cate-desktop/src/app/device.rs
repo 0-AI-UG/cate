@@ -22,7 +22,7 @@ use cate_client::{DocumentConnectionId, ReconnectError, ReconnectState};
 use cate_foundation::{
     EngineArchiveCache, WorkspaceStopped,
     paths::{DataPaths, WorkspacePaths},
-    prepare_private_directory, sha256_hex_digest,
+    prepare_private_directory, sha256_hex, sha256_hex_digest,
 };
 use cate_model::EpochId;
 use cate_protocol::browser_host::RendererStatus;
@@ -387,7 +387,17 @@ enum BrowserProfileScope<'a> {
         location: DesktopWorkspace,
         data_root: &'a str,
     },
-    Direct([u8; 32]),
+    Direct(&'a str),
+}
+
+/// What this device keeps of a paired workspace (documents, layouts, camera,
+/// website data) is kept under the computer and the workspace it names, never
+/// the computer alone. Without one the pin is a single workspace's own.
+fn direct_storage(scope: [u8; 32], workspace: Option<&str>) -> String {
+    match workspace {
+        None => sha256_hex_digest(scope),
+        Some(id) => sha256_hex(&[scope.as_slice(), id.as_bytes()].concat()),
+    }
 }
 
 impl BrowserProfileScope<'_> {
@@ -400,7 +410,7 @@ impl BrowserProfileScope<'_> {
             } => {
                 format!("machine-{}", machine_recovery_key(&location, data_root)?)
             }
-            Self::Direct(scope) => format!("direct-{}", sha256_hex_digest(scope)),
+            Self::Direct(storage) => format!("direct-{storage}"),
         };
         Ok(device.join("browser").join(scope))
     }
@@ -687,7 +697,7 @@ impl DesktopWorkspaces {
                 data_root: machine.machine_data_root(),
             },
             DesktopWorkspaceConnection::Direct(workspace) => {
-                BrowserProfileScope::Direct(workspace.scope)
+                BrowserProfileScope::Direct(&workspace.storage)
             }
         };
         scope.directory(&self.data.device)
@@ -838,7 +848,7 @@ impl DesktopWorkspaces {
         let scope = invitation.workspace;
         timeout_at(deadline, async {
             let (endpoint, pin) = self.pair_direct_endpoint(invitation, deadline).await?;
-            let document = self.open_direct_document(scope).await?;
+            let document = self.open_direct_document(scope, &endpoint).await?;
             self.select_direct(scope, document, endpoint, pin)
         })
         .await
@@ -893,8 +903,9 @@ impl DesktopWorkspaces {
     async fn open_direct_document(
         &self,
         scope: [u8; 32],
+        endpoint: &NetworkWorkspaceEndpoint,
     ) -> Result<LocalDocumentSession, DocumentTransportError> {
-        let key = sha256_hex_digest(scope);
+        let key = direct_storage(scope, endpoint.named());
         LocalDocumentSession::open_recoverable_window(
             self.identity.client_id().clone(),
             format!("direct-workspace-v1/{key}"),
@@ -910,6 +921,7 @@ impl DesktopWorkspaces {
         endpoint: NetworkWorkspaceEndpoint,
         pin: DirectPairingPin,
     ) -> Result<DesktopWorkspaceConnection, DocumentTransportError> {
+        let storage = direct_storage(scope, endpoint.named());
         let mut client =
             LocalReconnectSession::network(document, endpoint, self.declaration.clone());
         client.enable_trust()?;
@@ -917,6 +929,7 @@ impl DesktopWorkspaces {
         Ok(DesktopWorkspaceConnection::Direct(Box::new(
             DirectSelectedWorkspace {
                 scope,
+                storage,
                 client,
                 pairing_pin: Some(pin.clone()),
                 history: Some(Box::pin(async move {
@@ -1014,7 +1027,7 @@ impl DesktopWorkspaces {
                             "saved workspace pairing is missing",
                         )
                     })?;
-                    let document = self.open_direct_document(*scope).await?;
+                    let document = self.open_direct_document(*scope, &endpoint).await?;
                     self.select_direct(*scope, document, endpoint, pin)
                 }
             }
@@ -1240,6 +1253,8 @@ type HistoryWrite = Pin<Box<dyn Future<Output = io::Result<bool>> + Send>>;
 /// A paired workspace driven by its existing runtime endpoint.
 pub struct DirectSelectedWorkspace {
     scope: [u8; 32],
+    /// Names what this device keeps of it, see `direct_storage`.
+    storage: String,
     client: LocalReconnectSession,
     pub(super) pairing_pin: Option<DirectPairingPin>,
     history: Option<HistoryWrite>,
@@ -1467,10 +1482,19 @@ mod browser_profile_tests {
         let fixture = TestRun::new().unwrap();
         let device = fixture.root().join("device");
         let direct = |scope| {
-            BrowserProfileScope::Direct(scope)
+            BrowserProfileScope::Direct(&direct_storage(scope, None))
                 .directory(&device)
                 .unwrap()
         };
+        // Two workspaces of one computer keep their own.
+        let of = |id| {
+            BrowserProfileScope::Direct(&direct_storage([1; 32], Some(id)))
+                .directory(&device)
+                .unwrap()
+        };
+        assert_eq!(of("one"), of("one"));
+        assert_ne!(of("one"), of("two"));
+        assert_ne!(of("one"), direct([1; 32]));
         let machine = |destination: &str, folder: &str, data_root: &str| {
             BrowserProfileScope::Machine {
                 location: DesktopWorkspace::Remote {
