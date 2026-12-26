@@ -860,15 +860,14 @@ mod tests {
         .unwrap();
 
         let config = crate::EngineConfig::new(&root, &fixture.root().join("d")).unwrap();
-        let endpoint = Arc::new(config.acquire_local_endpoint().unwrap());
-        let settings = crate::workspace::WorkspaceSettings::open(endpoint.clone())
+        let endpoint = config.acquire_local_endpoint().unwrap();
+        let guard = Arc::new(crate::PanelDocumentGuard::stateless().unwrap());
+        let document = endpoint.start_document(guard).await.unwrap();
+        let settings = crate::workspace::WorkspaceSettings::open(document.endpoint.clone())
             .await
             .unwrap();
-        let owner = endpoint.clone().open_trust(settings.view()).await.unwrap();
-        let document = endpoint
-            .start_document(Arc::new(crate::PanelDocumentGuard::stateless().unwrap()))
-            .await
-            .unwrap();
+        let owner = document.endpoint.clone().open_trust(settings.view());
+        let owner = owner.await.unwrap();
         let skills = Skills::new(
             document.endpoint.epoch().clone(),
             owner.handle(),

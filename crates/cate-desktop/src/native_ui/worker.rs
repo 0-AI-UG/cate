@@ -4425,6 +4425,9 @@ impl Owner {
                                 }
                             }
                         }
+                        FilesIntent::Editor(id, EditorAction::ServePage(reply)) => {
+                            Box::pin(session.serve_page(client, id, reply)).await;
+                        }
                         FilesIntent::Editor(id, action) => {
                             session.editor_action(client, id, action, &mut self.editor_generation)
                         }

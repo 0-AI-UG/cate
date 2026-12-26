@@ -2,14 +2,18 @@
 //! screenshot|hover|check|select|drag|upload|dialog|console|network`: page
 //! operations that read the page through the host's script evaluation
 //! (automation.js), capture or page controls, then act with real host input.
-use super::driven::chunks;
+use super::driven::{Watched, chunks};
 use cate_desktop::{DesktopBrowserPageSource, FrameDemand, PageLaunch, PageScrollOutcome};
 use cate_protocol::{
     browser_data_rpc::{
-        MAX_PAGE_FAILURE_BYTES, MAX_PAGE_IMAGE_BYTES, PageAction, PageConsoleLevel,
-        PageImageFormat, PageOperationResult, PagePoint, PageResult, PageTarget, ScrollDirection,
+        MAX_PAGE_FAILURE_BYTES, MAX_PAGE_IMAGE_BYTES, PageAction, PageClick, PageClickButton,
+        PageConsoleLevel, PageImageFormat, PageOperationResult, PagePoint, PageResult, PageTarget,
+        ScrollDirection,
     },
-    browser_host::{MAX_PAGE_SCROLL_DELTA, PageKey, PagePointer},
+    browser_host::{
+        MAX_PAGE_SCROLL_DELTA, PageKey, PageKeyModifiers, PageMouse, PageMouseAction,
+        PageMouseButton, PagePointer,
+    },
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -80,6 +84,7 @@ struct Page<'a> {
     source: &'a DesktopBrowserPageSource,
     launch: &'a PageLaunch,
     frame: &'a FrameDemand,
+    watched: &'a Watched,
 }
 
 type Answer = io::Result<Result<PageOperationResult, PageScrollOutcome>>;
@@ -116,7 +121,11 @@ impl Page<'_> {
                 Ok(reply) => reply,
                 Err(outcome) => return Ok(Err(outcome)),
             };
-            if reply.ok || !(reply.retry || always_retry) || Instant::now() >= deadline {
+            if reply.ok
+                || !(reply.retry || always_retry)
+                || Instant::now() >= deadline
+                || self.watched.taken()
+            {
                 return Ok(Ok(reply));
             }
             tokio::time::sleep(POLL).await;
@@ -128,6 +137,10 @@ impl Page<'_> {
         at: (u16, u16),
         pointer: PagePointer,
     ) -> io::Result<Result<(), PageScrollOutcome>> {
+        if self.watched.taken() {
+            return Ok(Err(PageScrollOutcome::Busy));
+        }
+        self.watched.point(at);
         Ok(
             match self
                 .source
@@ -182,6 +195,9 @@ impl Page<'_> {
     }
 
     async fn key(&self, key: PageKey) -> io::Result<Result<(), PageScrollOutcome>> {
+        if self.watched.taken() {
+            return Ok(Err(PageScrollOutcome::Busy));
+        }
         Ok(match self.source.key(self.launch, self.frame, key).await? {
             PageScrollOutcome::Applied => Ok(()),
             outcome => Err(outcome),
@@ -280,14 +296,50 @@ fn answered(reply: Reply) -> PageOperationResult {
     }
 }
 
+/// Presses as `options` say: the pointer moves there, then each press and
+/// release counts, so two of them make a double click.
+pub(super) async fn click(
+    source: &DesktopBrowserPageSource,
+    launch: &PageLaunch,
+    frame: &FrameDemand,
+    (x, y): (u16, u16),
+    options: PageClick,
+    watched: &Watched,
+) -> io::Result<PageScrollOutcome> {
+    if watched.taken() {
+        return Ok(PageScrollOutcome::Busy);
+    }
+    watched.point((x, y));
+    let button = match options.button {
+        PageClickButton::Left => PageMouseButton::Left,
+        PageClickButton::Middle => PageMouseButton::Middle,
+        PageClickButton::Right => PageMouseButton::Right,
+    };
+    if button == PageMouseButton::Left && options.count == 1 {
+        return source.click(launch, frame, x, y).await;
+    }
+    let event = |action| PageMouse {
+        action,
+        modifiers: PageKeyModifiers::default(),
+        x,
+        y,
+    };
+    let mut events = vec![event(PageMouseAction::Move)];
+    for _ in 0..options.count {
+        events.push(event(PageMouseAction::Down(button)));
+        events.push(event(PageMouseAction::Up(button)));
+    }
+    source.mouse(launch, frame, events).await
+}
+
 pub(super) async fn upload(
     source: &DesktopBrowserPageSource,
     launch: &PageLaunch,
     frame: &FrameDemand,
     action: PageAction,
     files: Vec<(String, Vec<u8>)>,
-    width: u16,
-    height: u16,
+    (width, height): (u16, u16),
+    watched: &Watched,
 ) -> Answer {
     let PageAction::Upload {
         target,
@@ -301,6 +353,7 @@ pub(super) async fn upload(
         source,
         launch,
         frame,
+        watched,
     };
     match page.controls(false).await? {
         Ok(Controls {
@@ -328,7 +381,8 @@ pub(super) async fn upload(
                 Ok(Err(message)) => return Ok(Ok(failed(message))),
                 Err(outcome) => return Ok(Err(outcome)),
             };
-            let outcome = source.click(launch, frame, x, y).await?;
+            let outcome =
+                click(source, launch, frame, (x, y), PageClick::default(), watched).await?;
             if outcome != PageScrollOutcome::Applied {
                 return Ok(Err(outcome));
             }
@@ -365,11 +419,13 @@ pub(super) async fn run(
     action: PageAction,
     width: u16,
     height: u16,
+    watched: &Watched,
 ) -> Answer {
     let page = Page {
         source,
         launch,
         frame,
+        watched,
     };
     macro_rules! reply {
         ($call:expr) => {
@@ -406,9 +462,12 @@ pub(super) async fn run(
             )
             .await
         )),
-        PageAction::ClickElement { target } => {
+        PageAction::ClickElement { target, options } => {
+            let within = options
+                .timeout_ms
+                .map_or(ACTION_WAIT, |ms| Duration::from_millis(ms.into()));
             let reply = reply!(
-                page.until("locate", json!({ "target": target }), ACTION_WAIT, false)
+                page.until("locate", json!({ "target": target }), within, false)
                     .await
             );
             let (Some(x), Some(y), Some(inner)) = (reply.x, reply.y, reply.width) else {
@@ -420,7 +479,16 @@ pub(super) async fn run(
             if !(0.0..f64::from(width)).contains(&x) || !(0.0..f64::from(height)).contains(&y) {
                 return Ok(Ok(failed("the element's center is outside the viewport")));
             }
-            match source.click(launch, frame, x as u16, y as u16).await? {
+            match click(
+                source,
+                launch,
+                frame,
+                (x as u16, y as u16),
+                options,
+                watched,
+            )
+            .await?
+            {
                 PageScrollOutcome::Applied => PageOperationResult::Done {
                     result: click_notice(&page).await,
                 },
@@ -493,7 +561,11 @@ pub(super) async fn run(
                 Ok(at) => at,
                 Err(message) => return Ok(Ok(failed(message))),
             };
+            watched.point((x, y));
             for (dx, dy) in wheel_steps(direction, millipages, width, height) {
+                if watched.taken() {
+                    return Ok(Err(PageScrollOutcome::Busy));
+                }
                 let outcome = source.scroll(launch, frame, x, y, dx, dy).await?;
                 if outcome != PageScrollOutcome::Applied {
                     return Ok(Err(outcome));
@@ -547,7 +619,7 @@ pub(super) async fn run(
                     Ok(at) => at,
                     Err(message) => return Ok(Ok(failed(message))),
                 };
-                match source.click(launch, frame, at.0, at.1).await? {
+                match click(source, launch, frame, at, PageClick::default(), watched).await? {
                     PageScrollOutcome::Applied => {}
                     outcome => return Ok(Err(outcome)),
                 }

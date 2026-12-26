@@ -277,3 +277,139 @@ fn browser_edits_need_browser_control_and_record_navigation_intent() {
         serving.await.unwrap().unwrap();
     });
 }
+
+#[test]
+fn a_browser_panel_takes_a_size_only_on_a_canvas_and_above_its_minimum() {
+    use cate_model::*;
+    use cate_protocol::{Reply, RpcMethod, external_api as api};
+    run(async {
+        let (fixture, config) = config();
+        let runtime = config.start_local_terminals().await.unwrap();
+        let handle = runtime.trust();
+        grant(&handle).await;
+        let epoch = runtime.endpoint().epoch().clone();
+        let (shutdown, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stopped.await;
+        }));
+        let mut peer = ScreenPeer::open(&config, Some(101), false).await;
+        create_caller_panels(&mut peer, &epoch, &["resize-caller"]).await;
+        let canvas = CanvasId::new("resize-canvas").unwrap();
+        let node = NodeId::new("resize-node").unwrap();
+        let holder = PanelId::new("resize-holder").unwrap();
+        let browser = PanelId::new("resize-browser").unwrap();
+        let record = |kind, canvas| Panel {
+            kind,
+            title: "Panel".into(),
+            canvas,
+            worktree: None,
+            fields: BTreeMap::new(),
+        };
+        let held = panel_change(
+            &mut peer,
+            &epoch,
+            2,
+            1,
+            Batch {
+                operations: vec![Operation::CreatePanel {
+                    id: holder.clone(),
+                    panel: record(PanelKind::Surface, None),
+                    target: PlacementTarget::window(WindowId::main()),
+                }],
+                discard: Default::default(),
+            },
+        )
+        .await;
+        let cate_protocol::DocumentRpcResult::Value(held) = held else {
+            panic!("panel creation rejected: {held:?}")
+        };
+        let created = panel_change(
+            &mut peer,
+            &epoch,
+            3,
+            held.sequence,
+            Batch {
+                operations: vec![
+                    Operation::ReplacePanel {
+                        id: holder.clone(),
+                        panel: record(PanelKind::Canvas, Some(canvas.clone())),
+                    },
+                    Operation::CreatePanel {
+                        id: browser.clone(),
+                        panel: record(PanelKind::Browser, None),
+                        target: PlacementTarget::CanvasNode {
+                            canvas: canvas.clone(),
+                            node: node.clone(),
+                            stack: DockId::new("resize-stack").unwrap(),
+                            rect: Rect {
+                                x: 10.0,
+                                y: 20.0,
+                                width: 640.0,
+                                height: 500.0,
+                            },
+                        },
+                    },
+                ],
+                discard: Default::default(),
+            },
+        )
+        .await;
+        assert!(
+            matches!(created, cate_protocol::DocumentRpcResult::Value(_)),
+            "canvas creation rejected: {created:?}"
+        );
+        let session = session_catalog(&mut peer).await.sessions.remove(0).id;
+        let marker = fixture.root().join("resize-caller");
+        caller_wire_launch(&mut peer, session.clone(), &marker).await;
+        let token = captured_caller(&marker, &config).await;
+        let allow = cate_protocol::cli_rpc::CliPolicy {
+            enabled: true,
+            ..cate_protocol::cli_rpc::CliPolicy::default()
+        };
+        assert!(matches!(change_cli(&mut peer, &allow).await, Reply::Ok(_)));
+        let mut caller = caller_peer(&config, token, false).await;
+        for (width, height, refused) in [
+            (900, 700, None),
+            (399, 700, Some(api::BrowserEditRefusal::TooSmall)),
+        ] {
+            let request = api::BrowserEditRequest {
+                target: Some("resize-browser".into()),
+                action: api::BrowserEditAction::Resize { width, height },
+            };
+            let Reply::Ok(value) = caller.call::<api::BrowserEdit>(&request).await else {
+                panic!("resize was not answered")
+            };
+            let reply = api::BrowserEdit::decode_output(value).unwrap();
+            assert!(reply.matches(&request));
+            match (reply.outcome, refused) {
+                (api::BrowserEditOutcome::Applied { .. }, None) => {}
+                (api::BrowserEditOutcome::Refused { reason, .. }, Some(wanted)) => {
+                    assert_eq!(reason, wanted);
+                }
+                (outcome, _) => panic!("{width}x{height}: {outcome:?}"),
+            }
+        }
+        let Reply::Ok(value) =
+            caller_terminal::<cate_protocol::document_rpc::Snapshot>(&mut peer, &()).await
+        else {
+            panic!("no document")
+        };
+        let cate_protocol::DocumentRpcResult::Value(snapshot) =
+            cate_protocol::document_rpc::Snapshot::decode_output(value).unwrap()
+        else {
+            panic!("no document")
+        };
+        assert_eq!(
+            snapshot.document.canvases[&canvas].nodes[&node].rect,
+            Rect {
+                x: 10.0,
+                y: 20.0,
+                width: 900.0,
+                height: 700.0,
+            }
+        );
+        drop((caller, peer));
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    });
+}

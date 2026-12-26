@@ -420,6 +420,7 @@ fn page_operations_need_browser_control_and_reach_only_the_declaring_driver() {
         };
         let click = PageAction::Click {
             at: PagePoint { x: 20, y: 20 },
+            options: Default::default(),
         };
         let (click_result, ()) = tokio::join!(
             async {

@@ -427,9 +427,14 @@ impl Page {
         {
             state.published = None;
             if !valid_page_navigation_url(&state.address) {
-                state.halted = Some(PageLoad::Failed(
-                    "This page went to an address that Cate cannot open.".into(),
-                ));
+                if state.halted.is_none() {
+                    state.halted = Some(PageLoad::Failed(
+                        "This page went to an address that Cate cannot open.".into(),
+                    ));
+                    drop(state);
+                    // The desktop may have asked for the state before this.
+                    self.changed();
+                }
                 return Frame::Unchanged;
             }
             state.offered = Some(state.address.clone());
@@ -678,6 +683,26 @@ mod tests {
         let waiting = opener.opens().expect("room for a page");
         page(waiting).went_to("http://example.test/".into());
         assert!(opener.state().told);
+    }
+
+    #[test]
+    fn a_page_that_left_for_an_address_cate_cannot_open_tells_of_it() {
+        let page = page(u64::MAX - 2);
+        page.show_in(3);
+        page.went_to("about:memory".into());
+        // The desktop asks what changed, and only then looks at the picture.
+        page.state().told = false;
+        let wanted = Wanted {
+            navigation: 1,
+            url: "http://example.test/".into(),
+            width: 8,
+            height: 8,
+        };
+        assert!(matches!(
+            page.look(wanted, Mode::Changed, 1),
+            Frame::Unchanged
+        ));
+        assert!(page.state().told);
     }
 
     #[test]

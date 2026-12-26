@@ -23,6 +23,7 @@ async fn replacing_the_driver_cancels_an_undelivered_click_and_accepts_a_fresh_o
         page.clone(),
         PageAction::Click {
             at: PagePoint { x: 20, y: 20 },
+            options: Default::default(),
         },
     );
     tokio::pin!(stale);
@@ -39,6 +40,7 @@ async fn replacing_the_driver_cancels_an_undelivered_click_and_accepts_a_fresh_o
 
     let action = PageAction::Click {
         at: PagePoint { x: 20, y: 20 },
+        options: Default::default(),
     };
     let new = router.dispatch(page.clone(), action.clone());
     tokio::pin!(new);
@@ -79,6 +81,7 @@ async fn cancelling_a_queued_click_does_not_deliver_it_to_the_same_driver() {
 
     let cancelled_click = PageAction::Click {
         at: PagePoint { x: 20, y: 20 },
+        options: Default::default(),
     };
     {
         let caller = router.dispatch(page.clone(), cancelled_click.clone());
@@ -88,6 +91,7 @@ async fn cancelling_a_queued_click_does_not_deliver_it_to_the_same_driver() {
 
     let fresh_click = PageAction::Click {
         at: PagePoint { x: 40, y: 40 },
+        options: Default::default(),
     };
     let fresh = router.dispatch(page.clone(), fresh_click.clone());
     tokio::pin!(fresh);

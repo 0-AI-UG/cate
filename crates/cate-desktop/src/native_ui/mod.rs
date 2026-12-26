@@ -714,6 +714,13 @@ impl WorkspacesView {
                                 });
                             }
                         }
+                        worker::BrowserUpdate::Agent { demand, at } => {
+                            if let Some((_, canvas)) = &view.canvas {
+                                canvas.update(cx, |canvas, cx| {
+                                    canvas.browser_agent_acted(demand, at, cx);
+                                });
+                            }
+                        }
                         worker::BrowserUpdate::Autofill { demand, offer } => {
                             if let Some((_, canvas)) = &view.canvas {
                                 canvas.update(cx, |canvas, cx| {

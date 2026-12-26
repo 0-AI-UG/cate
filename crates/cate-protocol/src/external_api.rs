@@ -246,6 +246,9 @@ pub enum ApiArguments {
     BrowserConsole,
     BrowserNetwork,
     BrowserViewport,
+    BrowserResize,
+    BrowserDownload,
+    BrowserDownloads,
 }
 #[derive(Debug, Clone, Copy)]
 pub struct ApiCommand {
@@ -563,10 +566,13 @@ pub const COMMANDS: &[ApiCommand] = &[
     BROWSER_CONSOLE,
     BROWSER_NETWORK,
     BROWSER_VIEWPORT,
+    BROWSER_RESIZE,
+    BROWSER_DOWNLOAD,
+    BROWSER_DOWNLOADS,
 ];
 pub const BROWSER_TABS_LIST: ApiCommand = ApiCommand {
     method: BrowserTabs::SPEC,
-    words: ["browser", "tabs"],
+    words: ["browser", "tab list"],
     help: "List the stored tabs of a resolved Browser panel",
     access: ApiAccess::Read,
     opt_in: None,
@@ -596,17 +602,17 @@ pub const BROWSER_GOTO: ApiCommand = browser_edit(
     ApiArguments::BrowserGoto,
 );
 pub const BROWSER_OPEN_TAB: ApiCommand = browser_edit(
-    ["browser", "new-tab"],
+    ["browser", "tab new"],
     "Open a Browser tab and make it active",
     ApiArguments::BrowserOpenTab,
 );
 pub const BROWSER_SELECT_TAB: ApiCommand = browser_edit(
-    ["browser", "select-tab"],
+    ["browser", "tab select"],
     "Make a Browser tab active",
     ApiArguments::BrowserSelectTab,
 );
 pub const BROWSER_CLOSE_TAB: ApiCommand = browser_edit(
-    ["browser", "close-tab"],
+    ["browser", "tab close"],
     "Close a Browser tab (default: the active one)",
     ApiArguments::BrowserCloseTab,
 );
@@ -746,6 +752,21 @@ pub const BROWSER_NETWORK: ApiCommand = browser_read(
     ["browser", "network"],
     "Print the page's network requests",
     ApiArguments::BrowserNetwork,
+);
+pub const BROWSER_RESIZE: ApiCommand = browser_edit(
+    ["browser", "resize"],
+    "Resize the Browser panel on its canvas",
+    ApiArguments::BrowserResize,
+);
+pub const BROWSER_DOWNLOAD: ApiCommand = browser_drive(
+    ["browser", "download"],
+    "Download a URL through the tab",
+    ApiArguments::BrowserDownload,
+);
+pub const BROWSER_DOWNLOADS: ApiCommand = browser_read(
+    ["browser", "downloads"],
+    "List the panel's downloads",
+    ApiArguments::BrowserDownloads,
 );
 pub const BROWSER_VIEWPORT: ApiCommand = browser_edit(
     ["browser", "viewport"],

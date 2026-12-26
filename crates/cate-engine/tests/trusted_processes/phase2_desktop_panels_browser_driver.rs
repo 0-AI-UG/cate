@@ -161,6 +161,7 @@ fn cancelling_a_held_browser_action_retires_its_driver_receipt() {
             target: Some(fixture.panel.as_str().into()),
             action: PageAction::Click {
                 at: PagePoint { x: 20, y: 20 },
+                options: Default::default(),
             },
         };
         let poll = driver

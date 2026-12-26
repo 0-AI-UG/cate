@@ -726,6 +726,7 @@ fn commands() -> Command {
         )
         .subcommand(serve_command());
     let mut groups = BTreeMap::new();
+    // Commands of three words, such as `browser tab list`.
     for spec in api::COMMANDS {
         let group = groups
             .remove(spec.words[0])
@@ -751,7 +752,10 @@ fn commands() -> Command {
             | api::ApiArguments::BrowserDialog
             | api::ApiArguments::BrowserConsole
             | api::ApiArguments::BrowserNetwork
-            | api::ApiArguments::BrowserViewport) => {
+            | api::ApiArguments::BrowserViewport
+            | api::ApiArguments::BrowserResize
+            | api::ApiArguments::BrowserDownload
+            | api::ApiArguments::BrowserDownloads) => {
                 command = browser_page::arguments(command, arguments);
             }
             api::ApiArguments::AgentPrompts
@@ -888,7 +892,10 @@ fn commands() -> Command {
                             .required(true)
                             .help("Tab to make active"),
                     ),
-                    _ => command.arg(tab.help("Tab to close (default: the active one)")),
+                    _ => command.arg(
+                        tab.long(None::<&str>)
+                            .help("Tab to close (default: the active one)"),
+                    ),
                 };
             }
             api::ApiArguments::BrowserBack
@@ -1156,28 +1163,6 @@ fn commands() -> Command {
     help_width(root)
 }
 
-/// Legacy `cate browser tab list|new|select|close [tN]` as the flat
-/// `tabs`, `new-tab`, `select-tab` and `close-tab` commands.
-fn grouped_browser_tab_arguments(mut argv: Vec<std::ffi::OsString>) -> Vec<std::ffi::OsString> {
-    let word = |argv: &[std::ffi::OsString], index: usize| {
-        argv.get(index)
-            .and_then(|word| word.to_str())
-            .map(str::to_owned)
-    };
-    if word(&argv, 1).as_deref() != Some("browser") || word(&argv, 2).as_deref() != Some("tab") {
-        return argv;
-    }
-    let flat = match word(&argv, 3).as_deref() {
-        Some("list") => "tabs",
-        Some("new") => "new-tab",
-        Some("select") => "select-tab",
-        Some("close") => "close-tab",
-        _ => return argv,
-    };
-    argv.splice(2..4, [std::ffi::OsString::from(flat)]);
-    argv
-}
-
 /// A tab as `tab list` prints it (`t2`) or its bare number.
 fn browser_tab_handle(value: &str) -> Result<u64, String> {
     value
@@ -1190,8 +1175,7 @@ fn browser_tab_handle(value: &str) -> Result<u64, String> {
 }
 
 fn main() -> ExitCode {
-    let args =
-        commands().get_matches_from(grouped_browser_tab_arguments(std::env::args_os().collect()));
+    let args = commands().get_matches();
     let (name, matches) = args.subcommand().expect("required command");
     if name == AGENT_HOOK_COMMAND {
         return match relay_agent_hook() {
@@ -1253,7 +1237,9 @@ fn main() -> ExitCode {
         | api::ApiArguments::BrowserUpload
         | api::ApiArguments::BrowserDialog
         | api::ApiArguments::BrowserConsole
-        | api::ApiArguments::BrowserNetwork) => {
+        | api::ApiArguments::BrowserNetwork
+        | api::ApiArguments::BrowserDownload
+        | api::ApiArguments::BrowserDownloads) => {
             let actions = match browser_page::actions(args, arguments) {
                 Ok(actions) => actions,
                 Err(problem) => {
@@ -1280,8 +1266,12 @@ fn main() -> ExitCode {
                 _ => Input::BrowserDrives(requests),
             }
         }
-        api::ApiArguments::BrowserViewport => {
-            let request = match browser_page::viewport(args) {
+        arguments @ (api::ApiArguments::BrowserViewport | api::ApiArguments::BrowserResize) => {
+            let edit = match arguments {
+                api::ApiArguments::BrowserResize => browser_page::resize(args),
+                _ => browser_page::viewport(args),
+            };
+            let request = match edit {
                 Ok(action) => api::BrowserEditRequest {
                     target: args.get_one::<String>(api::TARGET_ARG).cloned(),
                     action,
@@ -1292,7 +1282,7 @@ fn main() -> ExitCode {
                 }
             };
             if !request.valid() {
-                eprintln!("cate: invalid target selector or viewport size");
+                eprintln!("cate: invalid target selector or size");
                 return ExitCode::FAILURE;
             }
             Input::BrowserEdit(request)
@@ -2761,7 +2751,7 @@ mod native {
                             io::Error::new(
                                 e.kind(),
                                 format!(
-                                    "browser edit result unavailable ({e}); check cate browser tabs"
+                                    "browser edit result unavailable ({e}); check cate browser tab list"
                                 ),
                             )
                         })?;

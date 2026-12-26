@@ -5,14 +5,14 @@ use std::process::Command;
 #[test]
 fn every_browser_subcommand_parses_before_requesting_a_terminal() {
     let cases: &[&[&str]] = &[
-        &["tabs"],
+        &["tab", "list"],
         &["goto", "example.com"],
         &["goto", "example.com", "--tab", "2"],
-        &["new-tab"],
-        &["new-tab", "http://127.0.0.1:49153/fixture"],
-        &["select-tab", "2"],
-        &["close-tab"],
-        &["close-tab", "--tab", "2"],
+        &["tab", "new"],
+        &["tab", "new", "http://127.0.0.1:49153/fixture"],
+        &["tab", "select", "2"],
+        &["tab", "close"],
+        &["tab", "close", "t2"],
         &["back"],
         &["forward"],
         &["reload"],

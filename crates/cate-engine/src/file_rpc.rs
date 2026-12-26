@@ -364,6 +364,10 @@ impl RpcService for FileService {
                 self.read::<rpc::ReadRepositorySides>(CaptureRequest::RepositorySides(request))
                     .await
             }
+            Ok(rpc::Call::ServeUrl(path)) => match self.owner.page_url(path).await {
+                Ok(url) => output::<rpc::ServeUrl>(&url),
+                Err(_) => error(RpcErrorCode::Internal, "the file cannot be served"),
+            },
             Ok(rpc::Call::CapturePdf(request)) => {
                 self.read::<rpc::CapturePdf>(CaptureRequest::Pdf(request))
                     .await

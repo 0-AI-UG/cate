@@ -821,6 +821,12 @@ impl ConfinedDirectory {
         })
     }
 
+    /// `path` with its aliases resolved inside the capability.
+    pub fn canonical(&self, path: &Path) -> io::Result<PathBuf> {
+        self.validate_root()?;
+        self.canonical_path(path)
+    }
+
     // cap-std canonicalize opens the final component without NONBLOCK. Resolve
     // metadata/link names only, then capture through the resolved components.
     // This is a path key, not filesystem authority: every lookup stays confined.

@@ -4,6 +4,8 @@ use super::{
     verify_launch,
 };
 use cate_model::MAX_BROWSER_TITLE_BYTES;
+#[cfg(all(target_os = "macos", feature = "native-ui"))]
+use cate_protocol::browser_data_rpc::MAX_DOWNLOAD_URL_BYTES;
 use cate_protocol::browser_host::{
     ADOPT_PAGE_FRAME, CLICK_PAGE, KEY_PAGE, NONCE_BYTES, PAGE_CLICK_BYTES, PAGE_SCROLL_BYTES,
     PULL_CHANGED_PAGE_FRAME, PULL_CHANGED_PDF_FRAME, PULL_PAGE_FRAME, PULL_PDF_FRAME,
@@ -22,8 +24,8 @@ use cate_protocol::browser_host::{
 };
 #[cfg(all(target_os = "macos", feature = "native-ui"))]
 use cate_protocol::browser_host::{
-    CANCEL_PAGE_DOWNLOAD, GIVE_PAGE_FILES, MAX_PAGE_PROXY_BYTES, PAGE_DOWNLOADS, PAGE_TITLE,
-    PageDownload, PageFilesUse, PageProxy, SAVE_DOWNLOADS_IN, SET_PAGE_PROXY,
+    CANCEL_PAGE_DOWNLOAD, DOWNLOAD_PAGE, GIVE_PAGE_FILES, MAX_PAGE_PROXY_BYTES, PAGE_DOWNLOADS,
+    PAGE_TITLE, PageDownload, PageFilesUse, PageProxy, SAVE_DOWNLOADS_IN, SET_PAGE_PROXY,
 };
 #[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
 use cate_protocol::browser_host::{
@@ -486,6 +488,22 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, T> BrowserFrameProbe<R, W, T> 
         let mut record = [STOP_PAGE; 9];
         record[1..].copy_from_slice(&navigation.to_be_bytes());
         self.page_action(&record, "browser stop deadline").await
+    }
+
+    #[cfg(all(target_os = "macos", feature = "native-ui"))]
+    pub(crate) async fn download_page(
+        &mut self,
+        navigation: u64,
+        url: &str,
+    ) -> io::Result<PageScrollOutcome> {
+        if url.len() > MAX_DOWNLOAD_URL_BYTES {
+            return Err(invalid("invalid browser download address"));
+        }
+        let mut record = vec![DOWNLOAD_PAGE];
+        record.extend_from_slice(&navigation.to_be_bytes());
+        record.extend_from_slice(&(url.len() as u32).to_be_bytes());
+        record.extend_from_slice(url.as_bytes());
+        self.page_action(&record, "browser download deadline").await
     }
 
     /// A page nobody sees draws nothing.

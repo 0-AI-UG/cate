@@ -1050,6 +1050,7 @@ mod caller {
                 target: None,
                 action: PageAction::Click {
                     at: PagePoint { x: 40, y: 80 },
+                    options: Default::default(),
                 },
             },
             BrowserDrive::reply(&reply).unwrap(),
@@ -1333,6 +1334,7 @@ mod caller {
             target: Some("browser-panel".into()),
             action: PageAction::Click {
                 at: PagePoint { x: 1200, y: 80 },
+                options: Default::default(),
             },
         };
         let reply = BrowserDriveReply {

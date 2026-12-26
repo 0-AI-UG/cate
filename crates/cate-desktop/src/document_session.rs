@@ -101,6 +101,8 @@ use tokio::{
 
 const WRITE: Duration = Duration::from_secs(5);
 const DOWNLOAD: Duration = Duration::from_secs(30);
+/// Up to 512 MB, over the relay too. A stalled transfer ends after [`WRITE`].
+const BROWSER_DOWNLOAD: Duration = Duration::from_secs(60 * 60);
 /// How long a runtime that may be gone has to say anything.
 const ALIVE: Duration = Duration::from_secs(5);
 const MAX_EFFECTS: usize = 8;
@@ -3597,7 +3599,7 @@ impl LocalDocumentSession {
                                         let publishing = Arc::new(AtomicBool::new(false));
                                         self.browser_save = Some(Box::new(BrowserSave::Receiving(publishing.clone())));
                                         BrowserTransfer::Save(Box::pin(save_download_stream(
-                                            endpoint, declaration, handle, destination, publishing, (DOWNLOAD, WRITE), report,
+                                            endpoint, declaration, handle, destination, publishing, (BROWSER_DOWNLOAD, WRITE), report,
                                         )))
                                     } else {
                                         BrowserTransfer::Read(download_with_progress(endpoint, declaration, handle, MAX_BUFFERED_DOWNLOAD_BYTES, report))
@@ -3740,7 +3742,7 @@ fn send_bulk(
     report: impl FnMut(u64) + Send + 'static,
 ) -> Upload {
     Box::pin(async move {
-        timeout(DOWNLOAD, async {
+        timeout(BROWSER_DOWNLOAD, async {
             let (channel, _child) = endpoint.bulk(declaration, handle.clone()).await?;
             channel
                 .send_with_progress(
