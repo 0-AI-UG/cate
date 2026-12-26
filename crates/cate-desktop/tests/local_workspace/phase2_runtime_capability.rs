@@ -140,7 +140,7 @@ fn an_admission_after_candidate_verification_fences_the_idle_runtime_update() {
             Some(&cate_protocol::VersionInfo::default())
         );
         drop(replacement);
-        client.stop();
+        client.leave().await;
         client.persist().await.unwrap();
         drop(client);
         wait_for_runtime_reaping(&host.0).await;
@@ -252,7 +252,7 @@ fn a_live_runtime_refuses_malformed_mismatched_and_older_replacement_releases() 
             epoch
         );
         drop(startup);
-        client.stop();
+        client.leave().await;
         client.persist().await.unwrap();
         drop(client);
         wait_for_runtime_reaping(&host.0).await;

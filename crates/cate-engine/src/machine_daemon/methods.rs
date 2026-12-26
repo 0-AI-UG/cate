@@ -297,7 +297,11 @@ impl MachineService {
         let workspaces = &self.control.workspaces;
         let reply = match rpc::Call::decode(request.method, request.params)? {
             rpc::Call::Version(_) => unreachable!("version dispatch"),
-            rpc::Call::List(()) => rpc::List::reply(&workspaces.list()),
+            // Asked for now, so ask each open workspace what it does now.
+            rpc::Call::List(()) => {
+                workspaces.activities(None).await.map_err(failed)?;
+                rpc::List::reply(&workspaces.list())
+            }
             rpc::Call::Poll(cursor) => {
                 let mut changes = workspaces.changes();
                 let changed = changes.wait_for(|revision| *revision != cursor.revision);

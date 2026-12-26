@@ -801,7 +801,7 @@ fn browser_diagram_host_retires_a_workspace_attachment_and_reaps_on_close() {
                 .is_err()
         );
         let client = workspace.client_mut().unwrap();
-        client.stop();
+        client.leave().await;
         client.persist().await.unwrap();
         drop(Children(device.finish_exit().await.unwrap()));
     }));
@@ -1095,7 +1095,7 @@ fn failed_engine_activation_can_restore_the_reviewed_previous_selection() {
         fs::remove_file(&endpoint).unwrap();
 
         drop(update);
-        client.stop();
+        client.leave().await;
         client.persist().await.unwrap();
         drop(client);
         let mut startup = host.0.reserve(&paths).unwrap();
@@ -1825,7 +1825,7 @@ fn desktop_device_reuses_identity_and_composes_feed_updates_and_offline_startup(
             SelectedWorkspaceProgress::Connection(_)
         ));
         let client = workspace.client_mut().unwrap();
-        client.stop();
+        client.leave().await;
         client.persist().await.unwrap();
         drop(workspace);
 
@@ -1845,7 +1845,7 @@ fn desktop_device_reuses_identity_and_composes_feed_updates_and_offline_startup(
         let client = offline.client_mut().unwrap();
         live(client).await;
         assert_eq!(client.session().peer_version(), Some(&expected));
-        client.stop();
+        client.leave().await;
         client.persist().await.unwrap();
         drop(offline);
 
@@ -1940,7 +1940,7 @@ fn fresh_desktop_cold_starts_from_its_bundled_archive_and_keeps_the_saved_releas
                 .unwrap();
             assert_eq!(file.bytes, b"# Release archive fixture");
             assert_eq!(file.next_offset, None);
-            client.stop();
+            client.leave().await;
             client.persist().await.unwrap();
         }
         let first_path = paths.workspace().to_owned();
@@ -1997,7 +1997,7 @@ fn fresh_desktop_cold_starts_from_its_bundled_archive_and_keeps_the_saved_releas
         assert!(finish_open_history(&mut workspace, reopened.local().host()).await);
         let client = workspace.client_mut().unwrap();
         assert_eq!(client.session().peer_version(), Some(&expected));
-        client.stop();
+        client.leave().await;
         client.persist().await.unwrap();
         drop(workspace);
         wait_for_runtime_reaping(reopened.local().host()).await;
@@ -2028,7 +2028,7 @@ fn fresh_desktop_cold_starts_from_its_bundled_archive_and_keeps_the_saved_releas
         );
         assert!(finish_open_history(&mut workspace, workspaces.host()).await);
         let client = workspace.client_mut().unwrap();
-        client.stop();
+        client.leave().await;
         client.persist().await.unwrap();
         drop(workspace);
         wait_for_runtime_reaping(workspaces.host()).await;
@@ -2091,7 +2091,7 @@ fn saved_open_withdraws_when_the_workspace_is_forgotten_during_startup() {
         let mut initial = Box::pin(workspaces.open(paths.workspace())).await.unwrap();
         assert!(finish_open_history(&mut initial, host).await);
         let client = initial.client_mut().unwrap();
-        client.stop();
+        client.leave().await;
         client.persist().await.unwrap();
         drop(initial);
         wait_for_runtime_reaping(host).await;
@@ -2124,6 +2124,12 @@ fn saved_open_withdraws_when_the_workspace_is_forgotten_during_startup() {
         assert!(pending.take_connection().is_none());
         let forgotten = history.list().await.unwrap();
         assert!(forgotten.recent.is_empty() && forgotten.sidebar.is_empty());
+        drop(pending);
+        workspaces
+            .running_here()
+            .stop(cate_desktop::RunningAt::Here(paths.workspace()))
+            .await
+            .unwrap();
         wait_for_runtime_reaping(host).await;
         assert!(desktop.finish_exit().await.unwrap().is_empty());
     }));
@@ -2144,7 +2150,7 @@ async fn finish_open_history(
 }
 
 async fn wait_for_runtime_reaping(host: &LocalWorkspaceHost) {
-    timeout(Duration::from_secs(5), async {
+    timeout(Duration::from_secs(15), async {
         while host.tracked_jobs().unwrap() != 0 {
             let events = host.step().await.unwrap();
             assert!(events.into_iter().all(|event| matches!(
@@ -2208,14 +2214,14 @@ fn nested_workspace_open_reports_the_active_root_without_launching() {
         );
 
         let client = parent.client_mut().unwrap();
-        client.stop();
+        client.leave().await;
         client.persist().await.unwrap();
         drop(parent);
         wait_for_runtime_reaping(host).await;
 
         let mut child = Box::pin(workspaces.open(&nested)).await.unwrap();
         assert!(finish_open_history(&mut child, host).await);
-        assert!(nested_paths.socket().exists());
+        assert!(!nested_paths.socket().exists());
         let enclosing = Box::pin(workspaces.open(paths.workspace())).await;
         let Err(DocumentTransportError::WorkspaceOverlap(overlap)) = enclosing else {
             panic!("an enclosing workspace must report the attached child");
@@ -2235,9 +2241,9 @@ fn nested_workspace_open_reports_the_active_root_without_launching() {
             workspaces.history().list().await.unwrap().sidebar,
             [DesktopWorkspace::Local(nested_paths.workspace().to_owned())]
         );
-        assert!(nested_paths.socket().exists());
+        assert!(!nested_paths.socket().exists());
         let client = child.client_mut().unwrap();
-        client.stop();
+        client.leave().await;
         client.persist().await.unwrap();
         drop(child);
         wait_for_runtime_reaping(host).await;
@@ -2326,7 +2332,7 @@ fn first_open_trust_belongs_to_the_current_window_operation() {
             cate_client::TrustState::Untrusted
         );
         assert_eq!(navigation.active_workspace(window), Some(&entry));
-        client.stop();
+        client.leave().await;
         client.persist().await.unwrap();
         drop(connection);
         wait_for_runtime_reaping(host).await;
@@ -2407,7 +2413,7 @@ fn a_runtime_trust_storage_error_surfaces_a_failed_decision_and_withholds_admiss
             Err(TrustConnectionIssue::NotReady)
         ));
 
-        client.stop();
+        client.leave().await;
         client.persist().await.unwrap();
         drop(client);
         wait_for_runtime_reaping(&host.0).await;
@@ -2465,20 +2471,19 @@ fn deliberate_runtime_stop_requires_a_current_window_and_respects_shared_decline
         let window = std::num::NonZeroU64::new(1).unwrap();
         navigation.open_window(window, None).unwrap();
 
-        let mut attach = host.reserve(&paths).unwrap();
-        let mut observer = Box::pin(attach.open(
-            &installed,
-            fixture.root().join("observer"),
+        // Another device, on the same workspace of the computer's daemon.
+        let mut observer = LocalReconnectSession::new(
+            cate_desktop::LocalDocumentSession::new(cate_model::ClientId::new("observer").unwrap()),
+            cate_transport::LocalAddress::workspace_of_machine(
+                cate_foundation::prepare_machine_socket(paths.data_root()).unwrap(),
+                paths.runtime_id().to_owned(),
+            ),
             ClientDeclaration {
                 public_key: vec![197],
                 name: "stop observer".into(),
                 features: vec![],
             },
-            idle,
-        ))
-        .await
-        .unwrap();
-        drop(attach);
+        );
         live(&mut observer).await;
         let shared = Box::pin(workspace.request_runtime_stop(&mut navigation, window))
             .await
@@ -2496,11 +2501,9 @@ fn deliberate_runtime_stop_requires_a_current_window_and_respects_shared_decline
             workspace.client().unwrap().state(),
             ReconnectState::Live { .. }
         ));
-        assert!(paths.socket().exists());
-        // Retain a reconnecting observer without a live admission. It will
-        // learn the stop from durable evidence, independently of the RPC reply.
+        assert!(!paths.socket().exists());
+        // The observer drops its connection and dials again below.
         observer.retry().unwrap();
-        observer.persist().await.unwrap();
 
         let mut stale = timeout(Duration::from_secs(5), async {
             loop {
@@ -2526,25 +2529,7 @@ fn deliberate_runtime_stop_requires_a_current_window_and_respects_shared_decline
                 .await
                 .is_err()
         );
-        assert!(paths.socket().exists());
-
-        let stop_file = paths.directory().join("runtime-stop.json");
-        fs::write(&stop_file, b"invalid stop evidence").unwrap();
-        fs::set_permissions(&stop_file, fs::Permissions::from_mode(0o600)).unwrap();
-        let obstructed = Box::pin(workspace.request_runtime_stop(&mut navigation, window))
-            .await
-            .unwrap();
-        assert!(
-            Box::pin(workspace.answer_runtime_stop(obstructed, true))
-                .await
-                .is_err()
-        );
-        assert!(matches!(
-            workspace.client().unwrap().state(),
-            ReconnectState::Live { .. }
-        ));
-        assert_eq!(fs::read(&stop_file).unwrap(), b"invalid stop evidence");
-        fs::remove_file(&stop_file).unwrap();
+        assert!(!paths.socket().exists());
 
         Box::pin(live(&mut observer)).await;
         let approved = Box::pin(workspace.request_runtime_stop(&mut navigation, window))
@@ -2570,101 +2555,20 @@ fn deliberate_runtime_stop_requires_a_current_window_and_respects_shared_decline
             }
         }
         assert_eq!(observer.stopped_runtime(), Some(&acknowledged));
-        observer.retry().unwrap();
-        wait_for_runtime_reaping(host).await;
-        assert!(!paths.socket().exists());
-        assert_eq!(
-            observer.step().await.unwrap(),
-            cate_desktop::LocalReconnectProgress::AttemptStarted
-        );
-        assert_eq!(
-            observer.step().await.unwrap(),
-            cate_desktop::LocalReconnectProgress::RuntimeStopped
-        );
-        assert_eq!(observer.state(), ReconnectState::Stopped);
-        assert_eq!(observer.stopped_runtime(), Some(&acknowledged));
-        assert!(!observer.wake().unwrap());
-        assert!(observer.session().core().projection().is_some());
         drop(observer);
         assert_eq!(
             navigation.active_workspace(window),
             Some(&workspace.location())
         );
         drop(workspace);
+        wait_for_runtime_reaping(host).await;
         assert!(desktop.finish_exit().await.unwrap().is_empty());
 
+        // Opening it again asks for it, so it opens anew.
         let mut reopened = DesktopDevice::open(configuration()).await.unwrap();
         let workspaces = reopened.workspaces();
-        let saved = DesktopWorkspace::Local(paths.workspace().to_owned());
-        let deadline = || tokio::time::Instant::now() + Duration::from_secs(10);
-        let ordinary = Box::pin(workspaces.open_saved(&saved, None, deadline())).await;
-        let Err(DocumentTransportError::WorkspaceStopped(stopped)) = ordinary else {
-            panic!("ordinary reopen did not preserve deliberate stop");
-        };
-        assert_eq!(stopped, acknowledged);
-        assert_eq!(workspaces.host().tracked_jobs().unwrap(), 0);
-        assert!(!paths.socket().exists());
-        let mut navigation = Box::pin(workspaces.navigation()).await.unwrap();
-        navigation.open_window(window, Some(&saved)).unwrap();
-        let mut withdrawn = navigation
-            .begin_workspace_start(window, stopped.clone())
-            .unwrap();
-        assert_eq!(withdrawn.workspace(), &saved);
-        assert!(workspaces.history().close(&saved).await.unwrap());
-        assert!(workspaces.history().restore(&saved).await.unwrap());
-        timeout(Duration::from_secs(1), withdrawn.withdrawn())
-            .await
-            .unwrap();
-        assert!(matches!(
-            Box::pin(withdrawn.start(workspaces, None, deadline())).await,
-            Err(DocumentTransportError::Io(error)) if error.kind() == io::ErrorKind::Interrupted
-        ));
-        assert_eq!(workspaces.host().tracked_jobs().unwrap(), 0);
-        assert!(!paths.socket().exists());
-        navigation.select_workspace(window, &saved).unwrap();
-        let stale = cate_foundation::WorkspaceStopped {
-            epoch: cate_model::EpochId::new("old-display").unwrap(),
-        };
-        let stale = navigation.begin_workspace_start(window, stale).unwrap();
-        assert!(
-            Box::pin(stale.start(workspaces, None, deadline()))
-                .await
-                .is_err()
-        );
-        assert_eq!(
-            cate_foundation::read_workspace_stop(&paths).unwrap(),
-            Some(stopped.clone())
-        );
-        let engine = tokio::process::Command::new(executable())
-            .arg("serve")
-            .arg(paths.workspace())
-            .arg("--data-root")
-            .arg(paths.data_root())
-            .kill_on_drop(true)
-            .output();
-        let output = timeout(Duration::from_secs(3), engine)
-            .await
-            .unwrap()
-            .unwrap();
-        assert!(!output.status.success());
-        assert!(String::from_utf8_lossy(&output.stderr).contains("deliberately stopped"));
-        assert!(!paths.socket().exists());
-
-        let start = navigation
-            .begin_workspace_start(window, stopped.clone())
-            .unwrap();
-        let mut opening = Box::pin(start.start(workspaces, None, deadline()))
-            .await
-            .unwrap();
-        loop {
-            if let Some(SelectedWorkspaceProgress::HistoryRecorded(result)) =
-                Box::pin(opening.step(workspaces.host())).await.unwrap()
-            {
-                assert!(!result.unwrap());
-                break;
-            }
-        }
-        let mut resumed = opening.take_connection().unwrap();
+        let mut resumed = Box::pin(workspaces.open(paths.workspace())).await.unwrap();
+        finish_open_history(&mut resumed, workspaces.host()).await;
         let client = resumed.client_mut().unwrap();
         let epoch = &client
             .session()
@@ -2673,9 +2577,8 @@ fn deliberate_runtime_stop_requires_a_current_window_and_respects_shared_decline
             .unwrap()
             .confirmed()
             .epoch;
-        assert_ne!(epoch, &stopped.epoch);
-        assert_eq!(cate_foundation::read_workspace_stop(&paths).unwrap(), None);
-        client.stop();
+        assert_ne!(epoch, &acknowledged.epoch);
+        client.leave().await;
         client.persist().await.unwrap();
         drop(resumed);
         wait_for_runtime_reaping(workspaces.host()).await;

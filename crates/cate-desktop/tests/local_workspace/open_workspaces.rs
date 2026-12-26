@@ -159,8 +159,9 @@ fn an_open_workspace_that_is_not_shown_keeps_its_work_until_it_is_closed() {
         open_workspaces.leave(&location).await.unwrap();
         assert!(!open_workspaces.contains(&location));
         assert!(states.borrow_and_update().is_empty());
+        let left = [second.canonicalize().unwrap()];
         timeout(Duration::from_secs(8), async {
-            while paths.socket().exists() {
+            while running.list().await.unwrap() != left {
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
         })
@@ -357,10 +358,11 @@ fn two_workspaces_of_this_computer_share_one_daemon() {
             Err(error) => panic!("unexpected error: {error}"),
             Ok(_) => panic!("a nested folder opened"),
         }
-        assert!(matches!(
-            Box::pin(workspaces.open(&fixture.root().join("nothing"))).await,
-            Err(_)
-        ));
+        assert!(
+            Box::pin(workspaces.open(&fixture.root().join("nothing")))
+                .await
+                .is_err()
+        );
 
         let mut open_workspaces = OpenWorkspaces::default();
         Box::pin(open_workspaces.keep(first)).await.unwrap();
@@ -374,6 +376,59 @@ fn two_workspaces_of_this_computer_share_one_daemon() {
         })
         .await
         .expect("the daemon stops once nothing holds it");
+        wait_for_runtime_reaping(workspaces.host()).await;
+        assert!(desktop.finish_exit().await.unwrap().is_empty());
+    }));
+}
+
+#[test]
+fn a_workspace_closed_by_another_client_says_so_and_stays_closed() {
+    run(Box::pin(async {
+        let (fixture, paths) = fixture();
+        let root = fixture.root().join("engines");
+        let (installed, key) = install_declared_and_key(&root, &executable(), |_| {});
+        let mut desktop = DesktopDevice::open(DesktopDeviceConfig {
+            data_root: paths.data_root().to_owned(),
+            engine_root: root,
+            release_key: key,
+            client_name: "closed elsewhere".into(),
+            client_features: vec![],
+            idle_grace: GRACE,
+            feed: None,
+            bundled_engine: None,
+        })
+        .await
+        .unwrap();
+        let workspaces = desktop.workspaces();
+        workspaces
+            .engine_pins()
+            .select_current(&InstalledEngineVerifier::new(), &installed)
+            .await
+            .unwrap();
+        let mut first = open(workspaces, paths.workspace()).await;
+        let client = first.client_mut().unwrap();
+
+        let running = workspaces.running_here();
+        running
+            .stop(RunningAt::Here(paths.workspace()))
+            .await
+            .unwrap();
+        timeout(Duration::from_secs(8), async {
+            while client.stopped_runtime().is_none() {
+                client.step().await.unwrap();
+            }
+        })
+        .await
+        .expect("the connection hears that the workspace was closed");
+        assert_eq!(client.state(), ReconnectState::Stopped);
+        // Nothing dials it again, so it stays closed.
+        assert!(
+            running
+                .work(RunningAt::Here(paths.workspace()))
+                .await
+                .is_err()
+        );
+        drop(first);
         wait_for_runtime_reaping(workspaces.host()).await;
         assert!(desktop.finish_exit().await.unwrap().is_empty());
     }));

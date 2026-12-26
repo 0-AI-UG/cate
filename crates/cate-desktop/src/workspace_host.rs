@@ -11,7 +11,8 @@ use crate::{
 };
 use cate_client::{RuntimeUpdateOrder, runtime_repair_order, runtime_update_order};
 use cate_foundation::{
-    InstalledEngine, InstalledEngineUse, check_local_runtime_configuration, paths::{DataPaths, WorkspacePaths},
+    InstalledEngine, InstalledEngineUse, check_local_runtime_configuration,
+    paths::{DataPaths, WorkspacePaths},
 };
 use cate_model::EpochId;
 use cate_protocol::{

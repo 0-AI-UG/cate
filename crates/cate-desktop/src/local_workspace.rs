@@ -162,7 +162,9 @@ async fn open_on_machine<S: LocalLaunchSlot + ?Sized>(
     let socket = place.address.socket().to_owned();
     launched.check_endpoint(&socket)?;
     validate_client(paths, &start.recovery, &declaration)?;
-    let session = open_document(paths, start.recovery, &declaration).await?;
+    // The recovery state is checked before a process starts for it, and none
+    // is made for a folder the machine refuses.
+    let mut session = None;
     let mut machine = match reach_machine(place, &declaration).await? {
         Some(machine) => machine,
         None => {
@@ -177,12 +179,17 @@ async fn open_on_machine<S: LocalLaunchSlot + ?Sized>(
                 start.browser_passwords_keychain,
                 start.shell.as_deref(),
             )?;
+            session = Some(open_document(paths, start.recovery.clone(), &declaration).await?);
             let stream = connect_or_launch_local(&socket, &mut command, launched).await?;
             MachineControl::over(stream, declaration.clone()).await?
         }
     };
     machine.add(paths).await?;
     machine.leave().await;
+    let session = match session {
+        Some(session) => session,
+        None => open_document(paths, start.recovery, &declaration).await?,
+    };
     let connection =
         dial_document(&place.address, declaration.clone(), Some(paths.workspace())).await?;
     launched.check_endpoint(&socket)?;
