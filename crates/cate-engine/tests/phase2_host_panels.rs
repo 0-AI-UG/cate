@@ -207,7 +207,8 @@ async fn moving_a_canvas_panel_after_its_owner_removes_the_empty_node() {
     let moved = document.snapshot().await.unwrap();
     assert!(!moved.document.canvases[&canvas].nodes.contains_key(&node));
     let placements = moved.document.placements().unwrap();
-    for (index, panel) in [owner, child, PanelId::new("unrelated-tab").unwrap()]
+    // A window is a list: what arrives without a place goes to its end.
+    for (index, panel) in [owner, PanelId::new("unrelated-tab").unwrap(), child]
         .iter()
         .enumerate()
     {
