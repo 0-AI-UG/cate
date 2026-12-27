@@ -171,7 +171,7 @@ fn a_panel_of_another_open_workspace_shows_with_one_click() {
     app.trust_folder(&beside.folder);
 
     let panel = app.wait_for("the terminal below its workspace", |app| {
-        app.find_in("Panels of project", "AXButton", "Reveal Terminal")
+        app.find_in("Panels of project", "AXButton", "Reveal Terminal 1")
     });
     app.press_at(MouseButton::Left, panel.center());
     app.wait_open(&project);
@@ -183,12 +183,12 @@ fn a_panel_of_another_open_workspace_shows_with_one_click() {
     app.click_row(&beside.folder);
     app.wait_open(&beside.folder);
     let panel = app.wait_for("the terminal below its workspace", |app| {
-        app.find_in("Panels of project", "AXButton", "Reveal Terminal")
+        app.find_in("Panels of project", "AXButton", "Reveal Terminal 1")
     });
     app.press_at(MouseButton::Right, panel.center());
     app.click("AXMenuItem", "Close Panel");
     app.wait_open(&project);
-    app.wait_gone("AXButton", "Reveal Terminal");
+    app.wait_gone("AXButton", "Reveal Terminal 1");
 }
 
 #[test]
@@ -202,7 +202,7 @@ fn a_panels_row_renames_on_a_double_click_and_closes_on_a_middle_click() {
     let beside = app.serve_beside("beside");
     app.trust_folder(&beside.folder);
 
-    let row = app.wait_element("AXButton", "Reveal Terminal").center();
+    let row = app.wait_element("AXButton", "Reveal Terminal 1").center();
     app.press_at(MouseButton::Left, row);
     app.mouse(MousePhase::Down, MouseButton::Left, row, 2);
     app.mouse(MousePhase::Up, MouseButton::Left, row, 2);
@@ -231,7 +231,7 @@ fn a_folded_workspace_shows_its_panels_as_icons() {
     app.wait_element("AXGroup", "1 panels");
     app.wait_gone("AXGroup", "Panels of project");
     app.wait_open(&beside.folder);
-    app.click("AXButton", "Reveal Terminal");
+    app.click("AXButton", "Reveal Terminal 1");
     app.wait_open(&project);
     app.wait_element("AXGroup", "1 panels");
     app.click("AXButton", "Expand workspace");
@@ -321,5 +321,5 @@ fn a_rows_menu_and_the_palette_act_on_an_open_workspace() {
     app.text("Close All Panels");
     app.wait_element("AXStaticText", "Close All Panels");
     app.key("enter");
-    app.wait_gone("AXButton", "Reveal Terminal");
+    app.wait_gone("AXButton", "Reveal Terminal 1");
 }

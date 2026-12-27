@@ -393,7 +393,7 @@ fn an_agent_signs_up_and_in_without_ever_seeing_the_password() {
     pages.place_of_show = pages.place("show");
     // The shell starts once its terminal is drawn.
     pages.app.key("cmd-t");
-    pages.app.click("AXRadioButton", "Terminal");
+    pages.app.click("AXRadioButton", "Terminal 1");
     let reads = pages.app.fixture.root().join("home/reads");
     pages
         .app
@@ -485,7 +485,7 @@ fn only_a_login_an_agents_input_sends_off_is_saved_without_asking() {
     pages.hear_exactly("ready");
     // The shell starts once its terminal is drawn.
     pages.app.key("cmd-t");
-    pages.app.click("AXRadioButton", "Terminal");
+    pages.app.click("AXRadioButton", "Terminal 1");
     let reads = pages.app.fixture.root().join("home/reads");
     pages
         .app

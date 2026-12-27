@@ -21,7 +21,7 @@ impl App {
         let mut app = Self::start(name, &[], None);
         app.key("c");
         app.click("AXButton", "Add Terminal");
-        app.wait_element("AXRadioButton", "Terminal");
+        app.wait_element("AXRadioButton", "Terminal 1");
         app.click("AXButton", "Add Browser Panel");
         app.wait_element("AXButton", "Create new browser at position 1");
         app.key("enter");
@@ -29,7 +29,7 @@ impl App {
         app.put_newest_above();
         app.wait_for("the Browser above the Terminal", |app| {
             let browser = app.find("AXRadioButton", "Browser")?;
-            let terminal = app.find("AXRadioButton", "Terminal")?;
+            let terminal = app.find("AXRadioButton", "Terminal 1")?;
             (browser.y < terminal.y).then_some(())
         });
         app.key("cmd-1");
@@ -165,7 +165,7 @@ impl App {
     /// Two panels side by side, the focused Browser at the left, connected.
     pub(super) fn start_connected(name: &'static str) -> Self {
         let mut app = Self::start_with_two_panels(name);
-        for (tab, way) in [("Terminal", 200.0), ("Browser", -200.0)] {
+        for (tab, way) in [("Terminal 1", 200.0), ("Browser", -200.0)] {
             let tab = app.settled(tab);
             // The free part of the tab bar moves the panel.
             let bar = (tab.0 + 150.0, tab.1);
@@ -177,7 +177,7 @@ impl App {
         app.move_to((port.0, port.1 + 1.0));
         app.wait_port_shown("before the click");
         app.press_at(MouseButton::Left, port);
-        app.click("AXMenuItem", "Terminal");
+        app.click("AXMenuItem", "Terminal 1");
         app.wait_relations(1);
         app
     }
@@ -185,7 +185,7 @@ impl App {
     /// Clicks empty canvas, below the left panel.
     fn click_canvas(&mut self) {
         let tab = self.wait_element("AXRadioButton", "Browser").center();
-        let terminal = self.wait_element("AXRadioButton", "Terminal");
+        let terminal = self.wait_element("AXRadioButton", "Terminal 1");
         self.press_at(MouseButton::Left, (tab.0, terminal.y + 170.0));
         self.wait_gone("AXButton", "Connect panel");
     }
@@ -355,7 +355,7 @@ fn a_click_on_the_port_connects_the_picked_panel_once() {
     let menu = app.wait_element("AXMenu", "Connection Menu");
     assert!(menu.y >= port.y + port.height, "{menu:?} {port:?}");
     assert!(app.find("AXMenuItem", "Browser").is_none());
-    app.click("AXMenuItem", "Terminal");
+    app.click("AXMenuItem", "Terminal 1");
     let saved = app.wait_relations(1).remove(0);
     assert_eq!(
         (kind(&saved["from"]), kind(&saved["to"])),
@@ -370,7 +370,7 @@ fn a_click_on_the_port_connects_the_picked_panel_once() {
     app.press_at(MouseButton::Left, at);
     std::thread::sleep(WHILE);
     assert!(app.find("AXMenu", "Connection Menu").is_none());
-    let tab = app.wait_element("AXRadioButton", "Terminal").center();
+    let tab = app.wait_element("AXRadioButton", "Terminal 1").center();
     app.press_at(MouseButton::Right, tab);
     app.wait_element("AXMenuItem", "Rename Panel");
     assert!(app.find("AXMenuItem", "Connect to").is_none());
@@ -397,7 +397,7 @@ fn the_keyboard_opens_the_ports_list() {
 #[test]
 fn a_connection_dragged_from_the_port_joins_the_facing_sides() {
     let mut app = App::start_with_two_panels("relation-drag");
-    let terminal = app.settled("Terminal");
+    let terminal = app.settled("Terminal 1");
     let browser = app.wait_element("AXRadioButton", "Browser").center();
     let over = (terminal.0 + 30.0, terminal.1 + 40.0);
     let from = app.drag_from_port(over);
@@ -434,7 +434,7 @@ fn a_connection_dragged_from_the_port_joins_the_facing_sides() {
     assert!(app.outlined().is_empty());
 
     // The other way context cannot flow: the same connection moves.
-    app.click("AXRadioButton", "Terminal");
+    app.click("AXRadioButton", "Terminal 1");
     app.wait_for("the port of the lower panel", |app| {
         (app.port().y > terminal.1).then_some(())
     });
@@ -455,7 +455,7 @@ fn a_connection_dropped_on_empty_canvas_opens_a_connected_surface() {
     let mut app = App::start("relation-surface", &[], None);
     app.key("c");
     app.click("AXButton", "Add Terminal");
-    let tab = app.settled("Terminal");
+    let tab = app.settled("Terminal 1");
     // Below the port of the right edge, clear of the toolbar.
     let port = app.port().center();
     let end = (port.0 + 90.0, port.1 + 20.0);
@@ -528,7 +528,7 @@ fn a_line_lights_up_with_its_panels_under_the_pointer_and_for_either_selected_en
     app.move_to((on_line.0 - 20.0 * zoom, on_line.1));
     assert_eq!(app.wait_line(false), idle);
     // What flows into a panel lights up as well.
-    app.click("AXRadioButton", "Terminal");
+    app.click("AXRadioButton", "Terminal 1");
     app.port();
     assert_eq!(app.wait_line(true), lit);
     // On a panel that lies over it, the pointer is not on the line.
