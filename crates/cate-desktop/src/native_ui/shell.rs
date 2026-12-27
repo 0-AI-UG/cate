@@ -303,6 +303,8 @@ impl WorkspacesView {
             self.request(Request::CancelSshPrompt(prompt), cx);
         } else if self.snapshot.machine_folder.is_some() {
             self.escape_machine_folder(cx);
+        } else if self.connect.is_some() {
+            self.escape_connect(window, cx);
         } else if self.workspace_picker_open {
             self.close_workspace_picker();
         } else if self.update_dialog_shown() {
@@ -361,8 +363,8 @@ impl WorkspacesView {
         let super::Screen::Workspace { folder, share, .. } = &self.snapshot.screen else {
             match entry {
                 Entry::Command(ShellCommand::OpenFolder) => self.choose_folder(cx),
-                Entry::Command(ShellCommand::JoinWorkspace) => {
-                    self.show_join_field(Default::default(), cx)
+                Entry::Command(ShellCommand::ConnectComputer) => {
+                    self.open_connect(Default::default(), cx)
                 }
                 Entry::Command(ShellCommand::OpenWorkspace) => {
                     self.toggle_workspace_picker(window, cx)
@@ -419,7 +421,7 @@ impl WorkspacesView {
                     cx,
                 ),
                 ShellCommand::OpenFolder => self.choose_folder(cx),
-                ShellCommand::JoinWorkspace => self.show_join_field(Default::default(), cx),
+                ShellCommand::ConnectComputer => self.open_connect(Default::default(), cx),
                 ShellCommand::Canvas(command) => {
                     use super::canvas::CanvasCommand::{NewBrowser, NewFilesPanel, NewTerminal};
                     if matches!(command, NewFilesPanel | NewTerminal | NewBrowser) {

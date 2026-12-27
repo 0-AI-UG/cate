@@ -1,7 +1,7 @@
 //! Access from anywhere. The service, each runtime and each app are processes
 //! of their own, all on this Mac.
 
-use super::{App, Duration, artifact, fs};
+use super::{App, Duration, MouseButton, artifact, fs};
 use cate_test_support::FixtureProcess;
 use std::{os::unix::fs::DirBuilderExt, path::Path, process::Command};
 
@@ -122,10 +122,14 @@ fn another_computer_joins_works_and_is_removed_through_the_service() {
         fs::write(root.join("connect-service"), &service.address).unwrap();
     });
     guest.show_welcome();
-    guest.click("AXButton", "Join Workspace…");
-    guest.wait_active("AXTextField", "Pairing code");
-    guest.text(&code);
-    guest.key("enter");
+    guest.pair(&code);
+    let row = guest.wait_within(Duration::from_secs(30), "the host's workspace", |app| {
+        let elements = app.elements();
+        elements
+            .into_iter()
+            .find(|it| it.role == "AXButton" && it.label.starts_with("Direct workspace"))
+    });
+    guest.press_at(MouseButton::Left, row.center());
     guest.wait_within(Duration::from_secs(30), "the joined workspace", |app| {
         app.find("AXGroup", "Open a surface")
     });

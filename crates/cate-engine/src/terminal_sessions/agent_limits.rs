@@ -4,12 +4,12 @@
 //! control requests `initialize` and `get_usage`, and `codex app-server`'s
 //! `account/read` and `account/rateLimits/read`. The CLI runs with its launch
 //! environment, a deadline and bounded output, and only the plan and the
-//! windows are reported, never the account's identity.
+//! windows are reported, and the account's email.
 
 use super::AgentLaunchProfile;
 use cate_model::AgentProvider;
 use cate_protocol::terminal_rpc::{
-    AgentLimits, LimitWindow, LimitWindowKind, LimitsUnavailable, MAX_LIMIT_WINDOWS,
+    AccountName, AgentLimits, LimitWindow, LimitWindowKind, LimitsUnavailable, MAX_LIMIT_WINDOWS,
     MAX_SETUP_TEXT_CHARS, ResetCredits, valid_setup_text,
 };
 use serde_json::{Value, json};
@@ -25,7 +25,7 @@ const CLAUDE_INIT: &str = "cate-init";
 const CLAUDE_USAGE: &str = "cate-usage";
 
 /// What a line of the conversation means.
-pub(super) enum Step<T> {
+pub(crate) enum Step<T> {
     /// Write these lines and keep reading.
     Send(Vec<Value>),
     Done(T),
@@ -34,7 +34,7 @@ pub(super) enum Step<T> {
 
 /// Start the CLI, write `first`, then hand each JSON object line to `read`
 /// until it decides. None when the CLI failed, exited or missed the deadline.
-pub(super) async fn converse<T>(
+pub(crate) async fn converse<T>(
     profile: &AgentLaunchProfile,
     args: &[&str],
     extra_environment: &[(&str, &str)],
@@ -46,7 +46,7 @@ pub(super) async fn converse<T>(
         .env_clear()
         .envs(&profile.environment)
         .envs(extra_environment.iter().copied())
-        .current_dir("/")
+        .current_dir(super::agent_setup::home(profile))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -88,7 +88,7 @@ async fn send(stdin: &mut tokio::process::ChildStdin, lines: Vec<Value>) -> Opti
 }
 
 /// Probe one provider; None for a CLI that reports no limits or is missing.
-pub(super) async fn probe(
+pub(crate) async fn probe(
     provider: AgentProvider,
     profile: Option<AgentLaunchProfile>,
 ) -> Option<AgentLimits> {
@@ -100,6 +100,7 @@ pub(super) async fn probe(
     };
     Some(limits.unwrap_or(AgentLimits {
         provider,
+        account: None,
         plan: None,
         windows: Vec::new(),
         reset_credits: None,
@@ -219,6 +220,7 @@ fn finish(
     windows.truncate(MAX_LIMIT_WINDOWS);
     AgentLimits {
         provider,
+        account: None,
         plan,
         windows,
         reset_credits: None,
@@ -265,10 +267,14 @@ fn claude_plan(subscription: &Value) -> Option<String> {
 fn claude_limits(usage: &Value, account: Option<&Value>) -> AgentLimits {
     let plan = claude_plan(&usage["subscription_type"])
         .or_else(|| account.and_then(|account| claude_plan(&account["subscriptionType"])));
+    let name = account
+        .and_then(|account| account["email"].as_str())
+        .and_then(AccountName::new);
     let rates = &usage["rate_limits"];
     if usage["rate_limits_available"] != true || !rates.is_object() {
         let mut limits = finish(AgentProvider::ClaudeCode, plan, Vec::new());
         limits.unavailable = Some(LimitsUnavailable::Unsupported);
+        limits.account = name;
         return limits;
     }
     let mut windows = Vec::new();
@@ -323,7 +329,10 @@ fn claude_limits(usage: &Value, account: Option<&Value>) -> AgentLimits {
             );
         }
     }
-    finish(AgentProvider::ClaudeCode, plan, windows)
+    AgentLimits {
+        account: name,
+        ..finish(AgentProvider::ClaudeCode, plan, windows)
+    }
 }
 
 /// Codex's `planType` slugs as the plan ChatGPT shows.
@@ -354,10 +363,12 @@ fn codex_plan(plan: &Value) -> Option<String> {
 /// allowance. Only the main `codex` bucket is shown.
 fn codex_limits(account: &Value, rates: &Value) -> AgentLimits {
     let account = &account["account"];
+    let name = account["email"].as_str().and_then(AccountName::new);
     let plan = codex_plan(&account["planType"]);
     if account["type"] != "chatgpt" {
         let mut limits = finish(AgentProvider::Codex, plan, Vec::new());
         limits.unavailable = Some(LimitsUnavailable::Unsupported);
+        limits.account = name;
         return limits;
     }
     let snapshot = match &rates["rateLimitsByLimitId"]["codex"] {
@@ -413,6 +424,7 @@ fn codex_limits(account: &Value, rates: &Value) -> AgentLimits {
             next_expires_at_ms,
         });
     }
+    limits.account = name;
     limits
 }
 
@@ -423,7 +435,7 @@ mod tests {
 
     /// The legacy `maps a get_usage answer to limit windows` case.
     #[test]
-    fn claude_usage_maps_to_windows_without_the_email() {
+    fn claude_usage_maps_to_windows_with_the_email() {
         let limits = claude_limits(
             &json!({
                 "subscription_type": "max", "rate_limits_available": true,
@@ -436,6 +448,11 @@ mod tests {
             Some(&json!({"email": "a@b.c"})),
         );
         assert_eq!(limits.plan.as_deref(), Some("Claude Max Subscription"));
+        assert_eq!(
+            limits.account.as_ref().map(AccountName::as_str),
+            Some("a@b.c")
+        );
+        assert!(!format!("{limits:?}").contains("a@b.c"));
         let windows: Vec<_> = limits
             .windows
             .iter()
@@ -453,7 +470,6 @@ mod tests {
         assert_eq!(limits.windows[1].resets_at_ms, None);
         assert_eq!(limits.windows[2].label, "Weekly · Fable");
         assert!(limits.valid());
-        assert!(!serde_json::to_string(&limits).unwrap().contains("a@b.c"));
         let unsupported = claude_limits(&json!({"rate_limits_available": false}), None);
         assert_eq!(
             unsupported.unavailable,
@@ -598,11 +614,7 @@ mod tests {
         );
         for limits in [claude, codex, failed] {
             assert!(limits.valid());
-            assert!(
-                !serde_json::to_string(&limits)
-                    .unwrap()
-                    .contains("example.test")
-            );
+            assert!(!format!("{limits:?}").contains("example.test"));
         }
     }
 }

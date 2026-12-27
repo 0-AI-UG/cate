@@ -217,9 +217,7 @@ impl WorkspacesView {
                     action.label(),
                     cx.listener(move |view, _: &Picked, window, cx| {
                         match action {
-                            ComputerAction::PairAgain => {
-                                view.show_join_field(Default::default(), cx)
-                            }
+                            ComputerAction::PairAgain => view.pair_again_with(&key, cx),
                             ComputerAction::CheckForUpdates => view.check_for_updates(window, cx),
                             ComputerAction::Reconnect => {
                                 view.request(Request::WakeComputer(key.clone()), cx)

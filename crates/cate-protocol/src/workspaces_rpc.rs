@@ -38,6 +38,9 @@ pub const MACHINE_METHODS: &[MethodSpec] = &{
         <runtime::MachineSettings as RpcMethod>::SPEC,
         <runtime::PollMachineSettings as RpcMethod>::SPEC,
         <runtime::SetMachineSetting as RpcMethod>::SPEC,
+        <runtime::ComputerAgentsState as RpcMethod>::SPEC,
+        <runtime::PollComputerAgents as RpcMethod>::SPEC,
+        <runtime::ComputerLimitsProbe as RpcMethod>::SPEC,
         <runtime::PowerStatus as RpcMethod>::SPEC,
         <runtime::PollPowerStatus as RpcMethod>::SPEC,
         <runtime::SetKeepAwake as RpcMethod>::SPEC,
@@ -51,13 +54,16 @@ pub const MACHINE_METHODS: &[MethodSpec] = &{
         <runtime::RegisterDevicePush as RpcMethod>::SPEC,
         <runtime::UnregisterDevicePush as RpcMethod>::SPEC,
     ];
-    let mut all = [crate::api::VERSION_METHOD; METHODS.len() + RUNTIME.len()];
+    const GITHUB: &[MethodSpec] = crate::github_rpc::METHODS;
+    let mut all = [crate::api::VERSION_METHOD; METHODS.len() + RUNTIME.len() + GITHUB.len()];
     let mut index = 0;
     while index < all.len() {
         all[index] = if index < METHODS.len() {
             METHODS[index]
-        } else {
+        } else if index < METHODS.len() + RUNTIME.len() {
             RUNTIME[index - METHODS.len()]
+        } else {
+            GITHUB[index - METHODS.len() - RUNTIME.len()]
         };
         index += 1;
     }

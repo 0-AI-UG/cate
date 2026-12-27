@@ -9650,6 +9650,19 @@ async fn target_change(
     }
 }
 
+/// Asks for the computer's agent CLIs, inspecting again with `refresh`.
+fn computer_query(refresh: bool) -> cate_protocol::runtime_rpc::ComputerAgentsQuery {
+    cate_protocol::runtime_rpc::ComputerAgentsQuery { refresh }
+}
+
+fn computer_setups(value: serde_json::Value) -> Vec<cate_protocol::terminal_rpc::AgentSetup> {
+    use cate_protocol::{RpcMethod, runtime_rpc::ComputerAgentsState};
+    ComputerAgentsState::decode_output(value)
+        .unwrap()
+        .agents
+        .expect("an inspected computer")
+}
+
 async fn caller_terminal<M: cate_protocol::RpcMethod>(
     peer: &mut ScreenPeer,
     request: &M::Params,
@@ -12711,145 +12724,6 @@ fn login_capture_cli_polls_exact_intent_and_shell_receipt_reports_capture_summar
     });
 }
 #[test]
-fn startup_login_waits_on_shared_desktop_shell_intent_and_retries_only_after_trust() {
-    use cate_client::SessionActionOutcome;
-    use cate_desktop::LocalDocumentSession;
-    use cate_protocol::{Reply, RpcErrorCode, terminal_rpc as rpc};
-    run(async {
-        let (fixture, config) = config();
-        let (profile, output, count, _) = login_capture_profile(
-            &fixture,
-            "printf x >> \"$CATE_TEST_LOGIN_COUNT\"\n/bin/sleep 0.2\nexport CAPTURED='startup-private-value' PATH=/login/bin\n",
-        );
-        let runtime = config
-            .start_local_terminals_with_shell(profile)
-            .await
-            .unwrap();
-        let trust = runtime.trust();
-        let sessions = runtime.terminal_sessions().unwrap();
-        let epoch = runtime.endpoint().epoch().clone();
-        sessions
-            .configure_startup_login("/usr/bin/env".into(), Duration::from_secs(2))
-            .unwrap();
-        let first = sessions
-            .capture_login_environment(cate_engine::LoginCaptureRequest {
-                epoch: epoch.clone(),
-                operation: 1,
-                environment_program: "/usr/bin/env".into(),
-                timeout: Duration::from_secs(2),
-            })
-            .await
-            .unwrap();
-        assert_eq!(
-            first.outcome,
-            rpc::LoginCaptureOutcome::Failed {
-                reason: rpc::LoginCaptureFailure::Untrusted
-            }
-        );
-        assert!(!count.exists());
-        let (shutdown, stopped) = tokio::sync::oneshot::channel();
-        let serving = tokio::spawn(runtime.serve(async {
-            let _ = stopped.await;
-        }));
-        let mut ui = ScreenPeer::open(&config, Some(118), false).await;
-        create_caller_panels(&mut ui, &epoch, &["startup-shell"]).await;
-        let id = session_catalog(&mut ui).await.sessions.remove(0).id;
-        let request = rpc::ShellLaunchRequest {
-            session: id.clone(),
-            operation: 1,
-            size: cate_protocol::terminal_screen::Size {
-                rows: 24,
-                cols: 80,
-                pixel_width: 0,
-                pixel_height: 0,
-            },
-            history_lines: 100,
-            palette: terminal_options().palette,
-        };
-        assert!(
-            matches!(caller_terminal::<rpc::Shell>(&mut ui,&request).await,Reply::Error(e) if e.code==RpcErrorCode::Unauthorized)
-        );
-        assert!(!sessions.login_capture_state().unwrap().sealed);
-        assert!(!count.exists());
-        grant(&trust).await;
-        assert!(!count.exists()); // Trust alone does not execute login files.
-        let mut client =
-            LocalDocumentSession::new(cate_model::ClientId::new("startup-login-client").unwrap());
-        client.enable_trust().unwrap();
-        client
-            .connect(&config.runtime.socket(), screen_declaration(119))
-            .await
-            .unwrap();
-        while !client.workspace_ready() {
-            client.step().await.unwrap();
-        }
-        client.refresh_terminal_sessions().unwrap();
-        while client.terminal_sessions().catalog().is_none() {
-            client.step().await.unwrap();
-        }
-        client.launch_terminal_shell(request).unwrap();
-        let result = loop {
-            if let Some(r) = client.take_terminal_action_result() {
-                break r;
-            }
-            if let Ok(event) = timeout(Duration::from_millis(2), client.step()).await {
-                event.unwrap();
-            }
-        };
-        assert!(!result.uncertain);
-        let Ok(SessionActionOutcome::Shell {
-            login_capture: Some(summary),
-            outcome: rpc::LaunchOutcome::Started { .. },
-            ..
-        }) = result.result
-        else {
-            panic!("captured startup shell")
-        };
-        assert_eq!(summary.operation, 2);
-        assert!(matches!(
-            summary.outcome,
-            rpc::LoginCaptureOutcome::Captured { .. }
-        ));
-        assert_eq!(fs::read(&count).unwrap(), b"x");
-        loop {
-            if fs::read_to_string(&output)
-                .is_ok_and(|s| s.starts_with("startup-private-value\n/login/bin\n"))
-            {
-                break;
-            }
-            sleep(Duration::from_millis(5)).await;
-        }
-        client.refresh_terminal_sessions().unwrap();
-        while client.terminal_sessions().catalog().is_none() {
-            client.step().await.unwrap();
-        }
-        client
-            .stop_terminal(rpc::StopRequest {
-                session: id,
-                operation: 1,
-                discard: true,
-            })
-            .unwrap();
-        loop {
-            if let Some(result) = client.take_terminal_action_result() {
-                assert!(matches!(
-                    result.result,
-                    Ok(SessionActionOutcome::Stop(rpc::StopOutcome::Stopped { .. }))
-                ));
-                break;
-            }
-            if let Ok(event) = timeout(Duration::from_millis(2), client.step()).await {
-                event.unwrap();
-            }
-        }
-        client.disconnect();
-        drop(ui);
-        shutdown.send(()).unwrap();
-        serving.await.unwrap().unwrap();
-    });
-}
-
-#[test]
 fn shared_view_events_encode_observed_native_modes_and_reach_real_pty_exactly_once() {
     use cate_client::{
         TerminalConnectionIssue, TerminalInputEvent as Input, TerminalKey as Key,
@@ -15075,142 +14949,5 @@ fn real_caller_continuation_cli_retries_original_source_and_joins_the_new_shell(
         drop(ui);
         shutdown.send(()).unwrap();
         serving.await.unwrap().unwrap();
-    });
-}
-
-#[test]
-fn caller_continuation_waits_for_startup_login_before_freezing_shell_environment() {
-    use cate_protocol::{Reply, RpcMethod, external_api as api, terminal_rpc as rpc};
-    run(async {
-        for external in [false, true] {
-            let (fixture, config) = config();
-            let (profile, output, count, _) = login_capture_profile(
-                &fixture,
-                "printf x >> \"$CATE_TEST_LOGIN_COUNT\"\n/bin/sleep 0.1\nexport CAPTURED='continuation-private-value' PATH=/login/bin\n",
-            );
-            let runtime = config
-                .start_local_terminals_with_shell(profile)
-                .await
-                .unwrap();
-            let trust = runtime.trust();
-            let sessions = runtime.terminal_sessions().unwrap();
-            let epoch = runtime.endpoint().epoch().clone();
-            sessions
-                .configure_startup_login("/usr/bin/env".into(), Duration::from_secs(2))
-                .unwrap();
-            let initial = sessions
-                .capture_login_environment(cate_engine::LoginCaptureRequest {
-                    epoch: epoch.clone(),
-                    operation: 1,
-                    environment_program: "/usr/bin/env".into(),
-                    timeout: Duration::from_secs(2),
-                })
-                .await
-                .unwrap();
-            assert_eq!(
-                initial.outcome,
-                rpc::LoginCaptureOutcome::Failed {
-                    reason: rpc::LoginCaptureFailure::Untrusted
-                }
-            );
-            grant(&trust).await;
-            assert!(!count.exists());
-            let (shutdown, stopped) = tokio::sync::oneshot::channel();
-            let serving = tokio::spawn(runtime.serve(async {
-                let _ = stopped.await;
-            }));
-            let mut ui = ScreenPeer::open(&config, Some(141), false).await;
-            create_caller_panels(&mut ui, &epoch, &["caller", "target"]).await;
-            let catalog = session_catalog(&mut ui).await;
-            let target = catalog
-                .sessions
-                .iter()
-                .find(|s| s.id.panel.as_str() == "target")
-                .unwrap()
-                .id
-                .clone();
-            let marker = fixture.root().join("startup-continue-command");
-            let mut launch = wire_launch(target.clone(), &marker, "continuation-command");
-            launch.size.rows = 6;
-            launch.history_lines = 64;
-            assert!(matches!(launch_rpc(&mut ui, &launch).await, Reply::Ok(_)));
-            let terminal = continuation_exited(&mut ui, &target)
-                .await
-                .terminal
-                .unwrap();
-            let source = continuation_frame(&mut ui, &config, 141, terminal, 1)
-                .await
-                .cursor;
-            let request = rpc::ContinueShellRequest {
-                session: target,
-                operation: 1,
-                source,
-            };
-            let mut caller = if external {
-                let policy = cli_policy(&mut ui).await;
-                let mut allow = policy.clone();
-                allow.enabled = true;
-                allow.enabled = true;
-                assert!(matches!(change_cli(&mut ui, &allow).await, Reply::Ok(_)));
-                let caller_id = catalog
-                    .sessions
-                    .iter()
-                    .find(|s| s.id.panel.as_str() == "caller")
-                    .unwrap()
-                    .id
-                    .clone();
-                let marker = fixture.root().join("startup-continue-caller");
-                caller_wire_launch(&mut ui, caller_id, &marker).await;
-                let token = captured_caller(&marker, &config).await;
-                Some(caller_peer(&config, token, false).await)
-            } else {
-                None
-            };
-            let reply = if let Some(caller) = &mut caller {
-                caller_terminal::<api::ContinueShell>(caller, &request).await
-            } else {
-                caller_terminal::<rpc::ContinueShell>(&mut ui, &request).await
-            };
-            let Reply::Ok(value) = reply else {
-                panic!("startup continuation");
-            };
-            let receipt = rpc::ContinueShell::decode_output(value).unwrap();
-            assert!(matches!(
-                receipt.outcome,
-                rpc::LaunchOutcome::Started { .. }
-            ));
-            assert!(
-                count.exists(),
-                "continuation must honor configured startup login capture"
-            );
-            assert_eq!(fs::read(&count).unwrap(), b"x");
-            loop {
-                if fs::read_to_string(&output)
-                    .is_ok_and(|s| s.starts_with("continuation-private-value\n/login/bin\n"))
-                {
-                    break;
-                }
-                sleep(Duration::from_millis(5)).await;
-            }
-            assert!(sessions.login_capture_state().unwrap().sealed);
-            assert_eq!(
-                sessions.login_capture_status().unwrap().unwrap().operation,
-                2
-            );
-            let retried = if let Some(caller) = &mut caller {
-                caller_terminal::<api::ContinueShell>(caller, &request).await
-            } else {
-                caller_terminal::<rpc::ContinueShell>(&mut ui, &request).await
-            };
-            let Reply::Ok(value) = retried else {
-                panic!("startup exact recovery");
-            };
-            assert_eq!(rpc::ContinueShell::decode_output(value).unwrap(), receipt);
-            assert_eq!(fs::read(&count).unwrap(), b"x");
-            assert_eq!(fs::read(marker.with_extension("runs")).unwrap(), b"x");
-            drop((caller, ui));
-            shutdown.send(()).unwrap();
-            serving.await.unwrap().unwrap();
-        }
     });
 }

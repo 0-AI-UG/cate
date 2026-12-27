@@ -4,11 +4,13 @@
 use cate_model::AgentProvider;
 use cate_protocol::{
     Message, Reply, RpcErrorCode, RpcMethod,
-    runtime_rpc::{MachineSettingChange, MachineSettings, MachineSettingsFeed, SetMachineSetting},
+    runtime_rpc::{
+        ComputerAgentsQuery, ComputerAgentsState, ComputerLimitsProbe, ComputerLimitsQuery,
+        MachineSettingChange, MachineSettings, MachineSettingsFeed, SetMachineSetting,
+    },
     terminal_rpc::{
-        AgentApproval, AgentApprovals, AgentLaunchRequest, AgentLimits, AgentLimitsProbe,
-        AgentProviders, AgentSetup, AgentSetups, LaunchAgent, LaunchReply, valid_agent_limits,
-        valid_agent_setups,
+        AgentApproval, AgentApprovals, AgentLaunchRequest, AgentLimits, AgentProviders, AgentSetup,
+        LaunchAgent, LaunchReply, valid_agent_limits, valid_agent_setups,
     },
 };
 use serde_json::Value;
@@ -62,7 +64,7 @@ impl AgentLaunchRequests {
         true
     }
 
-    /// Probe the agent CLIs; an outstanding probe already answers it.
+    /// The computer's agent CLIs; an outstanding question already answers it.
     pub(super) fn refresh_setups(&mut self) -> bool {
         if self.setups.is_some() {
             return true;
@@ -70,7 +72,8 @@ impl AgentLaunchRequests {
         let Some(id) = self.allocate() else {
             return false;
         };
-        let Ok(message) = AgentSetups::request(id, &()) else {
+        let Ok(message) = ComputerAgentsState::request(id, &ComputerAgentsQuery { refresh: false })
+        else {
             return false;
         };
         self.setups = Some(id);
@@ -82,15 +85,16 @@ impl AgentLaunchRequests {
         self.setups_result.take()
     }
 
-    /// Read the subscription limits; an outstanding read already answers it.
-    pub(super) fn refresh_limits(&mut self) -> bool {
+    /// The computer's subscription limits; an outstanding read already answers
+    /// it. `refresh` asks the CLIs again.
+    pub(super) fn refresh_limits(&mut self, refresh: bool) -> bool {
         if self.limits.is_some() {
             return true;
         }
         let Some(id) = self.allocate() else {
             return false;
         };
-        let Ok(message) = AgentLimitsProbe::request(id, &()) else {
+        let Ok(message) = ComputerLimitsProbe::request(id, &ComputerLimitsQuery { refresh }) else {
             return false;
         };
         self.limits = Some(id);
@@ -229,8 +233,9 @@ impl AgentLaunchRequests {
         } else if self.setups == Some(id) {
             self.setups = None;
             self.setups_result = Some(match reply {
-                Reply::Ok(value) => AgentSetups::decode_output(value)
+                Reply::Ok(value) => ComputerAgentsState::decode_output(value)
                     .ok()
+                    .and_then(|answer| answer.agents)
                     .filter(|setups| valid_agent_setups(setups))
                     .ok_or(RpcErrorCode::Internal),
                 Reply::Error(error) => Err(error.code),
@@ -238,8 +243,9 @@ impl AgentLaunchRequests {
         } else if self.limits == Some(id) {
             self.limits = None;
             self.limits_result = Some(match reply {
-                Reply::Ok(value) => AgentLimitsProbe::decode_output(value)
+                Reply::Ok(value) => ComputerLimitsProbe::decode_output(value)
                     .ok()
+                    .map(|answer| answer.limits)
                     .filter(|limits| valid_agent_limits(limits))
                     .ok_or(RpcErrorCode::Internal),
                 Reply::Error(error) => Err(error.code),
@@ -296,6 +302,7 @@ impl AgentLaunchRequests {
 mod tests {
     use super::*;
     use cate_model::{EpochId, PanelId};
+    use cate_protocol::runtime_rpc::{ComputerAgents, ComputerLimits};
     use cate_protocol::{
         terminal_rpc::{LaunchOutcome, LaunchPalette, SessionId, ShellLaunchRequest},
         terminal_screen::Size,
@@ -379,39 +386,65 @@ mod tests {
         assert_eq!(lane.take_approval(), Some(Err(RpcErrorCode::Internal)));
     }
 
+    fn limits_reply(limits: &[AgentLimits]) -> ComputerLimits {
+        ComputerLimits {
+            epoch: cate_model::EpochId::new("computer").unwrap(),
+            limits: limits.to_vec(),
+        }
+    }
+
+    fn setups_reply(setups: &[AgentSetup]) -> ComputerAgents {
+        ComputerAgents {
+            epoch: cate_model::EpochId::new("computer").unwrap(),
+            revision: 1,
+            agents: Some(setups.to_vec()),
+        }
+    }
+
     #[test]
     fn limits_read_coalesces_rejects_a_bad_report_and_clears_on_disconnect() {
         use cate_protocol::terminal_rpc::LimitsUnavailable;
         let mut lane = AgentLaunchRequests::default();
-        assert!(lane.refresh_limits());
-        assert!(lane.refresh_limits());
+        assert!(lane.refresh_limits(false));
+        assert!(lane.refresh_limits(false));
         let id = sent_id(lane.take_request());
         assert_eq!(lane.take_request(), None);
         let limits = vec![AgentLimits {
+            account: None,
             provider: AgentProvider::Codex,
             plan: None,
             windows: Vec::new(),
             reset_credits: None,
             unavailable: Some(LimitsUnavailable::ProbeFailed),
         }];
-        lane.receive(id, AgentLimitsProbe::reply(&limits).unwrap());
+        lane.receive(
+            id,
+            ComputerLimitsProbe::reply(&limits_reply(&limits)).unwrap(),
+        );
         assert_eq!(lane.take_limits(), Some(Ok(limits.clone())));
         // Codex before Claude Code is out of order.
         let mut unordered = limits.clone();
         unordered.push(AgentLimits {
+            account: None,
             provider: AgentProvider::ClaudeCode,
             ..limits[0].clone()
         });
-        assert!(lane.refresh_limits());
+        assert!(lane.refresh_limits(false));
         let id = sent_id(lane.take_request());
-        lane.receive(id, AgentLimitsProbe::reply(&unordered).unwrap());
+        lane.receive(
+            id,
+            ComputerLimitsProbe::reply(&limits_reply(&unordered)).unwrap(),
+        );
         assert_eq!(lane.take_limits(), Some(Err(RpcErrorCode::Internal)));
         // A read sent before a disconnect is cancelled and never answers.
-        assert!(lane.refresh_limits());
+        assert!(lane.refresh_limits(false));
         let id = sent_id(lane.take_request());
         lane.cancel();
         assert_eq!(lane.take_request(), Some(Message::Cancel { id }));
-        lane.receive(id, AgentLimitsProbe::reply(&limits).unwrap());
+        lane.receive(
+            id,
+            ComputerLimitsProbe::reply(&limits_reply(&limits)).unwrap(),
+        );
         assert_eq!(lane.take_limits(), None);
     }
 
@@ -431,11 +464,17 @@ mod tests {
                 sign_in: AgentSignIn::Unknown,
             })
             .collect();
-        lane.receive(id, AgentSetups::reply(&setups).unwrap());
+        lane.receive(
+            id,
+            ComputerAgentsState::reply(&setups_reply(&setups)).unwrap(),
+        );
         assert_eq!(lane.take_setups(), Some(Ok(setups.clone())));
         assert!(lane.refresh_setups());
         let id = sent_id(lane.take_request());
-        lane.receive(id, AgentSetups::reply(&setups[1..].to_vec()).unwrap());
+        lane.receive(
+            id,
+            ComputerAgentsState::reply(&setups_reply(&setups[1..])).unwrap(),
+        );
         assert_eq!(lane.take_setups(), Some(Err(RpcErrorCode::Internal)));
     }
 

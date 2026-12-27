@@ -264,16 +264,6 @@ impl RpcService for TerminalService {
                 Some(sessions) => session_reply::<rpc::AgentProviders>(sessions.agent_providers()),
                 None => error(RpcErrorCode::Gone),
             },
-            Ok(rpc::Call::AgentSetups(())) => match &self.sessions {
-                Some(sessions) => session_reply::<rpc::AgentSetups>(sessions.agent_setups().await),
-                None => error(RpcErrorCode::Gone),
-            },
-            Ok(rpc::Call::AgentLimitsProbe(())) => match &self.sessions {
-                Some(sessions) => {
-                    session_reply::<rpc::AgentLimitsProbe>(sessions.agent_limits().await)
-                }
-                None => error(RpcErrorCode::Gone),
-            },
             Ok(rpc::Call::AgentApprovals(())) => match &self.sessions {
                 Some(sessions) => {
                     session_reply::<rpc::AgentApprovals>(sessions.agent_approval().await)

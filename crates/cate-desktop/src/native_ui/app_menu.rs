@@ -345,7 +345,7 @@ pub(super) fn menus() -> Vec<Menu> {
             MenuItem::separator(),
             command("Open Workspace…", ShellCommand::OpenWorkspace),
             command("Open Folder…", ShellCommand::OpenFolder),
-            command("Join Workspace…", ShellCommand::JoinWorkspace),
+            command("Connect to a Computer…", ShellCommand::ConnectComputer),
             command("Share Workspace…", ShellCommand::ShareWorkspace),
             MenuItem::separator(),
             claimed(PanelClaim::SaveFile),

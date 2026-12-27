@@ -43,7 +43,7 @@ impl Lookup {
 impl ForegroundNames {
     /// The program leading `group` in the foreground of process `id`'s PTY.
     pub(super) fn program(&mut self, id: TrustedProcessId, group: u32) -> ForegroundProgram {
-        self.program_with(id, group, program_name)
+        self.program_with(id, group, started_name)
     }
 
     fn program_with(
@@ -79,6 +79,21 @@ impl ForegroundNames {
     pub(super) fn retain(&mut self, mut keep: impl FnMut(&TrustedProcessId) -> bool) {
         self.by_process.retain(|id, _| keep(id));
     }
+}
+
+/// The name of a program that may just start: until its `exec` it is a fork of
+/// the shell and has the shell's name, so a shell's name is read again for a
+/// moment. A script keeps it.
+fn started_name(pid: u32) -> Option<String> {
+    let mut name = program_name(pid)?;
+    for _ in 0..10 {
+        if !SHELLS.contains(&name.as_str()) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+        name = program_name(pid)?;
+    }
+    Some(name)
 }
 
 /// The executable name of process `pid`, as `ps -o comm=` names it.
@@ -300,6 +315,19 @@ mod tests {
         assert!(!at_prompt(script.0.id(), shell.0.id()));
         // No such process.
         assert!(!at_prompt(u32::MAX - 1, u32::MAX - 1));
+    }
+
+    #[test]
+    fn a_program_is_named_after_it_replaced_the_fork_of_its_shell() {
+        let script = "i=0; while [ $i -lt 30000 ]; do i=$((i+1)); done; exec /bin/sleep 30";
+        let mut child = std::process::Command::new("/bin/sh")
+            .args(["-c", script])
+            .spawn()
+            .unwrap();
+        let name = started_name(child.id());
+        let _ = child.kill();
+        let _ = child.wait();
+        assert_eq!(name.as_deref(), Some("sleep"));
     }
 
     #[test]

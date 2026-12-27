@@ -454,9 +454,16 @@ async fn desktop(root: &Path, service: Option<ConnectService>) -> DesktopDevice 
 
 /// Joins like a person: the service hears of a new code within moments.
 async fn join(desktop: &DesktopDevice, invitation: DirectInvitation) -> DesktopWorkspaceConnection {
-    desktop
-        .workspaces()
-        .join_direct(invitation, Instant::now() + Duration::from_secs(15))
+    let location = DesktopWorkspace::Direct {
+        scope: invitation.workspace,
+        workspace: None,
+    };
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let workspaces = desktop.workspaces();
+    let pairing = workspaces.pairing();
+    pairing.pair(invitation, deadline).await.unwrap();
+    workspaces
+        .open_saved(&location, None, deadline)
         .await
         .unwrap()
 }
@@ -464,7 +471,8 @@ async fn join(desktop: &DesktopDevice, invitation: DirectInvitation) -> DesktopW
 async fn refusal(desktop: &DesktopDevice, invitation: DirectInvitation) -> String {
     desktop
         .workspaces()
-        .pair_direct(invitation, Instant::now() + Duration::from_secs(15))
+        .pairing()
+        .pair(invitation, Instant::now() + Duration::from_secs(15))
         .await
         .map(drop)
         .unwrap_err()

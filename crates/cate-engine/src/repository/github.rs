@@ -69,18 +69,22 @@ fn web_page(address: &str) -> Option<String> {
         .then(|| address.to_owned())
 }
 
-/// GitHub as one client connection sees it.
+/// GitHub as one client connection sees it. The account, `gh` and the list of
+/// pull requests are the computer's; a sign-in is this connection's.
 pub(crate) struct GitHubService {
     sessions: Option<crate::TerminalSessions>,
-    list: PullRequestList,
+    computer: crate::computer_agents::ComputerAgentsOwner,
     login: GitHubLogin,
 }
 
 impl GitHubService {
-    pub(crate) fn new(sessions: Option<crate::TerminalSessions>, list: PullRequestList) -> Self {
+    pub(crate) fn new(
+        sessions: Option<crate::TerminalSessions>,
+        computer: crate::computer_agents::ComputerAgentsOwner,
+    ) -> Self {
         Self {
             sessions,
-            list,
+            computer,
             login: GitHubLogin::default(),
         }
     }
@@ -94,26 +98,21 @@ impl GitHubService {
             Ok(call) => call,
             Err(error) => return Reply::Error(error),
         };
+        let list = self.computer.pull_requests();
         // Reading or ending a sign-in runs nothing.
         if let rpc::Call::Login(request) = &call
             && request.operation != GitHubLoginOperation::Start
         {
-            return reply::<rpc::Login>(&self.login.call(request.operation, None, &self.list));
+            return reply::<rpc::Login>(&self.login.call(request.operation, None, list));
         }
-        let cli = match &self.sessions {
-            Some(sessions) => match sessions.github_cli().await {
-                Ok(cli) => cli,
-                Err(cause) => return Reply::Error(refusal(&cause)),
-            },
-            None => None,
-        };
+        let cli = self.computer.github_cli().await;
         match call {
             rpc::Call::Connection(()) => reply::<rpc::Connection>(&connection(cli.as_ref()).await),
             rpc::Call::PullRequests(request) => {
-                reply::<rpc::PullRequests>(&self.list.read(cli.as_ref(), request.refresh).await)
+                reply::<rpc::PullRequests>(&list.read(cli.as_ref(), request.refresh).await)
             }
             rpc::Call::Login(request) => {
-                reply::<rpc::Login>(&self.login.call(request.operation, cli, &self.list))
+                reply::<rpc::Login>(&self.login.call(request.operation, cli, list))
             }
         }
     }
@@ -126,19 +125,6 @@ fn reply<M: RpcMethod>(output: &M::Output) -> Reply {
             "could not encode the GitHub response",
         ))
     })
-}
-
-fn refusal(cause: &crate::TerminalSessionError) -> cate_protocol::RpcError {
-    match cause {
-        crate::TerminalSessionError::Native(crate::TrustedProcessError::Untrusted) => super::error(
-            RpcErrorCode::Unauthorized,
-            "Trust this workspace to use GitHub CLI",
-        ),
-        _ => super::error(
-            RpcErrorCode::ResourceExhausted,
-            "GitHub CLI is not ready yet. Try again.",
-        ),
-    }
 }
 
 /// A check run or a commit status, as `gh` lists them together.

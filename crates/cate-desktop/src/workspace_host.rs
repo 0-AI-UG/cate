@@ -23,7 +23,7 @@ use cate_transport::{
     probe_local_runtime,
 };
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     future::Future,
     io,
     os::unix::fs::MetadataExt,
@@ -114,6 +114,8 @@ pub struct LocalWorkspaceHost {
     browser_passwords_keychain: std::sync::atomic::AtomicBool,
     shell: std::sync::Mutex<Option<std::sync::Arc<crate::RuntimeShell>>>,
     startups: Mutex<BTreeMap<PathBuf, Weak<AsyncMutex<()>>>>,
+    /// Builds that did not start here.
+    refused: Mutex<BTreeSet<String>>,
 }
 impl Default for LocalWorkspaceHost {
     fn default() -> Self {
@@ -129,6 +131,7 @@ impl LocalWorkspaceHost {
             browser_passwords_keychain: std::sync::atomic::AtomicBool::new(false),
             shell: std::sync::Mutex::new(None),
             startups: Mutex::default(),
+            refused: Default::default(),
         }
     }
     /// The account shell new runtimes give their terminals, resolved by
@@ -192,6 +195,17 @@ impl LocalWorkspaceHost {
             }))
     }
 
+    /// The list does not choose this build again on its own.
+    pub(crate) fn refuse_build(&self, build: &str) {
+        let mut refused = self.refused.lock().unwrap_or_else(|one| one.into_inner());
+        refused.insert(build.to_owned());
+    }
+
+    fn refuses(&self, build: &str) -> bool {
+        let refused = self.refused.lock().unwrap_or_else(|one| one.into_inner());
+        refused.contains(build)
+    }
+
     /// Replaces the daemon of this computer with `installed` while nothing
     /// runs there and no other device is on it. For a computer none of whose
     /// workspaces is open here: an open one asks and updates by itself.
@@ -214,7 +228,8 @@ impl LocalWorkspaceHost {
             target.compatibility == cate_protocol::COMPATIBILITY_VERSION
                 && runtime_repair_order(&peer, &target) == RuntimeUpdateOrder::Replace
         };
-        if !replaces {
+        let build = installed.release().manifest().build.clone();
+        if !replaces || self.refuses(&build) {
             machine.leave().await;
             return Ok(false);
         }
@@ -261,7 +276,9 @@ impl LocalWorkspaceHost {
         }
         drop(machine);
         released(&socket, old_socket).await?;
-        let stream = connect_or_launch_local(&socket, &mut command, &mut job).await?;
+        let stream = connect_or_launch_local(&socket, &mut command, &mut job)
+            .await
+            .inspect_err(|_| self.refuse_build(&build))?;
         job.check_endpoint(&socket)?;
         MachineControl::over(stream, declaration)
             .await?

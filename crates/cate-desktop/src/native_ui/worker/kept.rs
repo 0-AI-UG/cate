@@ -290,11 +290,7 @@ impl Owner {
                 true
             }
             // They need no workspace, so the one opening gives way.
-            Some(
-                request @ (Request::Open(_)
-                | Request::JoinWorkspace(_)
-                | Request::OpenMachineFolder(_)),
-            ) => {
+            Some(request @ (Request::Open(_) | Request::OpenMachineFolder(_))) => {
                 *next_open = Some(NextOpen::Asked(Box::new(request)));
                 true
             }
