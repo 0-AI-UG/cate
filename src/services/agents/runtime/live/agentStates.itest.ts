@@ -212,23 +212,19 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('an agent chat against
         await shows({ turn: null, now: { kind: 'interrupted' } }, /interrupted|aborted/i)
       }))
 
-    inTurn('says that it compacts its context while the terminal does', { timeout: 180_000 }, () => {
-      let release = false
-      return withAgent(agentId,
-        // Held back until the chat said it, by failing the first tries.
-        (request) => COMPACTION.test(request) && !release ? { type: 'text', hold: true } : undefined,
-        async ({ shows, type, interrupt, answer }) => {
-          await shows({ turn: null, canReceivePrompt: true }, answer)
-          // Codex refuses the command until its own turn is wrapped up.
-          if (agentId === 'codex') await shows({}, 'Worked for')
-          await pause(1500)
-          await type('/compact')
-          await shows({ status: 'running', canReceivePrompt: false, now: { kind: 'compacting' } })
-          release = true
-          // Cancelled: the terminal is back at its prompt, and so is the chat.
-          await interrupt()
-          await shows({ turn: null, canReceivePrompt: true, now: { kind: 'interrupted' } })
-        })
-    })
+    inTurn('says that it compacts its context while the terminal does', { timeout: 180_000 }, () => withAgent(agentId,
+      // Never answered: the chat may say it before the CLI asks its model.
+      (request) => COMPACTION.test(request) ? { type: 'text', hold: true } : undefined,
+      async ({ shows, type, interrupt, answer }) => {
+        await shows({ turn: null, canReceivePrompt: true }, answer)
+        // Codex refuses the command until its own turn is wrapped up.
+        if (agentId === 'codex') await shows({}, 'Worked for')
+        await pause(1500)
+        await type('/compact')
+        await shows({ status: 'running', canReceivePrompt: false, now: { kind: 'compacting' } })
+        // Cancelled: the terminal is back at its prompt, and so is the chat.
+        await interrupt()
+        await shows({ turn: null, canReceivePrompt: true, now: { kind: 'interrupted' } })
+      }))
   })
 })

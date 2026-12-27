@@ -6,6 +6,33 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+## [2.2.0-beta.11] - 2026-12-27
+
+This beta makes agents on the phone clear to follow and fixes queued replies that never went out. Connection compatibility version is now 6; Cate Mobile 0.1.8 (build 32) matches it.
+
+### Before you update
+
+- **Update the desktop app and the iPhone app together.** Devices on compatibility 5, including Cate Mobile 0.1.7 (build 31), cannot connect to a computer on this beta.
+
+### Fixed
+
+- **Queued replies** are no longer held forever when another agent CLI runs inside a command, or when an agent's hooks come late, twice or not at all. (#912)
+- **Terminals** no longer jump through sizes when you open one or switch to it, on the canvas, in the dock and between workspaces. (#911, #914)
+
+## [iOS 0.1.8 (32)] - 2026-12-27
+
+### Changed
+
+- **The last line of a chat** always says what is happening: the running tool and for how long, compacting, a question for you, work in the background, a failure or an interrupt. The same for Claude Code, Codex, OpenCode and Pi.
+- **Tool calls** show what they are for, the command, whether they run, finished or failed, and how long they took. Open one for the whole command and its output.
+- **Agents an agent started** show what they do right now, and their chats show their steps.
+
+### Fixed
+
+- **Images outside the workspace** open from the chat.
+- **A sent prompt** stays in the chat when the reply before it arrives late.
+- **Error messages** say what went wrong instead of naming a JavaScript error.
+
 ## [2.2.0-beta.10] - 2026-12-27
 
 This beta is mostly about using agents and terminals from the phone. Connection compatibility version is now 5; Cate Mobile 0.1.7 (build 31) matches it.

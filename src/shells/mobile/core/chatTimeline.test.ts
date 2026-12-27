@@ -110,6 +110,21 @@ describe('chat timeline', () => {
     expect(timeline.update(chat('waitingForInput', [user('go', 1)])).items).toEqual([{ kind: 'prompt', id: 'm0', text: 'go', sent: true }])
   })
 
+  it('keeps showing a taken prompt when only the reply before it is read late', () => {
+    const timeline = createChatTimeline()
+    const before = [user('one', 1)]
+    timeline.update(chat('waitingForInput', before, { prompts: [prompt('b', 'two', 'sending')] }))
+    const late = [...before, reply('First answer.', 2)]
+    for (const status of ['running', 'waitingForInput'] as const) {
+      const now = timeline.update(chat(status, late))
+      expect(now.items.at(-1)).toEqual({ kind: 'prompt', id: 'm2', text: 'two', sent: false })
+      expect(now.turn).not.toBeNull()
+    }
+    const shown = timeline.update(chat('waitingForInput', [...late, user('two', 3), reply('Second answer.', 4)]))
+    expect(shown.items.map((item) => item.id)).toEqual(['m0', 'm1', 'm2', 'm3'])
+    expect(shown.turn).toBeNull()
+  })
+
   it('shows prompts not taken as failed, and the queued ones in order, as the runtime keeps them', () => {
     const timeline = createChatTimeline()
     timeline.update(chat('waitingForInput', [], { prompts: [prompt('a', 'go', 'sending')] }))
