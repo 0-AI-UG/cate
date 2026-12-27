@@ -310,6 +310,7 @@ describe('interrupt', () => {
     expect(hook('claude-code', { hook_event_name: 'Interrupt', session_id: 's' })).toMatchObject({ kind: 'turn-end', interrupted: true })
     expect(hook('codex', { hook_event_name: 'Interrupt', session_id: 's' })).toMatchObject({ kind: 'turn-end', interrupted: true })
     expect(hook('opencode', { type: 'session.error', sessionID: 's', error: { name: 'MessageAbortedError' } })).toMatchObject({ kind: 'activity', interrupted: true })
+    expect(hook('opencode', { type: 'message.updated', sessionID: 's', error: { name: 'MessageAbortedError' } })).toMatchObject({ kind: 'activity', interrupted: true })
     expect(hook('pi', { type: 'agent_settled', sessionId: 's', aborted: true })).toMatchObject({ kind: 'turn-end', interrupted: true })
   })
 })

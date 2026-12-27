@@ -10,6 +10,7 @@ import os, { tmpdir } from 'node:os'
 import path from 'node:path'
 import { describe, expect, test } from 'vitest'
 import { AGENT_DEFS, AGENT_INTERRUPT_INPUT, agentStepGroups, type AgentConversationMessage, type AgentHookEvent, type AgentId, type AgentStep } from '../../contract'
+import { toolName } from '../../contract/tools'
 import { AGENT_SESSION_STORES } from '../sessions'
 import { createConversationResets } from '../conversationResets'
 import { agentStepOf } from '../steps'
@@ -397,7 +398,7 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent full 
           if (scenario === 'edit') {
             // The edit is one step, named by the file it wrote, for every CLI.
             expect(steps.map((step) => step.subject), 'the edit\'s step names the file').toEqual(['created.txt'])
-            expect(steps[0].tool).toBe(edit.name)
+            expect(steps[0].tool).toBe(toolName(edit.name))
           }
           if (scenario === 'edit') {
             // The CLI's own record dates the prompt, so the step lands in its

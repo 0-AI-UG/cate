@@ -23,6 +23,7 @@ export const NATIVE_HOOK_KINDS: Record<string, AgentHookEventKind | 'stored-edit
   'permission.replied': 'turn-resume',
   Stop: 'turn-end', StopFailure: 'turn-end', Interrupt: 'turn-end',
   PreCompact: 'activity', PostCompact: 'activity', 'session.error': 'activity', 'session.compacted': 'activity',
+  'message.updated': 'activity', // Only an aborted message's.
   'question.asked': 'permission-wait', 'question.replied': 'turn-resume', 'question.rejected': 'turn-resume',
   SessionEnd: 'session-end',
   'session.status': 'turn-start', // The same native event with status=idle must also end the turn.
@@ -41,7 +42,7 @@ export const PI_MANUAL_COMPACTION_CASES = [
 export const AGENT_STATE_HOOKS: Record<AgentId, string[]> = {
   'claude-code': ['PreCompact', 'PostCompact', 'Interrupt', 'PreToolUse', 'StopFailure'],
   codex: ['PreCompact', 'PostCompact', 'Interrupt', 'PreToolUse'],
-  opencode: ['question.asked', 'question.replied', 'question.rejected', 'session.error', 'session.compacted'],
+  opencode: ['question.asked', 'question.replied', 'question.rejected', 'session.error', 'session.compacted', 'message.updated'],
   pi: ['tool_execution_start'],
 }
 
