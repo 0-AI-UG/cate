@@ -46,17 +46,22 @@ fn typing_survives_the_computer_going_away_and_a_save_never_covers_a_change_on_d
     let trusted = json!({ "trusted": true });
     phone.call("workspaces.answerTrust", trusted).unwrap();
     phone.until("its panels", |phone| workspace(phone)["panels"].is_array());
-    let create = json!({ "workspaceId": id, "type": "editor" });
-    let made = phone.call("panel.create", create).unwrap();
-    let view = json!({ "viewId": "panel", "workspaceId": id, "panelId": made });
-    phone.call("panel.open", view).unwrap();
     let op = |phone: &mut Phone, op: Value| {
         let params = json!({ "viewId": "panel", "op": op });
         phone.call("panel.op", params).unwrap()
     };
-    phone.until("the panel", |phone| shown(phone)["checkout"] == ".");
-    let show = json!({ "kind": "openFile", "path": "notes.txt" });
-    assert_eq!(op(&mut phone, show)["ok"], true);
+    // An editor panel with its view, showing the file.
+    let editor = |phone: &mut Phone| {
+        let create = json!({ "workspaceId": id, "type": "editor" });
+        let made = phone.call("panel.create", create).unwrap();
+        let view = json!({ "viewId": "panel", "workspaceId": id, "panelId": made });
+        phone.views.retain(|(view, _)| view != "panel");
+        phone.call("panel.open", view).unwrap();
+        phone.until("the panel", |phone| shown(phone)["checkout"] == ".");
+        let show = json!({ "kind": "openFile", "path": "notes.txt" });
+        assert_eq!(op(phone, show)["ok"], true);
+    };
+    editor(&mut phone);
     let text = json!({ "viewId": "text", "workspaceId": id, "path": "notes.txt" });
     phone.call("buffer.open", text).unwrap();
     phone.until("the text", told);
@@ -73,8 +78,10 @@ fn typing_survives_the_computer_going_away_and_a_save_never_covers_a_change_on_d
     typed(&mut phone, 8, "three\n");
     computer.start_daemon();
     phone.until("the workspace again", |phone| {
-        connected(phone) && shown(phone)["loading"] == false
+        connected(phone) && workspace(phone)["panels"].is_array()
     });
+    // The killed computer had not written the new panel down yet.
+    editor(&mut phone);
     assert_eq!(op(&mut phone, json!({ "kind": "save" }))["ok"], true);
     assert_eq!(fs::read_to_string(&file).unwrap(), "one\ntwo\nthree\n");
 

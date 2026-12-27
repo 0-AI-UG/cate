@@ -469,7 +469,7 @@ impl Task {
         let bytes = bytes.ok_or(CLOSED)?;
         let text = verify_text_capture(buffer, &capture, &bytes)
             .ok_or("The file did not arrive whole.")?;
-        lock(&self.doc).opened(&self.bridge, capture.head.clone(), text.text.into());
+        lock(&self.doc).opened(&self.bridge, capture.head.clone(), text.text);
         self.opened = Some(capture.head);
         self.stale = false;
         Ok(())
