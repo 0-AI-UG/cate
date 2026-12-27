@@ -1,7 +1,6 @@
 //! The subscription limits of the accounts a workspace's agent CLIs are
 //! signed in to (legacy `UsageAgentLimits`), as the runtime reads them from
-//! the CLIs themselves. Only the plan and the windows cross the wire, never
-//! the account's identity.
+//! the CLIs themselves: the account's name, plan and windows.
 
 use super::valid_setup_text;
 use cate_model::AgentProvider;
@@ -17,6 +16,8 @@ const MAX_WINDOW_ID_BYTES: usize = 64;
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AgentLimits {
     pub provider: AgentProvider,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<super::AccountName>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<String>,
     pub windows: Vec<LimitWindow>,
@@ -117,9 +118,10 @@ mod tests {
     }
 
     #[test]
-    fn limit_reports_are_ordered_bounded_and_identity_free() {
+    fn limit_reports_are_ordered_and_bounded() {
         let claude = AgentLimits {
             provider: AgentProvider::ClaudeCode,
+            account: None,
             plan: Some("Claude Max Subscription".into()),
             windows: vec![window("five_hour", 5)],
             reset_credits: None,
@@ -127,6 +129,7 @@ mod tests {
         };
         let codex = AgentLimits {
             provider: AgentProvider::Codex,
+            account: None,
             plan: None,
             windows: Vec::new(),
             reset_credits: None,

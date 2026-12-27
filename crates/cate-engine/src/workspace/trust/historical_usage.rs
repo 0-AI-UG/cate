@@ -72,7 +72,7 @@ impl TrustHandle {
     /// Download the model rates again because the person asked.
     pub(crate) async fn refresh_model_rates(&self) -> Result<(), RpcError> {
         self.historical_usage_authority().await?;
-        if let Some(rates) = self.inner.model_rates.get() {
+        if let Some((rates, _)) = self.inner.model_rates.get() {
             rates.current(true).await;
         }
         Ok(())
@@ -118,7 +118,7 @@ impl TrustHandle {
         let storage = self.inner._endpoint.paths().directory().to_owned();
         let root_identity = self.inner.root_identity;
         let model_rates = match self.inner.model_rates.get() {
-            Some(rates) => rates.current(false).await,
+            Some((rates, _)) => rates.current(false).await,
             None => None,
         };
         let held = Arc::clone(&reservation);

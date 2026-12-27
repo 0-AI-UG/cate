@@ -904,6 +904,60 @@ impl WorkspaceCanvas {
         }
     }
 
+    /// Those of `terminals` whose window is not visible.
+    fn hidden_terminals(&self, terminals: &[PanelId]) -> BTreeSet<PanelId> {
+        let detached = &self.dock_state.detached_demand;
+        let mut hidden = BTreeSet::new();
+        for (window, (visible, _)) in &self.dock_state.visibility {
+            if *visible {
+                continue;
+            }
+            if *window == cate_model::WindowId::main() {
+                hidden.extend(
+                    terminals
+                        .iter()
+                        .filter(|panel| !detached.values().any(|d| d.terminals.contains(panel)))
+                        .cloned(),
+                );
+            } else if let Some(demand) = detached.get(window) {
+                hidden.extend(demand.terminals.iter().cloned());
+            }
+        }
+        hidden
+    }
+
+    /// Follows whether `window` shows the document window `id`. A hidden
+    /// window does not render, so the change is published from here.
+    pub(super) fn watch_visibility(
+        &mut self,
+        id: &cate_model::WindowId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.dock_state.visibility.contains_key(id) {
+            return;
+        }
+        let canvas = cx.entity().downgrade();
+        let watched = id.clone();
+        let subscription = window.observe_window_visibility(move |visibility, _, cx| {
+            let _ = canvas.update(cx, |canvas, cx| {
+                if let Some((visible, _)) = canvas.dock_state.visibility.get_mut(&watched) {
+                    *visible = visibility.is_visible();
+                }
+                canvas.canvas_demand.send_if_modified(|demand| {
+                    let hidden = canvas.hidden_terminals(&demand.terminals);
+                    let changed = demand.hidden != hidden;
+                    demand.hidden = hidden;
+                    changed
+                });
+                cx.notify();
+            });
+        });
+        self.dock_state
+            .visibility
+            .insert(id.clone(), (window.is_visible(), subscription));
+    }
+
     fn publish_canvas_demand(
         &self,
         mut terminals: Vec<PanelId>,
@@ -927,12 +981,14 @@ impl WorkspaceCanvas {
             }
         }
         review.truncate(cate_client::MAX_REVIEW_PANELS);
+        let hidden = self.hidden_terminals(&terminals);
         let browser: Vec<_> = self.browser_demands().into_values().collect();
         let browser_visible = self.visible_browser_panels();
         self.canvas_demand.send_if_modified(|old| {
             if old.folder.as_ref() == Some(&self.folder)
                 && old.terminals == terminals
                 && old.off_screen == off_screen
+                && old.hidden == hidden
                 && old.review == review
                 && old.browser == browser
                 && old.browser_visible == browser_visible
@@ -944,6 +1000,7 @@ impl WorkspaceCanvas {
                 folder: Some(self.folder.clone()),
                 terminals,
                 off_screen,
+                hidden,
                 review,
                 browser,
                 browser_visible,
@@ -1548,6 +1605,7 @@ impl WorkspaceCanvas {
     /// The canvas toolbar and scene, or the empty window's chooser without a
     /// canvas.
     fn render_canvas_area(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        self.watch_visibility(&cate_model::WindowId::main(), window, cx);
         let active = self.focus.is_focused(window) && window.is_window_active();
         // The window dock's shown panels come first.
         let dock = std::mem::take(&mut self.dock_state.demand);

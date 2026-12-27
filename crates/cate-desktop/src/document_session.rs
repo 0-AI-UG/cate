@@ -737,9 +737,9 @@ impl LocalDocumentSession {
         self.agent_notification_connection()?;
         self.agent_launch_requests.take_setups()
     }
-    pub(crate) fn request_agent_limits(&mut self) -> bool {
+    pub(crate) fn request_agent_limits(&mut self, refresh: bool) -> bool {
         self.agent_notification_connection().is_some()
-            && self.agent_launch_requests.refresh_limits()
+            && self.agent_launch_requests.refresh_limits(refresh)
     }
     pub(crate) fn take_agent_limits(
         &mut self,

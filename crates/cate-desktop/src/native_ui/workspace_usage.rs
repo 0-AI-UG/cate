@@ -156,6 +156,8 @@ pub(super) struct WorkspaceUsage {
     scan: Option<Scan>,
     /// The person asked to read again, model prices included.
     refresh_prices: bool,
+    /// The person asked for new limits, not the computer's recent ones.
+    refresh_limits: bool,
 }
 
 impl WorkspaceUsage {
@@ -179,6 +181,7 @@ impl WorkspaceUsage {
                     && self.screen.limits != limits::LimitsState::Reading =>
             {
                 self.screen.limits = limits::LimitsState::Idle;
+                self.refresh_limits = true;
             }
             UsageIntent::Period(period) if self.screen.open && self.screen.period != period => {
                 self.screen.period = period;
@@ -268,11 +271,12 @@ impl WorkspaceUsage {
             limits::LimitsState::Idle if self.screen.limits_shown => {
                 // An answer to a read the view no longer waits for is stale.
                 let _ = client.take_agent_limits();
-                self.screen.limits = if client.request_agent_limits() {
-                    limits::LimitsState::Reading
-                } else {
-                    limits::LimitsState::Failed(RpcErrorCode::Conflict)
-                };
+                self.screen.limits =
+                    if client.request_agent_limits(std::mem::take(&mut self.refresh_limits)) {
+                        limits::LimitsState::Reading
+                    } else {
+                        limits::LimitsState::Failed(RpcErrorCode::Conflict)
+                    };
             }
             _ => {}
         }
@@ -1293,6 +1297,7 @@ mod tests {
         assert!(usage.screen().limits_shown);
         usage.screen.limits = limits_state(
             Ok(vec![cate_protocol::terminal_rpc::AgentLimits {
+                account: None,
                 provider: AgentProvider::Codex,
                 plan: None,
                 windows: Vec::new(),
