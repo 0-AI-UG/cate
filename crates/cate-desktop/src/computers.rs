@@ -7,7 +7,7 @@ use crate::{
 };
 use cate_client::{
     ComputerState, ComputerTarget, Computers, ComputersFile, ListedComputer, ListedWorkspace,
-    THIS_COMPUTER, computer_of, id_on_computer, paired_key, workspace_id_on,
+    Redial, THIS_COMPUTER, computer_of, id_on_computer, lost, paired_key, workspace_id_on,
 };
 use cate_foundation::{FileLockMode, JsonStore, PrivateFileLock, retry_file_lock};
 use cate_protocol::{
@@ -27,26 +27,6 @@ const FILE: &str = "computers.json";
 const LOCK: &str = "computers.lock";
 const MAX_BYTES: usize = 4 * 1024 * 1024;
 const LOCK_WAIT: Duration = Duration::from_millis(250);
-/// The waits between the dials of a computer that does not answer: they
-/// double from the first to the longest.
-const FIRST_REDIAL: Duration = Duration::from_millis(250);
-const MAX_REDIAL: Duration = Duration::from_secs(8);
-
-struct Redial(Duration);
-
-impl Redial {
-    /// The wait before the next dial. `reached` says that the last one got
-    /// the list, so an earlier outage no longer counts.
-    fn after(&mut self, reached: bool) -> Duration {
-        if reached {
-            self.0 = FIRST_REDIAL;
-        }
-        let wait = self.0;
-        self.0 = (wait * 2).min(MAX_REDIAL);
-        wait
-    }
-}
-
 /// A computer with its workspaces as this device opens them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SidebarComputer {
@@ -438,7 +418,7 @@ async fn follow(
     route: ComputerRoute,
     mut asked: watch::Receiver<()>,
 ) {
-    let mut redial = Redial(FIRST_REDIAL);
+    let mut redial = Redial::default();
     let mut last_seen = None;
     loop {
         let Some(list) = shared.upgrade().map(ComputerList) else {
@@ -463,11 +443,7 @@ async fn follow(
         let state = match ended {
             Ok(Some(version)) => ComputerState::Incompatible { version },
             Ok(None) => return,
-            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => route.refused(&error),
-            Err(error) => ComputerState::Offline {
-                last_seen,
-                error: Some(error.to_string()),
-            },
+            Err(error) => lost(&error, last_seen, || route.refused(&error)),
         };
         list.state(&key, state);
         drop(list);
@@ -479,7 +455,7 @@ async fn follow(
         match woken {
             // Nothing can ask any more.
             Ok(Err(_)) => return,
-            Ok(Ok(())) => redial = Redial(FIRST_REDIAL),
+            Ok(Ok(())) => redial = Redial::default(),
             Err(_) => {}
         }
     }
@@ -602,15 +578,6 @@ mod tests {
         until(|| count() == 2 && offline()).await;
         tokio::time::sleep(Duration::from_secs(1)).await;
         assert_eq!(count(), 2);
-    }
-
-    #[test]
-    fn redials_slow_down_until_the_list_was_received_again() {
-        let mut redial = Redial(FIRST_REDIAL);
-        let waits: Vec<_> = (0..8).map(|_| redial.after(false).as_millis()).collect();
-        assert_eq!(waits, [250, 500, 1000, 2000, 4000, 8000, 8000, 8000]);
-        assert_eq!(redial.after(true), FIRST_REDIAL);
-        assert_eq!(redial.after(false), FIRST_REDIAL * 2);
     }
 
     #[test]
