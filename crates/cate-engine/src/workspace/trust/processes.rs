@@ -1,5 +1,6 @@
 use super::{HookPeer, Inner, State, TrustError, TrustHandle};
 use crate::runtime_rpc::{Freeze, Quiet};
+use crate::terminal_screen::vt::{VtChunk, VtTap};
 use crate::terminal_screen::{
     MAX_MANAGED_TERMINALS, TerminalOptions, TerminalScreen, TerminalScreenError, TerminalSnapshot,
 };
@@ -49,6 +50,33 @@ pub(crate) use capture::{
 /// Running terminals and as many ended ones.
 pub const MAX_TRUSTED_PROCESSES: usize = 2 * MAX_MANAGED_TERMINALS;
 pub const MAX_PTY_IO_BYTES: usize = cate_protocol::terminal_rpc::MAX_INPUT_BYTES;
+pub(crate) struct VtRead {
+    pub tap: Arc<VtTap>,
+    pub chunk: Option<VtChunk>,
+    pub epoch: cate_model::EpochId,
+    pub revision: u64,
+    pub exit: Option<ExitStatus>,
+    /// Nobody has the chunk yet.
+    lost: bool,
+}
+
+impl VtRead {
+    /// The chunk will reach the viewer.
+    pub(crate) fn kept(&mut self) {
+        self.lost = false;
+    }
+}
+
+/// A chunk taken for a request that went away leaves a gap: the viewer starts
+/// over.
+impl Drop for VtRead {
+    fn drop(&mut self) {
+        if self.lost {
+            self.tap.restart();
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct TrustedProcessId(u64);
 impl TrustedProcessId {
@@ -556,6 +584,10 @@ impl Entry {
             return None;
         }
         self.screen.as_ref()
+    }
+    fn visible_screen_mut(&mut self) -> Option<&mut TerminalScreen> {
+        self.visible_screen()?;
+        self.screen.as_mut()
     }
 
     fn write_input(&mut self, bytes: &[u8]) -> Result<usize, TrustedProcessError> {
@@ -3302,6 +3334,45 @@ impl TrustHandle {
                     entry.status.exit
                 } else {
                     None
+                },
+                guard,
+            ))
+        })
+        .await?
+    }
+    /// What the viewer behind `tap` has to take, read in one step with the
+    /// screen's revision. Without a tap, one is attached.
+    pub(crate) async fn terminal_vt_guarded<T: Send + 'static>(
+        &self,
+        id: TrustedProcessId,
+        tap: Option<Arc<VtTap>>,
+        scrollback: u16,
+        guard: T,
+    ) -> Result<(VtRead, T), TrustedProcessError> {
+        self.process_work_with_capacity(true, move |inner, state| {
+            let entry = state
+                .processes
+                .entries
+                .get_mut(&id)
+                .ok_or(TrustedProcessError::Unknown)?;
+            let exit = if entry.finished {
+                entry.status.exit
+            } else {
+                None
+            };
+            let screen = entry
+                .visible_screen_mut()
+                .ok_or(TrustedProcessError::Unknown)?;
+            let tap = tap.unwrap_or_else(|| screen.vt_attach(scrollback));
+            let chunk = screen.vt_take(&tap);
+            Ok((
+                VtRead {
+                    lost: chunk.is_some(),
+                    chunk,
+                    epoch: inner._endpoint.epoch().clone(),
+                    revision: screen.revision(),
+                    exit,
+                    tap,
                 },
                 guard,
             ))

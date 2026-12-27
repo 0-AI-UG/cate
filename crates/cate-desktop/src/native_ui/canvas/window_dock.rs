@@ -139,6 +139,8 @@ pub(super) struct DockState {
     pub detached: BTreeMap<WindowId, Option<WindowHandle<super::detached::DetachedWindow>>>,
     /// What each detached window shows.
     pub detached_demand: BTreeMap<WindowId, DockDemand>,
+    /// Whether each document window is visible, and what tells of a change.
+    pub visibility: BTreeMap<WindowId, (bool, gpui_kit::Subscription)>,
     /// Where a just-detached window opens, in screen coordinates.
     pub detach_bounds: BTreeMap<WindowId, DisplayBounds>,
     /// The cards that open while the pointer rests on a toolbar button.

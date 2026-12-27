@@ -34,6 +34,7 @@ targets:
     platform: iOS
     sources:
       - path: Tests/ChatScrollingUITests.swift
+      - path: Tests/TerminalUITests.swift
     dependencies:
       - target: Cate
     settings:

@@ -840,6 +840,7 @@ dependencies = [
 name = "cate-mobile"
 version = "2.1.0"
 dependencies = [
+ "base64",
  "cate-client",
  "cate-foundation",
  "cate-model",

@@ -109,6 +109,7 @@ pub(super) fn serve(
                 writeln!(stdout)?;
                 stdout.flush()
             });
+            let daemon = daemon.with_computer(composition.computer());
             let composition = composition.clone();
             let compose: cate_engine::ComposeWorkspace = Arc::new(move |config| {
                 let composition = composition.clone();

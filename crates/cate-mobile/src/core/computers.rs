@@ -2,11 +2,13 @@
 //! to each that says what the computer has, and pairing with a new one
 //! (Electron `mobile/core/computers` over `client/machines`).
 
+use super::links::{NewPanel, SpotRequest};
 use super::{actions::NOT_CONNECTED, bridge::Bridge, words, workspaces};
 use cate_client::{
     ComputerState, ComputerTarget, Computers, ComputersFile, Redial, computer_of, lost,
     pairing_invitation,
 };
+use cate_model::PanelId;
 use cate_protocol::{
     ClientDeclaration, Compatibility, VersionInfo,
     rendezvous::ConnectService,
@@ -59,6 +61,21 @@ pub(super) enum Update {
         call: u64,
         result: Result<Value, String>,
         closes: Option<String>,
+    },
+    /// A link's new panel waits for the person to pick its spot.
+    AskSpot {
+        call: u64,
+        request: SpotRequest,
+        new: NewPanel,
+    },
+    /// An open file or a panel changed.
+    Edited,
+    /// An editor shows the line a link named.
+    Reveal {
+        workspace: String,
+        panel: PanelId,
+        line: u32,
+        column: Option<u32>,
     },
     /// A tapped push waited long enough for its workspace to be named.
     Waited(u64),
@@ -283,6 +300,10 @@ impl Machines {
             declaration: self.declaration(),
             updates: self.updates(),
         })
+    }
+
+    pub(super) fn bridge(&self) -> Bridge {
+        self.dialer.bridge.clone()
     }
 
     pub(super) fn declaration(&self) -> ClientDeclaration {

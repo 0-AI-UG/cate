@@ -64,7 +64,7 @@ pub(super) async fn identity(bridge: &Bridge) -> Result<Identity, String> {
 }
 
 /// Where a tapped web link opens on this phone.
-#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(super) enum LinkOpenTarget {
     #[default]

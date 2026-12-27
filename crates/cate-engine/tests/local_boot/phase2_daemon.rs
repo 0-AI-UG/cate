@@ -2,7 +2,7 @@ use super::{Process, declaration, fixture, lifecycle_call, run};
 use cate_engine::EngineConfig;
 use cate_protocol::{
     ClientFeature, VersionInfo, presence_rpc as presence, runtime_rpc::WorkspaceLocation,
-    terminal_rpc as terminal, trust_rpc::TrustChange,
+    trust_rpc::TrustChange,
 };
 use cate_transport::{NegotiatedConnection, connect_local};
 use std::{
@@ -231,28 +231,16 @@ exec /bin/sh "$@"
         process.ready().await;
         let (mut read, mut write) = super::connect(&config, true).await;
         let mut wire = 0;
-        let captured = timeout(Duration::from_secs(3), async {
-            loop {
-                let status =
-                    lifecycle_call::<terminal::LoginStatus>(&mut read, &mut write, &mut wire, &())
-                        .await;
-                if status.summary.as_ref().is_some_and(|summary| {
-                    summary.outcome != terminal::LoginCaptureOutcome::Pending
-                }) {
-                    break status;
-                }
-                sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .expect("private capture did not settle after the shell was released");
-        assert!(captured.configured);
+        let answer = lifecycle_call::<cate_protocol::runtime_rpc::ComputerAgentsState>(
+            &mut read,
+            &mut write,
+            &mut wire,
+            &cate_protocol::runtime_rpc::ComputerAgentsQuery { refresh: false },
+        )
+        .await;
         assert!(
-            matches!(
-                captured.summary.as_ref().unwrap().outcome,
-                terminal::LoginCaptureOutcome::Captured { .. }
-            ),
-            "private login should complete after release: {captured:?}"
+            answer.agents.is_some(),
+            "the capture ends after its release"
         );
         process.signal(rustix::process::Signal::TERM);
         assert!(process.exited().await.success());

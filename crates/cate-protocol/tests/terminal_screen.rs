@@ -419,6 +419,7 @@ fn history_offsets_bind_format_four_frames_and_cannot_cross_delta_baselines() {
         measured_at: None,
         after: Some(f.cursor.clone()),
         hidden: false,
+        vt: None,
     };
     assert!(request.valid());
     request.history_offset = MAX_HISTORY_OFFSET + 1;

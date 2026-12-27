@@ -293,6 +293,14 @@ final class CoreHost {
         }
     }
 
+    func showTerminal(_ terminalId: String, shown: Bool) {
+        Task { await call("terminal.show", ["terminalId": terminalId, "shown": shown]) }
+    }
+
+    func takeTerminal(_ terminalId: String) {
+        Task { await call("terminal.take", ["terminalId": terminalId]) }
+    }
+
     /// A link tapped in the terminal: the core opens it where it belongs.
     func openTerminalLink(_ terminalId: String, uri: String) {
         Task { await call("terminal.openLink", ["terminalId": terminalId, "uri": uri]) }

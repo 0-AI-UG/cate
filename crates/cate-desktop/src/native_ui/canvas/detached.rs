@@ -209,6 +209,7 @@ impl WorkspaceCanvas {
             .collect();
         for id in gone {
             self.dock_state.detached_demand.remove(&id);
+            self.dock_state.visibility.remove(&id);
             self.dock_state.detached_content.remove(&id);
             if let Some(Some(handle)) = self.dock_state.detached.remove(&id) {
                 self.retire_browser_window(handle.into());
@@ -247,6 +248,7 @@ impl WorkspaceCanvas {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        self.watch_visibility(id, window, cx);
         let handle = window.window_handle();
         self.dock_state
             .tabs

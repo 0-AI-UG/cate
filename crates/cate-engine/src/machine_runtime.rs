@@ -29,6 +29,8 @@ pub(crate) struct MachineLink {
     pub(crate) server: bool,
     /// How long a workspace stays once its last client's connection dropped.
     pub(crate) grace: Duration,
+    /// The computer's agent CLIs and login environment.
+    pub(crate) computer: crate::computer_agents::ComputerAgentsOwner,
     /// The machine's settings, which all its workspaces read.
     pub(crate) settings: crate::workspace::MachineSettings,
     /// The machine's one network access.

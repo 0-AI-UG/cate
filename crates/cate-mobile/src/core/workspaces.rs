@@ -6,14 +6,18 @@
 //! when they still run.
 
 use super::ask;
+use super::bridge::Bridge;
 use super::computers::{Machines, Update};
 use super::session;
+use super::terminals::Ask;
 use cate_client::{
     AgentNotificationSnapshot, ComputerState, Redial, computer_of, id_on_computer, lost,
 };
 use cate_foundation::WorkspaceStopped;
 use cate_model::Batch;
 use cate_model::Document;
+use cate_model::PanelId;
+use cate_protocol::{BulkHandle, EditorRevealPosition};
 use cate_protocol::{
     ClientDeclaration, Compatibility, Message, Reply, agent_rpc::SourceLines,
     presence_rpc::PresenceEntry, repository_rpc::Checkouts, runtime_rpc, trust_rpc as trust,
@@ -43,6 +47,13 @@ pub(super) enum Command {
     },
     /// The app came to the front or left it.
     Active(bool),
+    /// What the app asks of a terminal it shows.
+    Terminal { terminal: String, ask: Ask },
+    /// Fetches what a reply holds.
+    Download {
+        handle: BulkHandle,
+        done: oneshot::Sender<Option<Vec<u8>>>,
+    },
 }
 
 pub(super) enum News {
@@ -63,6 +74,8 @@ pub(super) enum Seen {
     Checkouts(Arc<Checkouts>),
     /// Everyone else in it.
     Others(Vec<PresenceEntry>),
+    /// The lines the runtime asked editors to show.
+    Reveals(BTreeMap<PanelId, EditorRevealPosition>),
 }
 
 /// The last of each, from the current connection.
@@ -73,6 +86,7 @@ pub(super) struct Contents {
     pub(super) lines: Vec<SourceLines>,
     pub(super) checkouts: Option<Arc<Checkouts>>,
     pub(super) others: Vec<PresenceEntry>,
+    pub(super) reveals: BTreeMap<PanelId, EditorRevealPosition>,
 }
 
 struct Open {
@@ -182,6 +196,7 @@ impl Workspaces {
                 id: id.to_owned(),
                 number: open.number,
                 updates: machines.updates(),
+                bridge: machines.bridge(),
             },
             endpoint,
             machines.declaration(),
@@ -237,6 +252,16 @@ impl Workspaces {
             .collect();
         for id in waiting {
             self.retry(machines, &id);
+        }
+    }
+
+    /// Tells the connected workspace `id` what the app asks of a terminal;
+    /// one that is not connected hears it when it is.
+    pub(super) fn terminal(&self, id: &str, terminal: String, ask: Ask) {
+        if let Some(open) = self.opened.get(id)
+            && let Some(commands) = &open.connection
+        {
+            let _ = commands.send(Command::Terminal { terminal, ask });
         }
     }
 
@@ -309,6 +334,7 @@ impl Workspaces {
                 Seen::Lines(lines) => open.contents.lines = lines,
                 Seen::Checkouts(checkouts) => open.contents.checkouts = Some(checkouts),
                 Seen::Others(others) => open.contents.others = others,
+                Seen::Reveals(reveals) => open.contents.reveals = reveals,
             },
             News::Ended(state) => {
                 let again = matches!(state, ComputerState::Offline { .. });
@@ -384,6 +410,7 @@ pub(super) struct Tell {
     id: String,
     number: u64,
     pub(super) updates: mpsc::UnboundedSender<Update>,
+    pub(super) bridge: Bridge,
 }
 
 impl Tell {

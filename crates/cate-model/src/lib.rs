@@ -57,6 +57,7 @@ mod text;
 pub mod theme;
 pub use text::{
     TextActorId, TextBufferId, TextEdit, TextError, TextHistoryUsage, TextInverse, TextLimits,
-    TextMergeError, TextReplace, TextReplaceTarget, TextSearch, TextSearchOptions, TextSnapshot,
-    TextVersion, find_text, matches_search, merge_text, rebase_text_selection, text_splice,
+    TextMergeError, TextMirror, TextReplace, TextReplaceTarget, TextSearch, TextSearchOptions,
+    TextSnapshot, TextVersion, find_text, matches_search, merge_text, rebase_text_selection,
+    text_splice,
 };

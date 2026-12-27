@@ -142,6 +142,9 @@ pub(super) struct CanvasDemand {
     /// Those of them drawn outside the window: kept current, holding no
     /// terminal's size.
     pub off_screen: BTreeSet<PanelId>,
+    /// Those in a window that is minimised or otherwise not visible; they
+    /// hold no terminal's size either.
+    pub hidden: BTreeSet<PanelId>,
     pub review: Vec<PanelId>,
     pub browser: Vec<BrowserCanvasDemand>,
     pub browser_visible: BTreeSet<PanelId>,
@@ -2533,7 +2536,7 @@ impl Owner {
                     let attachment = presence.screen().map(|screen| screen.attachment);
                     (
                         demand.terminals.clone(),
-                        demand.off_screen.clone(),
+                        &demand.off_screen | &demand.hidden,
                         demand.review.clone(),
                         demand
                             .browser_inputs(&folder, attachment)

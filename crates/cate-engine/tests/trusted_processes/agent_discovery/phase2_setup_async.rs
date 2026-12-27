@@ -55,7 +55,9 @@ esac
     let mut second = ScreenPeer::open(&config, Some(41), false).await;
     assert_eq!(providers(&mut first).await, [AgentProvider::Codex]);
 
-    let pending = first.send::<terminal::AgentSetups>(&()).await;
+    let pending = first
+        .send::<ComputerAgentsState>(&computer_query(false))
+        .await;
     assert_eq!(
         timeout(Duration::from_secs(3), ready(&root.join("status-started")))
             .await
@@ -70,7 +72,11 @@ esac
         .unwrap();
     let earlier = codex_setup(earlier);
 
-    let later = codex_setup(second.call::<terminal::AgentSetups>(&()).await);
+    let later = codex_setup(
+        second
+            .call::<ComputerAgentsState>(&computer_query(true))
+            .await,
+    );
     assert_eq!(later.installation, terminal::AgentInstallation::Missing);
     assert_eq!(later.sign_in, terminal::AgentSignIn::Unknown);
     drop((first, second));
@@ -83,8 +89,7 @@ fn codex_setup(reply: Reply) -> terminal::AgentSetup {
     let Reply::Ok(value) = reply else {
         panic!("expected a native setup inspection reply: {reply:?}");
     };
-    terminal::AgentSetups::decode_output(value)
-        .unwrap()
+    computer_setups(value)
         .into_iter()
         .find(|row| row.provider == AgentProvider::Codex)
         .unwrap()
@@ -163,6 +168,7 @@ exit 0
             history_offset: 0,
             after: None,
             hidden: false,
+            vt: None,
         };
         let (cursor, _, initial_exit) = screen_offer(observer.update(&screen).await);
         assert!(initial_exit.is_none());

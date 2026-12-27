@@ -18,13 +18,13 @@ use std::{
 mod agent_approval;
 pub(crate) use agent_approval::{ApprovalCache, codex_approval_mode};
 pub use agent_approval::{CodexApproval, read_codex_approval};
-mod agent_discovery;
+pub(crate) mod agent_discovery;
 mod agent_hook_trust;
 pub(crate) use agent_hook_trust::{AgentHookTrust, CodexHookProbe, codex_hook_trust};
-mod agent_limits;
-mod agent_setup;
+pub(crate) mod agent_limits;
+pub(crate) mod agent_setup;
 mod continuation;
-mod login;
+pub(crate) mod login;
 mod moves;
 mod retention;
 mod returns;
@@ -107,6 +107,7 @@ struct Slot {
     returning: AtomicBool,
     /// An agent's installer or sign-in, whose end Settings reads.
     setup: AtomicBool,
+    setup_ended: AtomicBool,
     /// An agent that ran in the panel's previous checkout and starts here.
     moving: Mutex<Option<moves::Moving>>,
 }
@@ -137,6 +138,7 @@ impl Slot {
             agent_reserved: AtomicBool::new(false),
             returning: AtomicBool::new(false),
             setup: AtomicBool::new(false),
+            setup_ended: AtomicBool::new(false),
             moving: Mutex::new(None),
             status: Mutex::new(if unsupported {
                 Status::Unsupported
@@ -181,13 +183,13 @@ struct State {
     open: Arc<AtomicBool>,
     shell_sealed: bool,
     login: Option<login::CaptureRecord>,
-    startup_login: Option<(std::path::PathBuf, std::time::Duration)>,
     shell: Option<crate::terminal_shell::ResolvedTerminalShell>,
+    /// The computer whose login environment the shell still has to take.
+    computer: Option<crate::computer_agents::ComputerAgentsOwner>,
+    computer_login_merged: bool,
     agent_launches: Option<BTreeMap<cate_model::AgentProvider, AgentLaunchProfile>>,
     agent_discovery: Option<agent_discovery::Discovery>,
     discovery_capture_started: bool,
-    agent_setup_running: bool,
-    agent_limits_running: bool,
     trust: Option<TrustHandle>,
     document: Option<crate::DocumentHandle>,
     sessions: BTreeMap<PanelId, Arc<Slot>>,
@@ -211,25 +213,13 @@ impl State {
             .map(|discovery| &discovery.found))
     }
 
-    /// Discovery whose startup login capture has not settled. A capture
-    /// that failed for good leaves the shell's own environment in place.
+    /// Discovery whose shell does not have the computer's login environment
+    /// yet.
     fn discovery_awaits_login(&self) -> bool {
         self.agent_launches.is_none()
             && self.agent_discovery.is_some()
-            && self.startup_login.is_some()
-            && !self
-                .login
-                .as_ref()
-                .is_some_and(|record| match record.outcome() {
-                    LoginCaptureOutcome::Captured { .. } => true,
-                    LoginCaptureOutcome::Failed { reason } => !matches!(
-                        reason,
-                        LoginCaptureFailure::Untrusted
-                            | LoginCaptureFailure::Gone
-                            | LoginCaptureFailure::Stopped
-                    ),
-                    LoginCaptureOutcome::Pending => false,
-                })
+            && self.computer.is_some()
+            && !self.computer_login_merged
     }
 
     /// The agent CLIs a terminal that starts now sets its checkout up for.
@@ -333,6 +323,40 @@ impl TerminalSessions {
     }
 
     /// Without a host catalog, offer the provider CLIs on the shell's PATH.
+    /// Use the computer's login environment instead of capturing one here.
+    pub(crate) fn use_computer(&self, computer: crate::computer_agents::ComputerAgentsOwner) {
+        {
+            let mut state = self.0.lock().unwrap_or_else(|p| p.into_inner());
+            state.computer = Some(computer);
+            state.computer_login_merged = false;
+        }
+        let sessions = self.clone();
+        tokio::spawn(async move { sessions.merge_computer_login().await });
+    }
+
+    /// Waits for the computer's capture and takes it into this shell, once.
+    pub(super) async fn merge_computer_login(&self) {
+        let computer = {
+            let state = self.0.lock().unwrap_or_else(|p| p.into_inner());
+            state
+                .computer
+                .clone()
+                .filter(|_| !state.computer_login_merged)
+        };
+        let Some(computer) = computer else {
+            return;
+        };
+        let captured = computer.captured().await;
+        let mut state = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        if std::mem::replace(&mut state.computer_login_merged, true) || state.shell_sealed {
+            return;
+        }
+        if let (Some(captured), Some(shell)) = (captured, state.shell.as_mut()) {
+            // Too much for a process: the shell's own environment stays.
+            let _ = shell.merge_login(captured.as_ref().clone());
+        }
+    }
+
     pub(crate) fn enable_agent_discovery(
         &self,
         hook_bridge: Option<std::path::PathBuf>,
@@ -441,50 +465,6 @@ impl TerminalSessions {
         }
     }
 
-    /// Probe every agent CLI's installation and sign-in (legacy agent
-    /// setup). Runs the CLIs, so the workspace must be trusted; one probe at
-    /// a time.
-    pub(crate) async fn agent_setups(&self) -> Result<Vec<rpc::AgentSetup>, TerminalSessionError> {
-        self.agent_providers()?;
-        let profiles: Vec<_> = {
-            let mut state = self.0.lock().unwrap_or_else(|p| p.into_inner());
-            if !ready(&state)?.current().trusted {
-                return Err(TerminalSessionError::Native(TrustedProcessError::Untrusted));
-            }
-            if state.agent_setup_running {
-                return Err(TerminalSessionError::Busy);
-            }
-            state.agent_setup_running = true;
-            AgentProvider::ALL
-                .into_iter()
-                .map(|provider| {
-                    let profile = state
-                        .agent_profiles()
-                        .and_then(|profiles| profiles.get(&provider).cloned());
-                    (provider, profile)
-                })
-                .collect()
-        };
-        struct Running<'a>(&'a TerminalSessions);
-        impl Drop for Running<'_> {
-            fn drop(&mut self) {
-                let mut state = self.0.0.lock().unwrap_or_else(|p| p.into_inner());
-                state.agent_setup_running = false;
-            }
-        }
-        let _running = Running(self);
-        let mut probes = tokio::task::JoinSet::new();
-        for (index, (provider, profile)) in profiles.into_iter().enumerate() {
-            probes.spawn(async move { (index, agent_setup::inspect(provider, profile).await) });
-        }
-        let mut setups = Vec::with_capacity(AgentProvider::ALL.len());
-        while let Some(probe) = probes.join_next().await {
-            setups.push(probe.map_err(|_| TerminalSessionError::Busy)?);
-        }
-        setups.sort_by_key(|(index, _)| *index);
-        Ok(setups.into_iter().map(|(_, setup)| setup).collect())
-    }
-
     /// The `gh` of the user's shell, for a trusted workspace only.
     pub(crate) async fn github_cli(
         &self,
@@ -518,53 +498,6 @@ impl TerminalSessions {
                 environment.clone(),
             )
         }))
-    }
-
-    /// Read the subscription limits of the installed CLIs that report them
-    /// (legacy usage limits). Runs the CLIs, so the workspace must be
-    /// trusted; one read at a time.
-    pub(crate) async fn agent_limits(&self) -> Result<Vec<rpc::AgentLimits>, TerminalSessionError> {
-        self.agent_providers()?;
-        let profiles: Vec<_> = {
-            let mut state = self.0.lock().unwrap_or_else(|p| p.into_inner());
-            if !ready(&state)?.current().trusted {
-                return Err(TerminalSessionError::Native(TrustedProcessError::Untrusted));
-            }
-            if state.agent_limits_running {
-                return Err(TerminalSessionError::Busy);
-            }
-            state.agent_limits_running = true;
-            rpc::LIMIT_PROVIDERS
-                .into_iter()
-                .map(|provider| {
-                    let profile = state
-                        .agent_profiles()
-                        .and_then(|profiles| profiles.get(&provider).cloned());
-                    (provider, profile)
-                })
-                .collect()
-        };
-        struct Running<'a>(&'a TerminalSessions);
-        impl Drop for Running<'_> {
-            fn drop(&mut self) {
-                let mut state = self.0.0.lock().unwrap_or_else(|p| p.into_inner());
-                state.agent_limits_running = false;
-            }
-        }
-        let _running = Running(self);
-        let mut probes = tokio::task::JoinSet::new();
-        for (index, (provider, profile)) in profiles.into_iter().enumerate() {
-            probes.spawn(async move { (index, agent_limits::probe(provider, profile).await) });
-        }
-        let mut limits = Vec::with_capacity(rpc::LIMIT_PROVIDERS.len());
-        while let Some(probe) = probes.join_next().await {
-            limits.push(probe.map_err(|_| TerminalSessionError::Busy)?);
-        }
-        limits.sort_by_key(|(index, _)| *index);
-        Ok(limits
-            .into_iter()
-            .filter_map(|(_, limits)| limits)
-            .collect())
     }
 
     /// How Codex answers permission checks in the workspace checkout
@@ -799,13 +732,12 @@ impl TerminalSessions {
             open: Arc::new(AtomicBool::new(true)),
             shell_sealed: false,
             login: None,
-            startup_login: None,
+            computer: None,
+            computer_login_merged: false,
             shell,
             agent_launches: None,
             agent_discovery: None,
             discovery_capture_started: false,
-            agent_setup_running: false,
-            agent_limits_running: false,
             trust: None,
             document: None,
             sessions: BTreeMap::new(),
@@ -1594,7 +1526,6 @@ impl TerminalSessions {
         state.stopped = true;
         state.open.store(false, Ordering::Release);
         state.login = None;
-        state.startup_login = None;
         for slot in state.sessions.values() {
             slot.retire();
         }

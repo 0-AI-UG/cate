@@ -38,6 +38,10 @@ pub struct Phone {
     /// What the core asked the person, and what they will say.
     pub questions: Vec<Value>,
     pub confirms: bool,
+    /// What the core told the app's terminals.
+    pub terminals: Vec<Value>,
+    /// What the core told the app's panel and text views.
+    pub views: Vec<(String, Value)>,
     replies: HashMap<u64, Result<String, String>>,
     next: u64,
 }
@@ -66,6 +70,8 @@ impl Phone {
             withdrawn: Vec::new(),
             questions: Vec::new(),
             confirms: false,
+            terminals: Vec::new(),
+            views: Vec::new(),
             replies: HashMap::new(),
             next: 1,
         }
@@ -87,10 +93,12 @@ impl Phone {
         let deadline = Instant::now() + WAIT;
         while !met(self) {
             let left = deadline.saturating_duration_since(Instant::now());
-            let event = self
-                .events
-                .recv_timeout(left)
-                .unwrap_or_else(|_| panic!("waited for {what}; state: {}", self.state));
+            let event = self.events.recv_timeout(left).unwrap_or_else(|_| {
+                panic!(
+                    "waited for {what}; terminals: {:?}; state: {}",
+                    self.terminals, self.state
+                )
+            });
             self.take(event);
         }
     }
@@ -121,6 +129,15 @@ impl Phone {
                     "app.confirm" => {
                         self.questions.push(params.clone());
                         json!(self.confirms)
+                    }
+                    "terminal.event" => {
+                        self.terminals.push(params.clone());
+                        Value::Null
+                    }
+                    "view.event" => {
+                        let event = serde_json::from_str(&text("json")).unwrap();
+                        self.views.push((text("viewId"), event));
+                        Value::Null
                     }
                     "notification.show" => {
                         self.notifications.push(params.clone());

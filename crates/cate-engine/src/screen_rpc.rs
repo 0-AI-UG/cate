@@ -1,9 +1,11 @@
+use crate::terminal_screen::vt::VtTap;
 use crate::{
     BulkCapture, BulkPublication, BulkResourceError, BulkSession, ScreenPublisher, TrustError,
     TrustHandle, TrustedProcessError, TrustedProcessId, terminal_screen::ScrollPosition,
 };
 use cate_protocol::{
-    Reply, RpcError, RpcErrorCode, RpcMethod, screen_rpc as rpc, terminal_screen::ScreenEncoding,
+    Reply, RpcError, RpcErrorCode, RpcMethod, screen_rpc as rpc,
+    terminal_screen::{Cursor, ScreenEncoding},
 };
 use cate_transport::{RpcRequest, RpcService};
 use std::{
@@ -129,7 +131,17 @@ impl Drop for Charge {
         self.budget.bytes.fetch_sub(self.bytes, Ordering::AcqRel);
     }
 }
+/// A viewer that reads VT output.
+#[derive(Default)]
+struct Vt {
+    tap: Option<Arc<VtTap>>,
+    acked: Option<Cursor>,
+    /// Sent and not yet asked past.
+    sent: Option<rpc::ScreenReply>,
+    exit_sent: bool,
+}
 struct State {
+    vt: Vt,
     publisher: ScreenPublisher,
     position: ScrollPosition,
     publication: Option<BulkPublication>,
@@ -144,6 +156,7 @@ fn screen_retired(open: Option<&watch::Receiver<bool>>) -> bool {
 }
 struct Slot {
     terminal: u64,
+    vt: Option<u16>,
     history_offset: u16,
     measured_at: Option<u64>,
     open: AtomicBool,
@@ -218,6 +231,7 @@ impl PreparedInput {
             cursor,
             frame: publication.handle().clone(),
             exit,
+            reset: None,
         };
         if !self.slot.open.load(Ordering::Acquire) || screen_retired(state.screen_open.as_ref()) {
             return Err(Failure::Gone);
@@ -303,6 +317,7 @@ impl ScreenService {
             return if slot.terminal == request.terminal
                 && slot.history_offset == request.history_offset
                 && slot.measured_at == request.measured_at
+                && slot.vt == request.vt
             {
                 Ok(slot.clone())
             } else {
@@ -318,12 +333,14 @@ impl ScreenService {
         let count = Count::new(self.feeds.budget.clone())?;
         let slot = Arc::new(Slot {
             terminal: request.terminal,
+            vt: request.vt,
             history_offset: request.history_offset,
             measured_at: request.measured_at,
             open: AtomicBool::new(true),
             busy: AtomicBool::new(false),
             closed: watch::channel(false).0,
             state: Mutex::new(State {
+                vt: Vt::default(),
                 publisher: ScreenPublisher::with_encoding(ScreenEncoding::Binary),
                 position: ScrollPosition::new(request.history_offset, request.measured_at),
                 publication: None,
@@ -396,6 +413,9 @@ impl ScreenService {
         slot: Arc<Slot>,
         busy: Busy,
     ) -> Result<rpc::ScreenReply, Failure> {
+        if request.vt.is_some() {
+            return self.next_vt(request, bulk, slot, busy).await;
+        }
         let publisher = bulk.publisher();
         let mut closed = slot.closed.subscribe();
         let (baseline, position, changes, screen_open) = {
@@ -553,6 +573,179 @@ impl ScreenService {
             .work(move || input.publish(view))
             .await
             .map_err(Failure::from)?
+    }
+}
+impl ScreenService {
+    /// The next VT bytes of one viewer: kept until the request that names
+    /// them as taken, so none is lost or sent twice.
+    async fn next_vt(
+        &self,
+        request: &rpc::ScreenNext,
+        bulk: &Arc<BulkSession>,
+        slot: Arc<Slot>,
+        mut busy: Busy,
+    ) -> Result<rpc::ScreenReply, Failure> {
+        let publisher = bulk.publisher();
+        let scrollback = request.vt.unwrap_or_default();
+        let (acked, mut tap, exit_sent, changes, screen_open) = {
+            let mut state = slot.state.try_lock().map_err(|_| Failure::Busy)?;
+            if screen_retired(state.screen_open.as_ref()) {
+                return Err(Failure::Gone);
+            }
+            if let Some(sent) = state.vt.sent.clone() {
+                let rpc::ScreenReply::Update {
+                    cursor,
+                    frame,
+                    exit,
+                    ..
+                } = &sent
+                else {
+                    return Err(Failure::Internal);
+                };
+                if request.after.as_ref() == Some(cursor) {
+                    state.vt.acked = Some(cursor.clone());
+                    state.vt.exit_sent |= exit.is_some();
+                    state.vt.sent = None;
+                    state.publication = None;
+                } else if request.after == state.vt.acked && publisher.available(frame) {
+                    return Ok(sent);
+                } else {
+                    return Err(Failure::Conflict);
+                }
+            }
+            if request.after != state.vt.acked {
+                return Err(Failure::Conflict);
+            }
+            (
+                state.vt.acked.clone(),
+                state.vt.tap.clone(),
+                state.vt.exit_sent,
+                state.changes.clone(),
+                state.screen_open.clone(),
+            )
+        };
+        let id = TrustedProcessId::from_number(slot.terminal);
+        let (mut changes, mut screen_open) = match changes {
+            Some(changes) => (changes, screen_open),
+            None => {
+                let (changes, screen_open, back) = self
+                    .feeds
+                    .trust
+                    .watch_terminal_guarded(id, busy)
+                    .await
+                    .map_err(Failure::from)?;
+                busy = back;
+                let mut state = slot.state.try_lock().map_err(|_| Failure::Busy)?;
+                state.changes = Some(changes.clone());
+                state.screen_open = screen_open.clone();
+                drop(state);
+                (changes, screen_open)
+            }
+        };
+        let holders = self.feeds.trust.holders();
+        let viewer = (self.connection, request.viewer);
+        let mut held = holders.see(slot.terminal, viewer, !request.hidden, &self.screen);
+        let mut closed = slot.closed.subscribe();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(25);
+        loop {
+            if *closed.borrow_and_update() || !slot.open.load(Ordering::Acquire) {
+                return Err(Failure::Gone);
+            }
+            held.borrow_and_update();
+            if let Some(cursor) = &acked {
+                let holding = holders.holding(slot.terminal, viewer);
+                if request.told != holding {
+                    return Ok(rpc::ScreenReply::Held {
+                        view: request.view,
+                        cursor: cursor.clone(),
+                        holding,
+                    });
+                }
+            }
+            let seen = changes.borrow_and_update().revision;
+            let (mut read, back) = self
+                .feeds
+                .trust
+                .terminal_vt_guarded(id, tap.clone(), scrollback, busy)
+                .await
+                .map_err(Failure::from)?;
+            busy = back;
+            if tap.is_none() {
+                tap = Some(read.tap.clone());
+                let mut state = slot.state.try_lock().map_err(|_| Failure::Busy)?;
+                state.vt.tap = tap.clone();
+            }
+            let exit = read.exit.filter(|_| !exit_sent);
+            if read.chunk.is_some() || exit.is_some() {
+                let (reset, mut bytes) = match read.chunk.take() {
+                    Some(chunk) => (chunk.reset, chunk.bytes),
+                    None => (None, Vec::new()),
+                };
+                // A terminal ignores this; a transfer cannot be empty.
+                if bytes.is_empty() {
+                    bytes.push(0);
+                }
+                let exit = exit.map(|status| rpc::ScreenExit {
+                    code: status.code().and_then(|n| u32::try_from(n).ok()),
+                    signal: status.signal().and_then(|n| u16::try_from(n).ok()),
+                });
+                if exit.is_some_and(|e| !e.valid()) {
+                    return Err(Failure::Internal);
+                }
+                let cursor = Cursor {
+                    epoch: read.epoch.clone(),
+                    terminal: slot.terminal,
+                    // Each chunk has a number of its own, which the request
+                    // that took it names.
+                    revision: acked
+                        .as_ref()
+                        .map_or(read.revision, |old| read.revision.max(old.revision + 1)),
+                    viewport: 0,
+                };
+                let publication = publisher.publish_owned(bytes).map_err(Failure::from)?;
+                let reply = rpc::ScreenReply::Update {
+                    view: request.view,
+                    cursor,
+                    frame: publication.handle().clone(),
+                    exit,
+                    reset,
+                };
+                let mut state = slot.state.try_lock().map_err(|_| Failure::Busy)?;
+                state.publication = Some(publication);
+                state.vt.sent = Some(reply.clone());
+                read.kept();
+                return Ok(reply);
+            }
+            // Only what the parser has moved past can bring something.
+            loop {
+                if changes.borrow().revision > seen {
+                    break;
+                }
+                if changes.borrow().exhausted {
+                    return Err(Failure::Gone);
+                }
+                tokio::select! {
+                    result = changes.changed() => result.map_err(|_| Failure::Gone)?,
+                    result = closed.changed() => { result.map_err(|_| Failure::Gone)?; break; }
+                    result = held.changed() => { result.map_err(|_| Failure::Gone)?; break; }
+                    () = async {
+                        match &mut screen_open {
+                            Some(open) => { let _ = open.changed().await; }
+                            None => std::future::pending().await,
+                        }
+                    } => return Err(Failure::Gone),
+                    () = tokio::time::sleep_until(deadline) => {
+                        return match &acked {
+                            Some(cursor) => Ok(rpc::ScreenReply::Idle {
+                                view: request.view,
+                                cursor: cursor.clone(),
+                            }),
+                            None => Err(Failure::Busy),
+                        };
+                    }
+                }
+            }
+        }
     }
 }
 impl Drop for ScreenService {

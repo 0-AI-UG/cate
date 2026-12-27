@@ -18,7 +18,7 @@ fn without_an_agent_the_launcher_leads_to_a_row_of_modes_for_each_agent() {
     app.key("enter");
     app.wait_element("AXWindow", "Settings");
     app.wait_element("AXButton", "Close Settings");
-    app.wait_text_shown("No agent CLI was found on this workspace's terminal PATH.");
+    app.wait_text_shown("No agent CLI was found on this computer's terminal PATH.");
 
     let elements = app.elements();
     let toggles = agents.map(|agent| {
@@ -37,7 +37,7 @@ fn without_an_agent_the_launcher_leads_to_a_row_of_modes_for_each_agent() {
     let captions = elements
         .iter()
         .filter(|element| {
-            let caption = "Not found on this workspace's terminal PATH";
+            let caption = "Not found on this computer's terminal PATH";
             element.label == caption || element.value == caption
         })
         .count();

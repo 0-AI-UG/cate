@@ -636,8 +636,9 @@ impl LocalReconnectSession {
         }
         self.session.take_agent_setups()
     }
-    pub fn request_agent_limits(&mut self) -> bool {
-        matches!(self.state(), ReconnectState::Live { .. }) && self.session.request_agent_limits()
+    pub fn request_agent_limits(&mut self, refresh: bool) -> bool {
+        matches!(self.state(), ReconnectState::Live { .. })
+            && self.session.request_agent_limits(refresh)
     }
     pub fn take_agent_limits(
         &mut self,

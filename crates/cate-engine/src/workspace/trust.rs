@@ -153,7 +153,8 @@ struct Inner {
     /// scrollback.
     settings: crate::workspace::SettingsView,
     /// Set where the runtime may download public model rates.
-    model_rates: std::sync::OnceLock<Arc<crate::agent_usage::ModelRates>>,
+    /// The table, and whether it is this workspace's own to close.
+    model_rates: std::sync::OnceLock<(Arc<crate::agent_usage::ModelRates>, bool)>,
     /// True once this owner stops. Detached work ends on it.
     stopping: watch::Sender<bool>,
     /// The skills every agent gets, once the workspace has them.
@@ -195,7 +196,12 @@ impl TrustHandle {
         let _ = self
             .inner
             .model_rates
-            .set(crate::agent_usage::ModelRates::new(directory));
+            .set((crate::agent_usage::ModelRates::new(directory), true));
+    }
+
+    /// Prices usage with the computer's table.
+    pub(crate) fn share_model_rates(&self, rates: Arc<crate::agent_usage::ModelRates>) {
+        let _ = self.inner.model_rates.set((rates, false));
     }
 
     /// Agents observe the Cate API policy; tell them it moved.
@@ -1349,7 +1355,7 @@ impl Inner {
         }
         self.process_admission.store(false, Ordering::Release);
         self.stopping.send_replace(true);
-        if let Some(rates) = self.model_rates.get() {
+        if let Some((rates, true)) = self.model_rates.get() {
             rates.close();
         }
         self.git_grant().end(GrantEnd::Stopping);
