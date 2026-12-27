@@ -1437,6 +1437,7 @@ impl Owner {
         let mut failed_open: Option<DesktopWorkspace> = None;
         let mut refused: Option<Refused> = None;
         let mut machine_folders = MachineFolders::default();
+        let mut asked_before = false;
         loop {
             let mut machine: Option<Arc<RemoteMachine>> = None;
             drive_state.quiet = false;
@@ -1472,6 +1473,10 @@ impl Owner {
                     NextOpen::Asked(_) => unreachable!("taken above"),
                 }
             } else {
+                // What the app started with is open, or nothing is.
+                if asked_before {
+                    workspaces.settled();
+                }
                 let mut machine_work = None;
                 let incoming = tokio::select! {
                     biased;
@@ -1513,6 +1518,7 @@ impl Owner {
                 let Some(incoming) = incoming else {
                     break;
                 };
+                asked_before = true;
                 let mut notice = None;
                 let served = Box::pin(self.serve_device(workspaces, incoming, &mut notice)).await;
                 let Some(incoming) = served else {

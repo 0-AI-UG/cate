@@ -262,6 +262,8 @@ impl DesktopDevice {
             },
             bundled_engine: config.bundled_engine,
             feed_updates: feed.as_ref().map(EngineFeedPoller::subscribe),
+            launching: Default::default(),
+            failed_start: Default::default(),
         };
         workspaces.start_computers().await?;
         Ok(Self {
@@ -363,8 +365,18 @@ mod running_here;
 pub use running_here::{RunningAt, RunningHere};
 mod attach;
 
+fn held_slot<T>(slot: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    slot.lock().unwrap_or_else(|poison| poison.into_inner())
+}
+
 pub struct DesktopWorkspaces {
     closed: bool,
+    /// Holds this computer until the app has opened what it starts with, so
+    /// that its list does not update the daemon first.
+    launching: std::sync::Mutex<Option<tokio::sync::OwnedRwLockReadGuard<()>>>,
+    /// Kept after a workspace here failed to start: a workspace of this
+    /// computer then updates its daemon, not the list.
+    failed_start: std::sync::Mutex<Option<tokio::sync::OwnedRwLockReadGuard<()>>>,
     connection_hints: super::ConnectionHints,
     /// One window of this launch still has to reconnect what runs.
     reconnects_running: std::sync::atomic::AtomicBool,
@@ -953,10 +965,18 @@ impl DesktopWorkspaces {
         })
     }
 
+    /// The app has opened what it starts with: from now on the list updates
+    /// this computer's daemon while nothing else holds it.
+    pub fn settled(&self) {
+        held_slot(&self.launching).take();
+    }
+
     /// Follows this computer and the ones this device paired with. A computer
     /// it runs commands on may ask for a password: it is dialled when a
     /// workspace of it is opened.
     async fn start_computers(&self) -> io::Result<()> {
+        let launching = self.computers.hold(cate_client::THIS_COMPUTER).await;
+        *held_slot(&self.launching) = Some(launching);
         self.computers.follow(
             cate_client::THIS_COMPUTER,
             crate::ComputerRoute::local(self.data.machine_socket()).updated_by(self.update_this()),
@@ -1365,45 +1385,59 @@ impl DesktopWorkspaces {
             true => Some(self.computers.hold(cate_client::THIS_COMPUTER).await),
             false => None,
         };
-        let mut workspace = match open {
-            LocalOpen::Start(resume) => {
-                let start = LocalWorkspaceStart {
-                    recovery,
-                    resume,
-                    bonjour_helper: None,
-                    browser_passwords_keychain: false,
-                    shell: None,
-                };
-                let mut workspace = self
-                    .host
-                    .open_selected_for(
+        // Its own hold now stands for the launch's.
+        if held.is_some() {
+            self.settled();
+        }
+        let opened = async {
+            Ok::<_, DocumentTransportError>(match open {
+                LocalOpen::Start(resume) => {
+                    let start = LocalWorkspaceStart {
+                        recovery,
+                        resume,
+                        bonjour_helper: None,
+                        browser_passwords_keychain: false,
+                        shell: None,
+                    };
+                    let mut workspace = self
+                        .host
+                        .open_selected_for(
+                            &place,
+                            selection,
+                            release_key,
+                            start,
+                            self.declaration.clone(),
+                            self.idle_grace,
+                        )
+                        .await?;
+                    let history = self.history.clone();
+                    workspace.track_history(async move {
+                        history
+                            .remember_open(DesktopWorkspace::Local(paths.workspace().to_owned()))
+                            .await
+                    });
+                    workspace
+                }
+                // Nobody opened it, so it does not become the latest one.
+                LocalOpen::Attach => {
+                    LocalSelectedWorkspace::attach_selected(
                         &place,
                         selection,
                         release_key,
-                        start,
+                        recovery,
                         self.declaration.clone(),
                         self.idle_grace,
                     )
-                    .await?;
-                let history = self.history.clone();
-                workspace.track_history(async move {
-                    history
-                        .remember_open(DesktopWorkspace::Local(paths.workspace().to_owned()))
-                        .await
-                });
-                workspace
-            }
-            // Nobody opened it, so it does not become the latest one.
-            LocalOpen::Attach => {
-                LocalSelectedWorkspace::attach_selected(
-                    &place,
-                    selection,
-                    release_key,
-                    recovery,
-                    self.declaration.clone(),
-                    self.idle_grace,
-                )
-                .await?
+                    .await?
+                }
+            })
+        }
+        .await;
+        let mut workspace = match opened {
+            Ok(workspace) => workspace,
+            Err(error) => {
+                *held_slot(&self.failed_start) = held;
+                return Err(error);
             }
         };
         workspace.hold_computer(held);

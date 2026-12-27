@@ -3003,6 +3003,7 @@ fn replaced_with_no_workspace_open(source: &'static str) {
         .await
         .unwrap();
         let workspaces = desktop.workspaces();
+        workspaces.settled();
         timeout(Duration::from_secs(60), older.wait())
             .await
             .expect("the older daemon was left running")
