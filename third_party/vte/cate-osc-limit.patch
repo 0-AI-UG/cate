@@ -36,18 +36,27 @@
          self.osc_raw.clear();
          self.osc_num_params = 0;
      }
+@@ -698,7 +707,7 @@
+                     performer.print(c);
+ 
+                     self.partial_utf8_len = 0;
+-                    return valid_bytes - old_bytes;
++                    return c.len_utf8() - old_bytes;
+                 }
+ 
+                 match err.error_len() {
 --- a/src/ansi.rs
 +++ b/src/ansi.rs
-@@ -287,6 +287,9 @@
-     pub fn new() -> Self {
+@@ -288,6 +288,9 @@
          Self::default()
      }
-+
+ 
 +    /// Sticky raw OSC storage overflow, propagated to the resource owner.
 +    pub fn osc_overflowed(&self) -> bool { self.parser.osc_overflowed() }
- 
++
      /// Synchronized update timeout.
      pub fn sync_timeout(&self) -> &T {
+         &self.state.sync_state.timeout
 @@ -901,6 +904,7 @@
              3 => Self::Named(NamedPrivateMode::ColumnMode),
              6 => Self::Named(NamedPrivateMode::Origin),

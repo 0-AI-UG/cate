@@ -62,6 +62,9 @@ impl<T: Default> Row<T> {
             return;
         }
 
+        // The cells already there may hold what the new last one does not, so
+        // the next reset clears them all.
+        self.occ = self.inner.len();
         self.inner.resize_with(columns, T::default);
     }
 

@@ -15,10 +15,10 @@
 +
 +    /// Lines moved above the live viewport, including evicted lines.
 +    scrolled_lines: u64,
- 
++
 +    /// Retires absolute selection coordinates on changes that remap rows.
 +    selection_generation: u64,
-+
+ 
 +    /// Changes when the history changed other than by lines scrolled into it.
 +    history_generation: u64,
 +
@@ -113,13 +113,27 @@
                  // Push cells primary character.
                  text.push(cell.c);
  
-@@ -651,6 +685,26 @@
+@@ -651,6 +685,40 @@
          &mut self.grid
      }
  
 +    /// The absolute top of the live viewport and its selection generation.
 +    pub fn selection_coordinates(&self) -> (u64, u64) {
 +        (self.scrolled_lines, self.selection_generation)
++    }
++
++    /// The state a second terminal needs beside the grid and the modes to
++    /// continue the same output.
++    pub fn replay_state(&self) -> ReplayState<'_> {
++        ReplayState {
++            inactive_grid: &self.inactive_grid,
++            scroll_region: self.scroll_region.clone(),
++            tabstops: (0..self.columns()).filter(|i| self.tabs[Column(*i)]).collect(),
++            keyboard_modes: &self.keyboard_mode_stack,
++            inactive_keyboard_modes: &self.inactive_keyboard_mode_stack,
++            active_charset: self.active_charset,
++            cursor_style: self.cursor_style,
++        }
 +    }
 +
 +    /// The count of scrolled lines and the generation of the retained history.
@@ -140,10 +154,19 @@
      /// Resize terminal to new dimensions.
      pub fn resize<S: Dimensions>(&mut self, size: S) {
          let old_cols = self.columns();
-@@ -676,6 +730,11 @@
+@@ -676,6 +744,20 @@
          let is_alt = self.mode.contains(TermMode::ALT_SCREEN);
          self.grid.resize(!is_alt, num_lines, num_cols);
          self.inactive_grid.resize(is_alt, num_lines, num_cols);
++        // A wrap that was due at the old edge is none in a wider row, where the
++        // next character goes after the last one.
++        for grid in [&mut self.grid, &mut self.inactive_grid] {
++            let cursor = &mut grid.cursor;
++            if cursor.input_needs_wrap && cursor.point.column.0 + 1 < num_cols {
++                cursor.input_needs_wrap = false;
++                cursor.point.column += 1;
++            }
++        }
 +        self.scrolled_lines = self
 +            .scrolled_lines
 +            .max(self.grid.history_size() as u64)
@@ -152,7 +175,7 @@
  
          // Invalidate selection and tabs only when necessary.
          if old_cols != num_cols {
-@@ -712,6 +771,7 @@
+@@ -712,6 +794,7 @@
  
      /// Swap primary and alternate screen buffer.
      pub fn swap_alt(&mut self) {
@@ -160,7 +183,7 @@
          if !self.mode.contains(TermMode::ALT_SCREEN) {
              // Set alt screen cursor to the current primary screen cursor.
              self.inactive_grid.cursor = self.grid.cursor.clone();
-@@ -747,6 +807,10 @@
+@@ -747,6 +830,10 @@
  
          let region = origin..self.scroll_region.end;
  
@@ -171,7 +194,7 @@
          // Scroll selection.
          self.selection =
              self.selection.take().and_then(|s| s.rotate(self, &region, -(lines as i32)));
-@@ -774,6 +838,13 @@
+@@ -774,6 +861,13 @@
  
          let region = origin..self.scroll_region.end;
  
@@ -185,7 +208,7 @@
          // Scroll selection.
          self.selection = self.selection.take().and_then(|s| s.rotate(self, &region, lines as i32));
  
-@@ -798,6 +869,7 @@
+@@ -798,6 +892,7 @@
          self.set_scrolling_region(1, None);
  
          // Clear grid.
@@ -193,7 +216,7 @@
          self.grid.reset_region(..);
          self.mark_fully_damaged();
      }
-@@ -1101,7 +1173,9 @@
+@@ -1101,7 +1196,9 @@
              }
          }
  
@@ -204,7 +227,7 @@
              self.write_at_cursor(c);
          } else {
              if self.grid.cursor.point.column + 1 >= columns {
-@@ -1786,12 +1860,14 @@
+@@ -1786,12 +1883,14 @@
                  self.selection = self.selection.take().filter(|s| !s.intersects_range(range));
              },
              ansi::ClearMode::All => {
@@ -220,7 +243,7 @@
  
                      // Compute number of lines scrolled by clearing the viewport.
                      let lines = self.grid.display_offset().saturating_sub(old_offset);
-@@ -1802,7 +1878,8 @@
+@@ -1802,7 +1901,8 @@
  
                  self.selection = None;
              },
@@ -230,7 +253,7 @@
                  self.grid.clear_history();
  
                  self.vi_mode_cursor.point.line =
-@@ -1810,8 +1887,6 @@
+@@ -1810,8 +1910,6 @@
  
                  self.selection = self.selection.take().filter(|s| !s.intersects_range(..Line(0)));
              },
@@ -239,7 +262,7 @@
          }
  
          self.mark_fully_damaged();
-@@ -1833,6 +1908,7 @@
+@@ -1833,6 +1931,7 @@
      /// Reset all important fields in the term struct.
      #[inline]
      fn reset_state(&mut self) {
@@ -247,7 +270,7 @@
          if self.mode.contains(TermMode::ALT_SCREEN) {
              mem::swap(&mut self.grid, &mut self.inactive_grid);
          }
-@@ -1950,6 +2026,10 @@
+@@ -1950,6 +2049,10 @@
              },
              NamedPrivateMode::ShowCursor => self.mode.insert(TermMode::SHOW_CURSOR),
              NamedPrivateMode::CursorKeys => self.mode.insert(TermMode::APP_CURSOR),
@@ -258,7 +281,7 @@
              // Mouse protocols are mutually exclusive.
              NamedPrivateMode::ReportMouseClicks => {
                  self.mode.remove(TermMode::MOUSE_MODE);
-@@ -2013,6 +2093,10 @@
+@@ -2013,6 +2116,10 @@
              },
              NamedPrivateMode::ShowCursor => self.mode.remove(TermMode::SHOW_CURSOR),
              NamedPrivateMode::CursorKeys => self.mode.remove(TermMode::APP_CURSOR),
@@ -269,7 +292,7 @@
              NamedPrivateMode::ReportMouseClicks => {
                  self.mode.remove(TermMode::MOUSE_REPORT_CLICK);
                  self.event_proxy.send_event(Event::MouseCursorDirty);
-@@ -2055,6 +2139,9 @@
+@@ -2055,6 +2162,9 @@
                      style.blinking.into()
                  },
                  NamedPrivateMode::ShowCursor => self.mode.contains(TermMode::SHOW_CURSOR).into(),
@@ -279,12 +302,36 @@
                  NamedPrivateMode::ReportMouseClicks => {
                      self.mode.contains(TermMode::MOUSE_REPORT_CLICK).into()
                  },
+@@ -2314,6 +2424,17 @@
+ pub enum ClipboardType {
+     Clipboard,
+     Selection,
++}
++
++/// See [`Term::replay_state`].
++pub struct ReplayState<'a> {
++    pub inactive_grid: &'a Grid<Cell>,
++    pub scroll_region: Range<Line>,
++    pub tabstops: Vec<usize>,
++    pub keyboard_modes: &'a [KeyboardModes],
++    pub inactive_keyboard_modes: &'a [KeyboardModes],
++    pub active_charset: CharsetIndex,
++    pub cursor_style: Option<CursorStyle>,
+ }
+ 
+ struct TabStops {
 --- a/src/grid/row.rs
 +++ b/src/grid/row.rs
-@@ -65,6 +65,37 @@
-         self.inner.resize_with(columns, T::default);
-     }
+@@ -62,7 +62,41 @@
+             return;
+         }
  
++        // The cells already there may hold what the new last one does not, so
++        // the next reset clears them all.
++        self.occ = self.inner.len();
+         self.inner.resize_with(columns, T::default);
++    }
++
 +    /// Fold wide glyph footprints to one physical cell before narrowing to one
 +    /// column. Preserve scalar/attributes and carry wrap state off removed pads.
 +    pub(crate) fn single_column_cells(&mut self) -> Vec<usize>
@@ -314,11 +361,9 @@
 +        cells.resize_with(width, T::default);
 +        self.inner = cells;
 +        removed
-+    }
-+
+     }
+ 
      /// Reduce the number of columns in the row.
-     ///
-     /// This will return all non-empty cells that were removed.
 --- a/src/grid/resize.rs
 +++ b/src/grid/resize.rs
 @@ -256,6 +256,14 @@

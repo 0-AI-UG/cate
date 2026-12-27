@@ -76,6 +76,7 @@ mod terminal_screen;
 pub use screen_connection::{
     MAX_CLIENT_SCREENS, ScreenBulkFetch, ScreenConnection, ScreenConnectionId,
     ScreenConnectionIssue, ScreenOutbound, ScreenRetry, ScreenViewId, ScreenViewState, TerminalFit,
+    VtOutput,
 };
 pub use terminal_screen::{ScreenAttachment, ScreenProjection};
 mod document_connection;

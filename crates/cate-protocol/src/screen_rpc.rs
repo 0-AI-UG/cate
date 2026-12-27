@@ -31,6 +31,10 @@ pub struct ScreenNext {
     /// differs.
     #[serde(default, skip_serializing_if = "Holding::is_free")]
     pub told: Holding,
+    /// The viewer is a terminal of its own: it gets VT output in place of
+    /// frames, its first chunk the screen with at most this many lines above.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vt: Option<u16>,
 }
 /// The device of the viewer a PTY is sized for.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,6 +61,9 @@ impl ScreenNext {
         self.view != 0
             && self.terminal != 0
             && self.viewer != 0
+            && self.vt.is_none_or(|lines| {
+                lines <= crate::terminal_screen::SCROLLBACK && self.history_offset == 0
+            })
             && self.history_offset <= crate::terminal_screen::MAX_HISTORY_OFFSET
             && self
                 .after
@@ -104,8 +111,12 @@ pub enum ScreenReply {
     Update {
         view: u64,
         cursor: Cursor,
+        /// A frame, or for a `vt` viewer the next bytes of its terminal.
         frame: BulkHandle,
         exit: Option<ScreenExit>,
+        /// A `vt` viewer clears its screen and takes this grid first.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reset: Option<crate::terminal_screen::Size>,
     },
     Idle {
         view: u64,
