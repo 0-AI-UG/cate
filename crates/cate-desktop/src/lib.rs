@@ -56,7 +56,6 @@ pub use app::{
     DesktopBonjourConfig,
 };
 #[cfg(unix)]
-pub use app::{EDITOR_FONT_SIZES, EditorPreferences};
 #[cfg(unix)]
 pub use app::{LinkOpenTarget, TerminalPreferences};
 #[cfg(unix)]

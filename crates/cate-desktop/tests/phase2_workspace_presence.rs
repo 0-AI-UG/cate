@@ -53,6 +53,7 @@ impl Workspace {
             .connect(
                 &self.paths.socket(),
                 ClientDeclaration {
+                    kind: Default::default(),
                     public_key: vec![key],
                     name: name.into(),
                     features: vec![],

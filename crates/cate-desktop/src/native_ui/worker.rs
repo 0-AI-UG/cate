@@ -138,6 +138,9 @@ const EDITOR_HOLDS_STOP: &str = "Finish the open editor action before stopping C
 pub(super) struct CanvasDemand {
     pub folder: Option<DesktopWorkspace>,
     pub terminals: Vec<PanelId>,
+    /// Those of them drawn outside the window: kept current, holding no
+    /// terminal's size.
+    pub off_screen: BTreeSet<PanelId>,
     pub review: Vec<PanelId>,
     pub browser: Vec<BrowserCanvasDemand>,
     pub browser_visible: BTreeSet<PanelId>,
@@ -251,7 +254,6 @@ pub(super) enum Request {
     /// Persist this device's Browser settings.
     SaveBrowserPreferences(cate_desktop::BrowserPreferences),
     /// Persist this device's editor settings (the view already shows them).
-    SaveEditorPreferences(cate_desktop::EditorPreferences),
     /// Persist this device's shell state (sidebar width, What's New seen).
     SaveUiState(cate_desktop::DesktopUiState),
     /// Join a shared workspace with a pairing code or link (legacy
@@ -631,6 +633,11 @@ pub(super) enum Request {
         cursor: cate_protocol::terminal_screen::Cursor,
         action: TerminalScroll,
     },
+    /// The person uses a held terminal here.
+    TakeTerminal {
+        folder: DesktopWorkspace,
+        panel: cate_model::PanelId,
+    },
     FitTerminal {
         panel: cate_model::PanelId,
         epoch: cate_model::EpochId,
@@ -744,7 +751,6 @@ pub(super) struct Snapshot {
     /// This device's Browser settings, once read.
     pub browser_preferences: Option<cate_desktop::BrowserPreferences>,
     /// This device's editor settings, once read.
-    pub editor_preferences: Option<cate_desktop::EditorPreferences>,
     /// This device's shell state, once read.
     pub ui_state: Option<cate_desktop::DesktopUiState>,
     pub notification_feed: Option<notifications::Feed>,
@@ -781,7 +787,6 @@ impl Snapshot {
             shortcuts: None,
             terminal_preferences: None,
             browser_preferences: None,
-            editor_preferences: None,
             ui_state: None,
             notification_feed: None,
             historical_usage: Arc::default(),
@@ -1299,11 +1304,6 @@ async fn observe_device_settings(
             workspaces.shortcut_preferences().await.map(Some),
             |s| &mut s.shortcuts,
         );
-        publish(
-            &updates,
-            workspaces.editor_preferences().await.map(Some),
-            |s| &mut s.editor_preferences,
-        );
     }
 }
 
@@ -1423,15 +1423,6 @@ impl Owner {
             Err(error) => {
                 preference_error
                     .get_or_insert_with(|| format!("Could not read the sidebar state. {error}"));
-            }
-        }
-        match workspaces.editor_preferences().await {
-            Ok(editor) => self
-                .updates
-                .send_modify(|snapshot| snapshot.editor_preferences = Some(editor)),
-            Err(error) => {
-                preference_error
-                    .get_or_insert_with(|| format!("Could not read editor settings. {error}"));
             }
         }
         match workspaces.browser_preferences().await {
@@ -2619,12 +2610,13 @@ impl Owner {
             });
             files.stage_editor_drafts(&folder, &self.drafts.borrow_and_update());
             review_watch_due &= repository.active();
-            let (wanted, wanted_review, wanted_page, visible_browsers, wanted_pdf) = {
+            let (wanted, off_screen, wanted_review, wanted_page, visible_browsers, wanted_pdf) = {
                 let demand = self.demanded_canvas.borrow_and_update();
                 if demand.folder.as_ref() == Some(&folder) {
                     let attachment = presence.screen().map(|screen| screen.attachment);
                     (
                         demand.terminals.clone(),
+                        demand.off_screen.clone(),
                         demand.review.clone(),
                         demand
                             .browser_inputs(&folder, attachment)
@@ -2635,7 +2627,14 @@ impl Owner {
                         demand.pdf_input(&folder, attachment, files.pdf()).cloned(),
                     )
                 } else {
-                    (Vec::new(), Vec::new(), Vec::new(), BTreeSet::new(), None)
+                    (
+                        Vec::new(),
+                        BTreeSet::new(),
+                        Vec::new(),
+                        Vec::new(),
+                        BTreeSet::new(),
+                        None,
+                    )
                 }
             };
             let browser_focus = presence.screen().and_then(|screen| {
@@ -2742,6 +2741,7 @@ impl Owner {
                     terminals.set_launch_palette(palette.borrow().clone());
                 }
                 terminals.reconcile(client, &wanted);
+                terminals.see(client, &off_screen);
                 let skip: Vec<_> = agent_spawn.opening_panel().into_iter().collect();
                 if let Some(error) = terminals.auto_start(client, &wanted, &skip) {
                     notice = Some(error);
@@ -4206,6 +4206,14 @@ impl Owner {
                         terminals.scroll(client, wanted, &session, &cursor, action);
                     }
                 }
+                Some(Request::TakeTerminal {
+                    folder: requested,
+                    panel,
+                }) if requested == folder => {
+                    if let Some(client) = connection.client_mut() {
+                        terminals.take(client, &panel);
+                    }
+                }
                 Some(Request::FitTerminal {
                     panel,
                     epoch,
@@ -4612,9 +4620,6 @@ impl Owner {
             Request::SaveBrowserPreferences(browser) => {
                 self.save_browser_preferences(workspaces, browser).await
             }
-            Request::SaveEditorPreferences(editor) => {
-                self.save_editor_preferences(workspaces, editor).await
-            }
             Request::SaveUiState(state) => self.save_ui_state(workspaces, state).await,
             Request::ChangeNotificationPreference(change) => {
                 match workspaces.change_notification_preference(change).await {
@@ -4807,21 +4812,6 @@ impl Owner {
                 None
             }
             Err(error) => Some(format!("Could not save appearance settings. {error}")),
-        }
-    }
-
-    async fn save_editor_preferences(
-        &self,
-        workspaces: &DesktopWorkspaces,
-        editor: cate_desktop::EditorPreferences,
-    ) -> Option<String> {
-        match workspaces.save_editor_preferences(editor.clone()).await {
-            Ok(()) => {
-                self.updates
-                    .send_modify(|snapshot| snapshot.editor_preferences = Some(editor));
-                None
-            }
-            Err(error) => Some(format!("Could not save editor settings. {error}")),
         }
     }
 

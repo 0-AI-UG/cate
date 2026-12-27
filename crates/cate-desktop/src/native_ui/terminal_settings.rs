@@ -3,7 +3,7 @@
 //! settings page shows their rows.
 
 use super::{WorkspacesView, design, worker::Request};
-use cate_desktop::{EditorPreferences, LinkOpenTarget, TerminalPreferences};
+use cate_desktop::{LinkOpenTarget, TerminalPreferences};
 use gpui_kit::{
     AnyElement, App, Context, Global, IntoElement, Window, WindowId, component::switch::Switch,
 };
@@ -12,10 +12,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-const DEFAULT_FONT_FAMILY: &str = "Menlo";
-const DEFAULT_FONT_SIZE: f32 = 13.0;
 /// The row height the default font size draws with.
-const DEFAULT_ROW_HEIGHT: f32 = 17.0;
+const CODE_ROW_HEIGHT: f32 = 14.0;
 /// The least WCAG contrast terminal text draws with (AA).
 pub(super) const MINIMUM_CONTRAST: f32 = 4.5;
 /// xterm's caret blink interval.
@@ -39,17 +37,13 @@ pub(super) fn current(cx: &App) -> TerminalPreferences {
         .unwrap_or_default()
 }
 
-/// Terminals draw with the editor's font.
-pub(super) fn font_family(editor: &EditorPreferences) -> String {
-    super::editor_settings::font_family(editor).unwrap_or_else(|| DEFAULT_FONT_FAMILY.to_owned())
-}
-
-pub(super) fn font_size(editor: &EditorPreferences) -> f32 {
-    f32::from(editor.font_size)
-}
+/// The one font of all code: editors and terminals. It is not a setting: a
+/// terminal's columns should take about the same width on every screen.
+pub(super) const CODE_FONT_FAMILY: &str = "Menlo";
+pub(super) const CODE_FONT_SIZE: f32 = 12.0;
 
 pub(super) fn row_height(font_size: f32) -> f32 {
-    (font_size * DEFAULT_ROW_HEIGHT / DEFAULT_FONT_SIZE).round()
+    (font_size * CODE_ROW_HEIGHT / CODE_FONT_SIZE).round()
 }
 
 pub(super) fn option_is_meta(cx: &App) -> bool {
@@ -250,15 +244,8 @@ mod tests {
     }
 
     #[test]
-    fn terminals_draw_with_the_editor_font_and_size() {
-        let mut editor = EditorPreferences::default();
-        assert_eq!(font_family(&editor), "Menlo");
-        assert_eq!(font_size(&editor), 12.0);
-        editor.font_family = "  Fira Code ".into();
-        editor.font_size = 20;
-        assert_eq!(font_family(&editor), "Fira Code");
-        assert_eq!(font_size(&editor), 20.0);
-        assert_eq!(row_height(13.0), 17.0);
-        assert_eq!(row_height(20.0), 26.0);
+    fn a_cell_of_the_code_font_is_fourteen_high() {
+        assert_eq!(row_height(CODE_FONT_SIZE), 14.0);
+        assert_eq!(row_height(2.0 * CODE_FONT_SIZE), 28.0);
     }
 }

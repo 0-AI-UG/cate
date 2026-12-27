@@ -2538,6 +2538,7 @@ mod tests {
             LocalDocumentSession::new(ClientId::new("missing-file-fixture").unwrap()),
             run.root().join("runtime.sock"),
             ClientDeclaration {
+                kind: Default::default(),
                 public_key: vec![1],
                 name: "Missing file fixture".into(),
                 features: vec![],
@@ -2581,6 +2582,7 @@ mod tests {
             LocalDocumentSession::new(ClientId::new("image-preview-fixture").unwrap()),
             run.root().join("runtime.sock"),
             ClientDeclaration {
+                kind: Default::default(),
                 public_key: vec![1],
                 name: "Image preview fixture".into(),
                 features: vec![],
@@ -2664,6 +2666,7 @@ mod tests {
             LocalDocumentSession::new(ClientId::new("markdown-opening-fixture").unwrap()),
             run.root().join("runtime.sock"),
             ClientDeclaration {
+                kind: Default::default(),
                 public_key: vec![1],
                 name: "Markdown opening fixture".into(),
                 features: vec![],
@@ -2800,6 +2803,7 @@ mod tests {
             LocalDocumentSession::new(ClientId::new("pdf-preview-fixture").unwrap()),
             run.root().join("runtime.sock"),
             ClientDeclaration {
+                kind: Default::default(),
                 public_key: vec![1],
                 name: "PDF preview fixture".into(),
                 features: vec![],
@@ -2888,6 +2892,7 @@ mod tests {
             LocalDocumentSession::new(ClientId::new("files-tree-fixture").unwrap()),
             run.root().join("runtime.sock"),
             ClientDeclaration {
+                kind: Default::default(),
                 public_key: vec![1],
                 name: "Files tree fixture".into(),
                 features: vec![],

@@ -35,9 +35,9 @@ browsers and reviews on a shared canvas. Three ideas shape everything:
 - Web pages run in a separate browser host with Chromium, never in the desktop
   process.
 - In a browser panel, `localhost` is the runtime's machine on every client.
-- Agents run as their own CLIs in terminals. Cate never writes user-global
-  agent files, and observes agents through hooks, processes and their own
-  records, never by reading the screen.
+- Agents run as their own CLIs in terminals, and every CLI behaves the same:
+  adapters hold the differences. Cate writes no user-global agent files and
+  observes agents through hooks, processes and records, never the screen.
 - Language servers, project indexing, debuggers and IDE extensions are not
   part of Cate.
 - Clean cuts: no migration code, no old formats, no compatibility shims. A
@@ -294,9 +294,9 @@ sessions act:** a session never asks the person anything; a view asks first and
 puts the answer in the operation. A session ends only when its panel is removed
 or replaced.
 
-**Terminals.** A terminal has one grid for every viewer: the one the last fit
-asked for. Zooming, scrolling or hiding a panel never changes it. A terminal
-goes on after its agent or command ends, with a shell on the same screen. An
+**Terminals.** One grid, sized by one view: its holder, until it leaves the
+screen or another takes it over. Zooming and scrolling never change it. A
+terminal goes on after its command ends, with a shell on the same screen. An
 agent Cate started continues its own session when the runtime restarts.
 
 ## 7. One path per concern

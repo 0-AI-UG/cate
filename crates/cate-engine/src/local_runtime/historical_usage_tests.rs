@@ -808,6 +808,7 @@ impl UsagePeer {
                     stream,
                     VersionInfo::default(),
                     ClientDeclaration {
+                        kind: Default::default(),
                         public_key: vec![key],
                         name: format!("historical-fixture-{key}"),
                         features: vec![],

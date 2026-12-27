@@ -13,7 +13,7 @@ fn follow(app: &mut App, row: f64, held: &str) {
     app.click("AXButton", "Reveal Terminal 1");
     app.standing_still("AXButton", "Focus terminal");
     let screen = app.wait_element("AXButton", "Focus terminal");
-    let at = (screen.x + 9.0, screen.y + 12.0 + row * 17.0);
+    let at = (screen.x + 9.0, screen.y + 13.0 + row * 14.0);
     app.click_with(held, MouseButton::Left, at);
 }
 

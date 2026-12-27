@@ -78,6 +78,7 @@ async fn workspace_presence_shares_exact_focus_and_retires_old_attachments() {
                 peer.connect_to(
                     crate::native_ui::worker::lifecycle_test::served(&paths),
                     ClientDeclaration {
+                        kind: Default::default(),
                         public_key: key,
                         name: "Fixture collaborator".into(),
                         features: vec!["canvas".into()],
@@ -212,6 +213,7 @@ async fn workspace_presence_shares_exact_focus_and_retires_old_attachments() {
                     .connect_to(
                         crate::native_ui::worker::lifecycle_test::served(&paths),
                         ClientDeclaration {
+                            kind: Default::default(),
                             public_key: vec![19],
                             name: "Reopen observer".into(),
                             features: vec![],
@@ -396,6 +398,7 @@ async fn consecutive_native_inputs_within_the_activity_interval_publish_one_acti
             LocalDocumentSession::new(ClientId::new("activity-window").unwrap()),
             paths.socket(),
             ClientDeclaration {
+                kind: Default::default(),
                 public_key: vec![21],
                 name: "Fixture window".into(),
                 features: vec![],

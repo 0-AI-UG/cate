@@ -327,6 +327,7 @@ mod tests {
                 let registry = endpoint.clone().open_local_devices().await.unwrap();
                 let client = registry
                     .admit(ClientDeclaration {
+                        kind: Default::default(),
                         public_key: vec![3],
                         name: "focus".into(),
                         features: vec![],
@@ -428,6 +429,7 @@ mod tests {
                     // integration tests separately prove OS admission and routing.
                     let client = registry
                         .admit(ClientDeclaration {
+                            kind: Default::default(),
                             public_key: vec![4],
                             name: "counter fixture".into(),
                             features: vec![],

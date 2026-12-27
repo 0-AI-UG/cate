@@ -26,6 +26,7 @@ struct Pair {
 
 fn declaration(key: u8) -> ClientDeclaration {
     ClientDeclaration {
+        kind: Default::default(),
         public_key: vec![key],
         name: format!("Shared Editor fixture {key}"),
         features: vec![],

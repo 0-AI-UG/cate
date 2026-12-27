@@ -58,6 +58,7 @@ fn review() -> (PanelId, LocalReconnectSession, ReviewSession, RecordedEdit) {
         // Unit-level client fixture. The review queue is inspected without polling the dialer.
         PathBuf::from("review-fixture-unused.sock"),
         ClientDeclaration {
+            kind: Default::default(),
             public_key: vec![1],
             name: "Review fixture".into(),
             features: Vec::new(),

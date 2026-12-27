@@ -98,11 +98,6 @@ pub static CATALOG: &[SettingDef] = &[
         v,
         stored_shortcut
     )),
-    // Editor (device).
-    def!("editorFontSize", Device, 12, |v| number_in(
-        v, 8.0, 32.0, true
-    )),
-    def!("editorFontFamily", Device, ""),
     // Browser (device).
     def!("browserProxyUrl", Device, ""),
     def!("linkOpenTarget", Device, "ask", |v| one_of(

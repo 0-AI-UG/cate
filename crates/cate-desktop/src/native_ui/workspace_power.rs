@@ -690,6 +690,7 @@ mod tests {
                     LocalDocumentSession::new(ClientId::new(name).unwrap()),
                     paths.socket(),
                     ClientDeclaration {
+                        kind: Default::default(),
                         public_key: vec![key],
                         name: name.into(),
                         features: vec![],

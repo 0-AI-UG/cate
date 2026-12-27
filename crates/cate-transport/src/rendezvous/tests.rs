@@ -232,6 +232,7 @@ async fn pinned_registration_and_lookup_resolve_only_granted_runtime_scope() {
     assert_eq!(resolved.quic, [actual]);
     let dial = DirectDialer::bind(loopback(), &device, runtime_pin).unwrap();
     let declaration = ClientDeclaration {
+        kind: Default::default(),
         name: "Rendezvous fixture".into(),
         public_key: grant[0].to_vec(),
         features: vec![],

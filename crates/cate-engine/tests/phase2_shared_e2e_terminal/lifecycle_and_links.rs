@@ -242,6 +242,7 @@ async fn terminal_links_use_the_observed_text_and_row_counted_from_the_end() {
         connect_local(&config.runtime.socket()).await.unwrap(),
         VersionInfo::default(),
         ClientDeclaration {
+            kind: Default::default(),
             public_key: vec![73],
             name: "Terminal observed row fixture".into(),
             features: vec![],

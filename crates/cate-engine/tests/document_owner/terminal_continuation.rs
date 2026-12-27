@@ -33,6 +33,7 @@ fn launch_native_desktop_command_fixture() {
             connect_local(&config.runtime.socket()).await.unwrap(),
             VersionInfo::default(),
             ClientDeclaration {
+                kind: Default::default(),
                 public_key: vec![1],
                 name: "Native desktop fixture".into(),
                 features: vec![],

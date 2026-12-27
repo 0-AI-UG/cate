@@ -127,6 +127,7 @@ struct Inner {
     /// The current grant, for Git with the user's setup.
     git_grant: Mutex<crate::repository::GitGrant>,
     conversation_readers: Arc<Semaphore>,
+    holders: crate::terminal_holders::TerminalHolders,
     accepting: AtomicBool,
     /// Set when this owner stops, which also ends Git that runs hooks.
     /// Set where Git may stay silent for another time than usual.
@@ -1124,6 +1125,11 @@ pub struct TrustOwner {
 pub struct TrustHandle {
     inner: Arc<Inner>,
 }
+impl TrustHandle {
+    pub(crate) fn holders(&self) -> &crate::terminal_holders::TerminalHolders {
+        &self.inner.holders
+    }
+}
 impl RuntimeEndpoint {
     pub async fn open_trust(
         self: Arc<Self>,
@@ -1189,6 +1195,7 @@ impl RuntimeEndpoint {
                 repository_waiters: Arc::new(Semaphore::new(MAX_TRUST_WORKER_WAITERS)),
                 git_grant: Mutex::default(),
                 conversation_readers: Arc::new(Semaphore::new(2)),
+                holders: Default::default(),
                 accepting: AtomicBool::new(true),
                 git_silence: std::sync::OnceLock::new(),
                 process_admission: AtomicBool::new(true),

@@ -619,6 +619,7 @@ impl Peer {
             stream,
             VersionInfo::default(),
             ClientDeclaration {
+                kind: Default::default(),
                 public_key: vec![96],
                 name: "provider-contracts".into(),
                 features: Vec::new(),

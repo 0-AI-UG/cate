@@ -65,8 +65,20 @@ impl ScreenFeeds {
     pub(crate) fn monitor(&self) -> ScreenFeedMonitor {
         ScreenFeedMonitor(self.budget.clone())
     }
-    pub(crate) fn service(&self, bulk: Option<Arc<BulkSession>>) -> ScreenService {
+    /// `screen` is the device of the connection, for the viewers it keeps
+    /// from sizing a terminal.
+    pub(crate) fn service(
+        &self,
+        bulk: Option<Arc<BulkSession>>,
+        connection: u64,
+        screen: Option<rpc::Holder>,
+    ) -> ScreenService {
         ScreenService {
+            connection,
+            screen: screen.unwrap_or_else(|| rpc::Holder {
+                name: "another screen".into(),
+                kind: cate_protocol::DeviceKind::Computer,
+            }),
             feeds: self.clone(),
             bulk,
             views: Mutex::new(Views {
@@ -225,6 +237,8 @@ struct Views {
 pub(crate) struct ScreenService {
     feeds: ScreenFeeds,
     bulk: Option<Arc<BulkSession>>,
+    connection: u64,
+    screen: rpc::Holder,
     views: Mutex<Views>,
 }
 #[derive(Clone, Copy)]
@@ -441,6 +455,9 @@ impl ScreenService {
                 (changes, screen_open, busy)
             }
         };
+        let holders = self.feeds.trust.holders();
+        let viewer = (self.connection, request.viewer);
+        let mut held = holders.see(slot.terminal, viewer, !request.hidden, &self.screen);
         if let Some(cursor) = &baseline {
             let changed = async {
                 loop {
@@ -452,16 +469,22 @@ impl ScreenService {
                     {
                         return Err(Failure::Gone);
                     }
+                    held.borrow_and_update();
+                    let holding = holders.holding(slot.terminal, viewer);
+                    if request.told != holding {
+                        return Ok(Some(holding));
+                    }
                     let observed = *changes.borrow_and_update();
                     if observed.exhausted {
                         return Err(Failure::Gone);
                     }
                     if observed.revision > cursor.revision {
-                        return Ok(());
+                        return Ok(None);
                     }
                     tokio::select! {
                         result = changes.changed() => result.map_err(|_| Failure::Gone)?,
                         result = closed.changed() => result.map_err(|_| Failure::Gone)?,
+                        result = held.changed() => result.map_err(|_| Failure::Gone)?,
                         () = async {
                             match &mut screen_open {
                                 Some(open) => { let _ = open.changed().await; }
@@ -472,7 +495,15 @@ impl ScreenService {
                 }
             };
             match tokio::time::timeout(Duration::from_secs(25), changed).await {
-                Ok(result) => result?,
+                Ok(result) => {
+                    if let Some(holding) = result? {
+                        return Ok(rpc::ScreenReply::Held {
+                            view: request.view,
+                            cursor: cursor.clone(),
+                            holding,
+                        });
+                    }
+                }
                 Err(_) => {
                     if screen_retired(screen_open.as_ref()) {
                         return Err(Failure::Gone);
@@ -526,6 +557,7 @@ impl ScreenService {
 }
 impl Drop for ScreenService {
     fn drop(&mut self) {
+        self.feeds.trust.holders().disconnect(self.connection);
         let views = self.views.get_mut().unwrap_or_else(|p| p.into_inner());
         for slot in views.entries.values() {
             slot.close();
@@ -550,6 +582,12 @@ impl RpcService for ScreenService {
                 }
                 if self.bulk.is_none() {
                     return Failure::Unauthorized.reply();
+                }
+                if let Some(leaves) = request.leaves {
+                    self.feeds
+                        .trust
+                        .holders()
+                        .leave(leaves.terminal, (self.connection, leaves.viewer));
                 }
                 match self.close(request.view) {
                     Ok(closed) => {

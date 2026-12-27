@@ -50,6 +50,7 @@ fn machine_handshake_can_wait_for_remote_startup_within_its_deadline() {
             client,
             VersionInfo::default(),
             cate_protocol::ClientDeclaration {
+                kind: Default::default(),
                 public_key: vec![9],
                 name: "machine fixture".into(),
                 features: vec![],
@@ -95,6 +96,7 @@ fn tiny_stream_buffers_negotiate_without_symmetric_write_deadlock() {
 fn client_declarations_survive_small_buffers_and_invalid_peer_declarations_fail() {
     run(async {
         let declaration = cate_protocol::ClientDeclaration {
+            kind: Default::default(),
             public_key: vec![1, 2, 3],
             name: "fixture".into(),
             features: vec!["canvas".into(), "unknownFutureFeature".into()],
@@ -342,6 +344,7 @@ fn caller_hellos_are_redacted_distinct_from_device_and_bulk_declarations() {
             let hello = cate_protocol::HelloInfo {
                 version: VersionInfo::default(),
                 client: Some(cate_protocol::ClientDeclaration {
+                    kind: Default::default(),
                     public_key: vec![1],
                     name: "mixed".into(),
                     features: vec![],
@@ -384,6 +387,7 @@ fn an_acceptor_reads_what_a_connection_asks_for_before_it_answers_or_refuses() {
     run(async {
         let workspace = "0123456789abcdef".repeat(2);
         let device = cate_protocol::ClientDeclaration {
+            kind: Default::default(),
             public_key: vec![9],
             name: "workspace fixture".into(),
             features: vec![],
@@ -447,6 +451,7 @@ fn resource_streams_name_their_workspace_in_the_hello() {
         .unwrap()
         .block_on(async {
             let device = ClientDeclaration {
+                kind: Default::default(),
                 public_key: vec![5],
                 name: "Laptop".into(),
                 features: vec![],

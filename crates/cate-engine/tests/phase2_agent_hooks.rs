@@ -255,6 +255,7 @@ async fn owner_peer(
         stream,
         VersionInfo::default(),
         ClientDeclaration {
+            kind: Default::default(),
             public_key: vec![118],
             name: "fixture agent hook owner".into(),
             features: Vec::new(),
@@ -1520,6 +1521,7 @@ async fn scoped_hook_modes_preserve_other_providers_and_remove_only_the_auto_ove
                 stream,
                 VersionInfo::default(),
                 ClientDeclaration {
+                    kind: Default::default(),
                     public_key: vec![111],
                     name: "Scoped agent hook modes fixture".into(),
                     features: vec![],

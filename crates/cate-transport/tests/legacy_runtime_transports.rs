@@ -113,6 +113,7 @@ async fn relay_capacity_and_pending_connections_are_independent_of_the_direct_li
         let direct = DirectListener::bind(loopback, &runtime, &[*device.public_key()]).unwrap();
         let dial = DirectDialer::bind(loopback, &device, *runtime.public_key()).unwrap();
         let declaration = ClientDeclaration {
+            kind: Default::default(),
             public_key: device.public_key().to_vec(),
             name: "Transport isolation fixture".into(),
             features: vec![],

@@ -35,6 +35,7 @@ impl Peer {
                     stream,
                     version,
                     ClientDeclaration {
+                        kind: Default::default(),
                         public_key: vec![key],
                         name: format!("password fixture {key}"),
                         features: features.iter().map(|&feature| feature.into()).collect(),

@@ -18,7 +18,7 @@ use cate_protocol::{
     terminal_screen::{Cursor, Frame, MAX_HISTORY_OFFSET, Size, modes},
 };
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     sync::Arc,
     time::Duration,
 };
@@ -85,6 +85,8 @@ pub(super) struct TerminalPane {
     /// The program the shell runs in the foreground, from the runtime's
     /// terminal catalog.
     pub foreground: Option<ForegroundProgram>,
+    /// The device whose size the PTY has, while it is not this view's.
+    pub held: Option<cate_protocol::screen_rpc::Holder>,
     /// The latest clipboard text a program set (OSC 52).
     pub clipboard: Option<TerminalClipboard>,
     /// How the terminal's program ended, from the runtime's catalog.
@@ -114,6 +116,7 @@ impl TerminalPane {
             failed: false,
             scrolling: false,
             find: None,
+            held: None,
             launch_failed: false,
             pending: false,
         }
@@ -380,7 +383,6 @@ impl TerminalViews {
 
     pub fn reconcile(&mut self, client: &mut LocalReconnectSession, wanted: &[PanelId]) {
         self.send_typed(client);
-        self.send_fits(client);
         self.discover_missing(client, wanted);
         let session = client.session();
         // A session action leaves the last catalog in place, its session
@@ -455,6 +457,7 @@ impl TerminalViews {
                 scrolling: false,
                 find: None,
                 foreground: None,
+                held: None,
                 clipboard: None,
                 exit: None,
                 launch_failed: false,
@@ -476,6 +479,7 @@ impl TerminalViews {
                 let state = screens.state(view.id);
                 pane.failed = state == Some(ScreenViewState::Failed);
                 let frame = screens.frame(view.id);
+                pane.held = screens.held_by(view.id).cloned();
                 pane.scrolling = view.update_frame(state, frame);
                 pane.frame.clone_from(&view.frame);
                 pane.find.clone_from(&view.find);
@@ -489,6 +493,11 @@ impl TerminalViews {
                                     && entry.exit.is_none()
                             })
                         });
+                }
+                // Another screen's program takes nothing from here.
+                if pane.held.is_some() {
+                    pane.writable = false;
+                    pane.scrolling = false;
                 }
             }
             // A theme change also reaches running shells' color query answers.
@@ -515,6 +524,8 @@ impl TerminalViews {
         if **previous != panes {
             self.panes = Arc::new(panes);
         }
+        self.fits.retain(|panel, _| self.panes.contains_key(panel));
+        self.want_grids(client);
     }
 
     fn discover_missing(&mut self, client: &mut LocalReconnectSession, wanted: &[PanelId]) {
@@ -1168,29 +1179,38 @@ impl TerminalViews {
     /// Sizes the panel's terminal. The last fit of any client decides.
     pub fn fit(&mut self, client: &mut LocalReconnectSession, panel: PanelId, fit: TerminalFit) {
         self.fits.insert(panel, fit);
-        self.send_fits(client);
+        self.want_grids(client);
     }
 
-    /// Sends fits as far as the connection takes them; a later fit of the
-    /// same panel replaces one that waits. Scrolling back does not delay it.
-    fn send_fits(&mut self, client: &mut LocalReconnectSession) {
-        if !ready(client) {
-            self.fits.clear();
-            return;
+    /// Tells each view the grid its panel holds. The client core asks the
+    /// runtime for it while no other screen holds the terminal.
+    fn want_grids(&mut self, client: &mut LocalReconnectSession) {
+        for (panel, fit) in &self.fits {
+            if let Some(view) = self.views.get(panel)
+                && view.terminal == fit.terminal
+                && self
+                    .panes
+                    .get(panel)
+                    .is_some_and(|pane| pane.session.id.epoch == fit.epoch)
+            {
+                client.want_screen(view.id, fit.size);
+            }
         }
-        let panes = &self.panes;
-        self.fits.retain(|panel, fit| {
-            let current = panes.get(panel).is_some_and(|pane| {
-                pane.live()
-                    && pane.session.terminal == Some(fit.terminal)
-                    && pane.session.id.epoch == fit.epoch
-            });
-            current
-                && matches!(
-                    client.resize_terminal(fit.terminal, fit.size),
-                    Err(TerminalConnectionIssue::Capacity | TerminalConnectionIssue::NotReady)
-                )
-        });
+    }
+
+    /// The person uses this panel's terminal here.
+    pub fn take(&mut self, client: &mut LocalReconnectSession, panel: &PanelId) {
+        if let Some(view) = self.views.get(panel) {
+            // A refusal leaves the cover up, to press again.
+            let _ = client.take_screen(view.id);
+        }
+    }
+
+    /// Views of terminals the window keeps but does not show hold nothing.
+    pub fn see(&mut self, client: &mut LocalReconnectSession, off_screen: &BTreeSet<PanelId>) {
+        for (panel, view) in &self.views {
+            client.set_screen_visible(view.id, !off_screen.contains(panel));
+        }
     }
 }
 
@@ -1444,6 +1464,7 @@ pub(super) mod busy_start_tests {
             scrolling: false,
             find: None,
             foreground: None,
+            held: None,
             clipboard: None,
             exit: None,
             launch_failed,

@@ -163,6 +163,7 @@ impl Bridged {
         ours.set_nonblocking(true).unwrap();
         let stream = UnixStream::from_std(ours).unwrap();
         let declaration = ClientDeclaration {
+            kind: Default::default(),
             public_key: vec![7; 44],
             name: "over a bridge".into(),
             features: Vec::new(),

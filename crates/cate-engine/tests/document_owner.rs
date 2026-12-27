@@ -145,6 +145,7 @@ fn canvas_editor_file_reference_is_confined_and_panel_removal_keeps_the_draft() 
             connect_local(&config.runtime.socket()).await.unwrap(),
             VersionInfo::default(),
             ClientDeclaration {
+                kind: Default::default(),
                 public_key: vec![1],
                 name: "Canvas Editor fixture".into(),
                 features: vec![],
@@ -867,6 +868,7 @@ fn seed_native_desktop_canvas_fixture() {
                 }
             }
             let declaration = ClientDeclaration {
+                kind: Default::default(),
                 public_key: vec![1],
                 name: "Native desktop fixture".into(),
                 features: vec![],
@@ -2458,6 +2460,7 @@ fn verify_native_empty_agent_catalog() {
             stream,
             VersionInfo::default(),
             ClientDeclaration {
+                kind: Default::default(),
                 public_key: vec![111],
                 name: "Signed launcher fixture observer".into(),
                 features: vec![],
@@ -2550,6 +2553,7 @@ fn prepare_native_agent_hooks_off() {
             stream,
             VersionInfo::default(),
             ClientDeclaration {
+                kind: Default::default(),
                 public_key: vec![111],
                 name: "Signed hook warning observer".into(),
                 features: vec![],

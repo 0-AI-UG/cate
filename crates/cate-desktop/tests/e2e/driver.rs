@@ -49,6 +49,7 @@ mod sidebar;
 mod skills;
 mod terminal_ends;
 mod terminal_fit;
+mod terminal_held;
 mod terminal_many;
 mod terminal_program;
 mod terminal_selection;
@@ -298,33 +299,7 @@ impl App {
 
     /// Lets another client of the workspace do this.
     fn as_client<T>(&self, run: impl AsyncFnOnce(&mut LocalReconnectSession) -> T) -> T {
-        let root = self.fixture.root().to_path_buf();
-        let work = async {
-            let paths =
-                WorkspacePaths::new(&self.project(), &DataPaths::new(&root).unwrap()).unwrap();
-            let mut client = LocalReconnectSession::new(
-                LocalDocumentSession::new(ClientId::new("another").unwrap()),
-                paths.socket(),
-                ClientDeclaration {
-                    public_key: vec![8],
-                    name: "Another device".into(),
-                    features: vec![],
-                },
-            );
-            client.enable_trust().unwrap();
-            while client.session().core().state() != DocumentConnectionState::Live
-                || client.session().trust().unwrap().state() != TrustState::Trusted
-            {
-                client.step().await.unwrap();
-            }
-            run(&mut client).await
-        };
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap()
-            .block_on(async { tokio::time::timeout(PATIENCE, work).await })
-            .expect("another client to be served")
+        as_client_of(self.fixture.root(), run)
     }
 
     /// The document of the workspace as the runtime holds it.
@@ -626,6 +601,37 @@ fn start_engine(serve: &mut Command) -> FixtureProcess {
         .block_on(engine.read_json(""))
         .expect("fixture engine readiness");
     engine
+}
+
+/// `as_client` of the app whose fixture is at `root`, for a second thread.
+fn as_client_of<T>(root: &Path, run: impl AsyncFnOnce(&mut LocalReconnectSession) -> T) -> T {
+    let work = async {
+        let paths =
+            WorkspacePaths::new(&root.join("project"), &DataPaths::new(root).unwrap()).unwrap();
+        let mut client = LocalReconnectSession::new(
+            LocalDocumentSession::new(ClientId::new("another").unwrap()),
+            paths.socket(),
+            ClientDeclaration {
+                kind: Default::default(),
+                public_key: vec![8],
+                name: "Another device".into(),
+                features: vec![],
+            },
+        );
+        client.enable_trust().unwrap();
+        while client.session().core().state() != DocumentConnectionState::Live
+            || client.session().trust().unwrap().state() != TrustState::Trusted
+        {
+            client.step().await.unwrap();
+        }
+        run(&mut client).await
+    };
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async { tokio::time::timeout(PATIENCE, work).await })
+        .expect("another client to be served")
 }
 
 fn confirmed(client: &LocalReconnectSession) -> &Document {

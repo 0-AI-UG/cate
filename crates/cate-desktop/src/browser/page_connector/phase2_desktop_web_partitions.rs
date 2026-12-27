@@ -40,6 +40,7 @@ async fn open_runtime(
         .connect(
             &paths.socket(),
             ClientDeclaration {
+                kind: Default::default(),
                 public_key: vec![key],
                 name: name.into(),
                 features: Vec::new(),

@@ -17,6 +17,7 @@ async fn browser_loopback_refuses_a_workspace_without_an_active_attachment() {
         session,
         fixture.root().join("unopened-runtime.sock"),
         ClientDeclaration {
+            kind: Default::default(),
             public_key: vec![3],
             name: "Desktop connector fixture".into(),
             features: Vec::new(),

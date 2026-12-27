@@ -140,6 +140,7 @@ impl SetupWorkspace {
             LocalDocumentSession::new(ClientId::new("provider-setup-settings").unwrap()),
             paths.socket(),
             ClientDeclaration {
+                kind: Default::default(),
                 public_key: vec![181],
                 name: "private Providers setup fixture".into(),
                 features: vec![],

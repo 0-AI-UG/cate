@@ -19,6 +19,7 @@ use tokio::time::{Instant, timeout};
 
 fn declaration(key: u8) -> ClientDeclaration {
     ClientDeclaration {
+        kind: Default::default(),
         public_key: vec![key],
         name: format!("lifetime-fixture-{key}"),
         features: vec![],

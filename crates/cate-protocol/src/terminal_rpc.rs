@@ -155,8 +155,16 @@ pub enum TerminalAction {
     Input {
         bytes: Vec<u8>,
     },
+    /// Size the PTY and leave no viewer holding it.
     Resize {
         size: Size,
+    },
+    /// Size the PTY to a viewer's grid and make that viewer its holder.
+    /// Ignored while another viewer on screen holds it, unless `take`.
+    Fit {
+        viewer: u64,
+        size: Size,
+        take: bool,
     },
     /// Replace the colors a live screen answers OSC color queries with.
     SetPalette {
@@ -180,6 +188,7 @@ impl TerminalCommand {
                     !bytes.is_empty() && bytes.len() <= MAX_INPUT_BYTES
                 }
                 TerminalAction::Resize { size } => size.cells().is_some(),
+                TerminalAction::Fit { viewer, size, .. } => *viewer != 0 && size.cells().is_some(),
                 TerminalAction::SetPalette { .. } => true,
             }
     }
@@ -218,7 +227,10 @@ impl TerminalAck {
                 (TerminalOutcome::Input { accepted }, TerminalAction::Input { bytes }) => {
                     u64::from(*accepted) <= bytes.len() as u64
                 }
-                (TerminalOutcome::Resized, TerminalAction::Resize { .. })
+                (
+                    TerminalOutcome::Resized,
+                    TerminalAction::Resize { .. } | TerminalAction::Fit { .. },
+                )
                 | (TerminalOutcome::PaletteSet, TerminalAction::SetPalette { .. })
                 | (TerminalOutcome::Rejected { .. }, _) => true,
                 _ => false,

@@ -46,6 +46,7 @@ fn fixture() -> (TestRun, EngineConfig) {
 }
 fn declaration(key: u16) -> ClientDeclaration {
     ClientDeclaration {
+        kind: Default::default(),
         public_key: key.to_be_bytes().to_vec(),
         name: format!("fixture-{key}"),
         features: vec!["canvas".into(), "futureFeature".into()],

@@ -28,7 +28,7 @@ async fn a_first_connection_dispatches_a_file_read_submitted_before_ready() {
         let early_listing = desktop.open_directory(cate_desktop::FilesView::new(1), directory.clone());
         assert!(desktop.take_file_result().is_none());
         assert!(desktop.take_directory_page(cate_desktop::FilesView::new(1)).is_none());
-        desktop.connect(&config.runtime.socket(), ClientDeclaration {
+        desktop.connect(&config.runtime.socket(), ClientDeclaration { kind: Default::default(),
             public_key: vec![93], name: "Private readiness fixture".into(), features: vec!["canvas".into()],
         }).await.unwrap();
         while desktop.core().state() != cate_client::DocumentConnectionState::Live {

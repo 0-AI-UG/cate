@@ -43,6 +43,7 @@ impl App {
         let work = async {
             let mut peer = LocalDocumentSession::new(ClientId::new("second").unwrap());
             let declaration = ClientDeclaration {
+                kind: Default::default(),
                 public_key: vec![9],
                 name: "Second client".into(),
                 features: vec![],

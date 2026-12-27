@@ -624,6 +624,7 @@ async fn seed_canvas(paths: &WorkspacePaths, epoch: EpochId, canvas: CanvasId) {
         served.connect().await.unwrap(),
         VersionInfo::default(),
         ClientDeclaration {
+            kind: Default::default(),
             public_key: vec![1],
             name: "Canvas fixture seeder".into(),
             features: vec![],

@@ -24,11 +24,39 @@ pub struct ScreenNext {
     /// the background).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
+    /// Names this viewer of the terminal among the client's viewers. It stays
+    /// while the feed reopens at another place.
+    pub viewer: u64,
+    /// The holder the client was last told of. The reply is `Held` while it
+    /// differs.
+    #[serde(default, skip_serializing_if = "Holding::is_free")]
+    pub told: Holding,
+}
+/// The device of the viewer a PTY is sized for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Holder {
+    pub name: String,
+    pub kind: crate::DeviceKind,
+}
+/// Who holds a terminal's size, as one viewer is told: another viewer's
+/// device, or this one.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Holding {
+    pub holder: Option<Holder>,
+    pub mine: bool,
+}
+impl Holding {
+    fn is_free(&self) -> bool {
+        *self == Self::default()
+    }
 }
 impl ScreenNext {
     pub fn valid(&self) -> bool {
         self.view != 0
             && self.terminal != 0
+            && self.viewer != 0
             && self.history_offset <= crate::terminal_screen::MAX_HISTORY_OFFSET
             && self
                 .after
@@ -45,6 +73,16 @@ impl ScreenNext {
 #[serde(deny_unknown_fields)]
 pub struct ScreenClose {
     pub view: u64,
+    /// The viewer is gone, so it holds no terminal's size any more. Absent
+    /// while its feed reopens at another place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leaves: Option<ScreenLeaves>,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScreenLeaves {
+    pub terminal: u64,
+    pub viewer: u64,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -72,5 +110,10 @@ pub enum ScreenReply {
     Idle {
         view: u64,
         cursor: Cursor,
+    },
+    Held {
+        view: u64,
+        cursor: Cursor,
+        holding: Holding,
     },
 }

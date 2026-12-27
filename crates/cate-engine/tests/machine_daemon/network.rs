@@ -58,6 +58,7 @@ impl Device {
         let dialer = DirectDialer::bind(loopback(), &identity, runtime_key)?
             .naming(workspace.map(str::to_owned));
         let declaration = ClientDeclaration {
+            kind: Default::default(),
             public_key: identity.public_key().to_vec(),
             name: "Paired".into(),
             features: vec![],

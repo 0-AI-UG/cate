@@ -193,6 +193,7 @@ async fn following_a_peer_navigation_does_not_repeat_it_and_only_the_current_loc
         peer.connect_to(
             crate::native_ui::worker::lifecycle_test::served(&paths),
             ClientDeclaration {
+                kind: Default::default(),
                 public_key: vec![17],
                 name: "Private Browser peer".into(),
                 features: vec!["canvas".into()],

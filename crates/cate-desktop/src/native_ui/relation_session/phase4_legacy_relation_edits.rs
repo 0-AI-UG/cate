@@ -54,6 +54,7 @@ async fn desktop_relation_edits_refuse_a_canvas_and_an_end_that_receives_nothing
             LocalDocumentSession::new(ClientId::new("relation-client").unwrap()),
             paths.socket(),
             ClientDeclaration {
+                kind: Default::default(),
                 public_key: vec![42],
                 name: "Relation Fixture".into(),
                 features: vec![],

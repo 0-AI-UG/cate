@@ -271,6 +271,7 @@ async fn connect(config: &EngineConfig, name: &str, public_key: u8) -> LocalReco
         LocalDocumentSession::new(ClientId::new(name).unwrap()),
         config.runtime.socket(),
         ClientDeclaration {
+            kind: Default::default(),
             public_key: vec![public_key],
             name: name.into(),
             features: vec!["canvas".into()],

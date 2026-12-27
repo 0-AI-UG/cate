@@ -869,6 +869,7 @@ mod tests {
         let unanswered = UdpSocket::bind(bind).await.unwrap();
         let relay_attempts = Arc::new(AtomicUsize::new(0));
         let declaration = ClientDeclaration {
+            kind: Default::default(),
             public_key: client.public_key().to_vec(),
             name: "Private network diagnostics fixture".into(),
             features: vec![],

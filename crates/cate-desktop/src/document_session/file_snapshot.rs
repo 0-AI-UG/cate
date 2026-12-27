@@ -138,6 +138,7 @@ mod tests {
         let listener = LocalListener::bind(&socket).unwrap();
         let resources = Arc::new(ResourceEndpoint::Local(socket.into()));
         let declaration = ClientDeclaration {
+            kind: Default::default(),
             public_key: vec![3],
             name: "PDF snapshot fixture".into(),
             features: vec![],

@@ -65,6 +65,7 @@ fn config() -> (TestRun, EngineConfig) {
 }
 fn declaration(key: u8) -> ClientDeclaration {
     ClientDeclaration {
+        kind: Default::default(),
         public_key: vec![key],
         name: format!("file-fixture-{key}"),
         features: vec![],
@@ -1573,6 +1574,7 @@ fn workspace_notifications_retain_quarantine_for_later_admitted_clients() {
             LocalDocumentSession::new(ClientId::new("notification-desktop").unwrap()),
             config.runtime.socket(),
             cate_protocol::ClientDeclaration {
+                kind: Default::default(),
                 public_key: vec![95],
                 name: "notification desktop fixture".into(),
                 features: vec![],

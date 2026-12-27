@@ -526,6 +526,7 @@ impl Render for WorkspaceCanvas {
                 demand.terminals.clone(),
                 demand.review.clone(),
                 browsers.iter().next(),
+                Default::default(),
             );
             let focused = active
                 .then(|| {

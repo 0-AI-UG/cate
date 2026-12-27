@@ -182,6 +182,7 @@ async fn connect(
         .join("machine/runtime.sock");
     let stream = connect_local(&socket).await.unwrap();
     let declaration = ClientDeclaration {
+        kind: Default::default(),
         public_key: vec![9; 44],
         name: "a window".into(),
         features: Vec::new(),

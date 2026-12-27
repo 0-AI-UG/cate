@@ -72,7 +72,7 @@ impl ControlRequest {
                 }
                 rpc::TerminalAction::Resize { size } => size.cells().is_some(),
                 // Theme colors belong to the workspace client, not external callers.
-                rpc::TerminalAction::SetPalette { .. } => false,
+                rpc::TerminalAction::SetPalette { .. } | rpc::TerminalAction::Fit { .. } => false,
             }
     }
 }

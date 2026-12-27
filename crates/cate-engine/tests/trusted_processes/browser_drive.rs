@@ -13,6 +13,7 @@ pub(super) async fn browser_peer(config: &EngineConfig, key: u8, feature: &str) 
         stream,
         cate_protocol::VersionInfo::default(),
         cate_protocol::ClientDeclaration {
+            kind: Default::default(),
             public_key: vec![key],
             name: format!("browser-fixture-{key}"),
             features: vec![feature.into()],
