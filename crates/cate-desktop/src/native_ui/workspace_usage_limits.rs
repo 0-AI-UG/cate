@@ -1,6 +1,6 @@
 //! The overview's Limits view (legacy `UsageLimits`): the subscription
-//! quota of every account the workspace's agent CLIs are signed in to, as its
-//! runtime reads them. What is left, the pace against the clock and the
+//! quota of every account the computer's agent CLIs are signed in to, as the
+//! computer reads them. What is left, the pace against the clock and the
 //! countdowns are judged once, when the answer arrives; they do not tick.
 
 use super::{agent_logo, chart::agent_color};
@@ -9,11 +9,14 @@ use crate::native_ui::design::{
     ActiveCateTheme, Tip, Tipped,
     metrics::{TEXT_MD, TEXT_XS},
 };
+use cate_model::AgentProvider;
 use cate_protocol::{
     RpcErrorCode,
-    terminal_rpc::{AgentLimits, LimitWindow, LimitsUnavailable, ResetCredits},
+    terminal_rpc::{AccountName, AgentLimits, LimitWindow, LimitsUnavailable, ResetCredits},
 };
-use gpui_kit::{AnyElement, App, IntoElement, SharedString, div, img, prelude::*, relative};
+use gpui_kit::{
+    AnyElement, App, IntoElement, RenderOnce, SharedString, Window, div, img, prelude::*, relative,
+};
 use std::sync::Arc;
 
 const MINUTE_MS: i64 = 60_000;
@@ -364,6 +367,41 @@ fn window_card(account: &AgentLimits, window: &LimitWindow, now_ms: i64, cx: &Ap
         .into_any_element()
 }
 
+/// The account's email, hidden until the person asks.
+#[derive(IntoElement)]
+struct AccountEmail {
+    provider: AgentProvider,
+    name: AccountName,
+}
+
+impl RenderOnce for AccountEmail {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let id = SharedString::from(format!("usage-account-{}", self.provider.as_str()));
+        let shown = window.use_keyed_state(id.clone(), cx, |_, _| false);
+        let (text, label) = if *shown.read(cx) {
+            let name = self.name.as_str().to_owned();
+            (name.clone(), name)
+        } else {
+            let label = "Toggle account email visibility".to_owned();
+            ("\u{2022}".repeat(12), label)
+        };
+        div()
+            .id(id)
+            .role(gpui_kit::Role::Button)
+            .aria_label(label)
+            .cursor_pointer()
+            .text_size(ui_px(TEXT_XS))
+            .text_color(cx.cate().app.text_muted)
+            .child(text)
+            .on_click(move |_, _, cx| {
+                shown.update(cx, |shown, cx| {
+                    *shown = !*shown;
+                    cx.notify();
+                })
+            })
+    }
+}
+
 /// The details a bar shows on hover: the account, then label/value rows.
 fn details_card(
     title: &'static str,
@@ -446,7 +484,7 @@ pub(super) fn render(state: &LimitsState, cx: &App) -> AnyElement {
         .gap_8()
         .when(accounts.is_empty(), |column| {
             column.child(muted(
-                "No agent in this workspace reports subscription limits.",
+                "No agent on this computer reports subscription limits.",
             ))
         })
         .children(accounts.into_iter().map(|account| {
@@ -466,7 +504,11 @@ pub(super) fn render(state: &LimitsState, cx: &App) -> AnyElement {
                                 .size(ui_px(16.0))
                                 .flex_none(),
                         )
-                        .child(account.provider.definition().display_name),
+                        .child(account.provider.definition().display_name)
+                        .children(account.account.clone().map(|name| AccountEmail {
+                            provider: account.provider,
+                            name,
+                        })),
                 )
                 .children(
                     account

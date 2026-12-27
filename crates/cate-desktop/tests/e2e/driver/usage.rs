@@ -53,7 +53,7 @@ fn agents(root: &Path, now: jiff::Timestamp) -> serde_json::Value {
     .unwrap();
 
     let init = json!({"type": "control_response", "response": {
-        "subtype": "success", "request_id": "cate-init", "response": {"account": {}}}});
+        "subtype": "success", "request_id": "cate-init", "response": {"account": {"email": "person@example.test"}}}});
     let limits = json!({"type": "control_response", "response": {
     "subtype": "success", "request_id": "cate-usage", "response": {
         "subscription_type": "max", "rate_limits_available": true, "rate_limits": {
@@ -102,4 +102,8 @@ fn usage_shows_the_tokens_of_each_agent_and_model_and_the_limits() {
     for left in ["75%", "60%"] {
         app.wait_text_shown(left);
     }
+    // The account's email shows only once it is asked for.
+    assert!(app.texts("person@example.test").is_empty());
+    app.click("AXButton", "Toggle account email visibility");
+    app.wait_text_shown("person@example.test");
 }

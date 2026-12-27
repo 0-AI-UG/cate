@@ -26,7 +26,7 @@ use gpui_kit::{
 pub(super) fn status(installed: Option<bool>, mode: Option<AgentHookMode>) -> &'static str {
     match (installed, mode) {
         (None, _) | (_, None) => "Checking…",
-        (Some(false), _) => "Not found on this workspace's terminal PATH",
+        (Some(false), _) => "Not found on this computer's terminal PATH",
         (Some(true), Some(AgentHookMode::Off)) => "Off for new terminals",
         (Some(true), Some(AgentHookMode::On)) => "Installs when a terminal opens",
     }
@@ -419,7 +419,7 @@ pub(super) fn render(
         .when(screen.agents.as_ref().is_some_and(Vec::is_empty), |page| {
             page.child(design::inline_notice(
                 "agent-settings-none",
-                "No agent CLI was found on this workspace's terminal PATH.",
+                "No agent CLI was found on this computer's terminal PATH.",
                 cx,
             ))
         })
