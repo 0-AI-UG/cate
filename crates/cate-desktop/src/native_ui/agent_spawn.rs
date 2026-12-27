@@ -354,6 +354,10 @@ impl AgentSpawn {
                 serde_json::Value::Bool(true),
             );
         }
+        // A name given to the terminal does not repeat another panel's.
+        if let Some(projection) = client.session().core().projection() {
+            panel.title = projection.visible().unique_title(&panel.title, id);
+        }
         // Only an installer runs for a CLI that is not on the PATH.
         let found = self
             .screen

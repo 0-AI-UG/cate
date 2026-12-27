@@ -42,8 +42,9 @@ impl NewPanelIds {
 }
 
 impl Document {
-    /// Terminals are numbered, so that a command can address one of them:
-    /// "Terminal N", one past the highest there is.
+    /// The title of a terminal nobody named (Electron `numberedTitle`):
+    /// "Terminal N", one past the highest a terminal has, so that a command can
+    /// address one of them.
     pub fn terminal_title(&self) -> String {
         let base = crate::TERMINAL_DEFINITION.default_title;
         let last = self
@@ -51,12 +52,34 @@ impl Document {
             .values()
             .filter(|panel| panel.kind == PanelKind::Terminal)
             .filter_map(|panel| {
-                let number = panel.title.strip_prefix(base)?.strip_prefix(' ')?;
-                number.trim_start().parse::<u32>().ok()
+                let rest = panel.title.strip_prefix(base)?;
+                let number = rest.trim_start();
+                let spaced = number.len() < rest.len();
+                let digits = number.bytes().all(|byte| byte.is_ascii_digit());
+                number.parse::<u64>().ok().filter(|_| spaced && digits)
             })
             .max()
             .unwrap_or_default();
         format!("{base} {}", last.saturating_add(1))
+    }
+
+    /// `title` as the new terminal `id` gets it when its caller names it
+    /// (Electron `uniqueTitle`): itself, else with the first number from 2 no
+    /// other panel has.
+    pub fn unique_title(&self, title: &str, id: &PanelId) -> String {
+        let taken: BTreeSet<&str> = self
+            .panels
+            .iter()
+            .filter(|(other, _)| *other != id)
+            .map(|(_, panel)| panel.title.as_str())
+            .collect();
+        if !taken.contains(title) {
+            return title.to_owned();
+        }
+        let mut numbered = (2_u64..).map(|number| format!("{title} {number}"));
+        numbered
+            .find(|next| !taken.contains(next.as_str()))
+            .expect("fewer panels than numbers")
     }
 
     /// A fresh record of `definition`: no state of its own, `canvas` for a
@@ -190,5 +213,55 @@ mod tests {
             document.window_target(Some(&terminal.panel)),
             PlacementTarget::after(WindowId::main(), canvas.panel)
         );
+    }
+
+    fn titled(titles: &[(&str, PanelKind)]) -> Document {
+        let mut document = Document::default();
+        for (index, (title, kind)) in titles.iter().enumerate() {
+            let panel = Panel {
+                kind: *kind,
+                title: (*title).into(),
+                canvas: None,
+                worktree: None,
+                fields: Default::default(),
+            };
+            let id = PanelId::new(format!("p{index}")).unwrap();
+            document.panels.insert(id, panel);
+        }
+        document
+    }
+
+    #[test]
+    fn a_new_terminal_is_one_past_the_highest_number_and_leaves_gaps() {
+        use PanelKind::{Editor, Terminal};
+        let number = |titles: &[(&str, PanelKind)]| titled(titles).terminal_title();
+        assert_eq!(number(&[]), "Terminal 1");
+        assert_eq!(number(&[("Terminal 3", Terminal)]), "Terminal 4");
+        assert_eq!(
+            number(&[("Terminal 1", Terminal), ("Terminal 7", Terminal)]),
+            "Terminal 8"
+        );
+        // Only terminals count, and only a number after the word.
+        let others = [
+            ("Terminal 9", Editor),
+            ("Terminal9", Terminal),
+            ("Terminal +5", Terminal),
+            ("Terminal 2 logs", Terminal),
+        ];
+        assert_eq!(number(&others), "Terminal 1");
+    }
+
+    #[test]
+    fn a_given_title_that_is_taken_gets_the_first_free_number() {
+        let document = titled(&[
+            ("Build", PanelKind::Editor),
+            ("Build 2", PanelKind::Terminal),
+        ]);
+        let new = PanelId::new("new").unwrap();
+        assert_eq!(document.unique_title("Tests", &new), "Tests");
+        assert_eq!(document.unique_title("Build", &new), "Build 3");
+        // Its own title does not count against it.
+        let own = PanelId::new("p0").unwrap();
+        assert_eq!(document.unique_title("Build", &own), "Build");
     }
 }
