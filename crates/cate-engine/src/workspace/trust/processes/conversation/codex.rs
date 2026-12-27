@@ -366,8 +366,8 @@ fn rollout_unavailable() -> RpcError {
 fn configured_home(plan: &ReadPlan) -> Option<&Path> {
     let home = plan.root.parent()?;
     (plan.root.file_name()?.to_str()? == "sessions"
-        && !home.starts_with(&plan.workspace)
-        && !plan.workspace.starts_with(home))
+        && !home.starts_with(&plan.checkout)
+        && !plan.checkout.starts_with(home))
     .then_some(home)
 }
 
@@ -643,6 +643,7 @@ mod tests {
             &source,
         );
         let plan = ReadPlan {
+            checkout: workspace.clone(),
             target: TerminalResource {
                 session: SessionId {
                     epoch: EpochId::new("codex-archive").unwrap(),

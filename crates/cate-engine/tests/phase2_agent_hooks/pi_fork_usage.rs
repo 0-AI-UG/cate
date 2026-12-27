@@ -278,6 +278,7 @@ async fn post(
     }
     let reply = peer
         .request::<api::ReportAgentHook>(&api::AgentHookReport {
+            provider: None,
             payload: payload.as_object().unwrap().clone(),
         })
         .await;

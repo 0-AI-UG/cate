@@ -126,6 +126,7 @@ fn report(event: &str, pid: Value) -> api::AgentHookReport {
         "pid": pid,
     });
     api::AgentHookReport {
+        provider: None,
         payload: payload.as_object().unwrap().clone(),
     }
 }

@@ -1,7 +1,7 @@
 //! What an agent takes along when its terminal changes checkout (Electron
 //! `TerminalAgents.movable` and `move`).
 
-use super::{ProcessKind, Processes, TerminalOptions, TrustedProcessId};
+use super::{Processes, TerminalOptions, TrustedProcessId};
 use crate::workspace::trust::{TrustError, TrustHandle};
 use cate_foundation::NativePtySize;
 use cate_model::AgentProvider;
@@ -54,12 +54,13 @@ impl TrustHandle {
         let Some(entry) = entries.get_mut(&id).filter(|entry| !entry.finished) else {
             return Ok(None);
         };
-        let ProcessKind::Agent(provider) = entry.kind else {
+        if entry.session_agent().is_none() {
             return Ok(None);
-        };
+        }
         let (Some(agent), Some(screen)) = (entry.agent.as_mut(), entry.screen.as_ref()) else {
             return Ok(None);
         };
+        let provider = agent.activity.provider();
         let ready = agent.can_receive_prompt();
         let conversation = agent
             .transcript

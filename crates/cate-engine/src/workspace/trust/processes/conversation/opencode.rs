@@ -459,6 +459,7 @@ mod tests {
                 },
                 provider: AgentProvider::OpenCode,
                 root,
+                checkout: workspace.clone(),
                 workspace,
                 generation: transcript.generation,
                 source: transcript.source.unwrap(),

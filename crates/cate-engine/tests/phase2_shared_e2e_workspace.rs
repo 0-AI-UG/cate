@@ -958,11 +958,21 @@ async fn editor(
 }
 
 async fn open_text(client: &mut LocalReconnectSession, name: &str) -> text::Head {
-    let EditorValue::Head(head) =
-        editor(client, EditorCommand::Open(text::Open { path: path(name) }))
-            .await
-            .unwrap()
-    else {
+    // The text owner refuses while it is at other work, such as what the
+    // operation before left behind; a person's open is asked again.
+    let value = timeout(WAIT, async {
+        loop {
+            match editor(client, EditorCommand::Open(text::Open { path: path(name) })).await {
+                Err(EditorFailure::Remote(error)) if error.message == "text owner busy" => {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                value => return value.unwrap(),
+            }
+        }
+    })
+    .await
+    .expect("the text owner stayed busy");
+    let EditorValue::Head(head) = value else {
         panic!("expected text file head");
     };
     head

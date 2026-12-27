@@ -4422,6 +4422,7 @@ fn direct_agent_hook_fixture() {
                     caller_terminal::<api::ReportAgentHook>(
                         &mut peer,
                         &api::AgentHookReport {
+                            provider: None,
                             payload: payload.as_object().unwrap().clone()
                         },
                     )
@@ -4474,6 +4475,7 @@ fn direct_agent_hook_fixture() {
                         caller_terminal::<api::ReportAgentHook>(
                             &mut peer,
                             &api::AgentHookReport {
+                                provider: None,
                                 payload: payload.as_object().unwrap().clone()
                             },
                         )
@@ -4876,7 +4878,7 @@ fn owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn() {
         let mut other_process = caller_peer(&config, token.clone(), false).await;
         let payload = serde_json::json!({"hook_event_name":"UserPromptSubmit"});
         assert!(matches!(
-            caller_terminal::<api::ReportAgentHook>(&mut other_process, &api::AgentHookReport {
+            caller_terminal::<api::ReportAgentHook>(&mut other_process, &api::AgentHookReport { provider: None,
                 payload: payload.as_object().unwrap().clone()
             }).await, Reply::Error(e) if e.code == RpcErrorCode::Unauthorized
         ));
@@ -5489,6 +5491,7 @@ fn codex_title_fixture() {
             caller_terminal::<api::ReportAgentHook>(
                 &mut peer,
                 &api::AgentHookReport {
+                    provider: None,
                     payload: payload.as_object().unwrap().clone(),
                 }
             )
@@ -6309,6 +6312,7 @@ fn claude_transcript_fixture() {
                 caller_terminal::<api::ReportAgentHook>(
                     &mut peer,
                     &api::AgentHookReport {
+                        provider: None,
                         payload: payload.as_object().unwrap().clone(),
                     }
                 )
@@ -6326,6 +6330,7 @@ fn claude_transcript_fixture() {
                     caller_terminal::<api::ReportAgentHook>(
                         &mut peer,
                         &api::AgentHookReport {
+                            provider: None,
                             payload: turn.as_object().unwrap().clone(),
                         }
                     )
@@ -6343,6 +6348,7 @@ fn claude_transcript_fixture() {
                         caller_terminal::<api::ReportAgentHook>(
                             &mut peer,
                             &api::AgentHookReport {
+                                provider: None,
                                 payload: late.as_object().unwrap().clone(),
                             },
                         )
@@ -6947,6 +6953,7 @@ fn pi_transcript_fixture() {
                 caller_terminal::<api::ReportAgentHook>(
                     &mut peer,
                     &api::AgentHookReport {
+                        provider: None,
                         payload: payload.as_object().unwrap().clone(),
                     }
                 )
@@ -7291,6 +7298,7 @@ fn cursor_transcript_fixture() {
                 caller_terminal::<api::ReportAgentHook>(
                     &mut peer,
                     &api::AgentHookReport {
+                        provider: None,
                         payload: payload.as_object().unwrap().clone(),
                     }
                 )
@@ -7325,6 +7333,7 @@ fn claude_caption_fixture() {
             caller_terminal::<api::ReportAgentHook>(
                 &mut peer,
                 &api::AgentHookReport {
+                    provider: None,
                     payload: payload.as_object().unwrap().clone()
                 }
             )
@@ -7713,6 +7722,7 @@ fn opencode_transcript_fixture() {
                 caller_terminal::<api::ReportAgentHook>(
                     &mut peer,
                     &api::AgentHookReport {
+                        provider: None,
                         payload: payload.as_object().unwrap().clone()
                     }
                 )
@@ -8174,6 +8184,7 @@ fn opencode_interrupt_fixture() {
                 caller_terminal::<api::ReportAgentHook>(
                     &mut peer,
                     &api::AgentHookReport {
+                        provider: None,
                         payload: report.as_object().unwrap().clone(),
                     }
                 )

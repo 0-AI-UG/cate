@@ -50,6 +50,7 @@ async fn pi_edit_step_child() {
                 &mut write,
                 index as u64 + 1,
                 &api::AgentHookReport {
+                    provider: None,
                     payload: payload.as_object().unwrap().clone(),
                 },
             )

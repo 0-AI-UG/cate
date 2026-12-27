@@ -40,6 +40,7 @@ fn agent_api_child() {
                 caller_terminal::<api::ReportAgentHook>(
                     &mut caller,
                     &api::AgentHookReport {
+                        provider: None,
                         payload: payload.as_object().unwrap().clone()
                     },
                 )

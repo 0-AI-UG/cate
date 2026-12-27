@@ -180,6 +180,7 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact pi_idle_dialo
 async fn report(peer: &mut ActivityPeer, payload: Value) {
     let reply = peer
         .request::<api::ReportAgentHook>(&api::AgentHookReport {
+            provider: None,
             payload: payload.as_object().unwrap().clone(),
         })
         .await;

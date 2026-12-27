@@ -34,6 +34,7 @@ async fn claude_conversation_feed_child() {
             let reports: Vec<Value> = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
             for report in reports {
                 peer.request::<api::ReportAgentHook>(&api::AgentHookReport {
+                    provider: None,
                     payload: report.as_object().unwrap().clone(),
                 })
                 .await;

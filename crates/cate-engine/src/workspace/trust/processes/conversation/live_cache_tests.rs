@@ -34,6 +34,7 @@ fn unchanged_transcript_stamps_reuse_the_parsed_page_until_the_file_changes() {
         },
         provider: AgentProvider::ClaudeCode,
         root: transcripts,
+        checkout: workspace.clone(),
         workspace: workspace.clone(),
         generation: 1,
         source: Source {

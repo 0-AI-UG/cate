@@ -66,6 +66,7 @@ async fn claude_hook_fixture() {
                 &mut write,
                 request as u64 + 1,
                 &api::AgentHookReport {
+                    provider: None,
                     payload: payload.as_object().unwrap().clone(),
                 },
             )

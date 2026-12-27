@@ -12,6 +12,7 @@ fn report(event: &str, prompt: Option<&str>) -> api::AgentHookReport {
         "prompt": prompt,
     });
     api::AgentHookReport {
+        provider: None,
         payload: payload.as_object().unwrap().clone(),
     }
 }

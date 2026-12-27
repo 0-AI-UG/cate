@@ -54,7 +54,9 @@ impl FixtureProcess {
                 "fixture status exceeds output bound",
             ))
         });
-        let (reader, value) = timeout(Duration::from_secs(5), read)
+        // Bounds a hang only: a fixture that ends early is noticed at once. The
+        // first start of a program just built takes seconds on a busy Mac.
+        let (reader, value) = timeout(Duration::from_secs(20), read)
             .await
             .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "fixture status deadline"))?
             .map_err(io::Error::other)??;

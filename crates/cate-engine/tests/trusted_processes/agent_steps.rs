@@ -15,6 +15,7 @@ async fn report(peer: &mut ScreenPeer, payload: serde_json::Value) {
         caller_terminal::<api::ReportAgentHook>(
             peer,
             &api::AgentHookReport {
+                provider: None,
                 payload: payload.as_object().unwrap().clone(),
             }
         )
