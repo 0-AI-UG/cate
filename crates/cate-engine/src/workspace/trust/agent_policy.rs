@@ -9,6 +9,8 @@ use std::path::Path;
 pub(crate) struct AgentClis {
     pub bridge: Option<std::path::PathBuf>,
     pub installed: Vec<AgentProvider>,
+    /// Codex's CLI, which a typed one is asked about its configuration with.
+    pub codex: Option<std::path::PathBuf>,
 }
 
 /// Whether `provider` is in use in a terminal's checkout: the terminal starts

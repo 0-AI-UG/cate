@@ -113,7 +113,7 @@ impl Entry {
 impl Processes {
     /// Opens and ends the agents outside their checkout. An agent in it is
     /// known by its hooks alone, and ends when it leaves the foreground.
-    pub(super) fn observe_outside_agents(&mut self) {
+    pub(super) fn observe_outside_agents(&mut self, root: &std::path::Path) {
         let groups = self
             .entries
             .values()
@@ -125,7 +125,15 @@ impl Processes {
                 continue;
             }
             if let Some(group) = entry.agent.as_ref().and_then(|agent| agent.typed) {
-                if entry.foreground_group() != Some(group) {
+                if !entry.finished && entry.foreground_group() != Some(group) {
+                    // It left while its terminal goes on: nothing to resume.
+                    // A terminal that is being closed keeps its session.
+                    if entry.leased.load(std::sync::atomic::Ordering::Acquire) {
+                        entry.clear_resume_stamp(root);
+                        entry
+                            .reported
+                            .store(false, std::sync::atomic::Ordering::Release);
+                    }
                     entry.agent = None;
                 }
                 continue;

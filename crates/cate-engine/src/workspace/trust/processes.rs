@@ -62,6 +62,7 @@ impl TrustedProcessId {
 /// Explicit native command data, without PATH search, inherited account
 /// environment or project-selected program discovery. Raw starts use null stdio;
 /// private owned captures explicitly request bounded stdout.
+#[derive(Clone)]
 pub struct TrustedProcessSpec {
     pub program: PathBuf,
     pub args: Vec<OsString>,
@@ -148,12 +149,12 @@ pub struct TrustedProcess {
     activity: watch::Sender<usize>,
     cleanup_requested: Arc<AtomicBool>,
     screen_open: Option<ScreenLifetime>,
-    agent: bool,
+    agent: Arc<AtomicBool>,
 }
 impl TrustedProcess {
-    /// Runs an agent CLI in place of a shell.
+    /// Runs an agent CLI, started by Cate or typed into its shell.
     pub(crate) fn runs_agent(&self) -> bool {
-        self.agent
+        self.agent.load(Ordering::Acquire)
     }
 
     pub(crate) fn reopen_screen(&self, open: watch::Receiver<bool>) {
@@ -304,7 +305,16 @@ pub(crate) enum TerminalProcessLaunch {
 }
 type ScreenLifetime = Arc<Mutex<watch::Receiver<bool>>>;
 
+/// What a CLI typed into a shell takes over from it.
+struct ShellStart {
+    launch: TrustedProcessSpec,
+    binding: Option<resume::Binding>,
+}
+
 struct Entry {
+    /// An agent reports for this terminal, started by Cate or typed into it.
+    reported: Arc<AtomicBool>,
+    shell: Option<Box<ShellStart>>,
     credential: Option<Credential>,
     child: Option<Child>,
     kind: ProcessKind,
@@ -422,9 +432,7 @@ impl AgentEntry {
 impl Entry {
     /// What another start needs to continue this agent's session.
     fn resume_stamp(&mut self) -> Option<(AgentProvider, resume::Stamp)> {
-        let (ProcessKind::Agent(_), Some(agent)) = (self.kind, self.agent.as_mut()) else {
-            return None;
-        };
+        let agent = self.agent.as_mut()?;
         let transcript = agent.transcript.as_mut()?;
         let evidence = if self.finished {
             transcript.resume_evidence()
@@ -438,9 +446,8 @@ impl Entry {
         &self,
         evidence: conversation::AgentResumeEvidence,
     ) -> Option<(AgentProvider, resume::Stamp)> {
-        let (ProcessKind::Agent(provider), Some(agent)) = (self.kind, self.agent.as_ref()) else {
-            return None;
-        };
+        let agent = self.agent.as_ref()?;
+        let provider = agent.activity.provider();
         let binding = agent.resume_binding.clone()?;
         let screen = self.screen.as_ref()?;
         let panel = agent.session.panel.clone();
@@ -503,9 +510,10 @@ impl Entry {
     }
 
     fn write_resume_stamp(&mut self, root: &std::path::Path, stamp: Option<resume::Stamp>) {
-        let (ProcessKind::Agent(provider), Some(agent)) = (self.kind, self.agent.as_mut()) else {
+        let Some(agent) = self.agent.as_mut() else {
             return;
         };
+        let provider = agent.activity.provider();
         let evidence = stamp.as_ref().map(|stamp| stamp.transcript.clone());
         match resume::Stamps::replace(root, provider, &agent.session.panel, stamp) {
             Ok(()) => agent.stamped = evidence,
@@ -816,6 +824,14 @@ impl Entry {
             .ok_or(TrustedProcessError::Unknown)
     }
 
+    /// The agent whose hooks report for this terminal. One merely seen
+    /// running outside its checkout is none.
+    fn session_agent(&self) -> Option<&AgentEntry> {
+        self.agent
+            .as_ref()
+            .filter(|agent| matches!(self.kind, ProcessKind::Agent(_)) || agent.typed.is_some())
+    }
+
     /// The work this terminal runs: an agent in a turn, or a program other
     /// than the shell at its prompt.
     fn work(&self) -> Option<WorkKind> {
@@ -975,6 +991,8 @@ impl Inner {
         state.processes.entries.insert(
             id,
             Entry {
+                reported: Arc::new(AtomicBool::new(true)),
+                shell: None,
                 credential: None,
                 child: None,
                 kind: ProcessKind::Agent(provider),
@@ -1021,7 +1039,7 @@ impl Inner {
                 activity: self.process_activity.clone(),
                 cleanup_requested: self.cleanup_requested.clone(),
                 screen_open,
-                agent: true,
+                agent: Arc::new(AtomicBool::new(true)),
             },
         ))
     }
@@ -1443,6 +1461,28 @@ fn open_typed_agent(
     };
     let route = prompts::FileRoute::of(provider, true);
     let takes_files = route != prompts::FileRoute::None;
+    let shell = entry.shell.as_deref();
+    let transcript = shell.and_then(|shell| {
+        conversation::Transcript::configured(provider, &shell.launch, &entry.launch_root)
+    });
+    let resume_binding = shell.and_then(|shell| shell.binding.clone());
+    // Codex's approval mode is read from its configuration, which takes the
+    // CLI to ask.
+    let codex = (provider == AgentProvider::Codex)
+        .then(|| {
+            inner
+                .agent_clis
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .codex
+                .clone()
+        })
+        .flatten();
+    let codex_hooks = codex.zip(shell).map(|(program, shell)| {
+        let mut launch = shell.launch.clone();
+        launch.program = program;
+        Arc::new(codex_hook_probe(&launch, &entry.launch_root))
+    });
     entry.agent = Some(AgentEntry {
         session,
         activity: cate_model::AgentActivity::new(provider),
@@ -1455,16 +1495,18 @@ fn open_typed_agent(
         boot: boot::Boot::new(provider, true, None),
         receivable: (false, None),
         confirm_interrupt: None,
-        transcript: None,
-        resume_binding: None,
+        transcript,
+        resume_binding,
         stamped: None,
         stamp_due: false,
         steps: Default::default(),
         steps_since: step_time(),
-        codex_hooks: None,
+        codex_hooks,
         moved: None,
         typed: Some(group),
     });
+    entry.reported.store(true, Ordering::Release);
+    inner.edit_captures.agent_started(&entry.launch_root);
     inner.agent_changes.send_replace(());
     Ok(())
 }
@@ -1756,10 +1798,7 @@ impl TrustHandle {
                         entry
                             .agent
                             .as_ref()
-                            .and_then(|agent| agent.codex_hooks.clone())
-                            .filter(|_| {
-                                matches!(entry.kind, ProcessKind::Agent(AgentProvider::Codex))
-                            }),
+                            .and_then(|agent| agent.codex_hooks.clone()),
                     )
                 })
                 .await
@@ -2258,10 +2297,8 @@ impl TrustHandle {
             .try_lock()
             .map_err(|_| TrustError::Capacity)?;
         Ok(state.processes.entries.get(&id).and_then(|entry| {
-            let ProcessKind::Agent(provider) = entry.kind else {
-                return None;
-            };
             let agent = entry.agent.as_ref()?;
+            let provider = agent.activity.provider();
             (entry.finished
                 && RESUME_PROVIDERS.contains(&provider)
                 && (provider != AgentProvider::Pi || agent.resume_binding.is_some())
@@ -2639,12 +2676,10 @@ impl TrustHandle {
                     }
                     size = Some(screen.continuation_size());
                     if resume_agent {
-                        let (ProcessKind::Agent(provider), ProcessKind::Agent(original)) =
-                            (&kind, &entry.kind)
-                        else {
+                        let ProcessKind::Agent(provider) = &kind else {
                             return Err(TrustedProcessError::Unknown);
                         };
-                        if provider != original || !RESUME_PROVIDERS.contains(provider) {
+                        if *provider != entry.provider()? || !RESUME_PROVIDERS.contains(provider) {
                             return Err(TrustedProcessError::Unknown);
                         }
                         let session = scope
@@ -2874,7 +2909,7 @@ impl TrustHandle {
                                 transcript: conversation::Transcript::configured(
                                     provider, &spec, cwd,
                                 ),
-                                resume_binding,
+                                resume_binding: resume_binding.clone(),
                                 stamped: None,
                                 stamp_due: false,
                                 steps: Default::default(),
@@ -2950,6 +2985,13 @@ impl TrustHandle {
                         }
                     }
                 }
+                let shell = matches!(kind, ProcessKind::Shell).then(|| {
+                    Box::new(ShellStart {
+                        launch: spec.clone(),
+                        binding: resume_binding.clone(),
+                    })
+                });
+                let reported = Arc::new(AtomicBool::new(matches!(kind, ProcessKind::Agent(_))));
                 let (child, pty) = if let Some(size) = size {
                     let (cwd, start) = match restored {
                         Some((path, file)) => (path, Some(file)),
@@ -3009,6 +3051,8 @@ impl TrustHandle {
                 state.processes.entries.insert(
                     id,
                     Entry {
+                        reported: reported.clone(),
+                        shell,
                         credential,
                         child: Some(child),
                         kind,
@@ -3048,7 +3092,7 @@ impl TrustHandle {
                     activity: inner.process_activity.clone(),
                     cleanup_requested: inner.cleanup_requested.clone(),
                     screen_open,
-                    agent: matches!(kind, ProcessKind::Agent(_)),
+                    agent: reported,
                 })
             })();
             complete(result)
@@ -3341,7 +3385,9 @@ impl TrustHandle {
             } else {
                 state.processes.stop_all()
             };
-            state.processes.observe_outside_agents();
+            state
+                .processes
+                .observe_outside_agents(inner._endpoint.paths().directory());
             let now = Instant::now();
             for entry in state.processes.entries.values_mut() {
                 if let (Some(agent), Some(screen)) = (&mut entry.agent, &entry.screen) {

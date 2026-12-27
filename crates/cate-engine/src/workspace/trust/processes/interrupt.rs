@@ -1,4 +1,4 @@
-use super::{Entry, ProcessKind, TrustHandle, TrustedProcessError, prompts};
+use super::{Entry, TrustHandle, TrustedProcessError, prompts};
 use crate::terminal_sessions::CallerTerminalBinding;
 use cate_protocol::{CallerToken, RpcError, RpcErrorCode as Code, external_api as api};
 use std::{

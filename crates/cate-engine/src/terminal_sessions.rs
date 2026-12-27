@@ -247,6 +247,10 @@ impl State {
                         .clone()
                         .find_map(|(_, profile)| profile.hook_bridge.clone())
                 }),
+            codex: profiles
+                .clone()
+                .find(|(provider, _)| **provider == AgentProvider::Codex)
+                .map(|(_, profile)| profile.executable.clone()),
             installed: profiles.map(|(provider, _)| *provider).collect(),
         }
     }
@@ -1206,13 +1210,14 @@ impl TerminalSessions {
             }
             (trust, StartJob(slot))
         };
-        let caller = if matches!(
-            &launch,
-            crate::workspace::TerminalProcessLaunch::Agent {
-                provider,
-                ..
-            } if RESUME_PROVIDERS.contains(provider)
-        ) {
+        let caller = if match &launch {
+            crate::workspace::TerminalProcessLaunch::Agent { provider, .. } => {
+                RESUME_PROVIDERS.contains(provider)
+            }
+            // A CLI typed into it continues like a started one.
+            crate::workspace::TerminalProcessLaunch::Shell => true,
+            _ => false,
+        } {
             self.durable_caller(&job.0, true).await
         } else {
             job.0.caller()
@@ -1403,13 +1408,12 @@ impl TerminalSessions {
             history_lines: usize::from(request.history_lines),
             palette: request.palette,
         };
-        let caller = if matches!(
-            &kind,
-            LaunchKind::Agent {
-                provider,
-                ..
-            } if RESUME_PROVIDERS.contains(provider)
-        ) {
+        let caller = if match &kind {
+            LaunchKind::Agent { provider, .. } => RESUME_PROVIDERS.contains(provider),
+            // A CLI typed into it continues like a started one.
+            LaunchKind::Shell => true,
+            _ => false,
+        } {
             self.durable_caller(&job.slot, true).await
         } else {
             job.slot.caller()
