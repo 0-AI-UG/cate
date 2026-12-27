@@ -120,7 +120,7 @@ async fn opening_the_remote_picker_twice_keeps_the_existing_page_picker() {
                 .machine_folder
                 .clone()
                 .unwrap();
-            assert_eq!(next.target, target);
+            assert_eq!(next.target.as_ref(), Some(&target));
             assert!(matches!(harness.snapshots.borrow().screen, Screen::Welcome));
 
             harness

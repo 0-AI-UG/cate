@@ -14,7 +14,7 @@ use super::{
 };
 use cate_client::{ComputerKind, ComputerState, ListedComputer, reachable, reconnecting};
 use cate_desktop::{DesktopWorkspace, OpenConnection, OpenWorkspace};
-use cate_transport::machine::MachineTarget;
+use cate_transport::machine::SshTarget;
 use gpui_kit::{
     AnyElement, Context, IntoElement, MouseButton, MouseDownEvent, PromptLevel, Role, SharedString,
     Window,
@@ -515,22 +515,10 @@ impl WorkspacesView {
     /// What an empty computer's heading offers.
     fn open_folder_on(&self, computer: &ListedComputer, cx: &Context<Self>) -> AnyElement {
         let theme = cx.cate().app.clone();
-        let machine = match computer.kind {
-            ComputerKind::Ssh => computer
-                .key
-                .strip_prefix("ssh:")
-                .and_then(|command| command.parse().ok())
-                .map(MachineTarget::Ssh),
-            ComputerKind::Wsl => {
-                computer
-                    .key
-                    .strip_prefix("wsl:")
-                    .map(|distribution| MachineTarget::Wsl {
-                        distribution: distribution.to_owned(),
-                    })
-            }
-            ComputerKind::This | ComputerKind::Paired => None,
-        };
+        let this = computer.kind == ComputerKind::This;
+        let key = computer.key.clone();
+        let ssh: Option<SshTarget> =
+            (computer.key.strip_prefix("ssh:")).and_then(|command| command.parse().ok());
         let name = SharedString::from(format!("Open a folder on {}", computer.name));
         div()
             .id(SharedString::from(format!(
@@ -550,12 +538,12 @@ impl WorkspacesView {
             .text_color(theme.text_muted)
             .cursor_pointer()
             .hover(|row| row.bg(theme.hover).text_color(theme.text_primary))
-            .on_click(cx.listener(move |view, _, _, cx| match &machine {
-                Some(MachineTarget::Ssh(target)) => {
-                    view.request(Request::OpenMachineFolder(target.clone()), cx)
+            .on_click(cx.listener(move |view, _, _, cx| {
+                if this {
+                    view.choose_folder(cx)
+                } else {
+                    view.open_computer(key.clone(), ssh.clone(), cx)
                 }
-                Some(MachineTarget::Wsl { .. }) => {}
-                None => view.choose_folder(cx),
             }))
             .child("Open a folder\u{2026}")
             .into_any_element()

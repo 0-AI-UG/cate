@@ -129,6 +129,40 @@ fn closing_a_canvas_asks_about_its_running_program_and_undo_restores_it() {
     app.wait_element("AXButton", "Focus terminal");
 }
 
+#[test]
+fn a_folder_inside_an_open_workspace_closes_it_only_after_asking() {
+    const OPEN: &str = "project is open";
+    const WHY: &str = "This folder is inside project. Only one of them can be open at a time.";
+    const ANSWERS: &[&str] = &["Close project and Open This", "Open project", "Cancel"];
+    let mut app = App::start("overlap", &[], None);
+    app.key("c");
+    app.click("AXButton", "Add Terminal");
+    let pid = app.run_program();
+    let project = app.project();
+    let inner = project.join("inner");
+    fs::create_dir(&inner).unwrap();
+
+    app.open_folder(&inner);
+    app.wait_choices(OPEN, Some(WHY), ANSWERS);
+    app.wait_active("AXButton", "Cancel");
+    app.click("AXButton", "Close project and Open This");
+    // Closing would end the program, so that is asked too.
+    app.wait_choices("Close project?", None, &["Close", "Cancel"]);
+    app.wait_active("AXButton", "Cancel");
+    app.click("AXButton", "Cancel");
+    app.wait_gone("AXWindow", "Close project?");
+    app.wait_element("AXButton", "Focus terminal");
+    assert!(runs(&pid));
+
+    app.open_folder(&inner);
+    app.wait_choices(OPEN, Some(WHY), ANSWERS);
+    app.click("AXButton", "Close project and Open This");
+    app.wait_choices("Close project?", None, &["Close", "Cancel"]);
+    app.click("AXButton", "Close");
+    app.wait_active("AXButton", "Don't open");
+    app.wait_for("the program to end", |_| (!runs(&pid)).then_some(()));
+}
+
 /// The document of a workspace from before windows were lists. What says so is
 /// a notification of macOS, which the driver cannot see.
 #[test]

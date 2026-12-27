@@ -111,7 +111,7 @@ mod lifecycle_test;
 mod presence;
 #[cfg(test)]
 mod presence_test;
-mod remote;
+pub(super) mod remote;
 #[cfg(test)]
 mod remote_test;
 #[cfg(test)]
@@ -267,7 +267,16 @@ pub(super) enum Request {
     PairComputer(zeroize::Zeroizing<String>),
     /// Show the machine folder dialog for an SSH machine and reach it.
     OpenMachineFolder(SshTarget),
+    /// Show the folder dialog for a computer of the list.
+    OpenComputerFolder(String),
     MachineFolder(u64, MachineFolderAction),
+    /// Make a folder of a computer a workspace there; `close` is the open
+    /// workspace that gives way first.
+    AddFolder {
+        computer: String,
+        root: String,
+        close: Option<String>,
+    },
     CloseMachineFolder,
     /// Forget a saved SSH machine; its workspaces stay listed.
     /// Leaves a computer and drops everything kept about it on this device.
@@ -738,6 +747,7 @@ pub(super) struct Snapshot {
     pub opening_connected: bool,
     /// A pairing code is being tried, or what came of the last one.
     pub pairing: Pairing,
+    pub added: remote::FolderAdded,
     pub canvas_snapping: bool,
     pub canvas_grid_style: cate_desktop::CanvasGridStyle,
     /// The image file behind the canvases.
@@ -779,6 +789,7 @@ impl Snapshot {
             updating: None,
             opening_connected: false,
             pairing: Pairing::default(),
+            added: Default::default(),
             canvas_snapping: false,
             canvas_grid_style: Default::default(),
             canvas_wallpaper: None,
@@ -1556,6 +1567,13 @@ impl Owner {
                             self.show(Screen::Welcome, None);
                         }
                         self.open_machine_folder(workspaces, &mut machine_folders, target);
+                        continue;
+                    }
+                    Request::OpenComputerFolder(key) => {
+                        if matches!(self.updates.borrow().screen, Screen::Opening { .. }) {
+                            self.show(Screen::Welcome, None);
+                        }
+                        self.open_computer_folder(workspaces, &mut machine_folders, key);
                         continue;
                     }
                     Request::MachineFolder(generation, action) => {
@@ -3905,6 +3923,9 @@ impl Owner {
                 Some(Request::OpenMachineFolder(target)) => {
                     self.open_machine_folder(workspaces, &mut machine_folders, target)
                 }
+                Some(Request::OpenComputerFolder(key)) => {
+                    self.open_computer_folder(workspaces, &mut machine_folders, key)
+                }
                 Some(Request::MachineFolder(generation, action)) => {
                     self.machine_folder_action(workspaces, &mut machine_folders, generation, action)
                 }
@@ -4545,6 +4566,14 @@ impl Owner {
                     }
                     Err(error) => Some(format!("Could not save notification settings. {error}")),
                 }
+            }
+            Request::AddFolder {
+                computer,
+                root,
+                close,
+            } => {
+                self.add_folder(workspaces, computer, root, close);
+                None
             }
             Request::PairComputer(code) => {
                 self.pair_computer(workspaces, &code);

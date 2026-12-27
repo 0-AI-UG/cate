@@ -16,7 +16,7 @@ use super::{
         ui_px,
     },
     palette::ShellCommand,
-    worker::{Request, Screen},
+    worker::Screen,
 };
 use cate_client::ComputerKind;
 use cate_desktop::DesktopWorkspace;
@@ -33,7 +33,8 @@ const DIALOG_WIDTH: f32 = 380.0;
 enum Pick {
     Workspace(DesktopWorkspace),
     Folder,
-    Computer(SshTarget),
+    /// The folders of a computer, with its SSH command when that reaches it.
+    Computer(String, Option<SshTarget>),
     Connect,
 }
 
@@ -119,18 +120,16 @@ impl WorkspacesView {
         ));
         for one in &history.sidebar {
             let computer = &one.computer;
-            let ssh = computer
-                .key
-                .strip_prefix("ssh:")
-                .and_then(|command| command.parse().ok());
-            if let Some(target) = ssh {
-                rows.push(open(
-                    format!("open-on-{}", computer.key).into(),
-                    format!("{}\u{2026}", computer.name),
-                    None,
-                    Pick::Computer(target),
-                ));
+            if computer.kind == ComputerKind::This {
+                continue;
             }
+            let ssh = (computer.key.strip_prefix("ssh:")).and_then(|command| command.parse().ok());
+            rows.push(open(
+                format!("open-on-{}", computer.key).into(),
+                format!("{}\u{2026}", computer.name),
+                None,
+                Pick::Computer(computer.key.clone(), ssh),
+            ));
         }
         rows.push(open(
             "connect-computer-row".into(),
@@ -353,7 +352,8 @@ impl WorkspacesView {
         let height = window.viewport_size().height * 0.54;
         Some(self.list_dialog(
             "workspace-picker-dialog",
-            "Open a workspace",
+            "Open a workspace".into(),
+            DIALOG_WIDTH,
             |view, _| view.close_workspace_picker(),
             cx.listener(Self::picker_key),
             self.workspace_picker(height, cx),
@@ -365,7 +365,8 @@ impl WorkspacesView {
     pub(super) fn list_dialog(
         &self,
         id: &'static str,
-        title: &'static str,
+        title: SharedString,
+        width: f32,
         close: impl Fn(&mut Self, &mut Context<Self>) + 'static,
         keys: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
         body: AnyElement,
@@ -396,9 +397,9 @@ impl WorkspacesView {
                 div()
                     .id(SharedString::from(format!("{id}-card")))
                     .role(Role::Dialog)
-                    .aria_label(title)
+                    .aria_label(title.clone())
                     .occlude()
-                    .w(ui_px(DIALOG_WIDTH))
+                    .w(ui_px(width))
                     .flex()
                     .flex_col()
                     .gap_1()
@@ -447,7 +448,7 @@ impl WorkspacesView {
             // chosen.
             Pick::Folder => return self.choose_folder(cx),
             // It steps aside for the computer's folders.
-            Pick::Computer(target) => return self.request(Request::OpenMachineFolder(target), cx),
+            Pick::Computer(key, ssh) => return self.open_computer(key, ssh, cx),
             Pick::Connect => return self.open_connect(ConnectRequest::default(), cx),
             Pick::Workspace(_) => {}
         }
@@ -457,7 +458,7 @@ impl WorkspacesView {
                 cx.notify()
             }
             Pick::Workspace(workspace) => self.switch_workspace(workspace, cx),
-            Pick::Folder | Pick::Computer(_) | Pick::Connect => {}
+            Pick::Folder | Pick::Computer(..) | Pick::Connect => {}
         }
     }
 }
