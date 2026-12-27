@@ -64,7 +64,7 @@ pub(super) fn command() -> clap::Command {
 pub(super) fn run(args: &clap::ArgMatches) -> ExitCode {
     if std::env::var_os("CATE_TOKEN").is_some() || std::env::var_os("CATE_SOCKET").is_some() {
         eprintln!(
-            "cate serve cannot run inside a Cate terminal; share this machine from the app instead"
+            "cate serve can't run inside a Cate terminal; share this machine from the app instead"
         );
         return ExitCode::FAILURE;
     }
