@@ -77,6 +77,8 @@ pub(super) enum LinkOpenTarget {
 #[serde(rename_all = "camelCase", default)]
 pub(super) struct Settings {
     pub(super) link_open_target: LinkOpenTarget,
+    #[serde(flatten)]
+    pub(super) theme: super::theme::Choice,
 }
 
 /// Settings that cannot be read are the defaults.

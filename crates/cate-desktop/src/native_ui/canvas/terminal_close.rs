@@ -5,6 +5,7 @@
 use super::WorkspaceCanvas;
 use crate::native_ui::terminal_session::TerminalPane;
 use cate_desktop::AgentNotificationSnapshot;
+use cate_model::is_fallback_title;
 use cate_model::{AgentProvider, AgentStatus, PanelId, TERMINAL_DEFINITION};
 use cate_protocol::terminal_rpc::ForegroundProgram;
 use std::borrow::Cow;
@@ -50,7 +51,7 @@ pub(in crate::native_ui) fn tab_title<'a>(
     program: Option<&ForegroundProgram>,
 ) -> Cow<'a, str> {
     match program.and_then(|program| program.name.as_deref()) {
-        Some(name) if fallback_title(stored) => Cow::Owned(
+        Some(name) if is_fallback_title(stored) => Cow::Owned(
             AgentProvider::ALL
                 .into_iter()
                 .find(|provider| provider.matches_process_name(name))
@@ -76,23 +77,6 @@ pub(in crate::native_ui) fn titled_program(
         }),
         _ => foreground.cloned(),
     }
-}
-
-/// Cate's generic labels, as in legacy: empty, a numbered "Terminal" or an
-/// agent's name. A tab titled this way shows its foreground program (an
-/// agent by its name); a real title wins.
-fn fallback_title(title: &str) -> bool {
-    let default = TERMINAL_DEFINITION.default_title;
-    title.is_empty()
-        || title.strip_prefix(default).is_some_and(|rest| {
-            rest.is_empty()
-                || rest.strip_prefix(' ').is_some_and(|number| {
-                    !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
-                })
-        })
-        || AgentProvider::ALL
-            .into_iter()
-            .any(|provider| provider.definition().display_name == title)
 }
 
 /// Electron `confirmCloseTerminal`.

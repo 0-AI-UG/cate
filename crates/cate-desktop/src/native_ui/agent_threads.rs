@@ -13,10 +13,10 @@ use super::{
     worker::{Screen, Snapshot},
 };
 use crate::native_ui::design::ui_px;
-use cate_client::AGENT_WAIT_SETTLE;
-use cate_desktop::{AgentNotificationSnapshot, DesktopWorkspace, OpenWorkspace};
-use cate_model::{AgentProvider, AgentStatus, Document, PanelId};
-use cate_protocol::agent_rpc::ActivityEntry;
+pub(super) use cate_client::{Thread, ThreadSources, ThreadWatch, WorkspaceThreads};
+use cate_desktop::{DesktopWorkspace, OpenWorkspace};
+use cate_model::PanelId;
+pub(super) use cate_model::matches_search;
 use gpui_kit::{
     AnyElement, App, ElementId, Entity, IntoElement, MouseButton, Pixels, Point, SharedString,
     Window,
@@ -24,115 +24,14 @@ use gpui_kit::{
     div, img,
     prelude::*,
 };
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    time::Duration,
-};
+use std::{collections::BTreeMap, time::Duration};
 
-/// An agent that waits on the person.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Thread {
-    pub panel: PanelId,
-    pub title: String,
-    pub provider: AgentProvider,
-    /// It asks something and stays listed until it is answered.
-    pub asks: bool,
-}
-
-/// A workspace's threads in panel order, and how many of its agents report
-/// no status.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) struct WorkspaceThreads {
-    pub threads: Vec<Thread>,
-    pub unreported: usize,
-}
-
-/// What a workspace's threads are read from.
-pub(super) struct ThreadSources<'a> {
-    pub document: &'a Document,
-    pub activity: Option<&'a AgentNotificationSnapshot>,
-}
-
-impl<'a> ThreadSources<'a> {
-    /// A workspace the window keeps open but does not show.
-    fn kept(open: &'a OpenWorkspace) -> Option<Self> {
-        Some(Self {
-            document: open.document.as_deref()?,
-            activity: open.activity.as_deref(),
-        })
-    }
-}
-
-/// One workspace's threads as this window watches them. An agent's wait shows
-/// only once it lasted [`AGENT_WAIT_SETTLE`], so a wait that a queued prompt
-/// ends at once never flickers.
-#[derive(Default)]
-pub(super) struct ThreadWatch {
-    /// When each waiting agent panel may show; `None` before the first
-    /// activity of a connection, whose waits are not new.
-    waits: Option<BTreeMap<PanelId, Duration>>,
-    /// Threads the person dismissed: they stay away until their agent works or
-    /// asks something again. Only this window knows them.
-    dismissed: BTreeSet<PanelId>,
-}
-
-impl ThreadWatch {
-    /// The threads at `now`, and when the next held wait is due.
-    pub(super) fn read(
-        &mut self,
-        sources: &ThreadSources<'_>,
-        now: Duration,
-    ) -> (WorkspaceThreads, Option<Duration>) {
-        let held = self.waits.take();
-        let mut waits = BTreeMap::new();
-        let mut read = WorkspaceThreads::default();
-        for (id, panel) in &sources.document.panels {
-            let Some((activity, entry)) = sources
-                .activity
-                .and_then(|activity| Some((activity, agent(activity, id)?)))
-            else {
-                continue;
-            };
-            if activity.activity.hooks_issue(entry).is_some() {
-                read.unreported += 1;
-                self.dismissed.remove(id);
-                continue;
-            }
-            match entry.status {
-                AgentStatus::Running | AgentStatus::Exited => {
-                    self.dismissed.remove(id);
-                    continue;
-                }
-                AgentStatus::AwaitingApproval => {
-                    self.dismissed.remove(id);
-                }
-                // An agent just opened is ready like any other.
-                AgentStatus::Idle | AgentStatus::Unknown => {}
-            }
-            let due = held.as_ref().map_or(now, |held| {
-                held.get(id)
-                    .copied()
-                    .unwrap_or_else(|| now.saturating_add(AGENT_WAIT_SETTLE))
-            });
-            waits.insert(id.clone(), due);
-            if due <= now && !self.dismissed.contains(id) {
-                let title = if panel.title.trim().is_empty() {
-                    entry.provider.definition().display_name
-                } else {
-                    &panel.title
-                };
-                read.threads.push(Thread {
-                    panel: id.clone(),
-                    title: title.to_owned(),
-                    provider: entry.provider,
-                    asks: entry.status == AgentStatus::AwaitingApproval,
-                });
-            }
-        }
-        let next = waits.values().copied().filter(|due| *due > now).min();
-        self.waits = sources.activity.is_some().then_some(waits);
-        (read, next)
-    }
+/// A workspace the window keeps open but does not show.
+fn kept_sources(open: &OpenWorkspace) -> Option<ThreadSources<'_>> {
+    Some(ThreadSources {
+        document: open.document.as_deref()?,
+        activity: open.activity.as_deref(),
+    })
 }
 
 /// The threads of every open workspace, each under its own watch, so showing
@@ -178,7 +77,7 @@ impl ThreadWatches {
         let mut next = None;
         let kept = kept
             .values()
-            .filter_map(|open| Some((&open.workspace, ThreadSources::kept(open)?)));
+            .filter_map(|open| Some((&open.workspace, kept_sources(open)?)));
         for (workspace, sources) in shown.into_iter().chain(kept) {
             // Both sides hold a workspace for a moment while it is switched.
             if self.0.iter().any(|read| read.workspace == *workspace) {
@@ -213,15 +112,8 @@ impl ThreadWatches {
     /// Takes a thread off the list, unless its agent went to work or asks
     /// something by now.
     pub(super) fn dismiss(&mut self, workspace: &DesktopWorkspace, panel: &PanelId) {
-        if let Some(open) = self.0.iter_mut().find(|open| open.workspace == *workspace)
-            && let Some(index) = open
-                .read
-                .threads
-                .iter()
-                .position(|thread| thread.panel == *panel && !thread.asks)
-        {
-            open.read.threads.remove(index);
-            open.watch.dismissed.insert(panel.clone());
+        if let Some(open) = self.0.iter_mut().find(|open| open.workspace == *workspace) {
+            open.watch.dismiss(&mut open.read, panel);
         }
     }
 
@@ -235,19 +127,6 @@ impl ThreadWatches {
         open.sort_by_key(|read| listed.iter().position(|listed| *listed == read.workspace));
         open.into_iter().map(|read| (&read.workspace, &read.read))
     }
-}
-
-/// The agent in the current terminal of `panel`.
-fn agent<'a>(
-    activity: &'a AgentNotificationSnapshot,
-    panel: &PanelId,
-) -> Option<&'a ActivityEntry> {
-    activity.activity.entries.iter().find(|entry| {
-        &entry.session.panel == panel
-            && activity.sessions.sessions.iter().any(|session| {
-                session.id == entry.session && session.terminal == Some(entry.terminal)
-            })
-    })
 }
 
 /// What the thread list asks of the App Shell.
@@ -413,16 +292,6 @@ pub(super) struct OpenThreads<'a> {
     pub focused: Option<PanelId>,
     /// The panel renamed in its card, and the field.
     pub renaming: Option<(PanelId, Entity<InputState>)>,
-}
-
-/// Whether any of `texts` contains the search `query`, ignoring case and
-/// surrounding spaces (Electron `matchesSearch`). An empty one matches all.
-pub(super) fn matches_search(query: &str, texts: &[&str]) -> bool {
-    let query = query.trim().to_lowercase();
-    query.is_empty()
-        || texts
-            .iter()
-            .any(|text| text.to_lowercase().contains(&query))
 }
 
 /// The agents without a status across `open`, and the first workspace with

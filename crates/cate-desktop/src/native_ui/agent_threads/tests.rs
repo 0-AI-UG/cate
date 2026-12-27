@@ -1,7 +1,10 @@
 use super::*;
-use cate_model::{EpochId, Panel, PanelKind};
+use cate_desktop::AgentNotificationSnapshot;
+use cate_model::{AgentProvider, AgentStatus, Document, EpochId, Panel, PanelKind};
 use cate_protocol::{
-    agent_rpc::{ActivityCursor, ActivitySnapshot, AgentHooksIssue, AgentHooksNotice},
+    agent_rpc::{
+        ActivityCursor, ActivityEntry, ActivitySnapshot, AgentHooksIssue, AgentHooksNotice,
+    },
     external_api::TerminalResource,
     terminal_rpc::{SessionCatalog, SessionId, SessionInfo, SessionState},
 };

@@ -66,9 +66,37 @@ fn program(name: &str) -> PathBuf {
 
 impl Computer {
     pub fn start(service: &Service, named: &'static str) -> Self {
+        Self::prepared(service, named, |_| {})
+    }
+
+    /// One whose OpenCode is `script`, a shell script that reports through the
+    /// `report` it is given.
+    pub fn with_agent(service: &Service, script: &str) -> Self {
+        Self::prepared(service, "127.0.0.1", |root| {
+            use std::os::unix::fs::PermissionsExt;
+            let executable = root.join("opencode");
+            let report =
+                r#"report() { CATE_HOOK_PROVIDER=opencode "$CATE_FIXTURE_CLI" agent-hook; }"#;
+            fs::write(
+                &executable,
+                format!("#!/bin/sh\nset -eu\n{report}\n{script}\n"),
+            )
+            .unwrap();
+            fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+            let profiles = json!({ "opencode": {
+                "executable": executable,
+                "environment": { "CATE_FIXTURE_CLI": program("CATE_TEST_CLI") },
+                "hook_bridge": null,
+            } });
+            fs::write(root.join("agents.json"), profiles.to_string()).unwrap();
+        })
+    }
+
+    fn prepared(service: &Service, named: &'static str, prepare: impl FnOnce(&Path)) -> Self {
         // The daemon's socket needs a short path.
         let run = TestRun::new_in("/tmp".as_ref()).unwrap();
         fs::create_dir(run.root().join("project")).unwrap();
+        prepare(run.root());
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -87,12 +115,16 @@ impl Computer {
     pub fn start_daemon(&mut self) {
         let data = self.run.root().join("data");
         let addresses = format!("127.0.0.1,{}", self.named);
+        let agents = self.run.root().join("agents.json");
         let daemon = self
             .runtime
             .block_on(FixtureDaemon::start(&data, |command| {
                 command
                     .env("CATE_CONNECT_SERVICE", &self.service)
                     .env("CATE_ENGINE_CONNECT_ADDRESSES", addresses);
+                if agents.is_file() {
+                    command.arg("--agent-profiles").arg(&agents);
+                }
             }));
         self.daemon = Some(daemon.unwrap());
     }
@@ -126,6 +158,11 @@ impl Computer {
             .block_on(daemon.add(Path::new(&folder)))
             .unwrap();
         added.workspace().unwrap().to_owned()
+    }
+
+    /// Where its daemon listens on this machine.
+    pub fn socket(&self) -> PathBuf {
+        self.daemon.as_ref().unwrap().socket().to_owned()
     }
 
     /// The code `cate serve --connect` prints for the project.
