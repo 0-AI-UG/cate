@@ -825,8 +825,8 @@ impl Entry {
 }
 
 impl Entry {
-    /// The process group a shell runs a program in, distinct from the
-    /// shell's own (see `ProcessLifetime`).
+    /// The process group a shell runs a program in: a job of its own, or the
+    /// shell's own once a program replaced it (see `ProcessLifetime`).
     fn foreground_group(&self) -> Option<u32> {
         if !matches!(self.kind, ProcessKind::Shell)
             || self.finished
@@ -838,7 +838,7 @@ impl Entry {
         self.pty
             .as_ref()
             .and_then(NativePty::foreground_process_group)
-            .filter(|group| *group != self.status.pid)
+            .filter(|group| !programs::at_prompt(*group, self.status.pid))
     }
 
     /// The agent CLI of this terminal, started by Cate or typed into it.
@@ -868,12 +868,7 @@ impl Entry {
         match self.kind {
             ProcessKind::Other => None,
             ProcessKind::Command => Some(WorkKind::Commands),
-            ProcessKind::Shell if !typed => self
-                .pty
-                .as_ref()
-                .and_then(NativePty::foreground_process_group)
-                .filter(|group| *group != self.status.pid)
-                .map(|_| WorkKind::Commands),
+            ProcessKind::Shell if !typed => self.foreground_group().map(|_| WorkKind::Commands),
             ProcessKind::Shell | ProcessKind::Agent(_) => self
                 .agent
                 .as_ref()

@@ -427,7 +427,11 @@ fn checkout_transition(expect_automatic: bool) {
         let mut shell = profile(
             fixture.root().join("home"),
             "/bin/sh",
-            &["-c", "pwd -P >> \"$CATE_FIXTURE_CWDS\"; exec /bin/cat"],
+            // A shell that waits: a program in its place would guard the close.
+            &[
+                "-c",
+                "pwd -P >> \"$CATE_FIXTURE_CWDS\"; while read -r line; do :; done",
+            ],
         );
         shell.environment.insert(
             "CATE_FIXTURE_CWDS".into(),
