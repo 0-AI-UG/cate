@@ -43,11 +43,11 @@ impl CaptureRecord {
         &self.summary.outcome
     }
 }
-struct Marker {
+pub(crate) struct Marker {
     begin: Vec<u8>,
     end: Vec<u8>,
 }
-fn invocation(
+pub(crate) fn invocation(
     shell: &crate::terminal_shell::ResolvedTerminalShell,
     env: &std::path::Path,
 ) -> Result<(TrustedProcessSpec, Marker), LoginCaptureFailure> {
@@ -79,7 +79,10 @@ fn invocation(
         },
     ))
 }
-fn parse(bytes: &[u8], marker: &Marker) -> Result<BTreeMap<String, String>, LoginCaptureFailure> {
+pub(crate) fn parse(
+    bytes: &[u8],
+    marker: &Marker,
+) -> Result<BTreeMap<String, String>, LoginCaptureFailure> {
     fn unique(bytes: &[u8], needle: &[u8]) -> Option<usize> {
         let mut matches = bytes
             .windows(needle.len())
@@ -276,6 +279,7 @@ impl TerminalSessions {
         authorized_by: Option<cate_protocol::CallerToken>,
         command: cate_protocol::external_api::ApiCommand,
     ) -> Result<(), TerminalSessionError> {
+        self.merge_computer_login().await;
         for _ in 0..90 {
             let (trust, retry, initializing) = {
                 let state = self.0.lock().unwrap_or_else(|p| p.into_inner());

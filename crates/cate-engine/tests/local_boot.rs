@@ -2322,7 +2322,7 @@ fn standalone_shell_requires_explicit_home_before_creating_workspace_state() {
 }
 
 #[test]
-fn standalone_startup_login_waits_for_trusted_shell_intent_and_seals_its_summary() {
+fn standalone_terminals_start_in_the_computers_login_environment_captured_once() {
     use cate_protocol::{RpcMethod, terminal_rpc as terminal, trust_rpc as trust};
     run(async {
         let (fixture, config) = fixture();
@@ -2368,16 +2368,6 @@ fn standalone_startup_login_waits_for_trusted_shell_intent_and_seals_its_summary
         assert!(!encoded.contains(home.to_str().unwrap()));
         assert!(!encoded.contains("CATE_TEST_CAPTURE"));
         assert!(!capture.exists());
-        let initial =
-            lifecycle_call::<terminal::LoginStatus>(&mut read, &mut write, &mut wire, &()).await;
-        assert!(initial.valid() && initial.configured && !initial.sealed);
-        assert!(matches!(
-            initial.summary.unwrap().outcome,
-            terminal::LoginCaptureOutcome::Failed {
-                reason: terminal::LoginCaptureFailure::Untrusted
-            }
-        ));
-        assert!(!count.exists());
         let DocumentRpcResult::Value(snapshot) =
             lifecycle_call::<rpc::Snapshot>(&mut read, &mut write, &mut wire, &()).await
         else {
@@ -2413,7 +2403,6 @@ fn standalone_startup_login_waits_for_trusted_shell_intent_and_seals_its_summary
             },
         )
         .await;
-        assert!(!count.exists(), "grant alone must not execute login files");
         let session = lifecycle_call::<terminal::Sessions>(&mut read, &mut write, &mut wire, &())
             .await
             .sessions
@@ -2443,17 +2432,7 @@ fn standalone_startup_login_waits_for_trusted_shell_intent_and_seals_its_summary
             launched.launch.outcome,
             terminal::LaunchOutcome::Started { .. }
         ));
-        let summary = launched.login_capture.clone().unwrap();
-        assert_eq!(summary.operation, 2);
-        assert!(matches!(
-            summary.outcome,
-            terminal::LoginCaptureOutcome::Captured { .. }
-        ));
         assert_eq!(fs::read(&count).unwrap(), b"x");
-        let state =
-            lifecycle_call::<terminal::LoginStatus>(&mut read, &mut write, &mut wire, &()).await;
-        assert!(state.valid() && state.sealed);
-        assert_eq!(state.summary, Some(summary));
         let expected = format!("standalone-private-value\n/login/bin\n{}\n", home.display());
         loop {
             if fs::read(&capture).is_ok_and(|b| b == expected.as_bytes()) {

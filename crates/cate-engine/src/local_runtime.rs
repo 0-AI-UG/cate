@@ -45,6 +45,7 @@ impl EngineConfig {
         shell: Option<crate::terminal_shell::ResolvedTerminalShell>,
         resume_stop: Option<cate_model::EpochId>,
     ) -> io::Result<LocalRuntime> {
+        let computer_shell = shell.clone();
         let sessions = crate::TerminalSessions::with_shell(shell);
         let editors = crate::panels::EditorFile::default();
         let guard =
@@ -70,6 +71,12 @@ impl EngineConfig {
                 return Err(document_error(error));
             }
         };
+        runtime.workspace.computer = crate::computer_agents::ComputerAgentsOwner::of(
+            runtime.endpoint().epoch().clone(),
+            computer_shell,
+            None,
+            None,
+        );
         sessions.bind(runtime.trust(), &snapshot.document);
         editors.bind(
             runtime.text_buffers(),
@@ -192,7 +199,9 @@ impl LocalRuntime {
             .as_ref()
             .ok_or(crate::TerminalSessionError::NotReady)?
             .0
-            .configure_agent_launches(profiles)
+            .configure_agent_launches(profiles.clone())?;
+        self.workspace.computer.set_profiles(profiles);
+        Ok(())
     }
     /// Without a host catalog, offer installed provider CLIs found on the
     /// terminal shell's PATH. `hook_bridge` is the Cate CLI shipped beside the engine.
@@ -275,6 +284,26 @@ impl LocalRuntime {
     }
     /// Stop peers/admission first, then flush/join the document owner. Owner
     /// failure also stops serving; a live socket must not mask a dead owner.
+    /// The computer this runtime is on: its login environment and agent CLIs.
+    pub fn use_computer(&mut self, config: crate::ComputerConfig) {
+        self.workspace.computer = crate::computer_agents::ComputerAgentsOwner::new(
+            self.endpoint().epoch().clone(),
+            config,
+        );
+        self.workspace.computer_hosted = true;
+    }
+
+    fn join_computer(&self) {
+        if let Some(terminals) = self
+            .workspace
+            .terminals
+            .as_ref()
+            .filter(|_| self.workspace.computer_hosted)
+        {
+            terminals.0.use_computer(self.workspace.computer.clone());
+        }
+    }
+
     pub async fn serve(self, shutdown: impl Future<Output = ()>) -> io::Result<LocalServeReport> {
         self.serve_with_idle(shutdown, None).await
     }
@@ -297,6 +326,7 @@ impl LocalRuntime {
             ));
         }
         self.complete_explicit_start().await?;
+        self.join_computer();
         if let Some(terminals) = &self.workspace.terminals {
             terminals.0.recover_agents().await;
         }
@@ -330,14 +360,18 @@ impl LocalRuntime {
         link: crate::machine_runtime::MachineLink,
         shutdown: impl Future<Output = Option<cate_protocol::runtime_rpc::RuntimeStopped>>,
     ) -> io::Result<LocalServeReport> {
-        if let Some(terminals) = &self.workspace.terminals {
+        let mut runtime = self;
+        runtime.workspace.computer = link.computer.clone();
+        runtime.workspace.computer_hosted = true;
+        runtime.join_computer();
+        if let Some(terminals) = &runtime.workspace.terminals {
             terminals.0.recover_agents().await;
         }
         let Self {
             machine,
             workspace,
             resume_stop: _,
-        } = self;
+        } = runtime;
         let idle_grace = Some(link.grace);
         machine
             .serve(

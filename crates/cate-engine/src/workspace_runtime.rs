@@ -21,6 +21,10 @@ pub(crate) struct Workspace {
     pub(crate) terminals: Option<crate::terminal_sessions::TerminalOwner>,
     pub(crate) trust: crate::TrustOwner,
     pub(crate) screens: crate::screen_rpc::ScreenFeeds,
+    /// The computer this workspace is on, and whether its host gave it, so
+    /// that its login environment is the terminals' too.
+    pub(crate) computer: crate::computer_agents::ComputerAgentsOwner,
+    pub(crate) computer_hosted: bool,
     skills: Arc<crate::skills::Skills>,
     pub(crate) panel_registry: Option<cate_model::PanelRegistry>,
 }
@@ -142,6 +146,13 @@ impl Workspace {
         .await;
         match startup {
             Ok((resources, presence, files, trust, (settings, told), skills)) => Ok(Self {
+                computer: crate::computer_agents::ComputerAgentsOwner::of(
+                    document.endpoint.epoch().clone(),
+                    None,
+                    None,
+                    None,
+                ),
+                computer_hosted: false,
                 skills,
                 screens: crate::screen_rpc::ScreenFeeds::new(trust.handle()),
                 terminals: None,
@@ -219,6 +230,7 @@ impl Workspace {
             notifications: self.document.notifications.clone(),
             told_of_settings: self.told_of_settings,
         };
+        let service_computer = self.computer.clone();
         let Hosting {
             runtime: service_runtime,
             direct: service_direct,
@@ -265,6 +277,7 @@ impl Workspace {
             .with_page_titles(browser_data.title_access());
             Arc::new(WorkspaceService {
                 machine_hosted,
+                computer: service_computer.clone(),
                 workspace_folder: workspace_folder.clone(),
                 machine: machine.clone(),
                 tunnel_scope: scope.clone(),
@@ -347,6 +360,8 @@ impl Workspace {
             terminals,
             trust,
             screens: _,
+            computer: _,
+            computer_hosted: _,
             skills: _,
             panel_registry: _,
         } = self;
@@ -459,6 +474,7 @@ pub(crate) struct WorkspaceService {
     runtime: crate::runtime_rpc::RuntimeUpdateService,
     leaving: crate::runtime_rpc::LeavingService,
     settings: crate::workspace::MachineSettings,
+    computer: crate::computer_agents::ComputerAgentsOwner,
     power: crate::workspace::PowerHandle,
     terminals: crate::terminal_rpc::TerminalService,
     screens: crate::screen_rpc::ScreenService,
@@ -539,6 +555,9 @@ impl cate_transport::RpcService for WorkspaceService {
                 | cate_protocol::runtime_rpc::UNREGISTER_DEVICE_PUSH
         ) {
             return self.direct.call(request).await;
+        }
+        if crate::computer_agents::serves(request.method) {
+            return self.computer.call(request).await;
         }
         if matches!(
             request.method,

@@ -25,7 +25,7 @@ const CLAUDE_INIT: &str = "cate-init";
 const CLAUDE_USAGE: &str = "cate-usage";
 
 /// What a line of the conversation means.
-pub(super) enum Step<T> {
+pub(crate) enum Step<T> {
     /// Write these lines and keep reading.
     Send(Vec<Value>),
     Done(T),
@@ -34,7 +34,7 @@ pub(super) enum Step<T> {
 
 /// Start the CLI, write `first`, then hand each JSON object line to `read`
 /// until it decides. None when the CLI failed, exited or missed the deadline.
-pub(super) async fn converse<T>(
+pub(crate) async fn converse<T>(
     profile: &AgentLaunchProfile,
     args: &[&str],
     extra_environment: &[(&str, &str)],
@@ -46,7 +46,7 @@ pub(super) async fn converse<T>(
         .env_clear()
         .envs(&profile.environment)
         .envs(extra_environment.iter().copied())
-        .current_dir("/")
+        .current_dir(super::agent_setup::home(profile))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -88,7 +88,7 @@ async fn send(stdin: &mut tokio::process::ChildStdin, lines: Vec<Value>) -> Opti
 }
 
 /// Probe one provider; None for a CLI that reports no limits or is missing.
-pub(super) async fn probe(
+pub(crate) async fn probe(
     provider: AgentProvider,
     profile: Option<AgentLaunchProfile>,
 ) -> Option<AgentLimits> {

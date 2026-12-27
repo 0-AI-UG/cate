@@ -236,6 +236,10 @@ pub use terminal_shell::{
     ShellRejection, ShellResolution, ShellSource, TerminalShellProfile,
 };
 #[cfg(unix)]
+mod computer_agents;
+#[cfg(unix)]
+pub use computer_agents::ComputerConfig;
+#[cfg(unix)]
 mod terminal_sessions;
 #[cfg(unix)]
 pub use terminal_sessions::{

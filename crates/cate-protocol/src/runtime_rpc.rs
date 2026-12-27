@@ -5,6 +5,32 @@ use std::{
     num::NonZeroU64,
 };
 
+/// The agent CLIs of the computer. `epoch` and `revision` are the computer's,
+/// never a workspace's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ComputerAgents {
+    pub epoch: EpochId,
+    pub revision: u64,
+    /// None until the first inspection ended.
+    pub agents: Option<Vec<crate::terminal_rpc::AgentSetup>>,
+}
+
+/// Where a watcher of one of the computer's answers is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ComputerCursor {
+    pub epoch: EpochId,
+    pub revision: u64,
+}
+
+/// An answer at most 15 s old, or with `refresh` a new one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ComputerAgentsQuery {
+    pub refresh: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RuntimeStopped {
@@ -29,6 +55,8 @@ crate::rpc::methods! {
     MachineSettings, MACHINE_SETTINGS, "runtime.machineSettings", () => MachineSettingsFeed, Workspace, 1000;
     SetMachineSetting, SET_MACHINE_SETTING, "runtime.setMachineSetting", MachineSettingChange => MachineSettingsFeed, Workspace, 5000;
     PollMachineSettings, POLL_MACHINE_SETTINGS, "runtime.pollMachineSettings", MachineSettingsCursor => MachineSettingsFeed, Workspace, 30000;
+    ComputerAgentsState, COMPUTER_AGENTS, "runtime.computerAgents", ComputerAgentsQuery => ComputerAgents, Workspace, 30000;
+    PollComputerAgents, POLL_COMPUTER_AGENTS, "runtime.pollComputerAgents", ComputerCursor => ComputerAgents, Workspace, 30000;
     PowerStatus, POWER_STATUS, "runtime.powerStatus", () => PowerSnapshot, Workspace, 1000;
     PollPowerStatus, POLL_POWER_STATUS, "runtime.pollPowerStatus", PowerCursor => PowerSnapshot, Workspace, 30000;
     SetKeepAwake, SET_KEEP_AWAKE, "runtime.setKeepAwake", PowerChange => PowerSnapshot, Workspace, 3000;

@@ -18,13 +18,13 @@ use std::{
 mod agent_approval;
 pub(crate) use agent_approval::{ApprovalCache, codex_approval_mode};
 pub use agent_approval::{CodexApproval, read_codex_approval};
-mod agent_discovery;
+pub(crate) mod agent_discovery;
 mod agent_hook_trust;
 pub(crate) use agent_hook_trust::{AgentHookTrust, CodexHookProbe, codex_hook_trust};
-mod agent_limits;
-mod agent_setup;
+pub(crate) mod agent_limits;
+pub(crate) mod agent_setup;
 mod continuation;
-mod login;
+pub(crate) mod login;
 mod moves;
 mod retention;
 mod returns;
@@ -107,6 +107,7 @@ struct Slot {
     returning: AtomicBool,
     /// An agent's installer or sign-in, whose end Settings reads.
     setup: AtomicBool,
+    setup_ended: AtomicBool,
     /// An agent that ran in the panel's previous checkout and starts here.
     moving: Mutex<Option<moves::Moving>>,
 }
@@ -137,6 +138,7 @@ impl Slot {
             agent_reserved: AtomicBool::new(false),
             returning: AtomicBool::new(false),
             setup: AtomicBool::new(false),
+            setup_ended: AtomicBool::new(false),
             moving: Mutex::new(None),
             status: Mutex::new(if unsupported {
                 Status::Unsupported
@@ -183,6 +185,9 @@ struct State {
     login: Option<login::CaptureRecord>,
     startup_login: Option<(std::path::PathBuf, std::time::Duration)>,
     shell: Option<crate::terminal_shell::ResolvedTerminalShell>,
+    /// The computer whose login environment the shell still has to take.
+    computer: Option<crate::computer_agents::ComputerAgentsOwner>,
+    computer_login_merged: bool,
     agent_launches: Option<BTreeMap<cate_model::AgentProvider, AgentLaunchProfile>>,
     agent_discovery: Option<agent_discovery::Discovery>,
     discovery_capture_started: bool,
@@ -214,6 +219,13 @@ impl State {
     /// Discovery whose startup login capture has not settled. A capture
     /// that failed for good leaves the shell's own environment in place.
     fn discovery_awaits_login(&self) -> bool {
+        if self.agent_launches.is_none()
+            && self.agent_discovery.is_some()
+            && self.computer.is_some()
+            && !self.computer_login_merged
+        {
+            return true;
+        }
         self.agent_launches.is_none()
             && self.agent_discovery.is_some()
             && self.startup_login.is_some()
@@ -333,6 +345,40 @@ impl TerminalSessions {
     }
 
     /// Without a host catalog, offer the provider CLIs on the shell's PATH.
+    /// Use the computer's login environment instead of capturing one here.
+    pub(crate) fn use_computer(&self, computer: crate::computer_agents::ComputerAgentsOwner) {
+        {
+            let mut state = self.0.lock().unwrap_or_else(|p| p.into_inner());
+            state.computer = Some(computer);
+            state.computer_login_merged = false;
+        }
+        let sessions = self.clone();
+        tokio::spawn(async move { sessions.merge_computer_login().await });
+    }
+
+    /// Waits for the computer's capture and takes it into this shell, once.
+    pub(super) async fn merge_computer_login(&self) {
+        let computer = {
+            let state = self.0.lock().unwrap_or_else(|p| p.into_inner());
+            state
+                .computer
+                .clone()
+                .filter(|_| !state.computer_login_merged)
+        };
+        let Some(computer) = computer else {
+            return;
+        };
+        let captured = computer.captured().await;
+        let mut state = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        if std::mem::replace(&mut state.computer_login_merged, true) || state.shell_sealed {
+            return;
+        }
+        if let (Some(captured), Some(shell)) = (captured, state.shell.as_mut()) {
+            // Too much for a process: the shell's own environment stays.
+            let _ = shell.merge_login(captured.as_ref().clone());
+        }
+    }
+
     pub(crate) fn enable_agent_discovery(
         &self,
         hook_bridge: Option<std::path::PathBuf>,
@@ -800,6 +846,8 @@ impl TerminalSessions {
             shell_sealed: false,
             login: None,
             startup_login: None,
+            computer: None,
+            computer_login_merged: false,
             shell,
             agent_launches: None,
             agent_discovery: None,

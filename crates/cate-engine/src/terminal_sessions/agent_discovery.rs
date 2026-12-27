@@ -12,7 +12,7 @@ use std::{
 /// Bounds the PATH walk; longer PATH values are truncated, not rejected.
 const MAX_PATH_ENTRIES: usize = 64;
 
-pub(super) struct Discovery {
+pub(crate) struct Discovery {
     hook_bridge: Option<PathBuf>,
     pub found: BTreeMap<AgentProvider, AgentLaunchProfile>,
 }
@@ -62,7 +62,7 @@ pub(super) fn find(environment: &BTreeMap<String, String>, name: &str) -> Option
         .find(|candidate| executable(candidate))
 }
 
-fn discover(
+pub(crate) fn discover(
     environment: &BTreeMap<String, String>,
     hook_bridge: Option<&Path>,
 ) -> BTreeMap<AgentProvider, AgentLaunchProfile> {

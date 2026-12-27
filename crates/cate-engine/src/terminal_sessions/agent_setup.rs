@@ -62,13 +62,38 @@ struct Output {
     success: bool,
 }
 
+/// The person's home, so no project's configuration runs or answers.
+pub(crate) fn home(profile: &AgentLaunchProfile) -> &str {
+    profile.environment.get("HOME").map_or("/", String::as_str)
+}
+
+/// The plan and sign-in method the account reply of `codex app-server` adds
+/// to what its login status said.
+pub(crate) fn enriched(status: AgentSignIn, account: &Value) -> AgentSignIn {
+    let AgentSignIn::SignedIn { plan, method } = status else {
+        return status;
+    };
+    let reply = Output {
+        text: serde_json::json!({ "account": account }).to_string(),
+        success: true,
+    };
+    let (new_plan, new_method) = match sign_in(AgentProvider::Codex, &reply) {
+        AgentSignIn::SignedIn { plan, method } => (plan, method),
+        _ => (None, None),
+    };
+    AgentSignIn::SignedIn {
+        plan: new_plan.or(plan),
+        method: new_method.or(method),
+    }
+}
+
 /// Run the CLI once; None when it could not start or missed the deadline.
 async fn run(profile: &AgentLaunchProfile, args: &[&str]) -> Option<Output> {
     let mut child = tokio::process::Command::new(&profile.executable)
         .args(args)
         .env_clear()
         .envs(&profile.environment)
-        .current_dir("/")
+        .current_dir(home(profile))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -202,7 +227,7 @@ fn sign_in(provider: AgentProvider, output: &Output) -> AgentSignIn {
 }
 
 /// Probe one provider; a CLI that is not on the PATH is missing.
-pub(super) async fn inspect(
+pub(crate) async fn inspect(
     provider: AgentProvider,
     profile: Option<AgentLaunchProfile>,
 ) -> AgentSetup {

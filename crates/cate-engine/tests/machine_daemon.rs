@@ -26,6 +26,8 @@ use tokio::{
     time::{Instant, sleep, timeout},
 };
 
+#[path = "machine_daemon/computer.rs"]
+mod computer;
 #[path = "machine_daemon/lifetime.rs"]
 mod lifetime;
 #[path = "machine_daemon/network.rs"]
@@ -57,6 +59,8 @@ struct Machine {
     grace: Duration,
     /// Where paired devices reach it; nowhere unless set.
     direct: Option<std::net::SocketAddr>,
+    /// The person's shell and CLIs, when a test has fake ones.
+    computer: cate_engine::ComputerConfig,
     daemon: Option<(oneshot::Sender<()>, JoinHandle<io::Result<()>>)>,
 }
 
@@ -68,6 +72,7 @@ impl Machine {
             server: false,
             grace: Duration::from_secs(300),
             direct: None,
+            computer: Default::default(),
             daemon: None,
         }
     }
@@ -124,7 +129,8 @@ impl Machine {
             .unwrap()
             .with_server(self.server)
             .with_idle_grace(self.grace)
-            .with_keep_awake_program(self.keep_awake_program());
+            .with_keep_awake_program(self.keep_awake_program())
+            .with_computer(self.computer.clone());
         let daemon = match self.direct {
             Some(address) => daemon.with_direct(address),
             None => daemon,

@@ -3,6 +3,7 @@
 //! thread, so one that fails to open, serve or close never reaches another.
 use crate::{
     EngineConfig, EpochSource, LocalDeviceRegistry, LocalRuntime, OsEpochSource,
+    computer_agents::ComputerAgentsOwner,
     direct_network::DirectNetworkOwner,
     machine_runtime::MachineLink,
     machine_socket::MachineSocket,
@@ -69,6 +70,7 @@ pub struct MachineDaemon {
     keep_awake: Option<PathBuf>,
     direct: Option<SocketAddr>,
     bonjour_helper: Option<PathBuf>,
+    computer: crate::ComputerConfig,
     ready: Option<OnReady>,
 }
 
@@ -83,6 +85,7 @@ impl MachineDaemon {
             keep_awake: None,
             direct: None,
             bonjour_helper: None,
+            computer: Default::default(),
             ready: None,
         })
     }
@@ -132,6 +135,12 @@ impl MachineDaemon {
         self
     }
 
+    /// The person's shell and agent CLIs, the same for every workspace.
+    pub fn with_computer(mut self, computer: crate::ComputerConfig) -> Self {
+        self.computer = computer;
+        self
+    }
+
     /// Serve until `shutdown`, a stop someone asked for or nothing holding
     /// the daemon any longer, then close every open workspace.
     pub async fn serve(
@@ -167,7 +176,9 @@ impl MachineDaemon {
             Some(address) => Some(listeners.configure_manual(address, None).await?),
             None => None,
         };
+        let agents = ComputerAgentsOwner::new(epoch.clone(), self.computer);
         let link = MachineLink {
+            computer: agents.clone(),
             socket: self.socket.data.machine_socket(),
             power: power.handle(),
             server: self.server,
@@ -184,6 +195,7 @@ impl MachineDaemon {
             self.server,
             network,
             settings.clone(),
+            agents,
         );
         let (stopping, stopped) = watch::channel(Stopping::No);
         let mut connections = JoinSet::new();

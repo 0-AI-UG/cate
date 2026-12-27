@@ -1,9 +1,7 @@
 //! What `serve` adds to every workspace it composes: the host's shell, agent
 //! profiles, credentials and skills.
 use super::ServeOptions;
-use std::{collections::BTreeMap, io, path::PathBuf, sync::Arc, time::Duration};
-
-const LOGIN: Duration = Duration::from_secs(8);
+use std::{collections::BTreeMap, io, path::PathBuf, sync::Arc};
 
 pub(super) struct Composition {
     github_credential: Option<PathBuf>,
@@ -102,6 +100,15 @@ impl ServeOptions {
 }
 
 impl Composition {
+    /// What the host's computer is: its shell and agent CLIs.
+    pub(super) fn computer(&self) -> cate_engine::ComputerConfig {
+        cate_engine::ComputerConfig {
+            shell: self.profile.clone(),
+            login: self.login.clone(),
+            profiles: self.agents.clone(),
+        }
+    }
+
     /// The workspace of `config` with everything of this host, not yet served.
     /// `resume` names the deliberately stopped epoch of a folder's own socket.
     pub(super) async fn start(
@@ -151,19 +158,7 @@ impl Composition {
         }
         runtime.continue_terminals();
         runtime.enable_model_rates();
-        if let Some(program) = self.login.clone() {
-            let sessions = runtime
-                .terminal_sessions()
-                .expect("composed terminal owner");
-            sessions.configure_startup_login(program.clone(), LOGIN)?;
-            let request = cate_engine::LoginCaptureRequest {
-                epoch: runtime.endpoint().epoch().clone(),
-                operation: 1,
-                environment_program: program,
-                timeout: LOGIN,
-            };
-            sessions.capture_login_environment(request).await?;
-        }
+        runtime.use_computer(self.computer());
         Ok(runtime)
     }
 }
