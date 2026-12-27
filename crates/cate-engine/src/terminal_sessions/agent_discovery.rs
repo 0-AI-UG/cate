@@ -51,7 +51,7 @@ pub(super) fn executable(path: &Path) -> bool {
 }
 
 /// The first executable called `name` on the environment's PATH.
-pub(super) fn find(environment: &BTreeMap<String, String>, name: &str) -> Option<PathBuf> {
+pub(crate) fn find(environment: &BTreeMap<String, String>, name: &str) -> Option<PathBuf> {
     environment
         .get("PATH")?
         .split(':')

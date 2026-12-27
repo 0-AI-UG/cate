@@ -341,6 +341,7 @@ async fn arrive(
         control: control.clone(),
         client: Some(client),
         host_local: false,
+        github: control.github(),
     };
     peer.serve_control_only(control.clone(), Arc::new(service), stopped)
         .await
@@ -425,6 +426,7 @@ async fn connection(
                 control: control.clone(),
                 client,
                 host_local: true,
+                github: control.github(),
             };
             RpcSession::new(connection, admission, Arc::new(service))?
                 .serve_until_runtime_stop(ended)

@@ -263,7 +263,6 @@ impl Workspace {
             .filter(|path| cate_protocol::machine_folders::canonical_machine_path(path))
             .map(str::to_owned);
         let machine = crate::workspace::this_machine();
-        let pull_requests = crate::repository::github::PullRequestList::default();
         let factory = move |client: Option<LocalClient>, scope: Option<BulkSession>| {
             let scope = scope.map(Arc::new);
             let viewer_connection = service_trust.holders().connect();
@@ -322,7 +321,7 @@ impl Workspace {
                 repository: repository.clone(),
                 github: crate::repository::github::GitHubService::new(
                     service_sessions.clone(),
-                    pull_requests.clone(),
+                    service_computer.clone(),
                 ),
                 notifications: notifications.service(),
                 browser_data,

@@ -5,6 +5,7 @@
 use crate::{
     AgentLaunchProfile, TerminalShellProfile,
     agent_usage::ModelRates,
+    repository::github::{GitHubCli, PullRequestList},
     terminal_sessions::{
         agent_discovery, agent_limits, agent_setup,
         login::{invocation, parse},
@@ -77,6 +78,9 @@ struct Inner {
     mark: watch::Sender<Mark>,
     /// The last read of the limits and when it started.
     limits: tokio::sync::Mutex<Option<(Instant, Vec<AgentLimits>)>>,
+    pull_requests: PullRequestList,
+    /// `gh`, once it was found.
+    github: tokio::sync::Mutex<Option<GitHubCli>>,
     /// The computer's one table of model rates.
     rates: OnceLock<Arc<ModelRates>>,
 }
@@ -127,6 +131,8 @@ impl ComputerAgentsOwner {
             inspection: Mutex::default(),
             mark: watch::channel(Mark::default()).0,
             limits: Default::default(),
+            pull_requests: PullRequestList::default(),
+            github: Default::default(),
             rates: OnceLock::new(),
         }))
     }
@@ -139,6 +145,29 @@ impl ComputerAgentsOwner {
 
     pub(crate) fn model_rates(&self) -> Option<Arc<ModelRates>> {
         self.0.rates.get().cloned()
+    }
+
+    pub(crate) fn pull_requests(&self) -> &PullRequestList {
+        &self.0.pull_requests
+    }
+
+    /// The `gh` of the person's login shell and what it runs with. Looked for
+    /// until one is found.
+    pub(crate) async fn github_cli(&self) -> Option<GitHubCli> {
+        let mut found = self.0.github.lock().await;
+        if found.is_none() {
+            let captured = self.captured().await;
+            let mut shell = self.0.shell.clone()?;
+            if let Some(captured) = captured {
+                let _ = shell.merge_login(captured.as_ref().clone());
+            }
+            let environment = shell.environment();
+            *found = agent_discovery::find(environment, "gh").map(|executable| GitHubCli {
+                executable,
+                environment: environment.clone(),
+            });
+        }
+        found.clone()
     }
 
     /// What the accounts have left, at most a minute old. Callers share one

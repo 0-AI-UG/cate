@@ -47,6 +47,12 @@ fn computer(root: &Path) -> cate_engine::ComputerConfig {
             "{noted}\ncase \"$1\" in --version) echo codex 1.0.0;; login) echo 'Logged in using ChatGPT';; app-server) read one; echo '{{\"id\":1,\"result\":{{}}}}'; read two; read three; echo '{{\"id\":2,\"result\":{{\"account\":{{\"planType\":\"pro\",\"email\":\"a@b.invalid\"}}}}}}';; esac"
         ),
     );
+    script(
+        &bin.join("gh"),
+        &format!(
+            "{noted}\ncase \"$1\" in --version) echo 'gh version 2.0.0';; auth) exit 0;; api) echo fixture-account;; esac"
+        ),
+    );
     cate_engine::ComputerConfig {
         shell: Some(cate_engine::TerminalShellProfile {
             preferred: Some(cate_engine::ShellCandidate {
@@ -154,6 +160,14 @@ fn every_workspace_gets_the_computers_agent_clis() {
         );
         assert_eq!(lines(root.join("probes")).len(), read);
 
+        // GitHub is the computer's account, the same for every workspace.
+        use cate_protocol::github_rpc as github;
+        let account = control.call::<github::Connection>(&()).await;
+        assert_eq!(account.account.as_deref(), Some("fixture-account"));
+        let id = control.add(&machine.folder("three")).await;
+        let mut peer = machine.workspace(&id, 1).await.unwrap();
+        assert_eq!(peer.call::<github::Connection>(&()).await, account);
+
         // Watched, the computer looks again by itself and tells what changed.
         let watched = control.call::<runtime::ComputerAgentsState>(&ASK).await;
         std::fs::remove_file(root.join("bin/claude")).unwrap();
@@ -187,6 +201,19 @@ fn every_workspace_gets_the_computers_agent_clis() {
         let refused = undeclared
             .send::<runtime::ComputerLimitsProbe>(&runtime::ComputerLimitsQuery { refresh: false })
             .await;
+        assert!(
+            matches!(refused, Ok(Reply::Error(_)) | Err(_)),
+            "{refused:?}"
+        );
+        let refused = undeclared.send::<github::Connection>(&()).await;
+        assert!(
+            matches!(refused, Ok(Reply::Error(_)) | Err(_)),
+            "{refused:?}"
+        );
+        let start = github::GitHubLoginRequest {
+            operation: github::GitHubLoginOperation::Start,
+        };
+        let refused = undeclared.send::<github::Login>(&start).await;
         assert!(
             matches!(refused, Ok(Reply::Error(_)) | Err(_)),
             "{refused:?}"

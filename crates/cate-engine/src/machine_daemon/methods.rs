@@ -8,6 +8,7 @@ use crate::{
     VersionService,
     direct_access_rpc::DirectAccessService,
     direct_network::DirectNetwork,
+    repository::github::GitHubService,
     workspace::{ClientConnection, Departures, PowerHandle},
 };
 use cate_model::EpochId;
@@ -114,6 +115,11 @@ impl Control {
             stop: watch::channel(None).0,
             connected: AtomicU64::new(0),
         })
+    }
+
+    /// GitHub for one connection on the machine's channel.
+    pub(super) fn github(&self) -> GitHubService {
+        GitHubService::new(None, self.computer.clone())
     }
 
     pub(super) fn connect(self: &Arc<Self>, device: String, name: &str) -> Client {
@@ -225,6 +231,7 @@ pub(super) struct MachineService {
     pub(super) client: Option<Client>,
     /// On this machine, not a paired device.
     pub(super) host_local: bool,
+    pub(super) github: GitHubService,
 }
 
 impl MachineService {
@@ -300,6 +307,7 @@ impl MachineService {
     async fn answer(&self, request: RpcRequest) -> Result<RpcResponse, RpcError> {
         if runtime::METHODS
             .iter()
+            .chain(cate_protocol::github_rpc::METHODS)
             .any(|method| method.name == request.method)
         {
             return self.runtime(request).await;
@@ -358,6 +366,13 @@ impl MachineService {
             // Only an admitted client, not a peer that may only repair.
             self.device()?;
             return Ok(self.control.computer.call(request).await.into());
+        }
+        if cate_protocol::github_rpc::METHODS
+            .iter()
+            .any(|method| method.name == request.method)
+        {
+            self.device()?;
+            return Ok(self.github.call(request).await.into());
         }
         if matches!(
             request.method,
