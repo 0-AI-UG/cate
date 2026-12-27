@@ -56,6 +56,7 @@ async fn save_as_uses_the_admitted_source_and_never_writes_a_cancelled_or_escapi
             ssh_prompt_root: fixture.root().to_owned(),
             ssh_scope: None,
             ssh_releases: None,
+            computer: Default::default(),
             exports: None,
             updates,
             closing,

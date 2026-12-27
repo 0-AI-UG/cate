@@ -53,6 +53,7 @@ async fn native_editor_buffers_markdown_and_previews_png_without_a_text_buffer()
                 ssh_prompt_root: fixture.root().to_owned(),
                 ssh_scope: None,
                 ssh_releases: None,
+                computer: Default::default(),
                 exports: None,
                 updates,
                 closing,

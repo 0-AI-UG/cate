@@ -3,7 +3,10 @@
 //! workspaces' pages, then this person's own.
 
 use super::{
-    WorkspacesView, agent_settings, bind_button_action, cli_settings,
+    WorkspacesView, agent_settings,
+    agent_spawn::AgentSpawnScreen,
+    bind_button_action, cli_settings,
+    computer_settings::{ComputerIntent, ComputerScreen},
     design::{
         self, ActiveCateTheme, Glyph,
         metrics::{TEXT_LG, TEXT_MD, TEXT_XS},
@@ -11,13 +14,15 @@ use super::{
     },
     github_account, shortcuts,
     worker::{Request, Screen},
-    workspace_power,
-    workspace_power::PowerIntent,
     workspace_settings,
-    workspace_settings::{SettingsViewer, WorkspaceSettingsIntent},
     workspace_share::ShareIntent,
 };
+use cate_client::{ComputerState, ListedComputer, THIS_COMPUTER};
 use cate_desktop::DesktopWorkspace;
+use cate_protocol::{
+    runtime_rpc::DirectNetworkMode,
+    terminal_rpc::{AgentInstallation, AgentSetup},
+};
 use gpui_kit::{
     AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window,
     base::StyledExt,
@@ -37,7 +42,6 @@ pub(super) enum SettingsPage {
     SourceControl,
     Tools,
     Sharing,
-    Availability,
     General,
     Appearance,
     Input,
@@ -86,29 +90,63 @@ impl Section {
     }
 }
 
-/// The workspace the pages of a computer read and change. The one place where
-/// that source is chosen.
-pub(super) fn source(screen: &Screen) -> Option<&DesktopWorkspace> {
-    match screen {
-        Screen::Workspace { folder, .. } => Some(folder),
-        _ => None,
+/// The heading of the computer's section: with several computers it says which.
+fn computer_title(computers: &[ListedComputer], key: &str) -> String {
+    if computers.len() < 2 {
+        return "Workspaces".to_owned();
     }
+    format!("Workspaces on {}", place(computers, key))
 }
 
-fn place(folder: Option<&DesktopWorkspace>) -> &'static str {
-    match folder {
-        Some(DesktopWorkspace::Local(_)) | None => "this computer",
-        Some(_) => "the computer",
+/// The computer as a sentence names it.
+fn place(computers: &[ListedComputer], key: &str) -> String {
+    if key == THIS_COMPUTER {
+        return "this computer".to_owned();
     }
+    computers
+        .iter()
+        .find(|computer| computer.key == key)
+        .map_or_else(
+            || "the computer".to_owned(),
+            |computer| computer.name.clone(),
+        )
+}
+
+/// What a computer's pages show instead while it has not answered.
+fn not_connected(computer: Option<&ListedComputer>) -> Option<String> {
+    let name = computer.map_or("The computer", |computer| computer.name.as_str());
+    let why = match computer.and_then(|computer| computer.state.as_ref()) {
+        Some(ComputerState::Connected) => return None,
+        Some(ComputerState::Closed) => None,
+        Some(ComputerState::Connecting) => return Some("Connecting".to_owned()),
+        Some(ComputerState::Offline { error, .. }) => error.clone(),
+        Some(ComputerState::Incompatible { version }) => {
+            Some(format!("It runs another version of Cate ({version})."))
+        }
+        Some(ComputerState::Stopped) => Some("Cate is stopped there.".to_owned()),
+        Some(ComputerState::Refused { message, .. }) => Some(message.clone()),
+        None => None,
+    };
+    Some(match why {
+        Some(why) => format!("{name} is not connected. {why}"),
+        None => format!("{name} is not connected."),
+    })
+}
+
+fn network_words(mode: Option<DirectNetworkMode>) -> Option<&'static str> {
+    mode.map(|mode| match mode {
+        DirectNetworkMode::Off => "Off",
+        DirectNetworkMode::Direct { .. } => "Nearby",
+        DirectNetworkMode::Connect => "Anywhere",
+    })
 }
 
 impl SettingsPage {
-    pub(super) const ALL: [Self; 9] = [
+    pub(super) const ALL: [Self; 8] = [
         Self::Agents,
         Self::SourceControl,
         Self::Tools,
         Self::Sharing,
-        Self::Availability,
         Self::General,
         Self::Appearance,
         Self::Input,
@@ -121,7 +159,6 @@ impl SettingsPage {
             Self::SourceControl => "Source control",
             Self::Tools => "Tools",
             Self::Sharing => "Sharing",
-            Self::Availability => "Availability",
             Self::General => "General",
             Self::Appearance => "Appearance",
             Self::Input => "Input",
@@ -135,7 +172,6 @@ impl SettingsPage {
             Self::SourceControl => Glyph::GitBranch,
             Self::Tools => Glyph::Wrench,
             Self::Sharing => Glyph::ShareOut,
-            Self::Availability => Glyph::Server,
             Self::General => Glyph::Settings2,
             Self::Appearance => Glyph::Palette,
             Self::Input => Glyph::Keyboard,
@@ -145,11 +181,7 @@ impl SettingsPage {
 
     pub(super) fn section(self) -> Section {
         match self {
-            Self::Agents
-            | Self::SourceControl
-            | Self::Tools
-            | Self::Sharing
-            | Self::Availability => Section::Workspaces,
+            Self::Agents | Self::SourceControl | Self::Tools | Self::Sharing => Section::Workspaces,
             Self::General | Self::Appearance | Self::Input | Self::Advanced => Section::Personal,
         }
     }
@@ -207,7 +239,6 @@ impl SettingsPage {
                 "anywhere",
                 "cate connect",
             ],
-            Self::Availability => &["availability", "power", "stop", "sleep", "awake"],
             Self::General => &["notifications", "alerts", "quit", "warn", "confirm"],
             Self::Appearance => &[
                 "theme",
@@ -253,12 +284,10 @@ impl SettingsPage {
     }
 }
 
-/// The pages listed for `query`, in order; the workspaces' ones only with a
-/// workspace to read them from.
-pub(super) fn listed(query: &str, workspace: bool) -> Vec<SettingsPage> {
+/// The pages listed for `query`, in order.
+pub(super) fn listed(query: &str) -> Vec<SettingsPage> {
     SettingsPage::ALL
         .into_iter()
-        .filter(|page| workspace || page.section() == Section::Personal)
         // The Input page also answers for the names of its shortcuts.
         .filter(|page| {
             page.matches(query) || (*page == SettingsPage::Input && shortcuts::titled(query))
@@ -310,11 +339,8 @@ fn page_at(blocks: &[Block], index: usize) -> Option<SettingsPage> {
 }
 
 impl WorkspacesView {
-    /// Opens the settings window on `page`; a workspace's page needs one.
+    /// Opens the settings window on `page`.
     pub(super) fn open_settings(&mut self, page: SettingsPage, cx: &mut Context<Self>) {
-        if page.section() == Section::Workspaces && self.workspace_on_canvas().is_none() {
-            return;
-        }
         self.palette = None;
         self.whats_new_open = false;
         self.show_settings(Some(page), cx);
@@ -324,6 +350,7 @@ impl WorkspacesView {
     pub(super) fn show_settings(&mut self, page: Option<SettingsPage>, cx: &mut Context<Self>) {
         if page.is_none() {
             self.settings_search = None;
+            self.settings_computer = None;
         }
         self.settings_page = page;
         self.settings_scrolled = false;
@@ -333,43 +360,47 @@ impl WorkspacesView {
     /// The page the Settings shortcut shows: the one asked for last, else the
     /// first.
     pub(super) fn first_settings_page(&self) -> SettingsPage {
-        self.settings_page
-            .unwrap_or_else(|| listed("", self.workspace_on_canvas().is_some())[0])
+        self.settings_page.unwrap_or(SettingsPage::Agents)
     }
 
-    /// Keeps the runtime observed for what the pages show while the window is
-    /// open, and lets it go afterwards.
+    /// The computer whose pages show: the picked one, else the shown
+    /// workspace's, else this one.
+    fn settings_key(&self) -> String {
+        self.settings_computer
+            .clone()
+            .unwrap_or_else(|| match &self.snapshot.screen {
+                Screen::Workspace { folder, .. } => folder.computer_key(),
+                _ => THIS_COMPUTER.to_owned(),
+            })
+    }
+
+    fn computers(&self) -> Vec<ListedComputer> {
+        self.snapshot
+            .history
+            .sidebar
+            .iter()
+            .map(|one| one.computer.clone())
+            .collect()
+    }
+
+    /// The shown workspace when it is on the computer of the pages.
+    fn settings_workspace(&self) -> Option<DesktopWorkspace> {
+        match &self.snapshot.screen {
+            Screen::Workspace { folder, .. } if folder.computer_key() == self.settings_key() => {
+                Some(folder.clone())
+            }
+            _ => None,
+        }
+    }
+
+    /// Keeps the computer of the pages observed while the window is open.
     pub(super) fn observe_settings(&mut self, cx: &mut Context<Self>) {
-        let wanted = self
-            .settings_page
-            .and_then(|_| source(&self.snapshot.screen).cloned());
+        let wanted = self.settings_page.map(|_| self.settings_key());
         if wanted == self.settings_observed {
             return;
         }
-        let before = std::mem::replace(&mut self.settings_observed, wanted.clone());
-        for (folder, shown) in [(before, false), (wanted, true)] {
-            let Some(folder) = folder else { continue };
-            for viewer in [
-                SettingsViewer::Browser,
-                SettingsViewer::Cli,
-                SettingsViewer::Terminal,
-            ] {
-                self.request(
-                    Request::MachineSettings {
-                        folder: folder.clone(),
-                        intent: WorkspaceSettingsIntent::Show(viewer, shown),
-                    },
-                    cx,
-                );
-            }
-            self.request(
-                Request::Power {
-                    folder: folder.clone(),
-                    intent: PowerIntent::Show(shown),
-                },
-                cx,
-            );
-        }
+        self.settings_observed = wanted.clone();
+        self.request(Request::Computer(ComputerIntent::Show(wanted)), cx);
     }
 
     /// The body of every page that can show now.
@@ -380,57 +411,47 @@ impl WorkspacesView {
     ) -> Vec<(SettingsPage, AnyElement)> {
         let open = self.settings_page.is_some();
         let mut bodies = Vec::new();
-        if let Screen::Workspace {
-            folder,
-            share,
-            presence,
-            runtime_stop,
-            power,
-            workspace_settings,
-            github,
-            ..
-        } = &self.snapshot.screen
-        {
-            agent_settings::watch(self, open, folder);
-            github_account::watch(self, github, open, folder);
-            if !open {
-                return bodies;
-            }
-            let presence = presence
-                .as_ref()
-                .filter(|_| self.snapshot.ssh_prompt.is_none());
-            let agents = div()
-                .flex()
-                .flex_col()
-                .child(agent_settings::render(&self.snapshot.agents, folder, cx))
-                .child(cli_settings::render(workspace_settings, folder, cx))
-                .into_any_element();
-            bodies.push((SettingsPage::Agents, agents));
-            bodies.push((
-                SettingsPage::SourceControl,
-                github_account::render(github, folder, cx),
-            ));
-            let tools = workspace_settings::render_tools(
-                workspace_settings,
-                folder,
-                &mut self.workspace_settings_inputs,
-                window,
-                cx,
-            );
-            bodies.push((SettingsPage::Tools, tools));
-            bodies.push((SettingsPage::Sharing, sharing(folder, share.open, cx)));
-            if power.open {
-                let body = workspace_power::render(
-                    power,
-                    presence.map(|presence| &**presence),
-                    runtime_stop.is_some(),
-                    cx,
-                );
-                bodies.push((SettingsPage::Availability, body));
-            }
+        let folder = self.settings_workspace();
+        if let Screen::Workspace { folder: shown, .. } = &self.snapshot.screen {
+            agent_settings::watch(self, open && folder.is_some(), shown);
         }
         if !open {
             return bodies;
+        }
+        let key = self.settings_key();
+        let computers = self.computers();
+        let computer = computers.iter().find(|computer| computer.key == key);
+        let screen = self
+            .snapshot
+            .computer
+            .clone()
+            .filter(|screen| screen.key == key);
+        let waiting = not_connected(computer);
+        match screen.filter(|screen| waiting.is_none() && screen.settings.values().is_some()) {
+            Some(screen) => {
+                let agents = self.agents_page(&screen, folder.as_ref(), cx);
+                bodies.push((SettingsPage::Agents, agents));
+                bodies.push((
+                    SettingsPage::SourceControl,
+                    github_account::render(&screen.github, folder.as_ref(), cx),
+                ));
+                let tools = workspace_settings::render_tools(
+                    &screen.settings,
+                    &mut self.workspace_settings_inputs,
+                    window,
+                    cx,
+                );
+                bodies.push((SettingsPage::Tools, tools));
+                let network = computer.and_then(|computer| computer.network);
+                bodies.push((SettingsPage::Sharing, sharing(&key, network, cx)));
+            }
+            None => {
+                for page in SettingsPage::ALL {
+                    if page.section() == Section::Workspaces {
+                        bodies.push((page, unanswered(&key, waiting.as_deref(), cx)));
+                    }
+                }
+            }
         }
         bodies.push((SettingsPage::General, self.general_page(cx)));
         bodies.push((SettingsPage::Appearance, self.appearance_page(cx)));
@@ -442,10 +463,39 @@ impl WorkspacesView {
         bodies
     }
 
+    /// The computer's agent CLIs, and what agents may do there.
+    fn agents_page(
+        &self,
+        screen: &ComputerScreen,
+        folder: Option<&DesktopWorkspace>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut agents = match folder {
+            Some(_) => self.snapshot.agents.as_ref().clone(),
+            None => AgentSpawnScreen::default(),
+        };
+        let installed = |setups: &Vec<AgentSetup>| {
+            setups
+                .iter()
+                .filter(|setup| setup.installation != AgentInstallation::Missing)
+                .map(|setup| setup.provider)
+                .collect()
+        };
+        agents.agents = screen.agents.as_ref().map(installed);
+        agents.setups = screen.agents.clone();
+        agents.hooks = screen.settings.value("agentHookInjection").cloned();
+        agents.hooks_changing |= screen.settings.saving();
+        div()
+            .flex()
+            .flex_col()
+            .child(agent_settings::render(&agents, folder, cx))
+            .child(cli_settings::render(&screen.settings, cx))
+            .into_any_element()
+    }
+
     /// The settings window over the shown screen.
     pub(super) fn settings_overlay(
         &self,
-        folder: Option<&DesktopWorkspace>,
         page: SettingsPage,
         mut bodies: Vec<(SettingsPage, AnyElement)>,
         cx: &Context<Self>,
@@ -456,7 +506,7 @@ impl WorkspacesView {
             .as_ref()
             .map(|search| search.read(cx).value().trim().to_lowercase())
             .unwrap_or_default();
-        let shown = listed(&query, folder.is_some());
+        let shown = listed(&query);
         let blocks = column(&shown);
         if !self.settings_scrolled
             && let Some(index) = anchor(&blocks, page)
@@ -468,7 +518,9 @@ impl WorkspacesView {
         } else {
             page
         };
-        let place = place(folder);
+        let computers = self.computers();
+        let key = self.settings_key();
+        let several = computers.len() > 1;
         let mut navigation = div()
             .id("settings-navigation")
             .size_full()
@@ -538,17 +590,20 @@ impl WorkspacesView {
                     .pb_3()
                     .border_b_1()
                     .border_color(theme.border_subtle)
-                    .child(
+                    .child(if section == Section::Workspaces && several {
+                        computer_picker(&computers, &key, cx)
+                    } else {
                         div()
                             .text_size(ui_px(TEXT_LG))
                             .text_color(theme.text_primary)
                             .font_semibold()
-                            .child(section.title()),
-                    )
+                            .child(section.title())
+                            .into_any_element()
+                    })
                     .child(
                         design::read_text(
                             SharedString::from(format!("settings-section-{section:?}")),
-                            section.description(place),
+                            section.description(&place(&computers, &key)),
                         )
                         .mt_0p5()
                         .text_size(ui_px(TEXT_XS))
@@ -580,7 +635,7 @@ impl WorkspacesView {
                                 .py_3()
                                 .text_size(ui_px(TEXT_MD))
                                 .text_color(theme.text_muted)
-                                .child("Waiting for the workspace…")
+                                .child("Loading…")
                                 .into_any_element()
                         })))
                         .into_any_element()
@@ -615,27 +670,97 @@ impl WorkspacesView {
     }
 }
 
+/// The section's heading when this device knows several computers.
+fn computer_picker(
+    computers: &[ListedComputer],
+    key: &str,
+    cx: &Context<WorkspacesView>,
+) -> AnyElement {
+    let entity = cx.entity().downgrade();
+    div()
+        .flex()
+        .child(design::select(
+            "settings-computer",
+            "Computer",
+            computer_title(computers, key),
+            key.to_owned(),
+            computers
+                .iter()
+                .map(|computer| {
+                    let title = computer_title(computers, &computer.key);
+                    (computer.key.clone(), title.into())
+                })
+                .collect(),
+            move |key, _, cx| {
+                let _ = entity.update(cx, |view, cx| {
+                    view.settings_computer = Some(key);
+                    cx.notify();
+                });
+            },
+        ))
+        .into_any_element()
+}
+
+/// A page of a computer that has not answered: why, and what can be done.
+fn unanswered(key: &str, why: Option<&str>, cx: &Context<WorkspacesView>) -> AnyElement {
+    let Some(why) = why else {
+        return div()
+            .py_3()
+            .text_size(ui_px(TEXT_MD))
+            .child("Loading…")
+            .into_any_element();
+    };
+    let key = key.to_owned();
+    div()
+        .py_2()
+        .flex()
+        .items_center()
+        .gap_4()
+        .child(
+            div()
+                .flex_1()
+                .text_size(ui_px(TEXT_XS))
+                .child(why.to_owned()),
+        )
+        .when(why != "Connecting", |row| {
+            row.child(bind_button_action(
+                Button::new("settings-computer-retry")
+                    .small()
+                    .label("Retry"),
+                cx,
+                move |view, _, cx| view.request(Request::WakeComputer(key.clone()), cx),
+            ))
+        })
+        .into_any_element()
+}
+
 /// The Sharing page: who can connect is chosen in the share dialog.
-fn sharing(folder: &DesktopWorkspace, open: bool, cx: &Context<WorkspacesView>) -> AnyElement {
-    let folder = folder.clone();
+fn sharing(
+    key: &str,
+    network: Option<DirectNetworkMode>,
+    cx: &Context<WorkspacesView>,
+) -> AnyElement {
+    let key = key.to_owned();
+    let label = match network_words(network) {
+        Some(mode) => format!("Who can connect: {mode}"),
+        None => "Who can connect".to_owned(),
+    };
     div()
         .child(design::setting_row(
-            "Who can connect",
+            label,
             Some("Choose who can connect, pair a device and see your devices.".into()),
             bind_button_action(
                 Button::new("settings-share").small().label("Share…"),
                 cx,
                 move |view, _, cx| {
                     view.show_settings(None, cx);
-                    if !open {
-                        view.request(
-                            Request::Share {
-                                folder: folder.clone(),
-                                intent: ShareIntent::Toggle,
-                            },
-                            cx,
-                        );
-                    }
+                    view.request(
+                        Request::Computer(ComputerIntent::Share {
+                            key: Some(key.clone()),
+                            intent: ShareIntent::Toggle,
+                        }),
+                        cx,
+                    );
                 },
             ),
             cx,
@@ -649,12 +774,8 @@ mod tests {
     use SettingsPage as Page;
 
     #[test]
-    fn the_workspaces_pages_come_first_and_need_a_workspace() {
-        assert_eq!(listed("", true), SettingsPage::ALL);
-        assert_eq!(
-            listed("", false),
-            [Page::General, Page::Appearance, Page::Input, Page::Advanced]
-        );
+    fn the_computers_pages_come_first() {
+        assert_eq!(listed(""), SettingsPage::ALL);
         let titles: Vec<_> = SettingsPage::ALL.map(SettingsPage::title).into();
         assert_eq!(
             titles,
@@ -663,7 +784,6 @@ mod tests {
                 "Source control",
                 "Tools",
                 "Sharing",
-                "Availability",
                 "General",
                 "Appearance",
                 "Input",
@@ -678,7 +798,7 @@ mod tests {
 
     #[test]
     fn a_sections_first_page_scrolls_to_its_heading() {
-        let blocks = column(&listed("", true));
+        let blocks = column(&listed(""));
         assert_eq!(blocks[0], Block::Heading(Section::Workspaces));
         assert_eq!(anchor(&blocks, Page::Agents), Some(0));
         assert_eq!(anchor(&blocks, Page::SourceControl), Some(2));
@@ -689,6 +809,6 @@ mod tests {
         assert_eq!(anchor(&blocks, Page::General), Some(personal));
         assert_eq!(anchor(&blocks, Page::Appearance), Some(personal + 2));
         assert_eq!(page_at(&blocks, personal), Some(Page::General));
-        assert_eq!(anchor(&column(&listed("proxy", true)), Page::General), None);
+        assert_eq!(anchor(&column(&listed("proxy")), Page::General), None);
     }
 }

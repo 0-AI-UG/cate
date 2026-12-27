@@ -742,12 +742,11 @@ impl WorkspacesView {
     }
 
     /// Who can reach this computer and who is connected to it, which opens
-    /// Share. The dialog needs a workspace of this computer on the canvas.
+    /// Share. Not beside a workspace of another computer.
     fn share_computer_button(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let Screen::Workspace { folder, share, .. } = &self.snapshot.screen else {
-            return None;
-        };
-        if folder.computer_key() != cate_client::THIS_COMPUTER {
+        if let Screen::Workspace { folder, .. } = &self.snapshot.screen
+            && folder.computer_key() != cate_client::THIS_COMPUTER
+        {
             return None;
         }
         let this = (self.snapshot.history.sidebar.iter())
@@ -759,7 +758,7 @@ impl WorkspacesView {
             .map(|device| (device.name.clone(), true))
             .collect();
         Some(super::presence_chrome::share_computer(
-            this.and_then(|computer| computer.network).or(share.shared),
+            this.and_then(|computer| computer.network),
             &connected,
             cx,
         ))

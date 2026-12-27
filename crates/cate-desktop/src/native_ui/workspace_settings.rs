@@ -5,14 +5,15 @@
 //! through the optimistic client owner and roll back when the runtime refuses
 //! them.
 
+use super::computer_settings::ComputerIntent;
 use super::{WorkspacesView, bind_button_action, design, worker::Request};
 use crate::native_ui::design::ui_px;
 use cate_client::{MachineSettingEdit, MachineSettings, MachineSettingsUpdate, ReconnectState};
-use cate_desktop::{DesktopWorkspace, LocalReconnectSession};
+use cate_desktop::{ComputerLink, LocalReconnectSession};
 use cate_model::settings::SettingsTable;
 use cate_protocol::{
     RpcErrorCode,
-    runtime_rpc::{MachineSettingChange, MachineSettingsFeed},
+    runtime_rpc::{MachineSettingChange, MachineSettingsCursor, MachineSettingsFeed},
 };
 use gpui_kit::{
     AnyElement, Context, Entity, IntoElement, Window,
@@ -36,28 +37,59 @@ const CHANGED: &str = "Workspace settings changed outside Cate. Review them and 
 const SAVE_ERROR: &str = "The computer did not confirm the workspace setting.";
 const CLOSED: &str = "The connection closed before confirming the workspace setting.";
 
-/// A view that shows workspace settings.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum SettingsViewer {
-    Browser,
-    Cli,
-    Terminal,
-}
-
 #[derive(Clone)]
 pub(super) enum WorkspaceSettingsIntent {
-    Toggle(SettingsViewer),
-    /// Observes for the viewer, or lets go.
-    Show(SettingsViewer, bool),
+    /// The pages showing the settings opened or closed.
+    Show(bool),
     Set {
         key: &'static str,
         value: Value,
     },
 }
 
+/// What the settings are read and written over: a workspace's connection, or
+/// the settings window's link to a computer.
+pub(super) trait SettingsPort {
+    fn live(&self) -> bool;
+    fn observe(&mut self, after: Option<MachineSettingsCursor>) -> bool;
+    fn set(&mut self, change: &MachineSettingChange) -> bool;
+    /// The next reply and whether it answered an observation.
+    fn take(&mut self) -> Option<(Result<MachineSettingsFeed, cate_protocol::RpcError>, bool)>;
+}
+
+impl SettingsPort for LocalReconnectSession {
+    fn live(&self) -> bool {
+        matches!(self.state(), ReconnectState::Live { .. })
+    }
+    fn observe(&mut self, after: Option<MachineSettingsCursor>) -> bool {
+        self.observe_machine_settings(after)
+    }
+    fn set(&mut self, change: &MachineSettingChange) -> bool {
+        self.set_machine_setting(change)
+    }
+    fn take(&mut self) -> Option<(Result<MachineSettingsFeed, cate_protocol::RpcError>, bool)> {
+        self.take_machine_settings_reply()
+    }
+}
+
+impl SettingsPort for ComputerLink {
+    fn live(&self) -> bool {
+        true
+    }
+    fn observe(&mut self, after: Option<MachineSettingsCursor>) -> bool {
+        self.observe_machine_settings(after)
+    }
+    fn set(&mut self, change: &MachineSettingChange) -> bool {
+        self.set_machine_setting(change)
+    }
+    fn take(&mut self) -> Option<(Result<MachineSettingsFeed, cate_protocol::RpcError>, bool)> {
+        self.take_machine_settings_reply()
+    }
+}
+
 #[derive(Clone, Default, PartialEq)]
 pub(super) struct WorkspaceSettingsScreen {
-    viewers: std::collections::BTreeSet<SettingsViewer>,
+    open: bool,
     /// Runtime values with a pending edit on top; `None` before the first
     /// snapshot.
     values: Option<Map<String, Value>>,
@@ -66,14 +98,6 @@ pub(super) struct WorkspaceSettingsScreen {
 }
 
 impl WorkspaceSettingsScreen {
-    pub(super) fn viewing(&self, viewer: SettingsViewer) -> bool {
-        self.viewers.contains(&viewer)
-    }
-
-    fn open(&self) -> bool {
-        !self.viewers.is_empty()
-    }
-
     pub(super) fn values(&self) -> Option<&Map<String, Value>> {
         self.values.as_ref()
     }
@@ -120,25 +144,20 @@ impl WorkspaceSettingsOwner {
 
     pub(super) fn act(
         &mut self,
-        client: Option<&mut LocalReconnectSession>,
+        client: Option<&mut dyn SettingsPort>,
         intent: WorkspaceSettingsIntent,
     ) {
         match intent {
-            WorkspaceSettingsIntent::Show(viewer, shown) => {
-                if self.screen.viewing(viewer) != shown {
-                    self.act(client, WorkspaceSettingsIntent::Toggle(viewer));
+            WorkspaceSettingsIntent::Show(shown) => {
+                if self.screen.open != shown {
+                    self.screen.open = shown;
+                    self.screen.error = None;
+                    self.retry = None;
                 }
-            }
-            WorkspaceSettingsIntent::Toggle(viewer) => {
-                if !self.screen.viewers.remove(&viewer) {
-                    self.screen.viewers.insert(viewer);
-                }
-                self.screen.error = None;
-                self.retry = None;
             }
             WorkspaceSettingsIntent::Set { key, value } => {
                 let Some(client) = client.filter(|_| {
-                    self.screen.open() && self.pending.is_none() && self.settings.is_ready()
+                    self.screen.open && self.pending.is_none() && self.settings.is_ready()
                 }) else {
                     return;
                 };
@@ -152,7 +171,7 @@ impl WorkspaceSettingsOwner {
                     key: edit.key.clone(),
                     value: edit.value.clone(),
                 };
-                if client.set_machine_setting(&change) {
+                if client.set(&change) {
                     self.pending = Some(edit);
                     self.screen.error = None;
                 } else {
@@ -164,22 +183,20 @@ impl WorkspaceSettingsOwner {
         }
     }
 
-    pub(super) fn reconcile(&mut self, client: Option<&mut LocalReconnectSession>) {
-        let Some(client) =
-            client.filter(|client| matches!(client.state(), ReconnectState::Live { .. }))
-        else {
-            if self.pending.is_some() && self.screen.open() {
+    pub(super) fn reconcile(&mut self, client: Option<&mut dyn SettingsPort>) {
+        let Some(client) = client.filter(|client| client.live()) else {
+            if self.pending.is_some() && self.screen.open {
                 self.screen.error = Some(CLOSED);
             }
             self.reset();
             return;
         };
-        if let Some((reply, observed)) = client.take_machine_settings_reply() {
+        if let Some((reply, observed)) = client.take() {
             self.receive(reply, observed);
         }
         if self.pending.is_none() && self.retry.is_none_or(|retry| retry <= Instant::now()) {
             self.retry = None;
-            client.observe_machine_settings(self.settings.cursor());
+            client.observe(self.settings.cursor());
         }
         self.publish();
     }
@@ -258,23 +275,14 @@ fn text_input(
 
 fn send(
     view: &mut WorkspacesView,
-    folder: &DesktopWorkspace,
     intent: WorkspaceSettingsIntent,
     cx: &mut Context<WorkspacesView>,
 ) {
-    view.request(
-        Request::MachineSettings {
-            folder: folder.clone(),
-            intent,
-        },
-        cx,
-    );
+    view.request(Request::Computer(ComputerIntent::Settings(intent)), cx)
 }
 
-/// The search engine's row of the Tools page.
 fn search_engine(
     screen: &WorkspaceSettingsScreen,
-    folder: &DesktopWorkspace,
     cx: &mut Context<WorkspacesView>,
 ) -> gpui_kit::Div {
     let current = screen
@@ -283,7 +291,6 @@ fn search_engine(
         .unwrap_or_default();
     let search = choice(
         screen,
-        folder,
         "workspace-browser-search-engine",
         "Search engine",
         "browserSearchEngine",
@@ -307,7 +314,6 @@ fn search_engine(
 /// The Tools page: the terminal shell and the search engine.
 pub(super) fn render_tools(
     screen: &WorkspaceSettingsScreen,
-    folder: &DesktopWorkspace,
     inputs: &mut WorkspaceSettingsInputs,
     window: &mut Window,
     cx: &mut Context<WorkspacesView>,
@@ -316,14 +322,13 @@ pub(super) fn render_tools(
         inputs.shell = None;
         return div()
             .text_sm()
-            .child(screen.error.unwrap_or("Waiting for workspace settings…"))
+            .child(screen.error.unwrap_or("Loading…"))
             .into_any_element();
     };
     let shell = shell.to_owned();
     let shell_state = text_input(&mut inputs.shell, &shell, window, cx);
     let entered_shell_path = entered_shell(&shell_state.read(cx).value());
     let apply_shell = {
-        let folder = folder.clone();
         let state = shell_state.clone();
         bind_button_action(
             Button::new("workspace-default-shell-apply")
@@ -340,7 +345,6 @@ pub(super) fn render_tools(
                 if let Some(path) = entered_shell(&state.read(cx).value()) {
                     send(
                         view,
-                        &folder,
                         WorkspaceSettingsIntent::Set {
                             key: "defaultShellPath",
                             value: json!(path),
@@ -373,7 +377,7 @@ pub(super) fn render_tools(
                 .child(apply_shell),
             cx,
         ))
-        .child(search_engine(screen, folder, cx))
+        .child(search_engine(screen, cx))
         .when_some(screen.error, |page, error| {
             page.child(div().text_sm().child(error))
         })
@@ -392,7 +396,6 @@ fn entered_shell(value: &str) -> Option<String> {
 #[allow(clippy::too_many_arguments)]
 fn choice(
     screen: &WorkspaceSettingsScreen,
-    folder: &DesktopWorkspace,
     id: &'static str,
     label: &'static str,
     key: &'static str,
@@ -405,7 +408,6 @@ fn choice(
         .find(|(value, _)| *value == current)
         .map_or(current.to_owned(), |(_, label)| (*label).to_owned());
     let entity = cx.entity().downgrade();
-    let folder = folder.clone();
     design::select(
         id,
         label,
@@ -419,7 +421,6 @@ fn choice(
             let _ = entity.update(cx, |view, cx| {
                 send(
                     view,
-                    &folder,
                     WorkspaceSettingsIntent::Set {
                         key,
                         value: json!(value),
@@ -461,7 +462,7 @@ mod tests {
     fn a_confirmed_shell_edit_stays_and_a_refused_one_rolls_back() {
         let epoch = EpochId::new("workspace-settings").unwrap();
         let mut owner = WorkspaceSettingsOwner::default();
-        owner.screen.viewers.insert(SettingsViewer::Browser);
+        owner.screen.open = true;
         owner.receive(Ok(snapshot(&epoch, 2, "")), true);
         owner.publish();
         assert_eq!(owner.screen().value("defaultShellPath"), Some(&json!("")));
@@ -507,10 +508,7 @@ mod tests {
     fn workspace_settings_project_the_attached_value_and_clear_on_detach() {
         let epoch = EpochId::new("workspace-settings").unwrap();
         let mut owner = WorkspaceSettingsOwner::default();
-        owner.act(
-            None,
-            WorkspaceSettingsIntent::Toggle(SettingsViewer::Browser),
-        );
+        owner.act(None, WorkspaceSettingsIntent::Show(true));
         assert_eq!(owner.settings.get("cliEnabled"), Some(json!(true)));
         assert_eq!(owner.screen().value("cliEnabled"), None);
 
@@ -559,7 +557,7 @@ mod tests {
         assert_eq!(entered_shell("   "), Some(String::new()));
         let epoch = EpochId::new("workspace-shell").unwrap();
         let mut owner = WorkspaceSettingsOwner::default();
-        owner.screen.viewers.insert(SettingsViewer::Terminal);
+        owner.screen.open = true;
         owner.receive(Ok(snapshot(&epoch, 1, "")), true);
         owner.publish();
         assert_eq!(owner.screen().value("defaultShellPath"), Some(&json!("")));
@@ -587,26 +585,6 @@ mod tests {
             owner.screen().value("defaultShellPath"),
             Some(&json!("/bin/zsh"))
         );
-    }
-
-    #[test]
-    fn the_observation_lasts_while_any_viewer_is_open() {
-        let mut owner = WorkspaceSettingsOwner::default();
-        owner.act(
-            None,
-            WorkspaceSettingsIntent::Toggle(SettingsViewer::Browser),
-        );
-        owner.act(None, WorkspaceSettingsIntent::Toggle(SettingsViewer::Cli));
-        assert!(owner.screen().viewing(SettingsViewer::Browser));
-        owner.act(
-            None,
-            WorkspaceSettingsIntent::Toggle(SettingsViewer::Browser),
-        );
-        assert!(!owner.screen().viewing(SettingsViewer::Browser));
-        assert!(owner.screen().viewing(SettingsViewer::Cli));
-        assert!(owner.screen().open());
-        owner.act(None, WorkspaceSettingsIntent::Toggle(SettingsViewer::Cli));
-        assert!(!owner.screen().open());
     }
 
     #[test]

@@ -7,9 +7,10 @@ use crate::{
 };
 use cate_foundation::paths::WorkspacePaths;
 use cate_protocol::{
-    ClientDeclaration, Compatibility, RpcMethod, VersionInfo, runtime_rpc, workspaces_rpc as rpc,
+    ClientDeclaration, Compatibility, Message, Reply, RpcError, RpcMethod, VersionInfo,
+    runtime_rpc, workspaces_rpc as rpc,
 };
-use cate_transport::{FrameReader, FrameWriter, LocalClientStream, NegotiatedConnection};
+use cate_transport::{Frame, FrameReader, FrameWriter, LocalClientStream, NegotiatedConnection};
 use std::{
     io,
     path::{Path, PathBuf},
@@ -124,6 +125,46 @@ impl MachineControl {
                 "the engine of this computer does not offer this",
             )
         })
+    }
+
+    /// Sends one request and returns the computer's answer, a refusal included.
+    pub(crate) async fn exchange(
+        &mut self,
+        message: Message,
+        timeout_ms: u32,
+    ) -> io::Result<Reply> {
+        let Message::Request { id, .. } = &message else {
+            return Err(io::Error::from(io::ErrorKind::InvalidInput));
+        };
+        let id = *id;
+        let answer = async {
+            self.write.enqueue(&Frame::Control(message))?;
+            self.write.flush().await?;
+            match self.read.next_frame().await? {
+                Some(Frame::Control(Message::Response { id: of, reply })) if of == id => Ok(reply),
+                _ => Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "the computer did not answer the request",
+                )),
+            }
+        };
+        tokio::time::timeout(Duration::from_millis(u64::from(timeout_ms)), answer)
+            .await
+            .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))?
+    }
+
+    /// The method's answer, keeping why the computer refused.
+    pub(crate) async fn ask<M: RpcMethod>(
+        &mut self,
+        params: &M::Params,
+    ) -> io::Result<Result<M::Output, RpcError>> {
+        let id = self.next;
+        self.next += 1;
+        let message = M::request(id, params).map_err(io::Error::other)?;
+        match self.exchange(message, M::SPEC.timeout_ms).await? {
+            Reply::Ok(value) => M::decode_output(value).map(Ok).map_err(io::Error::other),
+            Reply::Error(error) => Ok(Err(error)),
+        }
     }
 
     /// End on purpose, so a daemon nothing else holds does not wait.

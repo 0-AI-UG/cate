@@ -42,32 +42,30 @@ fn device_settings_are_still_available_after_leaving_a_workspace() {
         settings(welcome_sections(&[workspace])),
         "Welcome should retain the Settings command"
     );
-    assert!(!listed("", false).is_empty());
+    assert!(!listed("").is_empty());
 }
 
 #[test]
 fn opening_settings_without_a_section_shows_the_first_page() {
-    assert_eq!(listed("", true)[0], SettingsPage::Agents);
-    assert_eq!(listed("", false)[0], SettingsPage::General);
+    assert_eq!(listed("")[0], SettingsPage::Agents);
 }
 
 #[test]
 fn settings_search_filters_unmatched_device_pages_and_groups() {
-    assert_eq!(listed("notif", true), [SettingsPage::General]);
-    assert_eq!(listed("proxy", true), [SettingsPage::Advanced]);
+    assert_eq!(listed("notif"), [SettingsPage::General]);
+    assert_eq!(listed("proxy"), [SettingsPage::Advanced]);
 }
 
 #[test]
 fn settings_search_leads_from_another_page_to_a_matching_shortcut() {
-    assert_eq!(listed("rename panel", false), [SettingsPage::Input]);
-    assert!(listed("rename panels", false).is_empty());
+    assert_eq!(listed("rename panel"), [SettingsPage::Input]);
+    assert!(listed("rename panels").is_empty());
 }
 
 #[test]
-fn providers_setup_navigation_is_available_only_to_workspace_settings() {
-    assert!(listed("providers", false).is_empty());
+fn providers_setup_navigation_finds_the_computers_pages() {
     assert_eq!(
-        listed("providers", true),
+        listed("providers"),
         // "source control providers", as in Electron.
         [SettingsPage::Agents, SettingsPage::SourceControl]
     );

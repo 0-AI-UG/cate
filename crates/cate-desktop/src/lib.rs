@@ -63,6 +63,8 @@ pub use app::{OpenConnection, OpenSharing, OpenWorkspace, OpenWorkspaces};
 #[cfg(unix)]
 pub use app::{ShortcutPreferences, StoredShortcut};
 #[cfg(unix)]
+mod computer_link;
+#[cfg(unix)]
 mod computers;
 #[cfg(unix)]
 pub use computers::{ComputerList, ComputerRoute, SidebarComputer, machine_key};
@@ -130,6 +132,8 @@ pub use runtime_shell::RuntimeShell;
 mod workspace_host;
 #[cfg(unix)]
 pub use cate_transport::{NetworkWorkspaceEndpoint, WorkspaceRelay, WorkspaceRendezvous};
+#[cfg(unix)]
+pub use computer_link::ComputerLink;
 #[cfg(unix)]
 pub use device_identity::{DeviceIdentity, DeviceIdentityError};
 #[cfg(unix)]

@@ -1,5 +1,6 @@
 use super::*;
-use crate::native_ui::workspace_share::Access;
+use crate::native_ui::computer_settings::ComputerIntent;
+use crate::native_ui::workspace_share::{Access, ShareIntent, ShareScreen};
 use cate_desktop::{DeviceIdentity, join_direct_workspace, parse_direct_invitation};
 use cate_protocol::{Message, Reply, RpcMethod, pairing::format_direct_device_key, runtime_rpc};
 use cate_test_support::TestRun;
@@ -44,6 +45,7 @@ async fn desktop_share_pairs_and_revokes_a_device_through_the_live_runtime() {
             ssh_prompt_root: root.clone(),
             ssh_scope: None,
             ssh_releases: None,
+            computer: Default::default(),
             exports: None,
             updates,
             closing,
@@ -73,15 +75,11 @@ async fn desktop_share_pairs_and_revokes_a_device_through_the_live_runtime() {
                 .unwrap();
 
             let send = |intent| {
-                requests.send(Request::Share {
-                    folder: folder.clone(),
+                requests.send(Request::Computer(ComputerIntent::Share {
+                    key: Some(folder.computer_key()),
                     intent,
-                })
+                }))
             };
-            // A row says who can join while Share is closed.
-            let closed = wait_share(&mut snapshots, |share| share.shared.is_some()).await;
-            assert!(!closed.open);
-            assert_eq!(closed.shared, Some(runtime_rpc::DirectNetworkMode::Off));
             send(ShareIntent::Toggle).await.unwrap();
             let off = wait_share(&mut snapshots, |share| {
                 share.open && share.network.as_ref().is_some_and(|network| network.can_change)
@@ -111,7 +109,6 @@ async fn desktop_share_pairs_and_revokes_a_device_through_the_live_runtime() {
             let network = shown.network.as_ref().unwrap();
             assert_eq!(network.bound, Some(direct_address));
             assert_eq!(network.mode, runtime_rpc::DirectNetworkMode::Direct { bind: direct_address });
-            assert_eq!(shown.shared, Some(network.mode));
             assert_eq!(shown.current(), Some(Access::Nearby));
             assert!(shown.error.is_none());
             let scope = shown.scope.clone();
@@ -364,17 +361,22 @@ async fn desktop_share_pairs_and_revokes_a_device_through_the_live_runtime() {
     .unwrap();
 }
 
+/// Share as the worker shows it; closed, there is none.
 async fn wait_share(
     snapshots: &mut watch::Receiver<Snapshot>,
     predicate: impl Fn(&ShareScreen) -> bool,
 ) -> Arc<ShareScreen> {
-    let snapshot = snapshots.wait_for(|snapshot| {
-        matches!(&snapshot.screen, Screen::Workspace { share, .. } if predicate(share))
-    }).await.unwrap();
-    let Screen::Workspace { share, .. } = &snapshot.screen else {
-        unreachable!()
+    let shown = |snapshot: &Snapshot| {
+        snapshot
+            .computer
+            .as_ref()
+            .map_or_else(ShareScreen::default, |computer| computer.share.clone())
     };
-    Arc::clone(share)
+    let snapshot = snapshots
+        .wait_for(|snapshot| predicate(&shown(snapshot)))
+        .await
+        .unwrap();
+    Arc::new(shown(&snapshot))
 }
 
 #[tokio::test]
@@ -449,6 +451,7 @@ async fn the_desktop_share_request_opens_private_workspace_controls_without_swit
                 ssh_prompt_root: root,
                 ssh_scope: None,
                 ssh_releases: None,
+                computer: Default::default(),
                 exports: None,
                 updates,
                 closing,
@@ -496,10 +499,10 @@ async fn the_desktop_share_request_opens_private_workspace_controls_without_swit
                 wait_share(&mut snapshots, |share| !share.open).await;
                 for requested in [DesktopWorkspace::Local(other), folder.clone()] {
                     requests
-                        .send(Request::Share {
-                            folder: requested,
+                        .send(Request::Computer(ComputerIntent::Share {
+                            key: Some(requested.computer_key()),
                             intent: ShareIntent::Toggle,
-                        })
+                        }))
                         .await
                         .unwrap();
                 }
@@ -521,20 +524,20 @@ async fn the_desktop_share_request_opens_private_workspace_controls_without_swit
                 assert_eq!(snapshots.borrow().history.listed, listed);
 
                 requests
-                    .send(Request::Share {
-                        folder: folder.clone(),
+                    .send(Request::Computer(ComputerIntent::Share {
+                        key: Some(folder.computer_key()),
                         intent: ShareIntent::Toggle,
-                    })
+                    }))
                     .await
                     .unwrap();
                 wait_share(&mut snapshots, |share| !share.open).await;
                 assert_eq!(document_attachment(&snapshots.borrow().screen), attachment);
 
                 requests
-                    .send(Request::Share {
-                        folder: folder.clone(),
+                    .send(Request::Computer(ComputerIntent::Share {
+                        key: Some(folder.computer_key()),
                         intent: ShareIntent::Toggle,
-                    })
+                    }))
                     .await
                     .unwrap();
                 wait_share(&mut snapshots, |share| share.open).await;
@@ -556,10 +559,7 @@ async fn the_desktop_share_request_opens_private_workspace_controls_without_swit
                     .wait_for(|state| document_attachment(&state.screen).is_some())
                     .await
                     .unwrap();
-                let Screen::Workspace { share, .. } = &reopened.screen else {
-                    unreachable!();
-                };
-                assert!(!share.open);
+                assert!(reopened.computer.as_ref().is_none_or(|it| !it.share.open));
                 assert_eq!(reopened.history.listed, [folder]);
                 shutdown.send_replace(true);
             };

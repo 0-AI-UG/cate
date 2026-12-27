@@ -97,6 +97,7 @@ async fn workspace_worker_copies_binary_file_between_selected_workspaces() {
                 ssh_prompt_root: fixture.root().to_owned(),
                 ssh_scope: None,
                 ssh_releases: None,
+                computer: Default::default(),
                 exports: None,
                 updates,
                 closing,

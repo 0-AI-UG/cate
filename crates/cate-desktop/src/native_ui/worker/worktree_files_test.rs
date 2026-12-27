@@ -697,6 +697,7 @@ async fn with_worker<F: Future<Output = ()> + Send + 'static>(
                 ssh_prompt_root: root.clone(),
                 ssh_scope: None,
                 ssh_releases: None,
+                computer: Default::default(),
                 exports: None,
                 updates,
                 closing,

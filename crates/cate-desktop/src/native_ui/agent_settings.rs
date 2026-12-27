@@ -7,12 +7,14 @@ use super::{
     WorkspacesView,
     agent_spawn::{AgentSpawnScreen, SetupRun, agent_logo},
     bind_button_action,
+    computer_settings::ComputerIntent,
     design::{self, ActiveCateTheme, Tipped, metrics},
     worker::Request,
+    workspace_settings::WorkspaceSettingsIntent,
 };
 use crate::native_ui::design::ui_px;
 use cate_desktop::DesktopWorkspace;
-use cate_model::{AgentApprovalMode, AgentHookMode, AgentProvider, PanelId};
+use cate_model::{AgentApprovalMode, AgentHookMode, AgentProvider, PanelId, with_agent_hook_mode};
 use cate_protocol::terminal_rpc::{
     AgentApproval, AgentInstallation, AgentSetup, AgentSetupAction, AgentSignIn,
 };
@@ -209,9 +211,11 @@ impl WorkspacesView {
 }
 
 /// The Agents section of the Providers settings page.
+/// `folder` is the shown workspace when it is on the computer: installing,
+/// signing in and Codex's approvals need one there.
 pub(super) fn render(
     screen: &AgentSpawnScreen,
-    folder: &DesktopWorkspace,
+    folder: Option<&DesktopWorkspace>,
     cx: &mut Context<WorkspacesView>,
 ) -> AnyElement {
     let theme = cx.cate().app.clone();
@@ -245,17 +249,21 @@ pub(super) fn render(
         };
         let mut actions = Vec::new();
         if let Some(run) = running.or(failed) {
-            let (folder, panel) = (folder.clone(), run.panel.clone());
+            let (folder, panel) = (folder.cloned(), run.panel.clone());
             actions.push(bind_button_action(
                 design::button(
                     SharedString::from(format!("agent-setup-open-{}", provider.as_str())),
                     "Open setup terminal",
                 ),
                 cx,
-                move |view, window, cx| view.open_setup_terminal(&folder, &panel, window, cx),
+                move |view, window, cx| {
+                    if let Some(folder) = &folder {
+                        view.open_setup_terminal(folder, &panel, window, cx)
+                    }
+                },
             ));
         }
-        if running.is_some() {
+        if let (true, Some(folder)) = (running.is_some(), folder) {
             let folder = folder.clone();
             actions.push(bind_button_action(
                 design::button(
@@ -273,16 +281,18 @@ pub(super) fn render(
                 },
             ));
         } else if let Some((action, label)) = setup_action(installed, setup) {
-            let folder = folder.clone();
+            let folder = folder.cloned();
             actions.push(bind_button_action(
                 design::button(
                     SharedString::from(format!("agent-setup-{}", provider.as_str())),
                     label,
                 )
-                .disabled(screen.setup.is_some() || screen.starting.is_some()),
+                .disabled(folder.is_none() || screen.setup.is_some() || screen.starting.is_some()),
                 cx,
                 move |view, window, cx| {
-                    view.start_agent_setup(&folder, provider, action, window, cx)
+                    if let Some(folder) = &folder {
+                        view.start_agent_setup(folder, provider, action, window, cx)
+                    }
                 },
             ));
         }
@@ -296,7 +306,8 @@ pub(super) fn render(
             move |_, _, cx| cx.open_url(download_url(provider)),
         ));
         let integration = {
-            let folder = folder.clone();
+            let folder = folder.cloned();
+            let hooks = screen.hooks.clone();
             let entity = cx.entity().downgrade();
             Switch::new(SharedString::from(format!(
                 "agent-hooks-{}",
@@ -311,17 +322,22 @@ pub(super) fn render(
                 } else {
                     AgentHookMode::Off
                 };
-                let folder = folder.clone();
-                let _ = entity.update(cx, |view, cx| {
-                    view.request(
-                        Request::AgentHookMode {
-                            folder,
-                            provider,
-                            mode,
-                        },
-                        cx,
-                    );
-                });
+                // A shown workspace of the computer offers the agent at once.
+                let request = match (&folder, &hooks) {
+                    (Some(folder), _) => Request::AgentHookMode {
+                        folder: folder.clone(),
+                        provider,
+                        mode,
+                    },
+                    (None, Some(hooks)) => {
+                        Request::Computer(ComputerIntent::Settings(WorkspaceSettingsIntent::Set {
+                            key: "agentHookInjection",
+                            value: with_agent_hook_mode(hooks, provider, mode),
+                        }))
+                    }
+                    (None, None) => return,
+                };
+                let _ = entity.update(cx, |view, cx| view.request(request, cx));
             })
         };
         div()
@@ -424,6 +440,17 @@ pub(super) fn render(
             ))
         })
         .child(design::card(cx).children(rows))
+        .when(folder.is_none() && screen.agents.is_some(), |page| {
+            page.child(
+                design::read_text(
+                    "agent-settings-no-workspace",
+                    "Open a workspace on the computer to install an agent or sign in: both run in a terminal there.",
+                )
+                .py_2()
+                .text_size(ui_px(metrics::TEXT_XS))
+                .text_color(theme.text_muted),
+            )
+        })
         .into_any_element()
 }
 

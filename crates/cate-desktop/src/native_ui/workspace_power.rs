@@ -1,29 +1,19 @@
-use super::{WorkspacesView, design, worker::PresenceScreen};
 use cate_client::ReconnectState;
 use cate_desktop::LocalReconnectSession;
-use cate_protocol::{
-    RpcErrorCode,
-    runtime_rpc::{KeepAwake, LidState, PowerChange, PowerSnapshot, RuntimeMachine},
-};
-use gpui_kit::{AnyElement, Context, IntoElement, component::ActiveTheme, div, prelude::*};
+use cate_protocol::runtime_rpc::{KeepAwake, LidState, PowerChange, PowerSnapshot, RuntimeMachine};
 use std::{sync::Arc, time::Duration};
 use tokio::time::Instant;
 
 const RETRY_DELAY: Duration = Duration::from_secs(1);
-const READ_ERROR: &str = "Could not read workspace power status. Retrying…";
 
 #[derive(Default, Clone, PartialEq, Eq)]
 pub(super) struct PowerScreen {
-    pub open: bool,
     snapshot: Option<Arc<PowerSnapshot>>,
     updating: bool,
     /// A keep-awake request is under way.
     requesting: bool,
     /// The last keep-awake request did not go through.
     request_failed: bool,
-    error: Option<&'static str>,
-    /// The connected runtime's Cate version.
-    version: Option<String>,
     /// The computer it runs on, once it answered.
     machine: Option<RuntimeMachine>,
 }
@@ -65,12 +55,9 @@ impl KeepAwakeStatus {
 }
 
 pub(super) enum PowerIntent {
-    /// Observes for the page, or lets go.
-    Show(bool),
-    Toggle,
     /// Legacy `toggleKeepAwake` (Option-Command-K): reads the current
     /// status, then turns a manual request off or keeps the machine awake
-    /// until the runtime stops, whether or not the popover is open.
+    /// until the runtime stops,
     ToggleKeepAwake,
     /// The keep-awake flyout (legacy `KeepAwakeButton` durations): reads
     /// the current status, then requests `mode`, with or without the
@@ -115,22 +102,6 @@ impl WorkspacePower {
 
     pub(super) fn act(&mut self, client: Option<&mut LocalReconnectSession>, intent: PowerIntent) {
         match intent {
-            PowerIntent::Show(shown) => {
-                if self.screen.open != shown {
-                    self.act(client, PowerIntent::Toggle);
-                }
-            }
-            PowerIntent::Toggle => {
-                self.screen.open = !self.screen.open;
-                self.screen.snapshot = None;
-                self.screen.error = None;
-                self.retry = None;
-                // Both sides read afresh: the closed side keeps observing
-                // for the keep-awake indicator.
-                if let Some(client) = client {
-                    client.cancel_power_observation();
-                }
-            }
             PowerIntent::ToggleKeepAwake | PowerIntent::SetKeepAwake(_) => {
                 if self.toggle == KeepAwakeToggle::Idle {
                     self.screen.request_failed = false;
@@ -155,13 +126,6 @@ impl WorkspacePower {
         self.screen.requesting = self.toggle != KeepAwakeToggle::Idle || self.screen.updating;
     }
 
-    /// The version the connected runtime runs.
-    pub(super) fn set_version(&mut self, client: Option<&LocalReconnectSession>) {
-        self.screen.version = client
-            .and_then(|client| client.session().peer_version())
-            .map(|version| version.product.clone());
-    }
-
     pub(super) fn set_machine(&mut self, machine: Option<&RuntimeMachine>) {
         if self.screen.machine.as_ref() != machine {
             self.screen.machine = machine.cloned();
@@ -175,73 +139,17 @@ impl WorkspacePower {
             self.screen.snapshot = None;
             self.screen.request_failed |=
                 self.toggle != KeepAwakeToggle::Idle || self.screen.updating;
+            self.screen.updating = false;
             self.toggle = KeepAwakeToggle::Idle;
             self.switch = None;
-            if std::mem::take(&mut self.screen.updating) && self.screen.open {
-                self.screen.error = Some("The connection closed before confirming the change.");
-            }
             self.retry = None;
             return;
         };
         let reply = client.take_power_reply();
-        if !self.screen.open {
-            // Closed, the status stays observed for the keep-awake indicator.
-            if let Some(reply) = reply {
-                let changing = std::mem::take(&mut self.screen.updating)
-                    || self.toggle == KeepAwakeToggle::Changing;
-                self.toggle = match self.toggle {
-                    KeepAwakeToggle::Reading => KeepAwakeToggle::Requested,
-                    KeepAwakeToggle::Changing => KeepAwakeToggle::Idle,
-                    toggle => toggle,
-                };
-                match reply {
-                    Ok(snapshot) => {
-                        self.screen.snapshot = Some(Arc::new(snapshot));
-                    }
-                    _ => {
-                        self.screen.request_failed |= changing;
-                        self.screen.snapshot = None;
-                        self.retry = Some(Instant::now() + RETRY_DELAY);
-                    }
-                }
-            }
-            if self.toggle == KeepAwakeToggle::Idle
-                && let Some(switch) = self.switch
-                && send(client, switch)
-            {
-                self.switch = None;
-                self.toggle = KeepAwakeToggle::Changing;
-            } else if self.toggle == KeepAwakeToggle::Requested {
-                // A known status changes at once; otherwise read it first.
-                let target = self.target;
-                match self
-                    .screen
-                    .snapshot
-                    .as_deref()
-                    .map(|snapshot| requested(snapshot, target))
-                {
-                    Some(Some(change)) if client.change_power(&change) => {
-                        self.toggle = KeepAwakeToggle::Changing;
-                    }
-                    Some(None) => self.toggle = KeepAwakeToggle::Idle,
-                    Some(Some(_)) => {}
-                    None if client.observe_power(None) => {
-                        self.toggle = KeepAwakeToggle::Reading;
-                    }
-                    None => {}
-                }
-            } else if self.toggle == KeepAwakeToggle::Idle
-                && self.retry.is_none_or(|retry| retry <= Instant::now())
-            {
-                self.retry = None;
-                client.observe_power(self.screen.snapshot.as_deref().map(PowerSnapshot::cursor));
-            }
-            return;
-        }
+        // The status stays observed for the keep-awake indicator.
         if let Some(reply) = reply {
-            let updating = std::mem::take(&mut self.screen.updating);
-            // Opening the popover adopts a closed-popover read; a change
-            // answered here needs nothing more.
+            let changing = std::mem::take(&mut self.screen.updating)
+                || self.toggle == KeepAwakeToggle::Changing;
             self.toggle = match self.toggle {
                 KeepAwakeToggle::Reading => KeepAwakeToggle::Requested,
                 KeepAwakeToggle::Changing => KeepAwakeToggle::Idle,
@@ -250,54 +158,44 @@ impl WorkspacePower {
             match reply {
                 Ok(snapshot) => {
                     self.screen.snapshot = Some(Arc::new(snapshot));
-                    if updating || self.screen.error == Some(READ_ERROR) {
-                        self.screen.error = None;
-                    }
-                }
-                Err(error) if updating => {
-                    self.screen.request_failed = true;
-                    self.screen.snapshot = None;
-                    self.screen.error = Some(if error.code == RpcErrorCode::Conflict {
-                        "Power settings changed. Review the current status and try again."
-                    } else {
-                        "The computer did not confirm the keep-awake change."
-                    });
                 }
                 _ => {
+                    self.screen.request_failed |= changing;
                     self.screen.snapshot = None;
-                    self.screen.error = Some(READ_ERROR);
                     self.retry = Some(Instant::now() + RETRY_DELAY);
                 }
             }
         }
-        if self.toggle == KeepAwakeToggle::Requested
-            && !self.screen.updating
-            && let Some(change) = self
-                .screen
-                .snapshot
-                .as_deref()
-                .and_then(|snapshot| requested(snapshot, self.target))
-        {
-            self.toggle = KeepAwakeToggle::Idle;
-            if self.screen.accepts(&change) && client.change_power(&change) {
-                self.screen.updating = true;
-                self.screen.error = None;
-                self.retry = None;
-            }
-        }
-        if !self.screen.updating
+        if self.toggle == KeepAwakeToggle::Idle
             && let Some(switch) = self.switch
             && send(client, switch)
         {
             self.switch = None;
-            self.screen.updating = true;
-            self.retry = None;
-        }
-        if self.retry.is_none_or(|retry| retry <= Instant::now()) {
-            self.retry = None;
-            if !self.screen.updating {
-                client.observe_power(self.screen.snapshot.as_deref().map(PowerSnapshot::cursor));
+            self.toggle = KeepAwakeToggle::Changing;
+        } else if self.toggle == KeepAwakeToggle::Requested {
+            // A known status changes at once; otherwise read it first.
+            let target = self.target;
+            match self
+                .screen
+                .snapshot
+                .as_deref()
+                .map(|snapshot| requested(snapshot, target))
+            {
+                Some(Some(change)) if client.change_power(&change) => {
+                    self.toggle = KeepAwakeToggle::Changing;
+                }
+                Some(None) => self.toggle = KeepAwakeToggle::Idle,
+                Some(Some(_)) => {}
+                None if client.observe_power(None) => {
+                    self.toggle = KeepAwakeToggle::Reading;
+                }
+                None => {}
             }
+        } else if self.toggle == KeepAwakeToggle::Idle
+            && self.retry.is_none_or(|retry| retry <= Instant::now())
+        {
+            self.retry = None;
+            client.observe_power(self.screen.snapshot.as_deref().map(PowerSnapshot::cursor));
         }
     }
 }
@@ -366,81 +264,6 @@ impl PowerScreen {
             failed: self.request_failed,
         }
     }
-
-    fn accepts(&self, change: &PowerChange) -> bool {
-        self.open
-            && !self.updating
-            && self.snapshot.as_ref().is_some_and(|snapshot| {
-                snapshot.supported
-                    && snapshot.epoch == change.epoch
-                    && snapshot.revision == change.expected_revision
-                    && (snapshot.mode != change.mode
-                        || matches!(change.mode, KeepAwake::Timed { .. }))
-            })
-    }
-}
-
-/// The Availability page: where the workspace runs and who is in it. Nobody
-/// stops a workspace by hand: it closes by itself.
-pub(super) fn render(
-    screen: &PowerScreen,
-    presence: Option<&PresenceScreen>,
-    running: bool,
-    cx: &Context<WorkspacesView>,
-) -> AnyElement {
-    let theme = cx.theme();
-    div()
-        .flex()
-        .flex_col()
-        .px_4()
-        .py_2()
-        .when(running, |page| {
-            page.child(design::setting_row(
-                running_label(screen.machine.as_ref()),
-                Some(running_line(screen, presence).into()),
-                div(),
-                cx,
-            ))
-        })
-        .when_some(screen.error, |page, error| {
-            page.child(
-                design::read_text("workspace-power-error", error)
-                    .py_2()
-                    .text_sm()
-                    .text_color(theme.danger),
-            )
-        })
-        .into_any_element()
-}
-
-/// "Running on MacBook", "Running on vps-1 (server)".
-fn running_label(machine: Option<&RuntimeMachine>) -> String {
-    let Some(machine) = machine else {
-        return "Running".into();
-    };
-    // It does not sleep on its own.
-    let server = if machine.sleeps { "" } else { " (server)" };
-    format!(
-        "Running on {}{server}",
-        machine.name().unwrap_or("its computer")
-    )
-}
-
-/// "Connected: this device, Studio · Cate 2.1.0".
-fn running_line(screen: &PowerScreen, presence: Option<&PresenceScreen>) -> String {
-    let mut connected = vec!["this device"];
-    for entry in presence.map_or(&[][..], |presence| &presence.collaborators) {
-        if presence.is_none_or(|presence| presence.device != entry.device)
-            && !connected.contains(&entry.name.as_str())
-        {
-            connected.push(&entry.name);
-        }
-    }
-    let mut line = format!("Connected: {}", connected.join(", "));
-    if let Some(version) = &screen.version {
-        line.push_str(&format!(" · Cate {version}"));
-    }
-    line
 }
 
 /// The keep-awake button's time left (legacy `remainingLabel`): `∞` until
@@ -496,46 +319,6 @@ mod tests {
     use cate_test_support::{FixtureProcess, TestRun};
     use rustix::process::{Pid, Signal, kill_process};
     use std::{fs, path::Path, process::Command};
-
-    #[test]
-    fn the_running_row_names_every_connected_device_once_and_the_version() {
-        let entry =
-            |connection, device: &str, name: &str| cate_protocol::presence_rpc::PresenceEntry {
-                connection,
-                device: device.into(),
-                name: name.into(),
-                features: Default::default(),
-                viewed: Default::default(),
-                focused: None,
-                attention: cate_protocol::presence_rpc::Attention::Active,
-                last_activity_ms: None,
-            };
-        let presence = PresenceScreen {
-            attachment: 1,
-            device: "own".into(),
-            collaborators: vec![
-                entry(1, "own", "Laptop"),
-                entry(2, "a", "Studio"),
-                entry(3, "a", "Studio"),
-            ],
-        };
-        let mut screen = PowerScreen::default();
-        assert_eq!(running_line(&screen, None), "Connected: this device");
-        screen.version = Some("2.1.0".into());
-        assert_eq!(
-            running_line(&screen, Some(&presence)),
-            "Connected: this device, Studio · Cate 2.1.0"
-        );
-    }
-
-    #[test]
-    fn the_running_row_names_the_computer() {
-        let label = |host, sleeps| running_label(Some(&RuntimeMachine::new(host, sleeps)));
-        assert_eq!(running_label(None), "Running");
-        assert_eq!(label("MacBook.local", true), "Running on MacBook");
-        assert_eq!(label("vps-1", false), "Running on vps-1 (server)");
-        assert_eq!(label("", true), "Running on its computer");
-    }
 
     #[test]
     fn the_keep_awake_button_names_its_state_and_time_left() {
@@ -655,7 +438,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_keep_awake_shortcut_updates_the_runtime_with_power_controls_closed_or_open() {
+    async fn the_keep_awake_shortcut_updates_the_runtime() {
         tokio::time::timeout(Duration::from_secs(12), async {
             let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
             let workspace = fixture.root().join("project");
@@ -715,7 +498,6 @@ mod tests {
                 shortcut.step().await.unwrap();
                 power.reconcile(Some(&mut shortcut));
             }
-            assert!(!power.screen().open);
             let enabled = observer.runtime_power_status().await.unwrap();
             assert_eq!(enabled.mode, KeepAwake::UntilStopped);
             // The closed screen keeps the status for the indicator.
@@ -727,15 +509,8 @@ mod tests {
             assert_eq!(enabled.revision, initial.revision + 1);
             assert_eq!(enabled.epoch, initial.epoch);
 
-            power.act(Some(&mut shortcut), PowerIntent::Toggle);
-            power.reconcile(Some(&mut shortcut));
-            while power.screen().snapshot.is_none() {
-                shortcut.step().await.unwrap();
-                power.reconcile(Some(&mut shortcut));
-            }
-            assert_eq!(power.screen().snapshot.as_deref(), Some(&enabled));
             power.act(Some(&mut shortcut), PowerIntent::ToggleKeepAwake);
-            while power.screen().updating {
+            while power.toggle != KeepAwakeToggle::Idle || power.screen().updating {
                 shortcut.step().await.unwrap();
                 power.reconcile(Some(&mut shortcut));
             }
@@ -743,30 +518,23 @@ mod tests {
             assert_eq!(disabled.mode, KeepAwake::Off);
             assert_eq!(disabled.revision, enabled.revision + 1);
             assert_eq!(disabled.epoch, initial.epoch);
-            assert!(power.screen().open);
-            assert_eq!(power.screen().snapshot.as_deref(), Some(&disabled));
 
             // A request the connection did not outlive can be tried again.
-            for open in [true, false] {
-                if power.screen().open != open {
-                    power.act(Some(&mut shortcut), PowerIntent::Toggle);
-                }
+            power.reconcile(Some(&mut shortcut));
+            while power.screen().keep_awake().pending() {
+                shortcut.step().await.unwrap();
                 power.reconcile(Some(&mut shortcut));
-                while power.screen().keep_awake().pending() {
-                    shortcut.step().await.unwrap();
-                    power.reconcile(Some(&mut shortcut));
-                }
-                power.act(Some(&mut shortcut), PowerIntent::ToggleKeepAwake);
-                let asked = power.screen().keep_awake();
-                assert!(asked.requesting && !asked.failed);
-                shortcut.stop();
-                power.reconcile(Some(&mut shortcut));
-                let failed = power.screen().keep_awake();
-                assert!(failed.failed && !failed.requesting && failed.pending());
-                shortcut.retry().unwrap();
-                while !matches!(shortcut.state(), ReconnectState::Live { .. }) {
-                    shortcut.step().await.unwrap();
-                }
+            }
+            power.act(Some(&mut shortcut), PowerIntent::ToggleKeepAwake);
+            let asked = power.screen().keep_awake();
+            assert!(asked.requesting && !asked.failed);
+            shortcut.stop();
+            power.reconcile(Some(&mut shortcut));
+            let failed = power.screen().keep_awake();
+            assert!(failed.failed && !failed.requesting && failed.pending());
+            shortcut.retry().unwrap();
+            while !matches!(shortcut.state(), ReconnectState::Live { .. }) {
+                shortcut.step().await.unwrap();
             }
 
             shortcut.stop();
@@ -777,43 +545,5 @@ mod tests {
         })
         .await
         .expect("the private keep-awake round trip must finish");
-    }
-
-    #[test]
-    fn actions_require_a_visible_current_supported_snapshot() {
-        let epoch = EpochId::new("workspace-power-test").unwrap();
-        let snapshot = PowerSnapshot {
-            epoch: epoch.clone(),
-            revision: 6,
-            supported: true,
-            mode: KeepAwake::Off,
-            expires_at_ms: None,
-            automatic: true,
-            keep_screen_on: false,
-            can_keep_screen_on: true,
-            lid: None,
-            lid_refusal: None,
-        };
-        let mut screen = PowerScreen {
-            open: true,
-            snapshot: Some(Arc::new(snapshot)),
-            ..PowerScreen::default()
-        };
-        let mut change = PowerChange {
-            epoch,
-            expected_revision: 5,
-            mode: KeepAwake::UntilStopped,
-        };
-        assert!(!screen.accepts(&change));
-        change.expected_revision = 6;
-        assert!(screen.accepts(&change));
-        screen.updating = true;
-        assert!(!screen.accepts(&change));
-        screen.updating = false;
-        change.epoch = EpochId::new("previous-power-test").unwrap();
-        assert!(!screen.accepts(&change));
-        screen.open = false;
-        change.epoch = screen.snapshot.as_ref().unwrap().epoch.clone();
-        assert!(!screen.accepts(&change));
     }
 }

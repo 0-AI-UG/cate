@@ -68,7 +68,7 @@ use cate_protocol::{
 use cate_transport::{
     BulkTransferLimits, Frame, FrameLimits, LocalAddress, LocalClientStream, NegotiatedConnection,
 };
-use direct_access_requests::DirectAccessRequests;
+pub(crate) use direct_access_requests::DirectAccessRequests;
 pub use direct_access_requests::{DirectAccessCommand, DirectAccessResponse};
 use file_snapshot::{FileDownload, FileSink};
 pub use files_lanes::FilesView;

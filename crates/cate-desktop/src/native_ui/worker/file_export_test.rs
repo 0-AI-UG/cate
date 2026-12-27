@@ -69,6 +69,7 @@ async fn exercise_document_export(
             ssh_prompt_root: fixture.root().to_owned(),
             ssh_scope: None,
             ssh_releases: None,
+            computer: Default::default(),
             exports: Some(FileExports::new(&data_root).with_opener(opener)),
             updates,
             closing,

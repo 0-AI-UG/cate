@@ -9,17 +9,15 @@
 
 use super::{
     WorkspacesView, bind_button_action,
+    computer_settings::ComputerIntent,
     design::{
         self, ActiveCateTheme, Glyph, Tipped,
         metrics::{TEXT_MD, TEXT_XS},
         ui_px,
     },
-    worker::{PresenceScreen, Request},
+    worker::Request,
 };
-use cate_client::{ConnectionAttempt, ReconnectState};
-use cate_desktop::{
-    DesktopWorkspace, DirectAccessCommand, DirectAccessResponse, LocalReconnectSession,
-};
+use cate_desktop::{ComputerLink, DirectAccessCommand, DirectAccessResponse};
 use cate_foundation::device_id;
 use cate_model::EpochId;
 use cate_protocol::{
@@ -57,6 +55,12 @@ impl PartialEq for ShareScope {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
+}
+
+/// The devices of the computer that are there now.
+pub(super) struct Here {
+    pub own: String,
+    pub others: Vec<String>,
 }
 
 /// Who can join (legacy `RuntimeNetwork`).
@@ -121,8 +125,6 @@ pub(super) struct ShareScreen {
     pub(super) scope: ShareScope,
     pub(super) access: Option<Arc<rpc::DirectAccessSnapshot>>,
     pub(super) network: Option<Arc<rpc::DirectNetworkSnapshot>>,
-    /// Who can join as last read, also while Share is closed.
-    pub(super) shared: Option<rpc::DirectNetworkMode>,
     busy: bool,
     pub(super) error: Option<String>,
     /// The device whose Remove waits for confirmation.
@@ -198,7 +200,7 @@ impl Operation {
 #[derive(Default)]
 pub(super) struct WorkspaceShare {
     screen: ShareScreen,
-    connection: Option<(ConnectionAttempt, EpochId)>,
+    connection: Option<(u64, EpochId)>,
     pending: Option<Operation>,
     reload: bool,
     reload_network: bool,
@@ -223,13 +225,11 @@ impl WorkspaceShare {
         }
     }
 
-    fn binding(&self) -> Option<(ConnectionAttempt, &EpochId)> {
-        self.connection
-            .as_ref()
-            .map(|(attempt, epoch)| (*attempt, epoch))
+    fn binding(&self) -> Option<(u64, &EpochId)> {
+        self.connection.as_ref().map(|(link, epoch)| (*link, epoch))
     }
 
-    pub(super) fn act(&mut self, client: Option<&mut LocalReconnectSession>, intent: ShareIntent) {
+    pub(super) fn act(&mut self, client: Option<&mut ComputerLink>, intent: ShareIntent) {
         if matches!(&intent, ShareIntent::Toggle) {
             // Who can join still changes when Share closes right after.
             let changing = self
@@ -256,7 +256,7 @@ impl WorkspaceShare {
         };
         if !self.screen.open
             || scope != &self.screen.scope
-            || self.binding() != live_binding(client)
+            || self.binding() != client.binding()
             || self.screen.busy
         {
             return;
@@ -329,12 +329,7 @@ impl WorkspaceShare {
     }
 
     /// Legacy `changeNetwork`: wider access at once, narrower after asking.
-    fn choose(
-        &mut self,
-        client: &mut LocalReconnectSession,
-        access: Access,
-        bind: Option<SocketAddr>,
-    ) {
+    fn choose(&mut self, client: &mut ComputerLink, access: Access, bind: Option<SocketAddr>) {
         let Some(current) = self.screen.current() else {
             return;
         };
@@ -356,12 +351,7 @@ impl WorkspaceShare {
         }
     }
 
-    fn set_access(
-        &mut self,
-        client: &mut LocalReconnectSession,
-        access: Access,
-        bind: Option<SocketAddr>,
-    ) {
+    fn set_access(&mut self, client: &mut ComputerLink, access: Access, bind: Option<SocketAddr>) {
         match access {
             Access::Anywhere => self.set_network(client, rpc::DirectNetworkMode::Connect),
             Access::HostOnly => self.set_network(client, rpc::DirectNetworkMode::Off),
@@ -374,7 +364,7 @@ impl WorkspaceShare {
         }
     }
 
-    fn set_network(&mut self, client: &mut LocalReconnectSession, mode: rpc::DirectNetworkMode) {
+    fn set_network(&mut self, client: &mut ComputerLink, mode: rpc::DirectNetworkMode) {
         let Some(network) = self
             .screen
             .network
@@ -392,7 +382,7 @@ impl WorkspaceShare {
     }
 
     /// Asks for a code, turning on access first (legacy).
-    fn start_invite(&mut self, client: &mut LocalReconnectSession, bind: Option<SocketAddr>) {
+    fn start_invite(&mut self, client: &mut ComputerLink, bind: Option<SocketAddr>) {
         self.screen.error = None;
         self.inviting = true;
         if self.screen.current() != Some(Access::HostOnly) {
@@ -413,7 +403,7 @@ impl WorkspaceShare {
 
     /// The next step toward the code that was asked for: end a code
     /// still pending, then ask for a new one.
-    fn advance_invite(&mut self, client: &mut LocalReconnectSession) {
+    fn advance_invite(&mut self, client: &mut ComputerLink) {
         if !self.inviting || self.pending.is_some() || self.reload || self.reload_network {
             return;
         }
@@ -451,7 +441,7 @@ impl WorkspaceShare {
 
     fn queue(
         &mut self,
-        client: &mut LocalReconnectSession,
+        client: &mut ComputerLink,
         command: DirectAccessCommand,
         pending: Operation,
     ) {
@@ -470,24 +460,22 @@ impl WorkspaceShare {
     fn reset(&mut self, open: bool) {
         self.screen = ShareScreen {
             open,
-            shared: self.screen.shared,
             ..ShareScreen::default()
         };
         self.pending = None;
         self.inviting = false;
         self.reload = open;
-        self.reload_network = open || self.screen.shared.is_none();
+        self.reload_network = open;
     }
 
-    pub(super) fn reconcile(&mut self, mut client: Option<&mut LocalReconnectSession>) {
-        let current = client.as_deref().and_then(live_binding);
+    pub(super) fn reconcile(&mut self, mut client: Option<&mut ComputerLink>) {
+        let current = client.as_deref().and_then(ComputerLink::binding);
         let connected = current.is_some();
         if current != self.binding() {
-            self.connection = current.map(|(attempt, epoch)| (attempt, epoch.clone()));
+            self.connection = current.map(|(link, epoch)| (link, epoch.clone()));
             if let Some(client) = client.as_deref_mut() {
                 client.cancel_direct_access();
             }
-            self.screen.shared = None;
             self.reset(self.screen.open);
         }
         let Some(client) = client.filter(|_| connected) else {
@@ -511,11 +499,9 @@ impl WorkspaceShare {
                         self.screen.code = None;
                         self.screen.invite = self.inviting;
                     }
-                    self.screen.shared = Some(snapshot.mode);
                     self.screen.network = Some(Arc::new(snapshot));
                 }
                 (Operation::ChangeNetwork, Ok(DirectAccessResponse::Network(snapshot))) => {
-                    self.screen.shared = Some(snapshot.mode);
                     self.screen.network = Some(Arc::new(snapshot));
                     self.screen.access = None;
                     self.screen.removing = None;
@@ -593,16 +579,6 @@ fn lists(access: &rpc::DirectAccessSnapshot, key: &str) -> bool {
     access.devices.iter().any(|device| device.device_key == key)
 }
 
-pub(super) fn live_binding(
-    client: &LocalReconnectSession,
-) -> Option<(ConnectionAttempt, &EpochId)> {
-    let ReconnectState::Live { attempt } = client.state() else {
-        return None;
-    };
-    let scope = client.session().core().projection()?.confirmed();
-    Some((attempt, &scope.epoch))
-}
-
 /// This machine's address on its local network with a free port, for the
 /// Direct listener of Nearby only; a development run may name one instead.
 fn same_network_bind() -> Option<SocketAddr> {
@@ -632,8 +608,7 @@ type Send = Arc<dyn Fn(&mut WorkspacesView, ShareIntent, &mut Context<Workspaces
 pub(super) fn render(
     local: &mut Option<ShareLocal>,
     screen: &ShareScreen,
-    presence: Option<&PresenceScreen>,
-    folder: &DesktopWorkspace,
+    here: &Here,
     cx: &mut Context<WorkspacesView>,
 ) -> Option<AnyElement> {
     if !screen.open {
@@ -683,18 +658,12 @@ pub(super) fn render(
         .copied
         .filter(|(_, at)| at.elapsed() < Duration::from_secs(2))
         .map(|(what, _)| what);
-    let send: Send = {
-        let folder = folder.clone();
-        Arc::new(move |view, intent, cx| {
-            view.request(
-                Request::Share {
-                    folder: folder.clone(),
-                    intent,
-                },
-                cx,
-            )
-        })
-    };
+    let send: Send = Arc::new(|view, intent, cx| {
+        view.request(
+            Request::Computer(ComputerIntent::Share { key: None, intent }),
+            cx,
+        )
+    });
     let theme = cx.cate().app.clone();
     let current = screen.current();
     Some(
@@ -773,7 +742,7 @@ pub(super) fn render(
                     .text_color(theme.text_muted)
                     .child("Invited devices can read files and run commands as you."),
             )
-            .child(devices(screen, presence, &send, cx))
+            .child(devices(screen, here, &send, cx))
             .into_any_element(),
     )
 }
@@ -1200,7 +1169,7 @@ fn relative_time(then_ms: u64, now_ms: u64) -> String {
 /// paired or as a user of its machine, each removable.
 fn devices(
     screen: &ShareScreen,
-    presence: Option<&PresenceScreen>,
+    here: &Here,
     send: &Send,
     cx: &Context<WorkspacesView>,
 ) -> AnyElement {
@@ -1223,14 +1192,8 @@ fn devices(
         let id = parse_direct_device_key(&device.device_key)
             .map(|key| device_id(&key))
             .unwrap_or_default();
-        let own = presence.is_some_and(|presence| presence.device == id);
-        let here = own
-            || presence.is_some_and(|presence| {
-                presence
-                    .collaborators
-                    .iter()
-                    .any(|entry| entry.device == id)
-            });
+        let own = here.own == id;
+        let here = own || here.others.contains(&id);
         let name = if device.name.is_empty() {
             "New device"
         } else {
