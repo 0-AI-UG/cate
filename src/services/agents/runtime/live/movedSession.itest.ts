@@ -4,7 +4,7 @@
 // nothing, reports hooks from the new checkout and runs its tools in it. Real CLIs against the fake provider,
 // as hookLifecycle.itest.ts runs them.
 import { randomUUID } from 'node:crypto'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -85,8 +85,14 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent conti
           return own()
         }
         const ended = (own: AgentHookEvent[]) => own.some((event) => event.kind === 'turn-end')
+        /** Claude writes the reply to its transcript after its Stop hook, and the
+         *  run ends with a SIGKILL. */
+        const replyKept = (own: AgentHookEvent[]) => {
+          const transcript = own.find((event) => event.transcriptPath)?.transcriptPath
+          return !transcript || (existsSync(transcript) && readFileSync(transcript, 'utf8').includes(provider.answer))
+        }
 
-        const before = await run(repo, [...base, ...(agentId === 'opencode' ? ['--prompt', FIRST] : [FIRST])], null, () => true, ended)
+        const before = await run(repo, [...base, ...(agentId === 'opencode' ? ['--prompt', FIRST] : [FIRST])], null, () => true, (own) => ended(own) && replyKept(own))
         const { sessionId } = before.find((event) => event.kind === 'turn-end')!
         expect(before.filter((event) => event.cwd && event.cwd !== repo)).toEqual([])
 

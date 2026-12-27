@@ -4,7 +4,7 @@
 // screen holds it (services/terminal); where the PTY has another, the render
 // box takes that one, scaled down while it is bigger.
 
-import { useEffect, useRef, useState, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import type { BindTerminalOptions, TerminalBinding } from '@services/terminal/client'
 import type { TerminalXterm } from './xterm'
 
@@ -20,6 +20,9 @@ const REPORT_DEBOUNCE_MS = 32
 const MAX_STRETCH = 0.15
 
 export const sameGrid = (a: Grid | null, b: Grid | null) => a?.cols === b?.cols && a?.rows === b?.rows
+/** `next`, or `previous` itself while it is the same size. */
+const keepBox = (next: Box | null) => (previous: Box | null) =>
+  previous?.width === next?.width && previous?.height === next?.height ? previous : next
 
 /** The PTY's grid box in a panel box: scaled down when it is bigger. */
 export function gridLayoutFor(grid: Box, panel: Box, fittedHere = false): GridLayout {
@@ -68,6 +71,8 @@ export interface TerminalGrid {
 export function useTerminalGrid(deps: TerminalGridDeps): TerminalGrid {
   const { ready, container, fitArea, xterm, binding, cellScale, busy, font } = deps
   const [viewport, setViewport] = useState<Box | null>(null)
+  /** The xterm's cell; its renderer and font change it. */
+  const [cell, setCell] = useState<Box | null>(null)
   const fittedGrid = useRef<Grid | null>(null)
   const [pty, setPty] = useState<Grid | null>(null)
   const cellScaleRef = useRef(cellScale)
@@ -94,6 +99,13 @@ export function useTerminalGrid(deps: TerminalGridDeps): TerminalGrid {
     binding.current?.want(next)
   }
 
+  // Measured before the first paint: a terminal that comes back is drawn at its
+  // size at once.
+  useLayoutEffect(() => {
+    const box = container.current
+    if (ready && box) setViewport(keepBox({ width: box.clientWidth, height: box.clientHeight }))
+  }, [ready, container])
+
   // Say which grid the panel holds whenever it changes.
   const scheduleRef = useRef<() => void>(() => {})
   useEffect(() => {
@@ -107,8 +119,7 @@ export function useTerminalGrid(deps: TerminalGridDeps): TerminalGrid {
         timer = setTimeout(run, REPORT_DEBOUNCE_MS)
         return
       }
-      const { clientWidth: width, clientHeight: height } = box
-      setViewport((previous) => previous?.width === width && previous.height === height ? previous : { width, height })
+      setViewport(keepBox({ width: box.clientWidth, height: box.clientHeight }))
       const next = measure()
       if (!next) return
       fittedGrid.current = next
@@ -122,8 +133,16 @@ export function useTerminalGrid(deps: TerminalGridDeps): TerminalGrid {
     const observer = new ResizeObserver(schedule)
     observer.observe(box)
     observer.observe(area)
-    // The first render measures the cell.
-    const render = xterm.current?.terminal.onRender(schedule)
+    // The first render measures the cell, and another renderer has another.
+    // Output renders all the time: only a new cell is worth a look.
+    let seen: Box | null = null
+    const render = xterm.current?.terminal.onRender(() => {
+      const next = xterm.current?.cell() ?? null
+      if (keepBox(next)(seen) === seen) return
+      seen = next
+      setCell(next)
+      schedule()
+    })
     schedule()
     return () => {
       scheduleRef.current = () => {}
@@ -139,7 +158,7 @@ export function useTerminalGrid(deps: TerminalGridDeps): TerminalGrid {
   useEffect(() => { scheduleRef.current() }, [cellScale, font])
 
   const [layout, setLayout] = useState<GridLayout | null>(null)
-  useEffect(() => {
+  useLayoutEffect(() => {
     const term = xterm.current
     const gridBox = term?.gridBox()
     if (!ready || !viewport || !term || !gridBox || !pty) {
@@ -156,9 +175,9 @@ export function useTerminalGrid(deps: TerminalGridDeps): TerminalGrid {
       }
     }
     setLayout(sameGrid(pty, term.gridFor(box)) ? null : gridLayoutFor(gridBox, box, sameGrid(pty, fittedGrid.current)))
-    // `gridBox` follows `pty` and `font`.
+    // `gridBox` follows `pty`, `cell` and `font`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, pty, viewport, cellScale, font])
+  }, [ready, pty, viewport, cell, cellScale, font])
 
   return {
     bindingOptions: (term) => ({
