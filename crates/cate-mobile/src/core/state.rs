@@ -1,6 +1,7 @@
 //! The whole state the app draws (`CoreState` in `ios/Cate/Core`). Every key
 //! is always there: the app's decoder has no defaults.
 
+use super::links::SpotRequest;
 use super::{
     agents::{Agent, Agents, ChangedLines},
     computers::Machines,
@@ -31,7 +32,8 @@ struct Snapshot<'a> {
     workspaces: Vec<Workspace>,
     trust_prompt: Option<Value>,
     link_open_target: super::device::LinkOpenTarget,
-    link_prompt: Option<()>,
+    link_prompt: Option<Value>,
+    spot_request: Option<&'a SpotRequest>,
     threads: Vec<MobileThread>,
     unreported_agents: Option<Value>,
     search: Value,
@@ -95,6 +97,8 @@ impl State {
         computers: &Machines,
         opened: &Workspaces,
         agents: &mut Agents,
+        link: Option<&str>,
+        spot: Option<&SpotRequest>,
     ) -> String {
         use RelationContextMode::{Always, Auto, Off, Once};
         let machines: Vec<_> = computers
@@ -187,7 +191,8 @@ impl State {
             workspaces,
             trust_prompt,
             link_open_target: self.settings.link_open_target,
-            link_prompt: None,
+            link_prompt: link.map(|url| json!({ "url": url })),
+            spot_request: spot,
             threads,
             unreported_agents: first_unreported
                 .map(|id| json!({ "count": unreported, "workspaceId": id })),

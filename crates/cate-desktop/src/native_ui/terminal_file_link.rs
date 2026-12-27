@@ -5,6 +5,7 @@
 //! to that worktree, which reads it from the worktree's checkout.
 
 use super::{files::below, files_session::FilesRoot};
+pub(super) use cate_client::document_worktree;
 use cate_desktop::LocalReconnectSession;
 use cate_model::{Document, FilePath, Operation, PanelId, PanelKind, WorktreeId, WorktreeStatus};
 use cate_protocol::repository_rpc::{
@@ -73,31 +74,6 @@ impl PendingMount {
             None
         }
     }
-}
-
-/// The document worktree whose ready checkout is the linked worktree
-/// `registration`.
-pub(super) fn document_worktree(
-    document: &Document,
-    inventory: &WorktreeInventory,
-    registration: &FilePath,
-) -> Option<WorktreeId> {
-    let linked = inventory
-        .linked
-        .iter()
-        .find(|linked| &linked.registration == registration)?;
-    let LinkedCheckout::Ready {
-        path: FilePath::Utf8(path),
-    } = &linked.checkout
-    else {
-        return None;
-    };
-    let mut bound = document
-        .worktrees
-        .iter()
-        .filter(|(_, worktree)| &worktree.path == path);
-    let (id, worktree) = bound.next()?;
-    (worktree.status == WorktreeStatus::Ready && bound.next().is_none()).then(|| id.clone())
 }
 
 /// The runtime's current selection of document worktree `id`, for reading

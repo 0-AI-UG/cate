@@ -5,8 +5,10 @@ mod actions;
 mod agents;
 mod ask;
 mod bridge;
+mod buffers;
 mod computers;
 mod device;
+mod links;
 mod map;
 mod map_ops;
 mod panel_ops;
@@ -15,7 +17,9 @@ mod session;
 mod skills;
 mod spots;
 mod state;
+mod terminals;
 mod theme;
+mod views;
 mod words;
 mod workspaces;
 
@@ -23,17 +27,21 @@ use actions::Action;
 use agents::Agents;
 use bridge::{Bridge, Pending};
 use cate_client::{computer_of, id_on_computer, remove_warning, workspace_id_on};
+use cate_model::PanelId;
 use cate_protocol::external_api::TerminalResource;
 use cate_protocol::runtime_rpc::KeepAwake;
 use cate_protocol::{ClientDeclaration, rendezvous::ConnectService};
 use computers::{Dialer, Machines, Update};
+use device::LinkOpenTarget;
+use links::{NewPanel, SpotRequest};
 use panel_ops::PanelAction;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use state::State;
-use std::{thread::JoinHandle, time::Duration};
+use std::{collections::BTreeMap, thread::JoinHandle, time::Duration};
+use terminals::{Ask, Shown};
 use tokio::sync::mpsc;
-use workspaces::Workspaces;
+use workspaces::{News, Workspaces};
 
 /// What the core tells the app. It arrives on the core's own thread, in order.
 #[derive(Debug)]
@@ -192,6 +200,82 @@ async fn due(at: Option<std::time::Instant>) {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OpenTerminal {
+    terminal_id: String,
+    workspace_id: String,
+    panel_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Terminal {
+    terminal_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TerminalInput {
+    terminal_id: String,
+    data: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FitTerminal {
+    terminal_id: String,
+    cols: u16,
+    rows: u16,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ShowTerminal {
+    terminal_id: String,
+    shown: bool,
+}
+
+struct PendingLink {
+    call: u64,
+    workspace: String,
+    from: Option<PanelId>,
+    url: String,
+}
+
+struct PendingSpot {
+    call: u64,
+    request: SpotRequest,
+    new: NewPanel,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OpenTerminalLink {
+    terminal_id: String,
+    uri: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OpenLink {
+    workspace_id: String,
+    panel_id: Option<String>,
+    href: String,
+    file_path: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct LinkAnswer {
+    choice: String,
+}
+
+#[derive(Deserialize)]
+struct SpotAnswer {
+    id: String,
+    spot: Option<spots::Spot>,
+}
+
+#[derive(Deserialize)]
 struct AppInfo {
     device: String,
     #[serde(default)]
@@ -204,6 +288,14 @@ struct App {
     machines: Machines,
     workspaces: Workspaces,
     agents: Agents,
+    views: views::Views,
+    /// The terminals the app has open, by its name for each: the workspace
+    /// and what it last said.
+    terminals: BTreeMap<String, (String, Shown)>,
+    /// A web link waiting for the person to say where it opens.
+    link: Option<PendingLink>,
+    /// A link's new panel waiting for its spot.
+    spot: Option<PendingSpot>,
     /// This device's name.
     device: String,
     /// Tapped pushes waiting for their workspace to be named: call and id.
@@ -230,6 +322,7 @@ impl App {
         if !declaration.valid() {
             return Err("the device's name cannot be shown to a computer".into());
         }
+        let views = views::Views::new(bridge.clone(), updates.clone());
         let machines = Machines::load(
             Dialer {
                 identity: identity.tls,
@@ -245,6 +338,10 @@ impl App {
             machines,
             workspaces: Workspaces::default(),
             agents: Agents::new(bridge.clone()),
+            views,
+            terminals: BTreeMap::new(),
+            link: None,
+            spot: None,
             device: info.device,
             pushed_for: Vec::new(),
             bridge,
@@ -348,8 +445,12 @@ impl App {
             }
             "panel.remove" => {
                 let one: Panel = parse(method, params)?;
+                let saver = self
+                    .views
+                    .saver(&self.workspaces, &one.workspace_id, &one.panel_id);
                 let action = PanelAction::Remove {
                     panel: one.panel_id,
+                    saver,
                 };
                 self.change_panels(call.id, &one.workspace_id, action);
                 return Ok(true);
@@ -373,6 +474,28 @@ impl App {
                     kind,
                 };
                 self.change_panels(call.id, &pick.workspace_id, action);
+                return Ok(true);
+            }
+            "panel.op" | "files.list" | "files.url" | "files.search" => {
+                return self.views.start(&self.workspaces, call.id, method, params);
+            }
+            "terminal.openLink" => {
+                let link: OpenTerminalLink = parse(method, params)?;
+                let Some((workspace, shown)) = self.terminals.get(&link.terminal_id) else {
+                    return Ok(false);
+                };
+                let (workspace, from) = (workspace.clone(), shown.panel.clone());
+                let target = links::terminal_target(&link.uri);
+                self.open_link(call.id, workspace, Some(from), target);
+                return Ok(true);
+            }
+            "links.open" => {
+                let link: OpenLink = parse(method, params)?;
+                let root = self.machines.list().get(&link.workspace_id);
+                let root = root.map(|row| row.root).unwrap_or_default();
+                let target = links::markdown_target(&link.href, link.file_path.as_deref(), &root);
+                let from = link.panel_id.and_then(|id| PanelId::new(id).ok());
+                self.open_link(call.id, link.workspace_id, from, target);
                 return Ok(true);
             }
             "workspaces.answerTrust" => {
@@ -414,29 +537,98 @@ impl App {
         Ok(true)
     }
 
+    /// Opens a tapped link, or first asks where a web page goes.
+    fn open_link(
+        &mut self,
+        call: u64,
+        workspace: String,
+        from: Option<PanelId>,
+        target: Option<links::Target>,
+    ) {
+        let setting = self.state.settings.link_open_target;
+        match target {
+            None => self.answer_null(call),
+            Some(links::Target::Url(url)) if !cate_client::is_loopback_url(&url) => {
+                match setting {
+                    LinkOpenTarget::Cate => {
+                        self.follow_link(call, workspace, from, links::Target::Url(url));
+                    }
+                    LinkOpenTarget::External => self.open_outside(call, &url),
+                    LinkOpenTarget::Ask => {
+                        let pending = PendingLink {
+                            call,
+                            workspace,
+                            from,
+                            url,
+                        };
+                        // A newer question cancels an older one.
+                        if let Some(old) = self.link.replace(pending) {
+                            self.answer_null(old.call);
+                        }
+                    }
+                }
+            }
+            Some(target) => self.follow_link(call, workspace, from, target),
+        }
+    }
+
+    /// Answered once what is running now is done with.
+    fn answer_null(&self, call: u64) {
+        let _ = self.machines.updates().send(Update::Answer {
+            call,
+            result: Ok(Value::Null),
+            closes: None,
+        });
+    }
+
+    fn open_outside(&self, call: u64, url: &str) {
+        self.bridge.tell("app.openUrl", json!({ "url": url }));
+        self.answer_null(call);
+    }
+
+    fn follow_link(
+        &mut self,
+        call: u64,
+        workspace: String,
+        from: Option<PanelId>,
+        target: links::Target,
+    ) {
+        match self.opened(&workspace) {
+            Some(open) => {
+                let updates = self.machines.updates();
+                tokio::spawn(links::open(open, call, workspace, from, target, updates));
+            }
+            None => self.answer_null(call),
+        }
+    }
+
+    /// What an action on the connected workspace works on.
+    fn opened(&self, workspace: &str) -> Option<panel_ops::Open> {
+        let connection = self.workspaces.ask(workspace)?;
+        let contents = self.workspaces.contents(workspace)?;
+        let entries = contents.activity.iter();
+        let entries = entries.flat_map(|known| &known.activity.entries);
+        Some(panel_ops::Open {
+            document: contents.document.clone()?,
+            agents: entries
+                .map(|entry| {
+                    let agent = TerminalResource {
+                        session: entry.session.clone(),
+                        terminal: entry.terminal,
+                    };
+                    (entry.session.panel.clone(), agent)
+                })
+                .collect(),
+            root: self.machines.list().get(workspace)?.root,
+            bridge: self.bridge.clone(),
+            device: self.device.clone(),
+            workspace: connection,
+        })
+    }
+
     /// Runs it in a task, which answers the call: it may ask the person.
     fn change_panels(&mut self, call: u64, workspace: &str, action: PanelAction) {
-        let open = self.workspaces.ask(workspace).and_then(|connection| {
-            let contents = self.workspaces.contents(workspace)?;
-            let entries = contents.activity.iter();
-            let entries = entries.flat_map(|known| &known.activity.entries);
-            Some(panel_ops::Open {
-                document: contents.document.clone()?,
-                agents: entries
-                    .map(|entry| {
-                        let agent = TerminalResource {
-                            session: entry.session.clone(),
-                            terminal: entry.terminal,
-                        };
-                        (entry.session.panel.clone(), agent)
-                    })
-                    .collect(),
-                root: self.machines.list().get(workspace)?.root,
-                bridge: self.bridge.clone(),
-                device: self.device.clone(),
-                workspace: connection,
-            })
-        });
+        let open = self.opened(workspace);
         let updates = self.machines.updates();
         tokio::spawn(async move {
             let result = match open {
@@ -511,7 +703,19 @@ impl App {
                 self.workspaces.follow(&self.machines);
             }
             Update::Workspace { id, number, news } => {
+                let connected = matches!(news, News::Connected);
                 self.workspaces.heard(&self.machines, &id, number, news);
+                // A new connection starts every terminal's screen again and
+                // opens every file again.
+                if connected {
+                    self.views.connected(&self.workspaces, &id);
+                    for (terminal, (workspace, shown)) in &self.terminals {
+                        if *workspace == id {
+                            let open = Ask::Open(shown.clone());
+                            self.workspaces.terminal(workspace, terminal.clone(), open);
+                        }
+                    }
+                }
             }
             Update::Paired { call, paired } => {
                 let added = match paired {
@@ -534,7 +738,21 @@ impl App {
                 }
                 answered.push((call, result.and_then(|result| text(&result))));
             }
+            Update::AskSpot { call, request, new } => {
+                // A newer question cancels an older one.
+                if let Some(old) = self.spot.replace(PendingSpot { call, request, new }) {
+                    answered.push((old.call, text(&Value::Null)));
+                }
+            }
             Update::Waited(call) => waited = Some(call),
+            // `push` tells the panel views.
+            Update::Edited => {}
+            Update::Reveal {
+                workspace,
+                panel,
+                line,
+                column,
+            } => self.views.reveal(workspace, panel, line, column),
         }
         answered.extend(self.pushed(waited));
         answered
@@ -558,6 +776,11 @@ impl App {
                 self.state.set_dark(dark);
                 Ok(Value::Null)
             }
+            "panel.open" | "panel.close" | "buffer.open" | "buffer.edit" | "buffer.text"
+            | "buffer.close" | "buffer.warm" => self
+                .views
+                .handle(&self.workspaces, method, params)
+                .unwrap_or(Ok(Value::Null)),
             "panel.creatable" => Ok(json!(panels::choices(false))),
             "canvas.plan" => {
                 let ask = parse::<PlanSpot>(method, params)?;
@@ -601,6 +824,110 @@ impl App {
             "search.set" => {
                 let search: Search = parse(method, params)?;
                 self.state.set_query(&search.query);
+                Ok(Value::Null)
+            }
+            "terminal.open" => {
+                let open: OpenTerminal = parse(method, params)?;
+                let shown = Shown {
+                    panel: PanelId::new(open.panel_id).map_err(|error| error.to_string())?,
+                    wanted: None,
+                    shown: true,
+                };
+                let ask = Ask::Open(shown.clone());
+                self.workspaces
+                    .terminal(&open.workspace_id, open.terminal_id.clone(), ask);
+                self.terminals
+                    .insert(open.terminal_id, (open.workspace_id, shown));
+                Ok(Value::Null)
+            }
+            "terminal.input" => {
+                let input: TerminalInput = parse(method, params)?;
+                self.terminal(input.terminal_id, Ask::Input(input.data));
+                Ok(Value::Null)
+            }
+            "terminal.fit" => {
+                let fit: FitTerminal = parse(method, params)?;
+                if let Some(size) = terminals::grid(fit.cols, fit.rows) {
+                    if let Some((_, shown)) = self.terminals.get_mut(&fit.terminal_id) {
+                        shown.wanted = Some(size);
+                    }
+                    self.terminal(fit.terminal_id, Ask::Fit(size));
+                }
+                Ok(Value::Null)
+            }
+            "terminal.show" => {
+                let show: ShowTerminal = parse(method, params)?;
+                if let Some((_, shown)) = self.terminals.get_mut(&show.terminal_id) {
+                    shown.shown = show.shown;
+                }
+                self.terminal(show.terminal_id, Ask::Show(show.shown));
+                Ok(Value::Null)
+            }
+            "terminal.take" => {
+                let one: Terminal = parse(method, params)?;
+                self.terminal(one.terminal_id, Ask::Take);
+                Ok(Value::Null)
+            }
+            "terminal.close" => {
+                let one: Terminal = parse(method, params)?;
+                self.terminal(one.terminal_id.clone(), Ask::Close);
+                self.terminals.remove(&one.terminal_id);
+                Ok(Value::Null)
+            }
+            // A panel's screen starts when it is opened: nothing to warm.
+            "panel.warm" => Ok(Value::Null),
+            "links.answer" => {
+                let answer: LinkAnswer = parse(method, params)?;
+                if let Some(pending) = self.link.take() {
+                    let choice = match answer.choice.as_str() {
+                        "cate" => Some(LinkOpenTarget::Cate),
+                        "external" => Some(LinkOpenTarget::External),
+                        _ => None,
+                    };
+                    match choice {
+                        None => self.answer_null(pending.call),
+                        Some(choice) => {
+                            self.state.settings.link_open_target = choice;
+                            device::save_settings(&self.bridge, &self.state.settings).await?;
+                            if choice == LinkOpenTarget::External {
+                                self.open_outside(pending.call, &pending.url);
+                            } else {
+                                let target = links::Target::Url(pending.url);
+                                self.follow_link(
+                                    pending.call,
+                                    pending.workspace,
+                                    pending.from,
+                                    target,
+                                );
+                            }
+                        }
+                    }
+                }
+                Ok(Value::Null)
+            }
+            "canvas.answerSpot" => {
+                let answer: SpotAnswer = parse(method, params)?;
+                if let Some(pending) = self.spot.take_if(|spot| spot.request.id == answer.id) {
+                    let workspace = pending.request.workspace_id.clone();
+                    let placed = answer
+                        .spot
+                        .and_then(|spot| Some((self.opened(&workspace)?, spot)));
+                    match placed {
+                        Some((open, spot)) => {
+                            let placement = pending.request.placement(spot);
+                            let updates = self.machines.updates();
+                            tokio::spawn(links::place(
+                                open,
+                                pending.call,
+                                workspace.clone(),
+                                pending.new,
+                                placement,
+                                updates,
+                            ));
+                        }
+                        None => self.answer_null(pending.call),
+                    }
+                }
                 Ok(Value::Null)
             }
             "links.setTarget" => {
@@ -677,11 +1004,22 @@ impl App {
         }
     }
 
+    fn terminal(&self, terminal: String, ask: Ask) {
+        if let Some((workspace, _)) = self.terminals.get(&terminal) {
+            self.workspaces.terminal(workspace, terminal, ask);
+        }
+    }
+
     fn push(&mut self) {
         self.agents.sync(&self.workspaces);
-        let json = self
-            .state
-            .json(&self.machines, &self.workspaces, &mut self.agents);
+        self.views.sync(&self.machines, &self.workspaces);
+        let json = self.state.json(
+            &self.machines,
+            &self.workspaces,
+            &mut self.agents,
+            self.link.as_ref().map(|link| link.url.as_str()),
+            self.spot.as_ref().map(|spot| &spot.request),
+        );
         if json != self.pushed {
             self.bridge.tell("core.state", json!({ "json": json }));
             self.pushed = json;

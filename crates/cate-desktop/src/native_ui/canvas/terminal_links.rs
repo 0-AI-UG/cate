@@ -161,43 +161,10 @@ impl LinkHover {
     }
 }
 
-/// The file an OSC 8 `file://` hyperlink names; a `:12:5` suffix or a
-/// `#L12C5` fragment names the line and column.
+/// The file an OSC 8 `file://` hyperlink names.
 fn file_uri(uri: &str) -> Option<FileLink> {
-    let url = Url::parse(uri).ok()?;
-    if url.scheme() != "file" || url.host().is_some() {
-        return None;
-    }
-    let path = url.to_file_path().ok()?;
-    let mut path = path.to_str()?.to_owned();
-    let (mut line, mut column) = (None, None);
-    if let Some((rest, numbers)) = split_position(&path) {
-        (line, column) = numbers;
-        path = rest.to_owned();
-    } else if let Some(fragment) = url.fragment().and_then(|f| f.strip_prefix('L')) {
-        let (l, c) = fragment.split_once('C').unwrap_or((fragment, ""));
-        line = l.parse().ok().filter(|line| *line > 0);
-        column = c.parse().ok().filter(|column| *column > 0);
-    }
+    let (path, (line, column)) = cate_client::file_link(uri)?;
     Some(FileLink { path, line, column })
-}
-
-/// A 1-based line and column, each when written.
-type Position = (Option<u32>, Option<u32>);
-
-/// `path:line` or `path:line:column`, with 1-based positions.
-fn split_position(text: &str) -> Option<(&str, Position)> {
-    let number = |text: &str| {
-        (!text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()))
-            .then(|| text.parse::<u32>().ok().filter(|n| *n > 0))
-            .flatten()
-    };
-    let (rest, last) = text.rsplit_once(':')?;
-    let last = number(last)?;
-    match rest.rsplit_once(':') {
-        Some((path, line)) if number(line).is_some() => Some((path, (number(line), Some(last)))),
-        _ => Some((rest, (Some(last), None))),
-    }
 }
 
 fn link_at(frame: &Frame, grid: Grid, point: Point<Pixels>) -> Option<Target> {

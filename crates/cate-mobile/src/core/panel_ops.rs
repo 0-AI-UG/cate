@@ -3,8 +3,10 @@
 //! Electron's `client/host` as the phone shows them.
 
 use super::{
-    ask::Workspace,
+    ask::{CLOSED, Workspace},
     bridge::Bridge,
+    buffers::{Done, Msg},
+    links::NewPanel,
     map_ops::MapAction,
     spots::{self, Placement},
 };
@@ -24,6 +26,7 @@ use cate_protocol::{
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use tokio::sync::{mpsc, oneshot};
 
 pub(super) enum PanelAction {
     Create {
@@ -32,6 +35,8 @@ pub(super) enum PanelAction {
     },
     Remove {
         panel: String,
+        /// The panel's open file, which can be saved before it closes.
+        saver: Option<mpsc::UnboundedSender<Msg>>,
     },
     SetWorktree {
         panel: String,
@@ -56,10 +61,19 @@ pub(super) struct Open {
     pub(super) agents: BTreeMap<PanelId, TerminalResource>,
 }
 
+async fn asked(
+    file: &mpsc::UnboundedSender<Msg>,
+    message: impl FnOnce(Done) -> Msg,
+) -> Result<(), String> {
+    let (done, result) = oneshot::channel();
+    file.send(message(done)).map_err(|_| CLOSED)?;
+    result.await.map_err(|_| CLOSED)?
+}
+
 pub(super) async fn run(open: Open, action: PanelAction) -> Result<Value, String> {
     match action {
         PanelAction::Create { kind, placement } => Ok(json!(open.create(kind, placement).await)),
-        PanelAction::Remove { panel } => Ok(json!(open.remove(&panel).await)),
+        PanelAction::Remove { panel, saver } => Ok(json!(open.remove(&panel, saver).await)),
         PanelAction::SetWorktree { panel, worktree } => {
             Ok(match open.set_worktree(&panel, &worktree).await {
                 Ok(()) => json!({ "ok": true }),
@@ -98,6 +112,7 @@ fn target(
     document: &Document,
     kind: PanelKind,
     placement: Option<&Placement>,
+    from: Option<&PanelId>,
     ids: &NewPanelIds,
 ) -> PlacementTarget {
     let definition = kind.definition();
@@ -109,7 +124,7 @@ fn target(
     let (Some(placement), Some(canvas_id), true) =
         (placement, shown, definition.can_live_on_canvas)
     else {
-        return document.window_target(near.as_ref());
+        return document.window_target(near.as_ref().or(from));
     };
     let size = definition.default_size;
     let space = document.canvas_space(canvas_id);
@@ -140,10 +155,28 @@ fn target(
 
 impl Open {
     async fn create(&self, kind: PanelKind, placement: Option<Placement>) -> Option<String> {
+        let new = NewPanel {
+            kind,
+            fields: Default::default(),
+            title: None,
+            worktree: None,
+            from: None,
+            at: None,
+        };
+        self.create_linked(new, placement).await
+    }
+
+    /// Makes `new` at `placement`, else after the panel it comes from.
+    pub(super) async fn create_linked(
+        &self,
+        new: NewPanel,
+        placement: Option<Placement>,
+    ) -> Option<String> {
+        let kind = new.kind;
         let definition = kind.definition();
         let ids = NewPanelIds::new(definition, nonce()?);
         let document = &*self.document;
-        let target = target(document, kind, placement.as_ref(), &ids);
+        let target = target(document, kind, placement.as_ref(), new.from.as_ref(), &ids);
         // The checkout of the bound area it lands in, else of the panel it
         // came from.
         let area = match &target {
@@ -155,8 +188,14 @@ impl Open {
         let (mut operations, after) = self.room(placement.as_ref());
         let near = placement
             .and_then(|placement| PanelId::new(placement.canvas_panel_id).ok())
+            .or(new.from)
             .and_then(|near| document.panels.get(&near)?.worktree.clone());
-        let panel = document.new_panel(definition, area.or(near), ids.canvas);
+        let worktree = new.worktree.or_else(|| area.or(near));
+        let mut panel = document.new_panel(definition, worktree, ids.canvas);
+        panel.fields.extend(new.fields);
+        if let Some(title) = new.title {
+            panel.title = title;
+        }
         let id = ids.panel.as_str().to_owned();
         let create = Operation::CreatePanel {
             id: ids.panel,
@@ -225,7 +264,7 @@ impl Open {
 
     /// Closes the panel, a canvas with what is on it, asking once; true once
     /// the change went.
-    async fn remove(&self, panel: &str) -> bool {
+    async fn remove(&self, panel: &str, saver: Option<mpsc::UnboundedSender<Msg>>) -> bool {
         let Ok(id) = PanelId::new(panel) else {
             return false;
         };
@@ -236,11 +275,49 @@ impl Open {
         let closing = self.document.closing_set(std::slice::from_ref(&id));
         let count = closing.len() - usize::from(canvas);
         let message = close_message(canvas.then_some("this canvas"), count);
-        let Ok(blockers) = self.losses(closing.into_iter().collect()).await else {
+        // What was typed here counts before the computer is asked.
+        if let Some(saver) = &saver
+            && let Err(message) = asked(saver, Msg::Flush).await
+        {
+            self.could_not_save(message).await;
+            return false;
+        }
+        let Ok(blockers) = self.losses(closing.iter().cloned().collect()).await else {
             return false;
         };
         // One panel was asked for by name; only lost work asks.
         let sure = !canvas && count < 2;
+        if sure
+            && let Some(saver) = &saver
+            && let [blocker] = blockers.as_slice()
+            && blocker.work == ClosingWork::UnsavedFile
+        {
+            let mut question = self.own_question(blocker);
+            question["saveLabel"] = "Save and Close".into();
+            let answer: Value = self
+                .bridge
+                .ask("app.confirm", question)
+                .await
+                .unwrap_or_default();
+            if answer == "save" {
+                if let Err(message) = asked(saver, Msg::Save).await {
+                    self.could_not_save(message).await;
+                    return false;
+                }
+                // What still stands in the way was typed meanwhile.
+                let open = self.losses(closing.into_iter().collect()).await;
+                return open.is_ok_and(|open| open.is_empty())
+                    && self
+                        .workspace
+                        .submit(one(Operation::RemovePanel { id }, BTreeMap::new()))
+                        .await;
+            }
+            return answer == true
+                && self
+                    .workspace
+                    .submit(one(Operation::RemovePanel { id }, discarded(blockers)))
+                    .await;
+        }
         let agreed = match blockers.as_slice() {
             [] => sure || self.confirm(json!({ "message": message })).await,
             [blocker] if sure => self.confirm(self.own_question(blocker)).await,
@@ -260,6 +337,15 @@ impl Open {
                 .workspace
                 .submit(one(remove, discarded(blockers)))
                 .await
+    }
+
+    async fn could_not_save(&self, message: String) {
+        self.confirm(json!({
+            "title": "Could not save",
+            "message": message,
+            "confirmLabel": "OK",
+        }))
+        .await;
     }
 
     /// The question about the one panel that closes and would lose its work.

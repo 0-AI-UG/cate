@@ -690,6 +690,20 @@ impl<T> Term<T> {
         (self.scrolled_lines, self.selection_generation)
     }
 
+    /// The state a second terminal needs beside the grid and the modes to
+    /// continue the same output.
+    pub fn replay_state(&self) -> ReplayState<'_> {
+        ReplayState {
+            inactive_grid: &self.inactive_grid,
+            scroll_region: self.scroll_region.clone(),
+            tabstops: (0..self.columns()).filter(|i| self.tabs[Column(*i)]).collect(),
+            keyboard_modes: &self.keyboard_mode_stack,
+            inactive_keyboard_modes: &self.inactive_keyboard_mode_stack,
+            active_charset: self.active_charset,
+            cursor_style: self.cursor_style,
+        }
+    }
+
     /// The count of scrolled lines and the generation of the retained history.
     /// Within one generation every line counted entered the active history.
     pub fn history_coordinates(&self) -> (u64, u64) {
@@ -730,6 +744,15 @@ impl<T> Term<T> {
         let is_alt = self.mode.contains(TermMode::ALT_SCREEN);
         self.grid.resize(!is_alt, num_lines, num_cols);
         self.inactive_grid.resize(is_alt, num_lines, num_cols);
+        // A wrap that was due at the old edge is none in a wider row, where the
+        // next character goes after the last one.
+        for grid in [&mut self.grid, &mut self.inactive_grid] {
+            let cursor = &mut grid.cursor;
+            if cursor.input_needs_wrap && cursor.point.column.0 + 1 < num_cols {
+                cursor.input_needs_wrap = false;
+                cursor.point.column += 1;
+            }
+        }
         self.scrolled_lines = self
             .scrolled_lines
             .max(self.grid.history_size() as u64)
@@ -2401,6 +2424,17 @@ fn version_number(mut version: &str) -> usize {
 pub enum ClipboardType {
     Clipboard,
     Selection,
+}
+
+/// See [`Term::replay_state`].
+pub struct ReplayState<'a> {
+    pub inactive_grid: &'a Grid<Cell>,
+    pub scroll_region: Range<Line>,
+    pub tabstops: Vec<usize>,
+    pub keyboard_modes: &'a [KeyboardModes],
+    pub inactive_keyboard_modes: &'a [KeyboardModes],
+    pub active_charset: CharsetIndex,
+    pub cursor_style: Option<CursorStyle>,
 }
 
 struct TabStops {

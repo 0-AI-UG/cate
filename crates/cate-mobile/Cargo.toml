@@ -12,6 +12,7 @@ description = "The Rust core of the iOS app, behind a small C interface."
 workspace = true
 
 [dependencies]
+base64.workspace = true
 cate-client.workspace = true
 cate-foundation.workspace = true
 cate-model.workspace = true

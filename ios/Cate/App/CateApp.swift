@@ -15,6 +15,8 @@ struct CateApp: App {
             #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("--chat-scroll-fixture") {
                 ChatScrollFixture().environment(delegate.core)
+            } else if ProcessInfo.processInfo.arguments.contains("--terminal-fixture") {
+                TerminalFixture().environment(delegate.core)
             } else {
                 appRoot
             }

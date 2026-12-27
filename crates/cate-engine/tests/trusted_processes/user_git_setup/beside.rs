@@ -65,6 +65,7 @@ async fn use_terminal(workspace: &mut Workspace, terminal: u64, sequence: u64, n
         history_offset: 0,
         after: None,
         hidden: false,
+        vt: None,
     };
     let (before, _, _) = screen_offer(workspace.peer.update(&view).await);
     let sessions = session_catalog(&mut workspace.peer).await.sessions;

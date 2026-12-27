@@ -3,7 +3,7 @@
 
 use super::workspaces::Command;
 use cate_model::Batch;
-use cate_protocol::{Reply, RpcMethod};
+use cate_protocol::{BulkHandle, Reply, RpcMethod};
 use tokio::sync::{mpsc, oneshot};
 
 pub(super) const CLOSED: &str = "The workspace is not connected.";
@@ -23,6 +23,14 @@ impl Workspace {
             Reply::Ok(value) => M::decode_output(value).map_err(|error| error.to_string()),
             Reply::Error(error) => Err(error.message),
         }
+    }
+
+    /// The bytes behind a handle; none when the connection could not fetch
+    /// them.
+    pub(super) async fn download(&self, handle: BulkHandle) -> Option<Vec<u8>> {
+        let (done, bytes) = oneshot::channel();
+        self.0.send(Command::Download { handle, done }).ok()?;
+        bytes.await.ok()?
     }
 
     /// Changes the document. False when this client can tell it does not apply;

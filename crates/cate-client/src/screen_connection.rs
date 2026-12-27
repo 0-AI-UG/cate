@@ -70,6 +70,7 @@ pub struct ScreenBulkFetch {
     pub cursor: Cursor,
     pub handle: BulkHandle,
     pub exit: Option<rpc::ScreenExit>,
+    reset: Option<Size>,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ScreenRetry {
@@ -89,7 +90,25 @@ enum Closing {
     Ended,
     Failed,
 }
+/// The next bytes of a VT view. A `reset` means: clear the screen, take this
+/// grid, then these bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VtOutput {
+    pub reset: Option<Size>,
+    pub bytes: Vec<u8>,
+}
+/// A view that is a terminal of its own.
+#[derive(Default)]
+struct Vt {
+    scrollback: u16,
+    cursor: Option<Cursor>,
+    size: Option<Size>,
+    output: Option<VtOutput>,
+    /// The output was handed out and the view has not drawn it yet.
+    drawing: bool,
+}
 struct View {
+    vt: Option<Vt>,
     remote: u64,
     /// What the open feed was asked for.
     history_offset: u16,
@@ -119,6 +138,20 @@ struct View {
     timeouts: u8,
     downloads: u8,
     closes: u8,
+}
+impl View {
+    fn size(&self) -> Option<Size> {
+        match &self.vt {
+            Some(vt) => vt.size,
+            None => self.projection.frame().map(|frame| frame.size),
+        }
+    }
+    fn cursor(&self) -> Option<&Cursor> {
+        match &self.vt {
+            Some(vt) => vt.cursor.as_ref(),
+            None => self.projection.cursor(),
+        }
+    }
 }
 #[derive(Clone, Copy)]
 enum Pending {
@@ -171,6 +204,40 @@ impl ScreenConnection {
     ) -> Result<ScreenViewId, ScreenConnectionIssue> {
         self.open_at(epoch, terminal, 0)
     }
+    /// A view that is a terminal of its own and reads the program's VT
+    /// output, its first chunk the screen with `scrollback` lines above it.
+    pub fn open_vt(
+        &mut self,
+        epoch: EpochId,
+        terminal: u64,
+        scrollback: u16,
+    ) -> Result<ScreenViewId, ScreenConnectionIssue> {
+        let id = self.open_at(epoch, terminal, 0)?;
+        if let Some(view) = self.views.get_mut(&id) {
+            view.vt = Some(Vt {
+                scrollback,
+                ..Vt::default()
+            });
+        }
+        Ok(id)
+    }
+    /// The bytes a VT view has to draw. No more are asked for until
+    /// [`ScreenConnection::drawn`], so a slow view is not flooded.
+    pub fn take_output(&mut self, id: ScreenViewId) -> Option<VtOutput> {
+        let vt = self.views.get_mut(&id)?.vt.as_mut()?;
+        let output = vt.output.take()?;
+        vt.drawing = true;
+        Some(output)
+    }
+    pub fn drawn(&mut self, id: ScreenViewId) {
+        if let Some(vt) = self.views.get_mut(&id).and_then(|view| view.vt.as_mut()) {
+            vt.drawing = false;
+        }
+    }
+    /// The grid of the PTY as this view was last told it.
+    pub fn size(&self, id: ScreenViewId) -> Option<Size> {
+        self.views.get(&id)?.size()
+    }
     pub fn open_at(
         &mut self,
         epoch: EpochId,
@@ -205,6 +272,7 @@ impl ScreenConnection {
         self.views.insert(
             id,
             View {
+                vt: None,
                 remote,
                 history_offset,
                 measured_at: None,
@@ -255,7 +323,7 @@ impl ScreenConnection {
             ScreenViewState::Ended
         } else if v.closing.is_some() {
             ScreenViewState::Closing
-        } else if v.projection.frame().is_some() {
+        } else if v.size().is_some() {
             ScreenViewState::Live
         } else {
             ScreenViewState::Loading
@@ -391,17 +459,17 @@ impl ScreenConnection {
             if view.closing.is_some() || !view.settle || !commanded(view.terminal) {
                 continue;
             }
-            let holding = &view.holding;
-            let Some(frame) = view.projection.frame() else {
+            let Some(size) = view.size() else {
                 continue;
             };
+            let holding = &view.holding;
             view.settle = false;
             let Some(wanted) = view.wanted else {
                 continue;
             };
             if view.hidden
                 || holding.holder.is_some()
-                || (holding.mine && grid(wanted) == grid(frame.size))
+                || (holding.mine && grid(wanted) == grid(size))
                 || view.exit.is_some()
             {
                 continue;
@@ -419,11 +487,8 @@ impl ScreenConnection {
     /// as its own.
     pub fn held_by(&self, id: ScreenViewId) -> Option<&rpc::Holder> {
         let view = self.views.get(&id)?;
-        let frame = view.projection.frame()?;
-        if view
-            .wanted
-            .is_none_or(|wanted| grid(wanted) == grid(frame.size))
-        {
+        let size = view.size()?;
+        if view.wanted.is_none_or(|wanted| grid(wanted) == grid(size)) {
             return None;
         }
         view.holding.holder.as_ref()
@@ -540,6 +605,15 @@ impl ScreenConnection {
             if view.pending.is_some() || view.remote_closed || view.retry.is_some() {
                 continue;
             }
+            // A view still drawing takes no more.
+            if view.closing.is_none()
+                && view
+                    .vt
+                    .as_ref()
+                    .is_some_and(|vt| vt.drawing || vt.output.is_some())
+            {
+                continue;
+            }
             let rpc = self
                 .next_rpc
                 .checked_add(1)
@@ -570,7 +644,8 @@ impl ScreenConnection {
                             measured_at: view.measured_at,
                             view: view.remote,
                             terminal: view.terminal,
-                            after: view.projection.cursor().cloned(),
+                            after: view.cursor().cloned(),
+                            vt: view.vt.as_ref().map(|vt| vt.scrollback),
                             hidden: view.hidden,
                             viewer: id.0,
                             told: view.holding.clone(),
@@ -667,7 +742,7 @@ impl ScreenConnection {
                     view.timeouts = 0;
                     match reply {
                         rpc::ScreenReply::Idle { cursor, .. } => {
-                            if view.projection.cursor() != Some(&cursor) {
+                            if view.cursor() != Some(&cursor) {
                                 return Err(ScreenConnectionIssue::MalformedReply);
                             }
                             Ok(())
@@ -675,7 +750,7 @@ impl ScreenConnection {
                         rpc::ScreenReply::Held {
                             cursor, holding, ..
                         } => {
-                            if view.projection.cursor() != Some(&cursor) {
+                            if view.cursor() != Some(&cursor) {
                                 return Err(ScreenConnectionIssue::MalformedReply);
                             }
                             view.holding = holding;
@@ -686,6 +761,7 @@ impl ScreenConnection {
                             cursor,
                             frame,
                             exit,
+                            reset,
                             ..
                         } => {
                             if frame.descriptor.length == 0
@@ -693,9 +769,11 @@ impl ScreenConnection {
                                 || frame.descriptor.id == 0
                                 || exit.is_some_and(|e| !e.valid())
                                 || view
-                                    .projection
                                     .cursor()
                                     .is_some_and(|old| cursor.revision <= old.revision)
+                                || reset
+                                    .is_some_and(|size| view.vt.is_none() || size.cells().is_none())
+                                || (view.vt.is_some() && view.cursor().is_none() && reset.is_none())
                             {
                                 return Err(ScreenConnectionIssue::MalformedReply);
                             }
@@ -707,6 +785,7 @@ impl ScreenConnection {
                                     cursor,
                                     handle: frame,
                                     exit,
+                                    reset,
                                 },
                                 false,
                             ));
@@ -817,6 +896,24 @@ impl ScreenConnection {
             || <[u8; 32]>::from(Sha256::digest(&bytes)) != fetch.handle.descriptor.sha256
         {
             return Err(ScreenConnectionIssue::CorruptContent);
+        }
+        let view = self.views.get_mut(&fetch.view).expect("fetch view");
+        if let Some(vt) = &mut view.vt {
+            let before = vt.size.map(grid);
+            vt.cursor = Some(fetch.cursor.clone());
+            vt.size = fetch.reset.or(vt.size);
+            vt.output = Some(VtOutput {
+                reset: fetch.reset,
+                bytes,
+            });
+            view.settle |= before != vt.size.map(grid);
+            view.offer = None;
+            view.downloads = 0;
+            view.exit = fetch.exit;
+            if view.exit.is_some() {
+                view.closing = Some(Closing::Ended);
+            }
+            return Ok(true);
         }
         let packet =
             Packet::decode_binary(&bytes).map_err(|_| ScreenConnectionIssue::MalformedReply)?;

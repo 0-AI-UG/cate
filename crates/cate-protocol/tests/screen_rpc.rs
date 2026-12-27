@@ -18,6 +18,7 @@ fn screen_methods_are_typed_workspace_reads_with_strict_scope_and_request_fields
             revision: 3,
         }),
         hidden: false,
+        vt: None,
     };
     assert!(request.valid());
     assert!(matches!(

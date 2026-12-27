@@ -74,16 +74,33 @@ impl Bridge {
         method: &'static str,
         params: Value,
     ) -> Result<T, String> {
+        self.ask_now(method, params).await
+    }
+
+    /// As [`Bridge::ask`], but the request is sent before this returns, in
+    /// order with the others.
+    pub(super) fn ask_now<T: DeserializeOwned>(
+        &self,
+        method: &'static str,
+        params: Value,
+    ) -> impl Future<Output = Result<T, String>> + use<T> {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (sender, receiver) = oneshot::channel();
-        match self.pending.waiting().as_mut() {
-            Some(map) => map.insert(id, sender),
-            None => return Err(stopped(method)),
+        let asked = match self.pending.waiting().as_mut() {
+            Some(map) => {
+                map.insert(id, sender);
+                true
+            }
+            None => false,
         };
-        self.send(method, params, id);
-        let answer = receiver.await.map_err(|_| stopped(method))?;
-        let json = answer.map_err(|error| format!("{method}: {error}"))?;
-        serde_json::from_str(&json).map_err(|error| format!("{method}: {error}"))
+        if asked {
+            self.send(method, params, id);
+        }
+        async move {
+            let answer = receiver.await.map_err(|_| stopped(method))?;
+            let json = answer.map_err(|error| format!("{method}: {error}"))?;
+            serde_json::from_str(&json).map_err(|error| format!("{method}: {error}"))
+        }
     }
 
     pub(super) fn reply(&self, id: u64, result: Result<String, String>) {

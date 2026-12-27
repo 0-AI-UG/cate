@@ -1,5 +1,6 @@
 mod read;
 mod search;
+pub(crate) mod vt;
 use alacritty_terminal::{
     Term,
     event::{Event, EventListener, WindowSize},
@@ -207,6 +208,8 @@ impl HistoryExtras {
     }
 }
 pub(crate) struct TerminalScreen {
+    vt_filter: vt::Filter,
+    vt_taps: vt::Taps,
     changes: tokio::sync::watch::Sender<ScreenRevision>,
     term: Term<Listener>,
     parser: Processor,
@@ -268,6 +271,8 @@ impl TerminalScreen {
         use NamedPrivateMode::*;
 
         self.parser = Processor::new();
+        self.vt_filter = Default::default();
+        self.vt_taps.restart();
         for mode in [
             SwapScreenAndSetRestoreCursor,
             CursorKeys,
@@ -307,6 +312,9 @@ impl TerminalScreen {
     pub(crate) fn reads_input(&self) -> bool {
         let mode = self.term.mode();
         mode.contains(TermMode::SHOW_CURSOR | TermMode::BRACKETED_PASTE)
+    }
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision
     }
     pub(crate) fn changes(&self) -> tokio::sync::watch::Receiver<ScreenRevision> {
         self.changes.subscribe()
@@ -751,6 +759,8 @@ impl TerminalScreen {
             events.clone(),
         );
         Ok(Self {
+            vt_filter: Default::default(),
+            vt_taps: Default::default(),
             changes: tokio::sync::watch::channel(ScreenRevision {
                 revision: 0,
                 exhausted: false,
@@ -793,6 +803,7 @@ impl TerminalScreen {
             cols: usize::from(size.cols),
         });
         self.size = size;
+        self.vt_taps.restart();
         self.finish()
     }
     /// Theme colors for later OSC color queries; program overrides stay.
@@ -817,6 +828,9 @@ impl TerminalScreen {
             return self.fail(TerminalScreenError::Limit);
         }
         self.parser.advance(&mut self.term, bytes);
+        let mut shown = Vec::with_capacity(bytes.len());
+        self.vt_filter.feed(bytes, &mut shown);
+        self.vt_taps.push(&shown);
         self.finish()
     }
     pub(crate) fn flush_expired(&mut self) -> Result<(), TerminalScreenError> {
@@ -830,6 +844,7 @@ impl TerminalScreen {
             .is_some_and(|t| t <= std::time::Instant::now())
         {
             self.parser.stop_sync(&mut self.term);
+            self.vt_filter.synchronized_over();
             self.finish()?;
         }
         Ok(())
@@ -840,6 +855,7 @@ impl TerminalScreen {
         }
         if self.parser.sync_timeout().sync_timeout().is_some() {
             self.parser.stop_sync(&mut self.term);
+            self.vt_filter.synchronized_over();
             self.finish()?;
         }
         // A closed slave cannot consume generated replies. Preserve the final

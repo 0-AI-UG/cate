@@ -168,6 +168,7 @@ exit 0
             history_offset: 0,
             after: None,
             hidden: false,
+            vt: None,
         };
         let (cursor, _, initial_exit) = screen_offer(observer.update(&screen).await);
         assert!(initial_exit.is_none());

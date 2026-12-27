@@ -2218,6 +2218,7 @@ fn admitted_screen_feeds_retry_immutably_share_live_changes_and_revoke_on_discon
             terminal,
             after: None,
             hidden: false,
+            vt: None,
         };
         let mut a = ScreenPeer::open(&config, Some(31), false).await;
         let mut b = ScreenPeer::open(&config, Some(32), false).await;
@@ -2365,6 +2366,7 @@ fn screen_close_fences_unknown_ids_wakes_waiters_and_delivers_final_joined_exit(
             terminal,
             after: None,
             hidden: false,
+            vt: None,
         };
         let (cursor, _, _) = screen_offer(peer.update(&request).await);
         let poll = peer
@@ -2483,6 +2485,7 @@ fn screen_payloads_obey_shared_document_file_bulk_quotas_and_viewer_caps() {
             terminal,
             after: None,
             hidden: false,
+            vt: None,
         };
         peer.update(&first).await;
         let file = loop {
@@ -2576,6 +2579,7 @@ fn global_viewer_capacity_and_cancelled_open_cleanup_are_actual_scope_bounds() {
                     terminal,
                     after: None,
                     hidden: false,
+                    vt: None,
                 })
                 .await;
             }
@@ -2585,7 +2589,7 @@ fn global_viewer_capacity_and_cancelled_open_cleanup_are_actual_scope_bounds() {
         assert!(monitor.usage().retained_bytes <= cate_engine::MAX_SCREEN_RETAINED_BYTES);
         let mut extra = ScreenPeer::open(&config, Some(48), false).await;
         assert!(
-            matches!(extra.call::<rpc::Next>(&rpc::ScreenNext{measured_at:None,history_offset: 0, view:1,viewer:1,told:Default::default(),terminal,after:None,hidden:false}).await,Reply::Error(e)if e.code==RpcErrorCode::ResourceExhausted)
+            matches!(extra.call::<rpc::Next>(&rpc::ScreenNext{vt:None,measured_at:None,history_offset: 0, view:1,viewer:1,told:Default::default(),terminal,after:None,hidden:false}).await,Reply::Error(e)if e.code==RpcErrorCode::ResourceExhausted)
         );
         drop(peers);
         screen_counts(&monitor, 0).await;
@@ -2598,6 +2602,7 @@ fn global_viewer_capacity_and_cancelled_open_cleanup_are_actual_scope_bounds() {
             terminal,
             after: None,
             hidden: false,
+            vt: None,
         };
         let pending = extra.send::<rpc::Next>(&input).await;
         extra
@@ -2664,6 +2669,7 @@ fn native_idle_screen_poll_uses_no_capture_worker_and_does_not_block_document_rp
             terminal,
             after: None,
             hidden: false,
+            vt: None,
         };
         let (mut cursor, _, _) = screen_offer(peer.update(&request).await);
         loop {
@@ -3042,6 +3048,7 @@ fn admitted_terminal_discovery_and_control_retry_without_duplicate_input_or_impl
                 terminal,
                 after: None,
                 hidden: false,
+                vt: None,
             })
             .await;
         assert_eq!(handle.pty_size(process.id()).await.unwrap().cols, 100);
@@ -3692,6 +3699,7 @@ fn recoverable_terminal_close_restores_working_screen_without_running_a_new_proc
             measured_at: None,
             after: None,
             hidden: false,
+            vt: None,
         };
         let (cursor, frame, exit) = screen_offer(viewer.update(&old).await);
         assert!(exit.is_some());
@@ -4196,6 +4204,7 @@ fn exited_terminal_panels_close_without_discard_and_release_the_final_screen_lea
             measured_at: None,
             after: None,
             hidden: false,
+            vt: None,
         };
         assert!(matches!(
             viewer.update(&view).await,
@@ -9245,6 +9254,7 @@ fn admitted_session_launch_and_stop_are_retry_safe_across_disconnect_and_preserv
                 terminal,
                 after: None,
                 hidden: false,
+                vt: None,
             })
             .await;
         let (_, frame, final_exit) = screen_offer(update);
@@ -13220,6 +13230,7 @@ fn shared_scrollback_changes_one_of_eight_views_and_reopens_joined_exit_history(
                 measured_at: None,
                 after: None,
                 hidden: false,
+                vt: None,
             })
             .await,
         );
@@ -13374,6 +13385,7 @@ fn native_history_feed_binds_offset_and_retries_one_bounded_snapshot() {
             measured_at: None,
             after: None,
             hidden: false,
+            vt: None,
         };
         assert!(
             matches!(peer.call::<rpc::Next>(&request).await,Reply::Error(e)if e.code==RpcErrorCode::InvalidRequest)
@@ -14081,6 +14093,7 @@ async fn continuation_frame(
             measured_at: None,
             after: None,
             hidden: false,
+            vt: None,
         })
         .await,
     );
@@ -14217,6 +14230,7 @@ fn restored_terminal_can_continue_once_with_fresh_receipts_and_retired_source_vi
             measured_at: None,
             after: None,
             hidden: false,
+            vt: None,
         };
         let (source, content, _) = screen_offer(peer.update(&view).await);
         let Packet::Snapshot(old_frame) =
@@ -14278,6 +14292,7 @@ fn restored_terminal_can_continue_once_with_fresh_receipts_and_retired_source_vi
             measured_at: None,
             after: None,
             hidden: false,
+            vt: None,
         };
         loop {
             let (cursor, content, _) = screen_offer(peer.update(&live).await);

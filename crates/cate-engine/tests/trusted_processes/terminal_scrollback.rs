@@ -97,6 +97,7 @@ async fn oldest_rows(
         measured_at: None,
         after: initial.map(|frame| frame.cursor.clone()),
         hidden: false,
+        vt: None,
     };
     let expected_first = format!("row-{first:03}");
     let mut frame = initial.cloned();
@@ -303,6 +304,7 @@ fn scrolled_back_views_keep_their_lines_during_output_and_after_the_lines_are_dr
             measured_at: None,
             after: None,
             hidden: false,
+            vt: None,
         };
         let mut shown: Option<Frame> = None;
         timeout(Duration::from_secs(8), async {

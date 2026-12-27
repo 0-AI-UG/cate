@@ -71,6 +71,11 @@ final class ShellBridge {
                     throw BridgeError(description: "terminal.event: bad size")
                 }
                 host?.terminalEvent(terminalId, .size(cols: cols, rows: rows))
+            case "held":
+                let by = (params["by"] as? [String: Any]).flatMap { by in
+                    (by["name"] as? String).map { TerminalHolder(name: $0, isPhone: by["kind"] as? String == "phone") }
+                }
+                host?.terminalEvent(terminalId, .held(by: by))
             case "reset":
                 host?.terminalEvent(terminalId, .reset)
             case "output":
