@@ -60,7 +60,7 @@ async fn report_private_pi_automatic_compaction() {
                 })).unwrap();
                 payload["leafId"] = json!("recovered");
             }
-            let reply = caller.request::<api::ReportAgentHook>(&api::AgentHookReport {
+            let reply = caller.request::<api::ReportAgentHook>(&api::AgentHookReport { provider: None,
                 payload: payload.as_object().unwrap().clone(),
             }).await;
             assert!(reply.prompt_context.is_none());

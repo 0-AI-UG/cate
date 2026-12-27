@@ -109,14 +109,35 @@ fn configure_in(
         Some(identity) => ConfinedFileWriter::open_matching(root, identity),
         None => ConfinedFileWriter::open(root),
     }?;
-    if matches!(provider, AgentProvider::OpenCode | AgentProvider::Pi) {
-        return dedicated::configure(&writer, provider, bridge);
+    let settings = if matches!(provider, AgentProvider::OpenCode | AgentProvider::Pi) {
+        None
+    } else {
+        Some(settings(provider)?)
+    };
+    let changed = match &settings {
+        None => dedicated::configure(&writer, provider, bridge)?,
+        Some(settings) => configure_shared(&writer, settings, provider, bridge)?,
+    };
+    // Ours stays out of the project's Git status.
+    if bridge.is_some() {
+        exclude(
+            root,
+            settings.map_or_else(|| dedicated::path(provider), |settings| settings.path),
+        );
     }
-    let settings = settings(provider)?;
+    Ok(changed)
+}
+
+fn configure_shared(
+    writer: &ConfinedFileWriter,
+    settings: &HookSettings,
+    provider: AgentProvider,
+    bridge: Option<&str>,
+) -> io::Result<bool> {
     let marker = format!("CATE_HOOK_PROVIDER={} ", provider.as_str());
     let command = bridge.map(|path| shell_command(&marker, path));
     let path = Path::new(settings.path);
-    let existing = read_settings(&writer, path)?;
+    let existing = read_settings(writer, path)?;
     if existing.is_none() && command.is_none() {
         return Ok(false);
     }
@@ -127,7 +148,7 @@ fn configure_in(
     let mut document = original.clone();
     edit(
         &mut document,
-        &settings,
+        settings,
         provider,
         &marker,
         command.as_deref(),
@@ -136,8 +157,62 @@ fn configure_in(
         return Ok(false);
     }
     let bytes = json_bytes(&document)?;
-    publish(&writer, path, existing.as_deref(), &bytes)?;
+    publish(writer, path, existing.as_deref(), &bytes)?;
     Ok(true)
+}
+
+/// Names `file` of the checkout `folder` in its repository's
+/// `info/exclude`, which every linked worktree shares. Best effort.
+fn exclude(folder: &Path, file: &str) {
+    let Some(repository) = folder
+        .ancestors()
+        .find(|folder| folder.join(".git").exists())
+    else {
+        return;
+    };
+    let mut git = repository.join(".git");
+    if git.is_file() {
+        let Some(linked) = std::fs::read_to_string(&git).ok().and_then(|text| {
+            Some(
+                text.lines()
+                    .next()?
+                    .strip_prefix("gitdir:")?
+                    .trim()
+                    .to_owned(),
+            )
+        }) else {
+            return;
+        };
+        git = repository.join(linked);
+    }
+    if let Ok(common) = std::fs::read_to_string(git.join("commondir")) {
+        git = git.join(common.trim());
+    }
+    let Some(relative) = folder
+        .strip_prefix(repository)
+        .ok()
+        .and_then(|relative| relative.join(file).to_str().map(str::to_owned))
+    else {
+        return;
+    };
+    let line = format!("/{relative}");
+    let path = git.join("info/exclude");
+    let mut text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(_) => return,
+    };
+    if text.lines().any(|existing| existing == line) {
+        return;
+    }
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str(&line);
+    text.push('\n');
+    if std::fs::create_dir_all(git.join("info")).is_ok() {
+        let _ = std::fs::write(path, text);
+    }
 }
 
 fn bridge_path(path: &Path) -> io::Result<&str> {

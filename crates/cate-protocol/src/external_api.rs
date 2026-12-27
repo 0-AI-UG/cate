@@ -72,6 +72,9 @@ crate::rpc::methods! {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentHookReport {
+    /// The CLI whose hook reports, which a shell's terminal does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<cate_model::AgentProvider>,
     pub payload: serde_json::Map<String, serde_json::Value>,
 }
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

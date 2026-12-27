@@ -180,7 +180,6 @@ fn configuring_hooks_in_a_non_repository_creates_no_git_metadata() {
 }
 
 #[test]
-#[ignore = "gap: legacy-hook-publication-git-exclude"]
 fn linked_worktree_hooks_append_to_the_common_git_exclude_once() {
     let (_run, root) = fixture();
     let main = root.join("main");

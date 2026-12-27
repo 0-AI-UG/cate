@@ -232,6 +232,29 @@ impl State {
                 })
     }
 
+    /// The agent CLIs a terminal that starts now sets its checkout up for.
+    fn agent_clis(&mut self) -> crate::workspace::AgentClis {
+        self.refresh_agent_discovery();
+        let profiles = self.agent_profiles().into_iter().flatten();
+        crate::workspace::AgentClis {
+            // A folder alone puts an agent in use, with no CLI found at all.
+            bridge: self
+                .agent_discovery
+                .as_ref()
+                .and_then(agent_discovery::Discovery::hook_bridge)
+                .or_else(|| {
+                    profiles
+                        .clone()
+                        .find_map(|(_, profile)| profile.hook_bridge.clone())
+                }),
+            codex: profiles
+                .clone()
+                .find(|(provider, _)| **provider == AgentProvider::Codex)
+                .map(|(_, profile)| profile.executable.clone()),
+            installed: profiles.map(|(provider, _)| *provider).collect(),
+        }
+    }
+
     fn refresh_agent_discovery(&mut self) {
         if let Some(discovery) = &mut self.agent_discovery {
             discovery.refresh(self.shell.as_ref().map(|shell| shell.environment()));
@@ -1187,13 +1210,14 @@ impl TerminalSessions {
             }
             (trust, StartJob(slot))
         };
-        let caller = if matches!(
-            &launch,
-            crate::workspace::TerminalProcessLaunch::Agent {
-                provider,
-                ..
-            } if RESUME_PROVIDERS.contains(provider)
-        ) {
+        let caller = if match &launch {
+            crate::workspace::TerminalProcessLaunch::Agent { provider, .. } => {
+                RESUME_PROVIDERS.contains(provider)
+            }
+            // A CLI typed into it continues like a started one.
+            crate::workspace::TerminalProcessLaunch::Shell => true,
+            _ => false,
+        } {
             self.durable_caller(&job.0, true).await
         } else {
             job.0.caller()
@@ -1312,8 +1336,9 @@ impl TerminalSessions {
         }
         let spec = launch_spec(&request)?;
         let (trust, job) = {
-            let state = self.0.lock().unwrap_or_else(|p| p.into_inner());
+            let mut state = self.0.lock().unwrap_or_else(|p| p.into_inner());
             let trust = ready(&state)?.clone();
+            trust.set_agent_clis(state.agent_clis());
             let slot = state
                 .sessions
                 .get(&request.session.panel)
@@ -1383,13 +1408,12 @@ impl TerminalSessions {
             history_lines: usize::from(request.history_lines),
             palette: request.palette,
         };
-        let caller = if matches!(
-            &kind,
-            LaunchKind::Agent {
-                provider,
-                ..
-            } if RESUME_PROVIDERS.contains(provider)
-        ) {
+        let caller = if match &kind {
+            LaunchKind::Agent { provider, .. } => RESUME_PROVIDERS.contains(provider),
+            // A CLI typed into it continues like a started one.
+            LaunchKind::Shell => true,
+            _ => false,
+        } {
             self.durable_caller(&job.slot, true).await
         } else {
             job.slot.caller()

@@ -1895,10 +1895,24 @@ fn relay_agent_hook() -> std::io::Result<()> {
     if bytes.len() > MAX_HOOK_INPUT_BYTES {
         return Err(too_large());
     }
-    if let Some(provider) = std::env::var_os("CATE_HOOK_PROVIDER")
-        && std::env::var_os("CATE_AGENT_PROVIDER") != Some(provider)
-    {
-        return Ok(());
+    let mut provider = None;
+    // An agent Cate started names itself; one typed by hand names none.
+    let mut typed = false;
+    if let Some(hook) = std::env::var_os("CATE_HOOK_PROVIDER") {
+        provider = cate_model::AgentProvider::ALL
+            .into_iter()
+            .find(|provider| hook == provider.as_str());
+        let started = std::env::var_os("CATE_AGENT_PROVIDER").filter(|name| !name.is_empty());
+        typed = started.is_none();
+        // Only the agent's own hooks count, and the files stay in a project
+        // a CLI may also run in outside Cate.
+        let outside = ["CATE_SOCKET", "CATE_TOKEN"]
+            .iter()
+            .any(|name| std::env::var_os(name).is_none());
+        if provider.is_none() || started.is_some_and(|started| started != hook) || typed && outside
+        {
+            return Ok(());
+        }
     }
     let mut payload = serde_json::from_slice(&bytes).map_err(|_| {
         io::Error::new(
@@ -1912,9 +1926,13 @@ fn relay_agent_hook() -> std::io::Result<()> {
             return Err(too_large());
         }
     }
-    let Output::AgentHook(reply) = query(Input::AgentHook(api::AgentHookReport { payload }))?
-    else {
-        unreachable!("hook requests return hook replies");
+    let report = api::AgentHookReport { provider, payload };
+    let reply = match query(Input::AgentHook(report)) {
+        Ok(Output::AgentHook(reply)) => reply,
+        Ok(_) => unreachable!("hook requests return hook replies"),
+        // A runtime that does not take it must not show as the CLI's error.
+        Err(_) if typed => return Ok(()),
+        Err(error) => return Err(error),
     };
     if let Some(context) = reply.prompt_context {
         let mut stdout = io::stdout().lock();

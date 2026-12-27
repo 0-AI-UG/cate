@@ -17969,6 +17969,10 @@
         {
           "path": "crates/cate-engine/tests/trusted_processes/agent_start/places.rs",
           "test": "an_agent_starts_in_an_idle_terminal_or_a_new_worktree_and_never_in_a_busy_one"
+        },
+        {
+          "path": "crates/cate-engine/tests/phase2_agent_hooks/typed_agents.rs",
+          "test": "a_shell_starts_with_the_hooks_of_the_agents_in_use_and_shows_the_one_typed_into_it"
         }
       ]
     },
@@ -25469,8 +25473,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/src/services/agent_hooks/phase2_agent_hooks_contract.rs",
-          "test": "published_workspace_hook_files_are_excluded_from_git_exactly_once",
-          "gap": "legacy-hook-publication-git-exclude"
+          "test": "published_workspace_hook_files_are_excluded_from_git_exactly_once"
         },
         {
           "source": {
@@ -25693,8 +25696,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/src/services/agent_hooks/legacy_contract_tests.rs",
-          "test": "linked_worktree_hooks_append_to_the_common_git_exclude_once",
-          "gap": "legacy-hook-publication-git-exclude"
+          "test": "linked_worktree_hooks_append_to_the_common_git_exclude_once"
         },
         {
           "source": {

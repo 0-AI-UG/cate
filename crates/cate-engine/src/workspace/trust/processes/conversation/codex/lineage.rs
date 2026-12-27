@@ -738,6 +738,7 @@ mod tests {
                 },
                 provider: AgentProvider::Codex,
                 root,
+                checkout: workspace.clone(),
                 workspace,
                 generation: 1,
                 source,

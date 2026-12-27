@@ -359,7 +359,7 @@ impl TerminalSessions {
                 },
             )
         };
-        let caller = if kind == Kind::ResumeAgent {
+        let caller = if matches!(kind, Kind::ResumeAgent | Kind::Shell) {
             self.durable_caller(&job.slot, false).await
         } else {
             job.slot.caller()

@@ -45,6 +45,7 @@ fn report(cwd: &Path, tool: &str, event: &str) -> api::AgentHookReport {
         "tool_input": { "command": "*** Begin Patch\n*** End Patch\n" },
     });
     api::AgentHookReport {
+        provider: None,
         payload: payload.as_object().unwrap().clone(),
     }
 }
@@ -59,6 +60,7 @@ fn claude_report(cwd: &Path, tool: &str, event: &str) -> api::AgentHookReport {
         "tool_input": { "file_path": "named-by-the-tool.txt" },
     });
     api::AgentHookReport {
+        provider: None,
         payload: payload.as_object().unwrap().clone(),
     }
 }

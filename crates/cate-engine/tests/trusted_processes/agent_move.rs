@@ -5,12 +5,20 @@ use super::{
     terminal_panel_contract::initialize_worktree_fixture_repository,
 };
 use super::{agent_start::CODEX_OPENS, config};
+use cate_engine::EngineConfig;
 use cate_model::{AgentProvider, Batch, Discard, Operation, Panel, PanelId};
 use cate_protocol::{
-    ClosingWork, DocumentRpcResult, Reply, RpcMethod, document_rpc, file_rpc::FilePath,
-    repository_rpc as repo, terminal_rpc as rpc,
+    ClosingWork, DocumentRpcResult, Reply, RpcMethod, agent_rpc as agent, document_rpc,
+    external_api::TerminalResource, file_rpc::FilePath, repository_rpc as repo,
+    terminal_rpc as rpc,
 };
-use std::{collections::BTreeMap, fs, os::unix::fs::PermissionsExt, path::Path, time::Duration};
+use std::{
+    collections::BTreeMap,
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 use tokio::time::{sleep, timeout};
 
 const SESSION: &str = "6925f46a-a0ff-464b-a96e-5193d5116da5";
@@ -27,6 +35,7 @@ rollout="$CODEX_HOME/sessions/2026/09/27/rollout-move-{SESSION}.jsonl"
 if [ ! -f "$rollout" ]; then
     /bin/mkdir -p "${{rollout%/*}}"
     printf '{{"type":"session_meta","payload":{{"id":"{SESSION}","cwd":"%s"}}}}\n' "$PWD" > "$rollout"
+    printf '{{"type":"event_msg","payload":{{"type":"user_message","message":"go on","images":[]}}}}\n' >> "$rollout"
 fi
 report() {{
     printf '{{"hook_event_name":"%s","session_id":"{SESSION}","prompt":"go on","cwd":"%s","transcript_path":"%s"}}' "$1" "$PWD" "$rollout" |
@@ -63,55 +72,237 @@ async fn lines(path: &Path, count: usize) -> Vec<String> {
 
 #[test]
 fn an_agent_takes_its_conversation_to_the_checkout_its_terminal_switches_to() {
-    switch_checkout(true);
+    switch_checkout(true, false);
 }
 
 #[test]
 fn an_agent_that_has_no_conversation_yet_starts_anew_where_its_terminal_switches_to() {
-    switch_checkout(false);
+    switch_checkout(false, false);
 }
 
-fn switch_checkout(prompted: bool) {
+#[test]
+fn an_agent_typed_into_a_shell_takes_its_conversation_to_the_checkout_it_switches_to() {
+    switch_checkout(true, true);
+}
+
+/// A computer with the fake Codex on its PATH: the shell people type into,
+/// and where the fake notes what it was asked.
+fn computer(
+    fixture: &Path,
+    prompted: bool,
+) -> (cate_engine::TerminalShellProfile, PathBuf, String) {
+    let (bin, home, log) = (
+        fixture.join("move-bin"),
+        fixture.join("move-home"),
+        fixture.join("move-log"),
+    );
+    for folder in [&bin, &home, &log] {
+        fs::create_dir(folder).unwrap();
+    }
+    let home = fs::canonicalize(home).unwrap();
+    fake_codex(&bin);
+    let cli = std::env::var("CATE_TEST_CLI").expect("run with the Cargo-built cate CLI");
+    let shell = cate_engine::TerminalShellProfile {
+        preferred: Some(cate_engine::ShellCandidate {
+            program: "/bin/sh".into(),
+            args: vec![],
+        }),
+        fallbacks: vec![],
+        home: home.clone(),
+        terminal_type: "xterm-256color".into(),
+        environment: BTreeMap::from([
+            ("PATH".into(), format!("{}:/usr/bin:/bin", bin.display())),
+            (
+                "CODEX_HOME".into(),
+                home.join("codex").to_str().unwrap().into(),
+            ),
+            ("MOVE_LOG".into(), log.to_str().unwrap().into()),
+            ("MOVE_CLI".into(), cli.clone()),
+            ("MOVE_SILENT".into(), if prompted { "" } else { "1" }.into()),
+        ]),
+    };
+    (shell, log, cli)
+}
+
+async fn start(
+    config: EngineConfig,
+    shell: cate_engine::TerminalShellProfile,
+    cli: String,
+) -> cate_engine::LocalRuntime {
+    let codex = Path::new(&shell.environment["PATH"].split(':').next().unwrap()).join("codex");
+    let mut environment = shell.environment.clone();
+    environment.insert("HOME".into(), shell.home.to_str().unwrap().into());
+    let mut runtime = config
+        .start_local_terminals_with_shell(shell)
+        .await
+        .unwrap();
+    runtime
+        .configure_agent_launches(BTreeMap::from([(
+            AgentProvider::Codex,
+            cate_engine::AgentLaunchProfile {
+                executable: codex,
+                environment,
+                hook_bridge: Some(cli.into()),
+            },
+        )]))
+        .unwrap();
+    runtime
+}
+
+/// Opens the panel's shell and types `codex` into it.
+async fn type_codex(peer: &mut ScreenPeer, request: &rpc::ShellLaunchRequest) -> u64 {
+    let Reply::Ok(value) = peer.call::<rpc::Shell>(request).await else {
+        panic!("no shell");
+    };
+    let reply = rpc::Shell::decode_output(value).unwrap();
+    let rpc::LaunchOutcome::Started { terminal } = reply.launch.outcome else {
+        panic!("no shell: {reply:?}");
+    };
+    let typed = peer
+        .call::<rpc::Control>(&rpc::TerminalCommand {
+            epoch: reply.launch.session.epoch.clone(),
+            sequence: 1,
+            terminal,
+            action: rpc::TerminalAction::Input {
+                bytes: b"codex\r".to_vec(),
+            },
+        })
+        .await;
+    assert!(matches!(typed, Reply::Ok(_)), "{typed:?}");
+    terminal
+}
+
+fn launch_request(session: rpc::SessionId) -> rpc::ShellLaunchRequest {
+    rpc::ShellLaunchRequest {
+        session,
+        operation: 1,
+        size: cate_protocol::terminal_screen::Size {
+            rows: 24,
+            cols: 80,
+            pixel_width: 0,
+            pixel_height: 0,
+        },
+        history_lines: 0,
+        palette: super::terminal_options().palette,
+    }
+}
+
+#[test]
+fn a_typed_agent_has_its_conversation_in_the_chat_and_resumes_after_a_restart() {
+    run(async {
+        let (fixture, config) = config();
+        let workspace = fs::canonicalize(config.runtime.workspace()).unwrap();
+        fs::create_dir(workspace.join(".codex")).unwrap();
+        let (shell, log, cli) = computer(fixture.root(), true);
+        let runtime = start(config, shell.clone(), cli.clone()).await;
+        grant(&runtime.trust()).await;
+        let epoch = runtime.endpoint().epoch().clone();
+        let stamps = runtime
+            .endpoint()
+            .paths()
+            .directory()
+            .join("codex-resume.json");
+        let (shutdown, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stopped.await;
+        }));
+        let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
+        let mut peer = ScreenPeer::open(&config, Some(233), false).await;
+        create_caller_panels(&mut peer, &epoch, &["agent"]).await;
+        let session = session_catalog(&mut peer).await.sessions.remove(0).id;
+        let terminal = type_codex(&mut peer, &launch_request(session.clone())).await;
+        lines(&log.join("launches"), 1).await;
+
+        let poll = agent::ConversationPoll {
+            terminal: TerminalResource {
+                session: session.clone(),
+                terminal,
+            },
+            after: None,
+        };
+        timeout(Duration::from_secs(15), async {
+            loop {
+                if let Reply::Ok(value) = peer.call::<agent::PollConversation>(&poll).await
+                    && let agent::ConversationUpdate::Snapshot { snapshot, .. } =
+                        agent::PollConversation::decode_output(value).unwrap()
+                    && snapshot
+                        .page
+                        .is_some_and(|page| page.messages.iter().any(|m| m.text == "go on"))
+                {
+                    break;
+                }
+                sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .expect("the typed agent never had a conversation");
+        timeout(Duration::from_secs(15), async {
+            while !fs::read_to_string(&stamps).is_ok_and(|text| text.contains(SESSION)) {
+                sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("its session was never kept");
+        drop(peer);
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+
+        let runtime = start(config, shell, cli).await;
+        let (shutdown, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stopped.await;
+        }));
+        let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
+        let mut peer = ScreenPeer::open(&config, Some(234), false).await;
+        let restored = timeout(Duration::from_secs(15), async {
+            loop {
+                let shown = session_catalog(&mut peer).await.sessions.remove(0);
+                if shown.can_resume_agent {
+                    return shown;
+                }
+                sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("the panel never offered to resume");
+        let Reply::Ok(value) = peer.call::<rpc::List>(&()).await else {
+            panic!("no screens");
+        };
+        let source = rpc::List::decode_output(value)
+            .unwrap()
+            .terminals
+            .into_iter()
+            .find(|row| Some(row.cursor.terminal) == restored.terminal)
+            .unwrap()
+            .cursor;
+        let resumed = peer
+            .call::<rpc::ResumeAgent>(&rpc::ResumeAgentRequest {
+                session: restored.id,
+                operation: 1,
+                source,
+            })
+            .await;
+        assert!(matches!(resumed, Reply::Ok(_)), "{resumed:?}");
+        let launched = lines(&log.join("launches"), 2).await;
+        assert!(
+            launched[1].ends_with(&format!("|resume {SESSION}")),
+            "{launched:?}"
+        );
+        drop(peer);
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    });
+}
+
+fn switch_checkout(prompted: bool, typed: bool) {
     run(async move {
         let (fixture, config) = config();
         let workspace = fs::canonicalize(config.runtime.workspace()).unwrap();
         initialize_worktree_fixture_repository(&workspace);
         fs::create_dir(workspace.join(".codex")).unwrap();
-        let (bin, home, log) = (
-            fixture.root().join("move-bin"),
-            fixture.root().join("move-home"),
-            fixture.root().join("move-log"),
-        );
-        for folder in [&bin, &home, &log] {
-            fs::create_dir(folder).unwrap();
-        }
-        let home = fs::canonicalize(home).unwrap();
-        fake_codex(&bin);
-        let cli = std::env::var("CATE_TEST_CLI").expect("run with the Cargo-built cate CLI");
-        let shell = cate_engine::TerminalShellProfile {
-            preferred: Some(cate_engine::ShellCandidate {
-                program: "/bin/sh".into(),
-                args: vec![],
-            }),
-            fallbacks: vec![],
-            home: home.clone(),
-            terminal_type: "xterm-256color".into(),
-            environment: BTreeMap::from([
-                ("PATH".into(), format!("{}:/usr/bin:/bin", bin.display())),
-                (
-                    "CODEX_HOME".into(),
-                    home.join("codex").to_str().unwrap().into(),
-                ),
-                ("MOVE_LOG".into(), log.to_str().unwrap().into()),
-                ("MOVE_CLI".into(), cli.clone()),
-                ("MOVE_SILENT".into(), if prompted { "" } else { "1" }.into()),
-            ]),
-        };
-        let mut runtime = config
-            .start_local_terminals_with_shell(shell)
-            .await
-            .unwrap();
-        runtime.enable_agent_discovery(Some(cli.into())).unwrap();
+        let (shell, log, cli) = computer(fixture.root(), prompted);
+        let runtime = start(config, shell, cli).await;
+        let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
         grant(&runtime.trust()).await;
         let document = runtime.document_handle().clone();
         let epoch = runtime.endpoint().epoch().clone();
@@ -142,25 +333,18 @@ fn switch_checkout(prompted: bool) {
             panic!("the worktree is not ready");
         };
 
-        let launch = rpc::AgentLaunchRequest {
-            provider: AgentProvider::Codex,
-            prompt: None,
-            setup: None,
-            terminal: rpc::ShellLaunchRequest {
-                session,
-                operation: 1,
-                size: cate_protocol::terminal_screen::Size {
-                    rows: 24,
-                    cols: 80,
-                    pixel_width: 0,
-                    pixel_height: 0,
-                },
-                history_lines: 0,
-                palette: super::terminal_options().palette,
-            },
-        };
-        let reply = caller_terminal::<rpc::LaunchAgent>(&mut peer, &launch).await;
-        assert!(matches!(reply, Reply::Ok(_)), "{reply:?}");
+        if typed {
+            type_codex(&mut peer, &launch_request(session)).await;
+        } else {
+            let launch = rpc::AgentLaunchRequest {
+                provider: AgentProvider::Codex,
+                prompt: None,
+                setup: None,
+                terminal: launch_request(session),
+            };
+            let reply = caller_terminal::<rpc::LaunchAgent>(&mut peer, &launch).await;
+            assert!(matches!(reply, Reply::Ok(_)), "{reply:?}");
+        }
         lines(&log.join("launches"), 1).await;
 
         // The question names the agent, and whether its conversation goes along.

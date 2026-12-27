@@ -113,6 +113,7 @@ async fn post_session_and_turn_start_for_activity_admission() {
                 &mut write,
                 index as u64 + 1,
                 &api::AgentHookReport {
+                    provider: None,
                     payload: payload.as_object().unwrap().clone(),
                 },
             )

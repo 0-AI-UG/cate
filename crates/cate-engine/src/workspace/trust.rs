@@ -7,6 +7,7 @@ mod agent_policy;
 mod historical_usage;
 mod hook_peer;
 mod processes;
+pub(crate) use agent_policy::AgentClis;
 use cate_foundation::{ConfinedDirectory, ConfinedFileWriter, JsonStore, StoreError};
 use cate_protocol::trust_rpc::{TrustChange, TrustCursor, TrustHealth, TrustSnapshot};
 pub use historical_usage::TrustedHistoricalCodexUsage;
@@ -145,6 +146,7 @@ struct Inner {
     cleanup_requested: Arc<AtomicBool>,
     /// A prompt longer than a terminal takes at once is being typed.
     typing_long_prompt: AtomicBool,
+    agent_clis: Mutex<agent_policy::AgentClis>,
     root_identity: (u64, u64),
     /// The workspace settings: the `cli*` caller policy and the terminal
     /// scrollback.
@@ -1211,6 +1213,7 @@ impl RuntimeEndpoint {
                 patch_history: Default::default(),
                 cleanup_requested: Arc::new(AtomicBool::new(false)),
                 typing_long_prompt: AtomicBool::new(false),
+                agent_clis: Default::default(),
                 root_identity,
                 settings,
                 model_rates: std::sync::OnceLock::new(),
