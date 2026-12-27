@@ -25827,8 +25827,8 @@
           "test": "agent_interrupt_uses_provider_keys_and_waits_for_authenticated_settlement"
         },
         {
-          "path": "crates/cate-engine/src/workspace/trust/agent_policy.rs",
-          "test": "a_choice_for_a_former_agent_does_not_lose_the_others"
+          "path": "crates/cate-protocol/tests/legacy_kernel_settings.rs",
+          "test": "agent_hook_choice_keeps_only_what_is_off"
         }
       ],
       "foundation_scope": "Real PTYs launch seven hermetic provider fixtures and exercise authenticated hook state and owned cleanup. OpenCode and Pi extension payloads are simulated. Installed-provider and live-account scenarios remain pending.",
@@ -53177,7 +53177,7 @@
         },
         {
           "path": "crates/cate-desktop/src/document_session/agent_launch_requests.rs",
-          "test": "refused_hook_change_can_be_retried_from_the_confirmed_sparse_policy"
+          "test": "the_agents_that_work_with_cate_are_read_and_saved_one_at_a_time"
         },
         {
           "path": "crates/cate-engine/tests/trusted_processes.rs",
