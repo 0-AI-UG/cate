@@ -7,7 +7,9 @@
 //! workspace shows.
 
 use super::{
-    WorkspacesView, connection_problem,
+    WorkspacesView,
+    connect_computer::ConnectRequest,
+    connection_problem,
     design::{self, metrics::DIALOG_TOP},
     status_card::{Progress, Status, StatusAction},
     worker::{
@@ -316,13 +318,25 @@ impl WorkspacesView {
         status
     }
 
-    /// The field for a new code. A workspace that did not open gives way to
-    /// Welcome, which has it.
+    /// The field for a new code.
     fn pair_again(&mut self, cx: &mut Context<Self>) {
-        if !matches!(self.snapshot.screen, Screen::Workspace { .. }) {
-            self.request(Request::Back, cx);
+        let folder = self.snapshot.screen.folder();
+        if let Some(key) = folder.map(DesktopWorkspace::computer_key) {
+            self.pair_again_with(&key, cx);
         }
-        self.show_join_field(zeroize::Zeroizing::default(), cx);
+    }
+
+    pub(super) fn pair_again_with(&mut self, key: &str, cx: &mut Context<Self>) {
+        let computer = self.snapshot.history.sidebar.iter();
+        let computer = computer
+            .map(|one| &one.computer)
+            .find(|computer| computer.key == key)
+            .map(|computer| computer.name.clone());
+        let request = ConnectRequest {
+            computer: computer.or_else(|| Some("that computer".into())),
+            code: None,
+        };
+        self.open_connect(request, cx);
     }
 
     fn retry_or_close(&self, folder: &DesktopWorkspace) -> Vec<StatusAction> {

@@ -15,6 +15,7 @@ mod canvas_wallpaper;
 mod checkout_names;
 mod chrome_import;
 mod cli_settings;
+mod connect_computer;
 mod connection_blocker;
 mod connection_problem;
 mod crash_recovery;
@@ -630,14 +631,10 @@ struct WorkspacesView {
     wallpaper: canvas_wallpaper::Wallpaper,
     trust_question: Option<workspace_opening::TrustQuestion>,
     errors: errors::Errors,
-    workspace_picker_trigger: workspace_picker::TriggerBounds,
-    /// The picker's Add an SSH computer… field, while it is open.
-    machine_form: Option<workspace_picker::InlineForm>,
-    /// The picker's Join Workspace… field, while it is open.
-    join_form: Option<workspace_picker::InlineForm>,
-    /// A Join Workspace… field to open at the next frame, with a pairing
-    /// link's code when one was opened with the app.
-    join_prefill: Option<zeroize::Zeroizing<String>>,
+    /// "Connect to a computer", while it is open.
+    connect: Option<connect_computer::ConnectComputer>,
+    /// A dialog of it to open at the next frame.
+    connect_request: Option<connect_computer::ConnectRequest>,
     machine_folder_inputs: Option<machine_folder::MachineFolderInputs>,
     ssh_prompt_input: Option<ssh_prompt::PromptInput>,
 }
@@ -941,10 +938,8 @@ impl WorkspacesView {
             wallpaper: Default::default(),
             trust_question: None,
             errors: Default::default(),
-            workspace_picker_trigger: Default::default(),
-            machine_form: None,
-            join_form: None,
-            join_prefill: None,
+            connect: None,
+            connect_request: None,
             machine_folder_inputs: None,
             ssh_prompt_input: None,
         };
@@ -1023,9 +1018,17 @@ impl WorkspacesView {
         ) {
             self.close_workspace_picker();
         }
-        // So does a workspace that was joined, whatever it shows next.
-        if self.snapshot.joining && !snapshot.joining && snapshot.join_error.is_none() {
-            self.close_workspace_picker();
+        // Its workspaces are listed now, in the sidebar.
+        if snapshot.pairing.done != self.snapshot.pairing.done {
+            self.connect = None;
+            self.sidebar_hidden = false;
+            // The shown workspace may be one it refused until now.
+            if let Some(folder) = snapshot.screen.folder()
+                && matches!(folder, DesktopWorkspace::Direct { .. })
+                && Some(folder.computer_key()) == snapshot.pairing.computer
+            {
+                self.request(Request::RetryConnection(folder.clone()), cx);
+            }
         }
         if matches!(snapshot.screen, Screen::Welcome)
             && !matches!(self.snapshot.screen, Screen::Welcome)
@@ -1461,7 +1464,12 @@ impl WorkspacesView {
             let result = pending.await.unwrap_or(Ok(None));
             let _ = view.update(cx, |view, cx| {
                 match finish_folder_pick(&mut view.picker_open, result) {
-                    Ok(Some(request)) => view.request(request, cx),
+                    // A picked folder ends the picker; a cancelled panel
+                    // leaves it.
+                    Ok(Some(request)) => {
+                        view.close_workspace_picker();
+                        view.request(request, cx)
+                    }
                     Ok(None) => {}
                     Err(error) => view.show_error(error, cx),
                 }
@@ -1513,21 +1521,16 @@ impl WorkspacesView {
         }
     }
 
-    /// A pairing link opened with the app (legacy `openUrl`): the picker's
-    /// Join Workspace… field shows it for the person to confirm; nothing
-    /// joins on its own.
+    /// A pairing link opened with the app: "Connect to a computer" shows it
+    /// for the person to confirm; nothing pairs on its own.
     fn show_join_link(&mut self, link: String, cx: &mut Context<Self>) {
-        self.show_join_field(zeroize::Zeroizing::new(link), cx);
-    }
-
-    /// Opens the picker's Join Workspace… field with `code` (legacy
-    /// `openJoinInput`), over a workspace in the picker popover.
-    fn show_join_field(&mut self, code: zeroize::Zeroizing<String>, cx: &mut Context<Self>) {
-        if !matches!(self.snapshot.screen, Screen::Welcome) {
-            self.workspace_picker_open = true;
-        }
-        self.join_prefill = Some(code);
-        cx.notify();
+        self.open_connect(
+            connect_computer::ConnectRequest {
+                code: Some(zeroize::Zeroizing::new(link)),
+                computer: None,
+            },
+            cx,
+        );
     }
 }
 
@@ -1587,13 +1590,8 @@ impl Render for WorkspacesView {
             window.is_window_active(),
             canvas_visible,
         );
-        if let Some(code) = self.join_prefill.take() {
-            self.open_picker_form(Some(code), window, cx);
-        }
-        if std::mem::take(&mut self.welcome_is_new)
-            && self.join_form.is_none()
-            && self.machine_form.is_none()
-        {
+        self.follow_connect_request(window, cx);
+        if std::mem::take(&mut self.welcome_is_new) && self.connect.is_none() {
             self.picker_nav = design::list_nav::ListNav::at(0);
             let focus = self.picker_focus.clone();
             window.defer(cx, move |window, cx| {
@@ -1620,6 +1618,8 @@ impl Render for WorkspacesView {
             }
         };
         let machine_folder = self.machine_folder_dialog(window, cx);
+        let open_dialog = self.open_dialog(window, cx);
+        let connect = self.connect_dialog(cx);
         self.focus_trust_question(window, cx);
         // The keyboard goes on to the canvas from the row that was clicked or
         // the screen the workspace opened on.
@@ -1778,6 +1778,8 @@ impl Render for WorkspacesView {
             .children(self.sidebar_shown().then(|| self.sidebar(cx)))
             .child(main.children(self.show_sidebar_button(cx)))
             .children(overlay)
+            .children(open_dialog)
+            .children(connect)
             .children(machine_folder)
             .children(ssh_prompt)
             .children(palette)

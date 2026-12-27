@@ -275,13 +275,13 @@ async fn the_open_picker_can_switch_from_ssh_machines_to_the_pairing_code() {
             // The picker's Join form sends its code; a code that does not
             // parse shows its error in the form and opens nothing.
             requests
-                .send(Request::JoinWorkspace(zeroize::Zeroizing::new(
+                .send(Request::PairComputer(zeroize::Zeroizing::new(
                     "invalid fixture code".into(),
                 )))
                 .await
                 .unwrap();
             let rejected = snapshots
-                .wait_for(|state| state.join_error.is_some())
+                .wait_for(|state| state.pairing.failure.is_some())
                 .await
                 .unwrap()
                 .clone();

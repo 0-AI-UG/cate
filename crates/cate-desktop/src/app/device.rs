@@ -248,7 +248,7 @@ impl DesktopDevice {
             computers,
             data,
             pins,
-            identity,
+            identity: Arc::new(identity),
             declaration,
             release_key: config.release_key,
             idle_grace: config.idle_grace,
@@ -373,7 +373,7 @@ pub struct DesktopWorkspaces {
     computers: crate::ComputerList,
     data: DataPaths,
     pins: DeviceEnginePins,
-    identity: DeviceIdentity,
+    identity: Arc<DeviceIdentity>,
     declaration: ClientDeclaration,
     release_key: [u8; 44],
     idle_grace: Duration,
@@ -383,6 +383,94 @@ pub struct DesktopWorkspaces {
     ways: Ways,
     feed_updates: Option<watch::Receiver<Option<VersionInfo>>>,
     bundled_engine: Option<DesktopBundledEngineConfig>,
+}
+
+/// What pairing with a computer needs, apart from the windows.
+#[derive(Clone)]
+pub struct ComputerPairing {
+    identity: Arc<DeviceIdentity>,
+    device: PathBuf,
+    declaration: ClientDeclaration,
+    ways: Ways,
+    history: DeviceWorkspaceHistory,
+    computers: crate::ComputerList,
+}
+
+impl ComputerPairing {
+    /// Pairs with the computer that made the invitation and lists it, without
+    /// opening anything of it. Returns its key.
+    pub async fn pair(
+        &self,
+        invitation: DirectInvitation,
+        deadline: Instant,
+    ) -> Result<String, DocumentTransportError> {
+        timeout_at(deadline, async {
+            let scope = invitation.workspace;
+            let (runtime_key, direct) = (invitation.runtime_key, invitation.direct);
+            let (endpoint, pin) = join_direct_workspace_for(
+                direct_pairing_directory(&self.device, scope),
+                direct_bind(invitation.direct),
+                invitation,
+                &self.identity,
+                self.declaration.clone(),
+                deadline,
+                self.ways.clone(),
+            )
+            .await?;
+            self.history
+                .remember_direct(scope, endpoint.named().map(str::to_owned), pin, false)
+                .await?;
+            let key = self
+                .computers
+                .add(cate_client::ComputerTarget::Paired {
+                    scope,
+                    runtime_key: runtime_key.to_vec(),
+                    direct,
+                })
+                .await;
+            follow_paired(
+                &self.computers,
+                &self.device,
+                &self.identity,
+                self.ways.clone(),
+                &key,
+                scope,
+            )
+            .await?;
+            Ok::<_, DocumentTransportError>(key)
+        })
+        .await
+        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "Pairing deadline"))?
+    }
+}
+
+fn direct_pairing_directory(device: &std::path::Path, scope: [u8; 32]) -> PathBuf {
+    device
+        .join("direct-pairings")
+        .join(sha256_hex_digest(scope))
+}
+
+/// Follows the list of a paired computer over the way it was paired.
+async fn follow_paired(
+    computers: &crate::ComputerList,
+    device: &std::path::Path,
+    identity: &DeviceIdentity,
+    ways: Ways,
+    key: &str,
+    scope: [u8; 32],
+) -> io::Result<()> {
+    let restored = restore_direct_workspace_for(
+        direct_pairing_directory(device, scope),
+        None,
+        scope,
+        identity,
+        ways,
+    )
+    .await?;
+    if let Some((endpoint, _)) = restored {
+        computers.follow(key, crate::ComputerRoute::direct(endpoint.naming(None)));
+    }
+    Ok(())
 }
 
 // The workspace identity names its profile across connection and runtime restarts.
@@ -835,76 +923,17 @@ impl DesktopWorkspaces {
         &self.host
     }
 
-    /// Pair the explicitly invited device and select the pinned workspace driver.
-    pub async fn join_direct(
-        &self,
-        invitation: DirectInvitation,
-        deadline: Instant,
-    ) -> Result<DesktopWorkspaceConnection, DocumentTransportError> {
-        let scope = invitation.workspace;
-        timeout_at(deadline, async {
-            let (endpoint, pin) = self.pair_direct_endpoint(invitation, deadline).await?;
-            let document = self.open_direct_document(scope, &endpoint).await?;
-            self.select_direct(scope, document, endpoint, pin)
-        })
-        .await
-        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "Direct workspace join deadline"))?
-    }
-
-    /// Validate and remember an invitation without opening a document session.
-    pub async fn pair_direct(
-        &self,
-        invitation: DirectInvitation,
-        deadline: Instant,
-    ) -> Result<DesktopWorkspace, DocumentTransportError> {
-        let scope = invitation.workspace;
-        let (endpoint, _) = timeout_at(deadline, self.pair_direct_endpoint(invitation, deadline))
-            .await
-            .map_err(|_| {
-                io::Error::new(io::ErrorKind::TimedOut, "Direct workspace join deadline")
-            })??;
-        Ok(DesktopWorkspace::Direct {
-            scope,
-            workspace: endpoint.named().map(str::to_owned),
-        })
-    }
-
-    async fn pair_direct_endpoint(
-        &self,
-        invitation: DirectInvitation,
-        deadline: Instant,
-    ) -> Result<(NetworkWorkspaceEndpoint, DirectPairingPin), DocumentTransportError> {
-        self.ensure_open()?;
-        let scope = invitation.workspace;
-        let (runtime_key, direct) = (invitation.runtime_key, invitation.direct);
-        let (endpoint, pin) = join_direct_workspace_for(
-            self.direct_pairing_directory(scope),
-            direct_bind(invitation.direct),
-            invitation,
-            &self.identity,
-            self.declaration.clone(),
-            deadline,
-            self.ways.clone(),
-        )
-        .await?;
-        self.history
-            .remember_direct(
-                scope,
-                endpoint.named().map(str::to_owned),
-                pin.clone(),
-                false,
-            )
-            .await?;
-        let key = self
-            .computers
-            .add(cate_client::ComputerTarget::Paired {
-                scope,
-                runtime_key: runtime_key.to_vec(),
-                direct,
-            })
-            .await;
-        self.follow_paired(&key, scope).await?;
-        Ok((endpoint, pin))
+    /// Pairs with other computers apart from the windows' work, so a window
+    /// goes on while a code is tried.
+    pub fn pairing(&self) -> ComputerPairing {
+        ComputerPairing {
+            identity: Arc::clone(&self.identity),
+            device: self.data.device.clone(),
+            declaration: self.declaration.clone(),
+            ways: self.ways.clone(),
+            history: self.history.clone(),
+            computers: self.computers.clone(),
+        }
     }
 
     /// The update of this computer's daemon with no workspace of it open.
@@ -946,7 +975,15 @@ impl DesktopWorkspaces {
         });
         for (key, scope) in paired {
             // One whose pairing is unreadable shows its last list.
-            let _ = self.follow_paired(&key, scope).await;
+            let _ = follow_paired(
+                &self.computers,
+                &self.data.device,
+                &self.identity,
+                self.ways.clone(),
+                &key,
+                scope,
+            )
+            .await;
         }
         Ok(())
     }
@@ -974,28 +1011,8 @@ impl DesktopWorkspaces {
         Ok(())
     }
 
-    /// Follows the list of a paired computer over the way it was paired.
-    async fn follow_paired(&self, key: &str, scope: [u8; 32]) -> io::Result<()> {
-        let restored = restore_direct_workspace_for(
-            self.direct_pairing_directory(scope),
-            None,
-            scope,
-            &self.identity,
-            self.ways.clone(),
-        )
-        .await?;
-        if let Some((endpoint, _)) = restored {
-            self.computers
-                .follow(key, crate::ComputerRoute::direct(endpoint.naming(None)));
-        }
-        Ok(())
-    }
-
     fn direct_pairing_directory(&self, scope: [u8; 32]) -> PathBuf {
-        self.data
-            .device
-            .join("direct-pairings")
-            .join(sha256_hex_digest(scope))
+        direct_pairing_directory(&self.data.device, scope)
     }
 
     async fn open_direct_document(

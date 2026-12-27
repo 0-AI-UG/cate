@@ -279,7 +279,7 @@ async fn a_failed_pairing_keeps_the_workspace_shown_and_usable() {
         };
         window
             .requests
-            .send(Request::JoinWorkspace(invitation.to_code().unwrap()))
+            .send(Request::PairComputer(invitation.to_code().unwrap()))
             .await
             .unwrap();
         window
@@ -301,7 +301,7 @@ async fn a_failed_pairing_keeps_the_workspace_shown_and_usable() {
                     shown.history.listed.as_slice(),
                     std::slice::from_ref(&current)
                 );
-                if let Some(error) = &shown.join_error {
+                if let Some(error) = &shown.pairing.failure {
                     assert!(!error.starts_with("document transport"), "{error}");
                     break;
                 }
@@ -2237,7 +2237,7 @@ async fn a_joined_workspace_is_listed_by_the_name_of_its_computer_also_after_a_r
         let engines = run.root().join("engines");
         prepare_private_directory(&engines).unwrap();
         let mut guest = open_fixture_device(data.clone(), engines.clone()).await;
-        let join = Request::JoinWorkspace(zeroize::Zeroizing::new(link.to_string()));
+        let join = Request::PairComputer(zeroize::Zeroizing::new(link.to_string()));
         let computer = this_computer();
         let expected = computer.as_str();
         drive_opening_window(

@@ -27,12 +27,25 @@ impl App {
         (shared, code.trim().to_owned())
     }
 
-    /// Joins with this code from Welcome; the name of the row it gets.
-    fn join(&mut self, code: &str) -> String {
-        self.click("AXButton", "Join Workspace…");
+    /// Pairs with this code from Welcome, which lists the computer.
+    pub(super) fn pair(&mut self, code: &str) {
+        self.click("AXButton", "Connect to a Computer…");
+        self.click("AXButton", "Code or link…");
         self.wait_active("AXTextField", "Pairing code");
         self.text(code);
         self.key("enter");
+    }
+
+    /// Pairs with this code and opens its workspace; the name of its row.
+    fn join(&mut self, code: &str) -> String {
+        self.pair(code);
+        let row = self.wait_for("the other computer's workspace", |app| {
+            let elements = app.elements();
+            elements
+                .into_iter()
+                .find(|it| it.role == "AXButton" && it.label.starts_with("Direct workspace"))
+        });
+        self.press_at(MouseButton::Left, row.center());
         self.click("AXButton", "Trust and open");
         self.wait_element("AXGroup", "Open a surface");
         let scope = cate_desktop::parse_direct_invitation(code)
@@ -73,7 +86,7 @@ fn a_listed_workspace_is_recent_until_removed() {
     app.click("AXButton", "Cancel");
     app.wait_gone("AXWindow", question);
     app.wait_element("AXButton", &App::row(&project));
-    app.click("AXButton", "Open Workspace\u{2026}");
+    // The dialog is still there.
     app.click("AXButton", "Remove project");
     app.click("AXButton", "Remove");
     // Neither a row nor a recent one.
@@ -131,7 +144,7 @@ fn a_joined_workspace_has_its_computers_name_and_keeps_its_own() {
     app.show_welcome();
     let (_shared, code) = app.serve_shared();
     let label = app.join(&code);
-    // The form went with the picker.
+    // The dialog went with the pairing.
     assert!(app.find("AXTextField", "Pairing code").is_none());
     assert!(app.find("AXList", "Open a workspace").is_none());
 
@@ -156,7 +169,7 @@ fn a_joined_workspace_has_its_computers_name_and_keeps_its_own() {
     let row = app.wait_element("AXButton", &label);
     assert!(heading.y < row.y);
     // And under its name in the picker.
-    app.wait_element("AXStaticText", "Shared with you");
+    app.wait_element("AXStaticText", "Recent workspaces");
     app.wait_element("AXButton", "Theirs");
     app.click("AXButton", "Remove Theirs");
     app.wait_element("AXButton", "Cancel");
@@ -167,7 +180,8 @@ fn a_joined_workspace_has_its_computers_name_and_keeps_its_own() {
 fn a_pairing_code_stays_while_it_is_tried_and_after_it_failed() {
     let mut app = App::launch("workspaces-code", &[], None, &[], false);
     app.show_welcome();
-    app.click("AXButton", "Join Workspace…");
+    app.click("AXButton", "Connect to a Computer…");
+    app.click("AXButton", "Code or link…");
     app.wait_active("AXTextField", "Pairing code");
     app.text("nonsense");
     app.key("enter");
@@ -179,14 +193,14 @@ fn a_pairing_code_stays_while_it_is_tried_and_after_it_failed() {
     });
     assert!(refused.enabled);
     // An empty field could not be sent again.
-    app.wait_element("AXButton", "Join workspace");
+    app.wait_element("AXButton", "Connect");
 
     // Escape folds the field back to its row, which keeps the keyboard.
     app.key("escape");
     app.wait_gone("AXTextField", "Pairing code");
-    app.wait_element("AXButton", "Join Workspace…");
-    app.wait_element("AXList", "Open a workspace");
-    app.click("AXButton", "Join Workspace…");
+    app.wait_element("AXButton", "Code or link…");
+    app.wait_element("AXList", "Connect to a computer");
+    app.click("AXButton", "Code or link…");
     app.click("AXButton", "Cancel");
     app.wait_gone("AXTextField", "Pairing code");
 
@@ -201,20 +215,20 @@ fn a_pairing_code_stays_while_it_is_tried_and_after_it_failed() {
         secret: [8; 32],
     };
     let code = invitation.to_code().unwrap();
-    app.click("AXButton", "Join Workspace…");
+    app.click("AXButton", "Code or link…");
     app.wait_active("AXTextField", "Pairing code");
     app.text(&code);
-    app.click("AXButton", "Join workspace");
+    app.click("AXButton", "Connect");
     app.wait_for("the code to be tried", |app| {
-        app.find("AXButton", "Joining")
+        app.find("AXButton", "Connecting")
     });
-    // It takes no other code meanwhile: one would offer to join again.
+    // It takes no other code meanwhile: one would offer to connect again.
     app.text("x");
     app.key("enter");
-    app.wait_element("AXList", "Open a workspace");
-    assert!(app.find("AXButton", "Joining").is_some());
+    app.wait_element("AXList", "Connect to a computer");
+    assert!(app.find("AXButton", "Connecting").is_some());
     app.wait_within(PAIRING, "the field to take another try", |app| {
-        app.find("AXButton", "Join workspace")
+        app.find("AXButton", "Connect")
             .filter(|button| button.enabled)
     });
     app.wait_element("AXTextField", "Pairing code");

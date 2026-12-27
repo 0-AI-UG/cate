@@ -10,7 +10,6 @@ use cate_client::{
     ConnectionAttempt, DocumentConnectionState, ReconnectError, ReconnectState, TrustState,
 };
 use cate_foundation::WorkspaceStopped;
-use cate_protocol::pairing::DirectInvitation;
 use cate_protocol::trust_rpc::TrustSnapshot;
 use std::{
     future::{Future, pending},
@@ -148,19 +147,6 @@ impl DesktopWindowOpening {
             return Err(expired().into());
         }
         self.connect(workspaces.open_saved(entry, remote, deadline))
-            .await
-    }
-
-    pub async fn join_direct(
-        self,
-        workspaces: &DesktopWorkspaces,
-        invitation: DirectInvitation,
-        deadline: Instant,
-    ) -> Result<DesktopOpeningWorkspace, DocumentTransportError> {
-        if !workspaces.history().owns_sidebar(&self.0.device) {
-            return Err(expired().into());
-        }
-        self.connect(Box::pin(workspaces.join_direct(invitation, deadline)))
             .await
     }
 

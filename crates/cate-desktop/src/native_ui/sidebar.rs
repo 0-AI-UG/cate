@@ -961,25 +961,18 @@ impl WorkspacesView {
                     ))
                     // Legacy `openWorkspace` plus: toggles the picker below it.
                     .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .relative()
-                                    .child(bind_button_action(
-                                        design::icon_button(
-                                            "open-workspace",
-                                            Glyph::Plus,
-                                            "Open Workspace…",
-                                        )
-                                        .selected(self.workspace_picker_open),
-                                        cx,
-                                        |view, window, cx| view.toggle_workspace_picker(window, cx),
-                                    ))
-                                    .child(self.track_workspace_picker_trigger()),
-                            )
-                            .children(self.workspace_picker_popover(cx)),
+                        div().flex().flex_col().child(
+                            div().relative().child(bind_button_action(
+                                design::icon_button(
+                                    "open-workspace",
+                                    Glyph::Plus,
+                                    "Open Workspace…",
+                                )
+                                .selected(self.workspace_picker_open),
+                                cx,
+                                |view, window, cx| view.toggle_workspace_picker(window, cx),
+                            )),
+                        ),
                     ),
             )
             .children(search.map(|search| {
