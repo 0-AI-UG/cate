@@ -259,9 +259,9 @@ pub(super) enum Request {
     /// Persist this device's editor settings (the view already shows them).
     /// Persist this device's shell state (sidebar width, What's New seen).
     SaveUiState(cate_desktop::DesktopUiState),
-    /// Join a shared workspace with a pairing code or link (legacy
-    /// `InlineJoinForm`): a shown workspace leaves once the code reads.
-    JoinWorkspace(zeroize::Zeroizing<String>),
+    /// Pair with the computer a code or link names (Electron `pairMachine`).
+    /// Nothing opens: its workspaces are listed from then on.
+    PairComputer(zeroize::Zeroizing<String>),
     /// Show the machine folder dialog for an SSH machine and reach it.
     OpenMachineFolder(SshTarget),
     MachineFolder(u64, MachineFolderAction),
@@ -733,10 +733,8 @@ pub(super) struct Snapshot {
     pub updating: Option<RuntimeUpdateStep>,
     /// The runtime of the opening workspace answers; it still loads.
     pub opening_connected: bool,
-    /// Why the last Join Workspace failed, for its inline field.
-    pub join_error: Option<Arc<str>>,
-    /// A Join Workspace code is being tried.
-    pub joining: bool,
+    /// A pairing code is being tried, or what came of the last one.
+    pub pairing: Pairing,
     pub canvas_snapping: bool,
     pub canvas_grid_style: cate_desktop::CanvasGridStyle,
     /// The image file behind the canvases.
@@ -777,8 +775,7 @@ impl Snapshot {
             machine_install: None,
             updating: None,
             opening_connected: false,
-            join_error: None,
-            joining: false,
+            pairing: Pairing::default(),
             canvas_snapping: false,
             canvas_grid_style: Default::default(),
             canvas_wallpaper: None,
@@ -1027,9 +1024,28 @@ fn open_failure_of(error: io::Error) -> OpenFailure {
     }
 }
 
+/// Pairing with another computer, as its field shows it.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(super) struct Pairing {
+    pub trying: bool,
+    /// Why the last code did not pair.
+    pub failure: Option<Arc<str>>,
+    /// Counts the computers paired here.
+    pub done: u64,
+    /// The key of the last one.
+    pub computer: Option<String>,
+}
+
+impl Pairing {
+    fn paired(&mut self, computer: String) {
+        self.done += 1;
+        self.computer = Some(computer);
+    }
+}
+
 /// Why pairing failed, for the inline field. The words for people come without
 /// the name of the layer that carried them.
-fn join_failure(error: &impl std::fmt::Display) -> Arc<str> {
+fn pairing_failure(error: &impl std::fmt::Display) -> Arc<str> {
     let message = error.to_string();
     message
         .strip_prefix("document transport: ")
@@ -1044,7 +1060,6 @@ fn open_failure(problem: cate_desktop::ConnectionProblem, notice: Option<String>
 enum WorkspaceOpen {
     Folder(Option<FileHandoff>),
     Saved,
-    Join(cate_protocol::pairing::DirectInvitation),
     Start(WorkspaceStopped),
     Kept(Box<KeptSelection>),
 }
@@ -1526,16 +1541,6 @@ impl Owner {
                             }
                         }
                     }
-                    Request::JoinWorkspace(code) => match self.read_join_code(&code) {
-                        Some(invitation) => (
-                            DesktopWorkspace::Direct {
-                                scope: invitation.workspace,
-                                workspace: None,
-                            },
-                            WorkspaceOpen::Join(invitation),
-                        ),
-                        None => continue,
-                    },
                     Request::OpenMachineFolder(target) => {
                         // Asked while a workspace opened, which that ended.
                         if matches!(self.updates.borrow().screen, Screen::Opening { .. }) {
@@ -1747,7 +1752,6 @@ impl Owner {
                 DesktopWorkspace::Remote { .. } => machine.as_ref(),
                 DesktopWorkspace::Local(_) | DesktopWorkspace::Direct { .. } => None,
             };
-            let joining = matches!(&intent, WorkspaceOpen::Join(_));
             let refresh_direct_history = matches!(&folder, DesktopWorkspace::Direct { .. });
             let result = Box::pin(self.open_workspace(
                 workspaces,
@@ -1758,20 +1762,10 @@ impl Owner {
                 &mut drive_state,
             ))
             .await;
-            // A pairing that failed says so in the picker, one that was left
-            // not at all. Once paired, a workspace fails as any other.
-            let joining = joining && self.updates.borrow().joining;
-            let failure = match &result {
-                Err(error) if joining => Some(join_failure(error)),
-                _ => None,
-            };
             self.updates.send_modify(|snapshot| {
                 // A machine folder dialog asked over that workspace closes with it.
                 snapshot.machine_folder = None;
                 snapshot.updating = None;
-                if std::mem::take(&mut snapshot.joining) {
-                    snapshot.join_error = failure;
-                }
             });
             let direct_history_notice = if refresh_direct_history {
                 self.refresh_history(workspaces)
@@ -1828,8 +1822,6 @@ impl Owner {
                             },
                             Some(error.to_string()),
                         );
-                    } else if joining {
-                        self.show(Screen::Welcome, None);
                     } else {
                         let failure = open_failure_of(error);
                         self.show(
@@ -1894,11 +1886,8 @@ impl Owner {
             WorkspaceOpen::Folder(proof) => proof.clone(),
             _ => None,
         };
-        // Welcome keeps its picker, with the code, until the device is paired.
-        let joining = matches!(intent, WorkspaceOpen::Join(_));
-        let on_welcome = joining && matches!(self.updates.borrow().screen, Screen::Welcome);
         self.set_opening_connected(false);
-        if !state.quiet && !on_welcome {
+        if !state.quiet {
             self.show(
                 Screen::Opening {
                     folder: folder.clone(),
@@ -1931,10 +1920,6 @@ impl Owner {
                         )
                         .into()),
                     }
-                }
-                WorkspaceOpen::Join(invitation) => {
-                    let open = navigation.begin_workspace_open(WINDOW)?;
-                    Box::pin(open.join_direct(workspaces, invitation, deadline)).await
                 }
                 WorkspaceOpen::Saved => {
                     // A row from its computer's list may be new here.
@@ -1998,16 +1983,6 @@ impl Owner {
             }
         };
         drop(pending);
-        // Its pairing may have named the workspace, which lists and history
-        // know it by.
-        let folder = match opening.location() {
-            Some(opened) if joining => opened,
-            _ => folder,
-        };
-        if joining {
-            self.updates
-                .send_modify(|snapshot| snapshot.joining = false);
-        }
         let mut displayed = None;
         let mut update: Option<(RuntimeUpdateControl, cate_desktop::BusyUpdatePrompt)> = None;
         let mut update_notice = None;
@@ -2307,7 +2282,6 @@ impl Owner {
         let mut agent_spawn = AgentSpawn::default();
         let mut files = FilesPanels::new(workspaces.supports_native_pdf());
         let mut pending_file_mount: Option<super::terminal_file_link::PendingMount> = None;
-        let mut pairing = None;
         // The last file asked of the canvas, and the handoff proof its
         // Files panel opens with.
         let mut canvas_file_open: Option<CanvasFileOpen> = None;
@@ -2854,7 +2828,6 @@ impl Owner {
             }
             self.reconcile_notification_feed(&folder, connection.client_mut());
             let mut machine_work = None;
-            let mut paired = None::<Result<_, cate_desktop::DocumentTransportError>>;
             let incoming = if (repository.pending() || review_watch_due)
                 && let Some(client) = connection.client_mut()
             {
@@ -2965,15 +2938,6 @@ impl Owner {
                         machine_work = Some(work);
                         None
                     }
-                    result = async {
-                        match &mut pairing {
-                            Some(pairing) => pairing.await,
-                            None => std::future::pending().await,
-                        }
-                    } => {
-                        paired = Some(result);
-                        None
-                    }
                     _ = tokio::time::sleep_until(address_suggestion_deadline.unwrap_or_else(tokio::time::Instant::now)),
                         if address_suggestion_deadline.is_some() => continue,
                     _ = tokio::time::sleep_until(editor_retry.unwrap_or_else(tokio::time::Instant::now)),
@@ -3057,28 +3021,6 @@ impl Owner {
             };
             let wanted = wanted.as_slice();
             files.stage_editor_drafts(&folder, &self.drafts.borrow_and_update());
-            if let Some(result) = paired {
-                pairing = None;
-                let failure = result.as_ref().err().map(join_failure);
-                self.updates.send_modify(|snapshot| {
-                    snapshot.joining = false;
-                    snapshot.join_error = failure;
-                });
-                let Ok(picked) = result else {
-                    continue;
-                };
-                if picked == folder {
-                    continue;
-                }
-                if let Some(client) = connection.client_mut()
-                    && !files.leave_workspace(client).await
-                {
-                    let _ = self.refresh_history(workspaces).await;
-                    continue;
-                }
-                *next_open = Some(NextOpen::Saved(picked));
-                return Ok(None);
-            }
             let incoming = match incoming {
                 Some(request) if !matches!(request, Request::ReorderWorkspaces(_)) => {
                     let served =
@@ -3951,18 +3893,6 @@ impl Owner {
                     *next_open = Some(NextOpen::Folder(DesktopWorkspace::Local(path)));
                     return Ok(None);
                 }
-                // Pair while the current workspace stays usable. Only a
-                // confirmed pairing can switch this window to the new one.
-                Some(Request::JoinWorkspace(code)) => {
-                    if pairing.is_some() {
-                        continue;
-                    }
-                    let Some(invitation) = self.read_join_code(&code) else {
-                        continue;
-                    };
-                    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(15);
-                    pairing = Some(Box::pin(workspaces.pair_direct(invitation, deadline)));
-                }
                 Some(Request::OpenMachineFolder(target)) => {
                     self.open_machine_folder(workspaces, &mut machine_folders, target)
                 }
@@ -4534,19 +4464,37 @@ impl Owner {
             .await
     }
 
-    /// The invitation a Join Workspace code names; why it does not read
-    /// goes to the inline field.
-    fn read_join_code(&self, code: &str) -> Option<cate_protocol::pairing::DirectInvitation> {
-        let read = cate_desktop::parse_direct_invitation(code.trim());
-        let failure = read
-            .as_ref()
-            .err()
-            .map(|error| Arc::from(error.to_string()));
+    /// Tries a pairing code, one at a time, while the window goes on. Why
+    /// it does not read or did not pair shows in its field.
+    fn pair_computer(&self, workspaces: &DesktopWorkspaces, code: &str) {
+        if self.updates.borrow().pairing.trying {
+            return;
+        }
+        let invitation = match cate_desktop::parse_direct_invitation(code.trim()) {
+            Ok(invitation) => invitation,
+            Err(error) => {
+                let failure = Some(error.to_string().into());
+                self.updates
+                    .send_modify(|snapshot| snapshot.pairing.failure = failure);
+                return;
+            }
+        };
         self.updates.send_modify(|snapshot| {
-            snapshot.joining = failure.is_none();
-            snapshot.join_error = failure;
+            snapshot.pairing.trying = true;
+            snapshot.pairing.failure = None;
         });
-        read.ok()
+        let (pairing, updates) = (workspaces.pairing(), self.updates.clone());
+        tokio::spawn(async move {
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(15);
+            let paired = pairing.pair(invitation, deadline).await;
+            updates.send_modify(|snapshot| {
+                snapshot.pairing.trying = false;
+                match paired {
+                    Ok(key) => snapshot.pairing.paired(key),
+                    Err(error) => snapshot.pairing.failure = Some(pairing_failure(&error)),
+                }
+            });
+        });
     }
 
     /// Does what every screen allows: changes of this device's settings and
@@ -4588,6 +4536,10 @@ impl Owner {
                     }
                     Err(error) => Some(format!("Could not save notification settings. {error}")),
                 }
+            }
+            Request::PairComputer(code) => {
+                self.pair_computer(workspaces, &code);
+                None
             }
             Request::ForgetComputer(key) => self.forget_computer(workspaces, &key).await,
             Request::RenameWorkspace(workspace, name) => {

@@ -71,7 +71,7 @@ pub(super) enum ShellCommand {
     /// Legacy `openWorkspace`: toggles the workspace picker.
     OpenWorkspace,
     OpenFolder,
-    JoinWorkspace,
+    ConnectComputer,
     /// A canvas command of the menu bar (new panels, Close Panel, layout
     /// history, zoom and panel focus).
     Canvas(CanvasCommand),
@@ -153,7 +153,7 @@ impl ShellCommand {
             Self::ToggleSidebar => "Toggle Sidebar".into(),
             Self::OpenWorkspace => "Open Workspace…".into(),
             Self::OpenFolder => "Open Folder…".into(),
-            Self::JoinWorkspace => "Join Workspace…".into(),
+            Self::ConnectComputer => "Connect to a Computer…".into(),
             Self::Canvas(command) => command.title().into(),
             Self::ShowTutorial => "Show Tutorial".into(),
             Self::OpenPullRequests => "Pull Requests".into(),
@@ -203,7 +203,7 @@ impl ShellCommand {
             Self::ToggleSidebar => Glyph::PanelLeft,
             Self::OpenWorkspace => Glyph::Plus,
             Self::OpenFolder => Glyph::FolderOpen,
-            Self::JoinWorkspace => Glyph::Users,
+            Self::ConnectComputer => Glyph::Users,
             Self::Canvas(CanvasCommand::NewTerminal) => Glyph::Terminal,
             Self::Canvas(CanvasCommand::NewFilesPanel) => Glyph::FileText,
             Self::Canvas(CanvasCommand::NewBrowser) => Glyph::Globe,
@@ -237,7 +237,7 @@ impl ShellCommand {
             Self::ToggleKeepAwake => &["power", "sleep", "caffeinate"],
             Self::OpenUsage => &["cost", "tokens"],
             Self::OpenFolder => &["workspace", "project"],
-            Self::JoinWorkspace => &["share", "invite", "pair"],
+            Self::ConnectComputer => &["share", "invite", "pair"],
             _ => &[],
         }
     }
@@ -490,7 +490,7 @@ fn available(command: ShellCommand, views: Views, canvas: bool) -> bool {
     use cate_model::interaction::CanvasAction::*;
     match command {
         ShellCommand::OpenRepository | ShellCommand::OpenPullRequests => views.repository,
-        ShellCommand::JoinWorkspace => false,
+        ShellCommand::ConnectComputer => false,
         ShellCommand::ShowTutorial => views.canvas_shown,
         // Arrow navigation, panning and the selection keys stay keyboard-only
         // (legacy `palette: false`).
@@ -670,7 +670,7 @@ pub(super) fn welcome_sections(listed: &[DesktopWorkspace]) -> Vec<(&'static str
     // Ways in, then the device settings, which need no workspace.
     let commands = [
         ShellCommand::OpenFolder,
-        ShellCommand::JoinWorkspace,
+        ShellCommand::ConnectComputer,
         ShellCommand::Settings,
     ];
     let workspaces: Vec<_> = listed
@@ -1206,7 +1206,7 @@ mod tests {
             sections[0].1,
             [
                 Entry::Command(ShellCommand::OpenFolder),
-                Entry::Command(ShellCommand::JoinWorkspace),
+                Entry::Command(ShellCommand::ConnectComputer),
                 Entry::Command(ShellCommand::Settings),
             ]
         );
@@ -1431,7 +1431,7 @@ mod tests {
             walk(&bar.items, &mut menu);
         }
         for command in menu {
-            if matches!(command, ShellCommand::JoinWorkspace) {
+            if matches!(command, ShellCommand::ConnectComputer) {
                 continue;
             }
             assert!(

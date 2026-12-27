@@ -60,9 +60,14 @@ async fn desktop_join_selects_reopens_and_forgets_a_paired_workspace() {
         let mut navigation = workspaces.navigation().await.unwrap();
         navigation.open_window(window, None).unwrap();
         let opening = navigation.begin_workspace_open(window).unwrap();
-        let opening = Box::pin(opening.join_direct(workspaces, invite, Instant::now() + WAIT))
-            .await
-            .unwrap();
+        let opening = Box::pin(pair_and_open(
+            opening,
+            workspaces,
+            invite,
+            Instant::now() + WAIT,
+        ))
+        .await
+        .unwrap();
         let pending = workspaces.history().list().await.unwrap();
         assert_eq!(pending.recent, std::slice::from_ref(&location));
         assert!(pending.sidebar.is_empty());
@@ -140,6 +145,23 @@ async fn rebind_fixture_listener(
     .expect("the stopped fixture listener did not release its port")
 }
 
+/// Pairs as "Connect to a computer" does, then opens what it listed.
+async fn pair_and_open(
+    opening: cate_desktop::DesktopWindowOpening,
+    workspaces: &DesktopWorkspaces,
+    invitation: cate_protocol::pairing::DirectInvitation,
+    deadline: Instant,
+) -> Result<DesktopOpeningWorkspace, cate_desktop::DocumentTransportError> {
+    let location = DesktopWorkspace::Direct {
+        scope: invitation.workspace,
+        workspace: None,
+    };
+    workspaces.pairing().pair(invitation, deadline).await?;
+    opening
+        .open_saved(workspaces, &location, None, deadline)
+        .await
+}
+
 async fn open_invited_desktop(
     workspaces: &DesktopWorkspaces,
     access: &DirectRuntimeAccess,
@@ -151,9 +173,14 @@ async fn open_invited_desktop(
     let window = NonZeroU64::MIN;
     navigation.open_window(window, None).unwrap();
     let opening = navigation.begin_workspace_open(window).unwrap();
-    let opening = Box::pin(opening.join_direct(workspaces, invitation, Instant::now() + WAIT))
-        .await
-        .unwrap();
+    let opening = Box::pin(pair_and_open(
+        opening,
+        workspaces,
+        invitation,
+        Instant::now() + WAIT,
+    ))
+    .await
+    .unwrap();
     finish_open(opening, workspaces).await
 }
 
@@ -840,9 +867,14 @@ async fn paired_desktop_reopens_after_bonjour_address_changes() {
         let mut navigation = workspaces.navigation().await.unwrap();
         navigation.open_window(window, None).unwrap();
         let pending = navigation.begin_workspace_open(window).unwrap();
-        let opening = Box::pin(pending.join_direct(workspaces, invitation, Instant::now() + WAIT))
-            .await
-            .unwrap();
+        let opening = Box::pin(pair_and_open(
+            pending,
+            workspaces,
+            invitation,
+            Instant::now() + WAIT,
+        ))
+        .await
+        .unwrap();
         let mut connection = finish_open(opening, workspaces).await;
         assert_eq!(
             desktop_file(connection.client_mut().unwrap()).await,
@@ -978,12 +1010,11 @@ async fn forgetting_a_pending_direct_reopen_withdraws_the_existing_trust_prompt(
             .device
             .join("direct-pairings")
             .join(sha256_hex_digest(scope));
-        drop(
-            workspaces
-                .join_direct(invite, Instant::now() + WAIT)
-                .await
-                .unwrap(),
-        );
+        workspaces
+            .pairing()
+            .pair(invite, Instant::now() + WAIT)
+            .await
+            .unwrap();
         let original_pin = fs::read(pairing.join("pairing.json")).unwrap();
         let mut navigation = workspaces.navigation().await.unwrap();
         let window = NonZeroU64::MIN;

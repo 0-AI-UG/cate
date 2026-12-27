@@ -471,9 +471,9 @@ async fn the_workspace_worker_starts_the_exact_runtime_published_on_its_stopped_
                     matches!(&state.screen, Screen::RuntimeStopped { folder: shown, .. } if shown == &folder)))
                     .await.expect("explicit native stop did not publish the stopped screen").unwrap();
                 let Screen::RuntimeStopped { stopped, .. } = &shown.screen else { unreachable!() };
-                assert!(open_folders(&paths).await.is_empty(), "the computer still has it open");
                 stopped.clone()
             };
+            assert!(open_folders(&paths).await.is_empty(), "the computer still has it open");
             requests.send(Request::StartRuntime(folder.clone(), stopped.clone())).await.unwrap();
             let reopened = tokio::time::timeout(Duration::from_secs(10), snapshots.wait_for(|state| matches!(&state.screen,
                 Screen::Workspace { folder: shown, connection_problem: None, document: Some(document), .. }

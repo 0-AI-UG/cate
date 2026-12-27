@@ -54,9 +54,14 @@ async fn declining_the_first_paired_workspace_leaves_its_pin_and_membership_but_
         let mut navigation = workspaces.navigation().await.unwrap();
         navigation.open_window(window, None).unwrap();
         let opening = navigation.begin_workspace_open(window).unwrap();
-        let mut opening = Box::pin(opening.join_direct(workspaces, invite, Instant::now() + WAIT))
-            .await
-            .unwrap();
+        let mut opening = Box::pin(pair_and_open(
+            opening,
+            workspaces,
+            invite,
+            Instant::now() + WAIT,
+        ))
+        .await
+        .unwrap();
         let acknowledged_pin = fs::read(&pin_path).unwrap();
         let before = workspaces.history().list().await.unwrap();
         assert_eq!(before.recent, std::slice::from_ref(&location));
