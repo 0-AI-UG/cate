@@ -290,7 +290,7 @@ fn an_editor_breaks_its_lines_alike_at_every_zoom() {
 #[test]
 fn a_terminal_scales_as_a_whole() {
     let script = "i=0; while [ $i -lt 9 ]; do echo \"line $i of some words and 0123456789\"; \
-                  i=$((i+1)); done; exec /bin/cat";
+                  i=$((i+1)); done; /bin/cat";
     let mut app = App::start("zoom-terminal", &[], Some(script));
     let chrome = empty_canvas(&mut app);
     app.click("AXButton", "Add Terminal");
@@ -455,7 +455,7 @@ fn clicks_select_rows_and_words_where_they_are_drawn() {
 
 #[test]
 fn a_terminal_selects_the_text_under_the_pointer() {
-    let script = "printf 'alpha beta gamma'; exec /bin/cat";
+    let script = "printf 'alpha beta gamma'; /bin/cat";
     let mut app = App::start("zoom-select", &[], Some(script));
     empty_canvas(&mut app);
     app.click("AXButton", "Add Terminal");
