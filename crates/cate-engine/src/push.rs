@@ -11,7 +11,7 @@ use cate_protocol::push::{
     ConnectPushResult, PushBlocked, PushMessage, PushStatus, PushWorkspace, decode_push_key,
     push_collapse_id, valid_push_target,
 };
-use cate_transport::{Rendezvous, push::seal_push};
+use cate_transport::{push::seal_push, rendezvous::Rendezvous};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
