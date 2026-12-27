@@ -5,29 +5,26 @@
 use super::{
     ask::{CLOSED, Workspace},
     bridge::Bridge,
+    browser,
     buffers::{self, Done, Msg, lock},
     computers::{Machines, Update},
     links::Target,
-    panel_ops, review,
+    panel_ops, review, streams,
     workspaces::Workspaces,
 };
-use base64::{Engine as _, engine::general_purpose::STANDARD};
-use cate_model::{AgentProvider, Document, Operation, PanelId, PanelKind};
+use cate_model::{
+    AgentProvider, BrowserPanelState, BrowserTabOperation, Document, Operation, PanelId, PanelKind,
+};
 use cate_protocol::{
     agent_rpc::{EditCheckout, ReviewPromptRequest},
     document_rpc::{ClosePreparation, DocumentRpcResult, PrepareClose},
-    file_rpc::{
-        self as rpc, FileEntryKind, FileListRequest, FileListingId, FilePath, FileReadRequest,
-        search,
-    },
+    file_rpc::{self as rpc, FileEntryKind, FileListRequest, FileListingId, FilePath, search},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use tokio::sync::{mpsc, oneshot};
 
-/// Larger pictures and documents are not shown on the phone.
-const PREVIEW_BYTES: u32 = 8 * 1024 * 1024;
 const MATCHES: u16 = 50;
 
 type Key = (String, String);
@@ -53,6 +50,8 @@ pub(super) struct Views {
     files: BTreeMap<Key, buffers::File>,
     /// The reviews on screen, by view.
     reviews: BTreeMap<String, review::Review>,
+    /// The browser pages on screen, by view.
+    pages: BTreeMap<String, browser::Pages>,
     /// The file each text view shows.
     texts: BTreeMap<String, Key>,
     panels: BTreeMap<String, Panel>,
@@ -91,6 +90,33 @@ struct OneView {
     view_id: String,
 }
 
+struct BrowserView {
+    workspace: String,
+    panel: PanelId,
+    state: BrowserPanelState,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Loading {
+    view_id: String,
+    tab_id: String,
+    loading: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Titled {
+    view_id: String,
+    tab_id: String,
+    title: String,
+}
+
+#[derive(Deserialize)]
+struct OneUrl {
+    url: String,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct EditText {
@@ -122,6 +148,26 @@ enum Op {
         path: String,
         #[serde(default)]
         page: u32,
+    },
+    #[serde(rename = "selectTab", rename_all = "camelCase")]
+    SelectTab {
+        tab_id: String,
+    },
+    #[serde(rename = "closeTab", rename_all = "camelCase")]
+    CloseTab {
+        tab_id: String,
+    },
+    #[serde(rename = "newTab")]
+    NewTab,
+    #[serde(rename = "pin", rename_all = "camelCase")]
+    Pin {
+        tab_id: String,
+        pinned: bool,
+    },
+    #[serde(rename = "navigate", rename_all = "camelCase")]
+    Navigate {
+        input: String,
+        tab_id: Option<String>,
     },
     #[serde(rename = "reviewWithAgent", rename_all = "camelCase")]
     ReviewWithAgent {
@@ -167,22 +213,21 @@ fn file_path(path: &str) -> FilePath {
 }
 
 /// The files an editor previews instead of editing as text, and their type.
-fn document_type(path: &str) -> Option<(&'static str, &'static str)> {
+async fn applied(edit: Option<impl Future<Output = bool>>) -> Value {
+    if let Some(edit) = edit
+        && edit.await
+    {
+        return done();
+    }
+    refused("The browser cannot be changed.", None)
+}
+
+fn document_type(path: &str) -> Option<&'static str> {
     let extension = path.rsplit_once('.')?.1.to_ascii_lowercase();
     Some(match extension.as_str() {
-        "pdf" => ("pdf", "application/pdf"),
-        "docx" => (
-            "docx",
-            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        ),
-        "jpg" | "jpeg" => ("image", "image/jpeg"),
-        "png" => ("image", "image/png"),
-        "gif" => ("image", "image/gif"),
-        "svg" => ("image", "image/svg+xml"),
-        "webp" => ("image", "image/webp"),
-        "bmp" => ("image", "image/bmp"),
-        "ico" => ("image", "image/x-icon"),
-        "tif" | "tiff" => ("image", "image/tiff"),
+        "pdf" => "pdf",
+        "docx" => "docx",
+        "jpg" | "jpeg" | "png" | "gif" | "svg" | "webp" | "bmp" | "ico" | "tif" | "tiff" => "image",
         _ => return None,
     })
 }
@@ -217,6 +262,7 @@ impl Views {
             updates,
             files: BTreeMap::new(),
             reviews: BTreeMap::new(),
+            pages: BTreeMap::new(),
             texts: BTreeMap::new(),
             panels: BTreeMap::new(),
             reveals: BTreeMap::new(),
@@ -320,7 +366,17 @@ impl Views {
         let Some(record) = document.panels.get(&id) else {
             return;
         };
+        let mut loads = Vec::new();
         let snapshot = match record.kind {
+            PanelKind::Browser => {
+                let Ok(state) = BrowserPanelState::from_panel(record) else {
+                    return;
+                };
+                let pages = self.pages.entry(view.to_owned()).or_default();
+                let (snapshot, follow) = pages.follow(&state);
+                loads = follow;
+                snapshot
+            }
             PanelKind::Editor => {
                 let at = (workspace.clone(), id.clone());
                 if let Some(position) = contents.reveals.get(&id)
@@ -364,7 +420,7 @@ impl Views {
                     "filePath": path,
                     "checkout": checkout,
                     "draft": false,
-                    "documentType": kind.map(|kind| kind.0),
+                    "documentType": kind,
                     "dirty": dirty,
                     "conflict": conflict,
                     "merging": false,
@@ -414,6 +470,12 @@ impl Views {
                 .tell("view.event", json!({ "viewId": view, "json": event }));
             panel.sent = event;
         }
+        for (tab, url) in loads {
+            let event = json!({ "kind": "load", "tabId": tab.to_string(), "url": url });
+            let event = event.to_string();
+            self.bridge
+                .tell("view.event", json!({ "viewId": view, "json": event }));
+        }
     }
 
     /// The calls answered at once. `None` for the others.
@@ -424,7 +486,7 @@ impl Views {
         params: &str,
     ) -> Option<Result<Value, String>> {
         Some(match method {
-            "panel.open" => parse::<OpenPanel>(method, params).and_then(|open| {
+            "panel.open" | "browser.open" => parse::<OpenPanel>(method, params).and_then(|open| {
                 let panel = Panel {
                     workspace: open.workspace_id,
                     panel: PanelId::new(open.panel_id).map_err(|error| error.to_string())?,
@@ -437,8 +499,34 @@ impl Views {
             "panel.close" => parse::<OneView>(method, params).map(|one| {
                 self.panels.remove(&one.view_id);
                 self.reviews.remove(&one.view_id);
+                self.pages.remove(&one.view_id);
                 Value::Null
             }),
+            "browser.navigated" => parse(method, params).map(|report: browser::Navigated| {
+                let tabs = |pages: &mut browser::Pages, state: &BrowserPanelState| {
+                    pages.navigated(state, &report)
+                };
+                if let Some((link, true)) = self.report(workspaces, &report.view_id, tabs) {
+                    browser::visit(link, report.url.clone(), report.title.clone());
+                }
+                Value::Null
+            }),
+            "browser.loading" => parse::<Loading>(method, params).map(|report| {
+                self.report(workspaces, &report.view_id, |pages, state| {
+                    pages.loading(state, &report.tab_id, report.loading);
+                    Vec::new()
+                });
+                Value::Null
+            }),
+            "browser.title" => parse::<Titled>(method, params).map(|report| {
+                self.report(workspaces, &report.view_id, |pages, state| {
+                    pages.title(state, &report.tab_id, report.title.clone())
+                });
+                Value::Null
+            }),
+            "loopback.port" => {
+                parse::<OneUrl>(method, params).map(|one| json!(streams::loopback_port(&one.url)))
+            }
             "buffer.open" => parse::<OpenText>(method, params).map(|open| {
                 let key = (open.workspace_id, open.path);
                 self.close_text(&open.view_id);
@@ -465,6 +553,58 @@ impl Views {
             "buffer.warm" => Ok(Value::Null),
             _ => return None,
         })
+    }
+
+    /// The open browser panel of a view, as the document has it.
+    fn browser(&self, workspaces: &Workspaces, view: &str) -> Option<BrowserView> {
+        let panel = self.panels.get(view)?;
+        let document = workspaces.contents(&panel.workspace)?.document.clone()?;
+        let record = document.panels.get(&panel.panel)?;
+        Some(BrowserView {
+            workspace: panel.workspace.clone(),
+            panel: panel.panel.clone(),
+            state: BrowserPanelState::from_panel(record).ok()?,
+        })
+    }
+
+    /// Takes a page's report and applies what it changes; the connection and
+    /// whether anything changed.
+    fn report(
+        &mut self,
+        workspaces: &Workspaces,
+        view: &str,
+        changes: impl FnOnce(&mut browser::Pages, &BrowserPanelState) -> Vec<BrowserTabOperation>,
+    ) -> Option<(Workspace, bool)> {
+        let shown = self.browser(workspaces, view)?;
+        let link = workspaces.ask(&shown.workspace)?;
+        let operations = changes(self.pages.get_mut(view)?, &shown.state);
+        // The runtime refuses a report that is out of date.
+        let edited = browser::edit(&link, &shown.panel, operations).is_some();
+        Some((link, edited))
+    }
+
+    /// `browser.password*`, for a tab of an open panel only.
+    fn password(
+        &mut self,
+        workspaces: &Workspaces,
+        call: u64,
+        method: &str,
+        params: &str,
+    ) -> Result<(), String> {
+        let ask = browser::PasswordAsk::parse(method, params)?;
+        let shown = self
+            .browser(workspaces, &ask.view_id)
+            .filter(|shown| {
+                let tabs = &shown.state.tabs;
+                tabs.iter().any(|tab| tab.id.to_string() == ask.tab_id)
+            })
+            .ok_or("The browser tab is not open.")?;
+        let link = workspaces.ask(&shown.workspace).ok_or(CLOSED)?;
+        let (updates, method) = (self.updates.clone(), method.to_owned());
+        tokio::spawn(async move {
+            answer(&updates, call, browser::password(link, &method, ask).await);
+        });
+        Ok(())
     }
 
     fn text_file(&self, view: &str) -> Result<&buffers::File, String> {
@@ -501,6 +641,13 @@ impl Views {
                 });
                 Ok(true)
             }
+            "browser.passwordSuggestions"
+            | "browser.passwordForFill"
+            | "browser.passwordSaveDisposition"
+            | "browser.savePassword" => {
+                self.password(workspaces, call, method, params)?;
+                Ok(true)
+            }
             "panel.op" => {
                 let op: PanelOp = parse(method, params)?;
                 self.op(machines, workspaces, open, call, op);
@@ -517,7 +664,7 @@ impl Views {
                 tokio::spawn(async move {
                     let result = match method.as_str() {
                         "files.list" => list(&workspace, number, ask.path).await,
-                        "files.url" => url(&workspace, number, ask.path).await,
+                        "files.url" => url(&workspace, ask.path).await,
                         _ => find(&workspace, ask.query, ask.root).await,
                     };
                     answer(&updates, call, result);
@@ -566,6 +713,11 @@ impl Views {
             panel.file.clone(),
         );
         match op.op {
+            tab @ (Op::SelectTab { .. }
+            | Op::CloseTab { .. }
+            | Op::NewTab
+            | Op::Pin { .. }
+            | Op::Navigate { .. }) => self.tab_op(workspaces, call, &op.view_id, tab),
             Op::Refresh => {
                 if let Some(shown) = self.reviews.get(&op.view_id) {
                     let _ = shown.send.send(review::Msg::Refresh);
@@ -703,6 +855,55 @@ impl Views {
         }
     }
 
+    /// What the person does with a browser panel's tabs.
+    fn tab_op(&mut self, workspaces: &Workspaces, call: u64, view: &str, op: Op) {
+        let updates = self.updates.clone();
+        let Some(shown) = self.browser(workspaces, view) else {
+            return answer(&updates, call, Ok(refused("The panel is not open.", None)));
+        };
+        let Some(link) = workspaces.ask(&shown.workspace) else {
+            return answer(&updates, call, Ok(refused(CLOSED, None)));
+        };
+        let tab = |id: &str| id.parse::<u64>().ok();
+        let operation = match &op {
+            Op::SelectTab { tab_id } => tab(tab_id).map(|tab| BrowserTabOperation::Select { tab }),
+            Op::CloseTab { tab_id } => tab(tab_id).map(|tab| BrowserTabOperation::Close { tab }),
+            Op::Pin { tab_id, pinned } => tab(tab_id).map(|tab| BrowserTabOperation::SetPinned {
+                tab,
+                pinned: *pinned,
+            }),
+            Op::NewTab => Some(BrowserTabOperation::Open { url: None }),
+            _ => None,
+        };
+        if let Op::Navigate { input, tab_id } = op {
+            let id = tab_id.as_deref().and_then(tab);
+            let id = id.unwrap_or(shown.state.active_tab);
+            let Some(navigation) = shown.state.tabs.iter().find(|tab| tab.id == id) else {
+                return answer(&updates, call, Ok(refused("The tab was closed.", None)));
+            };
+            let expected_navigation = navigation.navigation;
+            tokio::spawn(async move {
+                let value = match browser::address(&link, &input).await {
+                    Ok(url) => {
+                        let navigate = BrowserTabOperation::Navigate {
+                            tab: id,
+                            expected_navigation,
+                            url,
+                        };
+                        applied(browser::edit(&link, &shown.panel, vec![navigate])).await
+                    }
+                    Err(message) => refused(message, None),
+                };
+                answer(&updates, call, Ok(value));
+            });
+            return;
+        }
+        let edit = browser::edit(&link, &shown.panel, operation.into_iter().collect());
+        tokio::spawn(async move {
+            answer(&updates, call, Ok(applied(edit).await));
+        });
+    }
+
     fn ask_file(
         &mut self,
         workspaces: &Workspaces,
@@ -724,7 +925,11 @@ impl Views {
     }
 }
 
-fn answer(updates: &mpsc::UnboundedSender<Update>, call: u64, result: Result<Value, String>) {
+pub(super) fn answer(
+    updates: &mpsc::UnboundedSender<Update>,
+    call: u64,
+    result: Result<Value, String>,
+) {
     // Unheard only when the core stops.
     let _ = updates.send(Update::Answer {
         call,
@@ -851,18 +1056,10 @@ async fn find(
 }
 
 /// What a web view loads for a picture or document: its bytes, in the URL.
-async fn url(workspace: &Workspace, number: u64, path: Option<String>) -> Result<Value, String> {
+/// Where the computer serves a workspace file, on its own loopback: the app
+/// reaches it through `stream.*`, with what lies next to it.
+async fn url(workspace: &Workspace, path: Option<String>) -> Result<Value, String> {
     let path = path.ok_or("No file is named.")?;
-    let (_, mime) = document_type(&path).unwrap_or(("", "application/octet-stream"));
-    let read = FileReadRequest {
-        read: number,
-        path: file_path(&path),
-        max_bytes: PREVIEW_BYTES,
-        observed: None,
-    };
-    let handle = workspace.call::<rpc::Read>(&read).await?;
-    let bytes = workspace.download(handle.clone()).await;
-    let _ = workspace.call::<rpc::Release>(&handle).await;
-    let bytes = bytes.ok_or(CLOSED)?;
-    Ok(format!("data:{mime};base64,{}", STANDARD.encode(bytes)).into())
+    let served = workspace.call::<rpc::ServeUrl>(&file_path(&path)).await?;
+    Ok(served.into())
 }

@@ -25,7 +25,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::{
-    sync::{mpsc, oneshot},
+    sync::{mpsc, oneshot, watch},
     time::timeout,
 };
 
@@ -126,6 +126,7 @@ pub(super) async fn follow(
     let mut reveals = BTreeMap::new();
     let mut changed: Vec<SourceLines> = Vec::new();
     let mut writing = false;
+    let lifetime = watch::Sender::new(());
     let mut terminals = Terminals::new(tell.bridge.clone()).map_err(io::Error::other)?;
     loop {
         if !wire.asked(Source::Trust) {
@@ -315,6 +316,9 @@ pub(super) async fn follow(
                         let id = next_asked;
                         wire.push(Source::Asked, Message::Request { id, method, params });
                     }
+                }
+                Some(Command::Resources { done }) => {
+                    let _ = done.send((session.resources.clone(), lifetime.subscribe()));
                 }
                 Some(Command::Download { handle, done }) => {
                     let _ = done.send(download(session, &declaration, handle).await);

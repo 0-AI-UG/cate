@@ -425,10 +425,10 @@ impl NetworkWorkspaceEndpoint {
         })?;
         Ok(NetworkSession::new(
             control,
-            NetworkResources(Resources::Relay(
+            NetworkResources(std::sync::Arc::new(Resources::Relay(
                 Mutex::new(connection),
                 route.workspace.clone(),
-            )),
+            ))),
         ))
     }
 }
@@ -669,7 +669,8 @@ impl NetworkSession {
 }
 
 /// What bulk data and tunnels of a network connection go through.
-pub struct NetworkResources(Resources);
+#[derive(Clone)]
+pub struct NetworkResources(std::sync::Arc<Resources>);
 
 enum Resources {
     Direct {
@@ -686,7 +687,7 @@ impl NetworkResources {
         handle: BulkHandle,
         deadline: Instant,
     ) -> io::Result<BulkChannel<NetworkReader, NetworkWriter>> {
-        match &self.0 {
+        match &*self.0 {
             Resources::Direct { connection, .. } => {
                 negotiated_bulk_channel(connection.connect_bulk(handle, deadline).await?)
             }
@@ -710,7 +711,7 @@ impl NetworkResources {
         ticket: TunnelTicket,
         deadline: Instant,
     ) -> io::Result<TunnelChannel<NetworkReader, NetworkWriter>> {
-        match &self.0 {
+        match &*self.0 {
             Resources::Direct { connection, .. } => {
                 negotiated_tunnel_channel(connection.connect_tunnel(ticket, deadline).await?)
             }
@@ -730,10 +731,10 @@ fn direct_control(
 ) -> Box<NetworkSession> {
     NetworkSession::new(
         negotiated,
-        NetworkResources(Resources::Direct {
+        NetworkResources(std::sync::Arc::new(Resources::Direct {
             _dialer: Box::new(dialer),
             connection,
-        }),
+        })),
     )
 }
 

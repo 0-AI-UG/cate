@@ -38,10 +38,12 @@ pub use agent_review::{
     AgentReviewConnection, AgentReviewQuery, AgentReviewReply, MAX_REVIEW_PANELS,
 };
 mod bookmark_connection;
+mod browser_address;
 mod control_requests;
 pub use bookmark_connection::{
     BookmarkChange, BookmarkConnection, BookmarkFailure, BrowserDataFailure,
 };
+pub use browser_address::{search_url, typed_address, web_url};
 pub use control_requests::{ControlRequests, MAX_PENDING_REQUESTS, RequestOrigin};
 mod download_connection;
 pub use download_connection::{

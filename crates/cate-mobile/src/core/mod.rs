@@ -5,6 +5,7 @@ mod actions;
 mod agents;
 mod ask;
 mod bridge;
+mod browser;
 mod buffers;
 mod computers;
 mod device;
@@ -18,6 +19,7 @@ mod session;
 mod skills;
 mod spots;
 mod state;
+mod streams;
 mod terminals;
 mod theme;
 mod views;
@@ -290,6 +292,7 @@ struct App {
     workspaces: Workspaces,
     agents: Agents,
     views: views::Views,
+    streams: streams::Streams,
     /// The terminals the app has open, by its name for each: the workspace
     /// and what it last said.
     terminals: BTreeMap<String, (String, Shown)>,
@@ -340,6 +343,7 @@ impl App {
             workspaces: Workspaces::default(),
             agents: Agents::new(bridge.clone()),
             views,
+            streams: streams::Streams::default(),
             terminals: BTreeMap::new(),
             link: None,
             spot: None,
@@ -480,7 +484,34 @@ impl App {
                 self.change_panels(call.id, &pick.workspace_id, action);
                 return Ok(true);
             }
-            "panel.op" | "files.list" | "files.url" | "files.search" | "review.agents" => {
+            "stream.open" => {
+                let open: streams::OpenStream = parse(method, params)?;
+                let workspace = self.workspaces.ask(&open.workspace_id);
+                self.streams.open(
+                    call.id,
+                    open,
+                    workspace.ok_or(ask::CLOSED)?,
+                    self.machines.declaration(),
+                    self.bridge.clone(),
+                    self.machines.updates(),
+                );
+                return Ok(true);
+            }
+            "stream.write" => {
+                let write = parse(method, params)?;
+                let updates = self.machines.updates();
+                self.streams.write(call.id, &write, &updates)?;
+                return Ok(true);
+            }
+            "panel.op"
+            | "files.list"
+            | "files.url"
+            | "files.search"
+            | "review.agents"
+            | "browser.passwordSuggestions"
+            | "browser.passwordForFill"
+            | "browser.passwordSaveDisposition"
+            | "browser.savePassword" => {
                 let open = self
                     .views
                     .workspace_of(params)
@@ -837,8 +868,14 @@ impl App {
                 self.state.set_dark(dark);
                 Ok(Value::Null)
             }
+            "stream.close" => {
+                let close: streams::StreamData = parse(method, params)?;
+                self.streams.close(&close.stream_id);
+                Ok(Value::Null)
+            }
             "panel.open" | "panel.close" | "buffer.open" | "buffer.edit" | "buffer.text"
-            | "buffer.close" | "buffer.warm" => self
+            | "buffer.close" | "buffer.warm" | "browser.open" | "browser.navigated"
+            | "browser.loading" | "browser.title" | "loopback.port" => self
                 .views
                 .handle(&self.workspaces, method, params)
                 .unwrap_or(Ok(Value::Null)),
