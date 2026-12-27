@@ -5,7 +5,7 @@ use crate::terminal_screen::{
 };
 use crate::terminal_sessions::RESUME_PROVIDERS;
 use cate_foundation::{NativePty, NativePtySize};
-use cate_model::{AgentHookMode, AgentProvider, PanelId};
+use cate_model::{AgentProvider, PanelId};
 use cate_protocol::{runtime_rpc::WorkKind, trust_rpc::TrustHealth};
 use std::time::Instant;
 use std::{
@@ -265,12 +265,8 @@ fn resume_binding(
 
 /// Whether the workspace lets `provider` continue a session: without its hooks
 /// a resumed agent could not prove it.
-fn resumes(state: &State, provider: AgentProvider) -> bool {
-    RESUME_PROVIDERS.contains(&provider)
-        && state
-            .agent_hooks
-            .mode(provider)
-            .is_ok_and(|mode| mode != AgentHookMode::Off)
+fn resumes(inner: &Inner, provider: AgentProvider) -> bool {
+    RESUME_PROVIDERS.contains(&provider) && inner.settings.hooks_on(provider)
 }
 
 fn profile_spec(profile: crate::AgentLaunchProfile) -> TrustedProcessSpec {
@@ -1397,7 +1393,7 @@ fn agent_entry<'a>(
 /// Writes Cate's hooks for the agent into its checkout, and returns whether
 /// they are there.
 fn prepare_agent(
-    state: &State,
+    settings: &crate::workspace::SettingsView,
     provider: cate_model::AgentProvider,
     bridge: Option<&std::path::Path>,
     spec: &mut TrustedProcessSpec,
@@ -1405,12 +1401,8 @@ fn prepare_agent(
     identity: (u64, u64),
     workspace: &Path,
 ) -> Result<bool, TrustedProcessError> {
-    use cate_model::{AgentHookMode, AgentProvider};
-    let mode = state
-        .agent_hooks
-        .mode(provider)
-        .map_err(TrustedProcessError::Trust)?;
-    if mode == AgentHookMode::Off {
+    use cate_model::AgentProvider;
+    if !settings.hooks_on(provider) {
         spec.environment
             .remove(std::ffi::OsStr::new("CATE_AGENT_PROVIDER"));
         match crate::agent_hooks::configure_matching(root, identity, provider, None) {
@@ -2192,20 +2184,17 @@ impl TrustHandle {
                     .transcript
                     .as_ref()
                     .is_some_and(conversation::Transcript::has_resume)
-                && state
-                    .agent_hooks
-                    .mode(provider)
-                    .is_ok_and(|mode| mode != AgentHookMode::Off))
+                && self.inner.settings.hooks_on(provider))
             .then_some(provider)
         }))
     }
     /// The panels whose agent ran, or had just ended, when the runtime
     /// stopped.
     pub(crate) async fn stamped_panels(&self) -> std::collections::BTreeSet<PanelId> {
-        self.process_work_with_capacity(true, |inner, state| {
+        self.process_work_with_capacity(true, |inner, _| {
             RESUME_PROVIDERS
                 .into_iter()
-                .filter(|provider| resumes(state, *provider))
+                .filter(|provider| resumes(inner, *provider))
                 .filter_map(|provider| {
                     resume::Stamps::load(inner._endpoint.paths().directory(), provider)
                         .ok()
@@ -2232,7 +2221,7 @@ impl TrustHandle {
             let evidence: Vec<_> = profiles
                 .into_iter()
                 .filter_map(|(provider, profile)| {
-                    if !resumes(state, provider) {
+                    if !resumes(inner, provider) {
                         return None;
                     }
                     let stamps =
@@ -2718,16 +2707,11 @@ impl TrustHandle {
                             .clone();
                         // Without its hooks a resumed agent could not prove
                         // its session.
-                        if resume_agent
-                            && state
-                                .agent_hooks
-                                .mode(provider)
-                                .is_ok_and(|mode| mode == AgentHookMode::Off)
-                        {
+                        if resume_agent && !inner.settings.hooks_on(provider) {
                             return Err(TrustedProcessError::Unknown);
                         }
                         let installed = prepare_agent(
-                            state,
+                            &inner.settings,
                             provider,
                             hook_bridge.as_deref(),
                             &mut spec,

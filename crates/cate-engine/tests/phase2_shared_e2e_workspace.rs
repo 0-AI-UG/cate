@@ -18,7 +18,7 @@ use cate_protocol::{
         text,
     },
     presence_rpc::{Attention, PresenceSnapshot},
-    runtime_rpc::{WorkspaceSettingChange, WorkspaceSettingsFeed},
+    runtime_rpc::{MachineSettingChange, MachineSettingsFeed},
     trust_rpc::TrustChange,
 };
 use cate_test_support::TestRun;
@@ -175,10 +175,10 @@ fn entry(parent: &str, name: &str) -> CreateEntryRequest {
 async fn settings_reply(
     client: &mut LocalReconnectSession,
     observation: bool,
-) -> Result<WorkspaceSettingsFeed, RpcError> {
+) -> Result<MachineSettingsFeed, RpcError> {
     let (result, observed) = timeout(WAIT, async {
         loop {
-            if let Some(reply) = client.take_workspace_settings_reply() {
+            if let Some(reply) = client.take_machine_settings_reply() {
                 return reply;
             }
             client.step().await.unwrap();
@@ -194,16 +194,16 @@ async fn setting(
     client: &mut LocalReconnectSession,
     key: &str,
     value: serde_json::Value,
-) -> Result<WorkspaceSettingsFeed, RpcError> {
-    assert!(client.set_workspace_setting(&WorkspaceSettingChange {
+) -> Result<MachineSettingsFeed, RpcError> {
+    assert!(client.set_machine_setting(&MachineSettingChange {
         key: key.into(),
         value
     }));
     settings_reply(client, false).await
 }
 
-async fn settings_snapshot(client: &mut LocalReconnectSession) -> WorkspaceSettingsFeed {
-    assert!(client.observe_workspace_settings(None));
+async fn settings_snapshot(client: &mut LocalReconnectSession) -> MachineSettingsFeed {
+    assert!(client.observe_machine_settings(None));
     settings_reply(client, true).await.unwrap()
 }
 
@@ -211,23 +211,23 @@ async fn settings_snapshot(client: &mut LocalReconnectSession) -> WorkspaceSetti
 async fn workspace_setting_patches_flow_both_ways_and_invalid_changes_preserve_the_revision() {
     let mut workspace = Workspace::start(false).await;
     let start = settings_snapshot(&mut workspace.a).await;
-    assert!(workspace.a.observe_workspace_settings(Some(start.cursor())));
+    assert!(workspace.a.observe_machine_settings(Some(start.cursor())));
     let shell = setting(&mut workspace.b, "defaultShellPath", json!("/bin/bash"))
         .await
         .unwrap();
     assert_eq!(shell.cursor().revision, start.cursor().revision + 1);
     assert!(
-        matches!(&shell, WorkspaceSettingsFeed::Change { patch, .. } if patch["defaultShellPath"] == json!("/bin/bash"))
+        matches!(&shell, MachineSettingsFeed::Change { patch, .. } if patch["defaultShellPath"] == json!("/bin/bash"))
     );
     assert_eq!(settings_reply(&mut workspace.a, true).await.unwrap(), shell);
 
-    assert!(workspace.b.observe_workspace_settings(Some(shell.cursor())));
+    assert!(workspace.b.observe_machine_settings(Some(shell.cursor())));
     let search = setting(&mut workspace.a, "browserSearchEngine", json!("duckDuckGo"))
         .await
         .unwrap();
     assert_eq!(search.cursor().revision, shell.cursor().revision + 1);
     assert!(
-        matches!(&search, WorkspaceSettingsFeed::Change { patch, .. } if patch["browserSearchEngine"] == json!("duckDuckGo"))
+        matches!(&search, MachineSettingsFeed::Change { patch, .. } if patch["browserSearchEngine"] == json!("duckDuckGo"))
     );
     assert_eq!(
         settings_reply(&mut workspace.b, true).await.unwrap(),
@@ -250,7 +250,7 @@ async fn workspace_setting_patches_flow_both_ways_and_invalid_changes_preserve_t
     assert_eq!(final_a, settings_snapshot(&mut workspace.b).await);
     assert_eq!(final_a.cursor(), search.cursor());
     assert!(
-        matches!(&final_a, WorkspaceSettingsFeed::Snapshot { values, .. }
+        matches!(&final_a, MachineSettingsFeed::Snapshot { values, .. }
         if values["defaultShellPath"] == json!("/bin/bash") && values["browserSearchEngine"] == json!("duckDuckGo") && !values.contains_key("noSuchSetting"))
     );
     workspace.finish().await;

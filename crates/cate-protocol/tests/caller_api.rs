@@ -26,13 +26,13 @@ fn the_one_switch_and_the_opt_in_each_refuse_with_their_own_message() {
 #[test]
 fn a_fresh_workspace_allows_the_cli_but_not_passwords() {
     use cate_model::settings::SettingsTable;
-    let policy = CliPolicy::from_settings(&SettingsTable::workspace().defaults());
+    let policy = CliPolicy::from_settings(&SettingsTable::machine().defaults());
     assert!(policy.enabled && !policy.passwords);
     // Missing or invalid keys follow the catalog; the policy round-trips
     // through its catalog keys.
     let mut values = policy.to_settings();
     assert_eq!(values.len(), 2);
-    assert!(values.keys().all(|key| SettingsTable::workspace().has(key)));
+    assert!(values.keys().all(|key| SettingsTable::machine().has(key)));
     assert_eq!(CliPolicy::from_settings(&values), policy);
     values.remove("cliEnabled");
     values.insert("cliBrowserPasswordsEnabled".into(), "yes".into());
@@ -45,7 +45,7 @@ fn a_fresh_workspace_allows_the_cli_but_not_passwords() {
         "cliBrowserControlEnabled",
         "cliPanelReadEnabled",
     ] {
-        assert!(!SettingsTable::workspace().has(key), "{key}");
+        assert!(!SettingsTable::machine().has(key), "{key}");
     }
 }
 #[test]

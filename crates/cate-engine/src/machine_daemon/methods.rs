@@ -38,6 +38,7 @@ pub(super) struct Control {
     /// Never sleeps.
     pub(super) server: bool,
     pub(super) network: DirectNetwork,
+    pub(super) settings: crate::workspace::MachineSettings,
     /// The clients on the machine itself.
     pub(super) clients: Departures,
     /// Counts their comings and goings.
@@ -95,6 +96,7 @@ impl Control {
         epoch: EpochId,
         server: bool,
         network: DirectNetwork,
+        settings: crate::workspace::MachineSettings,
     ) -> Arc<Self> {
         Arc::new(Self {
             workspaces,
@@ -102,6 +104,7 @@ impl Control {
             epoch,
             server,
             network,
+            settings,
             clients: Departures::new(),
             came_or_went: watch::channel(0).0,
             dropped: AtomicBool::new(true),
@@ -348,6 +351,14 @@ impl MachineService {
     }
 
     async fn runtime(&self, request: RpcRequest) -> Result<RpcResponse, RpcError> {
+        if matches!(
+            request.method,
+            runtime::MACHINE_SETTINGS
+                | runtime::SET_MACHINE_SETTING
+                | runtime::POLL_MACHINE_SETTINGS
+        ) {
+            return Ok(self.control.settings.call(request).await.into());
+        }
         if matches!(
             request.method,
             runtime::POWER_STATUS

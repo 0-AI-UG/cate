@@ -195,7 +195,7 @@ impl WorkspacePower {
                     toggle => toggle,
                 };
                 match reply {
-                    Ok(snapshot) if confirmed_epoch(client) == Some(&snapshot.epoch) => {
+                    Ok(snapshot) => {
                         self.screen.snapshot = Some(Arc::new(snapshot));
                     }
                     _ => {
@@ -248,7 +248,7 @@ impl WorkspacePower {
                 toggle => toggle,
             };
             match reply {
-                Ok(snapshot) if confirmed_epoch(client) == Some(&snapshot.epoch) => {
+                Ok(snapshot) => {
                     self.screen.snapshot = Some(Arc::new(snapshot));
                     if updating || self.screen.error == Some(READ_ERROR) {
                         self.screen.error = None;
@@ -307,14 +307,6 @@ fn send(client: &mut LocalReconnectSession, switch: Switch) -> bool {
         Switch::Screen(on) => client.keep_screen_on(on),
         Switch::Lid(on) => client.run_with_lid_closed(on),
     }
-}
-
-fn confirmed_epoch(client: &LocalReconnectSession) -> Option<&cate_model::EpochId> {
-    client
-        .session()
-        .core()
-        .projection()
-        .map(|p| &p.confirmed().epoch)
 }
 
 /// The change a keep-awake request makes: to `target`, or toggled. A

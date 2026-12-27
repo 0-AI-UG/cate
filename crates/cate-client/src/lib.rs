@@ -53,9 +53,9 @@ pub use notification::{
 };
 mod workspace_warnings;
 pub use workspace_warnings::WorkspaceWarningRequests;
-mod workspace_settings;
-pub use workspace_settings::{
-    InvalidWorkspaceSetting, WorkspaceSettingEdit, WorkspaceSettings, WorkspaceSettingsUpdate,
+mod machine_settings;
+pub use machine_settings::{
+    InvalidMachineSetting, MachineSettingEdit, MachineSettings, MachineSettingsUpdate,
 };
 mod page_driver_connection;
 pub use page_driver_connection::{PageDriverCommand, PageDriverConnection, PageDriverResult};

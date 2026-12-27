@@ -1,14 +1,14 @@
 use cate_protocol::{
     Message, Reply, RpcError, RpcErrorCode, RpcMethod,
     runtime_rpc::{
-        PollPowerStatus, PowerChange, PowerCursor, PowerStatus, SetKeepAwake, SetKeepScreenOn,
-        SetLid, SetWorkspaceSetting, WorkspaceSettingChange, WorkspaceSettingsCursor,
+        MachineSettingChange, MachineSettingsCursor, PollPowerStatus, PowerChange, PowerCursor,
+        PowerStatus, SetKeepAwake, SetKeepScreenOn, SetLid, SetMachineSetting,
     },
 };
 
 pub(super) type PowerRequests = SettingRequests<PowerStatus>;
-pub(super) type WorkspaceSettingsRequests =
-    SettingRequests<cate_protocol::runtime_rpc::WorkspaceSettings>;
+pub(super) type MachineSettingsRequests =
+    SettingRequests<cate_protocol::runtime_rpc::MachineSettings>;
 
 pub(super) struct SettingRequests<M: RpcMethod> {
     next: u64,
@@ -54,19 +54,19 @@ impl PowerRequests {
     }
 }
 
-impl WorkspaceSettingsRequests {
-    pub(super) fn observe(&mut self, after: Option<WorkspaceSettingsCursor>) -> bool {
+impl MachineSettingsRequests {
+    pub(super) fn observe(&mut self, after: Option<MachineSettingsCursor>) -> bool {
         match after {
             Some(after) => {
-                self.queue::<cate_protocol::runtime_rpc::PollWorkspaceSettings>(&after, true)
+                self.queue::<cate_protocol::runtime_rpc::PollMachineSettings>(&after, true)
             }
-            None => self.queue::<cate_protocol::runtime_rpc::WorkspaceSettings>(&(), true),
+            None => self.queue::<cate_protocol::runtime_rpc::MachineSettings>(&(), true),
         }
     }
 
-    pub(super) fn set(&mut self, change: &WorkspaceSettingChange) -> bool {
+    pub(super) fn set(&mut self, change: &MachineSettingChange) -> bool {
         self.cancel_observation();
-        self.queue::<SetWorkspaceSetting>(change, false)
+        self.queue::<SetMachineSetting>(change, false)
     }
 }
 
@@ -249,32 +249,31 @@ mod tests {
     #[test]
     fn workspace_settings_poll_yields_to_an_edit_and_tags_its_reply() {
         use cate_protocol::runtime_rpc::{
-            POLL_WORKSPACE_SETTINGS, SET_WORKSPACE_SETTING, WORKSPACE_SETTINGS,
-            WorkspaceSettingsFeed,
+            MACHINE_SETTINGS, MachineSettingsFeed, POLL_MACHINE_SETTINGS, SET_MACHINE_SETTING,
         };
         let epoch = EpochId::new("settings-fixture").unwrap();
-        let mut requests = WorkspaceSettingsRequests::default();
+        let mut requests = MachineSettingsRequests::default();
         assert!(requests.observe(None));
         assert!(matches!(
             requests.take_request(),
-            Some(Message::Request { id: 1, method, .. }) if method == WORKSPACE_SETTINGS
+            Some(Message::Request { id: 1, method, .. }) if method == MACHINE_SETTINGS
         ));
-        let snapshot = WorkspaceSettingsFeed::Snapshot {
+        let snapshot = MachineSettingsFeed::Snapshot {
             epoch: epoch.clone(),
             revision: 0,
             values: Default::default(),
         };
         requests.receive(
             1,
-            cate_protocol::runtime_rpc::WorkspaceSettings::reply(&snapshot).unwrap(),
+            cate_protocol::runtime_rpc::MachineSettings::reply(&snapshot).unwrap(),
         );
         assert_eq!(requests.take_reply(), Some((Ok(snapshot.clone()), true)));
         assert!(requests.observe(Some(snapshot.cursor())));
         assert!(matches!(
             requests.take_request(),
-            Some(Message::Request { id: 2, method, .. }) if method == POLL_WORKSPACE_SETTINGS
+            Some(Message::Request { id: 2, method, .. }) if method == POLL_MACHINE_SETTINGS
         ));
-        let change = WorkspaceSettingChange {
+        let change = MachineSettingChange {
             key: "defaultShellPath".into(),
             value: serde_json::json!("/bin/home"),
         };
@@ -282,14 +281,14 @@ mod tests {
         assert_eq!(requests.take_request(), Some(Message::Cancel { id: 2 }));
         assert!(matches!(
             requests.take_request(),
-            Some(Message::Request { id: 3, method, .. }) if method == SET_WORKSPACE_SETTING
+            Some(Message::Request { id: 3, method, .. }) if method == SET_MACHINE_SETTING
         ));
-        let applied = WorkspaceSettingsFeed::Change {
+        let applied = MachineSettingsFeed::Change {
             epoch,
             revision: 1,
             patch: [(change.key, change.value)].into_iter().collect(),
         };
-        requests.receive(3, SetWorkspaceSetting::reply(&applied).unwrap());
+        requests.receive(3, SetMachineSetting::reply(&applied).unwrap());
         assert_eq!(requests.take_reply(), Some((Ok(applied), false)));
     }
 }

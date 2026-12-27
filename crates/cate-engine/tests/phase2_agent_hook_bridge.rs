@@ -444,15 +444,6 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact permission_br
             .change(TrustChange { expected: trust.current().cursor, trusted: true })
             .await
             .unwrap();
-        let expected = trust.agent_hook_policy().await.unwrap().cursor;
-        trust
-            .set_agent_hook_mode(agent::HookModeChange {
-                expected,
-                provider: AgentProvider::Codex,
-                mode: AgentHookMode::On,
-            })
-            .await
-            .unwrap();
         let panel_id = PanelId::new("permission-fixture").unwrap();
         add_terminal(runtime.document_handle(), &panel_id, 1).await;
         let (shutdown, stopped) = tokio::sync::oneshot::channel();
@@ -783,4 +774,23 @@ async fn a_disappeared_generated_hook_launcher_exits_silently() {
         removed.status,
         String::from_utf8_lossy(&removed.stderr)
     );
+}
+
+/// Write the computer's choice for one agent, before the runtime starts.
+fn choose_before_start(config: &EngineConfig, provider: AgentProvider, mode: AgentHookMode) {
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    let directory = config.runtime.directory();
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(directory)
+        .unwrap();
+    let hooks = cate_model::with_agent_hook_mode(&json!({}), provider, mode);
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(directory.join("settings.json"))
+        .unwrap();
+    serde_json::to_writer(&mut file, &json!({"agentHookInjection": hooks})).unwrap();
 }

@@ -6,8 +6,8 @@ mod agents;
 pub use agents::{
     AgentActivity, AgentApprovalMode, AgentHookEvent, AgentHookKind, AgentHookMode, AgentProvider,
     AgentProviderDefinition, AgentStatus, AgentStep, AgentToolCall, MAX_STEP_SUBJECT_CHARS,
-    PERMISSION_DETAIL_CHARS, RecordedAgent, agent_step_of_hook, agent_tool_call,
-    normalize_agent_hook,
+    PERMISSION_DETAIL_CHARS, RecordedAgent, agent_step_of_hook, agent_tool_call, agents_off,
+    normalize_agent_hook, with_agent_hook_mode,
 };
 
 mod document;

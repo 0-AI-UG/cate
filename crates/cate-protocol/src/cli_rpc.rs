@@ -29,7 +29,7 @@ impl CliPolicy {
     /// The policy the `cli*` workspace settings grant. A missing or invalid
     /// key follows its catalog default.
     pub fn from_settings(values: &Map<String, Value>) -> Self {
-        let table = SettingsTable::workspace();
+        let table = SettingsTable::machine();
         let mut policy = Self::default();
         for (key, field) in policy.fields() {
             *field = values

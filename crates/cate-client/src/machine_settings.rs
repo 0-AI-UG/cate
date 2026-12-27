@@ -10,13 +10,13 @@
 //! same change from the subscription, is ignored.
 
 use cate_model::{EpochId, settings::SettingsTable};
-use cate_protocol::runtime_rpc::{WorkspaceSettingsCursor, WorkspaceSettingsFeed};
+use cate_protocol::runtime_rpc::{MachineSettingsCursor, MachineSettingsFeed};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
 /// What applying an event did to the shown values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WorkspaceSettingsUpdate {
+pub enum MachineSettingsUpdate {
     Changed,
     Unchanged,
     /// A revision was skipped: subscribe again for a fresh snapshot.
@@ -25,14 +25,14 @@ pub enum WorkspaceSettingsUpdate {
 
 /// A local edit to send to the runtime and settle with its answer.
 #[derive(Debug, Clone, PartialEq)]
-pub struct WorkspaceSettingEdit {
+pub struct MachineSettingEdit {
     pub key: String,
     pub value: Value,
     sequence: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct InvalidWorkspaceSetting(pub String);
+pub struct InvalidMachineSetting(pub String);
 
 struct Confirmed {
     epoch: EpochId,
@@ -40,7 +40,7 @@ struct Confirmed {
     values: Map<String, Value>,
 }
 
-pub struct WorkspaceSettings {
+pub struct MachineSettings {
     table: SettingsTable,
     confirmed: Option<Confirmed>,
     awaiting_snapshot: bool,
@@ -48,7 +48,7 @@ pub struct WorkspaceSettings {
     next_sequence: u64,
 }
 
-impl WorkspaceSettings {
+impl MachineSettings {
     pub fn new(table: SettingsTable) -> Self {
         Self {
             table,
@@ -65,11 +65,11 @@ impl WorkspaceSettings {
     }
 
     /// Where the subscription continues; `None` asks for a snapshot.
-    pub fn cursor(&self) -> Option<WorkspaceSettingsCursor> {
+    pub fn cursor(&self) -> Option<MachineSettingsCursor> {
         self.confirmed
             .as_ref()
             .filter(|_| !self.awaiting_snapshot)
-            .map(|confirmed| WorkspaceSettingsCursor {
+            .map(|confirmed| MachineSettingsCursor {
                 epoch: confirmed.epoch.clone(),
                 revision: confirmed.revision,
             })
@@ -97,14 +97,14 @@ impl WorkspaceSettings {
         &mut self,
         key: &str,
         value: Value,
-    ) -> Result<WorkspaceSettingEdit, InvalidWorkspaceSetting> {
+    ) -> Result<MachineSettingEdit, InvalidMachineSetting> {
         if !self.table.validate(key, &value) {
-            return Err(InvalidWorkspaceSetting(key.to_owned()));
+            return Err(InvalidMachineSetting(key.to_owned()));
         }
         self.next_sequence += 1;
         self.pending
             .insert(key.to_owned(), (self.next_sequence, value.clone()));
-        Ok(WorkspaceSettingEdit {
+        Ok(MachineSettingEdit {
             key: key.to_owned(),
             value,
             sequence: self.next_sequence,
@@ -113,7 +113,7 @@ impl WorkspaceSettings {
 
     /// The runtime answered `edit`, accepted or refused. Returns whether the
     /// shown values changed. A later edit of the same key stays pending.
-    pub fn settle(&mut self, edit: &WorkspaceSettingEdit) -> bool {
+    pub fn settle(&mut self, edit: &MachineSettingEdit) -> bool {
         if self
             .pending
             .get(&edit.key)
@@ -128,10 +128,10 @@ impl WorkspaceSettings {
 
     /// Apply a reply of the runtime's settings service: a snapshot, a
     /// subscription change or the change an edit made.
-    pub fn apply(&mut self, feed: WorkspaceSettingsFeed) -> WorkspaceSettingsUpdate {
+    pub fn apply(&mut self, feed: MachineSettingsFeed) -> MachineSettingsUpdate {
         let before = self.values();
         match feed {
-            WorkspaceSettingsFeed::Snapshot {
+            MachineSettingsFeed::Snapshot {
                 epoch,
                 revision,
                 values,
@@ -143,7 +143,7 @@ impl WorkspaceSettings {
                     values: self.table.normalize(&Value::Object(values)),
                 });
             }
-            WorkspaceSettingsFeed::Change {
+            MachineSettingsFeed::Change {
                 epoch,
                 revision,
                 patch,
@@ -153,13 +153,13 @@ impl WorkspaceSettings {
                         confirmed.epoch == epoch && revision <= confirmed.revision
                     })
                 {
-                    return WorkspaceSettingsUpdate::Unchanged;
+                    return MachineSettingsUpdate::Unchanged;
                 }
                 let Some(confirmed) = self.confirmed.as_mut().filter(|confirmed| {
                     confirmed.epoch == epoch && confirmed.revision.checked_add(1) == Some(revision)
                 }) else {
                     self.awaiting_snapshot = true;
-                    return WorkspaceSettingsUpdate::Resubscribe;
+                    return MachineSettingsUpdate::Resubscribe;
                 };
                 confirmed.revision = revision;
                 for (key, value) in patch {
@@ -170,9 +170,9 @@ impl WorkspaceSettings {
             }
         }
         if self.values() == before {
-            WorkspaceSettingsUpdate::Unchanged
+            MachineSettingsUpdate::Unchanged
         } else {
-            WorkspaceSettingsUpdate::Changed
+            MachineSettingsUpdate::Changed
         }
     }
 }

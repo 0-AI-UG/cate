@@ -871,9 +871,12 @@ mod tests {
         let endpoint = config.acquire_local_endpoint().unwrap();
         let guard = Arc::new(crate::PanelDocumentGuard::stateless().unwrap());
         let document = endpoint.start_document(guard).await.unwrap();
-        let settings = crate::workspace::WorkspaceSettings::open(document.endpoint.clone())
-            .await
-            .unwrap();
+        let settings = crate::workspace::MachineSettings::open(
+            document.endpoint.paths().directory(),
+            document.endpoint.epoch().clone(),
+        )
+        .await
+        .unwrap();
         let owner = document.endpoint.clone().open_trust(settings.view());
         let owner = owner.await.unwrap();
         let skills = Skills::new(

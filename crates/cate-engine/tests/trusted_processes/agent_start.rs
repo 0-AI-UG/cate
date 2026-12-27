@@ -323,6 +323,16 @@ done
         let moved = bin.join("codex-unavailable");
         fs::rename(&codex, &moved).unwrap();
         let mut caller_api = caller_peer(&config, token.clone(), false).await;
+        // The project is set up for it, so it stays one to offer.
+        let Reply::Ok(value) = caller_terminal::<api::ListAgentTypes>(&mut caller_api, &()).await
+        else {
+            panic!("the provider catalog of the set up project did not answer");
+        };
+        assert_eq!(
+            api::ListAgentTypes::decode_output(value).unwrap(),
+            expected_types
+        );
+        fs::remove_dir_all(workspace.join(".codex")).unwrap();
         let Reply::Ok(value) = caller_terminal::<api::ListAgentTypes>(&mut caller_api, &()).await
         else {
             panic!("the directly admitted caller provider catalog did not answer");
@@ -362,8 +372,8 @@ done
         };
         let result = caller_terminal::<api::StartAgent>(&mut caller_api, &request).await;
         assert!(matches!(result, Reply::Error(error)
-            if error.code == cate_protocol::RpcErrorCode::Gone
-                && error.message == "no agent CLI is installed here"));
+            if error.code == cate_protocol::RpcErrorCode::Conflict
+                && error.message == "agent-hooks-not-ready: No agent CLI is installed on this computer, or all are off in Settings → Agents."));
         let after_automatic_refusal = caption_snapshot(&mut peer).await;
         assert_eq!(after_automatic_refusal.sequence, without_provider.sequence);
         assert_eq!(after_automatic_refusal.document, without_provider.document);

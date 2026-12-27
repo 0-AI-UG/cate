@@ -73,9 +73,10 @@ fn config() -> (TestRun, EngineConfig) {
 }
 async fn authority(config: &EngineConfig) -> (TrustOwner, TrustHandle) {
     let endpoint = Arc::new(config.acquire_local_endpoint().unwrap());
-    let settings = cate_engine::WorkspaceSettings::open(endpoint.clone())
-        .await
-        .unwrap();
+    let settings =
+        cate_engine::MachineSettings::open(endpoint.paths().directory(), endpoint.epoch().clone())
+            .await
+            .unwrap();
     let owner = endpoint.open_trust(settings.view()).await.unwrap();
     let handle = owner.handle();
     (owner, handle)
@@ -499,7 +500,7 @@ fn owned_child_fixture() {
             assert!(!output.stdout.windows(12).any(|s| s == b"cate-pty-v2:"));
             assert!(!output.stderr.windows(12).any(|s| s == b"cate-pty-v2:"));
         }
-        let evidence = serde_json::json!({"panels":panels,"success":listed.status.success() && version.status.success(),"serve_refused":!serve.status.success() && String::from_utf8_lossy(&serve.stderr).contains("cannot run inside a Cate terminal"),"targeting":targeting});
+        let evidence = serde_json::json!({"panels":panels,"success":listed.status.success() && version.status.success(),"serve_refused":!serve.status.success() && String::from_utf8_lossy(&serve.stderr).contains("can't run inside a Cate terminal"),"targeting":targeting});
         fs::write(
             marker.with_extension("cli"),
             serde_json::to_vec(&evidence).unwrap(),
@@ -8372,8 +8373,8 @@ fn agent_interrupt_uses_provider_keys_and_waits_for_authenticated_settlement() {
 #[test]
 fn saved_agent_hook_policy_survives_restart_and_controls_launch() {
     use cate_engine::AgentLaunch;
-    use cate_model::{AgentHookMode, AgentProvider};
-    use cate_protocol::{Reply, RpcErrorCode, RpcMethod, agent_rpc as agent};
+    use cate_model::AgentProvider;
+    use cate_protocol::{Reply, RpcMethod, runtime_rpc};
     use std::os::unix::fs::PermissionsExt;
 
     run(async {
@@ -8396,43 +8397,30 @@ fn saved_agent_hook_policy_survives_restart_and_controls_launch() {
             let _ = stopped.await;
         }));
         let mut peer = ScreenPeer::open(&config, Some(74), false).await;
-        let Reply::Ok(value) = caller_terminal::<agent::HookPolicy>(&mut peer, &()).await else {
-            panic!("initial policy unavailable");
-        };
-        let initial = agent::HookPolicy::decode_output(value).unwrap();
-        assert!(initial.overrides.is_empty());
-        let off = agent::HookModeChange {
-            expected: initial.cursor,
-            provider: AgentProvider::Codex,
-            mode: AgentHookMode::Off,
-        };
-        let published = caller_terminal::<agent::SetHookMode>(&mut peer, &off).await;
-        let Reply::Ok(value) = published.clone() else {
-            panic!("hook policy change refused")
-        };
-        let saved = agent::SetHookMode::decode_output(value).unwrap();
-        assert_eq!(saved.cursor.revision, 1);
-        assert_eq!(
-            saved.overrides.get(&AgentProvider::Codex),
-            Some(&AgentHookMode::Off)
-        );
-        assert_eq!(
-            caller_terminal::<agent::SetHookMode>(&mut peer, &off).await,
-            published
-        );
+        let off = serde_json::json!({"codex": "off"});
+        let published = caller_terminal::<runtime_rpc::SetMachineSetting>(
+            &mut peer,
+            &runtime_rpc::MachineSettingChange {
+                key: "agentHookInjection".into(),
+                value: off.clone(),
+            },
+        )
+        .await;
+        assert!(matches!(published, Reply::Ok(_)), "{published:?}");
         let mut observer = ScreenPeer::open(&config, Some(75), false).await;
-        let Reply::Ok(value) = caller_terminal::<agent::HookPolicy>(&mut observer, &()).await
-        else {
-            panic!("shared policy unavailable");
+        let hooks = |reply| {
+            let Reply::Ok(value) = reply else {
+                panic!("the computer's settings are unavailable: {reply:?}");
+            };
+            match runtime_rpc::MachineSettings::decode_output(value).unwrap() {
+                runtime_rpc::MachineSettingsFeed::Snapshot { mut values, .. } => {
+                    values.remove("agentHookInjection")
+                }
+                runtime_rpc::MachineSettingsFeed::Change { .. } => None,
+            }
         };
-        assert_eq!(agent::HookPolicy::decode_output(value).unwrap(), saved);
-        assert!(matches!(
-            caller_terminal::<agent::SetHookMode>(&mut observer, &agent::HookModeChange {
-                mode: AgentHookMode::On,
-                ..off.clone()
-            }).await,
-            Reply::Error(error) if error.code == RpcErrorCode::Conflict
-        ));
+        let shared = caller_terminal::<runtime_rpc::MachineSettings>(&mut observer, &()).await;
+        assert_eq!(hooks(shared), Some(off.clone()));
         drop((peer, observer));
         stop.send(()).unwrap();
         serving.await.unwrap().unwrap();
@@ -8445,16 +8433,16 @@ fn saved_agent_hook_policy_survives_restart_and_controls_launch() {
             let _ = stopped.await;
         }));
         let mut peer = ScreenPeer::open(&config, Some(74), false).await;
-        let Reply::Ok(value) = caller_terminal::<agent::HookPolicy>(&mut peer, &()).await else {
-            panic!("restored policy unavailable");
+        let restored = caller_terminal::<runtime_rpc::MachineSettings>(&mut peer, &()).await;
+        let Reply::Ok(value) = restored else {
+            panic!("restored settings unavailable: {restored:?}");
         };
-        let restored = agent::HookPolicy::decode_output(value).unwrap();
-        assert_ne!(restored.cursor.epoch, saved.cursor.epoch);
-        assert_eq!(restored.overrides, saved.overrides);
-        assert!(matches!(
-            caller_terminal::<agent::SetHookMode>(&mut peer, &off).await,
-            Reply::Error(error) if error.code == RpcErrorCode::Conflict
-        ));
+        let runtime_rpc::MachineSettingsFeed::Snapshot { values, .. } =
+            runtime_rpc::MachineSettings::decode_output(value).unwrap()
+        else {
+            panic!("expected a snapshot");
+        };
+        assert_eq!(values["agentHookInjection"], off);
         create_caller_panels(&mut peer, &epoch, &["agent"]).await;
         let session = session_catalog(&mut peer).await.sessions.remove(0).id;
         sessions
@@ -9456,10 +9444,10 @@ async fn caller_wire_launch(
 async fn cli_policy(peer: &mut ScreenPeer) -> cate_protocol::cli_rpc::CliPolicy {
     use cate_protocol::{Reply, RpcMethod, runtime_rpc as rpc};
     loop {
-        match peer.call::<rpc::WorkspaceSettings>(&()).await {
+        match peer.call::<rpc::MachineSettings>(&()).await {
             Reply::Ok(value) => {
-                let rpc::WorkspaceSettingsFeed::Snapshot { values, .. } =
-                    rpc::WorkspaceSettings::decode_output(value).unwrap()
+                let rpc::MachineSettingsFeed::Snapshot { values, .. } =
+                    rpc::MachineSettings::decode_output(value).unwrap()
                 else {
                     panic!("workspace settings did not answer with a snapshot")
                 };
@@ -9485,9 +9473,9 @@ async fn change_cli(
         if current.get(&key) == Some(&value) {
             continue;
         }
-        let change = rpc::WorkspaceSettingChange { key, value };
+        let change = rpc::MachineSettingChange { key, value };
         reply = loop {
-            match peer.call::<rpc::SetWorkspaceSetting>(&change).await {
+            match peer.call::<rpc::SetMachineSetting>(&change).await {
                 Reply::Error(e) if e.code == cate_protocol::RpcErrorCode::ResourceExhausted => {
                     sleep(Duration::from_millis(5)).await
                 }
@@ -10236,7 +10224,7 @@ fn caller_api_is_policy_gated_scoped_paginated_and_rechecks_open_connections() {
             matches!(caller.call::<cate_protocol::document_rpc::Snapshot>(&()).await, Reply::Error(e) if e.code == RpcErrorCode::MethodNotFound)
         );
         assert!(
-            matches!(caller.call::<cate_protocol::runtime_rpc::WorkspaceSettings>(&()).await, Reply::Error(e) if e.code == RpcErrorCode::MethodNotFound)
+            matches!(caller.call::<cate_protocol::runtime_rpc::MachineSettings>(&()).await, Reply::Error(e) if e.code == RpcErrorCode::MethodNotFound)
         );
         assert!(
             matches!(caller.call::<cate_protocol::terminal_rpc::Sessions>(&()).await, Reply::Error(e) if e.code == RpcErrorCode::MethodNotFound)
@@ -10254,13 +10242,13 @@ fn caller_api_is_policy_gated_scoped_paginated_and_rechecks_open_connections() {
         refused_caller(&config, token.clone(), true).await;
         let mut pending = ScreenPeer::open(&config, None, false).await;
         assert!(
-            matches!(pending.call::<cate_protocol::runtime_rpc::SetWorkspaceSetting>(&cate_protocol::runtime_rpc::WorkspaceSettingChange {
+            matches!(pending.call::<cate_protocol::runtime_rpc::SetMachineSetting>(&cate_protocol::runtime_rpc::MachineSettingChange {
                 key: "cliEnabled".into(),
                 value: serde_json::json!(true),
             }).await, Reply::Error(e) if e.code == RpcErrorCode::Unauthorized)
         );
         assert!(
-            matches!(pending.call::<cate_protocol::runtime_rpc::WorkspaceSettings>(&()).await, Reply::Error(e) if e.code == RpcErrorCode::Unauthorized)
+            matches!(pending.call::<cate_protocol::runtime_rpc::MachineSettings>(&()).await, Reply::Error(e) if e.code == RpcErrorCode::Unauthorized)
         );
         let state = cli_policy(&mut peer).await;
         let mut disable = state.clone();
@@ -10383,7 +10371,7 @@ fn cli_policy_is_durable_by_catalog_key_and_adopts_outside_edits() {
             let _ = stopped.await;
         }));
         let mut peer = ScreenPeer::open(&config, Some(100), false).await;
-        let settings_path = config.runtime.directory().join("workspace-settings.json");
+        let settings_path = config.runtime.directory().join("settings.json");
         assert!(!settings_path.exists());
         create_caller_panels(&mut peer, &epoch, &["policy-caller"]).await;
         let session = session_catalog(&mut peer).await.sessions.remove(0).id;

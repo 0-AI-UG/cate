@@ -29,6 +29,8 @@ pub(crate) struct MachineLink {
     pub(crate) server: bool,
     /// How long a workspace stays once its last client's connection dropped.
     pub(crate) grace: Duration,
+    /// The machine's settings, which all its workspaces read.
+    pub(crate) settings: crate::workspace::MachineSettings,
     /// The machine's one network access.
     pub(crate) network: crate::direct_network::DirectNetwork,
     /// The machine's known and paired devices.
@@ -120,6 +122,8 @@ pub(crate) struct Machine {
     pub(crate) direct: Option<crate::direct_network::DirectNetworkOwner>,
     pub(crate) direct_state: crate::direct_network::DirectNetwork,
     devices: LocalDeviceRegistry,
+    /// Followed here when the workspace's directory is the computer's.
+    own_settings: Option<crate::workspace::MachineSettings>,
     github_credential: Option<Arc<crate::repository::pull_request::GitHubCredential>>,
     git_identity: Arc<crate::repository::GitIdentity>,
     browser_passwords: Option<Arc<crate::browser_passwords::PasswordStore>>,
@@ -131,6 +135,7 @@ impl Machine {
     pub(crate) async fn open(
         config: &EngineConfig,
         endpoint: &Arc<RuntimeEndpoint>,
+        settings: &crate::workspace::MachineSettings,
     ) -> io::Result<Self> {
         let device_directory = endpoint.paths().data_root().join("device");
         let git_identity = tokio::task::spawn_blocking(move || {
@@ -151,8 +156,12 @@ impl Machine {
                     .await
                     .map_err(io::Error::other)?;
                 let home = crate::network_home::NetworkHome::workspace(endpoint.clone());
-                let (direct, state) =
-                    crate::direct_network::DirectNetworkOwner::open(home, devices.clone()).await;
+                let (direct, state) = crate::direct_network::DirectNetworkOwner::open(
+                    home,
+                    devices.clone(),
+                    settings.clone(),
+                )
+                .await;
                 (devices, Some(direct), state)
             }
         };
@@ -160,6 +169,7 @@ impl Machine {
             direct,
             direct_state,
             devices,
+            own_settings: config.machine.is_none().then(|| settings.clone()),
             github_credential: config.github_credential.clone(),
             git_identity,
             browser_passwords: config.browser_passwords.clone(),
@@ -181,6 +191,7 @@ impl Machine {
             direct,
             direct_state,
             devices,
+            own_settings,
             github_credential,
             git_identity,
             browser_passwords,
@@ -224,6 +235,7 @@ impl Machine {
                 let (_, unused) = watch::channel(false);
                 let computer = crate::workspace::Computer {
                     lid: crate::workspace::LidTools::system(endpoint.paths().data_root()),
+                    settings: own_settings.clone(),
                     ..Default::default()
                 };
                 let power = crate::workspace::PowerOwner::start(
@@ -329,6 +341,12 @@ impl Machine {
                         result = idle => { idle_failure = result.err(); },
                         ended = drivers.run(task) => { driven = ended; },
                         () = report => {},
+                        result = async {
+                            match &own_settings {
+                                Some(settings) => settings.drive_disk().await,
+                                None => std::future::pending().await,
+                            }
+                        } => { idle_failure = result.err(); },
                         // It ends only with the rule, and then nobody asks.
                         () = async {
                             follow.await;

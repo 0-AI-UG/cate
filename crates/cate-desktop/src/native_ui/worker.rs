@@ -447,7 +447,7 @@ pub(super) enum Request {
         folder: DesktopWorkspace,
         intent: PowerIntent,
     },
-    WorkspaceSettings {
+    MachineSettings {
         folder: DesktopWorkspace,
         intent: WorkspaceSettingsIntent,
     },
@@ -3338,7 +3338,7 @@ impl Owner {
                 }) if requested == folder => {
                     power.act(connection.client_mut(), intent);
                 }
-                Some(Request::WorkspaceSettings {
+                Some(Request::MachineSettings {
                     folder: requested,
                     intent,
                 }) if requested == folder => {

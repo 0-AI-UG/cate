@@ -30,6 +30,8 @@ use tokio::{
 mod lifetime;
 #[path = "machine_daemon/network.rs"]
 mod network;
+#[path = "machine_daemon/settings.rs"]
+mod settings;
 #[path = "machine_daemon/terminals.rs"]
 mod terminals;
 

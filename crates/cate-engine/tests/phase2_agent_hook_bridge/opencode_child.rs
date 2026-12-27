@@ -71,15 +71,6 @@ async fn generated_opencode_plugin_links_a_completed_child_edit_to_the_parent_pa
             .change(TrustChange { expected: trust.current().cursor, trusted: true })
             .await
             .unwrap();
-        let expected = trust.agent_hook_policy().await.unwrap().cursor;
-        trust
-            .set_agent_hook_mode(agent::HookModeChange {
-                expected,
-                provider: AgentProvider::OpenCode,
-                mode: AgentHookMode::On,
-            })
-            .await
-            .unwrap();
         let panel_id = PanelId::new("opencode-child-fixture").unwrap();
         add_terminal(runtime.document_handle(), &panel_id, 1).await;
         let (shutdown, stopped) = tokio::sync::oneshot::channel();

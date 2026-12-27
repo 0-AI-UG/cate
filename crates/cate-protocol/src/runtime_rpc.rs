@@ -26,9 +26,9 @@ crate::rpc::methods! {
     CommitConfirmedRepair, COMMIT_CONFIRMED_REPAIR, "runtime.commitConfirmedRepair", UpdateCommit => UpdateOutcome, LocalRepair, 10000;
     WhenLeft, WHEN_LEFT, "runtime.whenLeft", () => LeaveOutcome, Workspace, 2000;
     Leave, LEAVE, "runtime.leave", () => (), Workspace, 1500;
-    WorkspaceSettings, WORKSPACE_SETTINGS, "runtime.workspaceSettings", () => WorkspaceSettingsFeed, Workspace, 1000;
-    SetWorkspaceSetting, SET_WORKSPACE_SETTING, "runtime.setWorkspaceSetting", WorkspaceSettingChange => WorkspaceSettingsFeed, Workspace, 5000;
-    PollWorkspaceSettings, POLL_WORKSPACE_SETTINGS, "runtime.pollWorkspaceSettings", WorkspaceSettingsCursor => WorkspaceSettingsFeed, Workspace, 30000;
+    MachineSettings, MACHINE_SETTINGS, "runtime.machineSettings", () => MachineSettingsFeed, Workspace, 1000;
+    SetMachineSetting, SET_MACHINE_SETTING, "runtime.setMachineSetting", MachineSettingChange => MachineSettingsFeed, Workspace, 5000;
+    PollMachineSettings, POLL_MACHINE_SETTINGS, "runtime.pollMachineSettings", MachineSettingsCursor => MachineSettingsFeed, Workspace, 30000;
     PowerStatus, POWER_STATUS, "runtime.powerStatus", () => PowerSnapshot, Workspace, 1000;
     PollPowerStatus, POLL_POWER_STATUS, "runtime.pollPowerStatus", PowerCursor => PowerSnapshot, Workspace, 30000;
     SetKeepAwake, SET_KEEP_AWAKE, "runtime.setKeepAwake", PowerChange => PowerSnapshot, Workspace, 3000;
@@ -325,11 +325,11 @@ pub struct LeaveOutcome {
     pub work: Vec<RunningWork>,
 }
 
-/// One reply of the generic workspace settings service. Keys and values are
+/// One reply of the machine settings. Keys and values are
 /// the cate-model settings catalog's; the runtime validates every write.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind", deny_unknown_fields)]
-pub enum WorkspaceSettingsFeed {
+pub enum MachineSettingsFeed {
     /// Every value the service owns at `revision`.
     #[serde(rename_all = "camelCase")]
     Snapshot {
@@ -346,15 +346,15 @@ pub enum WorkspaceSettingsFeed {
     },
 }
 
-impl WorkspaceSettingsFeed {
-    pub fn cursor(&self) -> WorkspaceSettingsCursor {
+impl MachineSettingsFeed {
+    pub fn cursor(&self) -> MachineSettingsCursor {
         let (Self::Snapshot {
             epoch, revision, ..
         }
         | Self::Change {
             epoch, revision, ..
         }) = self;
-        WorkspaceSettingsCursor {
+        MachineSettingsCursor {
             epoch: epoch.clone(),
             revision: *revision,
         }
@@ -363,7 +363,7 @@ impl WorkspaceSettingsFeed {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct WorkspaceSettingsCursor {
+pub struct MachineSettingsCursor {
     pub epoch: EpochId,
     pub revision: u64,
 }
@@ -372,7 +372,7 @@ pub struct WorkspaceSettingsCursor {
 /// at the current revision when the value already held.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct WorkspaceSettingChange {
+pub struct MachineSettingChange {
     pub key: String,
     pub value: serde_json::Value,
 }

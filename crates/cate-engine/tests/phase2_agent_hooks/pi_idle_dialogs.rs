@@ -1,6 +1,6 @@
 use super::*;
 use cate_model::AgentStatus;
-use cate_protocol::runtime_rpc::{SetWorkspaceSetting, WorkspaceSettingChange};
+use cate_protocol::runtime_rpc::{MachineSettingChange, SetMachineSetting};
 use serde_json::{Value, json};
 use std::io::{Read, Write};
 
@@ -122,7 +122,7 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact pi_idle_dialo
         };
         for key in ["cliEnabled"] {
             owner
-                .request::<SetWorkspaceSetting>(&WorkspaceSettingChange {
+                .request::<SetMachineSetting>(&MachineSettingChange {
                     key: key.into(),
                     value: json!(true),
                 })

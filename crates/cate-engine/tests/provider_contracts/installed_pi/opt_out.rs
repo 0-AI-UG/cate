@@ -1,7 +1,5 @@
 use super::*;
-use cate_model::{
-    AgentHookMode, Batch, ClientId, Operation, Panel, PanelId, PanelKind, PlacementTarget,
-};
+use cate_model::{Batch, ClientId, Operation, Panel, PanelId, PanelKind, PlacementTarget};
 use cate_protocol::{DocumentMutation, DocumentRpcResult, OperationKey, document_rpc};
 use serde_json::json;
 
@@ -84,15 +82,11 @@ async fn verify_opt_out(mode: OptOut) {
         panic!("expected only the fixture Pi terminal");
     };
     if mode == OptOut::HooksOff {
-        let current = peer.call::<agent_rpc::HookPolicy>(&()).await;
-        let policy = peer
-            .call::<agent_rpc::SetHookMode>(&agent_rpc::HookModeChange {
-                expected: current.cursor,
-                provider,
-                mode: AgentHookMode::Off,
-            })
-            .await;
-        assert_eq!(policy.overrides.get(&provider), Some(&AgentHookMode::Off));
+        peer.call::<runtime_rpc::SetMachineSetting>(&runtime_rpc::MachineSettingChange {
+            key: "agentHookInjection".into(),
+            value: serde_json::json!({ provider.as_str(): "off" }),
+        })
+        .await;
     }
     let turn = &model::FIRST;
     let bridge = workspace.join(".pi/extensions/cate-hook.ts");
