@@ -12,7 +12,7 @@
 // another size, a cover takes the panel and the xterm shows small inside it.
 
 import { ArrowDown, ArrowUp, X } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useRuntime } from '../../kernel/rpc'
 import { Button, ESCAPE_KEY, getActiveTheme, isMacKeyboard, panelMayTakeFocus, SearchField, Spinner, subscribeTheme, IconButton } from '../../kernel/interaction'
 import { clientUi } from '@kernel/interaction'
@@ -83,8 +83,10 @@ export default function TerminalView({
   const record = useDocument(workspaceId, (doc) => doc.panels[panelId])
 
   // ---- The xterm: the panel's parked one, else a new one ----------------------
+  // It and its stream are in place before the paint, so a parked terminal is
+  // drawn as it is from the first frame.
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const renderBox = renderBoxRef.current
     if (!renderBox) return
     const live = takeTerminal(workspaceId, panelId, (bound) => {
@@ -135,7 +137,7 @@ export default function TerminalView({
   // ---- The byte stream: one binding per PTY -------------------------------
 
   const ptyId = snapshot?.ptyId ?? null
-  useEffect(() => {
+  useLayoutEffect(() => {
     const live = liveRef.current
     if (!ready || !live) return
     const { onSize } = grid.bindingOptions(live.xterm)

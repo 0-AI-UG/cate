@@ -1,4 +1,4 @@
-import { act, useRef } from 'react'
+import { act, useLayoutEffect, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { TerminalBinding } from '@services/terminal/client'
@@ -133,5 +133,62 @@ it('takes a canvas panel\'s grid from its size alone, stretched to its edges', a
     expect(want).toHaveBeenLastCalledWith({ cols: 80, rows: 20 })
   } finally {
     await act(async () => root.unmount())
+  }
+})
+
+it('draws a terminal that comes back at its size in the first frame, and keeps it while it prints', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  vi.useFakeTimers()
+  const element = document.createElement('div')
+  Object.defineProperties(element, { clientWidth: { get: () => 820 }, clientHeight: { get: () => 400 } })
+  let cell = { width: 10, height: 20 }
+  const prints = new Set<() => void>()
+  const terminal = {
+    cols: 80, rows: 20,
+    resize() {},
+    scrollToBottom() {},
+    onRender: (listener: () => void) => { prints.add(listener); return { dispose: () => prints.delete(listener) } },
+  }
+  const xterm = {
+    terminal,
+    isAtBottom: () => true,
+    cell: () => ({ ...cell }),
+    gridFor: () => ({ cols: 82, rows: 20 }),
+    gridBox: () => ({ width: terminal.cols * cell.width, height: terminal.rows * cell.height }),
+  } as unknown as TerminalXterm
+  let grid!: TerminalGrid
+  const cellScale = { w: 1, h: 1 }
+  function View() {
+    grid = useTerminalGrid({
+      ready: true,
+      container: useRef(element),
+      fitArea: useRef(element),
+      xterm: useRef(xterm),
+      binding: useRef({ want() {} } as unknown as TerminalBinding),
+      canvas: () => ({ cols: 80, rows: 20 }),
+      cellScale,
+      busy: () => false,
+      font: 'mono',
+    })
+    // As the view binds a parked terminal, whose size is known.
+    const { bindingOptions } = grid
+    useLayoutEffect(() => bindingOptions(xterm).onSize({ cols: 80, rows: 20 }), []) // eslint-disable-line react-hooks/exhaustive-deps
+    return null
+  }
+  const root = createRoot(document.createElement('div'))
+  const print = () => act(async () => { for (const listener of prints) listener(); vi.advanceTimersByTime(16) })
+  try {
+    // No timer has run: this is what the first frame shows.
+    await act(async () => root.render(<View />))
+    expect(grid.layout).toEqual({ width: 800, height: 400, scaleX: 1.025, scaleY: 1 })
+
+    // Another renderer's cell counts at once, however busy the output is.
+    cell = { width: 9.5, height: 20 }
+    await print()
+    expect(grid.layout).toEqual({ width: 760, height: 400, scaleX: 820 / 760, scaleY: 1 })
+  } finally {
+    await act(async () => root.unmount())
+    vi.useRealTimers()
   }
 })
