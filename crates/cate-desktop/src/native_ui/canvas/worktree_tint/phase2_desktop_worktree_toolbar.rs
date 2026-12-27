@@ -1,4 +1,5 @@
-use super::{Checkouts, Document, Worktree, WorktreeId, WorktreeStatus, worktree_choices};
+use super::{Checkouts, Document, WorktreeId, worktree_choices};
+use cate_model::{Worktree, WorktreeStatus};
 
 #[test]
 fn terminal_launch_choices_drop_a_removing_checkout_and_restore_it_if_retained() {

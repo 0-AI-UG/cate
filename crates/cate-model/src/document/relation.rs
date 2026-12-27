@@ -172,6 +172,29 @@ impl Document {
     /// The direction a person means by connecting `a` to `b`: the way context
     /// flows past an area's port, else from `a` to `b`, and the other way
     /// round when only that way something receives.
+    /// The relation that connects `a` to `b` the way context can flow,
+    /// through the sides a drop chose for them.
+    pub fn directed_relation(
+        &self,
+        a: &RelationEnd,
+        b: &RelationEnd,
+        sides: Option<(Side, Side)>,
+    ) -> Option<Relation> {
+        let (from, to) = self.relation_way(a, b)?;
+        let sides = if from == a {
+            sides
+        } else {
+            sides.map(|(a, b)| (b, a))
+        };
+        Some(Relation {
+            from: from.clone(),
+            to: to.clone(),
+            from_side: sides.map(|(from, _)| from),
+            to_side: sides.map(|(_, to)| to),
+            waypoint: None,
+        })
+    }
+
     pub fn relation_way<'a>(
         &self,
         a: &'a RelationEnd,

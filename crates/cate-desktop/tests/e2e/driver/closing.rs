@@ -211,7 +211,7 @@ fn a_save_that_fails_keeps_every_panel_and_says_why() {
     app.wait_choices(FAILED, None, &["OK"]);
     app.click("AXButton", "OK");
     app.wait_file("draft\n");
-    app.wait_element("AXRadioButton", "Terminal");
+    app.wait_element("AXRadioButton", "Terminal 1");
     assert_eq!(fs::read_to_string(&file).unwrap(), "theirs\n");
 }
 

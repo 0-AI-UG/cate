@@ -565,7 +565,7 @@ fn a_stored_canvas_opens_with_its_panels() {
     let mut app = App::start("canvas-stored", &[], None);
     app.key("c");
     app.click("AXButton", "Add Terminal");
-    app.wait_element("AXRadioButton", "Terminal");
+    app.wait_element("AXRadioButton", "Terminal 1");
     app.click("AXButton", "Add Files Panel");
     app.wait_element("AXButton", "Create new files at position 1");
     app.key("enter");
@@ -573,7 +573,7 @@ fn a_stored_canvas_opens_with_its_panels() {
     // Neither the engine nor the app keeps it in memory.
     app.restart_engine();
     app.restart_desktop();
-    for tab in ["Canvas", "Terminal", "Untitled"] {
+    for tab in ["Canvas", "Terminal 1", "Untitled"] {
         app.wait_element("AXRadioButton", tab);
     }
 }

@@ -112,13 +112,13 @@ fn status_line_menu_of_a_connected_panel_disconnects_it() {
     app.key("enter");
     app.wait_element("AXTextField", "Filter files");
     app.key("cmd-1");
-    let terminal = app.standing_still("AXRadioButton", "Terminal");
+    let terminal = app.standing_still("AXRadioButton", "Terminal 1");
     app.press_at(MouseButton::Right, terminal);
     app.click("AXMenuItem", "Connect to");
     app.click("AXMenuItem", "Untitled");
 
     const PANEL: &str = "Insert reference to Untitled";
-    app.click("AXButton", "Reveal Terminal");
+    app.click("AXButton", "Reveal Terminal 1");
     let panel = app.standing_still("AXButton", PANEL);
     app.press_at(MouseButton::Right, panel);
     app.wait_element("AXMenuItem", "Disconnect");
@@ -365,7 +365,7 @@ fn deleting_in_a_panel_title_closes_no_selected_workspace() {
     let mut app = App::start("rename-keys", &[], None);
     app.key("c");
     app.click("AXButton", "Add Terminal");
-    let row = app.standing_still("AXButton", "Reveal Terminal");
+    let row = app.standing_still("AXButton", "Reveal Terminal 1");
     let workspace = app.wait_element("AXButton", "Workspace actions").center();
     app.command_click((workspace.0 - 150.0, workspace.1));
     app.press_at(MouseButton::Right, row);
@@ -409,8 +409,8 @@ fn connected_panels_of_a_terminal_scroll_sideways() {
         app.wait_active("AXTextField", "Panel title");
         app.text(&format!("Connected panel number {index}"));
         app.key("enter");
-        app.click("AXButton", "Reveal Terminal");
-        let terminal = app.standing_still("AXRadioButton", "Terminal");
+        app.click("AXButton", "Reveal Terminal 1");
+        let terminal = app.standing_still("AXRadioButton", "Terminal 1");
         app.press_at(MouseButton::Right, terminal);
         app.click("AXMenuItem", "Connect to");
         app.click("AXMenuItem", &format!("Connected panel number {index}"));
@@ -419,7 +419,7 @@ fn connected_panels_of_a_terminal_scroll_sideways() {
             &format!("Insert reference to Connected panel number {index}"),
         );
     }
-    app.click("AXButton", "Reveal Terminal");
+    app.click("AXButton", "Reveal Terminal 1");
     app.standing_still("AXButton", "Focus terminal");
     // The panels stand in the order of their ids.
     let mut chips: Vec<_> = (1..=5)

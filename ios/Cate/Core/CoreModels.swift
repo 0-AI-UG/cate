@@ -17,6 +17,8 @@ struct CoreState: Decodable, Equatable {
     var linkOpenTarget = "ask"
     /// A tapped web link waiting for where it opens; nil when nothing asks.
     var linkPrompt: LinkPrompt?
+    /// A panel another one opens, waiting for its spot; nil when nothing asks.
+    var spotRequest: SpotRequest?
     /// The threads of every connected workspace that match `search`.
     var threads: [AgentThread] = []
     /// One warning for every agent that reports no status; nil when none.
@@ -126,6 +128,18 @@ struct WorkspaceWarning: Decodable, Equatable {
 /// Where a tapped web link opens (`linkPrompt`).
 struct LinkPrompt: Decodable, Equatable {
     let url: String
+}
+
+/// A new panel that asks for its spot (`MobileSpotRequest`).
+struct SpotRequest: Decodable, Hashable, Identifiable {
+    let id: String
+    let workspaceId: String
+    let canvasPanelId: String
+    let panelType: String
+    let label: String
+    let icon: String
+    /// The panel opening it, which it goes beside.
+    let sourcePanelId: String?
 }
 
 /// A trust question (`trustPrompt`).
@@ -467,27 +481,56 @@ struct PanelChoice: Decodable, Identifiable, Hashable {
 }
 
 /// Where a new panel goes (`MobilePlacement`): on the canvas a canvas panel
-/// shows, exactly at a planned `spot`, else centred near `point` (canvas
+/// shows, at the `spot` the person picked, else centred near `point` (canvas
 /// coordinates), else where there is room. No placement is the dock.
 struct Placement: Hashable {
     let canvasPanelId: String
     var point: CGPoint?
-    /// A spot from the core's plan (`canvas.plan`), taken as is.
-    var spot: CGRect?
+    /// A spot from the core's plan (`canvas.plan`), handed back as it came.
+    var spot: Spot?
+    /// The person took the area suggested around the spot.
+    var takeArea = false
 
     var params: [String: Any] {
         var params: [String: Any] = ["canvasPanelId": canvasPanelId]
         if let point { params["point"] = ["x": point.x, "y": point.y] }
-        if let spot { params["spot"] = ["x": spot.minX, "y": spot.minY, "width": spot.width, "height": spot.height] }
+        if let spot, let data = try? JSONEncoder().encode(spot), let object = try? JSONSerialization.jsonObject(with: data) { params["spot"] = object }
+        if takeArea { params["takeArea"] = true }
         return params
     }
 }
 
-/// How a new panel gets its spot (`MobilePlacementPlan`): straight to
+/// A spot something new can take (`MobileSpot`).
+struct Spot: Codable, Hashable {
+    let rect: CanvasRect
+    /// How full areas grow to hold it.
+    var grows: AreaGrowth?
+    /// The area suggested around it.
+    var area: CanvasRect?
+}
+
+/// The areas that grow for a spot, from the inside out (`RegionGrowth`).
+struct AreaGrowth: Codable, Hashable {
+    struct Region: Codable, Hashable {
+        struct Point: Codable, Hashable { let x: Double; let y: Double }
+        struct Size: Codable, Hashable { let width: Double; let height: Double }
+        let origin: Point
+        let size: Size
+        var rect: CGRect { CGRect(x: origin.x, y: origin.y, width: size.width, height: size.height) }
+    }
+    struct Grown: Codable, Hashable { let region: Region; let to: Region }
+    let region: Region
+    let to: Region
+    var around: [Grown]?
+
+    var grown: [CGRect] { [to.rect] + (around ?? []).map(\.to.rect) }
+}
+
+/// How something new gets its spot (`MobilePlacementPlan`): straight to
 /// `place`, or a pick among `pick`, best first.
 struct PlacementPlan: Decodable {
-    let place: CanvasRect?
-    let pick: [CanvasRect]?
+    let place: Spot?
+    let pick: [Spot]?
 }
 
 /// A file or folder on the runtime's machine (`MobileFileEntry`).

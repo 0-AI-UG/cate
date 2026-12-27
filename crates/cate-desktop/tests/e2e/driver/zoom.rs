@@ -297,7 +297,7 @@ fn a_terminal_scales_as_a_whole() {
     app.wait_element("AXButton", "Focus terminal");
     leave(&mut app);
     std::thread::sleep(Duration::from_secs(1));
-    app.scales_as_a_whole((TAB, "Terminal"), &chrome);
+    app.scales_as_a_whole((TAB, "Terminal 1"), &chrome);
 }
 
 #[test]
@@ -327,7 +327,7 @@ fn a_connection_and_a_split_panel_scale_with_the_canvas() {
     let chrome = empty_canvas(&mut App::start("zoom-connection", &[], None));
     let mut app = App::start_connected("zoom-connection");
     app.widen(PanelKind::Terminal);
-    split_right(&mut app, "Terminal");
+    split_right(&mut app, "Terminal 1");
     app.wait_element("AXGroup", "Open a surface");
     app.zoom_to(100);
     // Files first, so the line and both panels are in view at 50%.
@@ -459,7 +459,7 @@ fn a_terminal_selects_the_text_under_the_pointer() {
     let mut app = App::start("zoom-select", &[], Some(script));
     empty_canvas(&mut app);
     app.click("AXButton", "Add Terminal");
-    let name = (TAB, "Terminal");
+    let name = (TAB, "Terminal 1");
     app.wait_element("AXButton", "Focus terminal");
     std::thread::sleep(Duration::from_secs(1));
     app.zoom_to(100);
@@ -608,7 +608,7 @@ fn a_tab_drops_on_the_panel_under_the_pointer() {
         app.zoom_to(percent);
         let apart = [
             app.wait_element(TAB, "Browser"),
-            app.wait_element(TAB, "Terminal"),
+            app.wait_element(TAB, "Terminal 1"),
         ];
         assert_ne!(apart[0].y, apart[1].y);
         // Beside the panel, where it would reach at 100%.
@@ -618,21 +618,21 @@ fn a_tab_drops_on_the_panel_under_the_pointer() {
         let bar = bars.find(|bar| bar.x <= tab.x && (bar.y - tab.y).abs() < 8.0);
         let right = bar.map(|bar| bar.x + bar.width).unwrap();
         let beside = (right + 40.0, tab.center().1);
-        let from = app.wait_element(TAB, "Terminal").center();
+        let from = app.wait_element(TAB, "Terminal 1").center();
         app.drag_and_hold(from, beside);
         std::thread::sleep(Duration::from_millis(300));
         app.mouse(MousePhase::Up, MouseButton::Left, beside, 1);
         app.wait_for(&format!("a panel of its own at {percent}%"), |app| {
-            let moved = app.find(TAB, "Terminal")?;
+            let moved = app.find(TAB, "Terminal 1")?;
             (moved.x > right && moved.center().1 != from.1).then_some(())
         });
         let to = app.wait_element(TAB, "Browser").center();
-        let from = app.wait_element(TAB, "Terminal").center();
+        let from = app.wait_element(TAB, "Terminal 1").center();
         app.drag_and_hold(from, to);
         std::thread::sleep(Duration::from_millis(300));
         app.mouse(MousePhase::Up, MouseButton::Left, to, 1);
         app.wait_for(&format!("one panel with both tabs at {percent}%"), |app| {
-            let (one, other) = (app.find(TAB, "Browser")?, app.find(TAB, "Terminal")?);
+            let (one, other) = (app.find(TAB, "Browser")?, app.find(TAB, "Terminal 1")?);
             (one.y == other.y).then_some(())
         });
     }

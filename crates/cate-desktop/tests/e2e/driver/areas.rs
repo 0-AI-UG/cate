@@ -361,7 +361,7 @@ fn binding_an_area_moves_its_panels_and_asks_once() {
         let mut terminals = panels.filter(|panel| panel.kind == PanelKind::Terminal);
         terminals.next().expect("a terminal").worktree
     };
-    let question = "sleep is running in Terminal. Switch the worktree anyway?";
+    let question = "sleep is running in Terminal 1. Switch the worktree anyway?";
     app.switch_area("Area API", "side");
     app.wait_choices(
         question,
@@ -549,7 +549,7 @@ fn a_terminal_writes_and_lists_the_notes_of_its_canvas() {
     let canvas = app.wait_canvas("the note", |canvas| canvas.notes.len() == 1);
     let note = canvas.notes.values().next().unwrap();
     assert_eq!(note.text, "Use pnpm here");
-    assert_eq!(note.author.as_deref(), Some("Terminal"));
+    assert_eq!(note.author.as_deref(), Some("Terminal 1"));
     let node = canvas.nodes.values().next().unwrap().rect;
     assert!(!note.rect.overlaps(node));
     app.wait_element("AXGroup", "Note");

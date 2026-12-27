@@ -100,7 +100,7 @@ fn a_terminal_on_the_canvas_follows_its_panel_but_not_the_zoom() {
     app.key("c");
     app.click("AXButton", "Add Terminal");
     app.wait_element("AXButton", "Focus terminal");
-    app.standing_still("AXRadioButton", "Terminal");
+    app.standing_still("AXRadioButton", "Terminal 1");
     let fitted = settled(&mut app, 2);
     assert_eq!(fitted.len(), 2, "one resize to the panel: {fitted:?}");
 
@@ -113,7 +113,7 @@ fn a_terminal_on_the_canvas_follows_its_panel_but_not_the_zoom() {
     app.click("AXButton", "Zoom In");
     assert_eq!(settled(&mut app, 2), fitted, "the zoom keeps the grid");
     app.click("AXButton", "Reset Zoom");
-    app.standing_still("AXRadioButton", "Terminal");
+    app.standing_still("AXRadioButton", "Terminal 1");
 
     // While the border is dragged the program sees nothing; then one resize.
     let body = app.wait_element("AXButton", "Focus terminal");
@@ -165,7 +165,7 @@ fn a_terminal_follows_its_window_and_fit_undoes_another_size() {
     fs::write(app.fixture.root().join("home/shrink"), "").unwrap();
     let small = settled(&mut app, 4);
     assert_eq!(small[3..], [(9, 40)]);
-    let tab = app.wait_element("AXRadioButton", "Terminal").center();
+    let tab = app.wait_element("AXRadioButton", "Terminal 1").center();
     app.press_at(MouseButton::Right, tab);
     app.click("AXMenuItem", "Fit Terminal to Panel");
     let fitted = settled(&mut app, 5);

@@ -479,6 +479,9 @@ pub(super) fn plan_agent_panel(
     if document.panels.contains_key(&id) {
         return Err(invalid("the new panel ID is taken"));
     }
+    if panel.kind == PanelKind::Terminal {
+        panel.title = document.unique_title(&panel.title, &id);
+    }
     if panel.kind == PanelKind::Canvas {
         let canvas = CanvasId::new(format!("{prefix}-{counter}-canvas"));
         panel.canvas = Some(canvas.map_err(|_| invalid("canvas ID"))?);

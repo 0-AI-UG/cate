@@ -71,8 +71,8 @@ fn the_search_is_trimmed_and_an_unknown_method_fails() {
         .unwrap();
     assert_eq!(phone.state["search"]["query"], "api");
     assert_eq!(
-        phone.call("panel.create", json!({})).unwrap_err(),
-        "unknown core method panel.create"
+        phone.call("panel.launch", json!({})).unwrap_err(),
+        "unknown core method panel.launch"
     );
     assert!(phone.call("search.set", json!({})).is_err());
 }

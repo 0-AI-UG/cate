@@ -115,12 +115,16 @@ private struct CorePrompts: ViewModifier {
             } message: {
                 Text("\(core.trustPrompt?.label ?? "This workspace") runs terminals, agents and git only once it is trusted. Trusting it applies for everyone who opens it.")
             }
-            .confirmationDialog("Open link", isPresented: Binding(get: { core.linkPrompt != nil }, set: { _ in }), titleVisibility: .visible, presenting: core.linkPrompt) { _ in
+            .alert("Open link", isPresented: Binding(get: { core.linkPrompt != nil }, set: { _ in }), presenting: core.linkPrompt) { _ in
                 Button("In Cate") { core.answerLinkPrompt("cate") }
                 Button("In Safari") { core.answerLinkPrompt("external") }
                 Button("Cancel", role: .cancel) { core.answerLinkPrompt("cancel") }
             } message: { prompt in
                 Text("\(prompt.url)\n\nYou can change this later in Settings.")
+            }
+            // Swiped away, it opens nothing.
+            .sheet(item: Binding(get: { core.spotRequest }, set: { next in if next == nil, let id = core.spotRequest?.id { core.answerSpot(id, nil) } })) { request in
+                SpotRequestSheet(request: request).id(request.id)
             }
             .alert("Not sent", isPresented: Binding(get: { notifier.failure != nil }, set: { if !$0 { notifier.failure = nil } })) {
                 Button("OK", role: .cancel) {}

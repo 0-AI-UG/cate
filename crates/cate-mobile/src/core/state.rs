@@ -5,12 +5,13 @@ use super::{
     agents::{Agent, Agents, ChangedLines},
     computers::Machines,
     device::Settings,
-    theme, words,
+    map, panels, theme, words,
     workspaces::Workspaces,
 };
 use cate_client::ComputerState;
-use cate_client::{Thread, WorkspaceThreads};
+use cate_client::{Thread, WorkspaceThreads, worktree_name};
 use cate_model::{Document, PanelId, matches_search, relations::RelationContextMode};
+use cate_protocol::repository_rpc::Checkouts;
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -57,11 +58,11 @@ struct Workspace {
     root: String,
     open: bool,
     connection: words::Connection,
-    panels: Option<()>,
-    worktrees: [(); 0],
-    relations: [(); 0],
+    panels: Option<Vec<panels::Panel>>,
+    worktrees: Vec<panels::Worktree>,
+    relations: Vec<map::Relation>,
     agents: Vec<Agent>,
-    others: [(); 0],
+    others: Vec<panels::Other>,
 }
 
 impl State {
@@ -131,9 +132,18 @@ impl State {
                         .computer(&row.computer)
                         .map_or_else(String::new, |computer| computer.name);
                     if let Some(document) = contents.document.as_deref() {
-                        threads.extend(listed(&row.id, &row.name, &machine, document, read, &rows));
+                        let git = contents.checkouts.as_deref();
+                        let workspace = (row.id.as_str(), row.name.as_str(), machine.as_str());
+                        threads.extend(listed(workspace, document, git, read, &rows));
                     }
                 }
+                let (panels, worktrees) = contents.map_or_else(
+                    || (None, Vec::new()),
+                    |contents| panels::listed(contents, &row.root, &self.theme),
+                );
+                let others = contents.map_or_else(Vec::new, |contents| {
+                    panels::others(contents, &self.client_id)
+                });
                 Workspace {
                     connection: match opened.state(&row.id) {
                         None => words::not_open(),
@@ -150,11 +160,13 @@ impl State {
                     name: row.name,
                     root: row.root,
                     open: row.open,
-                    panels: None,
-                    worktrees: [],
-                    relations: [],
+                    panels,
+                    worktrees,
+                    relations: contents
+                        .and_then(|contents| contents.document.as_deref())
+                        .map_or_else(Vec::new, map::relations),
                     agents: rows,
-                    others: [],
+                    others,
                 }
             })
             .collect();
@@ -210,10 +222,9 @@ struct MobileThread {
 }
 
 fn listed(
-    workspace: &str,
-    name: &str,
-    machine: &str,
+    (workspace, name, machine): (&str, &str, &str),
     document: &Document,
+    git: Option<&Checkouts>,
     read: WorkspaceThreads,
     agents: &[Agent],
 ) -> Vec<MobileThread> {
@@ -232,7 +243,7 @@ fn listed(
             title: thread.title,
             agent_id: thread.provider.as_str(),
             agent_name: thread.provider.definition().display_name,
-            worktree: worktree_label(document, &thread.panel),
+            worktree: worktree_label(document, git, &thread.panel),
             attention: agent.and_then(|agent| agent.attention.clone()),
             since: agent.map(|agent| agent.since),
             changed_lines: agent.and_then(|agent| agent.changed_lines),
@@ -241,21 +252,10 @@ fn listed(
     read.threads.into_iter().filter_map(thread).collect()
 }
 
-/// The label of the linked checkout a panel is in (Electron `worktreeLabel`):
-/// the one a person gave it, else its folder's name.
-fn worktree_label(document: &Document, panel: &PanelId) -> Option<String> {
+/// The label of the linked checkout a panel is in (Electron `worktreeLabel`).
+fn worktree_label(document: &Document, git: Option<&Checkouts>, panel: &PanelId) -> Option<String> {
     let id = document.panels.get(panel)?.worktree.as_ref()?;
     let worktree = document.worktrees.get(id)?;
-    let folder = || {
-        worktree
-            .path
-            .rsplit(['/', '\\'])
-            .find(|part| !part.is_empty())
-    };
-    worktree
-        .label
-        .as_deref()
-        .filter(|label| !label.is_empty())
-        .or_else(folder)
-        .map(str::to_owned)
+    let none = Checkouts::default();
+    Some(worktree_name(worktree, git.unwrap_or(&none)))
 }

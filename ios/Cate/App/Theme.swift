@@ -164,3 +164,43 @@ private struct SystemAppearance: UIViewRepresentable {
         }
     }
 }
+
+/// What scrolls under a header fades out towards the top of the screen, with
+/// no line where the header ends; its buttons float on it as glass.
+struct HeaderFade: View {
+    /// How far it reaches past the header.
+    static let reach: CGFloat = 20
+    let color: Color
+    /// The header's, with the status bar.
+    let height: CGFloat
+
+    var body: some View {
+        LinearGradient(stops: [
+            .init(color: color.opacity(0.96), location: 0),
+            .init(color: color.opacity(0.94), location: 0.55),
+            .init(color: color.opacity(0.78), location: 0.72),
+            .init(color: color.opacity(0.3), location: 0.9),
+            .init(color: color.opacity(0), location: 1),
+        ], startPoint: .top, endPoint: .bottom)
+        .frame(height: height + Self.reach)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+extension View {
+    /// The system's navigation bar over a `HeaderFade` in place of its own
+    /// background and edge effect.
+    func headerFade(_ color: Color) -> some View {
+        overlay {
+            GeometryReader { proxy in
+                HeaderFade(color: color, height: proxy.safeAreaInsets.top)
+                    .frame(maxHeight: .infinity, alignment: .top)
+                    .ignoresSafeArea()
+            }
+            .allowsHitTesting(false)
+        }
+        .scrollEdgeEffectHidden(true, for: .top)
+        .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
+    }
+}

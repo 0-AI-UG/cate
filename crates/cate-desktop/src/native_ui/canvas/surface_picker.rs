@@ -13,10 +13,10 @@ use crate::native_ui::{
     worker::Request,
 };
 use cate_model::{
-    Axis, BROWSER_DEFINITION, CANVAS_DEFINITION, CanvasId, Dock, DockId, EDITOR_DEFINITION, NodeId,
-    Operation, Panel, PanelDefinition, PanelId, PanelKind, PanelOpen, PanelRegistry, Placement,
+    Axis, BROWSER_DEFINITION, CANVAS_DEFINITION, Dock, DockId, EDITOR_DEFINITION, NewPanelIds,
+    NodeId, Operation, PanelDefinition, PanelId, PanelKind, PanelOpen, PanelRegistry, Placement,
     PlacementTarget, REVIEW_DEFINITION, SURFACE_DEFINITION, TERMINAL_DEFINITION, WindowId,
-    WorktreeId, canvas::can_split_stack,
+    canvas::can_split_stack,
 };
 use gpui_kit::{
     AnyElement, Context, KeyDownEvent, MouseButton, Role, SharedString, Window, base::Button,
@@ -54,9 +54,8 @@ impl WorkspaceCanvas {
         origin: Option<&PanelId>,
     ) -> Option<PanelId> {
         let epoch = self.editable_epoch().cloned()?;
-        let suffix = nonce()?;
-        let role = id_role(definition);
-        let id = PanelId::new(format!("{role}-{suffix:032x}")).ok()?;
+        let ids = NewPanelIds::new(definition, nonce()?);
+        let id = ids.panel;
         let worktree = self.dock_state.spawn_worktree.clone().unwrap_or_else(|| {
             // The bound area of the node goes before the shown tab.
             let area = origin.and_then(|origin| self.area_worktree_of(origin));
@@ -64,7 +63,7 @@ impl WorkspaceCanvas {
         });
         let operation = Operation::CreatePanel {
             id: id.clone(),
-            panel: fresh_panel(definition, worktree)?,
+            panel: self.document.new_panel(definition, worktree, ids.canvas),
             target,
         };
         let sent = self.send_dock_edit(epoch, operation);
@@ -196,9 +195,11 @@ impl WorkspaceCanvas {
             return;
         }
         let worktree = self.ready_worktree(panel);
-        let Some(replacement) = fresh_panel(definition, worktree) else {
+        let Some(nonce) = nonce() else {
             return;
         };
+        let ids = NewPanelIds::new(definition, nonce);
+        let replacement = self.document.new_panel(definition, worktree, ids.canvas);
         let operation = Operation::ReplacePanel {
             id: panel.clone(),
             panel: replacement,
@@ -590,42 +591,6 @@ pub(super) fn panel_opening(kind: PanelOpen) -> Option<&'static PanelDefinition>
         .find(|definition| definition.opens.contains(&kind))
 }
 
-/// A fresh record of `definition`: no state of its own, a new canvas for a
-/// canvas panel, and `worktree` for types that run in a checkout.
-pub(super) fn fresh_panel(
-    definition: &'static PanelDefinition,
-    worktree: Option<WorktreeId>,
-) -> Option<Panel> {
-    let canvas = match definition.kind {
-        PanelKind::Canvas => Some(CanvasId::new(format!("canvas-{:032x}", nonce()?)).ok()?),
-        _ => None,
-    };
-    Some(Panel {
-        kind: definition.kind,
-        title: definition.default_title.into(),
-        canvas,
-        worktree: worktree.filter(|_| definition.holds_worktree()),
-        fields: Default::default(),
-    })
-}
-
-/// The ID prefix of a new panel of `definition`: its label in lowercase with
-/// every character an ID cannot hold as a hyphen ("Open a surface" becomes
-/// "open-a-surface"; a space would make the whole ID invalid).
-pub(super) fn id_role(definition: &PanelDefinition) -> String {
-    definition
-        .label
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() {
-                c.to_ascii_lowercase()
-            } else {
-                '-'
-            }
-        })
-        .collect()
-}
-
 pub(super) fn nonce() -> Option<u128> {
     let mut bytes = [0; 16];
     cate_foundation::fill_random(&mut bytes).ok()?;
@@ -663,6 +628,12 @@ pub(super) fn choice_keys<'a>(labels: impl IntoIterator<Item = &'a str>) -> Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cate_model::{Document, Panel, WorktreeId};
+
+    fn new_panel(definition: &PanelDefinition, worktree: Option<WorktreeId>) -> Panel {
+        let ids = NewPanelIds::new(definition, 1);
+        Document::default().new_panel(definition, worktree, ids.canvas)
+    }
 
     #[test]
     fn review_uses_the_git_compare_glyph() {
@@ -680,22 +651,6 @@ mod tests {
             [Some('t'), Some('a'), None, None]
         );
         assert_eq!(choice_keys(["2 Pane", "--"]), [Some('2'), None]);
-    }
-
-    #[test]
-    fn every_creatable_type_gets_a_valid_panel_id() {
-        for definition in [
-            &SURFACE_DEFINITION,
-            &TERMINAL_DEFINITION,
-            &EDITOR_DEFINITION,
-            &BROWSER_DEFINITION,
-            &REVIEW_DEFINITION,
-            &CANVAS_DEFINITION,
-        ] {
-            let id = format!("{}-{:032x}", id_role(definition), u128::MAX);
-            assert!(PanelId::new(id).is_ok(), "{}", definition.label);
-        }
-        assert_eq!(id_role(&SURFACE_DEFINITION), "open-a-surface");
     }
 
     #[test]
@@ -717,8 +672,8 @@ mod tests {
         {
             assert!(std::ptr::eq(choice, definition), "{}", definition.label);
             assert_eq!(kind_glyph(choice.kind), glyph);
-            let record = fresh_panel(choice, None).unwrap();
-            assert_eq!(record.title, definition.default_title);
+            let record = new_panel(choice, None);
+            assert!(record.title.starts_with(definition.default_title));
             let mut stored = serde_json::to_value(&record).unwrap();
             let restored: Panel = serde_json::from_value(stored.clone()).unwrap();
             assert_eq!(restored, record);
@@ -759,34 +714,5 @@ mod tests {
         assert_eq!(kinds(true, true), [Editor, Terminal, Browser, Review]);
         assert_eq!(kinds(false, false), [Editor, Terminal, Browser, Canvas]);
         assert_eq!(kinds(true, false), [Editor, Terminal, Browser]);
-    }
-
-    #[test]
-    fn legacy_dock_editor_inherits_the_checkout_of_its_near_terminal() {
-        let checkout = cate_model::WorktreeId::new("source-checkout").unwrap();
-        let terminal = fresh_panel(&TERMINAL_DEFINITION, Some(checkout.clone())).unwrap();
-        let editor = fresh_panel(&EDITOR_DEFINITION, terminal.worktree).unwrap();
-        assert_eq!(
-            editor.worktree,
-            Some(checkout),
-            "the editor creation projection dropped the ready source checkout"
-        );
-    }
-
-    #[test]
-    fn fresh_panels_have_no_state_and_types_in_a_checkout_keep_it() {
-        let worktree = cate_model::WorktreeId::new("checkout").unwrap();
-        let terminal = fresh_panel(&TERMINAL_DEFINITION, Some(worktree.clone())).unwrap();
-        assert_eq!(terminal.worktree, Some(worktree.clone()));
-        assert_eq!(terminal.title, "Terminal");
-        assert!(terminal.fields.is_empty() && terminal.canvas.is_none());
-        let browser = fresh_panel(&BROWSER_DEFINITION, Some(worktree.clone())).unwrap();
-        assert_eq!(browser.worktree, None);
-        let canvas = fresh_panel(&CANVAS_DEFINITION, Some(worktree.clone())).unwrap();
-        assert!(canvas.canvas.is_some() && canvas.worktree.is_none());
-        // What the placeholder becomes works in the same checkout.
-        let surface = fresh_panel(&SURFACE_DEFINITION, Some(worktree.clone())).unwrap();
-        assert_eq!(surface.title, "Open a surface");
-        assert_eq!(surface.worktree, Some(worktree));
     }
 }

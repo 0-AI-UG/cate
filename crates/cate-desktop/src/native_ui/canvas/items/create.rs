@@ -243,12 +243,7 @@ impl WorkspaceCanvas {
             },
             NewItem::Area => CanvasItem::Area {
                 id: AreaId::new(id).ok()?,
-                area: CanvasArea {
-                    rect,
-                    title: "New area".into(),
-                    worktree: None,
-                    creation: self.canvas()?.next_area_creation(),
-                },
+                area: self.canvas()?.new_area(rect),
             },
         };
         Some(Operation::AddItem { canvas, item })

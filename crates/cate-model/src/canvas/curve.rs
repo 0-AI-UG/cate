@@ -63,6 +63,23 @@ impl ConnectionCurve {
         Some(curve)
     }
 
+    /// [`Self::between`] for a drawn relation: of two that join the same ends
+    /// both ways and have no waypoint, each passes beside the other.
+    pub fn drawn(
+        from: Rect,
+        to: Rect,
+        relation: &Relation,
+        paired: bool,
+        project: impl Fn(Point) -> Option<Point>,
+        scale: f64,
+    ) -> Option<Self> {
+        let mut curve = Self::between(from, to, relation, project, scale)?;
+        if paired && relation.waypoint.is_none() {
+            curve.pass_beside(PAIR_BEND * scale);
+        }
+        Some(curve)
+    }
+
     fn new(controls: [Point; 6], arrow: [Point; 3]) -> Self {
         const STEP: f64 = 0.25;
         let segments = std::array::from_fn(|index| {

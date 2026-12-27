@@ -116,7 +116,16 @@ impl Desk {
         let attachment = *self
             .attachment
             .get_or_insert_with(|| self.document.attach().unwrap());
+        let started = Instant::now();
         loop {
+            assert!(
+                started.elapsed() < Duration::from_secs(30),
+                "the document was not confirmed: {:?}, pending {:?}",
+                self.document.issue(),
+                self.document
+                    .projection()
+                    .map(|read| read.pending().collect::<Vec<_>>())
+            );
             for outbound in self.document.take_requests().unwrap() {
                 let (write, runtime) = (&mut self.write, &self.runtime);
                 runtime.block_on(async {

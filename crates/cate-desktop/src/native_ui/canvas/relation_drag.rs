@@ -4,11 +4,7 @@
 //! other; dropped on empty canvas it opens a surface there, whose type is
 //! picked in it. Released in place it lists what it can connect to instead.
 
-use super::{
-    WorkspaceCanvas,
-    relations::{directed, new_relation_id},
-    surface_picker::{fresh_panel, nonce},
-};
+use super::{WorkspaceCanvas, relations::new_relation_id, surface_picker::nonce};
 use crate::native_ui::{
     design::{ActiveCateTheme, in_window},
     worker::Request,
@@ -251,17 +247,21 @@ impl WorkspaceCanvas {
         let rect = node_at_connection_end(end, SURFACE_DEFINITION.default_size, to_side);
         let source = drag.source.panel();
         let worktree = self
+            .document
             .ready_area_worktree(&drag.canvas, rect)
             .or_else(|| source.and_then(|panel| self.ready_worktree(panel)));
-        let (Ok(surface), Ok(node), Ok(stack), Some(relation), Some(record)) = (
+        let (Ok(surface), Ok(node), Ok(stack), Ok(canvas), Some(relation)) = (
             PanelId::new(format!("surface-{suffix:032x}")),
             NodeId::new(format!("surface-node-{suffix:032x}")),
             DockId::new(format!("surface-stack-{suffix:032x}")),
+            CanvasId::new(format!("canvas-{suffix:032x}")),
             new_relation_id(),
-            fresh_panel(&SURFACE_DEFINITION, worktree),
         ) else {
             return;
         };
+        let record = self
+            .document
+            .new_panel(&SURFACE_DEFINITION, worktree, canvas);
         let create = Operation::CreatePanel {
             id: surface.clone(),
             panel: record,
@@ -282,7 +282,9 @@ impl WorkspaceCanvas {
         let connection = with_surface
             .apply_batch(&batch, |_| Ok(()))
             .ok()
-            .and_then(|_| directed(&with_surface, &drag.source, &surface.clone().into(), sides));
+            .and_then(|_| {
+                with_surface.directed_relation(&drag.source, &surface.clone().into(), sides)
+            });
         let Some(connection) = connection else {
             return;
         };

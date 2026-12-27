@@ -12,12 +12,13 @@ use super::{
     detached::update_in_window,
     editor_close::save_before_close,
     terminal_close::{close_question, closes_recoverably, restart_question},
-    worktree_tab_switch::{switch_operation, switch_question},
+    worktree_tab_switch::switch_operation,
 };
 use crate::native_ui::{
     files::file_title,
     worker::{CloseOutcome, Request},
 };
+use cate_client::{close_message, describe_losses, goes_along, move_question, switch_question};
 use cate_model::{
     Batch, CanvasId, CanvasItemId, CanvasThings, Discard, Document, EpochId, FilePath, Operation,
     Panel, PanelId, PanelKind, Placement, PlacementTarget, WindowId, WorktreeId,
@@ -210,7 +211,7 @@ pub(in crate::native_ui) struct Losses {
 impl Losses {
     fn of(blockers: Vec<CloseBlocker>) -> Self {
         Self {
-            lost: (!blockers.is_empty()).then(|| describe(&blockers)),
+            lost: (!blockers.is_empty()).then(|| describe_losses(&blockers)),
             discard: blockers.into_iter().map(discarded).collect(),
         }
     }
@@ -218,27 +219,6 @@ impl Losses {
 
 fn discarded(CloseBlocker { panel, stamp, .. }: CloseBlocker) -> (PanelId, Discard) {
     (panel, Discard::Work(stamp))
-}
-
-/// "3 running programs and 1 editor with unsaved edits"
-fn describe(blockers: &[CloseBlocker]) -> String {
-    let programs = blockers
-        .iter()
-        .filter(|blocker| matches!(blocker.work, ClosingWork::Program { .. }))
-        .count();
-    let counts = [
-        (programs, "running program", "running programs"),
-        (
-            blockers.len() - programs,
-            "editor with unsaved edits",
-            "editors with unsaved edits",
-        ),
-    ];
-    let counts = counts
-        .into_iter()
-        .filter(|(count, _, _)| *count > 0)
-        .map(|(count, one, many)| format!("{count} {}", if count == 1 { one } else { many }));
-    counts.collect::<Vec<_>>().join(" and ")
 }
 
 /// What the person wants done with the work that closes.
@@ -263,11 +243,7 @@ struct Question {
 }
 
 /// How a close is named, and whether it asks although nothing is lost.
-fn close_message(document: &Document, target: &Target, removal: &Removal) -> (String, bool) {
-    let panels = |count| match count {
-        1 => "1 panel".to_owned(),
-        count => format!("{count} panels"),
-    };
+fn close_heading(document: &Document, target: &Target, removal: &Removal) -> (String, bool) {
     let count = removal.removed.len();
     let (container, held) = match target {
         Target::Window(_) => ("this window", count),
@@ -277,19 +253,14 @@ fn close_message(document: &Document, target: &Target, removal: &Removal) -> (St
             let mut named = named.iter().filter_map(|id| document.panels.get(id));
             let first = named.next();
             if named.next().is_some() || first.is_none_or(|panel| panel.canvas.is_none()) {
-                return (format!("Close {}?", panels(count)), asks && count > 1);
+                return (close_message(None, count), asks && count > 1);
             }
             ("this canvas", count - 1)
         }
     };
-    match held {
-        // An empty window goes at once, a canvas never does.
-        0 => (
-            format!("Close {container}?"),
-            matches!(target, Target::Panels(_)),
-        ),
-        held => (format!("Close {container} and its {}?", panels(held)), true),
-    }
+    // An empty window goes at once, a canvas never does.
+    let asks = held > 0 || matches!(target, Target::Panels(_));
+    (close_message(Some(container), held), asks)
 }
 
 /// The one question before a close that loses `blockers`.
@@ -312,7 +283,8 @@ fn work_question(message: String, blockers: &[CloseBlocker]) -> Question {
     Question {
         level,
         message,
-        detail: (!blockers.is_empty()).then(|| format!("Open work: {}.", describe(blockers))),
+        detail: (!blockers.is_empty())
+            .then(|| format!("Open work: {}.", describe_losses(blockers))),
         buttons,
     }
 }
@@ -694,7 +666,7 @@ async fn run(
     let blockers = losses(view, &asked, &removal.removed, cx).await?;
     let (message, asks) = view
         .read_with(cx, |view, _| {
-            close_message(&view.document, target, &removal)
+            close_heading(&view.document, target, &removal)
         })
         .map_err(|_| Stop::Kept)?;
     let answer = match blockers.as_slice() {
@@ -745,7 +717,7 @@ async fn run(
         if !started.is_empty() {
             return Err(Stop::Failed(format!(
                 "New work started meanwhile: {}.",
-                describe(&started)
+                describe_losses(&started)
             )));
         }
     }
@@ -755,28 +727,12 @@ async fn run(
 }
 
 /// The one question about the panels of `blockers` that change worktree.
-fn move_question(blockers: &[CloseBlocker], only_title: &str) -> Question {
+fn move_prompt(blockers: &[CloseBlocker], only_title: &str) -> Question {
     const SWITCH: Buttons = &[("Switch", Some(Answer::Discard)), ("Cancel", None)];
     let unsaved = blockers
         .iter()
         .any(|blocker| blocker.work == ClosingWork::UnsavedFile);
-    let resumes = blockers.iter().any(|blocker| {
-        matches!(&blocker.work, ClosingWork::Program { agent: Some(agent), .. } if agent.resumes)
-    });
-    let note = match resumes && blockers.len() > 1 {
-        true => " Interrupted agents continue their session in the other worktree.",
-        false => "",
-    };
-    let message = match blockers {
-        [
-            CloseBlocker {
-                work: ClosingWork::Program { name, agent },
-                ..
-            },
-        ] => switch_question(name.as_deref(), agent.as_ref(), only_title),
-        [_] => "Switch the worktree anyway?".into(),
-        _ => format!("Switch these {} panels anyway?", blockers.len()),
-    };
+    let (message, detail) = move_question(blockers, only_title);
     Question {
         level: if unsaved {
             PromptLevel::Warning
@@ -784,7 +740,7 @@ fn move_question(blockers: &[CloseBlocker], only_title: &str) -> Question {
             PromptLevel::Critical
         },
         message,
-        detail: Some(format!("Open work: {}.{note}", describe(blockers))),
+        detail: Some(detail),
         buttons: SWITCH,
     }
 }
@@ -823,13 +779,13 @@ async fn move_panels(
         .map_err(|_| Stop::Kept)?;
         if agreed.is_none() && !blockers.is_empty() {
             // An agent at its prompt goes along without a question.
-            let (quiet, asked): (Vec<_>, Vec<_>) = blockers.iter().cloned().partition(at_prompt);
+            let (quiet, asked): (Vec<_>, Vec<_>) = blockers.iter().cloned().partition(goes_along);
             let mut yes: BTreeMap<_, _> = quiet.into_iter().map(discarded).collect();
             if let Some(first) = asked.first() {
                 let title = view
                     .read_with(cx, |view, _| view.panel_title(&first.panel))
                     .map_err(|_| Stop::Kept)?;
-                match ask(view, move_question(&asked, &title), cx).await {
+                match ask(view, move_prompt(&asked, &title), cx).await {
                     Ok(_) => yes.extend(asked.into_iter().map(discarded)),
                     Err(Stop::Kept) => {}
                     Err(stop) => return Err(stop),
@@ -1036,17 +992,6 @@ async fn ask(
     answer.ok_or(Stop::Kept)
 }
 
-/// Whether the program is an agent waiting at its prompt.
-fn at_prompt(blocker: &CloseBlocker) -> bool {
-    matches!(
-        &blocker.work,
-        ClosingWork::Program {
-            agent: Some(agent),
-            ..
-        } if agent.ready
-    )
-}
-
 /// The question about one program or file, when nothing else is lost.
 async fn ask_own(
     view: &WeakEntity<WorkspaceCanvas>,
@@ -1058,7 +1003,7 @@ async fn ask_own(
         ClosingWork::Program { name, agent } => {
             // Switching a terminal whose agent is at its prompt interrupts
             // nothing.
-            if matches!(ending, Ending::Switch) && at_prompt(blocker) {
+            if matches!(ending, Ending::Switch) && goes_along(blocker) {
                 return Ok(Answer::Discard);
             }
             let title = view

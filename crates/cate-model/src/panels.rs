@@ -9,17 +9,23 @@ use std::collections::BTreeMap;
 pub const TERMINAL_TITLE_OVERRIDE: &str = "titleUserOverridden";
 pub const MAX_AGENT_TITLE_CHARS: usize = 120;
 
+/// Empty, "Terminal" or its number: a terminal nobody named.
+pub(crate) fn is_default_terminal_title(title: &str) -> bool {
+    title.is_empty()
+        || title
+            .strip_prefix(TERMINAL_DEFINITION.default_title)
+            .is_some_and(|rest| {
+                rest.is_empty()
+                    || rest.strip_prefix(' ').is_some_and(|number| {
+                        !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+                    })
+            })
+}
+
 /// Cate's generic labels, as in legacy: empty, a numbered "Terminal" or an
 /// agent's name. A real title wins over an agent's name, these do not.
 pub fn is_fallback_title(title: &str) -> bool {
-    let default = TERMINAL_DEFINITION.default_title;
-    title.is_empty()
-        || title.strip_prefix(default).is_some_and(|rest| {
-            rest.is_empty()
-                || rest.strip_prefix(' ').is_some_and(|number| {
-                    !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
-                })
-        })
+    is_default_terminal_title(title)
         || AgentProvider::ALL
             .into_iter()
             .any(|provider| provider.definition().display_name == title)
@@ -131,7 +137,29 @@ impl PanelDefinition {
     }
 }
 
+impl PanelKind {
+    pub fn definition(self) -> &'static PanelDefinition {
+        match self {
+            Self::Terminal => &TERMINAL_DEFINITION,
+            Self::Editor => &EDITOR_DEFINITION,
+            Self::Browser => &BROWSER_DEFINITION,
+            Self::Review => &REVIEW_DEFINITION,
+            Self::Canvas => &CANVAS_DEFINITION,
+            Self::Surface => &SURFACE_DEFINITION,
+        }
+    }
+}
+
 impl PanelRegistry {
+    /// Every panel type Cate has.
+    pub fn builtin() -> Self {
+        use PanelKind::{Browser, Canvas, Editor, Review, Surface, Terminal};
+        let kinds = [Terminal, Editor, Browser, Review, Canvas, Surface];
+        Self {
+            definitions: kinds.map(|kind| (kind, kind.definition())).into(),
+        }
+    }
+
     pub fn new(
         definitions: impl IntoIterator<Item = &'static PanelDefinition>,
     ) -> Result<Self, DocumentError> {

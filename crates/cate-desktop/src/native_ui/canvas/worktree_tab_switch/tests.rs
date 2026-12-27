@@ -1,4 +1,5 @@
 use super::*;
+use cate_client::switch_question;
 use cate_model::{Panel, Worktree};
 use cate_protocol::ClosingAgent;
 
@@ -161,7 +162,7 @@ fn a_files_tab_switches_and_asks_only_for_edits_no_other_panel_shows() {
     document.panels.get_mut(&other).unwrap().worktree = Some(WorktreeId::new("feature").unwrap());
     assert!(!shown_elsewhere(&document, &panel));
     assert_eq!(
-        unsaved_question("a.rs"),
+        unsaved_switch_question("a.rs"),
         "a.rs has unsaved changes. Switch the worktree anyway?"
     );
 }
