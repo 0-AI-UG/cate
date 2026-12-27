@@ -20,6 +20,7 @@
   ],
   "linkOpenTarget": "ask",
   "linkPrompt": null,
+  "spotRequest": null,
   "machines": [],
   "search": {
     "query": "",

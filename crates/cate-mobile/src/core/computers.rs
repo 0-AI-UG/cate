@@ -2,6 +2,7 @@
 //! to each that says what the computer has, and pairing with a new one
 //! (Electron `mobile/core/computers` over `client/machines`).
 
+use super::links::{NewPanel, SpotRequest};
 use super::{actions::NOT_CONNECTED, bridge::Bridge, words, workspaces};
 use cate_client::{
     ComputerState, ComputerTarget, Computers, ComputersFile, Redial, computer_of, lost,
@@ -59,6 +60,12 @@ pub(super) enum Update {
         call: u64,
         result: Result<Value, String>,
         closes: Option<String>,
+    },
+    /// A link's new panel waits for the person to pick its spot.
+    AskSpot {
+        call: u64,
+        request: SpotRequest,
+        new: NewPanel,
     },
     /// A tapped push waited long enough for its workspace to be named.
     Waited(u64),

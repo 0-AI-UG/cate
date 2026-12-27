@@ -5,6 +5,7 @@
 use super::{
     ask::Workspace,
     bridge::Bridge,
+    links::NewPanel,
     map_ops::MapAction,
     spots::{self, Placement},
 };
@@ -98,6 +99,7 @@ fn target(
     document: &Document,
     kind: PanelKind,
     placement: Option<&Placement>,
+    from: Option<&PanelId>,
     ids: &NewPanelIds,
 ) -> PlacementTarget {
     let definition = kind.definition();
@@ -109,7 +111,7 @@ fn target(
     let (Some(placement), Some(canvas_id), true) =
         (placement, shown, definition.can_live_on_canvas)
     else {
-        return document.window_target(near.as_ref());
+        return document.window_target(near.as_ref().or(from));
     };
     let size = definition.default_size;
     let space = document.canvas_space(canvas_id);
@@ -140,10 +142,27 @@ fn target(
 
 impl Open {
     async fn create(&self, kind: PanelKind, placement: Option<Placement>) -> Option<String> {
+        let new = NewPanel {
+            kind,
+            fields: Default::default(),
+            title: None,
+            worktree: None,
+            from: None,
+        };
+        self.create_linked(new, placement).await
+    }
+
+    /// Makes `new` at `placement`, else after the panel it comes from.
+    pub(super) async fn create_linked(
+        &self,
+        new: NewPanel,
+        placement: Option<Placement>,
+    ) -> Option<String> {
+        let kind = new.kind;
         let definition = kind.definition();
         let ids = NewPanelIds::new(definition, nonce()?);
         let document = &*self.document;
-        let target = target(document, kind, placement.as_ref(), &ids);
+        let target = target(document, kind, placement.as_ref(), new.from.as_ref(), &ids);
         // The checkout of the bound area it lands in, else of the panel it
         // came from.
         let area = match &target {
@@ -155,8 +174,14 @@ impl Open {
         let (mut operations, after) = self.room(placement.as_ref());
         let near = placement
             .and_then(|placement| PanelId::new(placement.canvas_panel_id).ok())
+            .or(new.from)
             .and_then(|near| document.panels.get(&near)?.worktree.clone());
-        let panel = document.new_panel(definition, area.or(near), ids.canvas);
+        let worktree = new.worktree.or_else(|| area.or(near));
+        let mut panel = document.new_panel(definition, worktree, ids.canvas);
+        panel.fields.extend(new.fields);
+        if let Some(title) = new.title {
+            panel.title = title;
+        }
         let id = ids.panel.as_str().to_owned();
         let create = Operation::CreatePanel {
             id: ids.panel,

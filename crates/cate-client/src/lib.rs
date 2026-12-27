@@ -2,9 +2,13 @@
 mod checkout_names;
 pub use checkout_names::{branch_at, folder_name, name_at, worktree_name};
 mod closing;
+mod link_targets;
 pub use closing::{
     close_message, describe_losses, goes_along, move_question, switch_question,
     unsaved_switch_question,
+};
+pub use link_targets::{
+    LinkPosition, document_worktree, file_link, is_loopback_url, split_link_position,
 };
 mod agent_activity_connection;
 pub use agent_activity_connection::{AgentNotificationRequests, AgentNotificationSnapshot};
