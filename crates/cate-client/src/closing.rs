@@ -52,6 +52,42 @@ pub fn switch_question(program: Option<&str>, agent: Option<&ClosingAgent>, titl
     }
 }
 
+/// Whether an agent at its prompt is all a switch would stop: it goes along
+/// without a question.
+pub fn goes_along(blocker: &CloseBlocker) -> bool {
+    matches!(
+        &blocker.work,
+        ClosingWork::Program {
+            agent: Some(agent),
+            ..
+        } if agent.ready
+    )
+}
+
+/// The one question about the panels of `blockers` that change worktree: what
+/// it asks and what is open. `only_title` is that of the only panel.
+pub fn move_question(blockers: &[CloseBlocker], only_title: &str) -> (String, String) {
+    let resumes = blockers.iter().any(|blocker| {
+        matches!(&blocker.work, ClosingWork::Program { agent: Some(agent), .. } if agent.resumes)
+    });
+    let note = match resumes && blockers.len() > 1 {
+        true => " Interrupted agents continue their session in the other worktree.",
+        false => "",
+    };
+    let message = match blockers {
+        [
+            CloseBlocker {
+                work: ClosingWork::Program { name, agent },
+                ..
+            },
+        ] => switch_question(name.as_deref(), agent.as_ref(), only_title),
+        [_] => "Switch the worktree anyway?".into(),
+        _ => format!("Switch these {} panels anyway?", blockers.len()),
+    };
+    let detail = format!("Open work: {}.{note}", describe_losses(blockers));
+    (message, detail)
+}
+
 /// The same about an Editor whose unsaved text stays behind.
 pub fn unsaved_switch_question(title: &str) -> String {
     format!("{title} has unsaved changes. Switch the worktree anyway?")

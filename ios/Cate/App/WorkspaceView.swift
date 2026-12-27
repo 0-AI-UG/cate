@@ -3,7 +3,7 @@
 // map (PlaceViews). The last few panels shown stay open behind it, so
 // switching back is instant, and the dock's sessions are opened ahead
 // (`panel.warm`). `+` adds a panel to the dock, or on a canvas at a spot
-// picked on its map. On a canvas the bottom bar starts a new agent there.
+// picked on its map. On a canvas the bottom bar starts a new agent at such a spot.
 // The title menu adds a surface picker to the dock, opens the selected
 // panel's agent chat, starts an agent or closes the panel. Workspace settings show who
 // else is here.
@@ -18,8 +18,8 @@ struct WorkspaceView: View {
     @State private var selected: String?
     /// The canvas point in the middle of the map on screen.
     @State private var center: CGPoint?
-    /// A new panel's type, while it waits for its spot on the canvas.
-    @State private var placing: PanelChoice?
+    /// What is new on the canvas, while it waits for its spot.
+    @State private var placing: Placing?
     /// A canvas note whose text is being edited.
     @State private var editingNote: String?
     @Environment(\.navigate) private var navigate
@@ -128,8 +128,7 @@ struct WorkspaceView: View {
                         workspaceId: workspaceId,
                         placement: placement,
                         opened: placement == nil ? { selected = $0 } : nil,
-                        pick: placement == nil ? nil : { placing = $0 },
-                        noted: placement == nil ? nil : { editingNote = $0 }
+                        pick: placement == nil ? nil : { placing = $0 }
                     )
                 }
             }
@@ -140,10 +139,10 @@ struct WorkspaceView: View {
                     }
                 }
             }
-            if connected, let placement {
+            if connected, placement != nil {
                 ToolbarSpacer(.flexible, placement: .bottomBar)
                 ToolbarItem(placement: .bottomBar) {
-                    NavigationLink(value: NewAgentRoute(workspaceId: workspaceId, placement: placement)) {
+                    Button { placing = .agent } label: {
                         Label("New agent here", systemImage: "square.and.pencil").labelStyle(.titleAndIcon)
                     }
                     .buttonStyle(.glassProminent)
@@ -327,7 +326,9 @@ struct SettingsView: View {
         }
         .scrollContentBackground(.hidden)
         .background(palette.background)
+        .headerFade(palette.background)
         .navigationTitle("Settings")
+        .navigationBarTitleDisplayMode(.inline)
     }
 
 }
@@ -405,8 +406,9 @@ struct ConnectionActions: View {
                     .buttonStyle(index == 0 && !compact ? AnyPrimitiveButtonStyle(.glassProminent) : AnyPrimitiveButtonStyle(.glass))
                     .controlSize(compact ? .small : .regular)
             }
-            .confirmationDialog("Update Cate on the computer?", isPresented: $confirmingUpdate, titleVisibility: .visible) {
+            .alert("Update Cate on the computer?", isPresented: $confirmingUpdate) {
                 Button("Update", role: .destructive) { update() }
+                Button("Cancel", role: .cancel) {}
             } message: {
                 Text("Updating ends the terminals and running agents of all its workspaces, for everyone in them.")
             }

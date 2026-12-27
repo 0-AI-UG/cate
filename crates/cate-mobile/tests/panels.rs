@@ -192,3 +192,151 @@ fn the_person_makes_moves_and_closes_panels_and_is_asked_before_work_is_lost() {
     assert_eq!(remove(&mut phone, &canvas), true);
     phone.until("all of them gone", |phone| panels(phone).is_empty());
 }
+
+#[test]
+fn the_person_places_notes_and_areas_on_the_map_and_connects_them() {
+    let service = Service::start();
+    let mut computer = Computer::start(&service, "127.0.0.1");
+    computer.add("app");
+    let mut phone = paired(&computer);
+    phone.until("the workspace", |phone| !workspace(phone).is_null());
+    let id = workspace(&phone)["id"].as_str().unwrap().to_owned();
+    phone
+        .call("workspaces.open", json!({ "workspaceId": id }))
+        .unwrap();
+    phone.until("the question of trust", |phone| {
+        !phone.state["trustPrompt"].is_null()
+    });
+    phone
+        .call("workspaces.answerTrust", json!({ "trusted": true }))
+        .unwrap();
+    phone.until("its panels", |phone| workspace(phone)["panels"].is_array());
+
+    let call = |phone: &mut Phone, method: &str, mut params: Value| {
+        params["workspaceId"] = id.as_str().into();
+        phone.call(method, params).unwrap()
+    };
+    let canvas = call(&mut phone, "panel.create", json!({ "type": "canvas" }));
+    let canvas = canvas.as_str().unwrap().to_owned();
+    phone.until("the canvas", |phone| {
+        panel(phone, &canvas)["canvas"].is_object()
+    });
+    let canvas_id = panel(&phone, &canvas)["canvas"]["id"].clone();
+    let shown = |phone: &Phone| panel(phone, &canvas)["canvas"].clone();
+
+    // On an empty canvas there is nothing to choose between.
+    let visible = json!({ "x": 0.0, "y": 0.0, "width": 1200.0, "height": 800.0 });
+    let planned = json!({
+        "canvasPanelId": canvas, "subject": { "kind": "note" }, "visible": visible,
+    });
+    let plan = call(&mut phone, "canvas.plan", planned);
+    let spot = plan["place"].clone();
+    assert_eq!(spot["rect"]["width"], 240.0);
+    let placement = json!({ "canvasPanelId": canvas, "spot": spot });
+    let note = json!({ "placement": placement, "text": "Use the new API" });
+    let note = call(&mut phone, "canvas.addNote", note);
+    phone.until("the note", |phone| shown(phone)["notes"][0]["id"] == note);
+    assert_eq!(shown(&phone)["notes"][0]["author"], "Test phone");
+
+    let terminal = json!({
+        "canvasPanelId": canvas,
+        "subject": { "kind": "panel", "type": "terminal" },
+        "visible": visible,
+    });
+    let plan = call(&mut phone, "canvas.plan", terminal);
+    let spot = plan.get("place").unwrap_or(&plan["pick"][0]).clone();
+    let placement = json!({ "canvasPanelId": canvas, "spot": spot });
+    let made = json!({ "type": "terminal", "placement": placement });
+    let agent = call(&mut phone, "panel.create", made);
+    let agent = agent.as_str().unwrap().to_owned();
+    phone.until("the terminal", |phone| !panel(phone, &agent).is_null());
+    assert_eq!(shown(&phone)["notes"][0]["sendTo"], json!([agent]));
+    assert_eq!(panel(&phone, &agent)["relatable"], true);
+    assert_eq!(panel(&phone, &agent)["execution"], true);
+    let node = shown(&phone)["nodes"][0]["id"].clone();
+
+    let a = json!({ "kind": "panel", "id": agent });
+    let b = json!({ "kind": "note", "id": note });
+    let ends = json!({ "a": a, "b": b });
+    assert_eq!(call(&mut phone, "relations.connect", ends), true);
+    phone.until("the connection", |phone| {
+        panel(phone, &agent)["connected"][0]["title"] == "Use the new API"
+    });
+    let relation = workspace(&phone)["relations"][0].clone();
+    assert_eq!(relation["curve"]["fromId"], note);
+    assert_eq!(relation["curve"]["toId"], node);
+    assert_eq!(relation["curve"]["canvasId"], canvas_id);
+    assert_eq!(relation["curve"]["arrow"].as_array().unwrap().len(), 3);
+    let mode = json!({ "panelId": agent, "mode": "off" });
+    assert_eq!(call(&mut phone, "relations.setContextMode", mode), true);
+    phone.until("context off", |phone| {
+        panel(phone, &agent)["contextModeLabel"] == "Off"
+    });
+    let gone = json!({ "relationId": relation["id"] });
+    assert_eq!(call(&mut phone, "relations.remove", gone), true);
+    phone.until("no connection", |phone| {
+        workspace(phone)["relations"] == json!([])
+    });
+
+    // A skill a person put into the workspace by hand is listed, goes to the
+    // agent once and onto the map.
+    let skill = computer.root().join("app/.cate/skills/pdf");
+    std::fs::create_dir_all(&skill).unwrap();
+    let text = "---\nname: PDF\ndescription: About PDF\n---\n";
+    std::fs::write(skill.join("SKILL.md"), text).unwrap();
+    let listed = call(&mut phone, "skills.list", json!({ "panelId": agent }));
+    let pdf = json!({ "name": "pdf", "title": "PDF", "description": "About PDF", "given": false });
+    assert_eq!(listed, json!({ "trusted": true, "skills": [pdf] }));
+    let give = json!({ "panelId": agent, "name": "pdf" });
+    assert_eq!(call(&mut phone, "agents.addSkill", give.clone()), true);
+    phone.until("the given skill", |phone| {
+        panel(phone, &agent)["connected"][0]["title"] == "pdf"
+    });
+    assert_eq!(call(&mut phone, "agents.addSkill", give), true);
+    let none = json!({ "panelId": agent, "name": "nothing" });
+    assert_eq!(call(&mut phone, "agents.addSkill", none), false);
+    let listed = call(&mut phone, "skills.list", json!({ "panelId": agent }));
+    assert_eq!(listed["skills"][0]["given"], true);
+    let onto =
+        json!({ "canvasId": canvas_id, "name": "pdf", "center": { "x": 5000.0, "y": 5000.0 } });
+    assert_eq!(call(&mut phone, "canvas.addSkill", onto), true);
+    phone.until("both skills", |phone| {
+        shown(phone)["skills"].as_array().unwrap().len() == 2
+    });
+
+    let free = json!({
+        "canvasPanelId": canvas,
+        "subject": { "kind": "area" },
+        "point": { "x": 3000.0, "y": 3000.0 },
+    });
+    let spot = call(&mut phone, "canvas.freeSpot", free);
+    let placement = json!({ "canvasPanelId": canvas, "spot": spot });
+    let area = call(
+        &mut phone,
+        "canvas.addArea",
+        json!({ "placement": placement }),
+    );
+    phone.until("the area", |phone| shown(phone)["areas"][0]["id"] == area);
+    let rect = json!({ "x": 2000.0, "y": 2000.0, "width": 900.0, "height": 700.0 });
+    let edit = json!({ "canvasId": canvas_id, "areaId": area, "title": "API", "rect": rect });
+    assert_eq!(call(&mut phone, "canvas.updateArea", edit), true);
+    phone.until("the edit", |phone| {
+        let area = &shown(phone)["areas"][0];
+        area["title"] == "API" && area["rect"] == rect
+    });
+    let moved = json!({
+        "canvasId": canvas_id, "areaId": area, "origin": { "x": 2400.0, "y": 2000.0 },
+    });
+    assert_eq!(call(&mut phone, "canvas.moveArea", moved), true);
+    phone.until("the move", |phone| {
+        shown(phone)["areas"][0]["rect"]["x"] == 2400.0
+    });
+    let removed = json!({ "canvasId": canvas_id, "areaId": area, "contents": true });
+    assert_eq!(call(&mut phone, "canvas.removeArea", removed), true);
+    let removed = json!({ "canvasId": canvas_id, "noteId": note });
+    assert_eq!(call(&mut phone, "canvas.removeNote", removed), true);
+    phone.until("an empty map", |phone| {
+        let map = shown(phone);
+        map["areas"] == json!([]) && map["notes"] == json!([])
+    });
+}

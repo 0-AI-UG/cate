@@ -10,11 +10,12 @@
 // panel, long-press it to lift and move it, drag its `+` handle onto another to connect them; its `…`
 // moves it to another worktree, sets when it sends context, or closes it.
 // Connections are neutral dashed lines with a handle at their middle that
-// removes them. A new panel is placed on the map itself: it zooms out to the
-// spots the core plans as on every client, and a tap on one puts the panel
-// there. Areas are raised floors behind the tiles, with a header above that
-// counts their agents; long-press the header to move the area with what it
-// holds. Notes and skills are small cards between the areas and the tiles: a tap edits
+// removes them. A new panel, note, area or agent is placed on the map itself:
+// it zooms out to the spots the core plans as on every client, and a tap on
+// one puts it there, or anywhere when asked; a full area grows for its spot,
+// and the area suggested around it can be taken. Areas are raised floors behind the tiles, with a header above that
+// counts their agents; long-press the header or the floor to move the area
+// with what it holds. Notes and skills are small cards between the areas and the tiles: a tap edits
 // one, a long press moves it. Their `…` menus do the rest.
 
 import SwiftUI
@@ -306,6 +307,7 @@ private struct AreaPorts: View {
     let touch: MapTouch
 
     var body: some View {
+        let area = touch.shown(area)
         ForEach(MapLayout.ports, id: \.self) { port in
             let end = RelationEnd.area(area.id, port: port)
             let at = layout.port(area, port)
@@ -328,10 +330,30 @@ extension CanvasModel.Area {
     var tint: Color? { color.flatMap(Color.init(hex:)) }
 }
 
+/// The marks on an area's lower corners that a finger drags to size it.
+private struct AreaGrips: Shape {
+    let corners: [CanvasModel.AreaCorner]
+    let radius: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        // At least long enough to see on a small map.
+        let arm = max(radius, 12)
+        for corner in corners {
+            let x = corner == .left ? rect.minX : rect.maxX
+            let inward: CGFloat = corner == .left ? 1 : -1
+            path.move(to: CGPoint(x: x, y: rect.maxY - arm))
+            path.addArc(tangent1End: CGPoint(x: x, y: rect.maxY), tangent2End: CGPoint(x: x + inward * arm, y: rect.maxY), radius: radius)
+            path.addLine(to: CGPoint(x: x + inward * arm, y: rect.maxY))
+        }
+        return path
+    }
+}
+
 /// An area on the map: a raised floor behind the tiles, lightly tinted with
 /// its color, and above it a header with its title, its worktree and how many of its
-/// agents work or wait. The map's long press on the header moves it
-/// (`MapScroll`); the header takes no touches itself but its menu.
+/// agents work or wait. The map's long press on the header or the floor moves
+/// it (`MapScroll`); the header takes no touches itself but its menu.
 private struct MapArea<Actions: View>: View {
     @Environment(\.palette) private var palette
     let area: CanvasModel.Area
@@ -344,6 +366,7 @@ private struct MapArea<Actions: View>: View {
 
     var body: some View {
         let s = layout.scale
+        let area = touch.shown(area)
         let frame = layout.frame(canvas: area.rect.rect)
         let header = layout.header(area)
         let offset = touch.offset(of: area.id)
@@ -353,6 +376,10 @@ private struct MapArea<Actions: View>: View {
         RoundedRectangle(cornerRadius: TileMetrics.corner * s)
             .fill(area.tint?.opacity(0.2) ?? .white.opacity(palette.colorScheme == .light ? 0.14 : 0.025))
             .strokeBorder(area.tint?.opacity(0.6) ?? palette.border, lineWidth: 1)
+            .overlay {
+                AreaGrips(corners: layout.corners(area), radius: TileMetrics.corner * s)
+                    .stroke(touch.sizing?.id == area.id ? palette.accent : area.tint ?? palette.textMuted, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+            }
             .frame(width: frame.width, height: frame.height)
             .offset(offset)
             .position(x: frame.midX, y: frame.midY)
@@ -560,8 +587,8 @@ struct CanvasPlace: View {
     let canvasPanel: Panel
     let actions: CardActions
     @Binding var center: CGPoint?
-    /// The new panel's type, while it waits for its spot.
-    @Binding var placing: PanelChoice?
+    /// What is new, while it waits for its spot.
+    @Binding var placing: Placing?
     /// The note whose text is being edited.
     @Binding var editingNote: String?
     /// The area being renamed, and its new title.
@@ -573,8 +600,12 @@ struct CanvasPlace: View {
     @State private var touch = MapTouch()
     /// The part of the canvas on screen, in canvas units.
     @State private var visible: CGRect?
-    /// The spots the placing panel can take, best first, in canvas units.
-    @State private var spots: [CGRect] = []
+    /// The spots what is placed can take, best first.
+    @State private var spots: [Spot] = []
+    /// A tap anywhere places, instead of on a spot.
+    @State private var anywhere = false
+    /// Put the suggested area around it.
+    @State private var takeArea = false
     /// Where the map zooms to show the spots.
     @State private var fit: MapFit?
 
@@ -608,17 +639,19 @@ struct CanvasPlace: View {
                 skills: skills,
                 grid: grid,
                 gridColor: UIColor(palette.gridDot),
-                spots: spots,
+                spots: spots.map(\.rect.rect),
                 placing: placing != nil,
                 fit: fit,
                 touch: touch,
                 linkable: linkable,
                 tapped: { point, layout in
                     if placing != nil {
-                        if let spot = spots.first(where: { layout.frame(canvas: $0).contains(point) }) {
+                        if anywhere {
+                            placeFreely(at: layout.canvasPoint(point))
+                        } else if let spot = spots.first(where: { layout.frame(canvas: $0.rect.rect).contains(point) }) {
                             place(at: spot)
                         } else {
-                            placing = nil
+                            cancelPlacing()
                         }
                     } else {
                         switch layout.item(at: point) {
@@ -629,6 +662,7 @@ struct CanvasPlace: View {
                     }
                 },
                 moved: { item, by, layout in move(item, by: by, scale: layout.scale) },
+                sized: { area, rect in resize(area, to: rect) },
                 linked: { a, b in call("relations.connect", ["a": a.params, "b": b.params]) },
                 settled: { rect in
                     visible = rect
@@ -690,8 +724,16 @@ struct CanvasPlace: View {
                     // While placing, a tap is for the spots alone.
                     .allowsHitTesting(placing == nil)
                     if let placing {
+                        // How far full areas grow for a spot in them.
+                        ForEach(Array(Set(spots.flatMap { $0.grows?.grown ?? [] })), id: \.debugDescription) { rect in
+                            SuggestedRect(frame: layout.frame(canvas: rect), taken: false)
+                        }
+                        if let area = spots.first?.area?.rect {
+                            SuggestedRect(frame: layout.frame(canvas: area), taken: takeArea)
+                        }
                         ForEach(Array(spots.enumerated()), id: \.element) { index, spot in
-                            SpotView(choice: placing, number: index + 1, frame: layout.frame(canvas: spot))
+                            SpotView(choice: placing, number: index + 1, extends: spot.grows != nil, frame: layout.frame(canvas: spot.rect.rect))
+                                .opacity(anywhere ? 0.35 : 1)
                                 .transition(.scale(scale: 0.9).combined(with: .opacity))
                         }
                     }
@@ -709,7 +751,12 @@ struct CanvasPlace: View {
             .ignoresSafeArea()
             .overlay(alignment: .bottom) {
                 if let placing {
-                    PlacingBar(choice: placing, ready: !spots.isEmpty) { self.placing = nil }
+                    PlacingBar(
+                        choice: placing,
+                        ready: !spots.isEmpty,
+                        anywhere: $anywhere,
+                        takeArea: spots.first?.area == nil ? nil : $takeArea
+                    ) { cancelPlacing() }
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
@@ -717,7 +764,7 @@ struct CanvasPlace: View {
             // The moved node, note, skill or area now sits where the document has
             // it.
             .onChange(of: canvasPanel.canvas) { old, new in
-                guard let id = touch.moving else { return }
+                guard let id = touch.moving ?? touch.sizing?.id else { return }
                 if Self.rect(of: id, in: old) != Self.rect(of: id, in: new) { touch.endMove() }
             }
             // Their sessions open ahead of the tap (`panel.warm`), renewed
@@ -736,6 +783,8 @@ struct CanvasPlace: View {
         }
         // On the empty canvas too, which places the panel straight away.
         .onChange(of: placing, initial: true) { suggest() }
+        // A link's spots wait for the map, which ranks them by what it shows.
+        .onChange(of: visible == nil) { if case .link = placing { suggest() } }
         .sheet(isPresented: Binding(get: { editingNote != nil }, set: { if !$0 { editingNote = nil } })) {
             if let id = editingNote {
                 let text = notes.first { $0.id == id }?.text ?? ""
@@ -752,9 +801,10 @@ struct CanvasPlace: View {
                 if !next.isEmpty, next != area.title { item("canvas.updateArea", ["areaId": area.id, "title": next]) }
             }
         }
-        .confirmationDialog("Delete \(removing?.title ?? "")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible, presenting: removing) { area in
+        .alert("Delete \(removing?.title ?? "")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { area in
             Button("Delete Area Only") { remove(area, contents: false) }
             Button("Delete Area and Everything in It", role: .destructive) { remove(area, contents: true) }
+            Button("Cancel", role: .cancel) {}
         }
     }
 
@@ -836,41 +886,77 @@ struct CanvasPlace: View {
         return canvas.areas.first { $0.id == id }?.rect.rect
     }
 
-    /// The core's plan for the placing panel (`planPlacement`, as on every
-    /// client): its spots and the map zoomed out to show them, or straight to
-    /// its one spot (an empty canvas).
+    /// The core's plan for what is placed (the same on every client): its
+    /// spots and the map zoomed out to show them, or straight to its one spot
+    /// (an empty canvas).
     private func suggest() {
-        guard let placing else {
-            spots = []
-            return
-        }
+        anywhere = false
+        takeArea = false
+        spots = []
+        guard let placing else { return }
+        if case .link = placing, visible == nil { return }
         // An empty canvas draws no map, so nothing is on screen.
         let shown = visible ?? .zero
         Task {
-            let plan = try? await core.call("canvas.plan", [
-                "workspaceId": workspaceId, "canvasPanelId": canvasPanel.id, "type": placing.type,
+            var params: [String: Any] = [
+                "workspaceId": workspaceId, "canvasPanelId": canvasPanel.id, "subject": placing.subject,
                 "visible": ["x": shown.minX, "y": shown.minY, "width": shown.width, "height": shown.height],
-            ], as: PlacementPlan?.self)
+            ]
+            if let source = placing.sourcePanelId { params["sourcePanelId"] = source }
+            let plan = try? await core.call("canvas.plan", params, as: PlacementPlan?.self)
             guard self.placing == placing else { return }
             if let pick = plan?.pick, !pick.isEmpty {
-                spots = pick.map(\.rect)
-                fit = MapFit(rect: spots.reduce(shown) { $0.union($1) }.insetBy(dx: -40, dy: -40))
+                spots = pick
+                fit = MapFit(rect: pick.map(\.rect.rect).reduce(shown) { $0.union($1) }.insetBy(dx: -40, dy: -40))
             } else if let spot = plan?.place {
-                place(at: spot.rect)
+                place(at: spot)
             } else {
-                create(placing, at: Placement(canvasPanelId: canvasPanel.id, point: center))
+                cancelPlacing()
             }
         }
     }
 
-    private func place(at spot: CGRect) {
-        guard let placing else { return }
-        create(placing, at: Placement(canvasPanelId: canvasPanel.id, spot: spot))
+    /// Gives up placing; whoever asked for the spot hears of it.
+    private func cancelPlacing() {
+        if case .link(let request) = placing { core.answerSpot(request.id, nil) }
+        placing = nil
     }
 
-    private func create(_ choice: PanelChoice, at placement: Placement) {
-        placing = nil
-        Task { _ = await core.createPanel(workspaceId, type: choice.type, at: placement) }
+    /// Places it where the person pointed, anywhere on the canvas.
+    private func placeFreely(at point: CGPoint) {
+        guard let placing else { return }
+        Task {
+            var params: [String: Any] = [
+                "workspaceId": workspaceId, "canvasPanelId": canvasPanel.id, "subject": placing.subject,
+                "point": ["x": point.x, "y": point.y],
+            ]
+            if let source = placing.sourcePanelId { params["sourcePanelId"] = source }
+            let spot = (try? await core.call("canvas.freeSpot", params, as: Spot?.self)) ?? nil
+            guard self.placing == placing, let spot else { return }
+            place(at: spot)
+        }
+    }
+
+    private func place(at spot: Spot) {
+        guard let placing else { return }
+        let placement = Placement(canvasPanelId: canvasPanel.id, spot: spot, takeArea: takeArea)
+        self.placing = nil
+        switch placing {
+        case .panel(let choice):
+            Task { _ = await core.createPanel(workspaceId, type: choice.type, at: placement) }
+        case .note:
+            Task {
+                let params: [String: Any] = ["workspaceId": workspaceId, "placement": placement.params, "text": ""]
+                editingNote = (try? await core.call("canvas.addNote", params, as: String?.self)) ?? nil
+            }
+        case .area:
+            Task { _ = try? await core.call("canvas.addArea", ["workspaceId": workspaceId, "placement": placement.params], as: String?.self) }
+        case .agent:
+            navigate(NewAgentRoute(workspaceId: workspaceId, placement: placement))
+        case .link(let request):
+            // Whoever tapped the link creates the panel there.
+            core.answerSpot(request.id, spot)
+        }
     }
 
     /// Moves a node, a note, a skill or an area (with what it holds) by `translation`
@@ -887,6 +973,18 @@ struct CanvasPlace: View {
         Task {
             let done = (try? await core.call(method, ["workspaceId": workspaceId, "canvasId": canvasId, key: moved.id, "origin": origin], as: Bool.self)) ?? false
             if !done, touch.moving == moved.id { touch.endMove() }
+        }
+    }
+
+    /// Sizes an area; what lies in it stays where it is.
+    private func resize(_ area: CanvasModel.Area, to rect: CanvasRect) {
+        guard let canvasId = canvasPanel.canvas?.id else { return touch.endMove() }
+        Task {
+            let done = (try? await core.call("canvas.updateArea", [
+                "workspaceId": workspaceId, "canvasId": canvasId, "areaId": area.id,
+                "rect": ["x": rect.x, "y": rect.y, "width": rect.width, "height": rect.height],
+            ], as: Bool.self)) ?? false
+            if !done, touch.sizing?.id == area.id { touch.endMove() }
         }
     }
 
@@ -916,8 +1014,10 @@ struct MapFit: Equatable {
 /// kind. The map's tap picks it (`MapScroll`).
 private struct SpotView: View {
     @Environment(\.palette) private var palette
-    let choice: PanelChoice
+    let choice: Placing
     let number: Int
+    /// A full area grows for it.
+    let extends: Bool
     let frame: CGRect
 
     var body: some View {
@@ -934,7 +1034,7 @@ private struct SpotView: View {
                         .frame(width: 30, height: 30)
                         .background(Circle().fill(best ? palette.accent : palette.accent.opacity(0.15)))
                     if roomy {
-                        Label(choice.label, systemImage: PanelIcon.symbol(choice.icon))
+                        Label(extends ? "Extend area" : choice.label, systemImage: choice.symbol)
                             .font(.caption.weight(.medium))
                             .foregroundStyle(.tint)
                     }
@@ -948,23 +1048,54 @@ private struct SpotView: View {
     }
 }
 
-/// While a new panel waits for its spot: what to do, and Cancel.
+/// An area Cate would add or grow around a spot.
+private struct SuggestedRect: View {
+    @Environment(\.palette) private var palette
+    let frame: CGRect
+    let taken: Bool
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 22)
+            .fill(palette.accent.opacity(taken ? 0.08 : 0))
+            .strokeBorder(palette.accent.opacity(taken ? 0.8 : 0.35), style: StrokeStyle(lineWidth: 1.5, dash: [5, 5]))
+            .frame(width: frame.width, height: frame.height)
+            .position(x: frame.midX, y: frame.midY)
+            .allowsHitTesting(false)
+    }
+}
+
+/// While something new waits for its spot: what to do, placing anywhere, the
+/// suggested area, and Cancel.
 private struct PlacingBar: View {
-    let choice: PanelChoice
+    let choice: Placing
     /// The spots are on the map.
     let ready: Bool
+    @Binding var anywhere: Bool
+    /// Whether to add the suggested area; nil when none is suggested.
+    let takeArea: Binding<Bool>?
     let cancel: () -> Void
 
     var body: some View {
         HStack(spacing: 12) {
             if ready {
-                Image(systemName: PanelIcon.symbol(choice.icon)).foregroundStyle(.tint)
+                Image(systemName: choice.symbol).foregroundStyle(.tint)
             } else {
                 ProgressView()
             }
-            Text(ready ? "Tap a spot for the new \(choice.label)" : "Finding spots")
+            Text(!ready ? "Finding spots" : anywhere ? "Tap anywhere" : "Tap a spot for the new \(choice.label)")
                 .font(.subheadline.weight(.medium))
                 .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            if ready {
+                Toggle("Place anywhere", systemImage: "hand.point.up.left", isOn: $anywhere)
+                    .toggleStyle(.button)
+                    .labelStyle(.iconOnly)
+                if let takeArea {
+                    Toggle("Area around it", systemImage: "rectangle.dashed", isOn: takeArea)
+                        .toggleStyle(.button)
+                        .labelStyle(.iconOnly)
+                }
+            }
             Button("Cancel", role: .cancel, action: cancel)
                 .buttonStyle(.glass)
         }
@@ -988,10 +1119,29 @@ final class MapTouch {
     private(set) var carried: Set<String> = []
     /// How far, in map points.
     private(set) var movedBy = CGSize.zero
+    /// The area being sized and the size it has under the finger.
+    private(set) var sizing: Sizing?
     /// A connection being dragged out of a handle or a port.
     var linking: Linking?
     /// What a dragged connection is over.
     var hovered: RelationEnd?
+
+    struct Sizing: Equatable {
+        let id: String
+        var rect: CanvasRect
+    }
+
+    func size(_ id: String, to rect: CanvasRect) {
+        sizing = Sizing(id: id, rect: rect)
+    }
+
+    /// An area as the finger has it.
+    func shown(_ area: CanvasModel.Area) -> CanvasModel.Area {
+        guard let sizing, sizing.id == area.id else { return area }
+        var area = area
+        area.rect = sizing.rect
+        return area
+    }
 
     struct Linking: Equatable {
         let from: RelationEnd
@@ -1000,6 +1150,7 @@ final class MapTouch {
     }
 
     func lift(_ id: String, carrying: Set<String> = []) {
+        sizing = nil
         moving = id
         carried = carrying
         movedBy = .zero
@@ -1013,6 +1164,7 @@ final class MapTouch {
         moving = nil
         carried = []
         movedBy = .zero
+        sizing = nil
     }
 
     /// How far a node, note, skill or area is moved; asking about one not moving
@@ -1067,6 +1219,8 @@ struct MapScroll<Content: View>: UIViewControllerRepresentable {
     let tapped: (CGPoint, MapLayout) -> Void
     /// A node, note, skill or area dropped `by` map points away.
     let moved: (MapItem, CGSize, MapLayout) -> Void
+    /// An area's corner dropped, and the size it gives.
+    let sized: (CanvasModel.Area, CanvasRect) -> Void
     /// A connection dragged from one end onto another.
     let linked: (RelationEnd, RelationEnd) -> Void
     /// The part of the canvas on screen, once scrolling stops.
@@ -1090,6 +1244,7 @@ struct MapScroll<Content: View>: UIViewControllerRepresentable {
         controller.linkable = linkable
         controller.tapped = tapped
         controller.moved = moved
+        controller.sized = sized
         controller.linked = linked
         controller.settled = settled
         controller.content = { AnyView(content($0)) }
@@ -1118,6 +1273,7 @@ final class MapScrollController: UIViewController, UIScrollViewDelegate, UIGestu
     var linkable: (RelationEnd) -> Bool = { _ in false }
     var tapped: (CGPoint, MapLayout) -> Void = { _, _ in }
     var moved: (MapItem, CGSize, MapLayout) -> Void = { _, _, _ in }
+    var sized: (CanvasModel.Area, CanvasRect) -> Void = { _, _ in }
     var linked: (RelationEnd, RelationEnd) -> Void = { _, _ in }
     var settled: (CGRect) -> Void = { _ in }
     var content: (MapLayout) -> AnyView = { _ in AnyView(EmptyView()) }
@@ -1142,6 +1298,8 @@ final class MapScrollController: UIViewController, UIScrollViewDelegate, UIGestu
     private var grabbed: (item: MapItem, start: CGPoint)?
     /// What a connection is dragged out of.
     private var linkFrom: RelationEnd?
+    /// The area corner being dragged and where the finger took it.
+    private var cornerFrom: (area: CanvasModel.Area, corner: CanvasModel.AreaCorner, start: CGPoint)?
     /// The last fit zoomed to.
     private var fitted: UUID?
 
@@ -1427,9 +1585,9 @@ final class MapScrollController: UIViewController, UIScrollViewDelegate, UIGestu
         guard let layout, scrollView.zoomScale == 1 else { return false }
         let point = event.location(in: host.view)
         if placing { return recognizer === tap }
-        let onHandle = handle(at: point, in: layout) != nil
+        let onHandle = handle(at: point, in: layout) != nil || layout.corner(at: point) != nil
         if recognizer === link { return onHandle }
-        // Tap and press: a card, a canvas item or an area's header, but not a
+        // Tap and press: a card, a canvas item or an area, but not a
         // handle or a menu.
         guard !onHandle, let item = layout.item(at: point) else { return false }
         return !layout.menu(item).contains(point)
@@ -1498,12 +1656,20 @@ final class MapScrollController: UIViewController, UIScrollViewDelegate, UIGestu
         let point = recognizer.location(in: host.view)
         switch recognizer.state {
         case .began:
-            guard let end = handle(at: point, in: layout) else { return }
+            guard let end = handle(at: point, in: layout) else {
+                guard let (area, corner) = layout.corner(at: point) else { return }
+                cornerFrom = (area, corner, point)
+                takeOver()
+                lift.impactOccurred(intensity: 0.6)
+                touch.size(area.id, to: area.rect)
+                return
+            }
             linkFrom = end
             takeOver()
             lift.impactOccurred(intensity: 0.6)
             touch.linking = MapTouch.Linking(from: end, point: point)
         case .changed:
+            if let next = cornerRect(at: point, in: layout) { return touch.size(next.area.id, to: next.rect) }
             guard let from = linkFrom else { return }
             touch.linking = MapTouch.Linking(from: from, point: point)
             let over = target(at: point, from: from, in: layout)
@@ -1512,12 +1678,30 @@ final class MapScrollController: UIViewController, UIScrollViewDelegate, UIGestu
                 if over != nil { tick.selectionChanged() }
             }
         case .ended:
+            if let next = cornerRect(at: point, in: layout) {
+                cornerFrom = nil
+                if next.rect == next.area.rect { return touch.endMove() }
+                touch.size(next.area.id, to: next.rect)
+                return sized(next.area, next.rect)
+            }
             let from = linkFrom
             endLink()
             if let from, let to = target(at: point, from: from, in: layout) { linked(from, to) }
         default:
+            if cornerFrom != nil {
+                cornerFrom = nil
+                touch.endMove()
+            }
             endLink()
         }
+    }
+
+    /// The area whose corner is dragged, with the size a finger at a map
+    /// point gives it.
+    private func cornerRect(at point: CGPoint, in layout: MapLayout) -> (area: CanvasModel.Area, rect: CanvasRect)? {
+        guard let from = cornerFrom else { return nil }
+        let by = CGSize(width: (point.x - from.start.x) / layout.scale, height: (point.y - from.start.y) / layout.scale)
+        return (from.area, from.area.rect.dragging(from.corner, by: by))
     }
 
     private func endLink() {
@@ -1527,8 +1711,7 @@ final class MapScrollController: UIViewController, UIScrollViewDelegate, UIGestu
     }
 }
 
-/// What a finger can take on the map: a tile, a note, a skill, or an area by its
-/// header.
+/// What a finger can take on the map: a tile, a note, a skill or an area.
 enum MapItem {
     case node(CanvasModel.Node)
     case note(CanvasModel.Note)
@@ -1678,6 +1861,26 @@ struct MapLayout {
         return notes.last { holds(frame(canvas: $0.rect.rect), TileMetrics.noteMenu) }.map { .note($0.id) }
     }
 
+    /// The corners a finger can size an area by: one, while both would lie
+    /// under the same finger.
+    func corners(_ area: CanvasModel.Area) -> [CanvasModel.AreaCorner] {
+        area.rect.width * scale >= 88 ? CanvasModel.AreaCorner.allCases : [.right]
+    }
+
+    /// The area corner a finger at a map point means, where no card is.
+    func corner(at point: CGPoint) -> (CanvasModel.Area, CanvasModel.AreaCorner)? {
+        guard node(at: point) == nil,
+              !notes.contains(where: { frame(canvas: $0.rect.rect).contains(point) }),
+              !skills.contains(where: { frame(canvas: $0.rect.rect).contains(point) }) else { return nil }
+        for area in areas.reversed() {
+            let frame = frame(canvas: area.rect.rect)
+            for corner in corners(area) where hypot((corner == .left ? frame.minX : frame.maxX) - point.x, frame.maxY - point.y) <= 22 {
+                return (area, corner)
+            }
+        }
+        return nil
+    }
+
     /// What a connection dropped at a map point ends at: a port before the
     /// tile or note there.
     func end(at point: CGPoint) -> RelationEnd? {
@@ -1717,13 +1920,13 @@ struct MapLayout {
         nodes.last { frame($0).contains(point) }
     }
 
-    /// What a finger takes at a map point: a tile over a note over an area's
-    /// header, a nested area's over the one around it.
+    /// What a finger takes at a map point: a tile over a note over an area, by
+    /// its header or its floor, a nested one over the one around it.
     func item(at point: CGPoint) -> MapItem? {
         if let node = node(at: point) { return .node(node) }
         if let note = notes.last(where: { frame(canvas: $0.rect.rect).contains(point) }) { return .note(note) }
         if let skill = skills.last(where: { frame(canvas: $0.rect.rect).contains(point) }) { return .skill(skill) }
-        return areas.last { header($0).contains(point) }.map { .area($0) }
+        return areas.last { header($0).contains(point) || frame(canvas: $0.rect.rect).contains(point) }.map { .area($0) }
     }
 
     /// What moving an area takes along, as the core decides it
@@ -1896,7 +2099,7 @@ struct CanvasPanelView: View {
     let workspaceId: String
     let panel: Panel
     @State private var center: CGPoint?
-    @State private var placing: PanelChoice?
+    @State private var placing: Placing?
     @State private var editingNote: String?
 
     var body: some View {
@@ -1907,16 +2110,87 @@ struct CanvasPanelView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                NewPanelMenu(workspaceId: workspaceId, placement: Placement(canvasPanelId: panel.id, point: center), pick: { placing = $0 }, noted: { editingNote = $0 })
+                NewPanelMenu(workspaceId: workspaceId, placement: Placement(canvasPanelId: panel.id, point: center), pick: { placing = $0 })
             }
         }
     }
 }
 
-/// `+`: a new panel in the place on screen. On a canvas, `pick` places it
-/// there; otherwise it opens once made, or goes to `opened`. On a canvas it
-/// also adds a note (then `noted`, which edits it) or an area in the middle
-/// of the screen.
+/// What is new on a canvas while the person picks its spot.
+enum Placing: Equatable {
+    case panel(PanelChoice)
+    case note, area
+    /// A new agent: its spot first, then its chat.
+    case agent
+    /// A panel another one opens, which waits for the spot.
+    case link(SpotRequest)
+
+    var sourcePanelId: String? {
+        if case .link(let request) = self { request.sourcePanelId } else { nil }
+    }
+
+    var label: String {
+        switch self {
+        case .panel(let choice): choice.label
+        case .note: "note"
+        case .area: "area"
+        case .agent: "agent"
+        case .link(let request): request.label
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .panel(let choice): PanelIcon.symbol(choice.icon)
+        case .note: "note.text"
+        case .area: "rectangle.dashed"
+        case .agent: "square.and.pencil"
+        case .link(let request): PanelIcon.symbol(request.icon)
+        }
+    }
+
+    /// The core's `PlacementSubject`; an agent runs in a terminal.
+    var subject: [String: String] {
+        switch self {
+        case .panel(let choice): ["kind": "panel", "type": choice.type]
+        case .note: ["kind": "note"]
+        case .area: ["kind": "area"]
+        case .agent: ["kind": "panel", "type": "terminal"]
+        case .link(let request): ["kind": "panel", "type": request.panelType]
+        }
+    }
+}
+
+/// The canvas's map over the screen a link was tapped on, to pick the new
+/// panel's spot.
+struct SpotRequestSheet: View {
+    @Environment(CoreHost.self) private var core
+    let request: SpotRequest
+    @State private var center: CGPoint?
+    @State private var placing: Placing?
+    @State private var editingNote: String?
+
+    init(request: SpotRequest) {
+        self.request = request
+        _placing = State(initialValue: .link(request))
+    }
+
+    var body: some View {
+        NavigationStack {
+            if let panel = core.workspace(request.workspaceId)?.panels?.first(where: { $0.id == request.canvasPanelId }) {
+                PlaceHost(workspaceId: request.workspaceId) { actions in
+                    CanvasPlace(workspaceId: request.workspaceId, canvasPanel: panel, actions: actions, center: $center, placing: $placing, editingNote: $editingNote)
+                }
+                .navigationTitle(panel.title)
+                .navigationBarTitleDisplayMode(.inline)
+            }
+        }
+    }
+}
+
+/// `+`: a new panel in the place on screen. On a canvas, `pick` places it,
+/// a note or an area there; otherwise it opens once made, or goes to
+/// `opened`. On a canvas it also adds a skill in the middle of the screen.
 struct NewPanelMenu: View {
     @Environment(CoreHost.self) private var core
     @Environment(\.navigate) private var navigate
@@ -1926,55 +2200,38 @@ struct NewPanelMenu: View {
     /// Shows a new panel in place of opening it.
     var opened: ((String) -> Void)?
     /// Places a picked type on the canvas, in place of making it here.
-    var pick: ((PanelChoice) -> Void)?
-    /// A new note on the canvas.
-    var noted: ((String) -> Void)?
+    var pick: ((Placing) -> Void)?
     @State private var choices: [PanelChoice] = []
+    @State private var pickingSkill = false
 
     var body: some View {
         Menu {
             ForEach(choices.filter { placement == nil || $0.canvas }) { choice in
                 Button(choice.label, systemImage: PanelIcon.symbol(choice.icon)) {
-                    if let pick { pick(choice) } else { add(choice) }
+                    if let pick { pick(.panel(choice)) } else { add(choice) }
                 }
             }
             if let placement, let canvasId = canvasId(placement) {
                 Section {
-                    Button("New Note", systemImage: "note.text") { addNote(canvasId, at: placement.point) }
-                    Button("New Area", systemImage: "rectangle.dashed") { addArea(canvasId, at: placement.point) }
+                    Button("New Note", systemImage: "note.text") { pick?(.note) }
+                    Button("New Area", systemImage: "rectangle.dashed") { pick?(.area) }
+                    Button("Add Skill", systemImage: "puzzlepiece.extension") { pickingSkill = true }
                 }
             }
         } label: {
             Label("New Panel", systemImage: "plus")
         }
         .task { choices = await core.panelChoices("panel.creatable", ["workspaceId": workspaceId]) }
+        .sheet(isPresented: $pickingSkill) {
+            if let placement, let canvasId = canvasId(placement) {
+                SkillPicker(workspaceId: workspaceId, target: .canvas(id: canvasId, center: placement.point ?? .zero))
+            }
+        }
     }
 
     /// The canvas the placement's canvas panel shows.
     private func canvasId(_ placement: Placement) -> String? {
         core.workspace(workspaceId)?.panels?.first { $0.id == placement.canvasPanelId }?.canvas?.id
-    }
-
-    /// A canvas point as the core takes it; the core centres the new item
-    /// on it.
-    private static func point(_ center: CGPoint?) -> [String: CGFloat] {
-        let center = center ?? .zero
-        return ["x": center.x.rounded(), "y": center.y.rounded()]
-    }
-
-    private func addNote(_ canvasId: String, at center: CGPoint?) {
-        Task {
-            let params: [String: Any] = ["workspaceId": workspaceId, "canvasId": canvasId, "center": Self.point(center), "text": ""]
-            let id = (try? await core.call("canvas.addNote", params, as: String?.self)) ?? nil
-            if let id { noted?(id) }
-        }
-    }
-
-    private func addArea(_ canvasId: String, at center: CGPoint?) {
-        Task {
-            let params: [String: Any] = ["workspaceId": workspaceId, "canvasId": canvasId, "center": Self.point(center)]
-            _ = try? await core.call("canvas.addArea", params, as: String?.self)
-        }
     }
 
     private func add(_ choice: PanelChoice) {

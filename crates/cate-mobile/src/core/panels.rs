@@ -1,11 +1,11 @@
 //! The panels of a workspace as the app lists them (`MobilePanel`), its
 //! checkouts (`MobileWorktree`) and who else is in it.
 
-use super::workspaces::Contents;
+use super::{map, workspaces::Contents};
 use cate_client::{name_at, worktree_name};
 use cate_model::{
     BROWSER_NEW_TAB_URL, BrowserPanelState, Document, PanelDefinition, PanelId, PanelKind,
-    PanelRegistry, WorktreeId, is_workspace_folder, theme::ANSI_KEYS,
+    PanelRegistry, WorktreeId, is_workspace_folder,
 };
 use cate_protocol::{presence_rpc::Attention, repository_rpc::Checkouts};
 use serde::Serialize;
@@ -21,12 +21,9 @@ pub(super) struct Panel {
     icon: &'static str,
     title: String,
     on_canvas: Option<String>,
-    canvas: Option<()>,
-    relatable: bool,
-    execution: bool,
-    context_mode: &'static str,
-    context_mode_label: &'static str,
-    connected: [(); 0],
+    canvas: Option<map::Canvas>,
+    #[serde(flatten)]
+    part: map::Part,
     detail: Option<String>,
     worktree_id: Option<String>,
     switches_worktree: bool,
@@ -116,12 +113,11 @@ pub(super) fn listed(
                     record.title.clone()
                 },
                 on_canvas,
-                canvas: None,
-                relatable: false,
-                execution: false,
-                context_mode: "auto",
-                context_mode_label: "Auto",
-                connected: [],
+                canvas: record
+                    .canvas
+                    .as_ref()
+                    .and_then(|canvas| map::canvas(document, canvas, theme)),
+                part: map::part(document, id, record),
                 detail: detail(document, record, root),
                 worktree_id: worktree_of(document, id, root)
                     .filter(|id| worktrees.iter().any(|worktree| worktree.id == *id)),
@@ -156,13 +152,8 @@ fn worktrees(document: &Document, root: &str, git: &Checkouts, theme: &Value) ->
     if linked.is_empty() || root.is_empty() {
         return Vec::new();
     }
-    let color = |checkout| {
-        let key = document.checkout_color(checkout, Some(root))?;
-        match ANSI_KEYS.iter().position(|ansi| *ansi == key) {
-            Some(index) => theme["ansi"][index].as_str().map(str::to_owned),
-            None => super::theme::hex(key).filter(|_| key.starts_with('#')),
-        }
-    };
+    let color =
+        |checkout| super::theme::color(theme, document.checkout_color(checkout, Some(root))?);
     let primary = Worktree {
         id: checkout_id(document, None, root),
         label: name_at(document, root, git),

@@ -2,8 +2,15 @@
 //! another checkout and pick what a surface becomes. Questions and words are
 //! Electron's `client/host` as the phone shows them.
 
-use super::{ask::Workspace, bridge::Bridge};
-use cate_client::{close_message, describe_losses, switch_question, unsaved_switch_question};
+use super::{
+    ask::Workspace,
+    bridge::Bridge,
+    map_ops::MapAction,
+    spots::{self, Placement},
+};
+use cate_client::{
+    close_message, describe_losses, goes_along, switch_question, unsaved_switch_question,
+};
 use cate_model::{
     Batch, Discard, Document, NewPanelIds, Operation, PanelId, PanelKind, PlacementTarget, Point,
     Rect, WorktreeId, canvas, is_workspace_folder,
@@ -11,35 +18,12 @@ use cate_model::{
 use cate_protocol::{
     CloseBlocker, ClosingWork,
     document_rpc::{ClosePreparation, DocumentRpcResult, PrepareClose},
+    external_api::TerminalResource,
     repository_rpc::{MoveEditor, MoveEditorOutcome, MoveEditorRequest},
 };
-use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::sync::Arc;
-
-/// `MobilePlacement`.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct Placement {
-    canvas_panel_id: String,
-    point: Option<At>,
-    spot: Option<AppRect>,
-}
-
-#[derive(Deserialize, Clone, Copy)]
-struct At {
-    x: f64,
-    y: f64,
-}
-
-#[derive(Deserialize, Clone, Copy)]
-struct AppRect {
-    x: f64,
-    y: f64,
-    width: f64,
-    height: f64,
-}
 
 pub(super) enum PanelAction {
     Create {
@@ -57,6 +41,7 @@ pub(super) enum PanelAction {
         panel: String,
         kind: PanelKind,
     },
+    Map(MapAction),
 }
 
 /// The open workspace an action works on.
@@ -65,6 +50,10 @@ pub(super) struct Open {
     pub(super) document: Arc<Document>,
     pub(super) root: String,
     pub(super) bridge: Bridge,
+    /// This device's name, which writes its notes.
+    pub(super) device: String,
+    /// The agent in each panel that runs one.
+    pub(super) agents: BTreeMap<PanelId, TerminalResource>,
 }
 
 pub(super) async fn run(open: Open, action: PanelAction) -> Result<Value, String> {
@@ -78,23 +67,24 @@ pub(super) async fn run(open: Open, action: PanelAction) -> Result<Value, String
             })
         }
         PanelAction::PickSurface { panel, kind } => Ok(json!(open.pick(&panel, kind).await)),
+        PanelAction::Map(action) => open.map(action).await,
     }
 }
 
-fn nonce() -> Option<u128> {
+pub(super) fn nonce() -> Option<u128> {
     let mut bytes = [0; 16];
     cate_foundation::fill_random(&mut bytes).ok()?;
     Some(u128::from_le_bytes(bytes))
 }
 
-fn one(operation: Operation, discard: BTreeMap<PanelId, Discard>) -> Batch {
+pub(super) fn one(operation: Operation, discard: BTreeMap<PanelId, Discard>) -> Batch {
     Batch {
         operations: vec![operation],
         discard,
     }
 }
 
-fn discarded(blockers: Vec<CloseBlocker>) -> BTreeMap<PanelId, Discard> {
+pub(super) fn discarded(blockers: Vec<CloseBlocker>) -> BTreeMap<PanelId, Discard> {
     blockers
         .into_iter()
         .map(|blocker| (blocker.panel, Discard::Work(blocker.stamp)))
@@ -123,13 +113,8 @@ fn target(
     };
     let size = definition.default_size;
     let space = document.canvas_space(canvas_id);
-    let rect = match (placement.spot, placement.point) {
-        (Some(spot), _) => Rect {
-            x: spot.x,
-            y: spot.y,
-            width: spot.width,
-            height: spot.height,
-        },
+    let rect = match (&placement.spot, placement.point) {
+        (Some(spot), _) => spot.rect.into(),
         (None, Some(point)) => {
             let origin = Point {
                 x: point.x - size.width / 2.0,
@@ -167,6 +152,7 @@ impl Open {
             }
             _ => None,
         };
+        let (mut operations, after) = self.room(placement.as_ref());
         let near = placement
             .and_then(|placement| PanelId::new(placement.canvas_panel_id).ok())
             .and_then(|near| document.panels.get(&near)?.worktree.clone());
@@ -177,11 +163,43 @@ impl Open {
             panel,
             target,
         };
-        let taken = self.workspace.submit(one(create, BTreeMap::new())).await;
-        taken.then_some(id)
+        operations.push(create);
+        operations.extend(after);
+        self.submit(operations).await.then_some(id)
     }
 
-    async fn losses(&self, panels: Vec<PanelId>) -> Result<Vec<CloseBlocker>, String> {
+    pub(super) async fn submit(&self, operations: Vec<Operation>) -> bool {
+        let batch = Batch {
+            operations,
+            discard: BTreeMap::new(),
+        };
+        self.workspace.submit(batch).await
+    }
+
+    /// What goes with a picked spot: the room its areas make before the new
+    /// thing, and the area the person took around it after.
+    pub(super) fn room(
+        &self,
+        placement: Option<&Placement>,
+    ) -> (Vec<Operation>, Option<Operation>) {
+        let shown = placement.and_then(|placement| {
+            let canvas = spots::canvas_of(&self.document, &placement.canvas_panel_id)?;
+            Some((placement, canvas, placement.spot.as_ref()?))
+        });
+        let Some((placement, canvas, spot)) = shown else {
+            return (Vec::new(), None);
+        };
+        let grows = spot
+            .grows
+            .as_ref()
+            .map_or_else(Vec::new, |grows| grows.regions());
+        let room = self.document.growth_changes(canvas, &grows);
+        let area = spot.area.filter(|_| placement.take_area);
+        let area = area.and_then(|rect| self.new_area(canvas, rect.into()));
+        (room, area)
+    }
+
+    pub(super) async fn losses(&self, panels: Vec<PanelId>) -> Result<Vec<CloseBlocker>, String> {
         let preparation = ClosePreparation { panels };
         match self.workspace.call::<PrepareClose>(&preparation).await? {
             DocumentRpcResult::Value(blockers) => Ok(blockers),
@@ -190,7 +208,7 @@ impl Open {
         }
     }
 
-    async fn confirm(&self, question: Value) -> bool {
+    pub(super) async fn confirm(&self, question: Value) -> bool {
         self.bridge
             .ask("app.confirm", question)
             .await
@@ -275,7 +293,7 @@ impl Open {
 
     /// Moves a panel to the checkout `picked`, asking when that would stop
     /// what runs in it.
-    async fn set_worktree(&self, panel: &str, picked: &str) -> Result<(), String> {
+    pub(super) async fn set_worktree(&self, panel: &str, picked: &str) -> Result<(), String> {
         let id = PanelId::new(panel).map_err(|error| error.to_string())?;
         let Some(record) = self.document.panels.get(&id) else {
             return Ok(());
@@ -303,13 +321,10 @@ impl Open {
             return Ok(());
         }
         if record.kind == PanelKind::Editor {
-            return self.move_editor(id, worktree).await;
+            return self.move_editor(id, worktree, false).await;
         }
         let blockers = self.losses(vec![id.clone()]).await?;
-        // An agent at its prompt goes along without a question.
-        let quiet = blockers.iter().all(|blocker| {
-            matches!(&blocker.work, ClosingWork::Program { agent: Some(agent), .. } if agent.ready)
-        });
+        let quiet = blockers.iter().all(goes_along);
         if blockers.is_empty() {
             self.workspace.submit(one(rebind, BTreeMap::new())).await;
             return Ok(());
@@ -334,16 +349,17 @@ impl Open {
     }
 
     /// The runtime moves an Editor, with its text.
-    async fn move_editor(
+    pub(super) async fn move_editor(
         &self,
         panel: PanelId,
         worktree: Option<WorktreeId>,
+        discard: bool,
     ) -> Result<(), String> {
         let title = self.title(&panel);
         let mut request = MoveEditorRequest {
             panel,
             worktree,
-            discard: false,
+            discard,
         };
         let outcome = self.workspace.call::<MoveEditor>(&request).await?;
         if outcome == MoveEditorOutcome::Unsaved {

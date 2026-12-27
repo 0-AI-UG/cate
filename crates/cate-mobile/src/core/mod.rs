@@ -7,9 +7,13 @@ mod ask;
 mod bridge;
 mod computers;
 mod device;
+mod map;
+mod map_ops;
 mod panel_ops;
 mod panels;
 mod session;
+mod skills;
+mod spots;
 mod state;
 mod theme;
 mod words;
@@ -19,6 +23,7 @@ use actions::Action;
 use agents::Agents;
 use bridge::{Bridge, Pending};
 use cate_client::{computer_of, id_on_computer, remove_warning, workspace_id_on};
+use cate_protocol::external_api::TerminalResource;
 use cate_protocol::runtime_rpc::KeepAwake;
 use cate_protocol::{ClientDeclaration, rendezvous::ConnectService};
 use computers::{Dialer, Machines, Update};
@@ -199,6 +204,8 @@ struct App {
     machines: Machines,
     workspaces: Workspaces,
     agents: Agents,
+    /// This device's name.
+    device: String,
     /// Tapped pushes waiting for their workspace to be named: call and id.
     pushed_for: Vec<(u64, String)>,
     /// The state last pushed; one that did not change is not pushed again.
@@ -216,7 +223,7 @@ impl App {
         let settings = device::settings(&bridge).await?;
         let declaration = ClientDeclaration {
             public_key: identity.tls.public_key().to_vec(),
-            name: info.device,
+            name: info.device.clone(),
             features: info.features,
         };
         if !declaration.valid() {
@@ -237,6 +244,7 @@ impl App {
             machines,
             workspaces: Workspaces::default(),
             agents: Agents::new(bridge.clone()),
+            device: info.device,
             pushed_for: Vec::new(),
             bridge,
             pushed: String::new(),
@@ -318,6 +326,11 @@ impl App {
                     Action::Remove { workspace }
                 };
                 (computer, action)
+            }
+            method if map_ops::METHODS.contains(&method) => {
+                let (workspace, action) = map_ops::parse(method, params)?;
+                self.change_panels(call.id, &workspace, PanelAction::Map(action));
+                return Ok(true);
             }
             "panel.create" => {
                 let create: CreatePanel = parse(method, params)?;
@@ -403,10 +416,23 @@ impl App {
     /// Runs it in a task, which answers the call: it may ask the person.
     fn change_panels(&mut self, call: u64, workspace: &str, action: PanelAction) {
         let open = self.workspaces.ask(workspace).and_then(|connection| {
+            let contents = self.workspaces.contents(workspace)?;
+            let entries = contents.activity.iter();
+            let entries = entries.flat_map(|known| &known.activity.entries);
             Some(panel_ops::Open {
-                document: self.workspaces.contents(workspace)?.document.clone()?,
+                document: contents.document.clone()?,
+                agents: entries
+                    .map(|entry| {
+                        let agent = TerminalResource {
+                            session: entry.session.clone(),
+                            terminal: entry.terminal,
+                        };
+                        (entry.session.panel.clone(), agent)
+                    })
+                    .collect(),
                 root: self.machines.list().get(workspace)?.root,
                 bridge: self.bridge.clone(),
+                device: self.device.clone(),
                 workspace: connection,
             })
         });
@@ -422,6 +448,10 @@ impl App {
                 closes: None,
             });
         });
+    }
+
+    fn document(&self, workspace: &str) -> Option<std::sync::Arc<cate_model::Document>> {
+        self.workspaces.contents(workspace)?.document.clone()
     }
 
     fn forget_warning(&mut self, call: u64, computer: &str) {
@@ -528,6 +558,28 @@ impl App {
                 Ok(Value::Null)
             }
             "panel.creatable" => Ok(json!(panels::choices(false))),
+            "canvas.plan" => {
+                let ask = parse::<PlanSpot>(method, params)?;
+                let document = self.document(&ask.workspace_id);
+                Ok(json!(document.and_then(|document| spots::plan(
+                    &document,
+                    &ask.canvas_panel_id,
+                    &ask.subject,
+                    ask.visible.into(),
+                    ask.source_panel_id.as_deref(),
+                ))))
+            }
+            "canvas.freeSpot" => {
+                let ask = parse::<FreeSpot>(method, params)?;
+                let document = self.document(&ask.workspace_id);
+                Ok(json!(document.and_then(|document| spots::free_spot(
+                    &document,
+                    &ask.canvas_panel_id,
+                    &ask.subject,
+                    ask.point,
+                    ask.source_panel_id.as_deref(),
+                ))))
+            }
             "surface.choices" => {
                 let one: Panel = parse(method, params)?;
                 let document = self
@@ -650,7 +702,7 @@ struct CreatePanel {
     workspace_id: String,
     #[serde(rename = "type")]
     kind: String,
-    placement: Option<panel_ops::Placement>,
+    placement: Option<spots::Placement>,
 }
 
 #[derive(Deserialize)]
@@ -658,6 +710,26 @@ struct CreatePanel {
 struct Panel {
     workspace_id: String,
     panel_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PlanSpot {
+    workspace_id: String,
+    canvas_panel_id: String,
+    subject: spots::Subject,
+    visible: map::AppRect,
+    source_panel_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FreeSpot {
+    workspace_id: String,
+    canvas_panel_id: String,
+    subject: spots::Subject,
+    point: cate_model::Point,
+    source_panel_id: Option<String>,
 }
 
 #[derive(Deserialize)]

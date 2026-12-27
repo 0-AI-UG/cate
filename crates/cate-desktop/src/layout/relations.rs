@@ -1,5 +1,5 @@
 use super::{CanvasViewport, center};
-use cate_model::canvas::{ConnectionCurve, PAIR_BEND, beside, normal, opposite};
+use cate_model::canvas::{ConnectionCurve, beside, normal, opposite};
 use cate_model::{
     Canvas, CanvasItemId, Dock, DockId, Document, NodeId, PanelId, PanelSize, Point, Rect,
     Relation, RelationEnd, RelationId, Side,
@@ -98,12 +98,10 @@ impl CanvasViewport {
             if from_end == to_end {
                 continue;
             }
-            let Some(mut curve) = self.connection(from, to, relation) else {
+            let paired = ways.contains(&(to_end, from_end));
+            let Some(curve) = self.connection(from, to, relation, paired) else {
                 continue;
             };
-            if relation.waypoint.is_none() && ways.contains(&(to_end, from_end)) {
-                curve.pass_beside(PAIR_BEND * self.zoom);
-            }
             if curve.meets(self.width, self.height) {
                 let relation = CanvasRelation {
                     id,
@@ -130,12 +128,18 @@ impl CanvasViewport {
         }
     }
 
-    fn connection(self, from: Rect, to: Rect, relation: &Relation) -> Option<ConnectionCurve> {
+    fn connection(
+        self,
+        from: Rect,
+        to: Rect,
+        relation: &Relation,
+        paired: bool,
+    ) -> Option<ConnectionCurve> {
         let project = |at| {
             let point = self.canvas_to_screen(at)?;
             Some(self.drawable(point))
         };
-        ConnectionCurve::between(from, to, relation, project, self.zoom)
+        ConnectionCurve::drawn(from, to, relation, paired, project, self.zoom)
     }
 }
 
@@ -556,6 +560,7 @@ mod tests {
                 node("first", 0.0, &["a"]).1.rect,
                 node("second", 100.0, &["b"]).1.rect,
                 &relation,
+                false,
             )
             .unwrap();
         assert_eq!(curve.start, Point { x: 60.0, y: 120.0 });
@@ -578,7 +583,7 @@ mod tests {
         let second = node("second", 20.0, &["b"]).1;
         assert!(
             viewport
-                .connection(first.rect, second.rect, &relation("b"))
+                .connection(first.rect, second.rect, &relation("b"), false)
                 .is_none()
         );
     }

@@ -227,6 +227,16 @@ impl CanvasItemPatch {
 }
 
 impl Canvas {
+    /// A new area at `rect`, over those alike that are there.
+    pub fn new_area(&self, rect: Rect) -> CanvasArea {
+        CanvasArea {
+            rect,
+            title: "New area".into(),
+            worktree: None,
+            creation: self.next_area_creation(),
+        }
+    }
+
     /// The creation index for the next area on this canvas.
     pub fn next_area_creation(&self) -> u64 {
         let newest = self.areas.values().map(|area| area.creation).max();

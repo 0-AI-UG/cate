@@ -67,9 +67,18 @@ impl Default for Choice {
     }
 }
 
+/// A worktree color's key in the app's theme: an ANSI color's name, or a
+/// `#` color of its own.
+pub(super) fn color(theme: &Value, key: &str) -> Option<String> {
+    match ANSI_KEYS.iter().position(|ansi| *ansi == key) {
+        Some(index) => theme["ansi"][index].as_str().map(str::to_owned),
+        None => hex(key).filter(|_| key.starts_with('#')),
+    }
+}
+
 /// A theme color (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `rgba()`
 /// or an `r g b` triple) as `#rrggbbaa`; `None` for anything else.
-pub(super) fn hex(value: &str) -> Option<String> {
+fn hex(value: &str) -> Option<String> {
     let text = value.trim().to_ascii_lowercase();
     if let Some(digits) = text.strip_prefix('#') {
         if !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
