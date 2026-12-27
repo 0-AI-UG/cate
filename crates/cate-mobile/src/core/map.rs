@@ -6,12 +6,12 @@ use cate_model::{
     canvas::ConnectionCurve,
     relations::{RelationContextMode, context_sources},
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
 /// `MobileCanvasRect`.
-#[derive(Serialize, Clone, Copy)]
+#[derive(Serialize, Deserialize, Clone, Copy)]
 pub(super) struct AppRect {
     x: f64,
     y: f64,
@@ -21,6 +21,17 @@ pub(super) struct AppRect {
 
 impl From<Rect> for AppRect {
     fn from(rect: Rect) -> Self {
+        Self {
+            x: rect.x,
+            y: rect.y,
+            width: rect.width,
+            height: rect.height,
+        }
+    }
+}
+
+impl From<AppRect> for Rect {
+    fn from(rect: AppRect) -> Self {
         Self {
             x: rect.x,
             y: rect.y,

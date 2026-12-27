@@ -12,6 +12,7 @@ mod map_ops;
 mod panel_ops;
 mod panels;
 mod session;
+mod spots;
 mod state;
 mod theme;
 mod words;
@@ -202,6 +203,8 @@ struct App {
     machines: Machines,
     workspaces: Workspaces,
     agents: Agents,
+    /// This device's name.
+    device: String,
     /// Tapped pushes waiting for their workspace to be named: call and id.
     pushed_for: Vec<(u64, String)>,
     /// The state last pushed; one that did not change is not pushed again.
@@ -219,7 +222,7 @@ impl App {
         let settings = device::settings(&bridge).await?;
         let declaration = ClientDeclaration {
             public_key: identity.tls.public_key().to_vec(),
-            name: info.device,
+            name: info.device.clone(),
             features: info.features,
         };
         if !declaration.valid() {
@@ -240,6 +243,7 @@ impl App {
             machines,
             workspaces: Workspaces::default(),
             agents: Agents::new(bridge.clone()),
+            device: info.device,
             pushed_for: Vec::new(),
             bridge,
             pushed: String::new(),
@@ -427,6 +431,7 @@ impl App {
                     .collect(),
                 root: self.machines.list().get(workspace)?.root,
                 bridge: self.bridge.clone(),
+                device: self.device.clone(),
                 workspace: connection,
             })
         });
@@ -442,6 +447,10 @@ impl App {
                 closes: None,
             });
         });
+    }
+
+    fn document(&self, workspace: &str) -> Option<std::sync::Arc<cate_model::Document>> {
+        self.workspaces.contents(workspace)?.document.clone()
     }
 
     fn forget_warning(&mut self, call: u64, computer: &str) {
@@ -548,6 +557,28 @@ impl App {
                 Ok(Value::Null)
             }
             "panel.creatable" => Ok(json!(panels::choices(false))),
+            "canvas.plan" => {
+                let ask = parse::<PlanSpot>(method, params)?;
+                let document = self.document(&ask.workspace_id);
+                Ok(json!(document.and_then(|document| spots::plan(
+                    &document,
+                    &ask.canvas_panel_id,
+                    &ask.subject,
+                    ask.visible.into(),
+                    ask.source_panel_id.as_deref(),
+                ))))
+            }
+            "canvas.freeSpot" => {
+                let ask = parse::<FreeSpot>(method, params)?;
+                let document = self.document(&ask.workspace_id);
+                Ok(json!(document.and_then(|document| spots::free_spot(
+                    &document,
+                    &ask.canvas_panel_id,
+                    &ask.subject,
+                    ask.point,
+                    ask.source_panel_id.as_deref(),
+                ))))
+            }
             "surface.choices" => {
                 let one: Panel = parse(method, params)?;
                 let document = self
@@ -670,7 +701,7 @@ struct CreatePanel {
     workspace_id: String,
     #[serde(rename = "type")]
     kind: String,
-    placement: Option<panel_ops::Placement>,
+    placement: Option<spots::Placement>,
 }
 
 #[derive(Deserialize)]
@@ -678,6 +709,26 @@ struct CreatePanel {
 struct Panel {
     workspace_id: String,
     panel_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PlanSpot {
+    workspace_id: String,
+    canvas_panel_id: String,
+    subject: spots::Subject,
+    visible: map::AppRect,
+    source_panel_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FreeSpot {
+    workspace_id: String,
+    canvas_panel_id: String,
+    subject: spots::Subject,
+    point: cate_model::Point,
+    source_panel_id: Option<String>,
 }
 
 #[derive(Deserialize)]

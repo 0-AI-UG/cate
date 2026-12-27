@@ -2,7 +2,12 @@
 //! another checkout and pick what a surface becomes. Questions and words are
 //! Electron's `client/host` as the phone shows them.
 
-use super::{ask::Workspace, bridge::Bridge, map_ops::MapAction};
+use super::{
+    ask::Workspace,
+    bridge::Bridge,
+    map_ops::MapAction,
+    spots::{self, Placement},
+};
 use cate_client::{
     close_message, describe_losses, goes_along, switch_question, unsaved_switch_question,
 };
@@ -16,33 +21,9 @@ use cate_protocol::{
     external_api::TerminalResource,
     repository_rpc::{MoveEditor, MoveEditorOutcome, MoveEditorRequest},
 };
-use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::sync::Arc;
-
-/// `MobilePlacement`.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct Placement {
-    canvas_panel_id: String,
-    point: Option<At>,
-    spot: Option<AppRect>,
-}
-
-#[derive(Deserialize, Clone, Copy)]
-struct At {
-    x: f64,
-    y: f64,
-}
-
-#[derive(Deserialize, Clone, Copy)]
-struct AppRect {
-    x: f64,
-    y: f64,
-    width: f64,
-    height: f64,
-}
 
 pub(super) enum PanelAction {
     Create {
@@ -69,6 +50,8 @@ pub(super) struct Open {
     pub(super) document: Arc<Document>,
     pub(super) root: String,
     pub(super) bridge: Bridge,
+    /// This device's name, which writes its notes.
+    pub(super) device: String,
     /// The agent in each panel that runs one.
     pub(super) agents: BTreeMap<PanelId, TerminalResource>,
 }
@@ -130,13 +113,8 @@ fn target(
     };
     let size = definition.default_size;
     let space = document.canvas_space(canvas_id);
-    let rect = match (placement.spot, placement.point) {
-        (Some(spot), _) => Rect {
-            x: spot.x,
-            y: spot.y,
-            width: spot.width,
-            height: spot.height,
-        },
+    let rect = match (&placement.spot, placement.point) {
+        (Some(spot), _) => spot.rect.into(),
         (None, Some(point)) => {
             let origin = Point {
                 x: point.x - size.width / 2.0,
@@ -174,6 +152,7 @@ impl Open {
             }
             _ => None,
         };
+        let (mut operations, after) = self.room(placement.as_ref());
         let near = placement
             .and_then(|placement| PanelId::new(placement.canvas_panel_id).ok())
             .and_then(|near| document.panels.get(&near)?.worktree.clone());
@@ -184,8 +163,40 @@ impl Open {
             panel,
             target,
         };
-        let taken = self.workspace.submit(one(create, BTreeMap::new())).await;
-        taken.then_some(id)
+        operations.push(create);
+        operations.extend(after);
+        self.submit(operations).await.then_some(id)
+    }
+
+    pub(super) async fn submit(&self, operations: Vec<Operation>) -> bool {
+        let batch = Batch {
+            operations,
+            discard: BTreeMap::new(),
+        };
+        self.workspace.submit(batch).await
+    }
+
+    /// What goes with a picked spot: the room its areas make before the new
+    /// thing, and the area the person took around it after.
+    pub(super) fn room(
+        &self,
+        placement: Option<&Placement>,
+    ) -> (Vec<Operation>, Option<Operation>) {
+        let shown = placement.and_then(|placement| {
+            let canvas = spots::canvas_of(&self.document, &placement.canvas_panel_id)?;
+            Some((placement, canvas, placement.spot.as_ref()?))
+        });
+        let Some((placement, canvas, spot)) = shown else {
+            return (Vec::new(), None);
+        };
+        let grows = spot
+            .grows
+            .as_ref()
+            .map_or_else(Vec::new, |grows| grows.regions());
+        let room = self.document.growth_changes(canvas, &grows);
+        let area = spot.area.filter(|_| placement.take_area);
+        let area = area.and_then(|rect| self.new_area(canvas, rect.into()));
+        (room, area)
     }
 
     pub(super) async fn losses(&self, panels: Vec<PanelId>) -> Result<Vec<CloseBlocker>, String> {

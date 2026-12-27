@@ -1,12 +1,16 @@
 //! What the person does on a canvas's map: connect, move, edit and remove.
 //! The edits are Electron's `client/host/areas` and relation edits.
 
-use super::panel_ops::{Open, discarded, nonce, one};
+use super::{
+    panel_ops::{Open, discarded, nonce, one},
+    spots::{self, Placement},
+};
 use cate_client::{close_message, describe_losses, goes_along, move_question};
 use cate_model::{
-    AreaId, AreaPatch, Batch, CanvasId, CanvasItemId, CanvasItemPatch, CanvasSkillId, CanvasThings,
-    NodeId, NoteId, NotePatch, Operation, PanelId, PanelKind, Point, Rect, RelationEnd, RelationId,
-    SkillPatch, WorktreeId, is_workspace_folder, relations::RelationContextMode,
+    AreaId, AreaPatch, Batch, CanvasId, CanvasItem, CanvasItemId, CanvasItemPatch, CanvasNote,
+    CanvasSkillId, CanvasThings, NodeId, NoteId, NotePatch, Operation, PanelId, PanelKind, Point,
+    Rect, RelationEnd, RelationId, SkillPatch, WorktreeId, is_workspace_folder,
+    relations::RelationContextMode,
 };
 use cate_protocol::agent_rpc::{
     ChangeTerminalPrompt, PromptAction, TerminalPromptChange, TerminalPrompts,
@@ -15,7 +19,9 @@ use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(super) const METHODS: [&str; 13] = [
+pub(super) const METHODS: [&str; 15] = [
+    "canvas.addNote",
+    "canvas.addArea",
     "relations.connect",
     "relations.remove",
     "relations.disconnect",
@@ -41,6 +47,10 @@ fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
 #[derive(Deserialize)]
 #[serde(tag = "method", rename_all_fields = "camelCase")]
 pub(super) enum MapAction {
+    #[serde(rename = "canvas.addNote")]
+    AddNote { placement: Placement, text: String },
+    #[serde(rename = "canvas.addArea")]
+    AddArea { placement: Placement },
     #[serde(rename = "relations.connect")]
     Connect { a: RelationEnd, b: RelationEnd },
     #[serde(rename = "relations.remove")]
@@ -130,6 +140,12 @@ pub(super) fn parse(method: &str, params: &str) -> Result<(String, MapAction), S
 impl Open {
     pub(super) async fn map(&self, action: MapAction) -> Result<Value, String> {
         Ok(json!(match action {
+            MapAction::AddNote { placement, text } => {
+                return Ok(json!(self.add_note(placement, text).await));
+            }
+            MapAction::AddArea { placement } => {
+                return Ok(json!(self.add_area(placement).await));
+            }
             MapAction::Connect { a, b } => self.connect(&a, &b).await,
             MapAction::Disconnect { relation_id } => self.unrelate(relation_id).await,
             MapAction::DisconnectSource { panel_id, source } => {
@@ -197,6 +213,57 @@ impl Open {
                 contents,
             } => self.remove_area(canvas_id, area_id, contents).await,
         }))
+    }
+
+    pub(super) fn new_area(&self, canvas: &CanvasId, rect: Rect) -> Option<Operation> {
+        let area = self.document.canvases.get(canvas)?.new_area(rect);
+        let id = AreaId::new(format!("area-{:032x}", nonce()?)).ok()?;
+        Some(Operation::AddItem {
+            canvas: canvas.clone(),
+            item: CanvasItem::Area { id, area },
+        })
+    }
+
+    /// A note at a picked spot, written by this device's person.
+    async fn add_note(&self, placement: Placement, text: String) -> Option<String> {
+        let canvas = spots::canvas_of(&self.document, &placement.canvas_panel_id)?;
+        let spot = Rect::from(placement.spot.as_ref()?.rect);
+        let note = CanvasNote {
+            rect: CanvasNote::new_rect(Point {
+                x: spot.x,
+                y: spot.y,
+            }),
+            text,
+            author: Some(self.device.clone()),
+        };
+        let id = NoteId::new(format!("note-{:032x}", nonce()?)).ok()?;
+        let made = id.as_str().to_owned();
+        let add = Operation::AddItem {
+            canvas: canvas.clone(),
+            item: CanvasItem::Note { id, note },
+        };
+        self.add(&placement, add).await.then_some(made)
+    }
+
+    async fn add_area(&self, placement: Placement) -> Option<String> {
+        let canvas = spots::canvas_of(&self.document, &placement.canvas_panel_id)?;
+        let spot = Rect::from(placement.spot.as_ref()?.rect);
+        let add = self.new_area(canvas, spot)?;
+        let Operation::AddItem { item, .. } = &add else {
+            return None;
+        };
+        let CanvasItem::Area { id, .. } = item else {
+            return None;
+        };
+        let made = id.as_str().to_owned();
+        self.add(&placement, add).await.then_some(made)
+    }
+
+    async fn add(&self, placement: &Placement, add: Operation) -> bool {
+        let (mut operations, after) = self.room(Some(placement));
+        operations.push(add);
+        operations.extend(after);
+        self.submit(operations).await
     }
 
     async fn change(&self, operation: Operation) -> bool {
