@@ -12,6 +12,7 @@ mod map_ops;
 mod panel_ops;
 mod panels;
 mod session;
+mod skills;
 mod spots;
 mod state;
 mod theme;

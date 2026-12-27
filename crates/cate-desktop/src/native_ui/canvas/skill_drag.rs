@@ -11,7 +11,7 @@ use crate::native_ui::{
 use cate_desktop::{snap_node_origin, takes_connection};
 use cate_model::{
     AreaPort, CanvasId, CanvasItem, CanvasItemId, CanvasSkill, CanvasSkillId, EpochId, NodeId,
-    Operation, PanelSize, PlacementSubject, Point, Rect, Relation, RelationEnd,
+    Operation, Point, Rect, RelationEnd,
     canvas::largest_first,
     skills::{SkillState, SkillToInstall, WorkspaceSkill},
 };
@@ -304,39 +304,22 @@ impl WorkspaceCanvas {
             return Some(edit);
         }
         let id = CanvasSkillId::new(format!("skill-{:032x}", nonce()?)).ok()?;
-        let mut skill = CanvasSkill {
-            rect,
-            names: vec![name.to_owned()],
-        };
-        let line = match onto {
+        match onto {
             Some(to) => {
-                let size = PanelSize {
-                    width: rect.width,
-                    height: rect.height,
-                };
-                let origins = [to.clone()];
-                let subject = PlacementSubject::Brief;
-                let spot = self.document.spot_for(&canvas, subject, size, &origins);
-                skill.rect = spot.rect;
-                edit.extend(self.document.growth_changes(&canvas, &spot.grows));
-                Some(Operation::AddRelation {
-                    id: new_relation_id()?,
-                    relation: Relation {
-                        from: RelationEnd::Skill { id: id.clone() },
-                        to,
-                        from_side: None,
-                        to_side: None,
-                        waypoint: None,
-                    },
-                })
+                let line = new_relation_id()?;
+                edit.extend(self.document.give_skill(&canvas, id, line, name, to));
             }
-            None => None,
-        };
-        edit.push(Operation::AddItem {
-            canvas,
-            item: CanvasItem::Skill { id, skill },
-        });
-        edit.extend(line);
+            None => edit.push(Operation::AddItem {
+                canvas,
+                item: CanvasItem::Skill {
+                    id,
+                    skill: CanvasSkill {
+                        rect,
+                        names: vec![name.to_owned()],
+                    },
+                },
+            }),
+        }
         Some(edit)
     }
 

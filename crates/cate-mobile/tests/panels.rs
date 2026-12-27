@@ -278,6 +278,32 @@ fn the_person_places_notes_and_areas_on_the_map_and_connects_them() {
         workspace(phone)["relations"] == json!([])
     });
 
+    // A skill a person put into the workspace by hand is listed, goes to the
+    // agent once and onto the map.
+    let skill = computer.root().join("app/.cate/skills/pdf");
+    std::fs::create_dir_all(&skill).unwrap();
+    let text = "---\nname: PDF\ndescription: About PDF\n---\n";
+    std::fs::write(skill.join("SKILL.md"), text).unwrap();
+    let listed = call(&mut phone, "skills.list", json!({ "panelId": agent }));
+    let pdf = json!({ "name": "pdf", "title": "PDF", "description": "About PDF", "given": false });
+    assert_eq!(listed, json!({ "trusted": true, "skills": [pdf] }));
+    let give = json!({ "panelId": agent, "name": "pdf" });
+    assert_eq!(call(&mut phone, "agents.addSkill", give.clone()), true);
+    phone.until("the given skill", |phone| {
+        panel(phone, &agent)["connected"][0]["title"] == "pdf"
+    });
+    assert_eq!(call(&mut phone, "agents.addSkill", give), true);
+    let none = json!({ "panelId": agent, "name": "nothing" });
+    assert_eq!(call(&mut phone, "agents.addSkill", none), false);
+    let listed = call(&mut phone, "skills.list", json!({ "panelId": agent }));
+    assert_eq!(listed["skills"][0]["given"], true);
+    let onto =
+        json!({ "canvasId": canvas_id, "name": "pdf", "center": { "x": 5000.0, "y": 5000.0 } });
+    assert_eq!(call(&mut phone, "canvas.addSkill", onto), true);
+    phone.until("both skills", |phone| {
+        shown(phone)["skills"].as_array().unwrap().len() == 2
+    });
+
     let free = json!({
         "canvasPanelId": canvas,
         "subject": { "kind": "area" },

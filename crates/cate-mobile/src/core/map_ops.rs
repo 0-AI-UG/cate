@@ -19,7 +19,10 @@ use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(super) const METHODS: [&str; 15] = [
+pub(super) const METHODS: [&str; 18] = [
+    "skills.list",
+    "canvas.addSkill",
+    "agents.addSkill",
     "canvas.addNote",
     "canvas.addArea",
     "relations.connect",
@@ -47,6 +50,16 @@ fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
 #[derive(Deserialize)]
 #[serde(tag = "method", rename_all_fields = "camelCase")]
 pub(super) enum MapAction {
+    #[serde(rename = "skills.list")]
+    ListSkills { panel_id: Option<PanelId> },
+    #[serde(rename = "canvas.addSkill")]
+    AddSkill {
+        canvas_id: CanvasId,
+        name: String,
+        center: Point,
+    },
+    #[serde(rename = "agents.addSkill")]
+    GiveSkill { panel_id: PanelId, name: String },
     #[serde(rename = "canvas.addNote")]
     AddNote { placement: Placement, text: String },
     #[serde(rename = "canvas.addArea")]
@@ -140,6 +153,15 @@ pub(super) fn parse(method: &str, params: &str) -> Result<(String, MapAction), S
 impl Open {
     pub(super) async fn map(&self, action: MapAction) -> Result<Value, String> {
         Ok(json!(match action {
+            MapAction::ListSkills { panel_id } => {
+                return Ok(json!(self.list_skills(panel_id.as_ref()).await));
+            }
+            MapAction::AddSkill {
+                canvas_id,
+                name,
+                center,
+            } => self.add_skill(canvas_id, &name, center).await,
+            MapAction::GiveSkill { panel_id, name } => self.give_skill(&panel_id, &name).await,
             MapAction::AddNote { placement, text } => {
                 return Ok(json!(self.add_note(placement, text).await));
             }

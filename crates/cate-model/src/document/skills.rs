@@ -2,6 +2,7 @@
 //! list and take a skill out of one.
 
 use super::*;
+use crate::PanelSize;
 
 impl CanvasSkill {
     /// Where a new skill goes: its top left at `point`.
@@ -75,6 +76,48 @@ impl Document {
         } else {
             Self::set_skill_names(canvas, id, names)
         })
+    }
+
+    /// Gives the skill `name` to an agent or a port: an item of its own
+    /// beside it on the canvas, clear of what is there and connected to it,
+    /// with the room its areas make.
+    pub fn give_skill(
+        &self,
+        canvas: &CanvasId,
+        id: CanvasSkillId,
+        line: RelationId,
+        name: &str,
+        to: RelationEnd,
+    ) -> Vec<Operation> {
+        let size = CanvasSkill::new_rect(Point { x: 0.0, y: 0.0 });
+        let size = PanelSize {
+            width: size.width,
+            height: size.height,
+        };
+        let origins = [to.clone()];
+        let spot = self.spot_for(canvas, PlacementSubject::Brief, size, &origins);
+        let mut edit = self.growth_changes(canvas, &spot.grows);
+        edit.push(Operation::AddItem {
+            canvas: canvas.clone(),
+            item: CanvasItem::Skill {
+                id: id.clone(),
+                skill: CanvasSkill {
+                    rect: spot.rect,
+                    names: vec![name.to_owned()],
+                },
+            },
+        });
+        edit.push(Operation::AddRelation {
+            id: line,
+            relation: Relation {
+                from: RelationEnd::Skill { id },
+                to,
+                from_side: None,
+                to_side: None,
+                waypoint: None,
+            },
+        });
+        edit
     }
 
     /// Joins the item `id` into the item `into`: one list, which gives its
