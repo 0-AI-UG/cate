@@ -44,12 +44,6 @@ impl TrustService {
     pub(crate) async fn agent_policy(&self, request: RpcRequest) -> Reply {
         use cate_protocol::agent_rpc as agent;
         match agent::Call::decode(request.method, request.params) {
-            Ok(agent::Call::HookPolicy(())) => {
-                reply::<agent::HookPolicy>(self.handle.agent_hook_policy().await)
-            }
-            Ok(agent::Call::SetHookMode(request)) => {
-                reply::<agent::SetHookMode>(self.handle.set_agent_hook_mode(request).await)
-            }
             Ok(agent::Call::Activity(())) => reply::<agent::Activity>(self.handle.agent_activity()),
             Ok(agent::Call::Prompts(session)) => {
                 prompt_reply::<agent::Prompts>(self.handle.agent_prompts(session).await)

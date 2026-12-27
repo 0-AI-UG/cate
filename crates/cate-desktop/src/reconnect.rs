@@ -749,17 +749,13 @@ impl LocalReconnectSession {
         matches!(self.state(), ReconnectState::Live { .. })
             && self.session.request_agent_launch(request)
     }
-    pub fn request_agent_hooks(
-        &mut self,
-        change: Option<cate_protocol::agent_rpc::HookModeChange>,
-    ) -> bool {
+    pub fn request_agent_hooks(&mut self, change: Option<serde_json::Value>) -> bool {
         matches!(self.state(), ReconnectState::Live { .. })
             && self.session.request_agent_hooks(change)
     }
     pub fn take_agent_hooks(
         &mut self,
-    ) -> Option<Result<cate_protocol::agent_rpc::HookPolicySnapshot, cate_protocol::RpcErrorCode>>
-    {
+    ) -> Option<Result<serde_json::Value, cate_protocol::RpcErrorCode>> {
         if !matches!(self.state(), ReconnectState::Live { .. }) {
             return None;
         }
@@ -1767,14 +1763,6 @@ impl LocalReconnectSession {
             .await
     }
 
-    pub async fn agent_hook_policy(
-        &mut self,
-    ) -> Result<cate_protocol::agent_rpc::HookPolicySnapshot, DocumentTransportError> {
-        self.session
-            .runtime_request::<cate_protocol::agent_rpc::HookPolicy>(&())
-            .await
-    }
-
     pub async fn agent_activity(
         &mut self,
     ) -> Result<cate_protocol::agent_rpc::ActivitySnapshot, DocumentTransportError> {
@@ -2322,15 +2310,6 @@ impl LocalReconnectSession {
     ) -> Result<cate_protocol::agent_rpc::ActivitySnapshot, DocumentTransportError> {
         self.session
             .runtime_request::<cate_protocol::agent_rpc::PollActivity>(after)
-            .await
-    }
-
-    pub async fn set_agent_hook_mode(
-        &mut self,
-        change: &cate_protocol::agent_rpc::HookModeChange,
-    ) -> Result<cate_protocol::agent_rpc::HookPolicySnapshot, DocumentTransportError> {
-        self.session
-            .runtime_request::<cate_protocol::agent_rpc::SetHookMode>(change)
             .await
     }
 

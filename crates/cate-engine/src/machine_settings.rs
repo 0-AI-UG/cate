@@ -18,7 +18,7 @@
 
 use crate::workspace_notifications::WorkspaceNotifications;
 use cate_foundation::{JsonStore, Load, StoreError};
-use cate_model::{EpochId, settings::SettingsTable};
+use cate_model::{AgentProvider, EpochId, settings::SettingsTable};
 use cate_protocol::{
     Reply, RpcError, RpcErrorCode, RpcMethod,
     cli_rpc::CliPolicy,
@@ -142,6 +142,11 @@ impl SettingsView {
             .map(str::trim)
             .filter(|path| !path.is_empty())
             .map(Into::into)
+    }
+
+    /// Whether `provider` works with Cate (`agentHookInjection`).
+    pub(crate) fn hooks_on(&self, provider: AgentProvider) -> bool {
+        !cate_model::agents_off(&self.0.borrow().values["agentHookInjection"]).contains(&provider)
     }
 
     /// Whether a keep-awake request also keeps the screen on.

@@ -1,7 +1,6 @@
 use cate_model::{AgentHookMode, AgentProvider};
 use cate_protocol::{
     RpcErrorCode,
-    agent_rpc::{HookPolicy, HookPolicySnapshot},
     runtime_rpc::{Call, DirectNetworkMode, SET_MACHINE_SETTING},
 };
 use serde_json::json;
@@ -27,26 +26,12 @@ fn workspace_setting_commands_reject_unknown_keys_and_wrong_types() {
 }
 
 #[test]
-fn workspace_hook_policy_accepts_explicit_provider_modes_and_rejects_nested_workspaces() {
-    use cate_protocol::RpcMethod;
-
-    let values = json!({
-        "cursor": {"epoch": "fixture", "revision": 0},
-        "overrides": {"claude-code": "on", "codex": "off"}
-    });
-    let decoded: HookPolicySnapshot = HookPolicy::decode_output(values.clone()).unwrap();
-    assert_eq!(
-        decoded.overrides,
-        [
-            (AgentProvider::ClaudeCode, AgentHookMode::On),
-            (AgentProvider::Codex, AgentHookMode::Off)
-        ]
-        .into()
-    );
-
-    let mut nested = values;
-    nested["overrides"] = json!({"ws1": {"claude-code": "on"}});
-    assert!(HookPolicy::decode_output(nested).is_err());
+fn agent_hook_choice_keeps_only_what_is_off() {
+    let stored = json!({"claude-code": "on", "codex": "off", "cursor": "off"});
+    assert_eq!(cate_model::agents_off(&stored), [AgentProvider::Codex]);
+    let on = cate_model::with_agent_hook_mode(&stored, AgentProvider::Codex, AgentHookMode::On);
+    assert_eq!(cate_model::agents_off(&on), []);
+    assert_eq!(on["cursor"], "off", "what another agent said stays");
 }
 
 #[test]

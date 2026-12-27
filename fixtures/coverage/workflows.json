@@ -13846,7 +13846,7 @@
         },
         {
           "path": "crates/cate-protocol/tests/legacy_kernel_settings.rs",
-          "test": "workspace_hook_policy_accepts_explicit_provider_modes_and_rejects_nested_workspaces"
+          "test": "agent_hook_choice_keeps_only_what_is_off"
         }
       ],
       "reason": "Electron main changed this source. Reverify Rust parity against the updated scenarios."

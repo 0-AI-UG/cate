@@ -834,22 +834,12 @@ impl LocalDocumentSession {
             .is_some_and(|(_, epoch)| request.terminal.session.epoch == epoch)
             && self.agent_launch_requests.launch(request)
     }
-    pub(crate) fn request_agent_hooks(
-        &mut self,
-        change: Option<cate_protocol::agent_rpc::HookModeChange>,
-    ) -> bool {
-        self.agent_notification_connection()
-            .is_some_and(|(_, epoch)| {
-                change
-                    .as_ref()
-                    .is_none_or(|change| change.expected.epoch == epoch)
-            })
-            && self.agent_launch_requests.hooks(change)
+    pub(crate) fn request_agent_hooks(&mut self, change: Option<serde_json::Value>) -> bool {
+        self.agent_notification_connection().is_some() && self.agent_launch_requests.hooks(change)
     }
     pub(crate) fn take_agent_hooks(
         &mut self,
-    ) -> Option<Result<cate_protocol::agent_rpc::HookPolicySnapshot, cate_protocol::RpcErrorCode>>
-    {
+    ) -> Option<Result<serde_json::Value, cate_protocol::RpcErrorCode>> {
         self.agent_notification_connection()?;
         self.agent_launch_requests.take_hooks()
     }

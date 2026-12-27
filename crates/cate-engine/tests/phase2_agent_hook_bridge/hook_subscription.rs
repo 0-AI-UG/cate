@@ -67,8 +67,6 @@ async fn cancelling_hook_activity_stops_delivery_and_shutdown_keeps_the_installe
         })])).unwrap();
         let trust = runtime.trust();
         trust.change(TrustChange { expected: trust.current().cursor, trusted: true }).await.unwrap();
-        let policy = trust.agent_hook_policy().await.unwrap();
-        trust.set_agent_hook_mode(agent::HookModeChange { expected: policy.cursor, provider, mode: AgentHookMode::On }).await.unwrap();
         drop(trust);
         let panel_id = PanelId::new("codex-hook-subscription").unwrap();
         add_terminal(runtime.document_handle(), &panel_id, 1).await;

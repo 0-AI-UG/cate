@@ -163,7 +163,7 @@ fn hand_edited_values_keep_valid_keys_beside_unknown_and_invalid_ones() {
 }
 
 #[test]
-fn every_machine_setting_is_one_table_and_two_have_owners_of_their_own() {
+fn every_machine_setting_is_one_table_and_network_access_has_its_own_owner() {
     let table = SettingsTable::machine();
     let keys = table.keys().collect::<Vec<_>>();
     for key in [
@@ -181,7 +181,7 @@ fn every_machine_setting_is_one_table_and_two_have_owners_of_their_own() {
         keys.iter()
             .filter(|key| settings::has_typed_owner(key))
             .collect::<Vec<_>>(),
-        [&"runtimeNetwork", &"agentHookInjection"]
+        [&"runtimeNetwork"]
     );
     assert!(!table.has("keepRunningWhile"));
     assert!(!table.has("uiScale"));

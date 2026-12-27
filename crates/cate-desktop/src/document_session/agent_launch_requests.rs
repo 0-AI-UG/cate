@@ -1,16 +1,19 @@
 //! The runtime's launchable agent CLIs, agent starts in new terminals and
-//! the per-provider hook policy.
+//! which agents work with Cate.
 
 use cate_model::AgentProvider;
 use cate_protocol::{
     Message, Reply, RpcErrorCode, RpcMethod,
-    agent_rpc::{HookModeChange, HookPolicy, HookPolicySnapshot, SetHookMode},
+    runtime_rpc::{MachineSettingChange, MachineSettings, MachineSettingsFeed, SetMachineSetting},
     terminal_rpc::{
         AgentApproval, AgentApprovals, AgentLaunchRequest, AgentLimits, AgentLimitsProbe,
         AgentProviders, AgentSetup, AgentSetups, LaunchAgent, LaunchReply, valid_agent_limits,
         valid_agent_setups,
     },
 };
+use serde_json::Value;
+
+const HOOKS: &str = "agentHookInjection";
 
 #[derive(Default)]
 pub(super) struct AgentLaunchRequests {
@@ -21,9 +24,10 @@ pub(super) struct AgentLaunchRequests {
     cancel: Vec<u64>,
     provider_result: Option<Result<Vec<AgentProvider>, RpcErrorCode>>,
     launch_result: Option<(AgentLaunchRequest, Result<LaunchReply, RpcErrorCode>)>,
-    /// A policy read or change; a change answers with the new policy.
-    hooks: Option<u64>,
-    hooks_result: Option<Result<HookPolicySnapshot, RpcErrorCode>>,
+    /// A read or change of `agentHookInjection`, with the value a change
+    /// asked for.
+    hooks: Option<(u64, Option<Value>)>,
+    hooks_result: Option<Result<Value, RpcErrorCode>>,
     /// The install and sign-in probe of every agent CLI.
     setups: Option<u64>,
     setups_result: Option<Result<Vec<AgentSetup>, RpcErrorCode>>,
@@ -118,9 +122,9 @@ impl AgentLaunchRequests {
         self.approval_result.take()
     }
 
-    /// Read the hook policy, or change one provider's mode against the
-    /// policy the user saw. One policy request at a time.
-    pub(super) fn hooks(&mut self, change: Option<HookModeChange>) -> bool {
+    /// Read which agents work with Cate, or save another choice. One such
+    /// request at a time.
+    pub(super) fn hooks(&mut self, change: Option<Value>) -> bool {
         if self.hooks.is_some() {
             return change.is_none();
         }
@@ -128,18 +132,24 @@ impl AgentLaunchRequests {
             return false;
         };
         let message = match &change {
-            Some(change) => SetHookMode::request(id, change),
-            None => HookPolicy::request(id, &()),
+            Some(value) => SetMachineSetting::request(
+                id,
+                &MachineSettingChange {
+                    key: HOOKS.into(),
+                    value: value.clone(),
+                },
+            ),
+            None => MachineSettings::request(id, &()),
         };
         let Ok(message) = message else {
             return false;
         };
-        self.hooks = Some(id);
+        self.hooks = Some((id, change));
         self.queued.push((id, message));
         true
     }
 
-    pub(super) fn take_hooks(&mut self) -> Option<Result<HookPolicySnapshot, RpcErrorCode>> {
+    pub(super) fn take_hooks(&mut self) -> Option<Result<Value, RpcErrorCode>> {
         self.hooks_result.take()
     }
 
@@ -172,7 +182,7 @@ impl AgentLaunchRequests {
         for id in [
             self.providers.take(),
             self.launch.take().map(|(id, _)| id),
-            self.hooks.take(),
+            self.hooks.take().map(|(id, _)| id),
             self.setups.take(),
             self.limits.take(),
             self.approval.take(),
@@ -204,13 +214,16 @@ impl AgentLaunchRequests {
     }
 
     pub(super) fn receive(&mut self, id: u64, reply: Reply) {
-        if self.hooks == Some(id) {
-            self.hooks = None;
-            // Both methods answer with the policy snapshot.
+        if let Some((_, asked)) = self.hooks.take_if(|(hooks, _)| *hooks == id) {
+            // Both methods answer with a feed of the settings.
             self.hooks_result = Some(match reply {
-                Reply::Ok(value) => {
-                    HookPolicy::decode_output(value).map_err(|_| RpcErrorCode::Internal)
-                }
+                Reply::Ok(value) => match (asked, MachineSettings::decode_output(value)) {
+                    (Some(asked), Ok(_)) => Ok(asked),
+                    (None, Ok(MachineSettingsFeed::Snapshot { mut values, .. })) => {
+                        values.remove(HOOKS).ok_or(RpcErrorCode::Internal)
+                    }
+                    _ => Err(RpcErrorCode::Internal),
+                },
                 Reply::Error(error) => Err(error.code),
             });
         } else if self.setups == Some(id) {
@@ -452,101 +465,45 @@ mod tests {
     }
 
     #[test]
-    fn hook_policy_reads_and_changes_one_at_a_time() {
-        use cate_model::AgentHookMode;
-        use cate_protocol::agent_rpc::HookPolicyCursor;
-        let cursor = HookPolicyCursor {
-            epoch: EpochId::new("fixture-epoch").unwrap(),
-            revision: 1,
-        };
+    fn the_agents_that_work_with_cate_are_read_and_saved_one_at_a_time() {
+        use serde_json::json;
+        let epoch = EpochId::new("fixture-epoch").unwrap();
         let mut lane = AgentLaunchRequests::default();
         assert!(lane.hooks(None));
-        let change = HookModeChange {
-            expected: cursor.clone(),
-            provider: AgentProvider::Codex,
-            mode: AgentHookMode::Off,
-        };
-        assert!(!lane.hooks(Some(change.clone())));
+        assert!(!lane.hooks(Some(json!({"codex": "off"}))));
         let id = sent_id(lane.take_request());
-        let policy = HookPolicySnapshot {
-            cursor: cursor.clone(),
-            overrides: Default::default(),
+        let snapshot = MachineSettingsFeed::Snapshot {
+            epoch: epoch.clone(),
+            revision: 1,
+            values: [(HOOKS.to_owned(), json!({"pi": "off"}))]
+                .into_iter()
+                .collect(),
         };
-        lane.receive(id, HookPolicy::reply(&policy).unwrap());
-        assert_eq!(lane.take_hooks(), Some(Ok(policy)));
-        assert!(lane.hooks(Some(change)));
+        lane.receive(id, MachineSettings::reply(&snapshot).unwrap());
+        assert_eq!(lane.take_hooks(), Some(Ok(json!({"pi": "off"}))));
+
+        // A change that moved nothing still answers with what was asked.
+        assert!(lane.hooks(Some(json!({"codex": "off"}))));
         let id = sent_id(lane.take_request());
-        let changed = HookPolicySnapshot {
-            cursor: HookPolicyCursor {
-                revision: 2,
-                ..cursor
-            },
-            overrides: [(AgentProvider::Codex, AgentHookMode::Off)].into(),
+        let unchanged = MachineSettingsFeed::Change {
+            epoch,
+            revision: 1,
+            patch: Default::default(),
         };
-        lane.receive(id, SetHookMode::reply(&changed).unwrap());
-        assert_eq!(lane.take_hooks(), Some(Ok(changed)));
-    }
+        lane.receive(id, SetMachineSetting::reply(&unchanged).unwrap());
+        assert_eq!(lane.take_hooks(), Some(Ok(json!({"codex": "off"}))));
 
-    #[test]
-    fn refused_hook_change_can_be_retried_from_the_confirmed_sparse_policy() {
-        use cate_model::AgentHookMode;
-        use cate_protocol::agent_rpc::HookPolicyCursor;
-
-        let epoch = EpochId::new("fixture-epoch").unwrap();
-        let policy = HookPolicySnapshot {
-            cursor: HookPolicyCursor {
-                epoch: epoch.clone(),
-                revision: 3,
-            },
-            overrides: [
-                (AgentProvider::Codex, AgentHookMode::Off),
-                (AgentProvider::ClaudeCode, AgentHookMode::On),
-            ]
-            .into(),
-        };
-        let mut lane = AgentLaunchRequests::default();
-        let change = HookModeChange {
-            expected: HookPolicyCursor { epoch, revision: 2 },
-            provider: AgentProvider::Codex,
-            mode: AgentHookMode::On,
-        };
-        assert!(lane.hooks(Some(change.clone())));
-        let refused = sent_id(lane.take_request());
+        assert!(lane.hooks(Some(json!({}))));
+        let id = sent_id(lane.take_request());
         lane.receive(
-            refused,
+            id,
             Reply::Error(cate_protocol::RpcError {
                 code: RpcErrorCode::Conflict,
-                message: "workspace hook settings changed".into(),
+                message: "machine settings changed outside the runtime".into(),
             }),
         );
         assert_eq!(lane.take_hooks(), Some(Err(RpcErrorCode::Conflict)));
-        assert_eq!(lane.take_request(), None);
-
-        assert!(lane.hooks(None));
-        let read = sent_id(lane.take_request());
-        lane.receive(read, HookPolicy::reply(&policy).unwrap());
-        assert_eq!(lane.take_hooks(), Some(Ok(policy.clone())));
-
-        let retry = HookModeChange {
-            expected: policy.cursor.clone(),
-            ..change
-        };
-        assert!(lane.hooks(Some(retry.clone())));
-        let Some(Message::Request { id, method, params }) = lane.take_request() else {
-            panic!("expected an exact hook update");
-        };
-        assert_eq!(method, SetHookMode::SPEC.name);
-        assert_eq!(SetHookMode::decode_params(params).unwrap(), retry);
-        assert_ne!(id, refused);
-        let confirmed = HookPolicySnapshot {
-            cursor: HookPolicyCursor {
-                revision: 4,
-                ..policy.cursor
-            },
-            overrides: [(AgentProvider::ClaudeCode, AgentHookMode::On)].into(),
-        };
-        lane.receive(id, SetHookMode::reply(&confirmed).unwrap());
-        assert_eq!(lane.take_hooks(), Some(Ok(confirmed)));
+        assert!(lane.hooks(None), "it can be asked again");
     }
 
     #[test]

@@ -8373,8 +8373,8 @@ fn agent_interrupt_uses_provider_keys_and_waits_for_authenticated_settlement() {
 #[test]
 fn saved_agent_hook_policy_survives_restart_and_controls_launch() {
     use cate_engine::AgentLaunch;
-    use cate_model::{AgentHookMode, AgentProvider};
-    use cate_protocol::{Reply, RpcErrorCode, RpcMethod, agent_rpc as agent};
+    use cate_model::AgentProvider;
+    use cate_protocol::{Reply, RpcMethod, runtime_rpc};
     use std::os::unix::fs::PermissionsExt;
 
     run(async {
@@ -8397,43 +8397,30 @@ fn saved_agent_hook_policy_survives_restart_and_controls_launch() {
             let _ = stopped.await;
         }));
         let mut peer = ScreenPeer::open(&config, Some(74), false).await;
-        let Reply::Ok(value) = caller_terminal::<agent::HookPolicy>(&mut peer, &()).await else {
-            panic!("initial policy unavailable");
-        };
-        let initial = agent::HookPolicy::decode_output(value).unwrap();
-        assert!(initial.overrides.is_empty());
-        let off = agent::HookModeChange {
-            expected: initial.cursor,
-            provider: AgentProvider::Codex,
-            mode: AgentHookMode::Off,
-        };
-        let published = caller_terminal::<agent::SetHookMode>(&mut peer, &off).await;
-        let Reply::Ok(value) = published.clone() else {
-            panic!("hook policy change refused")
-        };
-        let saved = agent::SetHookMode::decode_output(value).unwrap();
-        assert_eq!(saved.cursor.revision, 1);
-        assert_eq!(
-            saved.overrides.get(&AgentProvider::Codex),
-            Some(&AgentHookMode::Off)
-        );
-        assert_eq!(
-            caller_terminal::<agent::SetHookMode>(&mut peer, &off).await,
-            published
-        );
+        let off = serde_json::json!({"codex": "off"});
+        let published = caller_terminal::<runtime_rpc::SetMachineSetting>(
+            &mut peer,
+            &runtime_rpc::MachineSettingChange {
+                key: "agentHookInjection".into(),
+                value: off.clone(),
+            },
+        )
+        .await;
+        assert!(matches!(published, Reply::Ok(_)), "{published:?}");
         let mut observer = ScreenPeer::open(&config, Some(75), false).await;
-        let Reply::Ok(value) = caller_terminal::<agent::HookPolicy>(&mut observer, &()).await
-        else {
-            panic!("shared policy unavailable");
+        let hooks = |reply| {
+            let Reply::Ok(value) = reply else {
+                panic!("the computer's settings are unavailable: {reply:?}");
+            };
+            match runtime_rpc::MachineSettings::decode_output(value).unwrap() {
+                runtime_rpc::MachineSettingsFeed::Snapshot { mut values, .. } => {
+                    values.remove("agentHookInjection")
+                }
+                runtime_rpc::MachineSettingsFeed::Change { .. } => None,
+            }
         };
-        assert_eq!(agent::HookPolicy::decode_output(value).unwrap(), saved);
-        assert!(matches!(
-            caller_terminal::<agent::SetHookMode>(&mut observer, &agent::HookModeChange {
-                mode: AgentHookMode::On,
-                ..off.clone()
-            }).await,
-            Reply::Error(error) if error.code == RpcErrorCode::Conflict
-        ));
+        let shared = caller_terminal::<runtime_rpc::MachineSettings>(&mut observer, &()).await;
+        assert_eq!(hooks(shared), Some(off.clone()));
         drop((peer, observer));
         stop.send(()).unwrap();
         serving.await.unwrap().unwrap();
@@ -8446,16 +8433,16 @@ fn saved_agent_hook_policy_survives_restart_and_controls_launch() {
             let _ = stopped.await;
         }));
         let mut peer = ScreenPeer::open(&config, Some(74), false).await;
-        let Reply::Ok(value) = caller_terminal::<agent::HookPolicy>(&mut peer, &()).await else {
-            panic!("restored policy unavailable");
+        let restored = caller_terminal::<runtime_rpc::MachineSettings>(&mut peer, &()).await;
+        let Reply::Ok(value) = restored else {
+            panic!("restored settings unavailable: {restored:?}");
         };
-        let restored = agent::HookPolicy::decode_output(value).unwrap();
-        assert_ne!(restored.cursor.epoch, saved.cursor.epoch);
-        assert_eq!(restored.overrides, saved.overrides);
-        assert!(matches!(
-            caller_terminal::<agent::SetHookMode>(&mut peer, &off).await,
-            Reply::Error(error) if error.code == RpcErrorCode::Conflict
-        ));
+        let runtime_rpc::MachineSettingsFeed::Snapshot { values, .. } =
+            runtime_rpc::MachineSettings::decode_output(value).unwrap()
+        else {
+            panic!("expected a snapshot");
+        };
+        assert_eq!(values["agentHookInjection"], off);
         create_caller_panels(&mut peer, &epoch, &["agent"]).await;
         let session = session_catalog(&mut peer).await.sessions.remove(0).id;
         sessions
