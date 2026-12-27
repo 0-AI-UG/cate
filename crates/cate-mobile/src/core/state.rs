@@ -108,9 +108,9 @@ impl State {
             .map(|computer| Machine {
                 connection: computers.connection(&computer.key),
                 power: computers.power(&computer.key),
+                push: computers.push(&computer.key),
                 id: computer.key,
                 name: computer.name,
-                push: computers.push(&computer.key),
             })
             .collect();
         agents.reading();
