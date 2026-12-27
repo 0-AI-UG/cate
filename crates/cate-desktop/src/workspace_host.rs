@@ -3,13 +3,15 @@ use crate::{
     LocalRuntimeJobs, RuntimeJob, RuntimeJobEvent, RuntimeJobId,
     local_workspace::{
         LocalWorkspaceStart, check_workspace_stop, installed_runtime_command,
-        open_installed_with_selection, overlap, reach_machine,
+        open_installed_with_selection, overlap, reach_machine, runtime_environment,
     },
     machine_install::release_version,
     this_machine::MachineControl,
     workspace_connection::{Control, WorkspaceEndpoint, dial_document},
 };
-use cate_client::{RuntimeUpdateOrder, runtime_repair_order, runtime_update_order};
+use cate_client::{
+    RuntimeUpdateOrder, runtime_release_is_older, runtime_repair_order, runtime_update_order,
+};
 use cate_foundation::{
     InstalledEngine, InstalledEngineUse, check_local_runtime_configuration,
     paths::{DataPaths, WorkspacePaths},
@@ -156,19 +158,7 @@ impl LocalWorkspaceHost {
         // One start at a time per socket: all workspaces of the machine
         // share its one daemon.
         let endpoint = place.address.socket().to_owned();
-        let mut startups = self
-            .startups
-            .lock()
-            .map_err(|_| io::Error::other("runtime startup lock unavailable"))?;
-        startups.retain(|_, startup| startup.strong_count() != 0);
-        let startup = startups
-            .get(&endpoint)
-            .and_then(Weak::upgrade)
-            .unwrap_or_else(|| {
-                let startup = Arc::new(AsyncMutex::new(()));
-                startups.insert(endpoint.clone(), Arc::downgrade(&startup));
-                startup
-            });
+        let startup = self.startup_of(&endpoint)?;
         Ok(LocalWorkspaceStartup {
             place: place.clone(),
             startup,
@@ -185,6 +175,101 @@ impl LocalWorkspaceHost {
                 .clone(),
         })
     }
+    /// One start at a time per socket.
+    fn startup_of(&self, endpoint: &Path) -> io::Result<Arc<AsyncMutex<()>>> {
+        let mut startups = self
+            .startups
+            .lock()
+            .map_err(|_| io::Error::other("runtime startup lock unavailable"))?;
+        startups.retain(|_, startup| startup.strong_count() != 0);
+        Ok(startups
+            .get(endpoint)
+            .and_then(Weak::upgrade)
+            .unwrap_or_else(|| {
+                let startup = Arc::new(AsyncMutex::new(()));
+                startups.insert(endpoint.to_owned(), Arc::downgrade(&startup));
+                startup
+            }))
+    }
+
+    /// Replaces the daemon of this computer with `installed` while nothing
+    /// runs there and no other device is on it. For a computer none of whose
+    /// workspaces is open here: an open one asks and updates by itself.
+    pub(crate) async fn update_computer(
+        &self,
+        data: &DataPaths,
+        installed: &InstalledEngine,
+        declaration: ClientDeclaration,
+    ) -> io::Result<bool> {
+        let socket = data.machine_socket();
+        let startup = self.startup_of(&socket)?;
+        let _starting = startup.lock().await;
+        let mut job = self.jobs.reserve_endpoint(socket.clone())?;
+        let mut machine = MachineControl::connect(&socket, declaration.clone()).await?;
+        let (peer, target) = (machine.version().clone(), installed_version(installed));
+        let compatible = machine.compatible();
+        let replaces = if compatible {
+            runtime_release_is_older(&peer, &target)
+        } else {
+            target.compatibility == cate_protocol::COMPATIBILITY_VERSION
+                && runtime_repair_order(&peer, &target) == RuntimeUpdateOrder::Replace
+        };
+        if !replaces {
+            machine.leave().await;
+            return Ok(false);
+        }
+        let readiness = if compatible {
+            Some(machine.call::<rpc::UpdateReadiness>(&()).await?)
+        } else {
+            machine.try_call::<rpc::RepairReadiness>(&()).await?
+        };
+        let Some(readiness) = readiness.filter(|one| one.readiness == rpc::Readiness::Idle) else {
+            machine.leave().await;
+            return Ok(false);
+        };
+        let lease = self
+            .verifier
+            .verify_for_start(installed)
+            .await
+            .map_err(io::Error::other)?;
+        let mut command = lease.detached_machine_command(&data.root)?;
+        runtime_environment(
+            &mut command,
+            self.bonjour_helper.as_deref(),
+            self.browser_passwords_keychain
+                .load(std::sync::atomic::Ordering::Relaxed),
+            (self.shell.lock())
+                .unwrap_or_else(|poison| poison.into_inner())
+                .as_deref(),
+        );
+        let old_socket = socket_identity(&socket)?
+            .ok_or_else(|| io::Error::other("runtime socket unavailable for update"))?;
+        job.check_endpoint(&socket)?;
+        let commit = rpc::UpdateCommit {
+            expected_epoch: readiness.epoch,
+        };
+        let outcome = if compatible {
+            machine.call::<rpc::CommitIdleUpdate>(&commit).await?
+        } else {
+            match machine.try_call::<rpc::CommitIdleRepair>(&commit).await? {
+                Some(outcome) => outcome,
+                None => return Ok(false),
+            }
+        };
+        if outcome != rpc::UpdateOutcome::Committed {
+            return Ok(false);
+        }
+        drop(machine);
+        released(&socket, old_socket).await?;
+        let stream = connect_or_launch_local(&socket, &mut command, &mut job).await?;
+        job.check_endpoint(&socket)?;
+        MachineControl::over(stream, declaration)
+            .await?
+            .leave()
+            .await;
+        Ok(true)
+    }
+
     pub fn tracked_jobs(&self) -> io::Result<usize> {
         self.jobs.tracked_jobs()
     }
@@ -215,7 +300,7 @@ impl LocalWorkspaceHost {
         self.verifier.try_drain()?;
         self.jobs.handoff()
     }
-    pub async fn finish_exit(&mut self) -> io::Result<Vec<Child>> {
+    pub async fn finish_exit(&self) -> io::Result<Vec<Child>> {
         self.begin_exit()?;
         self.verifier.drain().await?;
         self.jobs.handoff()
@@ -239,6 +324,18 @@ pub struct LocalWorkspaceStartup {
     shell: Option<std::sync::Arc<crate::RuntimeShell>>,
     startup: Arc<AsyncMutex<()>>,
 }
+/// Waits until the daemon that held `endpoint` let go of it.
+async fn released(endpoint: &Path, old: SocketIdentity) -> io::Result<()> {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while socket_identity(endpoint)? == Some(old) {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        Ok::<_, io::Error>(())
+    })
+    .await
+    .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "old runtime release deadline"))?
+}
+
 impl LocalWorkspaceStartup {
     pub fn id(&self) -> RuntimeJobId {
         self.job.id()
@@ -595,14 +692,7 @@ impl LocalWorkspaceStartup {
         use IdleUpdateProgress as Progress;
         let endpoint = self.place.address.socket().to_owned();
         client.retry().map_err(io::Error::other)?;
-        tokio::time::timeout(Duration::from_secs(10), async {
-            while socket_identity(&endpoint)? == Some(old_socket) {
-                tokio::time::sleep(Duration::from_millis(25)).await;
-            }
-            Ok::<_, io::Error>(())
-        })
-        .await
-        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "old runtime release deadline"))??;
+        released(&endpoint, old_socket).await?;
         progress(Progress::Launching);
         self.launch(client, command).await?;
         progress(Progress::Synchronizing);

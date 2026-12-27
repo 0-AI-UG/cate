@@ -252,7 +252,7 @@ impl DesktopDevice {
             declaration,
             release_key: config.release_key,
             idle_grace: config.idle_grace,
-            host,
+            host: Arc::new(host),
             browsers: Arc::new(BrowserHosts::default()),
             browser_host,
             ways: Ways {
@@ -377,7 +377,7 @@ pub struct DesktopWorkspaces {
     declaration: ClientDeclaration,
     release_key: [u8; 44],
     idle_grace: Duration,
-    host: LocalWorkspaceHost,
+    host: Arc<LocalWorkspaceHost>,
     browsers: Arc<BrowserHosts>,
     browser_host: Option<DesktopBrowserHostConfig>,
     ways: Ways,
@@ -926,13 +926,30 @@ impl DesktopWorkspaces {
         Ok((endpoint, pin))
     }
 
+    /// The update of this computer's daemon with no workspace of it open.
+    fn update_this(&self) -> crate::computers::ComputerUpdate {
+        let host = Arc::clone(&self.host);
+        let data = self.data.clone();
+        let declaration = self.declaration.clone();
+        let release_key = self.release_key;
+        let selection = self.local_selection(None);
+        Arc::new(move || {
+            let (host, data, declaration) = (host.clone(), data.clone(), declaration.clone());
+            let selected = selection();
+            Box::pin(async move {
+                let installed = selected.await?.selected_installation(release_key).await?;
+                host.update_computer(&data, &installed, declaration).await
+            })
+        })
+    }
+
     /// Follows this computer and the ones this device paired with. A computer
     /// it runs commands on may ask for a password: it is dialled when a
     /// workspace of it is opened.
     async fn start_computers(&self) -> io::Result<()> {
         self.computers.follow(
             cate_client::THIS_COMPUTER,
-            crate::ComputerRoute::local(self.data.machine_socket()),
+            crate::ComputerRoute::local(self.data.machine_socket()).updated_by(self.update_this()),
         );
         let paired = self.computers.read(|list| {
             list.file()
@@ -1296,22 +1313,24 @@ impl DesktopWorkspaces {
             })
     }
 
-    async fn open_local_paths(
+    /// The engine this device starts runtimes with; `paths` is the folder it
+    /// is for, if any.
+    fn local_selection(
         &self,
-        paths: WorkspacePaths,
-        open: LocalOpen,
-    ) -> Result<LocalSelectedWorkspace, DocumentTransportError> {
-        let recovery = self.data.device.join("documents").join(paths.runtime_id());
-        let place = LocalPlace::serving(paths.clone()).await?;
+        paths: Option<WorkspacePaths>,
+    ) -> impl Fn() -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = io::Result<DeviceEnginePins>> + Send>,
+    > + Send
+    + Sync
+    + 'static {
         let pins = self.pins.clone();
         let bundled = self.bundled_engine.clone();
         let release_key = self.release_key;
-        let startup_paths = paths.clone();
-        let selection = move || {
+        move || {
             let pins = pins.clone();
             let bundled = bundled.clone();
-            let paths = startup_paths.clone();
-            async move {
+            let paths = paths.clone();
+            Box::pin(async move {
                 if let Some(bundled) = bundled {
                     let deadline =
                         Instant::now().checked_add(bundled.timeout).ok_or_else(|| {
@@ -1330,7 +1349,23 @@ impl DesktopWorkspaces {
                     .await?;
                 }
                 Ok(pins)
-            }
+            })
+        }
+    }
+
+    async fn open_local_paths(
+        &self,
+        paths: WorkspacePaths,
+        open: LocalOpen,
+    ) -> Result<LocalSelectedWorkspace, DocumentTransportError> {
+        let recovery = self.data.device.join("documents").join(paths.runtime_id());
+        let place = LocalPlace::serving(paths.clone()).await?;
+        let selection = self.local_selection(Some(paths.clone()));
+        let release_key = self.release_key;
+        // An update of the computer under way finishes first.
+        let held = match place.on_machine() {
+            true => Some(self.computers.hold(cate_client::THIS_COMPUTER).await),
+            false => None,
         };
         let mut workspace = match open {
             LocalOpen::Start(resume) => {
@@ -1373,6 +1408,7 @@ impl DesktopWorkspaces {
                 .await?
             }
         };
+        workspace.hold_computer(held);
         workspace.track_feed(self.feed_updates.clone());
         // The daemon runs now: the list connects to it without waiting.
         self.computers.wake(cate_client::THIS_COMPUTER);

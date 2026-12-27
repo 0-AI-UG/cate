@@ -265,6 +265,22 @@ pub(crate) fn installed_runtime_command(
     } else {
         lease.detached_runtime_command(&place.paths, idle_grace)?
     };
+    runtime_environment(
+        &mut command,
+        bonjour_helper,
+        browser_passwords_keychain,
+        shell,
+    );
+    Ok(command)
+}
+
+/// What this desktop gives a runtime it starts.
+pub(crate) fn runtime_environment(
+    command: &mut std::process::Command,
+    bonjour_helper: Option<&Path>,
+    browser_passwords_keychain: bool,
+    shell: Option<&crate::RuntimeShell>,
+) {
     if let Some(helper) = bonjour_helper {
         command.env(cate_foundation::INSTALLED_BONJOUR_HELPER_ENV, helper);
     }
@@ -272,9 +288,8 @@ pub(crate) fn installed_runtime_command(
         command.arg("--browser-passwords-default-keychain");
     }
     if let Some(shell) = shell {
-        shell.apply(&mut command);
+        shell.apply(command);
     }
-    Ok(command)
 }
 
 /// Open caller-selected native storage and connect/start a local runtime using

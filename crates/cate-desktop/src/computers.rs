@@ -10,6 +10,7 @@ use cate_client::{
     Redial, THIS_COMPUTER, computer_of, id_on_computer, lost, paired_key, workspace_id_on,
 };
 use cate_foundation::{FileLockMode, JsonStore, PrivateFileLock, retry_file_lock};
+use cate_protocol::VersionInfo;
 use cate_protocol::{
     ClientDeclaration, runtime_rpc,
     workspaces_rpc::{self as rpc, WorkspaceRefusal},
@@ -88,7 +89,15 @@ pub(crate) fn machine_computer(
 
 /// How to reach the daemon of a computer.
 #[derive(Clone)]
-pub struct ComputerRoute(Route);
+pub struct ComputerRoute(Route, Option<ComputerUpdate>);
+
+/// Brings a computer's daemon to this client's release if it is idle, and
+/// says whether it did.
+pub(crate) type ComputerUpdate = Arc<
+    dyn Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = io::Result<bool>> + Send>>
+        + Send
+        + Sync,
+>;
 
 #[derive(Clone)]
 enum Route {
@@ -99,17 +108,24 @@ enum Route {
 impl ComputerRoute {
     /// This computer's daemon, on its socket.
     pub fn local(socket: PathBuf) -> Self {
-        Self(Route::Machine(Arc::new(MachineRoute::Local(socket))))
+        Self(Route::Machine(Arc::new(MachineRoute::Local(socket))), None)
     }
 
     /// A paired computer; the endpoint names no workspace.
     pub fn direct(endpoint: NetworkWorkspaceEndpoint) -> Self {
-        Self(Route::Direct(endpoint))
+        Self(Route::Direct(endpoint), None)
     }
 
     /// A computer over SSH or WSL, through its bridge.
     pub(crate) fn machine(route: MachineRoute) -> Self {
-        Self(Route::Machine(Arc::new(route)))
+        Self(Route::Machine(Arc::new(route)), None)
+    }
+
+    /// Keeps its daemon at this client's release while no workspace of it is
+    /// open here.
+    pub(crate) fn updated_by(mut self, update: ComputerUpdate) -> Self {
+        self.1 = Some(update);
+        self
     }
 
     /// Whether it may be dialled again with nobody asking. SSH may ask for a
@@ -169,6 +185,9 @@ struct Shared {
     declaration: ClientDeclaration,
     /// One write at a time, in the order of the changes.
     writing: tokio::sync::Mutex<()>,
+    /// Per computer: read by each open workspace that updates its daemon
+    /// itself, written while the daemon is updated without one.
+    updating: Mutex<BTreeMap<String, Arc<tokio::sync::RwLock<()>>>>,
 }
 
 /// The computers this device knows. Clones reach the same list.
@@ -207,6 +226,7 @@ impl ComputerList {
             directory,
             declaration,
             writing: tokio::sync::Mutex::new(()),
+            updating: Default::default(),
         })))
     }
 
@@ -268,6 +288,16 @@ impl ComputerList {
 
     /// Keeps the list of the computer `key` current over `route`. A computer
     /// followed already dials again at once, over the new way when it changed.
+    fn updating(&self, key: &str) -> Arc<tokio::sync::RwLock<()>> {
+        Arc::clone(locked(&self.0.updating).entry(key.to_owned()).or_default())
+    }
+
+    /// Held by an open workspace of the computer, which then updates its
+    /// daemon itself. Waits for an update already running.
+    pub(crate) async fn hold(&self, key: &str) -> tokio::sync::OwnedRwLockReadGuard<()> {
+        self.updating(key).read_owned().await
+    }
+
     pub fn follow(&self, key: &str, route: ComputerRoute) {
         let mut followers = locked(&self.0.followers);
         let (wake, asked) = watch::channel(());
@@ -420,6 +450,7 @@ async fn follow(
 ) {
     let mut redial = Redial::default();
     let mut last_seen = None;
+    let mut tried = None;
     loop {
         let Some(list) = shared.upgrade().map(ComputerList) else {
             return;
@@ -430,7 +461,15 @@ async fn follow(
         let before = last_seen;
         // What is asked while this dial fails is still to be done.
         asked.mark_unchanged();
-        let ended = watch_list(&shared, &key, &route, declaration, &mut last_seen).await;
+        let ended = watch_list(
+            &shared,
+            &key,
+            &route,
+            declaration,
+            &mut last_seen,
+            &mut tried,
+        )
+        .await;
         let reached = last_seen != before;
         // A connection that worked answered what was asked while it lasted.
         if reached {
@@ -476,8 +515,24 @@ async fn watch_list(
     route: &ComputerRoute,
     declaration: ClientDeclaration,
     last_seen: &mut Option<Instant>,
+    tried: &mut Option<VersionInfo>,
 ) -> io::Result<Option<String>> {
-    let mut machine = route.connect(declaration).await?;
+    let mut machine = route.connect(declaration.clone()).await?;
+    // Tried once for a version, and only while no workspace of it is open.
+    if let Some(update) = &route.1
+        && tried.as_ref() != Some(machine.version())
+        && let Some(list) = shared.upgrade().map(ComputerList)
+        && let Ok(_alone) = list.updating(key).try_write_owned()
+    {
+        drop(list);
+        *tried = Some(machine.version().clone());
+        match update().await {
+            Ok(true) => machine = route.connect(declaration).await?,
+            Ok(false) => {}
+            // The computer stays as it is; a workspace of it says why.
+            Err(error) => eprintln!("cate-desktop: updating this computer: {error}"),
+        }
+    }
     if !machine.compatible() {
         return Ok(Some(machine.version().product.clone()));
     }
