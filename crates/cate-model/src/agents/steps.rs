@@ -6,11 +6,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// Fields that name what a tool worked on, most telling first.
-const SUBJECT_FIELDS: [&str; 11] = [
+const SUBJECT_FIELDS: [&str; 12] = [
     "command",
     "cmd",
     "file_path",
     "filePath",
+    "filepath",
     "path",
     "target_file",
     "pattern",
@@ -20,7 +21,7 @@ const SUBJECT_FIELDS: [&str; 11] = [
     "prompt",
 ];
 /// Subject fields that hold a path, shown relative to the agent's checkout.
-const PATH_FIELDS: [&str; 4] = ["file_path", "filePath", "path", "target_file"];
+const PATH_FIELDS: [&str; 5] = ["file_path", "filePath", "filepath", "path", "target_file"];
 pub const MAX_STEP_SUBJECT_CHARS: usize = 160;
 pub const MAX_STEP_TOOL_CHARS: usize = 64;
 
@@ -105,6 +106,88 @@ fn patch_files(input: &Value, checkouts: &[&str]) -> Option<String> {
         }
     }
     (!files.is_empty()).then(|| files.join(", "))
+}
+
+/// The CLIs' own names (lower case) for the tools they share.
+const SHARED_TOOLS: [(&str, &[&str]); 8] = [
+    (
+        "Bash",
+        &[
+            "bash",
+            "shell",
+            "shell_command",
+            "local_shell",
+            "exec_command",
+            "powershell",
+        ],
+    ),
+    (
+        "Edit",
+        &["edit", "multiedit", "apply_patch", "patch", "edit_file"],
+    ),
+    ("Write", &["write", "write_file"]),
+    ("Read", &["read", "read_file"]),
+    ("Search", &["grep", "glob", "find", "ls", "list"]),
+    ("Web", &["webfetch", "websearch", "web_search", "fetch"]),
+    ("Agent", &["task", "agent", "subagent", "spawn_agent"]),
+    (
+        "Plan",
+        &["todowrite", "update_plan", "exitplanmode", "plan_exit"],
+    ),
+];
+const QUESTION_TOOLS: [&str; 3] = ["askuserquestion", "request_user_input", "question"];
+
+/// What a tool call reads as, the same for every CLI. Any other tool (an MCP
+/// server's, an extension's) keeps its name.
+pub fn tool_name(name: &str) -> String {
+    let own = name.trim();
+    let key = own.to_ascii_lowercase();
+    if QUESTION_TOOLS.contains(&key.as_str()) {
+        return "Question".into();
+    }
+    SHARED_TOOLS
+        .iter()
+        .find(|(_, names)| names.contains(&key.as_str()))
+        .map(|(shared, _)| (*shared).to_owned())
+        .or_else(|| one_line(own, MAX_STEP_TOOL_CHARS))
+        .unwrap_or_else(|| "Tool".into())
+}
+
+/// What a call works on, on one line.
+pub(super) fn tool_subject(input: &Value) -> Option<String> {
+    subject_of(input, &[])
+}
+
+/// `subject` as a checkout names it, when it is a path inside one.
+pub(super) fn relative_subject(subject: &str, checkouts: &[&str]) -> String {
+    relative(subject, checkouts).to_owned()
+}
+
+/// What an agent asks to do: the command it wants to run, else the tool and
+/// what it works on.
+pub(super) fn tool_request(name: &str, input: &Value) -> Option<String> {
+    let command = ["command", "cmd"]
+        .into_iter()
+        .find_map(|field| match &input[field] {
+            Value::String(text) => Some(text.trim().to_owned()),
+            Value::Array(parts) => parts
+                .iter()
+                .map(Value::as_str)
+                .collect::<Option<Vec<_>>>()
+                .map(|parts| parts.join(" ")),
+            _ => None,
+        })
+        .filter(|command| !command.is_empty());
+    if let Some(files) = patch_files(input, &[]) {
+        return Some(format!("Edit {files}"));
+    }
+    if command.is_some() {
+        return command;
+    }
+    (!name.trim().is_empty()).then(|| match tool_subject(input) {
+        Some(subject) => format!("{} {subject}", tool_name(name)),
+        None => tool_name(name),
+    })
 }
 
 fn subject_of(input: &Value, checkouts: &[&str]) -> Option<String> {
@@ -206,7 +289,7 @@ pub fn agent_step_of_hook(
             (name, &payload["input"], &null, payload["isError"] == true)
         }
     };
-    let tool = one_line(name, MAX_STEP_TOOL_CHARS).unwrap_or_else(|| "Tool".into());
+    let tool = tool_name(name);
     // The checkout the hook ran in, then the workspace.
     let checkouts: Vec<&str> = [&payload["cwd"], &payload["directory"]]
         .into_iter()

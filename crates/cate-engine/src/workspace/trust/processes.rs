@@ -1948,6 +1948,7 @@ impl TrustHandle {
                     // first prompt may be that prompt's turn start.
                     let was_idle = agent.activity.can_receive_prompt()
                         || agent.activity.status() == cate_model::AgentStatus::Unknown;
+                    let before = agent.activity.work(&[]);
                     let Some(reset) = agent.activity.observe_hook(event, approvals) else {
                         return Ok((reply, relation_panel, root, introduce, moved));
                     };
@@ -1958,27 +1959,31 @@ impl TrustHandle {
                     } else {
                         agent.boot.hook_reported();
                     }
-                    agent.note_folder(
-                        agent.activity.session_id().map(str::to_owned).as_deref(),
-                        &payload,
-                        &root,
-                    );
-                    if let Some(transcript) = &mut agent.transcript
-                        && transcript.observe(
-                            event.kind,
-                            agent.activity.session_id(),
-                            reset,
+                    // What only says what the turn does names no transcript.
+                    if event.kind != cate_model::AgentHookKind::Activity {
+                        agent.note_folder(
+                            agent.activity.session_id().map(str::to_owned).as_deref(),
                             &payload,
-                        )
-                    {
-                        inner.agent_changes.send_replace(());
+                            &root,
+                        );
+                        if let Some(transcript) = &mut agent.transcript
+                            && transcript.observe(
+                                event.kind,
+                                agent.activity.session_id(),
+                                reset,
+                                &payload,
+                            )
+                        {
+                            inner.agent_changes.send_replace(());
+                        }
+                        agent.stamp_due = true;
                     }
-                    agent.stamp_due = true;
-                    if event.kind == cate_model::AgentHookKind::TurnStart
+                    if (event.kind == cate_model::AgentHookKind::TurnStart
+                        || event.compacting == Some(true))
                         && agent.activity.in_turn()
                         && let Some(transcript) = &mut agent.transcript
                     {
-                        transcript.watch_interrupt();
+                        transcript.watch_interrupt(event.turn_id);
                     }
                     if reset {
                         agent.context.reset();
@@ -1986,7 +1991,9 @@ impl TrustHandle {
                         agent.steps.clear();
                         agent.steps_since = step_time();
                     }
-                    if agent.record_step(provider, &payload, inner._endpoint.paths().workspace()) {
+                    let stepped =
+                        agent.record_step(provider, &payload, inner._endpoint.paths().workspace());
+                    if stepped || agent.activity.work(&[]) != before {
                         inner.agent_changes.send_replace(());
                     }
                     if reset || !agent.activity.in_turn() {
@@ -2000,6 +2007,7 @@ impl TrustHandle {
                         && payload["messageType"] == "user"
                         && payload["prompt"].is_string();
                     if (was_idle || pi_submit)
+                        && event.compacting != Some(true)
                         && (provider != AgentProvider::Pi || pi_submit)
                         && event.kind == cate_model::AgentHookKind::TurnStart
                         && agent.activity.is_running()

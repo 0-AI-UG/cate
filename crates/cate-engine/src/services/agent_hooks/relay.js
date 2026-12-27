@@ -50,7 +50,7 @@ function promptContext(reply) {
 // What a chat step names (cate-model SUBJECT_FIELDS), each field cut short:
 // the runtime reads nothing else from a tool's input, and a whole file write
 // need not cross the bridge.
-const stepFields = ["command", "cmd", "file_path", "filePath", "path", "target_file",
+const stepFields = ["command", "cmd", "file_path", "filePath", "filepath", "path", "target_file",
   "pattern", "query", "url", "description", "prompt"];
 function stepInput(input) {
   if (typeof input === "string") return input.slice(0, 512);

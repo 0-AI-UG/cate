@@ -10,6 +10,8 @@ pub enum AgentHookKind {
     TurnResume,
     PermissionCheck,
     PermissionWait,
+    /// Says what the agent does, without starting or ending a turn.
+    Activity,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,6 +26,78 @@ pub struct AgentHookEvent<'a> {
     /// What a permission check or wait asks to do, in the CLI's own words
     /// (legacy `permission`): trimmed, never empty.
     pub permission: Option<&'a str>,
+    /// The call a permission check asks about: the tool's name and input.
+    pub request: Option<(&'a str, &'a Value)>,
+    /// A tool call that started, or ended.
+    pub tool: Option<AgentHookTool<'a>>,
+    /// Compaction of the context started, or ended.
+    pub compacting: Option<bool>,
+    /// A compaction failed, in the CLI's words; nothing for an agent that is
+    /// not compacting.
+    pub compaction_error: Option<&'a str>,
+    /// The turn failed, in the CLI's words.
+    pub error: Option<&'a str>,
+    /// Neither a completion nor an interrupt: a dialog of the CLI's own
+    /// closed, or it cannot say how the turn ended. No attention.
+    pub silent: bool,
+}
+
+/// A tool call as a lifecycle hook reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgentHookTool<'a> {
+    /// The CLI's id for the call.
+    pub id: &'a str,
+    pub name: &'a str,
+    pub input: &'a Value,
+    pub done: bool,
+}
+
+impl<'a> AgentHookEvent<'a> {
+    /// A turn edge the runtime read itself, with nothing else to say.
+    pub fn bare(provider: AgentProvider, kind: AgentHookKind, session_id: Option<&'a str>) -> Self {
+        Self {
+            provider,
+            kind,
+            session_id,
+            turn_id: None,
+            conversation_reset: false,
+            reopens_cleared_session: false,
+            interrupted: false,
+            permission: None,
+            request: None,
+            tool: None,
+            compacting: None,
+            compaction_error: None,
+            error: None,
+            silent: false,
+        }
+    }
+}
+
+static NO_INPUT: Value = Value::Null;
+
+/// `value` as words a chat can show.
+fn words(value: &Value) -> Option<&str> {
+    value
+        .as_str()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+}
+
+/// The question a question tool asks first, in any CLI's spelling.
+fn question(input: &Value) -> &str {
+    words(&input["questions"][0]["question"]).unwrap_or("The agent asks you a question.")
+}
+
+/// The tool of a snake_case payload (claude, codex).
+fn snake_tool(payload: &Value, done: bool) -> Option<AgentHookTool<'_>> {
+    let name = words(&payload["tool_name"])?;
+    Some(AgentHookTool {
+        id: words(&payload["tool_use_id"]).unwrap_or(name),
+        name,
+        input: &payload["tool_input"],
+        done,
+    })
 }
 
 /// Interpret lifecycle evidence after the runtime has authenticated the provider and PTY.
@@ -32,122 +106,253 @@ pub fn normalize_agent_hook(
     provider: AgentProvider,
     payload: &Value,
 ) -> Option<AgentHookEvent<'_>> {
-    use AgentHookKind::*;
     use AgentProvider::*;
 
-    let snake = || payload["hook_event_name"].as_str();
-    let projected_opencode = provider == OpenCode && payload["type"] == "session.v2.activity";
-    let kind = match provider {
-        ClaudeCode | Codex
-            if payload["agent_id"]
-                .as_str()
-                .is_some_and(|id| !id.is_empty()) =>
-        {
-            return None;
-        }
-        ClaudeCode | Codex => match snake()? {
-            "SessionStart" => SessionStart,
-            "UserPromptSubmit" => TurnStart,
-            "PreToolUse" | "PostToolUse" => TurnResume,
-            "Stop" => TurnEnd,
-            "PermissionRequest" => PermissionCheck,
-            "PostToolUseFailure" | "PermissionDenied" if provider == ClaudeCode => TurnResume,
-            "SessionEnd" if provider == ClaudeCode => SessionEnd,
-            "StopFailure" if provider == ClaudeCode => TurnEnd,
-            "Interrupt" if provider == Codex => TurnEnd,
-            "Notification"
-                if provider == ClaudeCode
-                    && payload["notification_type"] == "permission_prompt" =>
-            {
-                PermissionWait
-            }
-            _ => return None,
-        },
-        OpenCode => match payload["type"].as_str()? {
-            "session.created" => SessionStart,
-            "session.status" if payload["status"]["type"] == "busy" => TurnStart,
-            "session.status" if payload["status"]["type"] == "idle" => TurnEnd,
-            "session.v2.activity" => {
-                let session = payload["sessionID"].as_str()?.strip_prefix("ses_")?;
-                if session.is_empty() || !session.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
-                    return None;
-                }
-                match payload["status"].as_str()? {
-                    "running" => TurnStart,
-                    "idle" => TurnEnd,
-                    _ => return None,
-                }
-            }
-            "permission.asked" => PermissionWait,
-            "permission.replied" => TurnResume,
-            _ => return None,
-        },
-        Pi => match payload["type"].as_str()? {
-            "session_tree" | "session_start" | "session_info_changed" => SessionStart,
-            "session_shutdown" if payload["reason"] != "reload" => SessionEnd,
-            "before_agent_start" | "session_before_compact" => TurnStart,
-            "agent_settled" => TurnEnd,
-            "session_compact" | "session_compact_failed" if payload["reason"] == "manual" => {
-                TurnEnd
-            }
-            "ui_prompt_end" if payload["idle"] == true => TurnEnd,
-            "session_compact"
-            | "session_compact_failed"
-            | "ui_prompt_end"
-            | "tool_execution_end" => TurnResume,
-            "ui_prompt_start" => PermissionWait,
-            _ => return None,
-        },
-    };
     let session_id = match provider {
         ClaudeCode | Codex => payload["session_id"].as_str(),
         Pi => payload["sessionId"].as_str(),
         OpenCode => payload["sessionID"].as_str(),
     };
-    let turn_id = if projected_opencode || provider == ClaudeCode && kind == SessionEnd {
-        None
-    } else {
-        ["turn_id", "turnId", "promptId"]
-            .into_iter()
-            .find_map(|field| payload[field].as_str())
-    };
-    let conversation_reset =
-        (provider == ClaudeCode && kind == SessionEnd && payload["reason"] == "clear")
-            || (provider == Pi && payload["type"] == "session_tree");
-    let interrupted = kind == TurnEnd
-        && match provider {
-            Codex => snake() == Some("Interrupt"),
-            // Coordinator inactivity does not prove the turn succeeded.
-            OpenCode => projected_opencode,
-            Pi => payload["type"] != "agent_settled" || payload["aborted"] == true,
-            _ => false,
-        };
-    let permission = match (provider, kind) {
-        (ClaudeCode, PermissionCheck | PermissionWait) => payload["message"].as_str(),
-        (Codex, PermissionCheck) => payload["tool_input"]["command"]
-            .as_str()
-            .or_else(|| payload["tool_name"].as_str()),
-        (OpenCode, PermissionWait) => payload["metadata"]["command"].as_str(),
-        (Pi, PermissionWait) => Some(
-            payload["title"]
-                .as_str()
-                .filter(|title| !title.trim().is_empty())
-                .unwrap_or("Pi is waiting for your response."),
-        ),
-        _ => None,
+    let mut event = AgentHookEvent::bare(provider, AgentHookKind::Activity, session_id);
+    match provider {
+        ClaudeCode | Codex => snake_hook(&mut event, payload)?,
+        OpenCode => opencode_hook(&mut event, payload)?,
+        Pi => pi_hook(&mut event, payload)?,
     }
-    .map(str::trim)
-    .filter(|text| !text.is_empty());
-    Some(AgentHookEvent {
-        provider,
-        kind,
-        session_id,
-        turn_id,
-        conversation_reset,
-        reopens_cleared_session: provider == ClaudeCode
-            && kind == SessionStart
-            && payload["source"] == "clear",
-        interrupted,
-        permission,
-    })
+    let projected_opencode = provider == OpenCode && payload["type"] == "session.v2.activity";
+    let claude_end = provider == ClaudeCode && event.kind == AgentHookKind::SessionEnd;
+    if !projected_opencode && !claude_end {
+        event.turn_id = ["turn_id", "turnId", "promptId"]
+            .into_iter()
+            .find_map(|field| payload[field].as_str());
+    }
+    Some(event)
+}
+
+fn snake_hook<'a>(event: &mut AgentHookEvent<'a>, payload: &'a Value) -> Option<()> {
+    use AgentHookKind::*;
+    let claude = event.provider == AgentProvider::ClaudeCode;
+    let name = payload["hook_event_name"].as_str()?;
+    // Sub-agents inherit the terminal and post with their own id. Claude
+    // compacts in one, whose failure is the only word of a failed compaction.
+    if payload["agent_id"]
+        .as_str()
+        .is_some_and(|id| !id.is_empty())
+    {
+        (claude && name == "StopFailure").then_some(())?;
+        event.compaction_error = words(&payload["last_assistant_message"])
+            .or_else(|| words(&payload["error"]))
+            .or(Some("Compaction failed."));
+        return Some(());
+    }
+    event.kind = match name {
+        "SessionStart" => SessionStart,
+        "UserPromptSubmit" => TurnStart,
+        "PreToolUse" => {
+            event.tool = snake_tool(payload, false);
+            match payload["tool_name"].as_str() {
+                // Both are a question to the person, told seconds before
+                // Claude's notification.
+                Some("AskUserQuestion") if claude => {
+                    event.permission = Some(question(&payload["tool_input"]));
+                    PermissionWait
+                }
+                Some("ExitPlanMode") if claude => {
+                    event.permission = Some("The plan is ready for your approval.");
+                    PermissionWait
+                }
+                Some("request_user_input") if !claude => {
+                    event.permission = Some(question(&payload["tool_input"]));
+                    PermissionWait
+                }
+                _ => TurnResume,
+            }
+        }
+        "PostToolUse" => {
+            event.tool = snake_tool(payload, true);
+            TurnResume
+        }
+        "PostToolUseFailure" | "PermissionDenied" if claude => {
+            event.tool = snake_tool(payload, true);
+            TurnResume
+        }
+        "Stop" => TurnEnd,
+        "StopFailure" if claude => {
+            event.error = words(&payload["last_assistant_message"])
+                .or_else(|| words(&payload["error"]))
+                .or(Some("The request failed."));
+            TurnEnd
+        }
+        "Interrupt" => {
+            event.interrupted = true;
+            TurnEnd
+        }
+        "PreCompact" | "PostCompact" => {
+            event.compacting = Some(name == "PreCompact");
+            Activity
+        }
+        "SessionEnd" if claude => {
+            event.conversation_reset = payload["reason"] == "clear";
+            SessionEnd
+        }
+        "PermissionRequest" => {
+            let tool = payload["tool_name"].as_str().unwrap_or("");
+            event.request = Some((tool, &payload["tool_input"]));
+            PermissionCheck
+        }
+        "Notification" if claude && payload["notification_type"] == "permission_prompt" => {
+            event.permission = words(&payload["message"]);
+            PermissionWait
+        }
+        _ => return None,
+    };
+    event.reopens_cleared_session =
+        claude && event.kind == SessionStart && payload["source"] == "clear";
+    Some(())
+}
+
+fn opencode_hook<'a>(event: &mut AgentHookEvent<'a>, payload: &'a Value) -> Option<()> {
+    use AgentHookKind::*;
+    event.kind = match payload["type"].as_str()? {
+        "session.created" => SessionStart,
+        "session.status" if payload["status"]["type"] == "busy" => TurnStart,
+        "session.status" if payload["status"]["type"] == "idle" => TurnEnd,
+        "session.v2.activity" => {
+            let session = payload["sessionID"].as_str()?.strip_prefix("ses_")?;
+            if session.is_empty() || !session.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+                return None;
+            }
+            match payload["status"].as_str()? {
+                "running" => TurnStart,
+                // Coordinator inactivity does not prove the turn succeeded.
+                "idle" => {
+                    event.silent = true;
+                    TurnEnd
+                }
+                _ => return None,
+            }
+        }
+        // Not every abort brings a session error: its message always says it.
+        "message.updated" if payload["error"]["name"] == "MessageAbortedError" => {
+            event.interrupted = true;
+            Activity
+        }
+        // Said before the session goes idle. An abort is the person's interrupt.
+        "session.error" => {
+            let error = &payload["error"];
+            if error["name"] == "MessageAbortedError" {
+                event.interrupted = true;
+            } else {
+                event.error = words(&error["data"]["message"])
+                    .or_else(|| words(&error["name"]))
+                    .or(Some("The request failed."));
+            }
+            Activity
+        }
+        "session.compacted" => {
+            event.compacting = Some(false);
+            Activity
+        }
+        // A sub-agent's parts are its own.
+        "message.part.updated" if payload["parentSessionID"].is_null() => {
+            let part = &payload["part"];
+            // The session goes busy only after this part.
+            if part["type"] == "compaction" {
+                event.compacting = Some(true);
+                TurnStart
+            } else {
+                let status = part["state"]["status"].as_str()?;
+                if part["type"] != "tool" || !matches!(status, "running" | "completed" | "error") {
+                    return None;
+                }
+                let name = words(&part["tool"])?;
+                event.tool = Some(AgentHookTool {
+                    id: words(&part["callID"])?,
+                    name,
+                    input: &part["state"]["input"],
+                    done: status != "running",
+                });
+                Activity
+            }
+        }
+        "permission.asked" => {
+            event.request = Some((
+                words(&payload["permission"]).unwrap_or(""),
+                &payload["metadata"],
+            ));
+            PermissionWait
+        }
+        "question.asked" => {
+            event.permission = Some(question(payload));
+            PermissionWait
+        }
+        "permission.replied" | "question.replied" | "question.rejected" => TurnResume,
+        _ => return None,
+    };
+    Some(())
+}
+
+fn pi_hook<'a>(event: &mut AgentHookEvent<'a>, payload: &'a Value) -> Option<()> {
+    use AgentHookKind::*;
+    let call = |done| {
+        Some(AgentHookTool {
+            id: words(&payload["toolCallId"])?,
+            name: words(&payload["toolName"])?,
+            input: if done { &NO_INPUT } else { &payload["input"] },
+            done,
+        })
+    };
+    let ended = |event: &mut AgentHookEvent<'a>| {
+        if payload["aborted"] == true {
+            event.interrupted = true;
+        } else {
+            event.error = words(&payload["error"]);
+        }
+    };
+    event.kind = match payload["type"].as_str()? {
+        "session_tree" => {
+            event.conversation_reset = true;
+            SessionStart
+        }
+        "session_start" | "session_info_changed" => SessionStart,
+        // Reload replaces the extension runtime, not the persisted conversation.
+        "session_shutdown" if payload["reason"] != "reload" => SessionEnd,
+        "before_agent_start" => TurnStart,
+        "session_before_compact" => {
+            event.compacting = Some(true);
+            TurnStart
+        }
+        "agent_settled" => {
+            ended(event);
+            TurnEnd
+        }
+        "session_compact" | "session_compact_failed" => {
+            event.compacting = Some(false);
+            if payload["reason"] == "manual" {
+                ended(event);
+                TurnEnd
+            } else {
+                TurnResume
+            }
+        }
+        "ui_prompt_start" => {
+            event.permission = words(&payload["title"]).or(Some("The agent asks you a question."));
+            PermissionWait
+        }
+        "ui_prompt_end" if payload["idle"] == true => {
+            event.silent = true;
+            TurnEnd
+        }
+        "ui_prompt_end" => TurnResume,
+        "tool_execution_start" => {
+            event.tool = Some(call(false)?);
+            Activity
+        }
+        "tool_execution_end" => {
+            event.tool = call(true);
+            TurnResume
+        }
+        _ => return None,
+    };
+    Some(())
 }

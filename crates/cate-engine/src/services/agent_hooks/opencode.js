@@ -1,6 +1,11 @@
 const tracked = new Set([
-  "session.created", "session.status", "permission.asked", "permission.replied",
+  "session.created", "session.status", "session.error", "session.compacted",
+  "permission.asked", "permission.replied", "question.asked", "question.replied",
+  "question.rejected",
 ]);
+
+// What it asks the person is the terminal's to answer.
+const asks = /^(permission|question)\./;
 
 function loopbackOrigin(serverUrl) {
   if (serverUrl?.protocol !== "http:" || serverUrl.username || serverUrl.password) return;
@@ -16,6 +21,7 @@ export const CateHookBridge = async ({ client, serverUrl, directory }) => {
   let legacyStatus = false;
   let observation;
   let context;
+  const runningCalls = new Set();
 
   async function queryActive(sessionID) {
     try {
@@ -86,7 +92,10 @@ export const CateHookBridge = async ({ client, serverUrl, directory }) => {
     async event({ event }) {
       const type = event?.type;
       const props = event?.properties ?? {};
-      const sessionID = props.sessionID ?? props.info?.id
+      // Of a message's updates only an abort says something.
+      const aborted = type === "message.updated" ? props.info?.error : undefined;
+      if (type === "message.updated" && aborted?.name !== "MessageAbortedError") return;
+      let sessionID = props.sessionID ?? (aborted ? props.info.sessionID : props.info?.id)
         ?? (type === "message.part.updated" ? props.part?.sessionID : undefined);
       if (!sessionID) return;
       if (type === "session.created") {
@@ -100,12 +109,22 @@ export const CateHookBridge = async ({ client, serverUrl, directory }) => {
         }
       }
       const parentSessionID = childSessions.get(sessionID);
-      if (parentSessionID && type !== "message.part.updated") return;
       if (type === "message.part.updated") {
         const part = props.part;
         const status = part?.state?.status;
-        if (part?.sessionID !== sessionID || part.type !== "tool" || typeof part.tool !== "string"
-            || (status !== "completed" && status !== "error") || typeof part.callID !== "string") return;
+        if (part?.sessionID !== sessionID) return;
+        if (part.type === "compaction") {
+          if (!parentSessionID) await post({ type, sessionID, part: { type: part.type } });
+          return;
+        }
+        if (part.type !== "tool" || typeof part.tool !== "string" || typeof part.callID !== "string") return;
+        const ended = status === "completed" || status === "error";
+        // A running call is told once.
+        const started = status === "running" && !runningCalls.has(part.callID);
+        if (started) runningCalls.add(part.callID);
+        if (ended) runningCalls.delete(part.callID);
+        // A sub-agent's calls count once they ran; what runs is its parent's.
+        if (!ended && (!started || parentSessionID)) return;
         // A chat step: its name, what it worked on and whether it failed. It
         // also asks the runtime to look at what changed (cate-engine
         // agent_edits capture), which a failed call can have done too.
@@ -114,6 +133,10 @@ export const CateHookBridge = async ({ client, serverUrl, directory }) => {
           state: { status, input: stepInput(part.state.input) },
         } });
         return;
+      }
+      if (parentSessionID) {
+        if (!asks.test(type)) return;
+        sessionID = parentSessionID;
       }
       if (type === "session.next.prompted" && origin && sessionID === currentSession && !legacyStatus) {
         if (observation) {
@@ -131,7 +154,20 @@ export const CateHookBridge = async ({ client, serverUrl, directory }) => {
       if (type === "session.status" && props.status?.type === "idle" && context?.sessionID === sessionID) {
         context = undefined;
       }
-      if (tracked.has(type)) await post({ type, sessionID, status: props.status });
+      if (aborted) {
+        await post({ type, sessionID, error: { name: aborted.name } });
+      } else if (tracked.has(type)) {
+        await post({
+          type, sessionID, status: props.status,
+          permission: typeof props.permission === "string" ? props.permission.slice(0, 64) : undefined,
+          metadata: stepInput(props.metadata),
+          questions: Array.isArray(props.questions) && typeof props.questions[0]?.question === "string"
+            ? [{ question: props.questions[0].question.slice(0, 512) }] : undefined,
+          error: props.error
+            ? { name: props.error.name, data: { message: String(props.error.data?.message ?? "").slice(0, 512) } }
+            : undefined,
+        });
+      }
     },
     async dispose() {
       observation = undefined;
