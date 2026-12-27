@@ -123,6 +123,7 @@ pub(super) async fn follow(
         ..Wire::default()
     };
     let mut shown: Option<Document> = None;
+    let mut reveals = BTreeMap::new();
     let mut changed: Vec<SourceLines> = Vec::new();
     let mut writing = false;
     let mut terminals = Terminals::new(tell.bridge.clone()).map_err(io::Error::other)?;
@@ -234,6 +235,15 @@ pub(super) async fn follow(
                     },
                     Source::Document => {
                         let _ = document.receive(attachment, Message::Response { id, reply });
+                        let now = document
+                            .projection()
+                            .map(|projection| projection.editor_reveals());
+                        if let Some(now) = now
+                            && *now != reveals
+                        {
+                            reveals = now.clone();
+                            tell.tell(News::Seen(Seen::Reveals(reveals.clone())));
+                        }
                         let visible = document.projection().map(|projection| projection.visible());
                         if let Some(visible) = visible
                             && shown.as_ref() != Some(visible)
@@ -305,6 +315,9 @@ pub(super) async fn follow(
                         let id = next_asked;
                         wire.push(Source::Asked, Message::Request { id, method, params });
                     }
+                }
+                Some(Command::Download { handle, done }) => {
+                    let _ = done.send(download(session, &declaration, handle).await);
                 }
                 Some(Command::Submit { batch, done }) => {
                     let taken = document.submit(batch).is_ok();

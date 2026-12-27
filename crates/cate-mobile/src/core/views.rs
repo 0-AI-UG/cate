@@ -1,0 +1,658 @@
+//! The panels and files the app has on screen: `panel.open|op|close` (Electron's
+//! `mobile/core/views`), `buffer.*` and `files.*`. A panel's view follows what
+//! the workspace holds; the app is told the whole snapshot when it changes.
+
+use super::{
+    ask::{CLOSED, Workspace},
+    bridge::Bridge,
+    buffers::{self, Done, Msg, lock},
+    computers::{Machines, Update},
+    panel_ops,
+    workspaces::Workspaces,
+};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use cate_model::{Document, Operation, PanelId, PanelKind};
+use cate_protocol::{
+    document_rpc::{ClosePreparation, DocumentRpcResult, PrepareClose},
+    file_rpc::{
+        self as rpc, FileEntryKind, FileListRequest, FileListingId, FilePath, FileReadRequest,
+        search,
+    },
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use tokio::sync::{mpsc, oneshot};
+
+/// Larger pictures and documents are not shown on the phone.
+const PREVIEW_BYTES: u32 = 8 * 1024 * 1024;
+const MATCHES: u16 = 50;
+
+type Key = (String, String);
+
+#[derive(Clone, Copy)]
+struct Reveal {
+    line: u32,
+    column: Option<u32>,
+    seq: u64,
+}
+
+struct Panel {
+    workspace: String,
+    panel: PanelId,
+    /// The file it shows, while that is text.
+    file: Option<Key>,
+    sent: String,
+}
+
+pub(super) struct Views {
+    bridge: Bridge,
+    updates: mpsc::UnboundedSender<Update>,
+    files: BTreeMap<Key, buffers::File>,
+    /// The file each text view shows.
+    texts: BTreeMap<String, Key>,
+    panels: BTreeMap<String, Panel>,
+    reveals: BTreeMap<(String, PanelId), Reveal>,
+    /// The runtime's last reveal taken, by its number.
+    taken: BTreeMap<(String, PanelId), u64>,
+    next: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OpenPanel {
+    view_id: String,
+    workspace_id: String,
+    panel_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OpenText {
+    view_id: String,
+    workspace_id: String,
+    path: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OneView {
+    view_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EditText {
+    view_id: String,
+    from: usize,
+    length: usize,
+    text: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PanelOp {
+    view_id: String,
+    op: Op,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+enum Op {
+    Save,
+    #[serde(rename = "resolveConflict")]
+    ResolveConflict {
+        resolution: String,
+    },
+    #[serde(rename = "openFile")]
+    OpenFile {
+        path: String,
+        line: Option<u32>,
+        column: Option<u32>,
+        #[serde(default)]
+        discard: bool,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InWorkspace {
+    workspace_id: String,
+    path: Option<String>,
+    query: Option<String>,
+    root: Option<String>,
+}
+
+fn parse<T: serde::de::DeserializeOwned>(method: &str, params: &str) -> Result<T, String> {
+    serde_json::from_str(params).map_err(|error| format!("{method}: {error}"))
+}
+
+fn done() -> Value {
+    json!({ "ok": true, "result": null })
+}
+
+fn refused(message: impl Into<String>, code: Option<&str>) -> Value {
+    json!({ "ok": false, "message": message.into(), "code": code })
+}
+
+fn file_path(path: &str) -> FilePath {
+    FilePath::Utf8(path.to_owned())
+}
+
+/// The files an editor previews instead of editing as text, and their type.
+fn document_type(path: &str) -> Option<(&'static str, &'static str)> {
+    let extension = path.rsplit_once('.')?.1.to_ascii_lowercase();
+    Some(match extension.as_str() {
+        "pdf" => ("pdf", "application/pdf"),
+        "docx" => (
+            "docx",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        ),
+        "jpg" | "jpeg" => ("image", "image/jpeg"),
+        "png" => ("image", "image/png"),
+        "gif" => ("image", "image/gif"),
+        "svg" => ("image", "image/svg+xml"),
+        "webp" => ("image", "image/webp"),
+        "bmp" => ("image", "image/bmp"),
+        "ico" => ("image", "image/x-icon"),
+        "tif" | "tiff" => ("image", "image/tiff"),
+        _ => return None,
+    })
+}
+
+fn path_of(document: &Document, panel: &PanelId) -> Option<String> {
+    match document.panels.get(panel)?.editor_file_path()? {
+        FilePath::Utf8(path) => Some(path),
+        _ => None,
+    }
+}
+
+impl Views {
+    pub(super) fn new(bridge: Bridge, updates: mpsc::UnboundedSender<Update>) -> Self {
+        Self {
+            bridge,
+            updates,
+            files: BTreeMap::new(),
+            texts: BTreeMap::new(),
+            panels: BTreeMap::new(),
+            reveals: BTreeMap::new(),
+            taken: BTreeMap::new(),
+            next: 0,
+        }
+    }
+
+    fn file(&mut self, workspaces: &Workspaces, key: &Key) -> &buffers::File {
+        self.files.entry(key.clone()).or_insert_with(|| {
+            buffers::file(
+                self.bridge.clone(),
+                file_path(&key.1),
+                workspaces.ask(&key.0),
+                self.updates.clone(),
+            )
+        })
+    }
+
+    /// The open editor of a panel about to close, so it can be saved first.
+    pub(super) fn saver(
+        &mut self,
+        workspaces: &Workspaces,
+        workspace: &str,
+        panel: &str,
+    ) -> Option<mpsc::UnboundedSender<Msg>> {
+        let document = workspaces.contents(workspace)?.document.clone()?;
+        let path = path_of(&document, &PanelId::new(panel).ok()?)?;
+        if document_type(&path).is_some() {
+            return None;
+        }
+        let key = (workspace.to_owned(), path);
+        Some(self.file(workspaces, &key).send.clone())
+    }
+
+    /// A new connection: every file of the workspace opens again over it.
+    pub(super) fn connected(&mut self, workspaces: &Workspaces, workspace: &str) {
+        let Some(link) = workspaces.ask(workspace) else {
+            return;
+        };
+        for ((of, _), file) in &self.files {
+            if of == workspace {
+                let _ = file.send.send(Msg::Link(link.clone()));
+            }
+        }
+    }
+
+    /// Shows `line` of the file in `panel`, now or once its view opens.
+    pub(super) fn reveal(
+        &mut self,
+        workspace: String,
+        panel: PanelId,
+        line: u32,
+        column: Option<u32>,
+    ) {
+        self.next += 1;
+        let seq = self.next;
+        self.reveals
+            .insert((workspace, panel), Reveal { line, column, seq });
+    }
+
+    /// Tells every panel view what changed, and lets go of files nothing shows.
+    pub(super) fn sync(&mut self, machines: &Machines, workspaces: &Workspaces) {
+        let ids: Vec<_> = self.panels.keys().cloned().collect();
+        for id in ids {
+            self.show(machines, workspaces, &id);
+        }
+        let panels = &self.panels;
+        self.files.retain(|key, file| {
+            let shown = panels
+                .values()
+                .any(|panel| panel.file.as_ref() == Some(key));
+            shown || self.texts.values().any(|of| of == key) || lock(&file.doc).unsent()
+        });
+    }
+
+    fn show(&mut self, machines: &Machines, workspaces: &Workspaces, view: &str) {
+        let Some(panel) = self.panels.get(view) else {
+            return;
+        };
+        let (workspace, id) = (panel.workspace.clone(), panel.panel.clone());
+        let Some(contents) = workspaces.contents(&workspace) else {
+            return;
+        };
+        let Some(document) = contents.document.clone() else {
+            return;
+        };
+        let Some(record) = document.panels.get(&id) else {
+            return;
+        };
+        let snapshot = match record.kind {
+            PanelKind::Editor => {
+                let at = (workspace.clone(), id.clone());
+                if let Some(position) = contents.reveals.get(&id)
+                    && self.taken.insert(at.clone(), position.seq) != Some(position.seq)
+                {
+                    self.reveal(
+                        workspace.clone(),
+                        id.clone(),
+                        position.line,
+                        position.column,
+                    );
+                }
+                let root = machines.list().get(&workspace).map(|row| row.root);
+                let checkout = match &record.worktree {
+                    None => Some(".".to_owned()),
+                    Some(worktree) => document.worktrees.get(worktree).and_then(|worktree| {
+                        let root = root?;
+                        let inside = worktree.path.strip_prefix(root.trim_end_matches('/'))?;
+                        Some(inside.trim_start_matches('/').to_owned())
+                    }),
+                };
+                let path = path_of(&document, &id);
+                let kind = path.as_deref().and_then(document_type);
+                let file = path
+                    .clone()
+                    .filter(|_| kind.is_none())
+                    .map(|path| (workspace.clone(), path));
+                let (mut dirty, mut conflict, mut loading, mut error, mut read_only) =
+                    (false, None, false, None, false);
+                if let Some(key) = &file {
+                    let doc = lock(&self.file(workspaces, key).doc);
+                    dirty = doc.dirty();
+                    conflict = doc.conflict();
+                    loading = doc.loading();
+                    error = doc.error.clone();
+                    read_only = doc.head.as_ref().is_some_and(|head| head.read_only);
+                }
+                if let Some(panel) = self.panels.get_mut(view) {
+                    panel.file = file;
+                }
+                let reveal = self.reveals.get(&at).map(|reveal| {
+                    json!({ "seq": reveal.seq, "line": reveal.line, "column": reveal.column })
+                });
+                json!({
+                    "filePath": path,
+                    "checkout": checkout,
+                    "draft": false,
+                    "documentType": kind.map(|kind| kind.0),
+                    "dirty": dirty,
+                    "conflict": conflict,
+                    "merging": false,
+                    "connectedDraft": null,
+                    "loading": loading,
+                    "error": error,
+                    "readOnly": read_only,
+                    "reveal": reveal,
+                })
+            }
+            _ => return,
+        };
+        let event = json!({ "kind": "snapshot", "snapshot": snapshot }).to_string();
+        if let Some(panel) = self.panels.get_mut(view)
+            && panel.sent != event
+        {
+            self.bridge
+                .tell("view.event", json!({ "viewId": view, "json": event }));
+            panel.sent = event;
+        }
+    }
+
+    /// The calls answered at once. `None` for the others.
+    pub(super) fn handle(
+        &mut self,
+        workspaces: &Workspaces,
+        method: &str,
+        params: &str,
+    ) -> Option<Result<Value, String>> {
+        Some(match method {
+            "panel.open" => parse::<OpenPanel>(method, params).and_then(|open| {
+                let panel = Panel {
+                    workspace: open.workspace_id,
+                    panel: PanelId::new(open.panel_id).map_err(|error| error.to_string())?,
+                    file: None,
+                    sent: String::new(),
+                };
+                self.panels.insert(open.view_id, panel);
+                Ok(Value::Null)
+            }),
+            "panel.close" => parse::<OneView>(method, params).map(|one| {
+                self.panels.remove(&one.view_id);
+                Value::Null
+            }),
+            "buffer.open" => parse::<OpenText>(method, params).map(|open| {
+                let key = (open.workspace_id, open.path);
+                self.close_text(&open.view_id);
+                let bridge = self.bridge.clone();
+                lock(&self.file(workspaces, &key).doc).show(&bridge, open.view_id.clone());
+                self.texts.insert(open.view_id, key);
+                Value::Null
+            }),
+            "buffer.edit" => parse::<EditText>(method, params).and_then(|edit| {
+                let file = self.text_file(&edit.view_id)?;
+                let version = lock(&file.doc).edit(edit.from, edit.length, &edit.text)?;
+                let _ = file.send.send(Msg::Edited);
+                Ok(json!({ "version": version }))
+            }),
+            "buffer.text" => parse::<OneView>(method, params).and_then(|one| {
+                let file = self.text_file(&one.view_id)?;
+                lock(&file.doc).text()
+            }),
+            "buffer.close" => parse::<OneView>(method, params).map(|one| {
+                self.close_text(&one.view_id);
+                Value::Null
+            }),
+            // The file opens quickly enough once its view asks.
+            "buffer.warm" => Ok(Value::Null),
+            _ => return None,
+        })
+    }
+
+    fn text_file(&self, view: &str) -> Result<&buffers::File, String> {
+        self.texts
+            .get(view)
+            .and_then(|key| self.files.get(key))
+            .ok_or_else(|| "The file is not open yet.".into())
+    }
+
+    fn close_text(&mut self, view: &str) {
+        if let Some(key) = self.texts.remove(view)
+            && let Some(file) = self.files.get(&key)
+        {
+            lock(&file.doc).hide(view);
+        }
+    }
+
+    /// The calls a task answers: `panel.op` and `files.*`.
+    pub(super) fn start(
+        &mut self,
+        workspaces: &Workspaces,
+        call: u64,
+        method: &str,
+        params: &str,
+    ) -> Result<bool, String> {
+        match method {
+            "panel.op" => {
+                let op: PanelOp = parse(method, params)?;
+                self.op(workspaces, call, op);
+                Ok(true)
+            }
+            "files.list" | "files.url" | "files.search" => {
+                let ask: InWorkspace = parse(method, params)?;
+                let Some(workspace) = workspaces.ask(&ask.workspace_id) else {
+                    return Err(CLOSED.into());
+                };
+                self.next += 1;
+                let (updates, number, method) =
+                    (self.updates.clone(), self.next, method.to_owned());
+                tokio::spawn(async move {
+                    let result = match method.as_str() {
+                        "files.list" => list(&workspace, number, ask.path).await,
+                        "files.url" => url(&workspace, number, ask.path).await,
+                        _ => find(&workspace, ask.query, ask.root).await,
+                    };
+                    answer(&updates, call, result);
+                });
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+
+    fn op(&mut self, workspaces: &Workspaces, call: u64, op: PanelOp) {
+        let updates = self.updates.clone();
+        let Some(panel) = self.panels.get(&op.view_id) else {
+            return answer(&updates, call, Ok(refused("The panel is not open.", None)));
+        };
+        let (workspace, id, key) = (
+            panel.workspace.clone(),
+            panel.panel.clone(),
+            panel.file.clone(),
+        );
+        match op.op {
+            Op::Save => self.ask_file(workspaces, call, key, Msg::Save),
+            Op::ResolveConflict { resolution } => {
+                self.ask_file(workspaces, call, key, |done| Msg::Resolve(resolution, done));
+            }
+            Op::OpenFile {
+                path,
+                line,
+                column,
+                discard,
+            } => {
+                let dirty = key
+                    .as_ref()
+                    .and_then(|key| self.files.get(key))
+                    .is_some_and(|file| lock(&file.doc).dirty());
+                if dirty && !discard {
+                    let message = "This file has unsaved changes";
+                    return answer(&updates, call, Ok(refused(message, Some("dirty"))));
+                }
+                let (Some(link), Some(document)) = (
+                    workspaces.ask(&workspace),
+                    workspaces
+                        .contents(&workspace)
+                        .and_then(|contents| contents.document.clone()),
+                ) else {
+                    return answer(&updates, call, Ok(refused(CLOSED, None)));
+                };
+                if let Some(line) = line {
+                    self.reveal(workspace, id.clone(), line, column);
+                }
+                // A draft given up is not sent after all.
+                if discard && let Some(key) = &key {
+                    let elsewhere = document.panels.keys().any(|other| {
+                        other != &id && path_of(&document, other).as_ref() == Some(&key.1)
+                    });
+                    if !elsewhere && let Some(file) = self.files.remove(key) {
+                        let _ = file.send.send(Msg::Discard);
+                    }
+                }
+                tokio::spawn(async move {
+                    let result = open_file(&link, &document, id, path, discard).await;
+                    let value = result.map_or_else(|message| refused(message, None), |()| done());
+                    answer(&updates, call, Ok(value));
+                });
+            }
+        }
+    }
+
+    fn ask_file(
+        &mut self,
+        workspaces: &Workspaces,
+        call: u64,
+        key: Option<Key>,
+        message: impl FnOnce(Done) -> Msg,
+    ) {
+        let updates = self.updates.clone();
+        let Some(key) = key else {
+            return answer(&updates, call, Ok(refused("No file is open.", None)));
+        };
+        let (sent, result) = oneshot::channel();
+        let _ = self.file(workspaces, &key).send.send(message(sent));
+        tokio::spawn(async move {
+            let result = result.await.unwrap_or_else(|_| Err(CLOSED.into()));
+            let value = result.map_or_else(|message| refused(message, None), |()| done());
+            answer(&updates, call, Ok(value));
+        });
+    }
+}
+
+fn answer(updates: &mpsc::UnboundedSender<Update>, call: u64, result: Result<Value, String>) {
+    // Unheard only when the core stops.
+    let _ = updates.send(Update::Answer {
+        call,
+        result,
+        closes: None,
+    });
+}
+
+/// Shows another file in an editor.
+async fn open_file(
+    workspace: &Workspace,
+    document: &Document,
+    panel: PanelId,
+    path: String,
+    discard: bool,
+) -> Result<(), String> {
+    let mut record = document
+        .panels
+        .get(&panel)
+        .ok_or("The panel was closed.")?
+        .clone();
+    record.title = path.rsplit('/').next().unwrap_or(&path).to_owned();
+    let value = serde_json::to_value(file_path(&path)).map_err(|error| error.to_string())?;
+    record.fields.insert("filePath".into(), value);
+    let discards = if discard {
+        let preparation = ClosePreparation {
+            panels: vec![panel.clone()],
+        };
+        match workspace.call::<PrepareClose>(&preparation).await? {
+            DocumentRpcResult::Value(blockers) => panel_ops::discarded(blockers),
+            _ => BTreeMap::new(),
+        }
+    } else {
+        BTreeMap::new()
+    };
+    let replace = Operation::ReplacePanel {
+        id: panel,
+        panel: record,
+    };
+    if workspace.submit(panel_ops::one(replace, discards)).await {
+        Ok(())
+    } else {
+        Err("This file cannot be opened.".into())
+    }
+}
+
+/// `name` in the folder `folder`, `.` being the workspace's root.
+fn join(folder: &str, name: &str) -> String {
+    match folder {
+        "." | "" => name.to_owned(),
+        folder => format!("{folder}/{name}"),
+    }
+}
+
+async fn list(workspace: &Workspace, number: u64, path: Option<String>) -> Result<Value, String> {
+    let folder = path.filter(|path| !path.is_empty()).unwrap_or(".".into());
+    let mut request = FileListRequest {
+        listing: number,
+        path: file_path(&folder),
+        after: None,
+    };
+    let mut entries = Vec::new();
+    loop {
+        let page = workspace.call::<rpc::List>(&request).await?;
+        entries.extend(page.entries);
+        if page.complete {
+            break;
+        }
+        request.after = Some(page.page);
+    }
+    let _ = workspace
+        .call::<rpc::CloseListing>(&FileListingId { listing: number })
+        .await;
+    let mut entries: Vec<_> = entries
+        .into_iter()
+        .filter_map(|entry| match entry.name {
+            FilePath::Utf8(name) => Some((entry.kind == FileEntryKind::Directory, name)),
+            _ => None,
+        })
+        .collect();
+    // Folders first, then by name.
+    entries.sort_by_key(|(directory, name)| (!directory, name.to_lowercase()));
+    let entries = entries.into_iter().map(|(directory, name)| {
+        json!({ "name": name, "path": join(&folder, &name), "isDirectory": directory })
+    });
+    Ok(Value::Array(entries.collect()))
+}
+
+async fn find(
+    workspace: &Workspace,
+    query: Option<String>,
+    root: Option<String>,
+) -> Result<Value, String> {
+    let root = root.filter(|root| !root.is_empty() && root != ".");
+    let request = search::Search {
+        query: query.unwrap_or_default(),
+        mode: search::SearchMode::Path,
+        case_sensitive: false,
+        max_matches: MATCHES,
+        scope: root.as_deref().map(file_path),
+        excludes: Vec::new(),
+        respect_ignore: true,
+        is_regex: false,
+        whole_word: false,
+        includes: Vec::new(),
+    };
+    let found = workspace.call::<rpc::Search>(&request).await?;
+    let matches = found.matches.into_iter().filter_map(|found| {
+        let FilePath::Utf8(path) = found.path else {
+            return None;
+        };
+        let relative = root
+            .as_deref()
+            .and_then(|root| path.strip_prefix(root)?.strip_prefix('/'))
+            .unwrap_or(&path);
+        Some(json!({
+            "name": path.rsplit('/').next(),
+            "path": path,
+            "relativePath": relative,
+            "isDirectory": found.kind == FileEntryKind::Directory,
+        }))
+    });
+    Ok(Value::Array(matches.collect()))
+}
+
+/// What a web view loads for a picture or document: its bytes, in the URL.
+async fn url(workspace: &Workspace, number: u64, path: Option<String>) -> Result<Value, String> {
+    let path = path.ok_or("No file is named.")?;
+    let (_, mime) = document_type(&path).unwrap_or(("", "application/octet-stream"));
+    let read = FileReadRequest {
+        read: number,
+        path: file_path(&path),
+        max_bytes: PREVIEW_BYTES,
+        observed: None,
+    };
+    let handle = workspace.call::<rpc::Read>(&read).await?;
+    let bytes = workspace.download(handle.clone()).await;
+    let _ = workspace.call::<rpc::Release>(&handle).await;
+    let bytes = bytes.ok_or(CLOSED)?;
+    Ok(format!("data:{mime};base64,{}", STANDARD.encode(bytes)).into())
+}

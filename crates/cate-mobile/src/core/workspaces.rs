@@ -16,6 +16,8 @@ use cate_client::{
 use cate_foundation::WorkspaceStopped;
 use cate_model::Batch;
 use cate_model::Document;
+use cate_model::PanelId;
+use cate_protocol::{BulkHandle, EditorRevealPosition};
 use cate_protocol::{
     ClientDeclaration, Compatibility, Message, Reply, agent_rpc::SourceLines,
     presence_rpc::PresenceEntry, repository_rpc::Checkouts, runtime_rpc, trust_rpc as trust,
@@ -47,6 +49,11 @@ pub(super) enum Command {
     Active(bool),
     /// What the app asks of a terminal it shows.
     Terminal { terminal: String, ask: Ask },
+    /// Fetches what a reply holds.
+    Download {
+        handle: BulkHandle,
+        done: oneshot::Sender<Option<Vec<u8>>>,
+    },
 }
 
 pub(super) enum News {
@@ -67,6 +74,8 @@ pub(super) enum Seen {
     Checkouts(Arc<Checkouts>),
     /// Everyone else in it.
     Others(Vec<PresenceEntry>),
+    /// The lines the runtime asked editors to show.
+    Reveals(BTreeMap<PanelId, EditorRevealPosition>),
 }
 
 /// The last of each, from the current connection.
@@ -77,6 +86,7 @@ pub(super) struct Contents {
     pub(super) lines: Vec<SourceLines>,
     pub(super) checkouts: Option<Arc<Checkouts>>,
     pub(super) others: Vec<PresenceEntry>,
+    pub(super) reveals: BTreeMap<PanelId, EditorRevealPosition>,
 }
 
 struct Open {
@@ -324,6 +334,7 @@ impl Workspaces {
                 Seen::Lines(lines) => open.contents.lines = lines,
                 Seen::Checkouts(checkouts) => open.contents.checkouts = Some(checkouts),
                 Seen::Others(others) => open.contents.others = others,
+                Seen::Reveals(reveals) => open.contents.reveals = reveals,
             },
             News::Ended(state) => {
                 let again = matches!(state, ComputerState::Offline { .. });

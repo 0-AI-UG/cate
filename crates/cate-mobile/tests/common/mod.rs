@@ -40,6 +40,8 @@ pub struct Phone {
     pub confirms: bool,
     /// What the core told the app's terminals.
     pub terminals: Vec<Value>,
+    /// What the core told the app's panel and text views.
+    pub views: Vec<(String, Value)>,
     replies: HashMap<u64, Result<String, String>>,
     next: u64,
 }
@@ -69,6 +71,7 @@ impl Phone {
             questions: Vec::new(),
             confirms: false,
             terminals: Vec::new(),
+            views: Vec::new(),
             replies: HashMap::new(),
             next: 1,
         }
@@ -129,6 +132,11 @@ impl Phone {
                     }
                     "terminal.event" => {
                         self.terminals.push(params.clone());
+                        Value::Null
+                    }
+                    "view.event" => {
+                        let event = serde_json::from_str(&text("json")).unwrap();
+                        self.views.push((text("viewId"), event));
                         Value::Null
                     }
                     "notification.show" => {

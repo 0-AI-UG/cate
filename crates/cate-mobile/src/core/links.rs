@@ -6,6 +6,7 @@
 use super::computers::Update;
 use super::panel_ops::{self, Open};
 use super::spots::{Placement, Spot};
+use cate_client::LinkPosition;
 use cate_model::{FilePath, PanelId, PanelKind, PanelOpen, PanelRegistry, WorktreeId};
 use cate_protocol::{
     repository_rpc::Worktrees,
@@ -19,7 +20,7 @@ use tokio::sync::mpsc;
 pub(super) enum Target {
     Url(String),
     /// A path as a terminal's output names it; the runtime resolves it.
-    TerminalFile(String),
+    TerminalFile(String, Option<LinkPosition>),
     /// A workspace file, relative to the checkout of the panel it was in.
     File(String),
 }
@@ -31,6 +32,8 @@ pub(super) struct NewPanel {
     pub(super) title: Option<String>,
     pub(super) worktree: Option<WorktreeId>,
     pub(super) from: Option<PanelId>,
+    /// The line its file opens at.
+    pub(super) at: Option<LinkPosition>,
 }
 
 /// `MobileSpotRequest`.
@@ -60,7 +63,10 @@ impl SpotRequest {
 
 /// What a web link names: an `http:` or `https:` URL, or a `file:` one.
 pub(super) fn terminal_target(uri: &str) -> Option<Target> {
-    web(uri).or_else(|| cate_client::file_link(uri).map(|(path, _)| Target::TerminalFile(path)))
+    web(uri).or_else(|| {
+        cate_client::file_link(uri)
+            .map(|(path, position)| Target::TerminalFile(path, Some(position)))
+    })
 }
 
 fn web(uri: &str) -> Option<Target> {
@@ -146,10 +152,18 @@ pub(super) async fn open(
         result: Ok(panel),
         closes: None,
     };
+    let at = match &target {
+        Target::TerminalFile(_, at) => *at,
+        _ => None,
+    };
     let update = match resolve(&open, from.as_ref(), target).await {
         None => answer(Value::Null),
-        Some(Found::Shown(panel)) => answer(json!(panel)),
-        Some(Found::New(new)) => {
+        Some(Found::Shown(panel)) => {
+            reveal(&updates, &workspace, Some(&panel), at);
+            answer(json!(panel))
+        }
+        Some(Found::New(mut new)) => {
+            new.at = at;
             let canvas = from
                 .as_ref()
                 .and_then(|from| open.document.canvas_node_of(from))
@@ -168,7 +182,11 @@ pub(super) async fn open(
                     };
                     Update::AskSpot { call, request, new }
                 }
-                _ => answer(json!(open.create_linked(new, None).await)),
+                _ => {
+                    let panel = open.create_linked(new, None).await;
+                    reveal(&updates, &workspace, panel.as_deref(), at);
+                    answer(json!(panel))
+                }
             }
         }
     };
@@ -180,16 +198,38 @@ pub(super) async fn open(
 pub(super) async fn place(
     open: Open,
     call: u64,
+    workspace: String,
     new: NewPanel,
     placement: Placement,
     updates: mpsc::UnboundedSender<Update>,
 ) {
+    let at = new.at;
     let panel = open.create_linked(new, Some(placement)).await;
+    reveal(&updates, &workspace, panel.as_deref(), at);
     let _ = updates.send(Update::Answer {
         call,
         result: Ok(json!(panel)),
         closes: None,
     });
+}
+
+/// Shows the line a link named once the editor is on screen.
+fn reveal(
+    updates: &mpsc::UnboundedSender<Update>,
+    workspace: &str,
+    panel: Option<&str>,
+    at: Option<LinkPosition>,
+) {
+    if let Some(panel) = panel.and_then(|panel| PanelId::new(panel).ok())
+        && let Some((Some(line), column)) = at
+    {
+        let _ = updates.send(Update::Reveal {
+            workspace: workspace.to_owned(),
+            panel,
+            line,
+            column,
+        });
+    }
 }
 
 enum Found {
@@ -204,13 +244,14 @@ async fn resolve(open: &Open, from: Option<&PanelId>, target: Target) -> Option<
         title,
         worktree,
         from: from.cloned(),
+        at: None,
     };
     let (path, worktree) = match target {
         Target::Url(url) => {
             let fields = [("url".to_owned(), url.into())].into();
             return Some(Found::New(new(opener(PanelOpen::Url)?, fields, None, None)));
         }
-        Target::TerminalFile(path) => resolve_terminal_file(open, from?, path).await?,
+        Target::TerminalFile(path, _) => resolve_terminal_file(open, from?, path).await?,
         Target::File(path) => {
             let worktree = from
                 .and_then(|from| open.document.panels.get(from))

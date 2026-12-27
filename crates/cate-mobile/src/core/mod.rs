@@ -5,6 +5,7 @@ mod actions;
 mod agents;
 mod ask;
 mod bridge;
+mod buffers;
 mod computers;
 mod device;
 mod links;
@@ -18,6 +19,7 @@ mod spots;
 mod state;
 mod terminals;
 mod theme;
+mod views;
 mod words;
 mod workspaces;
 
@@ -286,6 +288,7 @@ struct App {
     machines: Machines,
     workspaces: Workspaces,
     agents: Agents,
+    views: views::Views,
     /// The terminals the app has open, by its name for each: the workspace
     /// and what it last said.
     terminals: BTreeMap<String, (String, Shown)>,
@@ -319,6 +322,7 @@ impl App {
         if !declaration.valid() {
             return Err("the device's name cannot be shown to a computer".into());
         }
+        let views = views::Views::new(bridge.clone(), updates.clone());
         let machines = Machines::load(
             Dialer {
                 identity: identity.tls,
@@ -334,6 +338,7 @@ impl App {
             machines,
             workspaces: Workspaces::default(),
             agents: Agents::new(bridge.clone()),
+            views,
             terminals: BTreeMap::new(),
             link: None,
             spot: None,
@@ -440,8 +445,12 @@ impl App {
             }
             "panel.remove" => {
                 let one: Panel = parse(method, params)?;
+                let saver = self
+                    .views
+                    .saver(&self.workspaces, &one.workspace_id, &one.panel_id);
                 let action = PanelAction::Remove {
                     panel: one.panel_id,
+                    saver,
                 };
                 self.change_panels(call.id, &one.workspace_id, action);
                 return Ok(true);
@@ -466,6 +475,9 @@ impl App {
                 };
                 self.change_panels(call.id, &pick.workspace_id, action);
                 return Ok(true);
+            }
+            "panel.op" | "files.list" | "files.url" | "files.search" => {
+                return self.views.start(&self.workspaces, call.id, method, params);
             }
             "terminal.openLink" => {
                 let link: OpenTerminalLink = parse(method, params)?;
@@ -693,8 +705,10 @@ impl App {
             Update::Workspace { id, number, news } => {
                 let connected = matches!(news, News::Connected);
                 self.workspaces.heard(&self.machines, &id, number, news);
-                // A new connection starts every terminal's screen again.
+                // A new connection starts every terminal's screen again and
+                // opens every file again.
                 if connected {
+                    self.views.connected(&self.workspaces, &id);
                     for (terminal, (workspace, shown)) in &self.terminals {
                         if *workspace == id {
                             let open = Ask::Open(shown.clone());
@@ -731,6 +745,14 @@ impl App {
                 }
             }
             Update::Waited(call) => waited = Some(call),
+            // `push` tells the panel views.
+            Update::Edited => {}
+            Update::Reveal {
+                workspace,
+                panel,
+                line,
+                column,
+            } => self.views.reveal(workspace, panel, line, column),
         }
         answered.extend(self.pushed(waited));
         answered
@@ -754,6 +776,11 @@ impl App {
                 self.state.set_dark(dark);
                 Ok(Value::Null)
             }
+            "panel.open" | "panel.close" | "buffer.open" | "buffer.edit" | "buffer.text"
+            | "buffer.close" | "buffer.warm" => self
+                .views
+                .handle(&self.workspaces, method, params)
+                .unwrap_or(Ok(Value::Null)),
             "panel.creatable" => Ok(json!(panels::choices(false))),
             "canvas.plan" => {
                 let ask = parse::<PlanSpot>(method, params)?;
@@ -892,6 +919,7 @@ impl App {
                             tokio::spawn(links::place(
                                 open,
                                 pending.call,
+                                workspace.clone(),
                                 pending.new,
                                 placement,
                                 updates,
@@ -984,6 +1012,7 @@ impl App {
 
     fn push(&mut self) {
         self.agents.sync(&self.workspaces);
+        self.views.sync(&self.machines, &self.workspaces);
         let json = self.state.json(
             &self.machines,
             &self.workspaces,
