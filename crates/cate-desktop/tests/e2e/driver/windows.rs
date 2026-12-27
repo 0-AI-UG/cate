@@ -76,6 +76,6 @@ fn starting_without_a_workspace_shows_welcome() {
         "AXStaticText",
         "An infinite canvas for your terminals, editors and browsers.",
     );
-    // Its list has the keyboard at once.
-    app.wait_active("AXButton", "Open Folder…");
+    // Its list has the keyboard at once, on the folder its computer lists.
+    app.wait_active("AXButton", "project");
 }

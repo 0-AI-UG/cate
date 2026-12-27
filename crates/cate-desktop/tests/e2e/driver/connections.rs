@@ -321,7 +321,6 @@ fn a_folder_inside_a_running_workspace_opens_that_one_or_stops_it() {
             .find(|e| e.role == "AXButton" && e.label.ends_with("/project"))
     });
     app.press_at(MouseButton::Left, row.center());
-    app.click("AXButton", "Open Workspace");
     app.wait_element("AXGroup", "bakery is open");
     app.wait_element(
         "AXStaticText",

@@ -144,7 +144,12 @@ fn a_joined_workspace_has_its_computers_name_and_keeps_its_own() {
     app.restart_desktop();
     app.show_welcome();
     // Under its computer's heading in the sidebar.
-    let heading = app.wait_element("AXButton", "Remote computer");
+    let heading = app.wait_for("the other computer's heading", |app| {
+        let elements = app.elements();
+        elements
+            .into_iter()
+            .find(|it| it.role == "AXButton" && it.label.starts_with("Actions for "))
+    });
     let row = app.wait_element("AXButton", &label);
     assert!(heading.y < row.y);
     // And under its name in the picker.
