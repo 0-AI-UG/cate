@@ -247,8 +247,7 @@ impl Public {
 
 const TARGETS: &str = r##"<title>Targets</title><style>
 body { margin: 8px; font: 16px monospace } button, input { height: 30px; margin: 10px }
-#moving { position: relative; animation: move 0.4s linear infinite alternate }
-@keyframes move { from { left: 0 } to { left: 300px } }
+#moving { position: relative }
 .box { position: relative; display: inline-block } .box > div { position: absolute; inset: 0; background: #ccc }
 #narrow { width: 90px }</style>
 <button id=moving onclick="say('moved one pressed')">Moving control</button><br>
@@ -259,6 +258,8 @@ body { margin: 8px; font: 16px monospace } button, input { height: 30px; margin:
 <p id=out></p><script>
 function say(what) { out.append(what + '; '); }
 addEventListener('pointerdown', () => 0);
+// By the clock: an animation stands still while a busy Mac draws no frames.
+setInterval(() => moving.style.left = performance.now() * 0.7 % 300 + 'px', 4);
 function uncover() { setTimeout(() => soon.remove(), 700); }
 </script><button onclick="uncover();say('armed')">Arm</button>"##;
 
