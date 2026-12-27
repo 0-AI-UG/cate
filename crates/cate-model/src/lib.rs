@@ -41,7 +41,8 @@ mod panels;
 pub use panels::{
     BROWSER_DEFINITION, CANVAS_DEFINITION, EDITOR_DEFINITION, MAX_AGENT_TITLE_CHARS, PanelClaim,
     PanelDefinition, PanelOpen, PanelRegistry, PanelSize, REVIEW_DEFINITION, SURFACE_DEFINITION,
-    TERMINAL_DEFINITION, TERMINAL_TITLE_OVERRIDE, node_minimum, valid_agent_title,
+    TERMINAL_DEFINITION, TERMINAL_TITLE_OVERRIDE, agent_title, is_fallback_title, node_minimum,
+    valid_agent_title,
 };
 
 /// The directional relation graph and the prompt context it makes.
@@ -53,8 +54,9 @@ pub mod settings;
 pub mod skills;
 
 mod text;
+pub mod theme;
 pub use text::{
     TextActorId, TextBufferId, TextEdit, TextError, TextHistoryUsage, TextInverse, TextLimits,
     TextMergeError, TextReplace, TextReplaceTarget, TextSearch, TextSearchOptions, TextSnapshot,
-    TextVersion, find_text, merge_text, rebase_text_selection, text_splice,
+    TextVersion, find_text, matches_search, merge_text, rebase_text_selection, text_splice,
 };

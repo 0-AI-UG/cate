@@ -2,15 +2,18 @@
 //! app for native primitives, and pushes its whole state on every change.
 
 mod actions;
+mod agents;
 mod bridge;
 mod computers;
 mod device;
+mod session;
 mod state;
 mod theme;
 mod words;
 mod workspaces;
 
 use actions::Action;
+use agents::Agents;
 use bridge::{Bridge, Pending};
 use cate_client::{computer_of, id_on_computer, remove_warning, workspace_id_on};
 use cate_protocol::runtime_rpc::KeepAwake;
@@ -163,8 +166,19 @@ async fn run(
                     bridge.reply(call, result);
                 }
             }
+            () = due(app.agents.deadline()) => {
+                app.agents.notify();
+                app.push();
+            }
             _ = refresh.tick() => app.push(),
         }
+    }
+}
+
+async fn due(at: Option<std::time::Instant>) {
+    match at {
+        Some(at) => tokio::time::sleep_until(at.into()).await,
+        None => std::future::pending().await,
     }
 }
 
@@ -180,6 +194,7 @@ struct App {
     state: State,
     machines: Machines,
     workspaces: Workspaces,
+    agents: Agents,
     /// Tapped pushes waiting for their workspace to be named: call and id.
     pushed_for: Vec<(u64, String)>,
     /// The state last pushed; one that did not change is not pushed again.
@@ -217,6 +232,7 @@ impl App {
             state: State::new(identity.client_id, settings),
             machines,
             workspaces: Workspaces::default(),
+            agents: Agents::new(bridge.clone()),
             pushed_for: Vec::new(),
             bridge,
             pushed: String::new(),
@@ -427,14 +443,19 @@ impl App {
         match method {
             // Back in front: a connection may have died while the app was away.
             "app.setActive" => {
-                if parse::<Active>(method, params)?.active {
+                let active = parse::<Active>(method, params)?.active;
+                self.agents.attentive = active;
+                if active {
                     self.machines.wake_all();
                     self.workspaces.wake(&self.machines, None);
                 }
                 Ok(Value::Null)
             }
-            // The one theme is dark whatever the system says.
-            "app.setAppearance" => parse::<Appearance>(method, params).map(|_| Value::Null),
+            "app.setAppearance" => {
+                let dark = parse::<Appearance>(method, params)?.dark;
+                self.state.set_dark(dark);
+                Ok(Value::Null)
+            }
             "search.set" => {
                 let search: Search = parse(method, params)?;
                 self.state.set_query(&search.query);
@@ -515,7 +536,10 @@ impl App {
     }
 
     fn push(&mut self) {
-        let json = self.state.json(&self.machines, &self.workspaces);
+        self.agents.sync(&self.workspaces);
+        let json = self
+            .state
+            .json(&self.machines, &self.workspaces, &mut self.agents);
         if json != self.pushed {
             self.bridge.tell("core.state", json!({ "json": json }));
             self.pushed = json;
@@ -591,8 +615,7 @@ struct Active {
 
 #[derive(Deserialize)]
 struct Appearance {
-    #[serde(rename = "dark")]
-    _dark: bool,
+    dark: bool,
 }
 
 #[derive(Deserialize)]

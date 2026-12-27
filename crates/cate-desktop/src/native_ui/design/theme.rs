@@ -16,39 +16,10 @@ use syntax::EditorPalette;
 
 mod syntax;
 
-macro_rules! built_in {
-    ($($file:literal),* $(,)?) => {
-        /// The shipped themes in legacy catalog order (`BUILT_IN_THEMES`).
-        const BUILT_IN: &[&str] = &[$(include_str!(concat!("../../../../../assets/themes/", $file, ".json")),)*];
-    };
-}
-
-built_in!(
-    "graphite",
-    "dark-neutral",
-    "dark-cold",
-    "dark-warm",
-    "light-subtle",
-    "dracula",
-    "nord",
-    "solarized-dark",
-    "tokyo-night",
-    "visual-studio-dark",
-    "visual-studio-light",
-    "one-dark-pro",
-    "one-dark-pro-darker",
-    "one-dark-pro-flat",
-    "one-dark-pro-vivid",
-    "one-light",
-    "clay-light",
-    "clay-dark",
-    "intellij-light",
-);
+use cate_model::theme::{ANSI_KEYS, BUILT_IN};
 
 /// The theme id that follows the OS appearance.
-pub(in crate::native_ui) const SYSTEM: &str = "system";
-const DEFAULT_DARK: &str = "graphite";
-const DEFAULT_LIGHT: &str = "light-subtle";
+pub(in crate::native_ui) use cate_model::theme::SYSTEM;
 
 /// Every built-in theme, parsed once.
 pub(in crate::native_ui) fn catalog() -> &'static [CateTheme] {
@@ -231,16 +202,14 @@ pub(in crate::native_ui) fn resolve(
     choice: &AppearancePreferences,
     system_dark: bool,
 ) -> &'static CateTheme {
-    let (id, fallback) = if choice.active != SYSTEM {
-        (choice.active.as_str(), DEFAULT_DARK)
-    } else if system_dark {
-        (choice.system_dark.as_str(), DEFAULT_DARK)
-    } else {
-        (choice.system_light.as_str(), DEFAULT_LIGHT)
-    };
-    find(choice, id)
-        .or_else(|| find(choice, fallback))
-        .expect("default themes are built in")
+    cate_model::theme::resolve(
+        &choice.active,
+        &choice.system_dark,
+        &choice.system_light,
+        system_dark,
+        |id| find(choice, id),
+    )
+    .expect("default themes are built in")
 }
 
 /// Chrome colors, one per legacy `app` key that native views use.
@@ -325,25 +294,6 @@ struct Selected(AppearancePreferences);
 
 impl Global for Selected {}
 
-const ANSI_KEYS: [&str; 16] = [
-    "black",
-    "red",
-    "green",
-    "yellow",
-    "blue",
-    "magenta",
-    "cyan",
-    "white",
-    "brightBlack",
-    "brightRed",
-    "brightGreen",
-    "brightYellow",
-    "brightBlue",
-    "brightMagenta",
-    "brightCyan",
-    "brightWhite",
-];
-
 impl CateTheme {
     /// A worktree's color: a terminal palette key (`green`, `brightCyan`)
     /// in this theme, else a literal color (legacy `worktreeColor`).
@@ -377,7 +327,7 @@ impl CateTheme {
             "light" => false,
             _ => return Err("theme type must be dark or light".into()),
         };
-        let mut app = base_app(dark).clone();
+        let mut app = cate_model::theme::base_app(dark).clone();
         for (key, color) in root
             .get("app")
             .and_then(Value::as_object)
@@ -465,24 +415,6 @@ impl CateTheme {
             editor: EditorPalette::parse(editor)?,
         })
     }
-}
-
-/// The complete app colors a theme of this type inherits (legacy
-/// `BASE_DARK`/`BASE_LIGHT`, which equal Dark Warm and Light Subtle).
-fn base_app(dark: bool) -> &'static Map<String, Value> {
-    static BASES: OnceLock<[Map<String, Value>; 2]> = OnceLock::new();
-    let bases = BASES.get_or_init(|| {
-        let app = |id: &str| {
-            BUILT_IN
-                .iter()
-                .map(|source| serde_json::from_str::<Value>(source).expect("pinned theme JSON"))
-                .find(|theme| theme["id"] == id)
-                .and_then(|theme| theme["app"].as_object().cloned())
-                .expect("base theme is built in")
-        };
-        [app("dark-warm"), app("light-subtle")]
-    });
-    &bases[usize::from(!dark)]
 }
 
 fn color_at(map: &Map<String, Value>, group: &str, key: &str) -> Result<Hsla, String> {

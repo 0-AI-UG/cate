@@ -6,16 +6,21 @@
 //! when they still run.
 
 use super::computers::{Machines, Update};
-use cate_client::{ComputerState, Redial, computer_of, id_on_computer, lost};
+use super::session;
+use cate_client::{
+    AgentNotificationSnapshot, ComputerState, Redial, computer_of, id_on_computer, lost,
+};
 use cate_foundation::WorkspaceStopped;
+use cate_model::Document;
 use cate_protocol::{
-    ClientDeclaration, Compatibility, runtime_rpc, trust_rpc as trust,
+    ClientDeclaration, Compatibility, agent_rpc::SourceLines, runtime_rpc, trust_rpc as trust,
     workspaces_rpc::WorkspaceRefusal,
 };
 use cate_transport::{NetworkSession, NetworkWorkspaceEndpoint, call_method};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io,
+    sync::Arc,
     time::Duration,
 };
 use tokio::sync::mpsc;
@@ -32,6 +37,22 @@ pub(super) enum News {
     Connected,
     /// The connection ended, or never began.
     Ended(ComputerState),
+    Seen(Seen),
+}
+
+/// What a connected workspace says is in it.
+pub(super) enum Seen {
+    Document(Arc<Document>),
+    Activity(Arc<AgentNotificationSnapshot>),
+    Lines(Vec<SourceLines>),
+}
+
+/// The last of each, from the current connection.
+#[derive(Default)]
+pub(super) struct Contents {
+    pub(super) document: Option<Arc<Document>>,
+    pub(super) activity: Option<Arc<AgentNotificationSnapshot>>,
+    pub(super) lines: Vec<SourceLines>,
 }
 
 struct Open {
@@ -47,6 +68,7 @@ struct Open {
     /// someone closed it.
     was_open: bool,
     redial: Redial,
+    contents: Contents,
 }
 
 #[derive(Default)]
@@ -60,6 +82,22 @@ pub(super) struct Workspaces {
 }
 
 impl Workspaces {
+    /// The connected workspaces and what each holds.
+    pub(super) fn connected(&self) -> impl Iterator<Item = (&str, &Contents)> {
+        self.opened
+            .iter()
+            .filter(|(_, open)| open.state == ComputerState::Connected)
+            .map(|(id, open)| (id.as_str(), &open.contents))
+    }
+
+    /// What a connected workspace holds.
+    pub(super) fn contents(&self, id: &str) -> Option<&Contents> {
+        self.opened
+            .get(id)
+            .filter(|open| open.state == ComputerState::Connected)
+            .map(|open| &open.contents)
+    }
+
     pub(super) fn state(&self, id: &str) -> Option<&ComputerState> {
         self.opened.get(id).map(|open| &open.state)
     }
@@ -91,6 +129,7 @@ impl Workspaces {
                 waits_for_trust: false,
                 was_open: false,
                 redial: Redial::default(),
+                contents: Contents::default(),
             },
         );
         self.dial(machines, id, Duration::ZERO);
@@ -104,6 +143,7 @@ impl Workspaces {
         open.number = self.next;
         open.waits_for_trust = false;
         open.connection = None;
+        open.contents = Contents::default();
         let endpoint = match machines.workspace_endpoint(id) {
             Ok(endpoint) => endpoint,
             Err(message) => {
@@ -221,6 +261,11 @@ impl Workspaces {
                     self.close(id);
                 }
             }
+            News::Seen(seen) => match seen {
+                Seen::Document(document) => open.contents.document = Some(document),
+                Seen::Activity(activity) => open.contents.activity = Some(activity),
+                Seen::Lines(lines) => open.contents.lines = lines,
+            },
             News::Ended(state) => {
                 let again = matches!(state, ComputerState::Offline { .. });
                 open.state = state;
@@ -291,14 +336,14 @@ impl Workspaces {
     }
 }
 
-struct Tell {
+pub(super) struct Tell {
     id: String,
     number: u64,
-    updates: mpsc::UnboundedSender<Update>,
+    pub(super) updates: mpsc::UnboundedSender<Update>,
 }
 
 impl Tell {
-    fn tell(&self, news: News) {
+    pub(super) fn tell(&self, news: News) {
         // Unheard only when the core stops.
         let _ = self.updates.send(Update::Workspace {
             id: self.id.clone(),
@@ -317,6 +362,7 @@ async fn connect(
     mut commands: mpsc::UnboundedReceiver<Command>,
 ) {
     let workspace = id_on_computer(&tell.id).to_owned();
+    let declared = declaration.clone();
     let dialed = async {
         tokio::time::sleep(after).await;
         tell.tell(News::Connecting);
@@ -337,7 +383,7 @@ async fn connect(
         if let Some(address) = session.pending_address.take() {
             address.confirm()?;
         }
-        hold(&tell, &mut session, &mut commands).await
+        hold(&tell, &mut session, declared, &mut commands).await
     };
     let ended = match run.await {
         Ok(state) => state,
@@ -372,6 +418,7 @@ fn ended(error: &io::Error) -> ComputerState {
 async fn hold(
     tell: &Tell,
     session: &mut NetworkSession,
+    declaration: ClientDeclaration,
     commands: &mut mpsc::UnboundedReceiver<Command>,
 ) -> io::Result<ComputerState> {
     let missing = || io::Error::new(io::ErrorKind::Unsupported, "no trust there");
@@ -404,25 +451,8 @@ async fn hold(
         }
     }
     tell.tell(News::Connected);
-    loop {
-        id += 1;
-        let after = trust::TrustPoll {
-            after: Some(snapshot.cursor.clone()),
-        };
-        let polled = tokio::select! {
-            polled = call_method::<trust::Poll>(read, write, id, &after) => Some(polled),
-            command = commands.recv() => {
-                if let Some(Command::Trust(call)) = command {
-                    let _ = tell.updates.send(Update::answer(call, None));
-                }
-                None
-            }
-        };
-        match polled {
-            Some(polled) => snapshot = polled?.ok_or_else(missing)?,
-            None => return leave(read, write, id + 1).await,
-        }
-    }
+    session::follow(tell, session, declaration, snapshot, commands).await?;
+    Ok(ComputerState::Closed)
 }
 
 /// Gone on purpose, so a workspace nothing else holds does not wait for this

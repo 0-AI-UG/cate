@@ -221,7 +221,7 @@ reports success, and a gate that is not implemented fails.
 | `panels`, `review`, `browser` | Panel definitions, their hooks, what some show |
 | `relations`, `skills` | What context flows where, and what a skill is |
 | `agents` | The agent registry and what an agent is doing |
-| `interaction` | Canvas actions and their shortcuts |
+| `interaction`, `theme` | Canvas actions and their shortcuts; which shipped theme shows |
 | `settings` | Every setting, its scope, default and check |
 | `text`, `files`, `file_path` | Text edits, positions, search and file paths |
 

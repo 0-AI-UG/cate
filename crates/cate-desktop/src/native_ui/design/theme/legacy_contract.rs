@@ -1,4 +1,5 @@
 use super::*;
+use cate_model::theme::DEFAULT_DARK;
 use serde_json::json;
 use std::collections::BTreeSet;
 
