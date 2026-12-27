@@ -222,6 +222,30 @@ impl Document {
         self.panels_of_nodes(canvas, &self.area_holdings(canvas, area).nodes)
     }
 
+    /// The panels that move when `area` is bound to `worktree`: not a type
+    /// without a checkout, nor a file from outside every checkout.
+    pub fn area_moved_panels(
+        &self,
+        canvas: &CanvasId,
+        area: &AreaId,
+        worktree: &WorktreeId,
+    ) -> Vec<PanelId> {
+        let moves = |id: &PanelId| {
+            let Some(panel) = self.panels.get(id) else {
+                return false;
+            };
+            let outside = panel.worktree.is_none()
+                && matches!(
+                    panel.editor_file_path(),
+                    Some(crate::FilePath::Utf8(path)) if std::path::Path::new(&path).is_absolute()
+                );
+            panel.kind.definition().holds_worktree() && !outside
+        };
+        let mut panels = self.area_worktree_panels(canvas, area, worktree);
+        panels.retain(moves);
+        panels
+    }
+
     /// The terminals whose edits the Review `panel` shows for its area, or
     /// None for all: it is of no area, or its area is bound to the checkout it
     /// reviews. An area that is gone holds none.

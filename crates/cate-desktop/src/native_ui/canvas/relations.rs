@@ -602,7 +602,7 @@ impl WorkspaceCanvas {
         b: RelationEnd,
         sides: Option<(cate_model::Side, cate_model::Side)>,
     ) {
-        let relation = directed(&self.document, &a, &b, sides);
+        let relation = self.document.directed_relation(&a, &b, sides);
         if let Some((id, relation)) = new_relation_id().zip(relation) {
             self.send_relation_change(id, None, Some(relation));
         }
@@ -637,29 +637,6 @@ impl WorkspaceCanvas {
         };
         self.layout_send_failed = self.requests.try_send(request).is_err();
     }
-}
-
-/// The relation that connects `a` to `b` the way context can flow, through
-/// the sides a drop chose for them.
-pub(super) fn directed(
-    document: &cate_model::Document,
-    a: &RelationEnd,
-    b: &RelationEnd,
-    sides: Option<(cate_model::Side, cate_model::Side)>,
-) -> Option<Relation> {
-    let (from, to) = document.relation_way(a, b)?;
-    let sides = if from == a {
-        sides
-    } else {
-        sides.map(|(a, b)| (b, a))
-    };
-    Some(Relation {
-        from: from.clone(),
-        to: to.clone(),
-        from_side: sides.map(|(from, _)| from),
-        to_side: sides.map(|(_, to)| to),
-        waypoint: None,
-    })
 }
 
 pub(super) fn list_targets(rows: Vec<MenuRow>, at: At, window: &mut Window, cx: &mut App) {

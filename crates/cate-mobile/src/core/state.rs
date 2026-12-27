@@ -5,7 +5,7 @@ use super::{
     agents::{Agent, Agents, ChangedLines},
     computers::Machines,
     device::Settings,
-    panels, theme, words,
+    map, panels, theme, words,
     workspaces::Workspaces,
 };
 use cate_client::ComputerState;
@@ -60,7 +60,7 @@ struct Workspace {
     connection: words::Connection,
     panels: Option<Vec<panels::Panel>>,
     worktrees: Vec<panels::Worktree>,
-    relations: [(); 0],
+    relations: Vec<map::Relation>,
     agents: Vec<Agent>,
     others: Vec<panels::Other>,
 }
@@ -162,7 +162,9 @@ impl State {
                     open: row.open,
                     panels,
                     worktrees,
-                    relations: [],
+                    relations: contents
+                        .and_then(|contents| contents.document.as_deref())
+                        .map_or_else(Vec::new, map::relations),
                     agents: rows,
                     others,
                 }

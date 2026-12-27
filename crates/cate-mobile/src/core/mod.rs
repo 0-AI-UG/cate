@@ -7,6 +7,8 @@ mod ask;
 mod bridge;
 mod computers;
 mod device;
+mod map;
+mod map_ops;
 mod panel_ops;
 mod panels;
 mod session;
@@ -19,6 +21,7 @@ use actions::Action;
 use agents::Agents;
 use bridge::{Bridge, Pending};
 use cate_client::{computer_of, id_on_computer, remove_warning, workspace_id_on};
+use cate_protocol::external_api::TerminalResource;
 use cate_protocol::runtime_rpc::KeepAwake;
 use cate_protocol::{ClientDeclaration, rendezvous::ConnectService};
 use computers::{Dialer, Machines, Update};
@@ -319,6 +322,11 @@ impl App {
                 };
                 (computer, action)
             }
+            method if map_ops::METHODS.contains(&method) => {
+                let (workspace, action) = map_ops::parse(method, params)?;
+                self.change_panels(call.id, &workspace, PanelAction::Map(action));
+                return Ok(true);
+            }
             "panel.create" => {
                 let create: CreatePanel = parse(method, params)?;
                 // A type nobody knows makes nothing.
@@ -403,8 +411,20 @@ impl App {
     /// Runs it in a task, which answers the call: it may ask the person.
     fn change_panels(&mut self, call: u64, workspace: &str, action: PanelAction) {
         let open = self.workspaces.ask(workspace).and_then(|connection| {
+            let contents = self.workspaces.contents(workspace)?;
+            let entries = contents.activity.iter();
+            let entries = entries.flat_map(|known| &known.activity.entries);
             Some(panel_ops::Open {
-                document: self.workspaces.contents(workspace)?.document.clone()?,
+                document: contents.document.clone()?,
+                agents: entries
+                    .map(|entry| {
+                        let agent = TerminalResource {
+                            session: entry.session.clone(),
+                            terminal: entry.terminal,
+                        };
+                        (entry.session.panel.clone(), agent)
+                    })
+                    .collect(),
                 root: self.machines.list().get(workspace)?.root,
                 bridge: self.bridge.clone(),
                 workspace: connection,

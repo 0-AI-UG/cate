@@ -2,8 +2,10 @@
 //! another checkout and pick what a surface becomes. Questions and words are
 //! Electron's `client/host` as the phone shows them.
 
-use super::{ask::Workspace, bridge::Bridge};
-use cate_client::{close_message, describe_losses, switch_question, unsaved_switch_question};
+use super::{ask::Workspace, bridge::Bridge, map_ops::MapAction};
+use cate_client::{
+    close_message, describe_losses, goes_along, switch_question, unsaved_switch_question,
+};
 use cate_model::{
     Batch, Discard, Document, NewPanelIds, Operation, PanelId, PanelKind, PlacementTarget, Point,
     Rect, WorktreeId, canvas, is_workspace_folder,
@@ -11,6 +13,7 @@ use cate_model::{
 use cate_protocol::{
     CloseBlocker, ClosingWork,
     document_rpc::{ClosePreparation, DocumentRpcResult, PrepareClose},
+    external_api::TerminalResource,
     repository_rpc::{MoveEditor, MoveEditorOutcome, MoveEditorRequest},
 };
 use serde::Deserialize;
@@ -57,6 +60,7 @@ pub(super) enum PanelAction {
         panel: String,
         kind: PanelKind,
     },
+    Map(MapAction),
 }
 
 /// The open workspace an action works on.
@@ -65,6 +69,8 @@ pub(super) struct Open {
     pub(super) document: Arc<Document>,
     pub(super) root: String,
     pub(super) bridge: Bridge,
+    /// The agent in each panel that runs one.
+    pub(super) agents: BTreeMap<PanelId, TerminalResource>,
 }
 
 pub(super) async fn run(open: Open, action: PanelAction) -> Result<Value, String> {
@@ -78,23 +84,24 @@ pub(super) async fn run(open: Open, action: PanelAction) -> Result<Value, String
             })
         }
         PanelAction::PickSurface { panel, kind } => Ok(json!(open.pick(&panel, kind).await)),
+        PanelAction::Map(action) => open.map(action).await,
     }
 }
 
-fn nonce() -> Option<u128> {
+pub(super) fn nonce() -> Option<u128> {
     let mut bytes = [0; 16];
     cate_foundation::fill_random(&mut bytes).ok()?;
     Some(u128::from_le_bytes(bytes))
 }
 
-fn one(operation: Operation, discard: BTreeMap<PanelId, Discard>) -> Batch {
+pub(super) fn one(operation: Operation, discard: BTreeMap<PanelId, Discard>) -> Batch {
     Batch {
         operations: vec![operation],
         discard,
     }
 }
 
-fn discarded(blockers: Vec<CloseBlocker>) -> BTreeMap<PanelId, Discard> {
+pub(super) fn discarded(blockers: Vec<CloseBlocker>) -> BTreeMap<PanelId, Discard> {
     blockers
         .into_iter()
         .map(|blocker| (blocker.panel, Discard::Work(blocker.stamp)))
@@ -181,7 +188,7 @@ impl Open {
         taken.then_some(id)
     }
 
-    async fn losses(&self, panels: Vec<PanelId>) -> Result<Vec<CloseBlocker>, String> {
+    pub(super) async fn losses(&self, panels: Vec<PanelId>) -> Result<Vec<CloseBlocker>, String> {
         let preparation = ClosePreparation { panels };
         match self.workspace.call::<PrepareClose>(&preparation).await? {
             DocumentRpcResult::Value(blockers) => Ok(blockers),
@@ -190,7 +197,7 @@ impl Open {
         }
     }
 
-    async fn confirm(&self, question: Value) -> bool {
+    pub(super) async fn confirm(&self, question: Value) -> bool {
         self.bridge
             .ask("app.confirm", question)
             .await
@@ -275,7 +282,7 @@ impl Open {
 
     /// Moves a panel to the checkout `picked`, asking when that would stop
     /// what runs in it.
-    async fn set_worktree(&self, panel: &str, picked: &str) -> Result<(), String> {
+    pub(super) async fn set_worktree(&self, panel: &str, picked: &str) -> Result<(), String> {
         let id = PanelId::new(panel).map_err(|error| error.to_string())?;
         let Some(record) = self.document.panels.get(&id) else {
             return Ok(());
@@ -303,13 +310,10 @@ impl Open {
             return Ok(());
         }
         if record.kind == PanelKind::Editor {
-            return self.move_editor(id, worktree).await;
+            return self.move_editor(id, worktree, false).await;
         }
         let blockers = self.losses(vec![id.clone()]).await?;
-        // An agent at its prompt goes along without a question.
-        let quiet = blockers.iter().all(|blocker| {
-            matches!(&blocker.work, ClosingWork::Program { agent: Some(agent), .. } if agent.ready)
-        });
+        let quiet = blockers.iter().all(goes_along);
         if blockers.is_empty() {
             self.workspace.submit(one(rebind, BTreeMap::new())).await;
             return Ok(());
@@ -334,16 +338,17 @@ impl Open {
     }
 
     /// The runtime moves an Editor, with its text.
-    async fn move_editor(
+    pub(super) async fn move_editor(
         &self,
         panel: PanelId,
         worktree: Option<WorktreeId>,
+        discard: bool,
     ) -> Result<(), String> {
         let title = self.title(&panel);
         let mut request = MoveEditorRequest {
             panel,
             worktree,
-            discard: false,
+            discard,
         };
         let outcome = self.workspace.call::<MoveEditor>(&request).await?;
         if outcome == MoveEditorOutcome::Unsaved {

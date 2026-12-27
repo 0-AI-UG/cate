@@ -4,11 +4,7 @@
 //! other; dropped on empty canvas it opens a surface there, whose type is
 //! picked in it. Released in place it lists what it can connect to instead.
 
-use super::{
-    WorkspaceCanvas,
-    relations::{directed, new_relation_id},
-    surface_picker::nonce,
-};
+use super::{WorkspaceCanvas, relations::new_relation_id, surface_picker::nonce};
 use crate::native_ui::{
     design::{ActiveCateTheme, in_window},
     worker::Request,
@@ -286,7 +282,9 @@ impl WorkspaceCanvas {
         let connection = with_surface
             .apply_batch(&batch, |_| Ok(()))
             .ok()
-            .and_then(|_| directed(&with_surface, &drag.source, &surface.clone().into(), sides));
+            .and_then(|_| {
+                with_surface.directed_relation(&drag.source, &surface.clone().into(), sides)
+            });
         let Some(connection) = connection else {
             return;
         };
