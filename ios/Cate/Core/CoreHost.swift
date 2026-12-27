@@ -39,7 +39,7 @@ final class CoreHost {
     /// (`CONTEXT_MODE_LABELS`).
     private(set) var contextModes: [ContextMode] = []
     private(set) var confirmation: Confirmation?
-    @ObservationIgnored private var confirmationReply: CheckedContinuation<Bool, Never>?
+    @ObservationIgnored private var confirmationReply: CheckedContinuation<ConfirmationAnswer, Never>?
     private(set) var ready = false
     /// Set when the core could not start; the app shows it instead.
     private(set) var failure: String?
@@ -75,15 +75,15 @@ final class CoreHost {
     private static let rememberedKey = "computers.remembered"
     private static let themeKey = "theme.remembered"
 
-    func confirm(_ request: Confirmation) async -> Bool {
-        guard confirmationReply == nil else { return false }
+    func confirm(_ request: Confirmation) async -> ConfirmationAnswer {
+        guard confirmationReply == nil else { return .cancel }
         return await withCheckedContinuation { reply in
             confirmationReply = reply
             confirmation = request
         }
     }
 
-    func answerConfirmation(_ confirmed: Bool) {
+    func answerConfirmation(_ confirmed: ConfirmationAnswer) {
         let reply = confirmationReply
         confirmationReply = nil
         confirmation = nil
@@ -308,11 +308,13 @@ final class CoreHost {
 
     /// A link tapped in rendered markdown, opened from `panelId`; a relative
     /// one names a file relative to the markdown file `filePath`.
-    func openMarkdownLink(_ href: String, workspaceId: String, panelId: String?, filePath: String? = nil) {
+    func openMarkdownLink(_ href: String, workspaceId: String, panelId: String?, filePath: String? = nil, show: @escaping (PanelRoute) -> Void = { _ in }) {
         var params: [String: Any] = ["workspaceId": workspaceId, "href": href]
         if let panelId { params["panelId"] = panelId }
         if let filePath { params["filePath"] = filePath }
-        Task { await call("links.open", params) }
+        Task {
+            if case let opened?? = try? await call("links.open", params, as: String?.self) { show(PanelRoute(workspaceId: workspaceId, panelId: opened)) }
+        }
     }
 
     /// The answer to `linkPrompt`: `cate`, `external` or `cancel`.
@@ -552,4 +554,19 @@ struct Confirmation: Equatable {
     let message: String
     /// The destructive button's label.
     let confirmLabel: String
+    /// Offered first, for work that can be saved instead of lost.
+    var saveLabel: String?
+}
+
+enum ConfirmationAnswer {
+    case save, confirm, cancel
+
+    /// What the core is told.
+    var value: Any {
+        switch self {
+        case .save: "save"
+        case .confirm: true
+        case .cancel: false
+        }
+    }
 }
