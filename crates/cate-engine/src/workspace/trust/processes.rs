@@ -315,6 +315,7 @@ struct Entry {
     /// An agent reports for this terminal, started by Cate or typed into it.
     reported: Arc<AtomicBool>,
     shell: Option<Box<ShellStart>>,
+    prompt: programs::Prompt,
     credential: Option<Credential>,
     child: Option<Child>,
     kind: ProcessKind,
@@ -838,7 +839,7 @@ impl Entry {
         self.pty
             .as_ref()
             .and_then(NativePty::foreground_process_group)
-            .filter(|group| !programs::at_prompt(*group, self.status.pid))
+            .filter(|group| !self.prompt.holds(*group, self.status.pid))
     }
 
     /// The agent CLI of this terminal, started by Cate or typed into it.
@@ -1013,6 +1014,7 @@ impl Inner {
             Entry {
                 reported: Arc::new(AtomicBool::new(true)),
                 shell: None,
+                prompt: Default::default(),
                 credential: None,
                 child: None,
                 kind: ProcessKind::Agent(provider),
@@ -2203,6 +2205,8 @@ impl TrustHandle {
             let Processes {
                 entries, programs, ..
             } = &mut state.processes;
+            // An update or a stop may follow.
+            entries.values().for_each(|entry| entry.prompt.forget());
             entries
                 .iter()
                 .filter_map(|(id, entry)| {
@@ -2303,6 +2307,8 @@ impl TrustHandle {
         let Some(entry) = entries.get(&id).filter(|entry| !entry.finished) else {
             return Ok(TerminalWork::None);
         };
+        // A close may follow.
+        entry.prompt.forget();
         let group = match entry.foreground_group() {
             Some(group) => group,
             None if matches!(entry.kind, ProcessKind::Shell) => return Ok(TerminalWork::None),
@@ -3118,6 +3124,7 @@ impl TrustHandle {
                     Entry {
                         reported: reported.clone(),
                         shell,
+                        prompt: Default::default(),
                         credential,
                         child: Some(child),
                         kind,
@@ -3556,6 +3563,7 @@ impl TrustHandle {
         if !self.inner.accepting.load(Ordering::Acquire) {
             return Err(TrustError::Stopped);
         }
+        (state.processes.entries.values()).for_each(|entry| entry.prompt.forget());
         let running = match quiet {
             Quiet::Any => false,
             Quiet::NamedWork => {

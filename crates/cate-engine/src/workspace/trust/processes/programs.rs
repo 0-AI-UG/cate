@@ -7,9 +7,11 @@
 use super::TrustedProcessId;
 use cate_protocol::terminal_rpc::{ForegroundProgram, MAX_PROGRAM_NAME_BYTES};
 use std::{
+    cell::Cell,
     collections::BTreeMap,
     sync::{Arc, OnceLock},
     thread,
+    time::{Duration, Instant},
 };
 
 #[derive(Default)]
@@ -102,6 +104,32 @@ pub(super) fn program_name(pid: u32) -> Option<String> {
 /// Electron's `SHELLS`: a shell of one of these names at its prompt is no
 /// program.
 const SHELLS: [&str; 7] = ["zsh", "bash", "fish", "sh", "tcsh", "ksh", "dash"];
+
+/// How long an answer about a prompt is shown again before it is read anew.
+const PROMPT_KEPT: Duration = Duration::from_millis(250);
+
+/// A terminal's last [`at_prompt`] answer: titles, the catalog and keep awake
+/// ask far more often than a shell changes.
+#[derive(Default)]
+pub(super) struct Prompt(Cell<Option<(u32, Instant, bool)>>);
+
+impl Prompt {
+    pub(super) fn holds(&self, group: u32, shell: u32) -> bool {
+        match self.0.get() {
+            Some((seen, read, answer)) if seen == group && read.elapsed() < PROMPT_KEPT => answer,
+            _ => {
+                let answer = at_prompt(group, shell);
+                self.0.set(Some((group, Instant::now(), answer)));
+                answer
+            }
+        }
+    }
+
+    /// The next answer is read anew: for a decision that would end work.
+    pub(super) fn forget(&self) {
+        self.0.set(None);
+    }
+}
 
 /// Whether `pid`, which leads the foreground of a terminal that started
 /// `shell`, is a shell that waits for a person. A shell started inside that
