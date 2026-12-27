@@ -25473,8 +25473,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/src/services/agent_hooks/phase2_agent_hooks_contract.rs",
-          "test": "published_workspace_hook_files_are_excluded_from_git_exactly_once",
-          "gap": "legacy-hook-publication-git-exclude"
+          "test": "published_workspace_hook_files_are_excluded_from_git_exactly_once"
         },
         {
           "source": {
@@ -25697,8 +25696,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/src/services/agent_hooks/legacy_contract_tests.rs",
-          "test": "linked_worktree_hooks_append_to_the_common_git_exclude_once",
-          "gap": "legacy-hook-publication-git-exclude"
+          "test": "linked_worktree_hooks_append_to_the_common_git_exclude_once"
         },
         {
           "source": {
