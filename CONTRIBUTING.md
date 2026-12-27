@@ -36,7 +36,8 @@ cargo xtask test       # everything that needs no window
 
 - Pin every behaviour you add or change with a test that fails without it.
 - Run one target with its fixture engine with `cargo xtask test --package
-  <name> --test <target> -- <filter>`. A plain `cargo test -p <name>` is enough
+  <name> --test <target> -- <filter>`, or every test of a crate with
+  `--package <name> --tests`. A plain `cargo test -p <name>` is enough
   for crates that start no engine.
 - Do not use `--all-features`: the `e2e` feature builds the test driver into
   the desktop, and the production check rejects it.

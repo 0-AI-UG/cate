@@ -42,7 +42,7 @@ fn root() -> PathBuf {
         .to_owned()
 }
 
-const TEST_USAGE: &str = "expected no arguments or --package <name> (--test <target> | --bin <name>) [--features <list>] [-- <filter>]";
+const TEST_USAGE: &str = "expected no arguments or --package <name> --tests, or --package <name> (--test <target> | --bin <name>) [--features <list>] [-- <filter>]";
 
 /// One test target (integration test or binary unit tests) with the fixture
 /// engines `cargo xtask test` provides. With `CARGO_TARGET_DIR` set, the
@@ -479,6 +479,12 @@ fn dispatch(task: &str, native_args: &[OsString]) -> Result {
                 } else {
                     Err(TEST_USAGE.into())
                 }
+            }
+            // Every test of one crate, to the end even when some fail.
+            [package_flag, package, tests]
+                if package_flag == "--package" && tests == "--tests" =>
+            {
+                test_target(package, tests, "--no-fail-fast", None, &[])
             }
             _ => Err(TEST_USAGE.into()),
         },
