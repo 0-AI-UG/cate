@@ -1161,7 +1161,18 @@ impl DesktopWorkspaces {
         match entry {
             DesktopWorkspace::Direct { scope, workspace } => {
                 let directory = self.direct_pairing_directory(*scope);
-                let pin = DirectPairingPin::capture(&directory)?;
+                // A listed computer can have lost its pairing, which only a
+                // new code repairs.
+                let pin = DirectPairingPin::capture(&directory).map_err(|error| {
+                    if error.kind() == io::ErrorKind::NotFound {
+                        io::Error::new(
+                            io::ErrorKind::PermissionDenied,
+                            "saved workspace pairing is missing",
+                        )
+                    } else {
+                        error
+                    }
+                })?;
                 self.history
                     .remember_direct(*scope, workspace.clone(), pin, true)
                     .await?;

@@ -166,7 +166,7 @@ fn another_computer_joins_works_and_is_removed_through_the_service() {
     save(&mut guest, &notes, "again");
 
     // The host sees the device and removes it.
-    host.click("AXButton", "Also here: Cate Desktop");
+    host.click("AXButton", "Shared from anywhere. Connected: Cate Desktop");
     let remove = host.wait_for("the paired device", |app| {
         let elements = app.elements();
         let device = elements.windows(2).find(|pair| {

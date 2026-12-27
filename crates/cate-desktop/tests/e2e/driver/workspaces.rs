@@ -89,8 +89,11 @@ fn an_open_workspace_can_be_removed_from_the_picker_too() {
     app.click("AXButton", "Trust and open");
     let project = app.project();
     app.wait_open(&project);
-    let beside = app.serve_beside("beside");
-    app.trust_folder(&beside.folder);
+    // Served by the daemon, which orders the recent ones by their opening.
+    let beside = project.with_file_name("beside");
+    fs::create_dir(&beside).unwrap();
+    app.list_folder(&beside);
+    app.trust_folder(&beside);
     app.wait_kept(&project);
 
     app.click("AXButton", "Open Workspace…");
@@ -101,7 +104,7 @@ fn an_open_workspace_can_be_removed_from_the_picker_too() {
     app.click("AXButton", "Remove beside");
     app.click("AXButton", "Remove");
     app.wait_open(&project);
-    app.wait_gone("AXButton", &App::row(&beside.folder));
+    app.wait_gone("AXButton", &App::row(&beside));
     app.click("AXButton", "Open Workspace…");
     app.wait_active("AXButton", "project");
     assert!(app.find("AXButton", "beside").is_none());
