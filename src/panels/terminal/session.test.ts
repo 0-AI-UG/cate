@@ -55,9 +55,10 @@ function fakeTerminal() {
   return { service, spawns, writes, closed, killed, update, onRefresh: (apply: () => void) => { found = apply }, failOnce: (err: Error) => { failNext = err } }
 }
 
-function fakeKit(record: PanelRecord, saved?: Json) {
+function fakeKit(record: PanelRecord, saved?: Json, canvases = {}) {
   let doc: WorkspaceDocument = {
     ...createDocument(),
+    canvases,
     panels: { [record.id]: record },
     worktrees: { wt: { id: 'wt', path: '/repo/.worktrees/wt', color: 'green', status: 'ready' as never } },
   }
@@ -103,10 +104,10 @@ function fakeAgents(agent: MovableAgent | null = null) {
   return { movable: vi.fn(() => agent), move: vi.fn<AgentsRuntime['move']>(() => agent?.resumes ? TERMINAL_RESTORE_LAUNCH : START) }
 }
 
-function setup(options: { fields?: Record<string, Json>; worktreeId?: string; saved?: Json; agent?: MovableAgent } = {}) {
+function setup(options: { fields?: Record<string, Json>; worktreeId?: string; saved?: Json; agent?: MovableAgent; canvases?: WorkspaceDocument['canvases'] } = {}) {
   const agents = fakeAgents(options.agent)
   const terminal = fakeTerminal()
-  const k = fakeKit(record(options.fields, options.worktreeId), options.saved)
+  const k = fakeKit(record(options.fields, options.worktreeId), options.saved, options.canvases)
   const session = new TerminalSession(k.kit, record(options.fields, options.worktreeId), {
     terminal: terminal.service,
     root: '/repo',
@@ -171,6 +172,17 @@ describe('TerminalSession', () => {
     expect(terminal.spawns[0]).toMatchObject({ cwd: '/repo/.worktrees/wt', panelId: 'p1', restore: true })
     expect(terminal.spawns[0].launch).toEqual(TERMINAL_RESTORE_LAUNCH)
     expect(snap(session)).toMatchObject({ ptyId: 'pty-1', status: 'running', title: 'zsh', cwd: '/repo/.worktrees/wt' })
+  })
+
+  it('starts at the size of its canvas panel, and in a dock at one the view then changes', async () => {
+    const dock = { kind: 'stack', id: 's', panels: ['p1'], activeId: 'p1' }
+    const node = { id: 'n', rect: { origin: { x: 0, y: 0 }, size: { width: 722, height: 448 } }, dock }
+    const onCanvas = setup({ canvases: { c: { id: 'c', nodes: { n: node } } } as unknown as WorkspaceDocument['canvases'] })
+    await onCanvas.session.start()
+    expect(onCanvas.terminal.spawns[0]).toMatchObject({ cols: 100, rows: 30 })
+    const docked = setup()
+    await docked.session.start()
+    expect(docked.terminal.spawns[0]).toMatchObject({ cols: 80, rows: 24 })
   })
 
   it('starts in the background of a runtime start: shown as starting, and removable meanwhile', async () => {

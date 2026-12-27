@@ -20,7 +20,8 @@ setInterval(() => process.stdout.write('\\r' + 'PRINTER ' + (++n) + ' resizes=['
 `
 
 interface Drawn {
-  /** Every size it was drawn at, in order: the scale and box of its grid. */
+  /** Every size it was shown at, in order: the scale and box of its grid, and
+   *  the screen in it. */
   sizes: string[]
   /** How many xterms it was drawn with. */
   built: number
@@ -37,15 +38,16 @@ const record = (page: Page) => page.evaluate(() => {
   let frame = 0
   const look = () => {
     for (const box of document.querySelectorAll<HTMLElement>('[data-terminal-render-box]')) {
-      const node = box.closest('[data-node-id]')?.getAttribute('data-node-id')
+      const node = box.closest('[data-node-id]')?.getAttribute('data-node-id') ?? 'dock'
       const xterm = box.querySelector('.xterm')
-      if (!node || !xterm) continue
+      const screen = box.querySelector<HTMLElement>('.xterm-screen')
+      if (!xterm || !screen || box.style.opacity === '0') continue
       const terminal = drawn[node] ??= { sizes: [], built: 0, firstFrame: Math.round(performance.now() - start) }
       if (!xterms.has(xterm)) {
         xterms.add(xterm)
         terminal.built++
       }
-      const size = `${box.style.width} ${box.style.height} ${box.style.transform}`
+      const size = `${box.style.width} ${box.style.height} ${box.style.transform} ${screen.style.width} ${screen.style.height}`
       if (terminal.sizes.at(-1) !== size) terminal.sizes.push(size)
     }
     frame = requestAnimationFrame(look)
@@ -89,7 +91,7 @@ test.beforeAll(async () => {
 })
 test.afterAll(async () => closeApp(app, { home }))
 
-test('creating terminals builds each once and settles on one size', async () => {
+test('creating terminals builds each once and shows it at one size', async () => {
   await record(page)
   for (let i = 0; i < TERMINALS; i++) terminals.push(await create(page, 'terminal', { x: 20 + i * 60, y: 20 + i * 60 }))
   await expect(xterms(page)).toHaveCount(TERMINALS)
@@ -102,28 +104,54 @@ test('creating terminals builds each once and settles on one size', async () => 
   console.log('create', JSON.stringify(drawn))
   for (const { nodeId } of terminals) {
     expect(drawn[nodeId]!.built).toBe(1)
-    // Before its PTY is there, at the PTY's first grid, and at the panel's.
-    expect(drawn[nodeId]!.sizes.length).toBeLessThanOrEqual(3)
+    expect(drawn[nodeId]!.sizes).toHaveLength(1)
   }
 })
 
-test('switching workspaces draws every terminal at its size from the first frame', async () => {
-  const sizeOf = () => page.evaluate(() => Object.fromEntries([...document.querySelectorAll<HTMLElement>('[data-terminal-render-box]')]
-    .map((box) => [box.closest('[data-node-id]')!.getAttribute('data-node-id')!, `${box.style.width} ${box.style.height} ${box.style.transform}`])))
-  const before = await sizeOf()
-  // Marks the xterms, to know them again.
-  await page.evaluate(() => document.querySelectorAll('[data-terminal-render-box] .xterm').forEach((el) => el.setAttribute('data-built-once', '')))
-  for (let round = 0; round < 5; round++) {
-    await select(page, second)
-    await expect(xterms(page)).toHaveCount(0)
+for (const zoom of [1, 1.5]) {
+  test(`switching workspaces at zoom ${zoom} draws every terminal at its size from the first frame`, async () => {
+    await page.evaluate((z) => window.__cateE2E!.setZoom(z), zoom)
+    // The zoom settled: the glyphs are rendered at its scale.
+    await expect.poll(() => page.evaluate(() => [...document.querySelectorAll<HTMLElement>('[data-terminal-render-box]')]
+      .map((box) => Number(box.style.getPropertyValue('--cell-scale')).toFixed(1)))).toEqual(terminals.map(() => zoom.toFixed(1)))
     await record(page)
-    await select(page, first)
-    await expect(xterms(page)).toHaveCount(TERMINALS)
+    await frames(page, 2)
+    const before = await recorded(page)
+    // Marks the xterms, to know them again.
+    await page.evaluate(() => document.querySelectorAll('[data-terminal-render-box] .xterm').forEach((el) => el.setAttribute('data-built-once', '')))
+    for (let round = 0; round < 5; round++) {
+      await select(page, second)
+      await expect(xterms(page)).toHaveCount(0)
+      await record(page)
+      await select(page, first)
+      await expect(xterms(page)).toHaveCount(TERMINALS)
+      await frames(page, 30)
+      const drawn = await recorded(page)
+      console.log('switch', zoom, JSON.stringify(drawn))
+      for (const { nodeId } of terminals) expect(drawn[nodeId]!.sizes).toEqual(before[nodeId]!.sizes)
+    }
+    await expect(page.locator('[data-terminal-render-box] .xterm[data-built-once]')).toHaveCount(TERMINALS)
+    for (const { panelId } of terminals) await expectTerminalText(page, panelId, /PRINTER \d+ resizes=\[\] END/)
+  })
+}
+
+test('dock tabs show a terminal at one size, new or switched to', async () => {
+  await select(page, second)
+  await expect(xterms(page)).toHaveCount(0)
+  await record(page)
+  const tabs: string[] = []
+  for (let i = 0; i < 2; i++) {
+    tabs.push((await page.evaluate(() => window.__cateE2E!.createPanel('terminal', { at: { to: 'window', windowId: 'main' } })))!)
+    await expect(page.locator('[data-terminal-render-box][style*="opacity: 1"] .xterm')).toHaveCount(1)
+    await expectTerminalText(page, tabs[i]!, /\S/)
     await frames(page, 30)
-    const drawn = await recorded(page)
-    console.log('switch', JSON.stringify(drawn))
-    for (const { nodeId } of terminals) expect(drawn[nodeId]!.sizes).toEqual([before[nodeId]])
   }
-  await expect(page.locator('[data-terminal-render-box] .xterm[data-built-once]')).toHaveCount(TERMINALS)
-  for (const { panelId } of terminals) await expectTerminalText(page, panelId, /PRINTER \d+ resizes=\[\] END/)
+  for (const id of [...tabs, ...tabs]) {
+    await page.locator(`[data-tab-panel-id="${id}"]`).click()
+    await frames(page, 30)
+  }
+  const drawn = await recorded(page)
+  console.log('dock', JSON.stringify(drawn))
+  expect(drawn.dock!.built).toBe(2)
+  expect(drawn.dock!.sizes).toHaveLength(1)
 })

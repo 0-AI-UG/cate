@@ -20,6 +20,7 @@ import type { TerminalService } from '@services/terminal/runtime'
 import type { AgentsRuntime } from '@services/agents/runtime'
 import { PanelSession, type OpHandlers, type SessionKit, type DisposeReason } from '@panels/framework/runtime'
 import { terminalApi } from './contract/api'
+import { canvasGridOf } from './contract/grid'
 import { sequenceForKeys } from './contract/keys'
 import type {
   TerminalOp,
@@ -45,8 +46,8 @@ export interface TerminalSessionDeps {
 
 /** The screen lines a terminal gives as context. */
 const FLOW_LINES = 40
-const INITIAL_COLS = 80
-const INITIAL_ROWS = 24
+/** Until a view says what it holds, where the panel's size does not tell. */
+const INITIAL_GRID = { cols: 80, rows: 24 }
 
 const shellName = (shell: string): string => shell.split(/[\\/]/).pop() || shell
 
@@ -246,8 +247,7 @@ export class TerminalSession extends PanelSession<TerminalSnapshot, TerminalOp> 
 
     const base = this.checkoutCwd()
     const attempt = (cwd: string) => this.deps.terminal.spawn({
-      cols: INITIAL_COLS,
-      rows: INITIAL_ROWS,
+      ...(canvasGridOf(this.kit.document.get(), this.panelId) ?? INITIAL_GRID),
       cwd,
       panelId: this.panelId,
       ...(options.launch ? { launch: options.launch } : {}),
