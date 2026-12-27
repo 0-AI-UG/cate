@@ -1,11 +1,13 @@
 // Scanning workspace pairing QR codes (client feature `camera`).
-// Each caller declares which links its scanner accepts.
 
 import SwiftUI
 import VisionKit
 
 enum QRScanner {
-    /// The device has a camera that can scan, and Cate may use it.
+    /// The device has a camera that can scan.
+    @MainActor static var isSupported: Bool { DataScannerViewController.isSupported }
+
+    /// It has one, and Cate may use it.
     @MainActor static var isAvailable: Bool {
         DataScannerViewController.isSupported && DataScannerViewController.isAvailable
     }
@@ -17,50 +19,32 @@ enum QRScanner {
     }
 }
 
-struct QRScannerView: View {
+/// The camera, looking for a pairing QR code: reports the first it sees.
+struct QRScannerView: UIViewControllerRepresentable {
+    /// The camera runs.
+    let active: Bool
     let scanned: (String) -> Void
-    let cancel: () -> Void
-    var accepts: (String) -> Bool = QRScanner.isPairingLink
-    var instruction = "Point the camera at the QR code on your computer."
 
-    var body: some View {
-        NavigationStack {
-            DataScanner(scanned: scanned, accepts: accepts)
-                .ignoresSafeArea()
-                .overlay(alignment: .bottom) {
-                    Text(instruction)
-                        .font(.callout)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .background(.regularMaterial, in: Capsule())
-                        .padding(.bottom, 32)
-                }
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: cancel) }
-                }
-                .toolbarBackground(.hidden, for: .navigationBar)
-        }
-    }
-}
-
-private struct DataScanner: UIViewControllerRepresentable {
-    let scanned: (String) -> Void
-    let accepts: (String) -> Bool
-
-    func makeCoordinator() -> Coordinator { Coordinator(scanned: scanned, accepts: accepts) }
+    func makeCoordinator() -> Coordinator { Coordinator(scanned: scanned, accepts: QRScanner.isPairingLink) }
 
     func makeUIViewController(context: Context) -> DataScannerViewController {
         let scanner = DataScannerViewController(
             recognizedDataTypes: [.barcode(symbologies: [.qr])],
             qualityLevel: .balanced,
+            isGuidanceEnabled: false,
             isHighlightingEnabled: true
         )
         scanner.delegate = context.coordinator
-        DispatchQueue.main.async { try? scanner.startScanning() }
         return scanner
     }
 
-    func updateUIViewController(_ scanner: DataScannerViewController, context: Context) {}
+    func updateUIViewController(_ scanner: DataScannerViewController, context: Context) {
+        let active = active
+        // Not before the scanner is on screen.
+        DispatchQueue.main.async {
+            if active { try? scanner.startScanning() } else { scanner.stopScanning() }
+        }
+    }
 
     static func dismantleUIViewController(_ scanner: DataScannerViewController, coordinator: Coordinator) {
         scanner.stopScanning()
