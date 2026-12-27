@@ -34,6 +34,7 @@ async fn reused_edit_id_child() {
                     &mut write,
                     request,
                     &api::AgentHookReport {
+                        provider: None,
                         payload: payload.as_object().unwrap().clone(),
                     },
                 )

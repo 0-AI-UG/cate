@@ -97,7 +97,6 @@ fn writing_hooks_without_a_repository_does_not_create_git_metadata() {
 }
 
 #[test]
-#[ignore = "gap: legacy-hook-publication-git-exclude"]
 fn published_workspace_hook_files_are_excluded_from_git_exactly_once() {
     let fixture = TestRun::new().unwrap();
     let workspace = fixture.root().canonicalize().unwrap();

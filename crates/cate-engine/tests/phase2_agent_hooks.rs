@@ -42,6 +42,8 @@ mod status_integration;
 mod terminal_lifecycle;
 #[path = "phase2_agent_hooks/terminal_steps.rs"]
 mod terminal_steps;
+#[path = "phase2_agent_hooks/typed_agents.rs"]
+mod typed_agents;
 
 use cate_engine::{
     AgentLaunchProfile, DocumentHandle, EngineConfig, ShellCandidate, TerminalShellProfile,
@@ -523,6 +525,7 @@ fn codex_hook_report(home: &Path, session: &str, event: &str) -> api::AgentHookR
         "transcript_path": rollout(home, session),
     });
     api::AgentHookReport {
+        provider: None,
         payload: payload.as_object().unwrap().clone(),
     }
 }

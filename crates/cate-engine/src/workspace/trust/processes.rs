@@ -349,6 +349,9 @@ struct AgentEntry {
     codex_hooks: Option<Arc<crate::terminal_sessions::CodexHookProbe>>,
     /// The checkouts its conversation moved between, until a prompt told it.
     moved: Option<(PathBuf, PathBuf)>,
+    /// A CLI a person typed into the shell: the process group it runs in,
+    /// with which it ends.
+    typed: Option<u32>,
 }
 
 /// The runtime's clock as conversation timestamps are written.
@@ -805,20 +808,32 @@ impl Entry {
             .filter(|group| *group != self.status.pid)
     }
 
+    /// The agent CLI of this terminal, started by Cate or typed into it.
+    fn provider(&self) -> Result<AgentProvider, TrustedProcessError> {
+        self.agent
+            .as_ref()
+            .map(|agent| agent.activity.provider())
+            .ok_or(TrustedProcessError::Unknown)
+    }
+
     /// The work this terminal runs: an agent in a turn, or a program other
     /// than the shell at its prompt.
     fn work(&self) -> Option<WorkKind> {
         self.child.as_ref()?;
+        let typed = self
+            .agent
+            .as_ref()
+            .is_some_and(|agent| agent.typed.is_some());
         match self.kind {
             ProcessKind::Other => None,
             ProcessKind::Command => Some(WorkKind::Commands),
-            ProcessKind::Shell => self
+            ProcessKind::Shell if !typed => self
                 .pty
                 .as_ref()
                 .and_then(NativePty::foreground_process_group)
                 .filter(|group| *group != self.status.pid)
                 .map(|_| WorkKind::Commands),
-            ProcessKind::Agent(_) => self
+            ProcessKind::Shell | ProcessKind::Agent(_) => self
                 .agent
                 .as_ref()
                 .is_some_and(|agent| {
@@ -979,6 +994,7 @@ impl Inner {
                     steps_since: step_time(),
                     codex_hooks: None,
                     moved: None,
+                    typed: None,
                 }),
                 pty: None,
                 launch_root: cwd.to_owned(),
@@ -1381,13 +1397,76 @@ fn agent_entry<'a>(
         .ok_or(TrustedProcessError::Unknown)?;
     let child = entry.child.as_ref().ok_or(TrustedProcessError::Unknown)?;
     let owner = rustix::process::Pid::from_child(child);
-    let ProcessKind::Agent(provider) = entry.kind else {
-        return Err(TrustedProcessError::Unknown);
-    };
+    let provider = entry.provider()?;
     if !peer.belongs_to(owner, provider) {
         return Err(TrustedProcessError::Unknown);
     }
     Ok(entry)
+}
+
+/// The first hook of a CLI a person typed into a shell: from then on it is an
+/// agent like any other, until it leaves the foreground.
+fn open_typed_agent(
+    inner: &Inner,
+    state: &mut State,
+    digest: [u8; 32],
+    peer: HookPeer,
+    provider: AgentProvider,
+) -> Result<(), TrustedProcessError> {
+    if !inner.process_admission.load(Ordering::Acquire) || !inner.settings.hooks_on(provider) {
+        return Ok(());
+    }
+    authorize_caller(inner, state, digest, None)?;
+    let Some(entry) = state.processes.entries.values_mut().find(|entry| {
+        matches!(entry.kind, ProcessKind::Shell)
+            && entry
+                .credential
+                .as_ref()
+                .is_some_and(|credential| credential.digest == digest)
+    }) else {
+        return Ok(());
+    };
+    let group = entry.foreground_group();
+    let (Some(group), Some(child)) = (group, entry.child.as_ref()) else {
+        return Ok(());
+    };
+    if entry
+        .agent
+        .as_ref()
+        .is_some_and(|agent| agent.typed == Some(group))
+        || !peer.belongs_to(rustix::process::Pid::from_child(child), provider)
+    {
+        return Ok(());
+    }
+    let Some(session) = entry.credential.as_ref().and_then(Credential::session) else {
+        return Ok(());
+    };
+    let route = prompts::FileRoute::of(provider, true);
+    let takes_files = route != prompts::FileRoute::None;
+    entry.agent = Some(AgentEntry {
+        session,
+        activity: cate_model::AgentActivity::new(provider),
+        prompts: prompts::Queue::new(
+            inner.agent_changes.clone(),
+            takes_files.then_some(entry.launch_root.as_path()),
+            route,
+        ),
+        context: context::Memory::default(),
+        boot: boot::Boot::new(provider, true, None),
+        receivable: (false, None),
+        confirm_interrupt: None,
+        transcript: None,
+        resume_binding: None,
+        stamped: None,
+        stamp_due: false,
+        steps: Default::default(),
+        steps_since: step_time(),
+        codex_hooks: None,
+        moved: None,
+        typed: Some(group),
+    });
+    inner.agent_changes.send_replace(());
+    Ok(())
 }
 
 /// Writes Cate's hooks for the agent into its checkout, and returns whether
@@ -1653,10 +1732,18 @@ impl TrustHandle {
         &self,
         token: &cate_protocol::CallerToken,
         peer: HookPeer,
+        reported: Option<AgentProvider>,
         payload: serde_json::Value,
         document: &crate::DocumentHandle,
     ) -> Result<cate_protocol::external_api::AgentHookReply, TrustedProcessError> {
         let digest = caller::digest(token);
+        if let Some(provider) = reported {
+            self.process_work_with_capacity(true, move |inner, state| {
+                open_typed_agent(inner, state, digest, peer, provider)
+            })
+            .await
+            .map_err(TrustedProcessError::Trust)??;
+        }
         // Whether a Codex permission check waits for a person comes from its
         // resolved config, read outside the worker (legacy `approvalConfig`).
         let approvals = if cate_model::normalize_agent_hook(AgentProvider::Codex, &payload)
@@ -1698,10 +1785,12 @@ impl TrustHandle {
                 let mut moved = None;
                 let entry = agent_entry(inner, state, digest, peer)?;
                 let root = entry.launch_root.clone();
-                let ProcessKind::Agent(provider) = entry.kind else {
-                    unreachable!()
-                };
+                let provider = entry.provider()?;
                 let mut reply = cate_protocol::external_api::AgentHookReply::default();
+                // A CLI the agent runs as a tool is not the agent.
+                if reported.is_some_and(|reported| reported != provider) {
+                    return Ok((reply, None, root, false, None));
+                }
                 if provider == AgentProvider::OpenCode && payload["type"] == "cate.prompt.submit" {
                     let agent = entry.agent.as_mut().expect("agent launch owns activity");
                     if let Some(session) = payload["sessionID"].as_str()
@@ -2697,6 +2786,39 @@ impl TrustHandle {
                         return Err(TrustedProcessError::Closing);
                     }
                 }
+                if size.is_some() {
+                    let clis = inner
+                        .agent_clis
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .clone();
+                    let codex = super::agent_policy::prepare_checkout(
+                        &inner.settings,
+                        &clis,
+                        match kind {
+                            ProcessKind::Agent(provider) => Some(provider),
+                            _ => None,
+                        },
+                        cwd,
+                        checkout_identity.unwrap_or(inner.root_identity),
+                        inner._endpoint.paths().workspace(),
+                        spec.environment
+                            .get(std::ffi::OsStr::new("HOME"))
+                            .map(Path::new),
+                    );
+                    if matches!(kind, ProcessKind::Shell) {
+                        // Only an agent Cate starts names itself; a shell's
+                        // hooks say which CLI reports.
+                        spec.environment
+                            .remove(std::ffi::OsStr::new("CATE_AGENT_PROVIDER"));
+                        // Codex's own exec server would run hooks elsewhere.
+                        if codex {
+                            spec.environment
+                                .entry("CODEX_EXEC_SERVER_URL".into())
+                                .or_default();
+                        }
+                    }
+                }
                 let mut agent = match kind {
                     ProcessKind::Agent(provider) => {
                         let session = credential
@@ -2759,6 +2881,7 @@ impl TrustHandle {
                                 steps_since: step_time(),
                                 codex_hooks,
                                 moved: None,
+                                typed: None,
                             }
                         })
                     }

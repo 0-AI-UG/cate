@@ -17,6 +17,7 @@ async fn panel_activity_hook_child() {
             "cwd": std::env::current_dir().unwrap(),
         });
         let report = api::AgentHookReport {
+            provider: None,
             payload: payload.as_object().unwrap().clone(),
         };
         for index in 1..=2 {
@@ -235,6 +236,7 @@ async fn detached_presence_hook_child() {
             &mut write,
             1,
             &api::AgentHookReport {
+                provider: None,
                 payload: payload.as_object().unwrap().clone(),
             },
         )
@@ -413,7 +415,7 @@ async fn unregistered_presence_hook_child() {
                     &mut read,
                     &mut write,
                     index as u64 + 1,
-                    &api::AgentHookReport {
+                    &api::AgentHookReport { provider: None,
                         payload: payload.as_object().unwrap().clone(),
                     },
                 )

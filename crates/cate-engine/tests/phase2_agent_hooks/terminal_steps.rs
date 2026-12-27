@@ -23,6 +23,7 @@ async fn terminal_step_child() {
                 &mut write,
                 index as u64 + 1,
                 &api::AgentHookReport {
+                    provider: None,
                     payload: payload.as_object().unwrap().clone(),
                 },
             )
@@ -46,6 +47,7 @@ async fn terminal_step_child() {
             assert_hook_is_refused(
                 unknown,
                 &api::AgentHookReport {
+                    provider: None,
                     payload: payload.as_object().unwrap().clone(),
                 },
             )

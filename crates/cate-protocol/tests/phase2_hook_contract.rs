@@ -21,6 +21,7 @@ fn native_hook_report_preserves_unknown_payload_fields_without_accepting_caller_
     );
 
     let report = AgentHookReport {
+        provider: None,
         payload: payload.as_object().unwrap().clone(),
     };
     let Message::Request { id, method, params } = ReportAgentHook::request(9, &report).unwrap()
@@ -68,6 +69,7 @@ fn native_permission_reports_keep_provider_turn_and_command_metadata() {
     ];
     for (provider, kind, turn_id, payload) in cases {
         let report = AgentHookReport {
+            provider: None,
             payload: payload.as_object().unwrap().clone(),
         };
         let Message::Request { params, .. } = ReportAgentHook::request(9, &report).unwrap() else {

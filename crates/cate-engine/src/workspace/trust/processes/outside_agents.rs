@@ -112,7 +112,7 @@ impl Entry {
 
 impl Processes {
     /// Opens and ends the agents outside their checkout. An agent in it is
-    /// known by its hooks alone.
+    /// known by its hooks alone, and ends when it leaves the foreground.
     pub(super) fn observe_outside_agents(&mut self) {
         let groups = self
             .entries
@@ -122,6 +122,12 @@ impl Processes {
         self.outside_agents.refresh(&groups, read);
         for entry in self.entries.values_mut() {
             if !matches!(entry.kind, super::ProcessKind::Shell) {
+                continue;
+            }
+            if let Some(group) = entry.agent.as_ref().and_then(|agent| agent.typed) {
+                if entry.foreground_group() != Some(group) {
+                    entry.agent = None;
+                }
                 continue;
             }
             let outside = entry
@@ -153,6 +159,7 @@ impl Processes {
                 steps_since: step_time(),
                 codex_hooks: None,
                 moved: None,
+                typed: None,
             });
         }
     }

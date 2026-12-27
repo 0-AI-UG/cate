@@ -42,6 +42,7 @@ fn report_turn_waiting_for_approval() {
             rpc::<api::ReportAgentHook>(
                 &mut peer,
                 &api::AgentHookReport {
+                    provider: None,
                     payload: payload.as_object().unwrap().clone(),
                 },
             )

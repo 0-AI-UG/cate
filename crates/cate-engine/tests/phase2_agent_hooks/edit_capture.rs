@@ -320,7 +320,10 @@ async fn hook_sender_child() {
         wait_for_file(&hook.with_extension("json")).await;
         let payload = fs::read(hook.with_extension("json")).unwrap();
         let payload = serde_json::from_slice(&payload).unwrap();
-        let report = api::AgentHookReport { payload };
+        let report = api::AgentHookReport {
+            provider: None,
+            payload,
+        };
         call::<api::ReportAgentHook>(&mut read, &mut write, number, &report).await;
         fs::write(hook.with_extension("sent"), "").unwrap();
     }

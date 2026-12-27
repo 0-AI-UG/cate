@@ -232,6 +232,25 @@ impl State {
                 })
     }
 
+    /// The agent CLIs a terminal that starts now sets its checkout up for.
+    fn agent_clis(&mut self) -> crate::workspace::AgentClis {
+        self.refresh_agent_discovery();
+        let profiles = self.agent_profiles().into_iter().flatten();
+        crate::workspace::AgentClis {
+            // A folder alone puts an agent in use, with no CLI found at all.
+            bridge: self
+                .agent_discovery
+                .as_ref()
+                .and_then(agent_discovery::Discovery::hook_bridge)
+                .or_else(|| {
+                    profiles
+                        .clone()
+                        .find_map(|(_, profile)| profile.hook_bridge.clone())
+                }),
+            installed: profiles.map(|(provider, _)| *provider).collect(),
+        }
+    }
+
     fn refresh_agent_discovery(&mut self) {
         if let Some(discovery) = &mut self.agent_discovery {
             discovery.refresh(self.shell.as_ref().map(|shell| shell.environment()));
@@ -1312,8 +1331,9 @@ impl TerminalSessions {
         }
         let spec = launch_spec(&request)?;
         let (trust, job) = {
-            let state = self.0.lock().unwrap_or_else(|p| p.into_inner());
+            let mut state = self.0.lock().unwrap_or_else(|p| p.into_inner());
             let trust = ready(&state)?.clone();
+            trust.set_agent_clis(state.agent_clis());
             let slot = state
                 .sessions
                 .get(&request.session.panel)

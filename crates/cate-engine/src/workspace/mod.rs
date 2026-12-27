@@ -25,6 +25,9 @@ pub(crate) use trust::HookPeer;
 pub(crate) use trust::TerminalLaunchScope;
 pub(crate) use trust::TrustedHistoricalUsage;
 pub(crate) use trust::{
+    AgentClis, MovingAgent, ProcessLifetime, TerminalProcessLaunch, TerminalWork,
+};
+pub(crate) use trust::{
     CaptureFailure, CaptureOptions, CaptureOutput, MAX_CAPTURE_BYTES, MAX_CAPTURE_TIME,
 };
 pub(crate) use trust::{KEPT_AGENT, ReturnedAgent};
@@ -33,5 +36,4 @@ pub use trust::{
     TrustedHistoricalCodexUsage, TrustedProcess, TrustedProcessError, TrustedProcessId,
     TrustedProcessSpec, TrustedProcessStatus,
 };
-pub(crate) use trust::{MovingAgent, ProcessLifetime, TerminalProcessLaunch, TerminalWork};
 pub(crate) use trust::{PromptSkills, SkillRead};

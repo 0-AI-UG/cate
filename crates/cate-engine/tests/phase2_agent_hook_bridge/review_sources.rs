@@ -72,6 +72,7 @@ async fn publish_provider_edit_from_its_own_terminal() {
     };
     let [before, after] = edit_hooks(provider, &cwd, conversation);
     let report = |payload: Value| api::AgentHookReport {
+        provider: None,
         payload: payload.as_object().unwrap().clone(),
     };
     for payload in before {

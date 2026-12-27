@@ -32,6 +32,7 @@ async fn claude_status_child() {
             }
             let payload: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
             peer.request::<api::ReportAgentHook>(&api::AgentHookReport {
+                provider: None,
                 payload: payload.as_object().unwrap().clone(),
             })
             .await;

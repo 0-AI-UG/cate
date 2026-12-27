@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 
-const enabled = process.env.CATE_AGENT_PROVIDER === provider
+// An agent Cate started names itself; one typed into a shell names none.
+const enabled = [undefined, "", provider].includes(process.env.CATE_AGENT_PROVIDER)
   && Boolean(process.env.CATE_SOCKET && process.env.CATE_TOKEN);
 let delivery = Promise.resolve();
 

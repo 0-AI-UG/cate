@@ -42,7 +42,7 @@ async fn review_record_child() {
             if event == "PostToolUse" {
                 fs::write(path, &text).unwrap();
             }
-            call::<api::ReportAgentHook>(&mut read, &mut write, request, &api::AgentHookReport { payload: payload.as_object().unwrap().clone() }).await;
+            call::<api::ReportAgentHook>(&mut read, &mut write, request, &api::AgentHookReport { provider: None, payload: payload.as_object().unwrap().clone() }).await;
         }
         drop((read, write));
         fs::write(format!("{provider}-review-ready"), b"").unwrap();

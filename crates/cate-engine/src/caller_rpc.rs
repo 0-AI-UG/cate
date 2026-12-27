@@ -413,6 +413,7 @@ impl RpcService for CallerService {
                     .observe_agent_hook(
                         &self.token,
                         peer,
+                        report.provider,
                         serde_json::Value::Object(report.payload),
                         &self.document,
                     )

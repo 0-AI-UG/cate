@@ -25,6 +25,10 @@ impl Discovery {
         }
     }
 
+    pub fn hook_bridge(&self) -> Option<PathBuf> {
+        self.hook_bridge.clone().filter(|bridge| executable(bridge))
+    }
+
     /// Re-resolve every provider against the shell environment. Without a
     /// shell nothing is launchable, so nothing is found.
     pub fn refresh(&mut self, environment: Option<&BTreeMap<String, String>>) {

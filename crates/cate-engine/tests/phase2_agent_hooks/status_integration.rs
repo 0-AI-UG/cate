@@ -40,6 +40,7 @@ async fn lifecycle_report_child() {
             match serde_json::from_slice::<Input>(&fs::read(path).unwrap()).unwrap() {
                 Input::Hook(payload) => {
                     let report = api::AgentHookReport {
+                        provider: None,
                         payload: payload.as_object().unwrap().clone(),
                     };
                     peer.request::<api::ReportAgentHook>(&report).await;

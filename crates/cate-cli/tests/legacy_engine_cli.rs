@@ -426,6 +426,9 @@ mod caller {
             &serde_json::to_vec(&payload).unwrap(),
             Some(provider),
             &AgentHookReport {
+                provider: cate_model::AgentProvider::ALL
+                    .into_iter()
+                    .find(|known| known.as_str() == provider),
                 payload: payload.as_object().unwrap().clone(),
             },
             ReportAgentHook::reply(&AgentHookReply {
@@ -455,6 +458,39 @@ mod caller {
             .unwrap();
         assert!(output.status.success(), "{}", stderr(&output));
         assert!(output.stdout.is_empty() && output.stderr.is_empty());
+    }
+
+    #[test]
+    fn a_hook_file_run_by_hand_is_silent_where_no_runtime_takes_it() {
+        // Outside Cate, and in a Cate terminal whose runtime refuses it.
+        for environment in [
+            vec![],
+            vec![
+                ("CATE_SOCKET", "/nonexistent/cate.sock".to_owned()),
+                (
+                    "CATE_TOKEN",
+                    CallerToken::new(&"0".repeat(32), [32; 32])
+                        .unwrap()
+                        .as_str()
+                        .to_owned(),
+                ),
+            ],
+        ] {
+            let mut child = Command::new(env!("CARGO_BIN_EXE_cate"))
+                .arg("agent-hook")
+                .env_clear()
+                .envs(environment)
+                .env("CATE_HOOK_PROVIDER", "claude-code")
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            std::io::Write::write_all(&mut child.stdin.take().unwrap(), b"{}").unwrap();
+            let output = child.wait_with_output().unwrap();
+            assert!(output.status.success(), "{}", stderr(&output));
+            assert!(output.stdout.is_empty() && output.stderr.is_empty());
+        }
     }
 
     #[test]
