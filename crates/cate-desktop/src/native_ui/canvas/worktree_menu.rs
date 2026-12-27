@@ -11,17 +11,14 @@
 //! conditional `CompareWorktree`, so a peer's newer edit wins. The rest goes
 //! to the workspace's worktree lifecycle session (see `lifecycle`).
 
-use super::{
-    WorkspaceCanvas,
-    flyouts::Flyout,
-    worktree_tint::{checkout_rows, is_root},
-};
+use super::{WorkspaceCanvas, flyouts::Flyout, worktree_tint::checkout_rows};
 use crate::native_ui::{
-    checkout_names::{branch_at, worktree_name},
     design::ListNav,
     worker::Request,
     worktree_lifecycle::{Fetch, WorktreeLifecycleScreen},
 };
+use cate_client::{branch_at, worktree_name};
+use cate_model::is_workspace_folder;
 use cate_model::{
     Document, Operation, PRIMARY_WORKTREE_COLOR, PanelId, Worktree, WorktreeId, WorktreeStatus,
 };
@@ -110,7 +107,7 @@ pub(super) fn menu_rows(document: &Document, root: Option<&str>, git: &Checkouts
         document
             .worktrees
             .iter()
-            .find(|(_, worktree)| is_root(&worktree.path, Some(root)))
+            .find(|(_, worktree)| is_workspace_folder(&worktree.path, Some(root)))
             .map(|(id, _)| id.clone())
     });
     let removing = document

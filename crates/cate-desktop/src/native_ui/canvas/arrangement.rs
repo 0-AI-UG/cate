@@ -66,7 +66,7 @@ impl WorkspaceCanvas {
                 width: 0.0,
                 height: 0.0,
             };
-            self.ready_area_worktree(canvas, rect)
+            self.document.ready_area_worktree(canvas, rect)
         });
         let creation: Vec<_> = self
             .creation_rows()

@@ -69,7 +69,7 @@ impl Default for Choice {
 
 /// A theme color (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `rgba()`
 /// or an `r g b` triple) as `#rrggbbaa`; `None` for anything else.
-fn hex(value: &str) -> Option<String> {
+pub(super) fn hex(value: &str) -> Option<String> {
     let text = value.trim().to_ascii_lowercase();
     if let Some(digits) = text.strip_prefix('#') {
         if !digits.bytes().all(|b| b.is_ascii_hexdigit()) {

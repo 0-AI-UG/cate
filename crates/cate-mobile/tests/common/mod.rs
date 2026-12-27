@@ -35,6 +35,9 @@ pub struct Phone {
     /// What the core asked the app to show, and to take back.
     pub notifications: Vec<Value>,
     pub withdrawn: Vec<String>,
+    /// What the core asked the person, and what they will say.
+    pub questions: Vec<Value>,
+    pub confirms: bool,
     replies: HashMap<u64, Result<String, String>>,
     next: u64,
 }
@@ -61,6 +64,8 @@ impl Phone {
             ready: false,
             notifications: Vec::new(),
             withdrawn: Vec::new(),
+            questions: Vec::new(),
+            confirms: false,
             replies: HashMap::new(),
             next: 1,
         }
@@ -112,6 +117,10 @@ impl Phone {
                     "core.state" => {
                         self.state = serde_json::from_str(&text("json")).unwrap();
                         Value::Null
+                    }
+                    "app.confirm" => {
+                        self.questions.push(params.clone());
+                        json!(self.confirms)
                     }
                     "notification.show" => {
                         self.notifications.push(params.clone());

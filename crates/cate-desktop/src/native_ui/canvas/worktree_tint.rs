@@ -8,96 +8,11 @@
 //! workspace root, shown in `PRIMARY_WORKTREE_COLOR`.
 
 use super::WorkspaceCanvas;
-use crate::native_ui::{
-    checkout_names::{name_at, worktree_name},
-    design::ActiveCateTheme,
-};
-use cate_model::{
-    Document, PRIMARY_WORKTREE_COLOR, PanelDefinition, PanelId, PanelKind, Worktree, WorktreeId,
-    WorktreeStatus,
-};
+use crate::native_ui::design::ActiveCateTheme;
+use cate_client::{name_at, worktree_name};
+use cate_model::{Document, PanelDefinition, PanelId, WorktreeId};
 use cate_protocol::repository_rpc::Checkouts;
 use gpui_kit::{App, Hsla, Rgba};
-
-/// Whether a worktree at `path` is the workspace folder `root`.
-pub(super) fn is_root(path: &str, root: Option<&str>) -> bool {
-    root.is_some_and(|root| root.trim_end_matches('/') == path.trim_end_matches('/'))
-}
-
-/// The color key of the primary checkout at `root`, when the root is known.
-fn primary_key<'a>(document: &'a Document, root: Option<&str>) -> Option<&'a str> {
-    root?;
-    Some(
-        document
-            .worktrees
-            .values()
-            .find(|worktree| is_root(&worktree.path, root))
-            .map_or(PRIMARY_WORKTREE_COLOR, |worktree| worktree.color.as_str()),
-    )
-}
-
-/// The ready worktree records other than the primary checkout,
-/// in the order of their paths, as Git lists them.
-fn linked_ready<'a>(
-    document: &'a Document,
-    root: Option<&'a str>,
-) -> impl Iterator<Item = (&'a WorktreeId, &'a Worktree)> {
-    let mut linked: Vec<_> = document
-        .worktrees
-        .iter()
-        .filter(|(_, worktree)| {
-            worktree.status == WorktreeStatus::Ready && !is_root(&worktree.path, root)
-        })
-        .collect();
-    linked.sort_by(|(_, a), (_, b)| a.path.cmp(&b.path));
-    linked.into_iter()
-}
-
-/// The number of ready checkouts: the primary one (when `root` is known)
-/// and the ready linked worktrees.
-fn ready_checkouts(document: &Document, root: Option<&str>) -> usize {
-    usize::from(root.is_some()) + linked_ready(document, root).count()
-}
-
-/// The checkout `panel` works in, as a menu row key (`None` is the primary),
-/// while two or more checkouts are ready (legacy `parallelWorktrees`). A
-/// checkout-bound panel without a worktree works in the primary one, at
-/// `root`.
-pub(super) fn panel_checkout(
-    document: &Document,
-    panel: &PanelId,
-    root: Option<&str>,
-) -> Option<Option<WorktreeId>> {
-    if ready_checkouts(document, root) < 2 {
-        return None;
-    }
-    let panel = document.panels.get(panel)?;
-    match &panel.worktree {
-        Some(id) => {
-            let worktree = document.worktrees.get(id)?;
-            (worktree.status == WorktreeStatus::Ready)
-                .then(|| (!is_root(&worktree.path, root)).then(|| id.clone()))
-        }
-        None => (root.is_some()
-            && matches!(
-                panel.kind,
-                PanelKind::Editor | PanelKind::Terminal | PanelKind::Review
-            ))
-        .then_some(None),
-    }
-}
-
-/// The color key of `checkout`.
-fn checkout_key<'a>(
-    document: &'a Document,
-    checkout: &Option<WorktreeId>,
-    root: Option<&str>,
-) -> Option<&'a str> {
-    match checkout {
-        Some(id) => Some(document.worktrees.get(id)?.color.as_str()),
-        None => primary_key(document, root),
-    }
-}
 
 /// The color key of the checkout `panel` works in.
 pub(in crate::native_ui) fn tint_key<'a>(
@@ -105,7 +20,8 @@ pub(in crate::native_ui) fn tint_key<'a>(
     panel: &PanelId,
     root: Option<&str>,
 ) -> Option<&'a str> {
-    checkout_key(document, &panel_checkout(document, panel, root)?, root)
+    let checkout = document.panel_checkout(panel, root)?;
+    document.checkout_color(checkout.as_ref(), root)
 }
 
 /// The ready checkouts a new panel can work in, as legacy
@@ -135,7 +51,9 @@ pub(super) fn checkout_rows(
         let name = name_at(document, root, git);
         (None, format!("{name} (primary)"))
     });
-    let linked = linked_ready(document, root)
+    let linked = document
+        .linked_worktrees(root)
+        .into_iter()
         .map(|(id, worktree)| (Some(id.clone()), worktree_name(worktree, git)));
     primary.into_iter().chain(linked).collect()
 }
@@ -198,7 +116,9 @@ impl WorkspaceCanvas {
 
     /// The theme color of `checkout` (`None` is the primary).
     pub(super) fn checkout_color(&self, checkout: &Option<WorktreeId>, cx: &App) -> Option<Hsla> {
-        let key = checkout_key(&self.document, checkout, self.workspace_root())?;
+        let key = self
+            .document
+            .checkout_color(checkout.as_ref(), self.workspace_root())?;
         cx.cate().worktree_color(key)
     }
 }
@@ -222,8 +142,11 @@ mod phase2_desktop_worktree_toolbar;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native_ui::checkout_names::folder_name;
-    use cate_model::Panel;
+    use cate_client::folder_name;
+    use cate_model::{
+        PRIMARY_WORKTREE_COLOR, Panel, PanelKind, Worktree, WorktreeStatus,
+        is_workspace_folder as is_root,
+    };
 
     fn worktree(color: &str, status: WorktreeStatus) -> Worktree {
         Worktree {
@@ -323,7 +246,7 @@ mod tests {
         assert_eq!(tint_key(&document, &plain, Some("/w/blue/")), Some("blue"));
         // The lens tells checkouts apart; a panel bound to the primary's
         // record works in the primary.
-        let checkout = |panel, root| panel_checkout(&document, panel, root);
+        let checkout = |panel, root| document.panel_checkout(panel, root);
         assert_eq!(checkout(&panel, None), Some(Some(feature.clone())));
         assert_eq!(checkout(&plain, None), None);
         assert_eq!(checkout(&plain, Some("/w/blue")), Some(None));

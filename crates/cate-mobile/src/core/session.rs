@@ -3,12 +3,18 @@
 
 use super::computers::Update;
 use super::workspaces::{Command, News, Seen, Tell};
-use cate_client::{AgentNotificationRequests, AgentReviewConnection, DocumentConnection};
+use cate_client::{
+    AgentNotificationRequests, AgentReviewConnection, DocumentConnection, PresenceConnection,
+    PresenceView,
+};
 use cate_foundation::WorkspaceStopped;
 use cate_model::{ClientId, Document};
 use cate_protocol::{
-    ClientDeclaration, Message, Reply, RpcMethod, agent_rpc::SourceLines, runtime_rpc,
-    trust_rpc as trust,
+    ClientDeclaration, Message, Reply, RpcMethod,
+    agent_rpc::SourceLines,
+    presence_rpc::{Attention, PresenceEntry},
+    repository_rpc::{CheckoutsWatch, WatchCheckouts},
+    runtime_rpc, trust_rpc as trust,
 };
 use cate_transport::{BulkTransferLimits, Frame, NetworkSession};
 use std::{
@@ -17,7 +23,10 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use tokio::{sync::mpsc, time::timeout};
+use tokio::{
+    sync::{mpsc, oneshot},
+    time::timeout,
+};
 
 /// No request is held this long; one unanswered means the link is gone.
 const DEADLINE: Duration = Duration::from_secs(45);
@@ -32,6 +41,10 @@ enum Source {
     Document,
     Activity,
     Lines,
+    Presence,
+    Checkouts,
+    /// A question of a task.
+    Asked,
     Leave,
 }
 
@@ -84,6 +97,7 @@ pub(super) async fn follow(
     mut trusted: trust::TrustSnapshot,
     // The last number the connection has used.
     used: u64,
+    mut active: bool,
     commands: &mut mpsc::UnboundedReceiver<Command>,
 ) -> io::Result<()> {
     let client = ClientId::new(cate_foundation::device_id(&declaration.public_key))
@@ -91,6 +105,15 @@ pub(super) async fn follow(
     let mut document = DocumentConnection::new(client);
     let attachment = document.attach().map_err(io::Error::other)?;
     let mut activity = AgentNotificationRequests::default();
+    let mut presence = PresenceConnection::default();
+    let present = presence.attach().map_err(io::Error::other)?;
+    let mut others: Vec<PresenceEntry> = Vec::new();
+    let mut checkouts: Option<String> = None;
+    // A workspace without a repository has none to watch.
+    let mut watching = true;
+    let mut asked: BTreeMap<u64, oneshot::Sender<Reply>> = BTreeMap::new();
+    let mut next_asked = 0;
+    let mut publish = true;
     let mut lines = AgentReviewConnection::default();
     lines.watch_changed_lines(true);
     let mut wire = Wire {
@@ -124,6 +147,30 @@ pub(super) async fn follow(
         }
         while let Some(message) = lines.take_request() {
             wire.push(Source::Lines, message);
+        }
+        if std::mem::take(&mut publish) {
+            let view = PresenceView {
+                viewed: Default::default(),
+                focused: None,
+                attention: if active {
+                    Attention::Active
+                } else {
+                    Attention::Away
+                },
+            };
+            let _ = presence.publish(view, active);
+        }
+        for outbound in presence.take_requests().unwrap_or_default() {
+            wire.push(Source::Presence, outbound.message);
+        }
+        if watching && !wire.asked(Source::Checkouts) {
+            let watch = CheckoutsWatch {
+                after: checkouts.clone(),
+            };
+            wire.push(
+                Source::Checkouts,
+                WatchCheckouts::request(1, &watch).map_err(io::Error::other)?,
+            );
         }
         if !writing && let Some(message) = wire.queue.pop_front() {
             session.write.enqueue(&Frame::Control(message))?;
@@ -209,6 +256,39 @@ pub(super) async fn follow(
                             tell.tell(News::Seen(Seen::Lines(changed.clone())));
                         }
                     }
+                    Source::Presence => {
+                        let _ = presence.receive(present, Message::Response { id, reply });
+                        if let Some(snapshot) = presence.projection().snapshot() {
+                            let now: Vec<_> = snapshot
+                                .entries
+                                .iter()
+                                .filter(|entry| entry.connection != snapshot.connection)
+                                .cloned()
+                                .collect();
+                            if others != now {
+                                others = now;
+                                tell.tell(News::Seen(Seen::Others(others.clone())));
+                            }
+                        }
+                    }
+                    Source::Checkouts => match reply {
+                        Reply::Ok(value) => {
+                            let state = WatchCheckouts::decode_output(value)
+                                .map_err(io::Error::other)?;
+                            if checkouts.as_ref() != Some(&state.cursor) {
+                                checkouts = Some(state.cursor);
+                                let found = Arc::new(state.checkouts);
+                                tell.tell(News::Seen(Seen::Checkouts(found)));
+                            }
+                        }
+                        Reply::Error(_) => watching = false,
+                    },
+                    Source::Asked => {
+                        if let Some(done) = asked.remove(&id) {
+                            // Its task may be gone.
+                            let _ = done.send(reply);
+                        }
+                    }
                     Source::Leave => {}
                 }
             }
@@ -219,6 +299,29 @@ pub(super) async fn follow(
             command = commands.recv() => match command {
                 Some(Command::Trust(call)) => {
                     let _ = tell.updates.send(Update::answer(call, None));
+                }
+                Some(Command::Call { message, done }) => {
+                    if let Message::Request { method, params, .. } = message {
+                        next_asked += 1;
+                        asked.insert(next_asked, done);
+                        let id = next_asked;
+                        wire.push(Source::Asked, Message::Request { id, method, params });
+                    }
+                }
+                Some(Command::Submit { batch, done }) => {
+                    let taken = document.submit(batch).is_ok();
+                    let visible = document.projection().map(|projection| projection.visible());
+                    if let Some(visible) = visible
+                        && shown.as_ref() != Some(visible)
+                    {
+                        shown = Some(visible.clone());
+                        tell.tell(News::Seen(Seen::Document(Arc::new(visible.clone()))));
+                    }
+                    let _ = done.send(taken);
+                }
+                Some(Command::Active(now)) => {
+                    active = now;
+                    publish = true;
                 }
                 None => {
                     leave(session, &mut wire, writing).await;

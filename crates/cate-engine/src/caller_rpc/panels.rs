@@ -3,7 +3,7 @@
 use super::CallerService;
 use cate_model::{
     Batch, BrowserPanelState, Discard, Document, Operation, Panel, PanelId, PanelKind,
-    TERMINAL_DEFINITION, TERMINAL_TITLE_OVERRIDE,
+    TERMINAL_TITLE_OVERRIDE,
 };
 use cate_protocol::{
     ClosingWork, DocumentCommandError as CommandError, Reply, RpcError, RpcErrorCode as Code,
@@ -78,22 +78,6 @@ fn selection_error(reply: Reply) -> RpcError {
     }
 }
 
-/// Terminals are numbered, so that a command can address one of them.
-fn terminal_title(document: &Document) -> String {
-    let base = TERMINAL_DEFINITION.default_title;
-    let last = document
-        .panels
-        .values()
-        .filter(|panel| panel.kind == PanelKind::Terminal)
-        .filter_map(|panel| {
-            let number = panel.title.strip_prefix(base)?.strip_prefix(' ')?;
-            number.trim_start().parse::<u32>().ok()
-        })
-        .max()
-        .unwrap_or_default();
-    format!("{base} {}", last.saturating_add(1))
-}
-
 impl CallerService {
     pub(super) async fn create_panel(
         &self,
@@ -149,7 +133,7 @@ impl CallerService {
         let near = caller.clone();
         let plan = Box::new(move |document: &Document, counter| {
             if kind == PanelKind::Terminal {
-                panel.title = terminal_title(document);
+                panel.title = document.terminal_title();
             }
             super::agent_start::plan_agent_panel(
                 document, &near, None, worktree, prefix, panel, counter,
