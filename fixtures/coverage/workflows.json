@@ -11226,7 +11226,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/app/workspace_history/phase2_workspace_list.rs",
-          "test": "reopening_history_preserves_mixed_manual_order_recency_and_the_pairing_pin"
+          "test": "reopening_history_preserves_recency_and_the_pairing_pin"
         },
         {
           "source": {
@@ -11313,8 +11313,8 @@
             "line": 52,
             "column": 3
           },
-          "path": "crates/cate-desktop/src/app/workspace_history.rs",
-          "test": "a_renamed_workspace_keeps_its_name_until_cleared"
+          "path": "crates/cate-engine/tests/machine_daemon.rs",
+          "test": "the_machine_lists_the_workspaces_people_add_rename_and_remove"
         }
       ],
       "targets": [
@@ -40942,7 +40942,7 @@
             "column": 1
           },
           "path": "crates/cate-desktop/tests/e2e/driver/workspaces.rs",
-          "test": "a_closed_workspace_is_recent_until_removed"
+          "test": "a_listed_workspace_is_recent_until_removed"
         },
         {
           "source": {
@@ -40958,7 +40958,7 @@
             "column": 1
           },
           "path": "crates/cate-desktop/tests/e2e/driver/workspaces.rs",
-          "test": "a_closed_workspace_is_recent_until_removed"
+          "test": "a_listed_workspace_is_recent_until_removed"
         },
         {
           "source": {
@@ -41682,7 +41682,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/app/phase2_desktop_app_sidebar_history.rs",
-          "test": "the_sidebar_reorders_paired_and_local_workspaces_in_one_durable_list"
+          "test": "paired_and_local_workspaces_stay_open_in_one_durable_list"
         },
         {
           "source": {
@@ -41690,7 +41690,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/app/phase2_desktop_app_sidebar_history.rs",
-          "test": "the_sidebar_reorders_paired_and_local_workspaces_in_one_durable_list"
+          "test": "paired_and_local_workspaces_stay_open_in_one_durable_list"
         },
         {
           "source": {
@@ -41698,7 +41698,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/app/phase2_desktop_app_sidebar_history.rs",
-          "test": "the_sidebar_reorders_paired_and_local_workspaces_in_one_durable_list"
+          "test": "paired_and_local_workspaces_stay_open_in_one_durable_list"
         },
         {
           "source": {

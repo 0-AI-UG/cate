@@ -480,6 +480,8 @@ async fn the_workspace_worker_starts_the_exact_runtime_published_on_its_stopped_
                     if shown == &folder && document.layout.as_ref().is_some_and(|layout| layout.epoch != stopped.epoch)
             ))).await;
             assert!(reopened.is_ok(), "Start Runtime did not resume an editable workspace at a new epoch");
+            // A held snapshot would block whatever publishes the next one.
+            drop(reopened);
             assert_eq!(open_folders(&paths).await, [paths.workspace().to_str().unwrap()]);
             shutdown.send_replace(true);
         };
