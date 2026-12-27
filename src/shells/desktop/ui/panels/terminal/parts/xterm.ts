@@ -18,6 +18,12 @@ let webglTerminals = 0
  *  it its cell, before it is painted. */
 let Webgl: typeof WebglAddon | null = null
 
+/** Loads the WebGL renderer. Its cells differ from the DOM renderer's, so it is
+ *  loaded before the first terminal is drawn. Without it the DOM renderer stays. */
+export async function loadWebgl(): Promise<void> {
+  try { Webgl ??= (await import('@xterm/addon-webgl')).WebglAddon } catch { /* the DOM renderer */ }
+}
+
 export interface TerminalXtermOptions {
   options: TerminalOptionsFromSettings
   theme: ITheme
@@ -78,7 +84,8 @@ export function createTerminalXterm(config: TerminalXtermOptions): TerminalXterm
     if (webgl || webglLost || webglTerminals >= MAX_WEBGL_TERMINALS) return
     webglTerminals++
     try {
-      Webgl ??= (await import('@xterm/addon-webgl')).WebglAddon
+      if (!Webgl) await loadWebgl()
+      if (!Webgl) throw new Error('no WebGL')
       if (disposed) throw new Error('disposed')
       const addon = new Webgl()
       addon.onContextLoss(() => {

@@ -26,8 +26,9 @@ export interface TerminalSource {
 export interface LiveTerminal {
   readonly xterm: TerminalXterm
   /** Streams `source` into the xterm for the view that shows it, keeping the
-   *  stream it has when it is the same one; null for none. */
-  bind(source: TerminalSource | null, onSize: NonNullable<BindTerminalOptions['onSize']>, onHeld: NonNullable<BindTerminalOptions['onHeld']>): TerminalBinding | null
+   *  stream it has when it is the same one; null for none. `onSettled` says
+   *  that the terminal has its size, at once when it had one before. */
+  bind(source: TerminalSource | null, onSize: NonNullable<BindTerminalOptions['onSize']>, onHeld: NonNullable<BindTerminalOptions['onHeld']>, onSettled: () => void): TerminalBinding | null
 }
 
 class Live implements LiveTerminal {
@@ -40,16 +41,21 @@ class Live implements LiveTerminal {
   ended = false
   private held: TerminalHolder | null = null
   private onHeld: ((holder: TerminalHolder | null) => void) | null = null
+  /** It had its size once: worth showing from then on, also through a restart. */
+  private settled = false
+  private onSettled: (() => void) | null = null
   onEnd: (() => void) | null = null
 
   constructor(build: (bound: () => TerminalSource | null) => TerminalXterm) {
     this.xterm = build(() => this.source)
   }
 
-  bind(source: TerminalSource | null, onSize: (size: Grid) => void, onHeld: (holder: TerminalHolder | null) => void): TerminalBinding | null {
+  bind(source: TerminalSource | null, onSize: (size: Grid) => void, onHeld: (holder: TerminalHolder | null) => void, onSettled: () => void): TerminalBinding | null {
     const now = this.source
     this.onSize = onSize
     this.onHeld = onHeld
+    this.onSettled = onSettled
+    if (this.settled) onSettled()
     if (this.binding && now && source && now.ptyId === source.ptyId && now.process === source.process) {
       if (this.size) onSize(this.size)
       onHeld(this.held)
@@ -74,6 +80,10 @@ class Live implements LiveTerminal {
         this.held = holder
         this.onHeld?.(holder)
       },
+      onSettled: () => {
+        this.settled = true
+        this.onSettled?.()
+      },
       onEnd: () => {
         this.ended = true
         this.onEnd?.()
@@ -86,6 +96,7 @@ class Live implements LiveTerminal {
   detach(): void {
     this.onSize = null
     this.onHeld = null
+    this.onSettled = null
     this.xterm.detach()
     this.binding?.show(false)
   }

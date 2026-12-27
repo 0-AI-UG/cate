@@ -49,6 +49,9 @@ export interface BindTerminalOptions {
   /** Another screen holds the PTY at a size this one cannot show as its own:
    *  its device, or null once that is over. */
   onHeld?: (holder: TerminalHolder | null) => void
+  /** The PTY has the wanted grid, or will not get it: what is on the screen
+   *  now is laid out as it stays. May be said again. */
+  onSettled?: () => void
   /** The PTY exited; the screen stays. */
   onExit?: (code: number) => void
   /** The attach failed (the terminal is gone, the connection refused). */
@@ -82,8 +85,11 @@ export function bindTerminal(options: BindTerminalOptions): TerminalBinding {
   let pty: { cols: number; rows: number; holder: TerminalHolder | null; mine: boolean } | null = null
   let held: TerminalHolder | null = null
 
+  const settled = (): void => { if (!disposed) options.onSettled?.() }
+
   const fit = (take: boolean): void => {
-    if (viewer && wanted) proc.fit({ id, viewer, cols: wanted.cols, rows: wanted.rows, ...(take ? { take } : {}) }).catch(() => {})
+    // Answered, it has the size or will not get it (an ended PTY).
+    if (viewer && wanted) proc.fit({ id, viewer, cols: wanted.cols, rows: wanted.rows, ...(take ? { take } : {}) }).catch(() => {}).then(settled)
   }
 
   /** Claims a free PTY, and says whether another screen's size is in the way. */
@@ -91,6 +97,7 @@ export function bindTerminal(options: BindTerminalOptions): TerminalBinding {
     if (disposed || !viewer || !pty) return
     const same = !wanted || (wanted.cols === pty.cols && wanted.rows === pty.rows)
     if (shown && wanted && !pty.holder && (!pty.mine || !same)) fit(false)
+    if (pty.holder || (wanted && same)) settled()
     const next = same ? null : pty.holder
     if (next?.name === held?.name && next?.kind === held?.kind) return
     held = next

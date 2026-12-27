@@ -71,6 +71,8 @@ export default function TerminalView({
   const snapshotRef = useRef(snapshot)
   snapshotRef.current = snapshot
   const [ready, setReady] = useState(false)
+  /** The terminal has its size: before, nothing of it is shown. */
+  const [settled, setSettled] = useState(false)
   const [showSearch, setShowSearch] = useState(false)
   const [query, setQuery] = useState('')
   const [retrying, setRetrying] = useState(false)
@@ -123,6 +125,7 @@ export default function TerminalView({
     setReady(true)
     return () => {
       setReady(false)
+      setSettled(false)
       offTheme()
       unregister()
       unregisterPaste()
@@ -132,7 +135,7 @@ export default function TerminalView({
     }
   }, [workspaceId, panelId])
 
-  useEffect(() => { xtermRef.current?.setOptions(options) }, [options, ready])
+  useLayoutEffect(() => { xtermRef.current?.setOptions(options) }, [options, ready])
 
   // ---- The byte stream: one binding per PTY -------------------------------
 
@@ -142,7 +145,7 @@ export default function TerminalView({
     if (!ready || !live) return
     const { onSize } = grid.bindingOptions(live.xterm)
     setHolder(null)
-    const binding = live.bind(ptyId && processProxy ? { ptyId, process: processProxy } : null, onSize, setHolder)
+    const binding = live.bind(ptyId && processProxy ? { ptyId, process: processProxy } : null, onSize, setHolder, () => setSettled(true))
     if (!binding) return
     bindingRef.current = binding
     wantRef.current()
@@ -187,7 +190,7 @@ export default function TerminalView({
   // counter-scale the render box by the measured cell ratio, so the grid
   // (and the PTY size) stays the same while glyphs come from a sharper atlas.
 
-  const [renderScale, setRenderScale] = useState(1)
+  const [renderScale, setRenderScale] = useState(() => snapRenderScale(zoom))
   const [cellScale, setCellScale] = useState({ w: 1, h: 1 })
 
   useEffect(() => {
@@ -199,7 +202,8 @@ export default function TerminalView({
     return () => cancelAnimationFrame(raf)
   }, [zoom, renderScale])
 
-  useEffect(() => {
+  // Before the paint: a terminal that comes back is sharp from the first frame.
+  useLayoutEffect(() => {
     const xterm = xtermRef.current
     const renderBox = renderBoxRef.current
     if (!ready || !xterm || !renderBox || renderBox.offsetParent === null) return
@@ -434,6 +438,8 @@ export default function TerminalView({
               // Per axis: width and height round independently.
               transform: `scale(${scaleX}, ${scaleY})`,
               transformOrigin: '0 0',
+              // Not `visibility`: a hidden terminal cannot take focus.
+              opacity: settled ? 1 : 0,
               ['--cell-scale' as string]: String(cellScale.w),
               ...(preview ? small() : {}),
             }}

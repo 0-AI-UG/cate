@@ -272,6 +272,22 @@ describe('TerminalView', () => {
       expect(process_.attaches[0].written).toHaveLength(1)
     })
 
+    it('shows nothing of a new terminal until it has its size, and all of one that comes back', () => {
+      const shown = () => (q('[data-terminal-render-box]') as HTMLElement).style.opacity !== '0'
+      render(at())
+      tell(0, { kind: 'screen', viewer: 'v1', data: '$', cols: 80, rows: 24, holder: null, mine: false })
+      expect(shown()).toBe(false)
+      // Another screen has the PTY: its size is what there is to show.
+      tell(0, { kind: 'size', cols: 90, rows: 20, holder: { name: 'phone', kind: 'phone' }, mine: false })
+      expect(shown()).toBe(true)
+      leave()
+      render(at())
+      expect(shown()).toBe(true)
+      // Also through a restart.
+      render(at({ ptyId: 'pty-2' }))
+      expect(shown()).toBe(true)
+    })
+
     it('streams the new PTY when the session restarted meanwhile', () => {
       render(at())
       leave()
