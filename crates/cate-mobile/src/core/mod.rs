@@ -411,6 +411,11 @@ impl App {
                     Action::KeepAwake(keep_awake(&power.duration)?),
                 )
             }
+            "push.useCateConnect" => {
+                let one: Machine = parse(method, params)?;
+                let refresh = self.machines.push_refresh();
+                (one.machine, Action::UseCateConnect(refresh))
+            }
             "workspaces.rename" => {
                 let rename: Rename = parse(method, params)?;
                 let action = Action::Rename {
@@ -1058,14 +1063,6 @@ impl App {
             "push.device" => {
                 self.machines.set_push_device(parse(method, params)?);
                 Ok(Value::Null)
-            }
-            // Network access is chosen on the computer: the Rust engine takes
-            // no change of it from a paired device.
-            "push.useCateConnect" => {
-                parse::<Machine>(method, params)?;
-                Ok(
-                    json!({ "ok": false, "message": "Turn on Cate Connect on the computer itself." }),
-                )
             }
             // The Rust engine takes no update from a paired device.
             "machines.update" => {

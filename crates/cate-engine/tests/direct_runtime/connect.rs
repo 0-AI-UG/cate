@@ -8,6 +8,7 @@ use cate_desktop::{
     ConnectionProblem, DesktopDevice, DesktopDeviceConfig, DesktopWorkspace,
     DesktopWorkspaceConnection,
 };
+use cate_protocol::{MethodScope, RpcErrorCode};
 use cate_protocol::{
     pairing::{DirectInvitation, format_direct_device_key},
     rendezvous::ConnectService,
@@ -411,6 +412,127 @@ async fn a_guest_joins_from_anywhere_until_it_is_removed_and_access_ends() {
         // Without the service the runtime says so and keeps running.
         host.service = None;
         state(&mut owner, ConnectState::Unreachable).await;
+        drop(owner);
+        stop(&mut engine).await;
+    })
+    .await
+    .unwrap();
+}
+
+async fn refused<S: AsyncRead + AsyncWrite + Unpin>(
+    peer: &mut Peer<S>,
+    change: &DirectNetworkChange,
+) {
+    peer.send::<SetDirectNetwork>(change).await.unwrap();
+    let response = timeout(WAIT, peer.reader.next_frame())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        matches!(
+            &response,
+            Some(Frame::Control(Message::Response { reply: Reply::Error(error), .. }))
+                if error.code == RpcErrorCode::Unauthorized
+        ),
+        "a paired device changed the network: {response:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_paired_device_may_turn_cate_connect_on_and_change_nothing_else() {
+    timeout(Duration::from_secs(60), async {
+        let host = Host::new().await;
+        let guest = identity();
+        let mut engine = FixtureProcess::spawn(&mut host.command(host.service.as_ref())).unwrap();
+        engine.read_json("").await.unwrap();
+        let mut owner = local(&host.config, &identity()).await;
+        let network = share(&mut owner).await;
+        let invitation = invite(&mut owner, &network).await;
+        host.pair(&guest, &invitation, invitation.secret)
+            .await
+            .unwrap();
+        let free = UdpSocket::bind(loopback()).await.unwrap();
+        let bind = free.local_addr().unwrap();
+        drop(free);
+        let current = owner.call::<DirectNetwork>(&()).await;
+        owner
+            .call::<SetDirectNetwork>(&change(&current, DirectNetworkMode::Direct { bind }))
+            .await;
+
+        let dialer = DirectDialer::bind(loopback(), &guest, invitation.runtime_key).unwrap();
+        let dial = async |address| {
+            let declaration = ClientDeclaration {
+                kind: Default::default(),
+                public_key: guest.public_key().to_vec(),
+                name: "Phone".into(),
+                features: vec![],
+            };
+            dialer
+                .connect_session(
+                    address,
+                    VersionInfo::default(),
+                    declaration,
+                    Instant::now() + WAIT,
+                )
+                .await
+                .unwrap()
+        };
+        let (_connection, session) = dial(bind).await;
+        let mut phone = Peer::new(session);
+        let nearby = phone.call::<DirectNetwork>(&()).await;
+        let port = NonZeroU16::new(bind.port()).unwrap().get();
+        let elsewhere = SocketAddr::new(bind.ip(), port.wrapping_add(1));
+        for mode in [
+            DirectNetworkMode::Off,
+            DirectNetworkMode::Direct { bind },
+            DirectNetworkMode::Direct { bind: elsewhere },
+        ] {
+            refused(&mut phone, &change(&nearby, mode)).await;
+        }
+
+        // Its own way in ends with the nearby listener, so the reply may not
+        // arrive.
+        phone
+            .send::<SetDirectNetwork>(&change(&nearby, DirectNetworkMode::Connect))
+            .await
+            .unwrap();
+        let anywhere = state(&mut owner, ConnectState::Registered).await;
+        assert_eq!(anywhere.mode, DirectNetworkMode::Connect);
+
+        // Again, over the service: done, and nothing moves.
+        let (_route, mut phone) = host.relayed(&guest, &invitation).await;
+        let seen = phone.call::<DirectNetwork>(&()).await;
+        let again = phone
+            .call::<SetDirectNetwork>(&change(&seen, DirectNetworkMode::Connect))
+            .await;
+        assert_eq!(again.revision, anywhere.revision);
+        refused(&mut phone, &change(&seen, DirectNetworkMode::Off)).await;
+
+        // Agents' callers reach no method of this scope, and a device that
+        // was never paired reaches no method at all.
+        assert_eq!(
+            <SetDirectNetwork as RpcMethod>::SPEC.scope,
+            MethodScope::Workspace
+        );
+        assert!(
+            host.peer(&identity())
+                .request_relay(
+                    invitation.workspace,
+                    invitation.runtime_key,
+                    Instant::now() + WAIT,
+                )
+                .await
+                .is_ok_and(|offer| offer.is_none())
+                || host
+                    .peer(&identity())
+                    .request_relay(
+                        invitation.workspace,
+                        invitation.runtime_key,
+                        Instant::now() + WAIT,
+                    )
+                    .await
+                    .is_err()
+        );
         drop(owner);
         stop(&mut engine).await;
     })

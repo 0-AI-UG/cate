@@ -79,7 +79,7 @@ crate::rpc::methods! {
     SetKeepScreenOn, SET_KEEP_SCREEN_ON, "runtime.setKeepScreenOn", bool => PowerSnapshot, WorkspaceHost, 3000;
     SetLid, SET_LID, "runtime.setLid", bool => PowerSnapshot, WorkspaceHost, 3000;
     DirectNetwork, DIRECT_NETWORK, "runtime.directNetwork", () => DirectNetworkSnapshot, Workspace, 1000;
-    SetDirectNetwork, SET_DIRECT_NETWORK, "runtime.setDirectNetwork", DirectNetworkChange => DirectNetworkSnapshot, WorkspaceHost, 10000;
+    SetDirectNetwork, SET_DIRECT_NETWORK, "runtime.setDirectNetwork", DirectNetworkChange => DirectNetworkSnapshot, Workspace, 10000;
     DirectAccess, DIRECT_ACCESS, "runtime.directAccess", () => DirectAccessSnapshot, Workspace, 1000;
     InviteDirectDevice, INVITE_DIRECT_DEVICE, "runtime.inviteDirectDevice", DirectInviteRequest => DirectInviteCode, WorkspaceHost, 5000;
     CancelDirectInvitation, CANCEL_DIRECT_INVITATION, "runtime.cancelDirectInvitation", DirectCancelInvitationRequest => bool, WorkspaceHost, 5000;
