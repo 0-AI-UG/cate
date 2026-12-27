@@ -1389,7 +1389,8 @@ impl DesktopWorkspaces {
         if held.is_some() {
             self.settled();
         }
-        let opened = async {
+        // On the heap: a window opens workspaces deep in its own work.
+        let opened = Box::pin(async {
             Ok::<_, DocumentTransportError>(match open {
                 LocalOpen::Start(resume) => {
                     let start = LocalWorkspaceStart {
@@ -1431,7 +1432,7 @@ impl DesktopWorkspaces {
                     .await?
                 }
             })
-        }
+        })
         .await;
         let mut workspace = match opened {
             Ok(workspace) => workspace,
