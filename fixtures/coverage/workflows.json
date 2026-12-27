@@ -13623,10 +13623,6 @@
       ],
       "foundation_tests": [
         {
-          "path": "crates/cate-desktop/src/app/editor_preferences.rs",
-          "test": "legacy_editor_preferences_overlay_device_defaults_and_persist_only_valid_edits"
-        },
-        {
           "path": "crates/cate-foundation/src/state/tests.rs",
           "test": "per_key_load_keeps_valid_keys_and_rewrites_the_rest_on_save"
         }
@@ -13835,10 +13831,6 @@
         {
           "path": "crates/cate-protocol/tests/legacy_kernel_settings.rs",
           "test": "workspace_setting_commands_reject_unknown_keys_and_wrong_types"
-        },
-        {
-          "path": "crates/cate-desktop/src/app/editor_preferences.rs",
-          "test": "legacy_device_preference_schema_rejects_workspace_keys_and_duplicates"
         },
         {
           "path": "crates/cate-protocol/tests/legacy_kernel_settings.rs",
@@ -49699,14 +49691,6 @@
             "line": 33,
             "column": 1
           },
-          "path": "crates/cate-desktop/src/native_ui/worker/lifecycle_test.rs",
-          "test": "editor_preferences_publish_one_valid_edit_without_changing_the_device_ui_scale"
-        },
-        {
-          "source": {
-            "line": 33,
-            "column": 1
-          },
           "path": "xtask/tests/phase2_desktop_panels.rs",
           "test": "two_editor_panels_stay_mounted_through_font_and_theme_changes",
           "gap": "editor-multiple-native-views"
@@ -49729,10 +49713,6 @@
         {
           "path": "crates/cate-desktop/src/native_ui/design/theme/editor_legacy.rs",
           "test": "shared_editor_palette_projects_repeatably_and_restores_after_a_theme_switch"
-        },
-        {
-          "path": "crates/cate-desktop/src/native_ui/editor_settings.rs",
-          "test": "a_blank_font_family_keeps_the_default_monospace_font"
         }
       ]
     },
@@ -52799,7 +52779,7 @@
             "column": 1
           },
           "path": "crates/cate-desktop/src/native_ui/terminal_settings.rs",
-          "test": "terminals_draw_with_the_editor_font_and_size"
+          "test": "a_cell_of_the_code_font_is_fourteen_high"
         },
         {
           "source": {
@@ -52807,7 +52787,7 @@
             "column": 1
           },
           "path": "crates/cate-desktop/src/native_ui/terminal_settings.rs",
-          "test": "terminals_draw_with_the_editor_font_and_size"
+          "test": "a_cell_of_the_code_font_is_fourteen_high"
         },
         {
           "source": {
@@ -52815,7 +52795,7 @@
             "column": 1
           },
           "path": "crates/cate-desktop/src/native_ui/terminal_settings.rs",
-          "test": "terminals_draw_with_the_editor_font_and_size"
+          "test": "a_cell_of_the_code_font_is_fourteen_high"
         }
       ],
       "targets": [
