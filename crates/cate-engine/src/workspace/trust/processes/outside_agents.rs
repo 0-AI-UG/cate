@@ -173,6 +173,7 @@ impl Processes {
                 codex_hooks: None,
                 moved: None,
                 typed: None,
+                folder_of: None,
             });
         }
     }

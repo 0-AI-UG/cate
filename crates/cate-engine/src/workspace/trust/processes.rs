@@ -362,6 +362,8 @@ struct AgentEntry {
     /// A CLI a person typed into the shell: the process group it runs in,
     /// with which it ends.
     typed: Option<u32>,
+    /// The session whose folder its transcript reads.
+    folder_of: Option<String>,
 }
 
 /// The runtime's clock as conversation timestamps are written.
@@ -407,6 +409,29 @@ impl AgentEntry {
     fn status(&self) -> cate_model::AgentStatus {
         self.boot
             .shown_status(&self.activity, self.prompts.pending())
+    }
+
+    /// A typed CLI may run below the terminal's checkout: its session is
+    /// where the CLI first says it is.
+    fn note_folder(&mut self, session: Option<&str>, payload: &serde_json::Value, checkout: &Path) {
+        let (Some(_), Some(session), Some(transcript)) =
+            (self.typed, session, self.transcript.as_mut())
+        else {
+            return;
+        };
+        if self.folder_of.as_deref() == Some(session) {
+            return;
+        }
+        // OpenCode names its folder `directory`.
+        let reported = payload["cwd"]
+            .as_str()
+            .or_else(|| payload["directory"].as_str());
+        let folder =
+            reported.and_then(|folder| conversation::folder_in(checkout, Path::new(folder)));
+        if folder.is_some() {
+            self.folder_of = Some(session.to_owned());
+        }
+        transcript.start_in(folder.unwrap_or_else(|| checkout.to_owned()));
     }
 
     /// Keep the tool call a hook reported as a chat step; true when kept.
@@ -1013,6 +1038,7 @@ impl Inner {
                     codex_hooks: None,
                     moved: None,
                     typed: None,
+                    folder_of: None,
                 }),
                 pty: None,
                 launch_root: cwd.to_owned(),
@@ -1504,6 +1530,7 @@ fn open_typed_agent(
         codex_hooks,
         moved: None,
         typed: Some(group),
+        folder_of: None,
     });
     entry.reported.store(true, Ordering::Release);
     inner.edit_captures.agent_started(&entry.launch_root);
@@ -1878,6 +1905,11 @@ impl TrustHandle {
                     } else {
                         agent.boot.hook_reported();
                     }
+                    agent.note_folder(
+                        agent.activity.session_id().map(str::to_owned).as_deref(),
+                        &payload,
+                        &root,
+                    );
                     if let Some(transcript) = &mut agent.transcript
                         && transcript.observe(
                             event.kind,
@@ -2854,6 +2886,25 @@ impl TrustHandle {
                         }
                     }
                 }
+                // A resumed agent goes on in the folder of its session.
+                let folder = source
+                    .filter(|_| resume_agent)
+                    .and_then(|source| {
+                        let entry = state
+                            .processes
+                            .entries
+                            .get(&TrustedProcessId(source.terminal))?;
+                        Some(
+                            entry
+                                .agent
+                                .as_ref()?
+                                .transcript
+                                .as_ref()?
+                                .folder()
+                                .to_owned(),
+                        )
+                    })
+                    .filter(|folder| folder != cwd);
                 let mut agent = match kind {
                     ProcessKind::Agent(provider) => {
                         let session = credential
@@ -2908,7 +2959,13 @@ impl TrustHandle {
                                 confirm_interrupt: None,
                                 transcript: conversation::Transcript::configured(
                                     provider, &spec, cwd,
-                                ),
+                                )
+                                .map(|mut transcript| {
+                                    if let Some(folder) = &folder {
+                                        transcript.start_in(folder.clone());
+                                    }
+                                    transcript
+                                }),
                                 resume_binding: resume_binding.clone(),
                                 stamped: None,
                                 stamp_due: false,
@@ -2917,6 +2974,7 @@ impl TrustHandle {
                                 codex_hooks,
                                 moved: None,
                                 typed: None,
+                                folder_of: None,
                             }
                         })
                     }
@@ -2936,6 +2994,18 @@ impl TrustHandle {
                         (Some(directory), restored)
                     }
                     _ => (None, None),
+                };
+                let restored = match &folder {
+                    Some(folder) => {
+                        let below = folder
+                            .strip_prefix(cwd)
+                            .map_err(|_| TrustedProcessError::Closing)?;
+                        let file = cate_foundation::ConfinedDirectory::open(cwd)
+                            .and_then(|root| root.open_unaliased_directory(below))
+                            .map_err(|_| TrustedProcessError::Closing)?;
+                        Some((folder.clone(), file))
+                    }
+                    None => restored,
                 };
                 if let Some(panel) = durable_panel {
                     // A resumed agent keeps its session until a hook of the

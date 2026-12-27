@@ -1,5 +1,7 @@
 //! Undo of a closed agent terminal and a restart of the runtime, for each provider with a CLI that records
-//! how it was started. No real agent, account or session takes part.
+//! how it was started. No real agent, account or session takes part. Each
+//! agent is started by Cate or typed into the panel's shell, where it may run
+//! below the checkout.
 use super::*;
 use std::process::Command;
 
@@ -19,9 +21,10 @@ report() {
         "$CATE_FIXTURE_CLI" agent-hook < "$CATE_FIXTURE/$1.json"
     fi
 }
-export CATE_HOOK_PROVIDER="$CATE_AGENT_PROVIDER"
+export CATE_HOOK_PROVIDER="${CATE_AGENT_PROVIDER:-$CATE_FIXTURE_PROVIDER}"
 if [ $# = 0 ]; then
     report start
+    while [ -f "$CATE_FIXTURE/hold" ]; do /bin/sleep 0.05; done
     report turn
     report end
     : > "$CATE_FIXTURE/ready"
@@ -61,7 +64,7 @@ async fn undo_continues_the_session_of_a_closed_codex() {
 
 async fn check(provider: AgentProvider) {
     for closed in [Closed::Idle, Closed::InItsTurn] {
-        timeout(Duration::from_secs(30), undo_twice(provider, closed))
+        timeout(Duration::from_secs(30), undo_twice(provider, closed, None))
             .await
             .unwrap_or_else(|_| panic!("{provider:?} closed {closed:?}: deadline"));
     }
@@ -165,18 +168,15 @@ fn hooks(provider: AgentProvider, workspace: &Path, file: &Path) -> [serde_json:
             [report("session_start"), report("before_agent_start"), end]
         }
         AgentProvider::OpenCode => {
-            let report =
-                |kind| serde_json::json!({"type": kind, "sessionID": session, "cwd": workspace});
+            let report = |kind| serde_json::json!({"type": kind, "sessionID": session});
+            let mut created = report("session.created");
+            created["directory"] = serde_json::json!(workspace);
             let status = |now| {
                 let mut report = report("session.status");
                 report["status"]["type"] = now;
                 report
             };
-            [
-                report("session.created"),
-                status("busy".into()),
-                status("idle".into()),
-            ]
+            [created, status("busy".into()), status("idle".into())]
         }
         AgentProvider::Codex => ["SessionStart", "UserPromptSubmit", "Stop"].map(|kind| {
             serde_json::json!({
@@ -191,20 +191,41 @@ fn hooks(provider: AgentProvider, workspace: &Path, file: &Path) -> [serde_json:
 struct Prepared {
     root: PathBuf,
     workspace: PathBuf,
+    /// Where the agent runs: the checkout, or a folder a typed one is in.
+    folder: PathBuf,
+    typed: bool,
     file: PathBuf,
     resume: [String; 2],
     profile: AgentLaunchProfile,
 }
 
-fn prepare(fixture: &TestRun, provider: AgentProvider, closed: Closed) -> Prepared {
+const BELOW: &str = "sub";
+
+/// Every agent CLI, each with what makes it known.
+const PROVIDERS: [AgentProvider; 4] = [
+    AgentProvider::ClaudeCode,
+    AgentProvider::Codex,
+    AgentProvider::OpenCode,
+    AgentProvider::Pi,
+];
+
+/// `typed` names the folder below the checkout a person types the CLI in.
+fn prepare(
+    fixture: &TestRun,
+    provider: AgentProvider,
+    closed: Closed,
+    typed: Option<&str>,
+) -> Prepared {
     let root = fixture.root().canonicalize().unwrap();
     let workspace = root.join("p");
     fs::create_dir(&workspace).unwrap();
-    let (file, resume) = store(provider, &root, &workspace);
+    let folder = typed.map_or_else(|| workspace.clone(), |below| workspace.join(below));
+    fs::create_dir_all(&folder).unwrap();
+    let (file, resume) = store(provider, &root, &folder);
     let cli = std::env::var("CATE_TEST_CLI").expect("injected CLI artifact");
     for (name, hook) in ["start", "turn", "end"]
         .into_iter()
-        .zip(hooks(provider, &workspace, &file))
+        .zip(hooks(provider, &folder, &file))
     {
         if name != "end" || closed == Closed::Idle {
             fs::write(root.join(format!("{name}.json")), hook.to_string()).unwrap();
@@ -228,31 +249,95 @@ fn prepare(fixture: &TestRun, provider: AgentProvider, closed: Closed) -> Prepar
             ("HOME".into(), root.to_str().unwrap().into()),
             ("CATE_FIXTURE".into(), root.to_str().unwrap().into()),
             ("CATE_FIXTURE_CLI".into(), cli),
+            ("CATE_FIXTURE_PROVIDER".into(), provider.as_str().to_owned()),
         ]),
     };
     Prepared {
         root,
         workspace,
+        folder,
+        typed: typed.is_some(),
         file,
         resume,
         profile,
     }
 }
 
-async fn undo_twice(provider: AgentProvider, closed: Closed) {
-    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
-    let Prepared {
-        root,
-        workspace,
-        file,
-        resume,
-        profile,
-    } = prepare(&fixture, provider, closed);
+/// The shell of a panel, which a typed CLI finds its fixture through.
+fn shell(prepared: &Prepared) -> cate_engine::TerminalShellProfile {
+    cate_engine::TerminalShellProfile {
+        preferred: Some(cate_engine::ShellCandidate {
+            program: "/bin/sh".into(),
+            args: Vec::new(),
+        }),
+        fallbacks: Vec::new(),
+        home: prepared.root.clone(),
+        terminal_type: "xterm-256color".into(),
+        environment: prepared
+            .profile
+            .environment
+            .iter()
+            .filter(|(name, _)| name.as_str() != "HOME")
+            .map(|(name, value)| (name.clone(), value.clone()))
+            .collect(),
+    }
+}
 
-    let config = EngineConfig::new(&workspace, &root.join("d")).unwrap();
-    let mut runtime = config.start_local_terminals().await.unwrap();
+/// Starts the agent in the panel, or types it into the panel's shell.
+async fn start_agent(
+    peer: &mut Peer,
+    prepared: &Prepared,
+    provider: AgentProvider,
+    session: rpc::SessionId,
+    prompt: Option<&str>,
+) {
+    if !prepared.typed {
+        let mut request = launch(provider, session);
+        request.prompt = prompt.map(str::to_owned);
+        let launched = peer.call::<rpc::LaunchAgent>(&request).await;
+        assert!(
+            matches!(launched.outcome, rpc::LaunchOutcome::Started { .. }),
+            "{launched:?}"
+        );
+        return;
+    }
+    let request = launch(provider, session).terminal;
+    let opened = retry_capacity::<rpc::Shell>(peer, &request).await;
+    let rpc::LaunchOutcome::Started { terminal } = opened.launch.outcome else {
+        panic!("no shell: {opened:?}");
+    };
+    let line = format!(
+        "cd '{}' && '{}'\r",
+        prepared.folder.display(),
+        prepared.profile.executable.display()
+    );
+    let typed = peer
+        .call::<rpc::Control>(&rpc::TerminalCommand {
+            epoch: opened.launch.session.epoch.clone(),
+            sequence: 1,
+            terminal,
+            action: rpc::TerminalAction::Input {
+                bytes: line.into_bytes(),
+            },
+        })
+        .await;
+    assert!(
+        matches!(typed.outcome, rpc::TerminalOutcome::Input { .. }),
+        "{typed:?}"
+    );
+}
+
+async fn undo_twice(provider: AgentProvider, closed: Closed, typed: Option<&str>) {
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let prepared = prepare(&fixture, provider, closed, typed);
+    let shell = shell(&prepared);
+    let config = EngineConfig::new(&prepared.workspace, &prepared.root.join("d")).unwrap();
+    let mut runtime = config
+        .start_local_terminals_with_shell(shell)
+        .await
+        .unwrap();
     runtime
-        .configure_agent_launches(BTreeMap::from([(provider, profile)]))
+        .configure_agent_launches(BTreeMap::from([(provider, prepared.profile.clone())]))
         .unwrap();
     let trust = runtime.trust();
     let expected = trust.current().cursor;
@@ -274,13 +359,21 @@ async fn undo_twice(provider: AgentProvider, closed: Closed) {
     create_panels(&mut peer, epoch, &[contract]).await;
     let session = peer.call::<rpc::Sessions>(&()).await.sessions.remove(0).id;
     // Waits for the agent's turn, or was typed, when the panel closes.
-    let mut request = launch(provider, session.clone());
-    request.prompt = Some("Only once.".into());
-    let launched = peer.call::<rpc::LaunchAgent>(&request).await;
-    assert!(
-        matches!(launched.outcome, rpc::LaunchOutcome::Started { .. }),
-        "{launched:?}"
-    );
+    start_agent(
+        &mut peer,
+        &prepared,
+        provider,
+        session.clone(),
+        Some("Only once."),
+    )
+    .await;
+    let Prepared {
+        root,
+        folder,
+        file,
+        resume,
+        ..
+    } = prepared;
     wait_file(&root.join("ready")).await;
     if closed == Closed::InItsTurn && provider == AgentProvider::Pi {
         // Pi writes on during its turn.
@@ -295,14 +388,29 @@ async fn undo_twice(provider: AgentProvider, closed: Closed) {
 
     // The second round closes an agent that did nothing since it was resumed.
     let starts = root.join("starts");
-    let first = format!("{}\n--\n", workspace.display());
-    let resumed = format!(
-        "{}\n{}\n{}\n--\n",
-        workspace.display(),
-        resume[0],
-        resume[1]
-    );
+    let first = format!("{}\n--\n", folder.display());
+    let resumed = format!("{}\n{}\n{}\n--\n", folder.display(), resume[0], resume[1]);
     for round in 1..=2 {
+        // The question about closing it names the agent, typed or not.
+        let asked = cate_protocol::ClosePreparation {
+            panels: vec![session.panel.clone()],
+        };
+        timeout(WAIT, async {
+            loop {
+                if let DocumentRpcResult::Value(blockers) =
+                    peer.call::<document_rpc::PrepareClose>(&asked).await
+                    && blockers.iter().any(|blocker| {
+                        matches!(&blocker.work, cate_protocol::ClosingWork::Program { agent: Some(agent), .. }
+                            if agent.name == provider.definition().display_name)
+                    })
+                {
+                    return;
+                }
+                sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the question never named the agent");
         let open = snapshot(&mut peer).await;
         let remove = Operation::RemovePanel {
             id: session.panel.clone(),
@@ -378,40 +486,142 @@ async fn a_restarted_runtime_continues_the_session_of_pi() {
 
 async fn check_restart(provider: AgentProvider) {
     for stopped in [Closed::Idle, Closed::InItsTurn] {
-        timeout(Duration::from_secs(60), restart(provider, stopped))
+        timeout(Duration::from_secs(60), restart(provider, stopped, None))
             .await
             .unwrap_or_else(|_| panic!("{provider:?} stopped {stopped:?}: deadline"));
     }
 }
 
+#[tokio::test]
+async fn undo_continues_each_typed_agent_in_its_folder() {
+    for provider in PROVIDERS {
+        timeout(
+            Duration::from_secs(30),
+            undo_twice(provider, Closed::Idle, Some(BELOW)),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("{provider:?} typed: deadline"));
+    }
+}
+
+#[tokio::test]
+async fn a_restarted_runtime_continues_each_typed_agent_in_its_folder() {
+    for provider in PROVIDERS {
+        timeout(
+            Duration::from_secs(60),
+            restart(provider, Closed::Idle, Some(BELOW)),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("{provider:?} typed: deadline"));
+    }
+}
+
+/// Codex and OpenCode have their session in their store when it starts; Claude
+/// Code and Pi write theirs with the first turn.
+#[tokio::test]
+async fn the_first_hook_of_each_typed_agent_names_it_its_session_and_folder() {
+    for provider in PROVIDERS {
+        timeout(Duration::from_secs(30), first_hook(provider))
+            .await
+            .unwrap_or_else(|_| panic!("{provider:?}: deadline"));
+    }
+}
+
+async fn first_hook(provider: AgentProvider) {
+    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let prepared = prepare(&fixture, provider, Closed::Idle, Some(BELOW));
+    let root = prepared.root.clone();
+    let at_start = matches!(provider, AgentProvider::Codex | AgentProvider::OpenCode);
+    let late = root.join("late-transcript");
+    if !at_start {
+        fs::rename(&prepared.file, &late).unwrap();
+    }
+    fs::write(root.join("hold"), []).unwrap();
+    let config = EngineConfig::new(&prepared.workspace, &root.join("d")).unwrap();
+    let mut runtime = config
+        .start_local_terminals_with_shell(shell(&prepared))
+        .await
+        .unwrap();
+    runtime
+        .configure_agent_launches(BTreeMap::from([(provider, prepared.profile.clone())]))
+        .unwrap();
+    let trust = runtime.trust();
+    let expected = trust.current().cursor;
+    let change = TrustChange {
+        expected,
+        trusted: true,
+    };
+    trust.change(change).await.unwrap();
+    let (stop, stopped) = oneshot::channel();
+    let serving = tokio::spawn(runtime.serve(async {
+        let _ = stopped.await;
+    }));
+    let mut peer = Peer::open(&config).await;
+    let contract = contracts()
+        .into_iter()
+        .find(|contract| contract.provider == provider)
+        .unwrap();
+    let epoch = snapshot(&mut peer).await.epoch;
+    create_panels(&mut peer, epoch, &[contract]).await;
+    let session = peer.call::<rpc::Sessions>(&()).await.sessions.remove(0).id;
+    start_agent(&mut peer, &prepared, provider, session, None).await;
+
+    let data = config.runtime.directory();
+    let kept = || {
+        fs::read_dir(&data)
+            .unwrap()
+            .flatten()
+            .filter(|file| file.file_name().to_string_lossy().ends_with("-resume.json"))
+            .filter_map(|file| fs::read_to_string(file.path()).ok())
+            .find(|text| text.contains(session_id(provider)) && text.contains(r#""folder": "sub""#))
+    };
+    loop {
+        let activity = retry_capacity::<agent::Activity>(&mut peer, &()).await;
+        if activity
+            .entries
+            .first()
+            .is_some_and(|entry| entry.provider == provider)
+        {
+            break;
+        }
+        sleep(Duration::from_millis(20)).await;
+    }
+    if at_start {
+        while kept().is_none() {
+            sleep(Duration::from_millis(20)).await;
+        }
+    } else {
+        sleep(Duration::from_millis(700)).await;
+        assert!(kept().is_none(), "{provider:?} has nothing to resume yet");
+        fs::rename(&late, &prepared.file).unwrap();
+    }
+    fs::remove_file(root.join("hold")).unwrap();
+    while kept().is_none() {
+        sleep(Duration::from_millis(20)).await;
+    }
+    drop((peer, trust));
+    stop.send(()).unwrap();
+    serving.await.unwrap().unwrap();
+}
+
 /// The agent runs when the runtime stops, continues in the next runtime and
 /// in the one after it, and not once it ended by itself.
-async fn restart(provider: AgentProvider, stopped: Closed) {
+async fn restart(provider: AgentProvider, stopped: Closed, typed: Option<&str>) {
     let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
-    let prepared = prepare(&fixture, provider, stopped);
+    let prepared = prepare(&fixture, provider, stopped, typed);
     let (root, workspace) = (&prepared.root, &prepared.workspace);
     let config = EngineConfig::new(workspace, &root.join("d")).unwrap();
     let starts = || fs::read_to_string(root.join("starts")).unwrap_or_default();
-    let mut expected = format!("{}\n--\n", workspace.display());
+    let mut expected = format!("{}\n--\n", prepared.folder.display());
     let resumed = format!(
         "{}\n{}\n{}\n--\n",
-        workspace.display(),
+        prepared.folder.display(),
         prepared.resume[0],
         prepared.resume[1]
     );
     for run in 0..4 {
-        let shell = cate_engine::TerminalShellProfile {
-            preferred: Some(cate_engine::ShellCandidate {
-                program: "/bin/sh".into(),
-                args: Vec::new(),
-            }),
-            fallbacks: Vec::new(),
-            home: root.clone(),
-            terminal_type: "xterm-256color".into(),
-            environment: BTreeMap::new(),
-        };
         let mut runtime = config
-            .start_local_terminals_with_shell(shell)
+            .start_local_terminals_with_shell(shell(&prepared))
             .await
             .unwrap();
         runtime
@@ -440,13 +650,7 @@ async fn restart(provider: AgentProvider, stopped: Closed) {
             let epoch = snapshot(&mut peer).await.epoch;
             create_panels(&mut peer, epoch, &[contract]).await;
             let session = peer.call::<rpc::Sessions>(&()).await.sessions.remove(0).id;
-            let launched = peer
-                .call::<rpc::LaunchAgent>(&launch(provider, session))
-                .await;
-            assert!(
-                matches!(launched.outcome, rpc::LaunchOutcome::Started { .. }),
-                "{launched:?}"
-            );
+            start_agent(&mut peer, &prepared, provider, session, None).await;
             wait_file(&root.join("ready")).await;
             // The runtime writes down the session a moment after the hook.
             sleep(Duration::from_millis(500)).await;
@@ -506,7 +710,7 @@ async fn an_agent_the_person_stopped_has_no_session_to_continue() {
     timeout(Duration::from_secs(30), async {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
         let provider = AgentProvider::ClaudeCode;
-        let prepared = prepare(&fixture, provider, Closed::Idle);
+        let prepared = prepare(&fixture, provider, Closed::Idle, None);
         let config = EngineConfig::new(&prepared.workspace, &prepared.root.join("d")).unwrap();
         let mut runtime = config.start_local_terminals().await.unwrap();
         runtime
@@ -565,7 +769,7 @@ async fn a_killed_engine_finds_its_agent_after_the_login_and_continues_it() {
     timeout(Duration::from_secs(60), async {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
         let provider = AgentProvider::ClaudeCode;
-        let prepared = prepare(&fixture, provider, Closed::InItsTurn);
+        let prepared = prepare(&fixture, provider, Closed::InItsTurn, None);
         let (root, workspace) = (&prepared.root, &prepared.workspace);
         let config = EngineConfig::new(workspace, &root.join("d")).unwrap();
         let bin = root.join("bin");

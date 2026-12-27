@@ -49,7 +49,10 @@ pub(crate) use live::ConversationFeeds;
 pub(super) struct Transcript {
     provider: AgentProvider,
     root: PathBuf,
+    /// The folder the CLI runs the session in, by which its store names it.
     workspace: PathBuf,
+    /// Where the terminal started, which the folder lies in.
+    checkout: PathBuf,
     database: Option<PathBuf>,
     generation: u64,
     caption_current: Arc<AtomicBool>,
@@ -87,6 +90,22 @@ pub(super) struct AgentResumeEvidence {
     digest: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pi_leaf: Option<String>,
+    /// The folder below the checkout the session runs in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    folder: Option<PathBuf>,
+}
+
+/// `folder`, where it is a directory inside `checkout` reached without links.
+pub(super) fn folder_in(checkout: &Path, folder: &Path) -> Option<PathBuf> {
+    let below = folder.strip_prefix(checkout).ok()?;
+    if below.as_os_str().is_empty() {
+        return Some(checkout.to_owned());
+    }
+    ConfinedDirectory::open(checkout)
+        .ok()?
+        .open_unaliased_directory(below)
+        .ok()?;
+    Some(checkout.join(below))
 }
 
 fn spec_folder(spec: &super::TrustedProcessSpec, variable: &str) -> Option<PathBuf> {
@@ -106,7 +125,9 @@ struct ReadPlan {
     target: api::TerminalResource,
     provider: AgentProvider,
     root: PathBuf,
+    /// The folder the CLI runs the session in, by which its store names it.
     workspace: PathBuf,
+    checkout: PathBuf,
     generation: u64,
     source: Source,
     cursor_key: [u8; 32],
@@ -165,6 +186,7 @@ impl Transcript {
             provider,
             root,
             workspace: workspace.to_owned(),
+            checkout: workspace.to_owned(),
             database,
             generation: 1,
             caption_current: Arc::new(AtomicBool::new(true)),
@@ -177,6 +199,15 @@ impl Transcript {
             resume_pending: None,
             cursor_key,
         })
+    }
+
+    /// The session a hook names next runs in `folder` of the checkout.
+    pub(super) fn start_in(&mut self, folder: PathBuf) {
+        self.workspace = folder;
+    }
+
+    pub(super) fn folder(&self) -> &Path {
+        &self.workspace
     }
 
     /// Whether to ask the Codex process for its open rollout now.
@@ -657,6 +688,12 @@ impl Transcript {
                 pi::Leaf::Entry(leaf) if self.provider == AgentProvider::Pi => Some(leaf.clone()),
                 _ => None,
             },
+            folder: self
+                .workspace
+                .strip_prefix(&self.checkout)
+                .ok()
+                .filter(|folder| !folder.as_os_str().is_empty())
+                .map(Path::to_owned),
         })
     }
 
@@ -741,6 +778,9 @@ impl AgentResumeEvidence {
         workspace: &Path,
     ) -> Option<Transcript> {
         let mut transcript = Transcript::configured(provider, spec, workspace)?;
+        if let Some(folder) = &self.folder {
+            transcript.start_in(folder_in(workspace, &workspace.join(folder))?);
+        }
         if transcript.root != self.root
             || !self
                 .relative
@@ -798,7 +838,7 @@ impl AgentResumeEvidence {
             .ok()?;
         if directory.durable_identity().ok()? != self.directory
             || file.durable_identity().ok()? != self.file
-            || resume_digest(provider, &header, &source, workspace)? != self.digest
+            || resume_digest(provider, &header, &source, &transcript.workspace)? != self.digest
         {
             return None;
         }
@@ -906,6 +946,7 @@ fn plan_for(
             provider: transcript.provider,
             root: transcript.root.clone(),
             workspace: transcript.workspace.clone(),
+            checkout: transcript.checkout.clone(),
             generation: transcript.generation,
             source,
             cursor_key: transcript.cursor_key,
@@ -1697,6 +1738,7 @@ mod moved_tests {
             file: identity,
             digest: String::new(),
             pi_leaf: None,
+            folder: None,
         };
         for (provider, expected) in [
             (
