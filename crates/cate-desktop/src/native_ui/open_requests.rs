@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 
 /// What an opened URL asks for.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 pub(super) enum OpenRequest {
     /// A local workspace path, resolved like legacy `realPath`.
     Folder(PathBuf),
@@ -14,6 +14,17 @@ pub(super) enum OpenRequest {
     Join(String),
     /// An http or https URL, for a Browser panel.
     Web(String),
+}
+
+/// A pairing link carries its code, which is never printed.
+impl std::fmt::Debug for OpenRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Folder(path) => f.debug_tuple("Folder").field(path).finish(),
+            Self::Join(_) => f.write_str("Join(..)"),
+            Self::Web(url) => f.debug_tuple("Web").field(url).finish(),
+        }
+    }
 }
 
 /// What `url` asks for; `None` for anything Cate does not open.

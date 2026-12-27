@@ -302,7 +302,7 @@ impl WorkspacesView {
         if let Some(prompt) = self.snapshot.ssh_prompt.clone() {
             self.request(Request::CancelSshPrompt(prompt), cx);
         } else if self.snapshot.machine_folder.is_some() {
-            self.escape_machine_folder(cx);
+            self.escape_machine_folder(window, cx);
         } else if self.connect.is_some() {
             self.escape_connect(window, cx);
         } else if self.workspace_picker_open {
