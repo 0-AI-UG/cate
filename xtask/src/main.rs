@@ -481,9 +481,7 @@ fn dispatch(task: &str, native_args: &[OsString]) -> Result {
                 }
             }
             // Every test of one crate, to the end even when some fail.
-            [package_flag, package, tests]
-                if package_flag == "--package" && tests == "--tests" =>
-            {
+            [package_flag, package, tests] if package_flag == "--package" && tests == "--tests" => {
                 test_target(package, tests, "--no-fail-fast", None, &[])
             }
             _ => Err(TEST_USAGE.into()),
