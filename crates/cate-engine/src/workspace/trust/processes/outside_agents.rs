@@ -128,7 +128,12 @@ impl Processes {
                 if !entry.finished && entry.foreground_group() != Some(group) {
                     // It left while its terminal goes on: nothing to resume.
                     // A terminal that is being closed keeps its session.
-                    if entry.leased.load(std::sync::atomic::Ordering::Acquire) {
+                    if entry.leased.load(std::sync::atomic::Ordering::Acquire)
+                        && entry
+                            .child
+                            .as_mut()
+                            .is_some_and(|child| matches!(child.try_wait(), Ok(None)))
+                    {
                         entry.clear_resume_stamp(root);
                         entry
                             .reported
