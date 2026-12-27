@@ -189,6 +189,7 @@ fn offer_frame(
                 },
             },
             exit,
+            reset: None,
         },
     );
     bytes

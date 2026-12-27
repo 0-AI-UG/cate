@@ -79,6 +79,7 @@ fn offer(message: &Message, packet: Packet, exit: Option<rpc::ScreenExit>) -> (M
                 cursor,
                 frame: handle,
                 exit,
+                reset: None,
             },
         ),
         bytes,

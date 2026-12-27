@@ -1,6 +1,13 @@
 //! One size for several screens (Electron's `terminal.test.ts`): the engine's
 //! holder rule with the client core's views on it.
 use super::*;
+use alacritty_terminal::{
+    Term,
+    event::{Event, EventListener},
+    index::{Column, Line},
+    term::{Config, TermMode, cell::Flags, test::TermSize},
+    vte::ansi::Processor,
+};
 use cate_client::{ScreenConnection, ScreenViewId, TerminalConnection};
 use cate_protocol::{
     ClientDeclaration, DeviceKind, Message, VersionInfo, screen_rpc::Holder, terminal_screen::Size,
@@ -58,8 +65,30 @@ impl Numbers {
     }
 }
 
+/// What a viewer's own terminal would send to the program.
+#[derive(Clone, Default)]
+struct Answers(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+impl EventListener for Answers {
+    fn send_event(&self, event: Event) {
+        if let Event::PtyWrite(text) = event {
+            self.0.lock().unwrap().push(text);
+        }
+    }
+}
+
+/// A terminal of the viewer's own, fed as the phone feeds SwiftTerm.
+struct Own {
+    term: Term<Answers>,
+    parser: Processor,
+    answers: Answers,
+    resets: usize,
+    /// Whether it takes what arrives.
+    drawing: bool,
+}
+
 /// One client with one view of the terminal, served as a shell serves it.
 struct Screen {
+    own: Option<Own>,
     key: u8,
     write: cate_transport::FrameWriter<tokio::io::WriteHalf<tokio::net::UnixStream>>,
     inbox: tokio::sync::mpsc::UnboundedReceiver<(u64, cate_protocol::Reply)>,
@@ -97,6 +126,7 @@ impl Screen {
         terminals.refresh(epoch.clone()).unwrap();
         let view = screens.open(epoch.clone(), terminal).unwrap();
         Self {
+            own: None,
             key,
             write: peer.write,
             inbox,
@@ -107,6 +137,36 @@ impl Screen {
             view,
             numbers: Numbers::default(),
         }
+    }
+    /// Shows the terminal as a viewer with a terminal of its own.
+    fn own_terminal(&mut self, epoch: &cate_model::EpochId, terminal: u64) {
+        self.screens.close(self.view);
+        self.view = self.screens.open_vt(epoch.clone(), terminal, 500).unwrap();
+        let answers = Answers::default();
+        self.own = Some(Own {
+            term: Term::new(Config::default(), &TermSize::new(80, 24), answers.clone()),
+            parser: Processor::new(),
+            answers,
+            resets: 0,
+            drawing: true,
+        });
+    }
+    fn draw(&mut self) {
+        let Some(own) = &mut self.own else { return };
+        if !own.drawing {
+            return;
+        }
+        let Some(output) = self.screens.take_output(self.view) else {
+            return;
+        };
+        if let Some(size) = output.reset {
+            let size = TermSize::new(size.cols.into(), size.rows.into());
+            own.term = Term::new(Config::default(), &size, own.answers.clone());
+            own.parser = Processor::new();
+            own.resets += 1;
+        }
+        own.parser.advance(&mut own.term, &output.bytes);
+        self.screens.drawn(self.view);
     }
     async fn pump(&mut self, config: &EngineConfig) {
         let catalog = self.terminals.catalog().is_some();
@@ -151,6 +211,7 @@ impl Screen {
                 .unwrap();
             self.screens.complete_bulk_fetch(&fetch, bytes).unwrap();
         }
+        self.draw();
         for retry in self.screens.take_retries() {
             self.screens.retry_ready(retry);
         }
@@ -179,8 +240,20 @@ impl Screen {
     }
     fn size(&self) -> String {
         self.screens
-            .frame(self.view)
-            .map_or_else(String::new, |f| format!("{}x{}", f.size.cols, f.size.rows))
+            .size(self.view)
+            .map_or_else(String::new, |size| format!("{}x{}", size.cols, size.rows))
+    }
+    /// The text the viewer's own terminal shows.
+    fn shows(&self, text: &str) -> bool {
+        use alacritty_terminal::grid::Dimensions;
+        self.own.as_ref().is_some_and(|own| {
+            (0..own.term.screen_lines() as i32).any(|line| {
+                (0..own.term.columns())
+                    .map(|column| own.term.grid()[Line(line)][Column(column)].c)
+                    .collect::<String>()
+                    .contains(text)
+            })
+        })
     }
     fn held_by(&self) -> Option<Holder> {
         self.screens.held_by(self.view).cloned()
@@ -199,6 +272,9 @@ struct Desks {
 }
 impl Desks {
     async fn start() -> Self {
+        Self::running("/bin/cat", &[]).await
+    }
+    async fn running(program: &str, args: &[&str]) -> Self {
         let (fixture, config) = config();
         let runtime = config
             .start_local(Arc::new(PanelDocumentGuard::stateless().unwrap()))
@@ -209,8 +285,8 @@ impl Desks {
         let process = handle
             .start_terminal(
                 cate_engine::TrustedProcessSpec {
-                    program: "/bin/cat".into(),
-                    args: vec![],
+                    program: program.into(),
+                    args: args.iter().map(Into::into).collect(),
                     environment: BTreeMap::new(),
                 },
                 pty_size(),
@@ -455,5 +531,117 @@ fn resizing_by_command_takes_the_terminal_from_its_holder() {
         desks
             .until(&mut [&mut desk], |s| s[0].size() == "100x30")
             .await;
+    });
+}
+
+/// Much output, the alternate screen with its input modes and a question to
+/// the terminal, then back.
+const PROGRAM: &str = r"stty -echo
+read start
+yes 'words words words words words words words words' | head -n 8000
+printf '\033[3%dmcolored\033[0m\r\n' 1 2 3 4 5
+printf '\033[?1049h\033[2;3Halt screen\033[?1h\033[?2004h\033[?1002h\033[?1006h\033[6n\033[c'
+printf '\033[4;5HREADY'
+read leave
+printf '\033[?1049l'
+printf 'END\r\n'
+read forever";
+
+async fn assert_matches_runtime(desks: &Desks, screen: &Screen) {
+    let runtime = desks
+        .handle
+        .terminal_snapshot(desks.process.id())
+        .await
+        .unwrap();
+    let own = screen.own.as_ref().unwrap();
+    let ignored = Flags::WRAPLINE | Flags::LEADING_WIDE_CHAR_SPACER;
+    let cols = usize::from(runtime.size.cols);
+    for (index, cell) in runtime.cells.iter().enumerate() {
+        let (line, column) = (index / cols, index % cols);
+        let seen = &own.term.grid()[Line(line as i32)][Column(column)];
+        assert_eq!(
+            (seen.c, seen.fg, seen.bg, seen.flags - ignored),
+            (cell.c, cell.fg, cell.bg, cell.flags - ignored),
+            "line {line} column {column}"
+        );
+    }
+    assert_eq!(own.term.grid().cursor.point, runtime.cursor.point);
+    let shown = |mode: TermMode| mode & !TermMode::FOCUS_IN_OUT;
+    assert_eq!(shown(*own.term.mode()), shown(runtime.modes));
+}
+
+#[test]
+fn a_viewer_of_its_own_follows_heavy_output_a_resize_and_the_alternate_screen() {
+    run(async {
+        let desks = Desks::running("/bin/sh", &["-c", PROGRAM]).await;
+        let mut phone = desks.screen(device(63, "Pocket", DeviceKind::Phone)).await;
+        phone.own_terminal(&desks.epoch, desks.terminal);
+        desks
+            .until(&mut [&mut phone], |s| !s[0].size().is_empty())
+            .await;
+        // A second viewer takes the first screen and then nothing.
+        let mut slow = desks.desk(64).await;
+        slow.own_terminal(&desks.epoch, desks.terminal);
+        desks
+            .until(&mut [&mut slow], |s| !s[0].size().is_empty())
+            .await;
+        slow.own.as_mut().unwrap().drawing = false;
+
+        desks
+            .handle
+            .write_pty(desks.process.id(), b"go\n".to_vec())
+            .await
+            .unwrap();
+        desks
+            .until(&mut [&mut phone], |s| s[0].shows("words"))
+            .await;
+        // Another screen takes the terminal while output pours in.
+        let mut desk = desks.desk(65).await;
+        desk.want(70, 20);
+        desks
+            .until(&mut [&mut desk, &mut phone, &mut slow], |s| {
+                s[1].size() == "70x20" && s[1].shows("READY")
+            })
+            .await;
+        // The phone would take another grid, so it is told who has this one.
+        phone.want(46, 70);
+        desks.settle(&mut [&mut desk, &mut phone, &mut slow]).await;
+        assert_matches_runtime(&desks, &phone).await;
+        assert!(phone.own.as_ref().unwrap().term.mode().contains(
+            TermMode::ALT_SCREEN
+                | TermMode::APP_CURSOR
+                | TermMode::BRACKETED_PASTE
+                | TermMode::MOUSE_DRAG
+                | TermMode::SGR_MOUSE
+        ));
+        assert_eq!(
+            phone.held_by().map(|holder| holder.name),
+            Some("Desk".into())
+        );
+
+        // The one that stayed behind starts over and ends at the same screen.
+        slow.own.as_mut().unwrap().drawing = true;
+        desks.until(&mut [&mut slow], |s| s[0].shows("READY")).await;
+        assert!(slow.own.as_ref().unwrap().resets >= 2);
+        assert_matches_runtime(&desks, &slow).await;
+
+        desks
+            .handle
+            .write_pty(desks.process.id(), b"leave\n".to_vec())
+            .await
+            .unwrap();
+        desks.until(&mut [&mut phone], |s| s[0].shows("END")).await;
+        assert_matches_runtime(&desks, &phone).await;
+        assert!(
+            phone
+                .own
+                .as_ref()
+                .unwrap()
+                .answers
+                .0
+                .lock()
+                .unwrap()
+                .is_empty()
+        );
     });
 }
