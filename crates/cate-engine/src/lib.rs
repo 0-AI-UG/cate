@@ -77,6 +77,7 @@ pub use bulk_resources::{
 #[cfg(unix)]
 pub use cate_foundation::WorkspaceOverlap;
 #[cfg(unix)]
+mod machine_settings;
 mod workspace;
 #[cfg(unix)]
 mod workspace_notifications;
@@ -88,10 +89,10 @@ pub(crate) use workspace::TerminalWork;
 #[cfg(unix)]
 pub use workspace::{
     DocumentCommit, DocumentGuard, DocumentHandle, DocumentInitial, DocumentResumeSubscription,
-    DocumentSubscription, DocumentTask, MAX_PTY_IO_BYTES, MAX_TRUSTED_PROCESSES, PresenceError,
-    PresenceOwner, PresenceSession, SettingsView, TrustError, TrustHandle, TrustOwner,
-    TrustedHistoricalCodexUsage, TrustedProcess, TrustedProcessError, TrustedProcessId,
-    TrustedProcessSpec, TrustedProcessStatus, WorkspaceSettings, WorktreeBindingReservation,
+    DocumentSubscription, DocumentTask, MAX_PTY_IO_BYTES, MAX_TRUSTED_PROCESSES, MachineSettings,
+    PresenceError, PresenceOwner, PresenceSession, SettingsView, TrustError, TrustHandle,
+    TrustOwner, TrustedHistoricalCodexUsage, TrustedProcess, TrustedProcessError, TrustedProcessId,
+    TrustedProcessSpec, TrustedProcessStatus, WorktreeBindingReservation,
 };
 #[cfg(unix)]
 mod direct_access_rpc;

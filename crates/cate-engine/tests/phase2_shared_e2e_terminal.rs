@@ -1495,11 +1495,13 @@ async fn live_pty_link_frames_keep_every_hyperlink_cell_and_resolve_the_local_pa
         .await
         .expect("fixture terminal did not acknowledge the resize");
 
+        // The first width's marker stays on the screen until the program clears it.
         let output = format!(
-            "printf '\\033[H\\033[2J\\033]8;;{URL}\\033\\\\{LABEL}\\033]8;;\\033\\\\\\n{FILE_TEXT}\\n'; echo LINK-'SETTLED'\r"
+            "printf '\\033[H\\033[2J\\033]8;;{URL}\\033\\\\{LABEL}\\033]8;;\\033\\\\\\n{FILE_TEXT}\\n'; echo LINK-'SETTLED'-{columns}\r"
         );
         raw_input(&mut fixture.a, fixture.terminal, output.as_bytes()).await;
-        let cursor = wait_screen(&mut fixture.a, fixture.a_screen, "LINK-SETTLED").await;
+        let settled = format!("LINK-SETTLED-{columns}");
+        let cursor = wait_screen(&mut fixture.a, fixture.a_screen, &settled).await;
         let frame = fixture
             .a
             .session()

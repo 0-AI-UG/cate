@@ -1,8 +1,10 @@
+use crate::machine_settings::MachineSettings;
 use crate::{
     DirectRuntimeAccess, LocalDeviceRegistry, LocalServeReport, PushService,
     network_home::NetworkHome, server::DirectEndpoint,
 };
 use cate_foundation::{JsonStore, StoreError};
+use cate_protocol::runtime_rpc::MachineSettingChange;
 use cate_protocol::{
     RpcError, RpcErrorCode,
     runtime_rpc::{
@@ -22,47 +24,50 @@ use tokio::{
     task::JoinHandle,
 };
 
-/// The catalog's `runtimeNetwork` choice, for `sameNetwork` the managed address
-/// it binds and for `cateConnect` the port it had last.
-#[derive(Serialize, Deserialize)]
+/// The addresses behind the computer's `runtimeNetwork` choice: for
+/// `sameNetwork` the managed address it binds and for `cateConnect` the port
+/// it had last.
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Stored {
-    runtime_network: String,
+struct Addresses {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     direct_bind: Option<SocketAddr>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     connect_port: Option<u16>,
 }
 
-impl Stored {
+impl Addresses {
     fn new(mode: DirectNetworkMode, bound: Option<SocketAddr>) -> Self {
-        let (network, direct_bind, connect_port) = match mode {
-            DirectNetworkMode::Off => ("off", None, None),
-            DirectNetworkMode::Direct { bind } => ("sameNetwork", Some(bind), None),
-            DirectNetworkMode::Connect => ("cateConnect", None, bound.map(|bound| bound.port())),
+        let (direct_bind, connect_port) = match mode {
+            DirectNetworkMode::Off => (None, None),
+            DirectNetworkMode::Direct { bind } => (Some(bind), None),
+            DirectNetworkMode::Connect => (None, bound.map(|bound| bound.port())),
         };
         Self {
-            runtime_network: network.into(),
             direct_bind,
             connect_port,
         }
     }
 
-    fn mode(&self) -> Option<DirectNetworkMode> {
-        let mode = match (
-            self.runtime_network.as_str(),
-            self.direct_bind,
-            self.connect_port,
-        ) {
-            ("off", None, None) => DirectNetworkMode::Off,
-            ("sameNetwork", Some(bind), None) => DirectNetworkMode::Direct { bind },
-            ("cateConnect", None, _) => DirectNetworkMode::Connect,
+    /// The access `choice` asks for, when these addresses can give it.
+    fn mode(&self, choice: &str) -> Option<DirectNetworkMode> {
+        let mode = match choice {
+            "off" => DirectNetworkMode::Off,
+            "sameNetwork" => DirectNetworkMode::Direct {
+                bind: self.direct_bind?,
+            },
+            "cateConnect" => DirectNetworkMode::Connect,
             _ => return None,
         };
-        (cate_model::settings::SettingsTable::workspace()
-            .validate("runtimeNetwork", &self.runtime_network.as_str().into())
-            && valid_mode(mode))
-        .then_some(mode)
+        valid_mode(mode).then_some(mode)
+    }
+}
+
+fn choice(mode: DirectNetworkMode) -> &'static str {
+    match mode {
+        DirectNetworkMode::Off => "off",
+        DirectNetworkMode::Direct { .. } => "sameNetwork",
+        DirectNetworkMode::Connect => "cateConnect",
     }
 }
 
@@ -167,7 +172,9 @@ pub(crate) struct DirectNetworkOwner {
     devices: LocalDeviceRegistry,
     state: watch::Sender<State>,
     changes: mpsc::Receiver<Change>,
-    store: Option<JsonStore<Stored>>,
+    store: Option<JsonStore<Addresses>>,
+    addresses: Addresses,
+    settings: MachineSettings,
     initial: Option<DirectEndpoint>,
     last: Option<DirectNetworkChange>,
 }
@@ -193,13 +200,14 @@ impl DirectNetworkOwner {
     pub(crate) async fn open(
         home: Arc<NetworkHome>,
         devices: LocalDeviceRegistry,
+        settings: MachineSettings,
     ) -> (Self, DirectNetwork) {
         let loading = home.clone();
-        let (store, stored) = tokio::task::spawn_blocking(move || {
+        let (store, addresses) = tokio::task::spawn_blocking(move || {
             let mut store = JsonStore::new(
                 &loading.directory.join("direct-network.json"),
                 4096,
-                |value: &Stored| value.mode().is_some(),
+                |_: &Addresses| true,
             )?;
             let stored = store.load_strict()?;
             Ok::<_, StoreError>((store, stored))
@@ -208,14 +216,16 @@ impl DirectNetworkOwner {
         .ok()
         .and_then(Result::ok)
         .map_or((None, None), |(store, stored)| (Some(store), stored));
-        let connect_port = stored.as_ref().and_then(|stored| stored.connect_port);
-        let mode = stored
-            .and_then(|stored| stored.mode())
-            .unwrap_or(DirectNetworkMode::Off);
+        let addresses = addresses.unwrap_or_default();
+        let chosen = settings.view().runtime_network();
+        let connect_port = addresses.connect_port;
+        let mode = addresses.mode(&chosen);
+        let unmet = mode.is_none();
+        let mode = mode.unwrap_or(DirectNetworkMode::Off);
 
         let push = open_push(&home).await;
         let invitation_ids = Arc::new(AtomicU64::new(0));
-        let mut unavailable = store.is_none();
+        let mut unavailable = store.is_none() || unmet;
         let binding = Binding {
             home: home.clone(),
             invitation_ids: invitation_ids.clone(),
@@ -252,6 +262,8 @@ impl DirectNetworkOwner {
                 state,
                 changes,
                 store,
+                addresses,
+                settings,
                 initial,
                 last: None,
             },
@@ -313,6 +325,8 @@ impl DirectNetworkOwner {
         };
         let mut listener = self.initial.take().map(start);
         let mut report = LocalServeReport::default();
+        let mut setting = self.settings.view();
+        let mut chosen = setting.runtime_network();
         loop {
             tokio::select! {
                 biased;
@@ -331,6 +345,12 @@ impl DirectNetworkOwner {
                     }
                     self.mark_unavailable();
                 }
+                Ok(()) = setting.changed() => {
+                    let next = setting.runtime_network();
+                    if next != std::mem::replace(&mut chosen, next.clone()) {
+                        self.follow(&next, &mut listener, &mut report, &start).await;
+                    }
+                }
                 Some(change) = self.changes.recv() => {
                     match change {
                         Change::Network(request, reply) => {
@@ -343,6 +363,33 @@ impl DirectNetworkOwner {
                     }
                 }
             }
+        }
+    }
+
+    /// Take up a choice made in the settings file itself. One made through
+    /// this owner is already in effect.
+    async fn follow(
+        &mut self,
+        chosen: &str,
+        listener: &mut Option<Listener>,
+        report: &mut LocalServeReport,
+        start: &impl Fn(DirectEndpoint) -> Listener,
+    ) {
+        let current = self.state.borrow().snapshot();
+        if self.store.is_none() || choice(current.mode) == chosen {
+            return;
+        }
+        let Some(mode) = self.addresses.mode(chosen) else {
+            self.mark_unavailable();
+            return;
+        };
+        let request = DirectNetworkChange {
+            epoch: current.epoch,
+            expected_revision: current.revision,
+            mode,
+        };
+        if self.apply(request, listener, report, start).await.is_err() {
+            self.mark_unavailable();
         }
     }
 
@@ -429,35 +476,44 @@ impl DirectNetworkOwner {
             .map(|listener| listener.access().local_addr());
         let mut store = self.store.take().expect("available Direct network store");
         let mode = request.mode;
+        let addresses = Addresses::new(mode, bound);
         let home = self.home.clone();
+        let stored = addresses.clone();
         let saved = tokio::task::spawn_blocking(move || {
             let _lease = home;
-            let result = store.save(&Stored::new(mode, bound));
+            let result = store.save(&stored);
             (result, store)
         })
         .await;
-        match saved {
-            Ok((Ok(()), store)) => self.store = Some(store),
-            failure => {
-                self.mark_unavailable();
-                if let Some(active) = listener.take()
-                    && let Ok(done) = active.stop(None).await
-                {
-                    report.merge(done);
-                }
-                let failure = if matches!(failure, Ok((Err(StoreError::Conflict), _))) {
-                    error(
-                        RpcErrorCode::Conflict,
-                        "Direct network settings changed outside the runtime",
-                    )
-                } else {
-                    error(
-                        RpcErrorCode::Internal,
-                        "Direct network policy could not be persisted",
-                    )
-                };
-                return Err(failure);
+        let failed = match saved {
+            Ok((Ok(()), store)) => {
+                self.store = Some(store);
+                self.addresses = addresses;
+                self.settings
+                    .write(MachineSettingChange {
+                        key: "runtimeNetwork".into(),
+                        value: choice(mode).into(),
+                    })
+                    .await
+                    .err()
             }
+            Ok((Err(StoreError::Conflict), _)) => Some(error(
+                RpcErrorCode::Conflict,
+                "Direct network settings changed outside the runtime",
+            )),
+            _ => Some(error(
+                RpcErrorCode::Internal,
+                "Direct network policy could not be persisted",
+            )),
+        };
+        if let Some(failure) = failed {
+            self.mark_unavailable();
+            if let Some(active) = listener.take()
+                && let Ok(done) = active.stop(None).await
+            {
+                report.merge(done);
+            }
+            return Err(failure);
         }
         let mut drained = true;
         if let Some(active) = listener.take() {
@@ -692,36 +748,32 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn the_network_file_holds_the_catalog_runtime_network_choice() {
+    fn the_computers_setting_chooses_the_network_and_a_file_keeps_its_addresses() {
         let bind: SocketAddr = "192.168.1.20:4500".parse().unwrap();
-        for (mode, stored) in [
-            (DirectNetworkMode::Off, json!({"runtimeNetwork": "off"})),
+        for (mode, name, stored) in [
+            (DirectNetworkMode::Off, "off", json!({})),
             (
                 DirectNetworkMode::Direct { bind },
-                json!({"runtimeNetwork": "sameNetwork", "directBind": "192.168.1.20:4500"}),
+                "sameNetwork",
+                json!({"directBind": "192.168.1.20:4500"}),
             ),
             (
                 DirectNetworkMode::Connect,
-                json!({"runtimeNetwork": "cateConnect", "connectPort": 4500}),
+                "cateConnect",
+                json!({"connectPort": 4500}),
             ),
         ] {
+            assert_eq!(choice(mode), name);
             assert_eq!(
-                serde_json::to_value(Stored::new(mode, Some(bind))).unwrap(),
+                serde_json::to_value(Addresses::new(mode, Some(bind))).unwrap(),
                 stored
             );
-            let read: Stored = serde_json::from_value(stored).unwrap();
-            assert_eq!(read.mode(), Some(mode));
+            let read: Addresses = serde_json::from_value(stored).unwrap();
+            assert_eq!(read.mode(name), Some(mode));
         }
-        // Mismatched pairs and the old shape are not admitted (clean cut).
-        for stored in [
-            json!({"runtimeNetwork": "cateConnect", "directBind": "192.168.1.20:4500"}),
-            json!({"runtimeNetwork": "sameNetwork"}),
-            json!({"runtimeNetwork": "off", "directBind": "192.168.1.20:4500"}),
-            json!({"runtimeNetwork": "lan"}),
-        ] {
-            let read: Stored = serde_json::from_value(stored).unwrap();
-            assert_eq!(read.mode(), None);
-        }
-        assert!(serde_json::from_value::<Stored>(json!({"version": 1, "mode": "off"})).is_err());
+        // A choice without its address, or an unknown one, opens nothing.
+        assert_eq!(Addresses::default().mode("sameNetwork"), None);
+        assert_eq!(Addresses::default().mode("lan"), None);
+        assert!(serde_json::from_value::<Addresses>(json!({"runtimeNetwork": "off"})).is_err());
     }
 }

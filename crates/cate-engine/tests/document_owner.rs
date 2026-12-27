@@ -2505,10 +2505,13 @@ fn verify_native_empty_agent_catalog() {
 #[ignore = "configures the private engine started by the signed hooks-off fixture"]
 fn prepare_native_agent_hooks_off() {
     use cate_foundation::paths::{DataPaths, WorkspacePaths};
-    use cate_model::{AgentHookMode, AgentProvider, AgentStatus};
+    use cate_model::{AgentProvider, AgentStatus};
     use cate_protocol::{
         ClientDeclaration, Message, Reply, RpcMethod, VersionInfo,
-        agent_rpc::{Activity, HookModeChange, HookPolicy, SetHookMode},
+        agent_rpc::Activity,
+        runtime_rpc::{
+            MachineSettingChange, MachineSettings, MachineSettingsFeed, SetMachineSetting,
+        },
         terminal_rpc::AgentProviders,
     };
     use cate_transport::{Frame, FrameReader, FrameWriter, NegotiatedConnection, connect_local};
@@ -2560,12 +2563,13 @@ fn prepare_native_agent_hooks_off() {
             call::<AgentProviders>(&mut reader, &mut writer, 1, &()).await,
             [AgentProvider::ClaudeCode]
         );
-        let policy = call::<HookPolicy>(&mut reader, &mut writer, 2, &()).await;
+        let MachineSettingsFeed::Snapshot { values, .. } =
+            call::<MachineSettings>(&mut reader, &mut writer, 2, &()).await
+        else {
+            panic!("expected a snapshot");
+        };
         if std::env::var("CATE_TEST_NATIVE_OBSERVE_HOOKS_OFF").as_deref() == Ok("1") {
-            assert_eq!(
-                policy.overrides[&AgentProvider::ClaudeCode],
-                AgentHookMode::Off
-            );
+            assert_eq!(values["agentHookInjection"]["claude-code"], "off");
             for id in 3.. {
                 let activity = call::<Activity>(&mut reader, &mut writer, id, &()).await;
                 if let Some(entry) = activity
@@ -2588,21 +2592,16 @@ fn prepare_native_agent_hooks_off() {
             }
             unreachable!();
         }
-        let disabled = call::<SetHookMode>(
+        call::<SetMachineSetting>(
             &mut reader,
             &mut writer,
             3,
-            &HookModeChange {
-                expected: policy.cursor,
-                provider: AgentProvider::ClaudeCode,
-                mode: AgentHookMode::Off,
+            &MachineSettingChange {
+                key: "agentHookInjection".into(),
+                value: serde_json::json!({"claude-code": "off"}),
             },
         )
         .await;
-        assert_eq!(
-            disabled.overrides[&AgentProvider::ClaudeCode],
-            AgentHookMode::Off
-        );
         println!("native workspace admitted only fixture Claude Code and persisted Hooks Off");
     });
 }

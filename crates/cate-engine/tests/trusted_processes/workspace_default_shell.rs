@@ -18,7 +18,7 @@ const CLIENT_KEY: u8 = 243;
 
 async fn set_default_shell(peer: &mut ScreenPeer, path: &str) {
     let reply = peer
-        .call::<runtime_rpc::SetWorkspaceSetting>(&runtime_rpc::WorkspaceSettingChange {
+        .call::<runtime_rpc::SetMachineSetting>(&runtime_rpc::MachineSettingChange {
             key: "defaultShellPath".into(),
             value: json!(path),
         })
@@ -122,7 +122,7 @@ fn each_terminal_launch_reads_the_workspace_default_shell() {
             );
         }
         let stored: Value = serde_json::from_slice(
-            &fs::read(config.runtime.directory().join("workspace-settings.json")).unwrap(),
+            &fs::read(config.runtime.directory().join("settings.json")).unwrap(),
         )
         .unwrap();
         assert_eq!(stored["defaultShellPath"], json!(""));

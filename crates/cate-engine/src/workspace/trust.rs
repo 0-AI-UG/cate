@@ -91,7 +91,6 @@ struct State {
     revision: u64,
     last: Option<(TrustChange, TrustSnapshot)>,
     processes: processes::Processes,
-    agent_hooks: agent_policy::Preferences,
 }
 /// A read the workspace's skills make for an agent's prompt.
 pub(crate) type SkillRead<'a, T> =
@@ -1155,9 +1154,6 @@ impl RuntimeEndpoint {
             }
             Ok::<_, StoreError>((
                 State {
-                    agent_hooks: agent_policy::Preferences::load(
-                        &loading.paths().directory().join("agent-hook-policy.json"),
-                    )?,
                     store,
                     stored,
                     revision: 0,

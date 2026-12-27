@@ -14,9 +14,10 @@ async fn raw_terminal_drops_saved_caller_credentials() {
     fs::create_dir(&workspace).unwrap();
     let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
     let endpoint = Arc::new(config.acquire_local_endpoint().unwrap());
-    let settings = cate_engine::WorkspaceSettings::open(endpoint.clone())
-        .await
-        .unwrap();
+    let settings =
+        cate_engine::MachineSettings::open(endpoint.paths().directory(), endpoint.epoch().clone())
+            .await
+            .unwrap();
     let owner = endpoint.open_trust(settings.view()).await.unwrap();
     let trust = owner.handle();
     trust

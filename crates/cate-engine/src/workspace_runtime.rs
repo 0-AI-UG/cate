@@ -15,7 +15,9 @@ pub(crate) struct Workspace {
     pub(crate) presence: PresenceOwner,
     pub(crate) files: Arc<crate::workspace::FileOwner>,
     pub(crate) browser_data: crate::browser_data_rpc::BrowserData,
-    pub(crate) settings: crate::workspace::WorkspaceSettings,
+    pub(crate) settings: crate::workspace::MachineSettings,
+    /// It warned of the computer's unreadable settings file.
+    told_of_settings: bool,
     pub(crate) terminals: Option<crate::terminal_sessions::TerminalOwner>,
     pub(crate) trust: crate::TrustOwner,
     pub(crate) screens: crate::screen_rpc::ScreenFeeds,
@@ -49,7 +51,9 @@ pub(crate) struct Drivers {
     document: crate::DocumentHandle,
     checkout_clients: tokio::sync::watch::Receiver<usize>,
     sessions: Option<crate::TerminalSessions>,
-    settings: crate::workspace::WorkspaceSettings,
+    settings: crate::workspace::MachineSettings,
+    notifications: crate::workspace_notifications::WorkspaceNotifications,
+    told_of_settings: bool,
 }
 
 /// Why the drivers of a workspace ended; a healthy workspace never does.
@@ -74,6 +78,7 @@ impl Workspace {
         git_silence: Option<std::time::Duration>,
         bundled_skills: Arc<crate::skills::Bundled>,
         github_stand_in: Option<u16>,
+        machine_settings: Option<crate::workspace::MachineSettings>,
     ) -> io::Result<Self> {
         // Hold writer admission through the cleanup, including if startup is canceled.
         let endpoint = tokio::task::spawn_blocking(move || {
@@ -96,11 +101,20 @@ impl Workspace {
                 .open_presence()
                 .map_err(io::Error::other)?;
             let files = crate::workspace::FileOwner::open(document.endpoint.clone(), text).await?;
-            let settings = crate::workspace::WorkspaceSettings::open_reporting(
-                document.endpoint.clone(),
-                document.notifications.clone(),
-            )
-            .await?;
+            // Alone in its process, the workspace's directory is the
+            // computer's.
+            let settings = match machine_settings {
+                Some(settings) => settings,
+                None => {
+                    let endpoint = &document.endpoint;
+                    crate::workspace::MachineSettings::open(
+                        endpoint.paths().directory(),
+                        endpoint.epoch().clone(),
+                    )
+                    .await?
+                }
+            };
+            let told = settings.tell(&document.notifications);
             let trust = document
                 .endpoint
                 .clone()
@@ -123,11 +137,11 @@ impl Workspace {
             )?;
             let prompted: std::sync::Weak<crate::skills::Skills> = Arc::downgrade(&skills);
             trust.handle().set_prompt_skills(prompted);
-            Ok::<_, io::Error>((resources, presence, files, trust, settings, skills))
+            Ok::<_, io::Error>((resources, presence, files, trust, (settings, told), skills))
         }
         .await;
         match startup {
-            Ok((resources, presence, files, trust, settings, skills)) => Ok(Self {
+            Ok((resources, presence, files, trust, (settings, told), skills)) => Ok(Self {
                 skills,
                 screens: crate::screen_rpc::ScreenFeeds::new(trust.handle()),
                 terminals: None,
@@ -135,6 +149,7 @@ impl Workspace {
                 trust,
                 files,
                 settings,
+                told_of_settings: told,
                 browser_data: crate::browser_data_rpc::BrowserData::new(
                     document.endpoint.clone(),
                     document.handle.clone(),
@@ -201,6 +216,8 @@ impl Workspace {
             checkout_clients,
             sessions: service_sessions.clone(),
             settings: self.settings.clone(),
+            notifications: self.document.notifications.clone(),
+            told_of_settings: self.told_of_settings,
         };
         let Hosting {
             runtime: service_runtime,
@@ -320,6 +337,7 @@ impl Workspace {
             files,
             browser_data,
             settings: _,
+            told_of_settings: _,
             terminals,
             trust,
             screens: _,
@@ -370,6 +388,8 @@ impl Drivers {
             checkout_clients,
             sessions,
             settings,
+            notifications,
+            told_of_settings,
         } = self;
         let settings_view = settings.view();
         let mut driven = Driven::default();
@@ -388,7 +408,7 @@ impl Drivers {
                 }
             } => {},
             () = follow_settings(settings_view, trust.clone()) => {},
-            result = settings.drive_disk() => { driven.failure = result.err(); },
+            () = settings.follow_unreadable(notifications, told_of_settings) => {},
             result = trust.drive_processes() => { driven.failure = result.err().map(io::Error::other); },
             () = trust.drive_agent_captions(document.clone()) => {},
             () = trust.drive_pending_context(document.clone()) => {},
@@ -432,7 +452,7 @@ pub(crate) struct WorkspaceService {
     direct: crate::direct_access_rpc::DirectAccessService,
     runtime: crate::runtime_rpc::RuntimeUpdateService,
     leaving: crate::runtime_rpc::LeavingService,
-    settings: crate::workspace::WorkspaceSettings,
+    settings: crate::workspace::MachineSettings,
     power: crate::workspace::PowerHandle,
     terminals: crate::terminal_rpc::TerminalService,
     screens: crate::screen_rpc::ScreenService,
@@ -532,9 +552,9 @@ impl cate_transport::RpcService for WorkspaceService {
         }
         if matches!(
             request.method,
-            cate_protocol::runtime_rpc::WORKSPACE_SETTINGS
-                | cate_protocol::runtime_rpc::SET_WORKSPACE_SETTING
-                | cate_protocol::runtime_rpc::POLL_WORKSPACE_SETTINGS
+            cate_protocol::runtime_rpc::MACHINE_SETTINGS
+                | cate_protocol::runtime_rpc::SET_MACHINE_SETTING
+                | cate_protocol::runtime_rpc::POLL_MACHINE_SETTINGS
         ) {
             return self.settings.call(request).await;
         }

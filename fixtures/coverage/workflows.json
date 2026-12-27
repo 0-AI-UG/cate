@@ -13645,7 +13645,7 @@
             "line": 39,
             "column": 3
           },
-          "path": "crates/cate-client/tests/workspace_settings.rs",
+          "path": "crates/cate-client/tests/machine_settings.rs",
           "test": "an_edit_shows_at_once_and_survives_a_competing_remote_change_until_confirmed"
         },
         {
@@ -13653,7 +13653,7 @@
             "line": 58,
             "column": 3
           },
-          "path": "crates/cate-client/tests/workspace_settings.rs",
+          "path": "crates/cate-client/tests/machine_settings.rs",
           "test": "a_refused_edit_rolls_back_to_the_runtime_value"
         },
         {
@@ -13661,7 +13661,7 @@
             "line": 69,
             "column": 3
           },
-          "path": "crates/cate-client/tests/workspace_settings.rs",
+          "path": "crates/cate-client/tests/machine_settings.rs",
           "test": "invalid_values_are_refused_locally"
         }
       ],
@@ -13846,7 +13846,7 @@
         },
         {
           "path": "crates/cate-protocol/tests/legacy_kernel_settings.rs",
-          "test": "workspace_hook_policy_accepts_explicit_provider_modes_and_rejects_nested_workspaces"
+          "test": "agent_hook_choice_keeps_only_what_is_off"
         }
       ],
       "reason": "Electron main changed this source. Reverify Rust parity against the updated scenarios."
@@ -13879,7 +13879,7 @@
             "line": 28,
             "column": 1
           },
-          "path": "crates/cate-engine/src/workspace/settings.rs",
+          "path": "crates/cate-engine/src/machine_settings.rs",
           "test": "the_catalog_refuses_unknown_invalid_and_typed_keys"
         },
         {
@@ -13887,7 +13887,7 @@
             "line": 47,
             "column": 1
           },
-          "path": "crates/cate-engine/src/workspace/settings.rs",
+          "path": "crates/cate-engine/src/machine_settings.rs",
           "test": "distinct_workspace_edits_publish_one_patch_each_and_skip_duplicate_writes"
         }
       ],
@@ -14206,7 +14206,7 @@
             "line": 116,
             "column": 3
           },
-          "path": "crates/cate-engine/src/workspace/settings.rs",
+          "path": "crates/cate-engine/src/machine_settings.rs",
           "test": "settings_poll_ignores_a_disk_echo_and_releases_a_cancelled_observer"
         },
         {
@@ -14214,7 +14214,7 @@
             "line": 148,
             "column": 3
           },
-          "path": "crates/cate-engine/src/workspace/settings.rs",
+          "path": "crates/cate-engine/src/machine_settings.rs",
           "test": "settings_poll_ignores_a_disk_echo_and_releases_a_cancelled_observer"
         },
         {
@@ -14222,7 +14222,7 @@
             "line": 255,
             "column": 1
           },
-          "path": "crates/cate-engine/src/workspace/settings.rs",
+          "path": "crates/cate-engine/src/machine_settings.rs",
           "test": "pending_settings_publication_preserves_outside_changes_and_ignores_old_disk_observations"
         },
         {
@@ -14230,7 +14230,7 @@
             "line": 279,
             "column": 1
           },
-          "path": "crates/cate-engine/src/workspace/settings.rs",
+          "path": "crates/cate-engine/src/machine_settings.rs",
           "test": "pending_settings_publication_preserves_outside_changes_and_ignores_old_disk_observations"
         },
         {
@@ -25827,8 +25827,8 @@
           "test": "agent_interrupt_uses_provider_keys_and_waits_for_authenticated_settlement"
         },
         {
-          "path": "crates/cate-engine/src/workspace/trust/agent_policy.rs",
-          "test": "a_choice_for_a_former_agent_does_not_lose_the_others"
+          "path": "crates/cate-protocol/tests/legacy_kernel_settings.rs",
+          "test": "agent_hook_choice_keeps_only_what_is_off"
         }
       ],
       "foundation_scope": "Real PTYs launch seven hermetic provider fixtures and exercise authenticated hook state and owned cleanup. OpenCode and Pi extension payloads are simulated. Installed-provider and live-account scenarios remain pending.",
@@ -53177,7 +53177,7 @@
         },
         {
           "path": "crates/cate-desktop/src/document_session/agent_launch_requests.rs",
-          "test": "refused_hook_change_can_be_retried_from_the_confirmed_sparse_policy"
+          "test": "the_agents_that_work_with_cate_are_read_and_saved_one_at_a_time"
         },
         {
           "path": "crates/cate-engine/tests/trusted_processes.rs",

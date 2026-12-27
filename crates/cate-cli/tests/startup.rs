@@ -64,7 +64,7 @@ fn legacy_serve_help_and_invalid_arguments_exit_before_workspace_access() {
     };
     for (args, diagnostic) in [
         (&["--bogus"][..], "--bogus"),
-        (&["fixture", "second-fixture"][..], "second-fixture"),
+        (&["fixture", "second-fixture", "--other"][..], "--other"),
     ] {
         let output = run(args);
         assert_eq!(output.status.code(), Some(2));
@@ -94,7 +94,10 @@ fn legacy_serve_refuses_each_inherited_caller_environment() {
         assert_eq!(output.status.code(), Some(1));
         assert!(output.stdout.is_empty());
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(stderr.contains("cannot share the host from a Cate terminal"));
+        assert!(
+            stderr.contains("cate serve can't run inside a Cate terminal"),
+            "{stderr}"
+        );
     }
 }
 

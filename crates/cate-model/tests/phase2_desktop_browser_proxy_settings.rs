@@ -9,7 +9,7 @@ fn browser_proxy_setting_defaults_to_blank_and_is_owned_by_the_device() {
     assert_eq!(device.default_value(KEY), Some(json!("")));
     assert_eq!(device.normalize(&json!({}))[KEY], "");
     assert_eq!(device.normalize(&json!({(KEY): false}))[KEY], "");
-    assert!(!SettingsTable::workspace().has(KEY));
+    assert!(!SettingsTable::machine().has(KEY));
 }
 
 #[test]

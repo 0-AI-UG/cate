@@ -365,14 +365,6 @@ async fn generated_claude_stdin_edit_bridge_retains_review_and_names_the_convers
             })
             .await
             .unwrap();
-        trust
-            .set_agent_hook_mode(agent::HookModeChange {
-                expected: trust.agent_hook_policy().await.unwrap().cursor,
-                provider: AgentProvider::ClaudeCode,
-                mode: AgentHookMode::On,
-            })
-            .await
-            .unwrap();
         drop(trust);
 
         let panel = PanelId::new("generated-edit-source").unwrap();

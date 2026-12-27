@@ -4,9 +4,12 @@
 use super::terminal_session::TerminalViews;
 use cate_client::LocalEditId;
 use cate_desktop::LocalReconnectSession;
-use cate_model::{AgentHookMode, AgentProvider, Batch, EpochId, Operation, PanelId, PanelKind};
+use cate_model::{
+    AgentHookMode, AgentProvider, Batch, EpochId, Operation, PanelId, PanelKind, agents_off,
+    with_agent_hook_mode,
+};
 use cate_protocol::RpcErrorCode;
-use cate_protocol::agent_rpc::{HookModeChange, HookPolicySnapshot, SourceLines};
+use cate_protocol::agent_rpc::SourceLines;
 use cate_protocol::screen_rpc::ScreenExit;
 use cate_protocol::terminal_rpc::{
     AgentSetup, AgentSetupAction, LaunchOutcome, SessionId, SessionInfo, SessionState, StopRequest,
@@ -102,8 +105,8 @@ fn setup_step(session: Option<&SessionInfo>, exit: Option<ScreenExit>) -> SetupS
 pub(super) struct AgentSpawnScreen {
     pub agents: Option<Vec<AgentProvider>>,
     pub starting: Option<AgentProvider>,
-    /// The workspace's saved hook modes; providers without an entry use Auto.
-    pub hooks: Option<HookPolicySnapshot>,
+    /// The computer's `agentHookInjection`; an agent without an entry is on.
+    pub hooks: Option<serde_json::Value>,
     pub hooks_changing: bool,
     /// Each agent CLI's installation and sign-in, once the runtime probed them.
     pub setups: Option<Vec<AgentSetup>>,
@@ -121,10 +124,13 @@ pub(super) struct AgentSpawnScreen {
 }
 
 impl AgentSpawnScreen {
-    /// A provider's hook mode; one without a saved mode uses Auto.
+    /// Whether a provider works with Cate, once the computer said.
     pub fn hook_mode(&self, provider: AgentProvider) -> Option<AgentHookMode> {
-        let saved = self.hooks.as_ref()?.overrides.get(&provider);
-        Some(saved.copied().unwrap_or_default())
+        Some(if agents_off(self.hooks.as_ref()?).contains(&provider) {
+            AgentHookMode::Off
+        } else {
+            AgentHookMode::On
+        })
     }
 
     /// The agents that can take a prompt: their Cate integration is on.
@@ -291,26 +297,20 @@ impl AgentSpawn {
             .then(|| tokio::time::Instant::now() + PROVIDER_RETRY);
     }
 
-    /// Save one provider's hook mode against the policy on screen.
+    /// Turn one provider on or off for the computer.
     pub fn set_hook_mode(
         &mut self,
         client: &mut LocalReconnectSession,
         provider: AgentProvider,
         mode: AgentHookMode,
     ) -> Result<(), String> {
-        let expected = self
+        let hooks = self
             .screen
             .hooks
             .as_ref()
-            .map(|hooks| hooks.cursor.clone())
             .ok_or("Agent hook settings are still loading.")?;
-        if self.screen.hooks_changing
-            || !client.request_agent_hooks(Some(HookModeChange {
-                expected,
-                provider,
-                mode,
-            }))
-        {
+        let change = with_agent_hook_mode(hooks, provider, mode);
+        if self.screen.hooks_changing || !client.request_agent_hooks(Some(change)) {
             return Err("Agent hook settings are busy. Try again.".into());
         }
         self.screen.hooks_changing = true;

@@ -4,7 +4,7 @@ use cate_foundation::{sha256_hex, sha256_reader};
 use cate_model::{AgentProvider, AgentStatus, EpochId};
 use cate_protocol::{
     Reply, RpcError, RpcErrorCode, RpcMethod, agent_rpc, external_api::TerminalResource,
-    terminal_rpc, trust_rpc::TrustChange,
+    runtime_rpc, terminal_rpc, trust_rpc::TrustChange,
 };
 use cate_test_support::TestRun;
 use serde_json::Value;

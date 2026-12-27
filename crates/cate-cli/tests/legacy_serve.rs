@@ -349,7 +349,7 @@ fn legacy_serve_trusts_the_workspace_and_prints_a_json_pairing() {
     );
     let machine = fixture.root.join("home/.cate/native/machine");
     let network: serde_json::Value =
-        serde_json::from_slice(&fs::read(machine.join("direct-network.json")).unwrap()).unwrap();
+        serde_json::from_slice(&fs::read(machine.join("settings.json")).unwrap()).unwrap();
     assert_eq!(network["runtimeNetwork"], "sameNetwork");
     let code = pairing["code"].as_str().unwrap();
     assert!(pairing["uri"].as_str().unwrap().ends_with(code));

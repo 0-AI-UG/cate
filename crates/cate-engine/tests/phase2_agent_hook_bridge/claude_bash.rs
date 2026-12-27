@@ -97,8 +97,6 @@ async fn generated_claude_hook_quotes_the_native_bridge_and_reads_bash_stdin() {
         })])).unwrap();
         let trust = runtime.trust();
         trust.change(TrustChange { expected: trust.current().cursor, trusted: true }).await.unwrap();
-        let policy = trust.agent_hook_policy().await.unwrap();
-        trust.set_agent_hook_mode(agent::HookModeChange { expected: policy.cursor, provider, mode: AgentHookMode::On }).await.unwrap();
         drop(trust);
         let panel_id = PanelId::new("private-bash-hook").unwrap();
         add_terminal(runtime.document_handle(), &panel_id, 1).await;
