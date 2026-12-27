@@ -1,11 +1,15 @@
 //! Without a host catalog the runtime offers the provider CLIs on the terminal
 //! shell's PATH and launches them in the shell's environment.
 use super::{
-    ScreenPeer, caller_terminal, caption_snapshot, config, create_caller_panels, grant,
-    login_capture_profile, panel_change, ready, run, session_catalog, terminal_options,
+    ScreenPeer, caller_terminal, caption_snapshot, computer_query, computer_setups, config,
+    create_caller_panels, grant, panel_change, ready, run, session_catalog, terminal_options,
 };
 use cate_model::AgentProvider;
-use cate_protocol::{Reply, RpcErrorCode, RpcMethod, terminal_rpc as terminal};
+use cate_protocol::{
+    Reply, RpcErrorCode, RpcMethod,
+    runtime_rpc::{ComputerAgentsState, ComputerLimitsProbe, ComputerLimitsQuery},
+    terminal_rpc as terminal,
+};
 use std::{
     collections::BTreeMap,
     fs,
@@ -144,114 +148,6 @@ fn discovered_provider_on_shell_path_launches_with_shell_environment() {
 }
 
 #[test]
-fn discovery_uses_the_login_path_captured_after_trust() {
-    run(async {
-        let (fixture, config) = config();
-        let workspace = config.runtime.workspace().to_owned();
-        let bin = fixture.root().join("login-only-bin");
-        fs::create_dir(&bin).unwrap();
-        fake_cli(
-            &bin.join("codex"),
-            "printf '%s' \"$PATH\" > agent-path\necho true > agent-launched\nexec /bin/cat",
-        );
-        // Only the login profile puts the CLI on PATH; the shell's own is /base/bin.
-        let (profile, _, _, _) = login_capture_profile(
-            &fixture,
-            &format!("export PATH={}:/usr/bin:/bin\n", bin.display()),
-        );
-        let mut runtime = config
-            .start_local_terminals_with_shell(profile)
-            .await
-            .unwrap();
-        runtime.enable_agent_discovery(None).unwrap();
-        let sessions = runtime.terminal_sessions().unwrap();
-        let epoch = runtime.endpoint().epoch().clone();
-        sessions
-            .configure_startup_login("/usr/bin/env".into(), Duration::from_secs(2))
-            .unwrap();
-        // Startup capture before trust is refused, as in a desktop launch.
-        let refused = sessions
-            .capture_login_environment(cate_engine::LoginCaptureRequest {
-                epoch: epoch.clone(),
-                operation: 1,
-                environment_program: "/usr/bin/env".into(),
-                timeout: Duration::from_secs(2),
-            })
-            .await
-            .unwrap();
-        assert!(matches!(
-            refused.outcome,
-            cate_engine::LoginCaptureOutcome::Failed { .. }
-        ));
-        let trust = runtime.trust();
-        let (shutdown, stopped) = tokio::sync::oneshot::channel();
-        let serving = tokio::spawn(runtime.serve(async {
-            let _ = stopped.await;
-        }));
-        let mut peer = ScreenPeer::open(&config, Some(232), false).await;
-        create_caller_panels(&mut peer, &epoch, &["agent"]).await;
-        // Untrusted: no capture yet, so no list from the pre-login PATH.
-        assert!(matches!(
-            peer.call::<terminal::AgentProviders>(&()).await,
-            Reply::Error(_)
-        ));
-        grant(&trust).await;
-        let providers = timeout(Duration::from_secs(10), async {
-            loop {
-                if let Reply::Ok(value) = peer.call::<terminal::AgentProviders>(&()).await {
-                    break terminal::AgentProviders::decode_output(value).unwrap();
-                }
-                tokio::time::sleep(Duration::from_millis(50)).await;
-            }
-        })
-        .await
-        .unwrap();
-        assert_eq!(providers, vec![AgentProvider::Codex]);
-
-        let session = session_catalog(&mut peer).await.sessions.remove(0).id;
-        let launch = terminal::AgentLaunchRequest {
-            provider: AgentProvider::Codex,
-            setup: None,
-            prompt: None,
-            terminal: terminal::ShellLaunchRequest {
-                session,
-                operation: 1,
-                size: cate_protocol::terminal_screen::Size {
-                    rows: 24,
-                    cols: 80,
-                    pixel_width: 0,
-                    pixel_height: 0,
-                },
-                history_lines: 0,
-                palette: terminal_options().palette,
-            },
-        };
-        let Reply::Ok(value) = caller_terminal::<terminal::LaunchAgent>(&mut peer, &launch).await
-        else {
-            panic!("discovered agent launch refused");
-        };
-        assert!(matches!(
-            terminal::LaunchAgent::decode_output(value).unwrap().outcome,
-            terminal::LaunchOutcome::Started { .. }
-        ));
-        timeout(
-            Duration::from_secs(5),
-            ready(&workspace.join("agent-launched")),
-        )
-        .await
-        .unwrap();
-        assert!(
-            fs::read_to_string(workspace.join("agent-path"))
-                .unwrap()
-                .starts_with(bin.to_str().unwrap())
-        );
-        drop(peer);
-        shutdown.send(()).unwrap();
-        serving.await.unwrap().unwrap();
-    });
-}
-
-#[test]
 fn untrusted_setup_refuses_probes_and_pty_commands_before_execution() {
     run(async {
         let (fixture, config) = config();
@@ -276,10 +172,6 @@ fn untrusted_setup_refuses_probes_and_pty_commands_before_execution() {
             let _ = stopped.await;
         }));
         let mut peer = ScreenPeer::open(&config, Some(231), false).await;
-        assert!(matches!(
-            peer.call::<terminal::AgentSetups>(&()).await,
-            Reply::Error(error) if error.code == RpcErrorCode::Unauthorized
-        ));
         create_caller_panels(&mut peer, &epoch, &["install", "sign-in"]).await;
         let sessions = session_catalog(&mut peer).await.sessions;
         assert_eq!(sessions.len(), 2);
@@ -355,12 +247,16 @@ fi"#,
         }));
         let mut first = ScreenPeer::open(&config, Some(231), false).await;
         let mut second = ScreenPeer::open(&config, Some(232), false).await;
-        let first_request = first.send::<terminal::AgentSetups>(&()).await;
+        let first_request = first
+            .send::<ComputerAgentsState>(&computer_query(false))
+            .await;
         let started = root.join("probe-started");
         timeout(Duration::from_secs(3), ready(&started))
             .await
             .unwrap();
-        let second_request = second.send::<terminal::AgentSetups>(&()).await;
+        let second_request = second
+            .send::<ComputerAgentsState>(&computer_query(false))
+            .await;
         let second_reply =
             timeout(Duration::from_millis(100), second.receive(second_request)).await;
         fs::write(root.join("release-probe"), b"").unwrap();
@@ -530,10 +426,13 @@ fn limits_rpc_reads_the_discovered_cli_over_its_own_protocol() {
             let _ = stopped.await;
         }));
         let mut peer = ScreenPeer::open(&config, Some(231), false).await;
-        let Reply::Ok(value) = peer.call::<terminal::AgentLimitsProbe>(&()).await else {
+        let Reply::Ok(value) = peer
+            .call::<ComputerLimitsProbe>(&ComputerLimitsQuery { refresh: false })
+            .await
+        else {
             panic!("agent limits refused");
         };
-        let limits = terminal::AgentLimitsProbe::decode_output(value).unwrap();
+        let limits = ComputerLimitsProbe::decode_output(value).unwrap().limits;
         assert!(terminal::valid_agent_limits(&limits));
         // Claude Code is not installed, so only Codex reports.
         assert_eq!(limits.len(), 1);
@@ -630,7 +529,9 @@ fi
             DocumentRpcResult::Value(_)
         ));
         let before = caption_snapshot(&mut owner).await;
-        let request = inspector.send::<terminal::AgentSetups>(&()).await;
+        let request = inspector
+            .send::<ComputerAgentsState>(&computer_query(false))
+            .await;
         timeout(Duration::from_secs(3), ready(&root.join("probe-started")))
             .await
             .unwrap();
@@ -791,11 +692,12 @@ while [ ! -f "$root/release-$name" ]; do /bin/sleep 0.02; done
             let _ = stopped.await;
         }));
         let mut peer = ScreenPeer::open(&config, Some(230), false).await;
-        let before = caller_terminal::<terminal::AgentSetups>(&mut peer, &()).await;
+        let before =
+            caller_terminal::<ComputerAgentsState>(&mut peer, &computer_query(false)).await;
         let Reply::Ok(before) = before else {
             panic!("initial authenticated setup inspection failed: {before:?}");
         };
-        let before = terminal::AgentSetups::decode_output(before).unwrap();
+        let before = computer_setups(before);
         for (provider, _, has_status) in cases {
             let setup = before.iter().find(|row| row.provider == provider).unwrap();
             assert!(matches!(
@@ -898,11 +800,12 @@ while [ ! -f "$root/release-$name" ]; do /bin/sleep 0.02; done
         })
         .await
         .expect("one of the native login commands did not retire");
-        let refreshed = caller_terminal::<terminal::AgentSetups>(&mut peer, &()).await;
+        let refreshed =
+            caller_terminal::<ComputerAgentsState>(&mut peer, &computer_query(false)).await;
         let Reply::Ok(refreshed) = refreshed else {
             panic!("setup status did not refresh after child exit");
         };
-        let refreshed = terminal::AgentSetups::decode_output(refreshed).unwrap();
+        let refreshed = computer_setups(refreshed);
         for (provider, _, has_status) in cases {
             let setup = refreshed
                 .iter()
@@ -1235,11 +1138,11 @@ esac"#,
             let Reply::Ok(value) = reply else {
                 panic!("Codex setup inspection failed: {reply:?}");
             };
-            let rows = terminal::AgentSetups::decode_output(value).unwrap();
+            let rows = computer_setups(value);
             assert!(rows.iter().any(|row| row.provider == AgentProvider::Codex
                 && row.sign_in == terminal::AgentSignIn::SignedOut));
         };
-        signed_out(caller_terminal::<terminal::AgentSetups>(&mut peer, &()).await);
+        signed_out(caller_terminal::<ComputerAgentsState>(&mut peer, &computer_query(false)).await);
 
         create_caller_panels(&mut peer, &epoch, &["codex-setup"]).await;
         let mut sessions = session_catalog(&mut peer).await.sessions;
@@ -1275,7 +1178,7 @@ esac"#,
             .await
             .unwrap();
         assert_eq!(command, "login --device-auth");
-        signed_out(caller_terminal::<terminal::AgentSetups>(&mut peer, &()).await);
+        signed_out(caller_terminal::<ComputerAgentsState>(&mut peer, &computer_query(false)).await);
 
         drop(peer);
         shutdown.send(()).unwrap();

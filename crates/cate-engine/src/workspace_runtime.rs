@@ -556,6 +556,10 @@ impl cate_transport::RpcService for WorkspaceService {
             return self.direct.call(request).await;
         }
         if crate::computer_agents::serves(request.method) {
+            // An install or sign-in that just ended here counts for the answer.
+            if let Some(sessions) = self.github.sessions() {
+                let _ = sessions.note_ended_setups();
+            }
             return self.computer.call(request).await;
         }
         if matches!(

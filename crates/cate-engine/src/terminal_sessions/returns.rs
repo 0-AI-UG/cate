@@ -174,7 +174,7 @@ impl TerminalSessions {
     }
 
     /// An install or a sign-in that ended changed the computer's CLIs.
-    fn note_ended_setups(&self) -> Result<(), TerminalSessionError> {
+    pub(crate) fn note_ended_setups(&self) -> Result<(), TerminalSessionError> {
         for session in self.snapshot()? {
             if session.state != TerminalSessionState::Exited {
                 continue;

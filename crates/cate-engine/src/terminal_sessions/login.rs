@@ -39,9 +39,6 @@ impl CaptureRecord {
     pub fn pending(&self) -> bool {
         self.summary.outcome == LoginCaptureOutcome::Pending
     }
-    pub fn outcome(&self) -> &LoginCaptureOutcome {
-        &self.summary.outcome
-    }
 }
 pub(crate) struct Marker {
     begin: Vec<u8>,
@@ -238,25 +235,6 @@ impl TerminalSessions {
             summary: state.login.as_ref().map(|r| r.summary.clone()),
         })
     }
-    pub fn configure_startup_login(
-        &self,
-        program: PathBuf,
-        timeout: Duration,
-    ) -> Result<(), TerminalSessionError> {
-        if !crate::terminal_shell::absolute(&program) || timeout.is_zero() || timeout > MAX_TIME {
-            return Err(TerminalSessionError::InvalidCommand);
-        }
-        let mut state = self.0.lock().unwrap_or_else(|p| p.into_inner());
-        ready(&state)?;
-        if state.shell.is_none() {
-            return Err(TerminalSessionError::ShellUnavailable);
-        }
-        if state.shell_sealed || state.login.is_some() || state.startup_login.is_some() {
-            return Err(TerminalSessionError::Conflict);
-        }
-        state.startup_login = Some((program, timeout));
-        Ok(())
-    }
     pub(crate) async fn launch_shell_ready(
         &self,
         request: crate::ShellLaunchRequest,
@@ -281,73 +259,18 @@ impl TerminalSessions {
     ) -> Result<(), TerminalSessionError> {
         self.merge_computer_login().await;
         for _ in 0..90 {
-            let (trust, retry, initializing) = {
+            let trust = {
                 let state = self.0.lock().unwrap_or_else(|p| p.into_inner());
                 let trust = ready(&state)?.clone();
-                let epoch = trust.current().cursor.epoch;
-                if &epoch != expected_epoch {
+                if &trust.current().cursor.epoch != expected_epoch {
                     return Err(TerminalSessionError::Stale);
                 }
-                let initializing = state.startup_login.is_some() && !state.shell_sealed;
-                let summary = state.login.as_ref().map(|r| &r.summary);
-                let retryable = summary.is_none_or(|s| {
-                    matches!(
-                        s.outcome,
-                        LoginCaptureOutcome::Failed {
-                            reason: LoginCaptureFailure::Untrusted
-                                | LoginCaptureFailure::Gone
-                                | LoginCaptureFailure::Stopped
-                        }
-                    )
-                });
-                let retry = if initializing && retryable {
-                    if !trust.current().trusted {
-                        return Err(TerminalSessionError::Native(TrustedProcessError::Untrusted));
-                    }
-                    let (program, timeout) =
-                        state.startup_login.as_ref().expect("startup capture plan");
-                    Some(LoginCaptureRequest {
-                        epoch,
-                        operation: summary
-                            .map_or(Some(1), |s| s.operation.checked_add(1))
-                            .ok_or(TerminalSessionError::Conflict)?,
-                        environment_program: program.clone(),
-                        timeout: *timeout,
-                    })
-                } else {
-                    None
-                };
-                (trust, retry, initializing)
+                trust
             };
-            if let Some(retry) = retry {
-                let started = self
-                    .capture_login_authorized(retry, authorized_by.clone())
-                    .await;
-                let summary = match started {
-                    // The trust worker had other work, such as a file listing.
-                    Err(TerminalSessionError::Busy) => {
-                        tokio::time::sleep(Duration::from_millis(100)).await;
-                        continue;
-                    }
-                    started => started?,
-                };
-                match summary.outcome {
-                    LoginCaptureOutcome::Failed {
-                        reason: LoginCaptureFailure::Untrusted,
-                    } => return Err(TerminalSessionError::Native(TrustedProcessError::Untrusted)),
-                    LoginCaptureOutcome::Failed {
-                        reason: LoginCaptureFailure::Gone | LoginCaptureFailure::Stopped,
-                    } => return Err(TerminalSessionError::Native(TrustedProcessError::Closing)),
-                    _ => {}
-                }
-            }
             if !self
                 .login_capture_status()?
                 .is_some_and(|s| s.outcome == LoginCaptureOutcome::Pending)
             {
-                if initializing && !trust.current().trusted {
-                    return Err(TerminalSessionError::Native(TrustedProcessError::Untrusted));
-                }
                 if let Some(token) = &authorized_by {
                     trust
                         .authorize_cli_caller(token, Some(command))

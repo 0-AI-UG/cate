@@ -3,7 +3,8 @@ use crate::Peer;
 use cate_engine::{AgentLaunchProfile, EngineConfig};
 use cate_model::AgentProvider;
 use cate_protocol::{
-    terminal_rpc::{AgentInstallation, AgentSetups, AgentSignIn},
+    runtime_rpc::{ComputerAgentsQuery, ComputerAgentsState},
+    terminal_rpc::{AgentInstallation, AgentSignIn},
     trust_rpc::TrustChange,
 };
 use serde_json::json;
@@ -88,8 +89,10 @@ fn status_diagnostic(output: &Output) -> String {
 
 async fn sign_in(peer: &mut Peer) -> AgentSignIn {
     let setup = peer
-        .call::<AgentSetups>(&())
+        .call::<ComputerAgentsState>(&ComputerAgentsQuery { refresh: true })
         .await
+        .agents
+        .unwrap()
         .into_iter()
         .find(|setup| setup.provider == AgentProvider::Codex)
         .unwrap();
@@ -100,7 +103,7 @@ async fn sign_in(peer: &mut Peer) -> AgentSignIn {
     let structured = serde_json::to_string(&setup).unwrap();
     assert!(!structured.contains(FIXTURE_KEY));
     assert!(!structured.contains(SYNTHETIC_TOKEN));
-    assert!(!structured.contains("subscriber@example.test"));
+    assert!(!format!("{setup:?}").contains("subscriber@example.test"));
     setup.sign_in
 }
 

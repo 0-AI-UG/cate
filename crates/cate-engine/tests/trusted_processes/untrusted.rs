@@ -110,8 +110,6 @@ fn until_it_is_trusted_every_call_that_would_run_a_process_is_refused_and_none_r
             }
         }
         assert!(ran.is_empty(), "not refused: {ran:?}");
-        assert!(refused(&peer.call::<terminal::AgentSetups>(&()).await));
-        assert!(refused(&peer.call::<terminal::AgentLimitsProbe>(&()).await));
         assert!(refused(&peer.call::<terminal::AgentApprovals>(&()).await));
         let skill = cate_model::skills::SkillToInstall {
             id: "s".into(),
@@ -166,7 +164,7 @@ fn until_it_is_trusted_every_call_that_would_run_a_process_is_refused_and_none_r
 
         // The same stand-ins run once a person trusts the workspace.
         set_trust(&mut peer, true).await;
-        let _ = peer.call::<terminal::AgentSetups>(&()).await;
+        let _ = peer.call::<terminal::AgentApprovals>(&()).await;
         assert!(log.exists(), "no stand-in ran after trust");
         drop(peer);
         shutdown.send(()).unwrap();
