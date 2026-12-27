@@ -4,7 +4,8 @@
 use super::workspaces::Command;
 use cate_model::Batch;
 use cate_protocol::{BulkHandle, Reply, RpcMethod};
-use tokio::sync::{mpsc, oneshot};
+use cate_transport::NetworkResources;
+use tokio::sync::{mpsc, oneshot, watch};
 
 pub(super) const CLOSED: &str = "The workspace is not connected.";
 
@@ -31,6 +32,26 @@ impl Workspace {
         let (done, bytes) = oneshot::channel();
         self.0.send(Command::Download { handle, done }).ok()?;
         bytes.await.ok()?
+    }
+
+    /// What tunnels beside the connection go through; the watch ends with the
+    /// connection.
+    pub(super) async fn resources(
+        &self,
+    ) -> Result<(NetworkResources, watch::Receiver<()>), String> {
+        let (done, resources) = oneshot::channel();
+        self.0
+            .send(Command::Resources { done })
+            .map_err(|_| CLOSED)?;
+        resources.await.map_err(|_| CLOSED.into())
+    }
+
+    /// As [`Workspace::submit`], but sent before this returns, in order with
+    /// the other changes.
+    pub(super) fn submit_now(&self, batch: Batch) -> impl Future<Output = bool> + use<> {
+        let (done, taken) = oneshot::channel();
+        let sent = self.0.send(Command::Submit { batch, done }).is_ok();
+        async move { sent && taken.await == Ok(true) }
     }
 
     /// Changes the document. False when this client can tell it does not apply;

@@ -23,14 +23,14 @@ use cate_protocol::{
     presence_rpc::PresenceEntry, repository_rpc::Checkouts, runtime_rpc, trust_rpc as trust,
     workspaces_rpc::WorkspaceRefusal,
 };
-use cate_transport::{NetworkSession, NetworkWorkspaceEndpoint, call_method};
+use cate_transport::{NetworkResources, NetworkSession, NetworkWorkspaceEndpoint, call_method};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io,
     sync::Arc,
     time::Duration,
 };
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 
 pub(super) enum Command {
     /// The person trusts it; answers this call.
@@ -49,6 +49,11 @@ pub(super) enum Command {
     Active(bool),
     /// What the app asks of a terminal it shows.
     Terminal { terminal: String, ask: Ask },
+    /// What tunnels beside the connection go through, and a watch that ends
+    /// with it.
+    Resources {
+        done: oneshot::Sender<(NetworkResources, watch::Receiver<()>)>,
+    },
     /// Fetches what a reply holds.
     Download {
         handle: BulkHandle,
