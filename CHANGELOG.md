@@ -30,6 +30,7 @@ This beta makes agents on the phone clear to follow and fixes queued replies tha
 ### Fixed
 
 - **Images outside the workspace** open from the chat.
+- **A sent prompt** stays in the chat when the reply before it arrives late.
 - **Error messages** say what went wrong instead of naming a JavaScript error.
 
 ## [2.2.0-beta.10] - 2026-12-27

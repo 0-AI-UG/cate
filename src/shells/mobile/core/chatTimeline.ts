@@ -8,7 +8,7 @@
 //   under the id it will have, so it stays where it is once it shows. The
 //   runtime lets go of a prompt when its turn starts, which may be a moment
 //   before the store shows it: it stays on screen until the conversation
-//   has a new message.
+//   has a new prompt. A new reply may be the one before it, read late.
 // - A step stays in the group it first showed in; a message read late does
 //   not move steps already on screen.
 // - The agents it started show in the turn they started in, before the first
@@ -118,8 +118,10 @@ export function createChatTimeline(first: string | null = null): ChatTimeline {
       const sending = prompts.find((prompt) => prompt.state === 'sending')
       if (sending) {
         if (held?.id !== sending.id) held = { id: sending.id, text: promptText(sending), from: count }
-      } else if (held && (prompts.some((prompt) => prompt.id === held!.id) || count !== held.from || held.text.trimStart().startsWith('/'))) {
-        // Not taken (failed, or waiting again), or shown in the conversation.
+      } else if (held && (prompts.some((prompt) => prompt.id === held!.id) || count < held.from || offset > held.from
+        || messages.slice(held.from - offset).some(({ role }) => role === 'user') || held.text.trimStart().startsWith('/'))) {
+        // Not taken (failed, or waiting again), or shown in the conversation
+        // (or before what the runtime still gives of it).
         // A clear drops history; slash commands can finish without a message.
         held = null
       }
