@@ -1039,6 +1039,7 @@ impl App {
                 for id in self.workspaces.open_on(&one.machine) {
                     self.workspaces.close(&id);
                 }
+                self.machines.unregister_push(&one.machine);
                 let workspaces = self.machines.forget(&one.machine).await?;
                 self.workspaces.follow(&self.machines);
                 Ok(json!({ "workspaceIds": workspaces }))
@@ -1053,6 +1054,18 @@ impl App {
                 self.machines.wake_all();
                 self.workspaces.wake(&self.machines, None);
                 Ok(Value::Null)
+            }
+            "push.device" => {
+                self.machines.set_push_device(parse(method, params)?);
+                Ok(Value::Null)
+            }
+            // Network access is chosen on the computer: the Rust engine takes
+            // no change of it from a paired device.
+            "push.useCateConnect" => {
+                parse::<Machine>(method, params)?;
+                Ok(
+                    json!({ "ok": false, "message": "Turn on Cate Connect on the computer itself." }),
+                )
             }
             // The Rust engine takes no update from a paired device.
             "machines.update" => {
