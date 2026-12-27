@@ -463,6 +463,7 @@ impl LocalSelectedWorkspace {
         }
         pins.restore_selection(host.engine_verifier(), &failed, &previous)
             .await?;
+        host.refuse_build(&failed);
         self.skipped_release = Some(displayed.failed.clone());
         self.recover = None;
         startup
