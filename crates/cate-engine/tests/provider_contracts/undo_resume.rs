@@ -568,7 +568,7 @@ async fn first_hook(provider: AgentProvider) {
 
     let data = config.runtime.directory();
     let kept = || {
-        fs::read_dir(&data)
+        fs::read_dir(data)
             .unwrap()
             .flatten()
             .filter(|file| file.file_name().to_string_lossy().ends_with("-resume.json"))
