@@ -350,7 +350,7 @@ impl WorkspacesView {
             return None;
         }
         let height = window.viewport_size().height * 0.54;
-        Some(self.list_dialog(
+        Some(Self::list_dialog(
             "workspace-picker-dialog",
             "Open a workspace".into(),
             DIALOG_WIDTH,
@@ -363,7 +363,6 @@ impl WorkspacesView {
 
     /// A compact dialog holding a list (Electron `ListDialog`).
     pub(super) fn list_dialog(
-        &self,
         id: &'static str,
         title: SharedString,
         width: f32,

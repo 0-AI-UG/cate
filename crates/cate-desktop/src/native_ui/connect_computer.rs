@@ -320,7 +320,7 @@ impl WorkspacesView {
                 }
             });
         }
-        Some(self.list_dialog(
+        Some(Self::list_dialog(
             "connect-computer",
             "Connect to a computer".into(),
             380.0,

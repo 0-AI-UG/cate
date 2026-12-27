@@ -224,7 +224,11 @@ impl WorkspacesView {
             return;
         };
         let name = overlap.name.clone();
-        let relation = if overlap.inside { "is inside" } else { "contains" };
+        let relation = if overlap.inside {
+            "is inside"
+        } else {
+            "contains"
+        };
         let detail =
             format!("This folder {relation} {name}. Only one of them can be open at a time.");
         let mut buttons = vec![PromptButton::new(format!("Close {name} and Open This"))];
@@ -346,7 +350,7 @@ impl WorkspacesView {
         }
         let title = SharedString::from(format!("Open a folder on {}", screen.name));
         let body = self.folder_list(&screen, cx)?;
-        Some(self.list_dialog(
+        Some(Self::list_dialog(
             "machine-folder",
             title,
             DIALOG_WIDTH,
