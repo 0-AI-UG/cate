@@ -17,7 +17,7 @@ This beta makes agents on the phone clear to follow and fixes queued replies tha
 ### Fixed
 
 - **Queued replies** are no longer held forever when another agent CLI runs inside a command, or when an agent's hooks come late, twice or not at all. (#912)
-- **Terminals** are drawn at their size from the first frame when you switch workspaces. (#911)
+- **Terminals** no longer jump through sizes when you open one or switch to it, on the canvas, in the dock and between workspaces. (#911, #914)
 
 ## [iOS 0.1.8 (32)] - 2026-12-27
 
