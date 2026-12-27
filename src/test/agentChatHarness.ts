@@ -6,7 +6,7 @@
 import { mkdir } from 'node:fs/promises'
 import path from 'node:path'
 import { panelDefinition } from '@panels/definitions'
-import { AGENT_DEFS, type AgentConversation, type AgentConversationMessage, type AgentId } from '@services/agents/contract'
+import { AGENT_DEFS, type AgentConversation, type AgentConversationMessage, type AgentId, type AgentSessionLocator, type AgentSubagent } from '@services/agents/contract'
 import { createAgentsCore } from '@services/agents/runtime/core'
 import type { AgentsDocument } from '@services/agents/runtime/promptContext'
 import { AGENT_SESSION_STORES } from '@services/agents/runtime/sessions'
@@ -24,16 +24,30 @@ export interface AgentChatHarness {
   /** Every chat shown so far, each as it changed. */
   chats: MobileChat[]
   notifications: NotificationEvent[]
-  /** A hook payload, as the CLI's hook posts it. */
-  post(payload: object): Promise<void>
+  /** A hook payload, as the CLI's hook posts it; from process `pid`, and of
+   *  another CLI, when it is not the panel's agent. */
+  post(payload: object, from?: { pid: number; agentId?: AgentId }): Promise<void>
   /** A reply in the stand-in's session store. */
   reply(text: string): void
   /** A prompt in the stand-in's session store. */
   prompt(text: string): void
   /** Input typed into the terminal. */
   type(data: string): void
-  /** The process scan sees the agent as `pid`. */
-  present(pid: number): void
+  /** A prompt sent from a client, which waits its turn (prompts.ts). */
+  send(prompt: string): void
+  /** Every prompt submitted in the stand-in's terminal; `onPrompt` answers
+   *  one as the CLI would. */
+  typed: string[]
+  onPrompt(answer: (text: string) => void): void
+  /** The agents the stand-in's session store lists. */
+  subagents: AgentSubagent[]
+  /** Opens the chat of one of them: what it shows. */
+  openSubagent(id: string): () => MobileChat
+  /** The process scan sees the agent as `pid`, and under it `children`, each
+   *  the parent of the next. */
+  present(pid: number, children?: Array<[pid: number, name: string]>): void
+  /** The process scan sees no agent any more. */
+  gone(): void
   /** Output the CLI wrote. */
   output(data: string): void
   dispose(): Promise<void>
@@ -57,6 +71,10 @@ export async function createAgentChatHarness(agentId: AgentId, directory: string
   const activity = new Set<(scan: ActivityScan) => void>()
   const add = <T>(set: Set<T>, value: T) => { set.add(value); return () => { set.delete(value) } }
   const cwd = cli?.cwd ?? directory
+  const typed: string[] = []
+  let input: string | null = null
+  let answerPrompt: (text: string) => void = () => {}
+  const subagents: AgentSubagent[] = []
   const terminal: AgentTerminalService = {
     registerEnvContributor: (contribute) => add(contributors, contribute),
     registerLaunchIntent: () => () => {},
@@ -66,7 +84,17 @@ export async function createAgentChatHarness(agentId: AgentId, directory: string
     onActivity: (listener) => add(activity, listener),
     write: (id, data) => {
       for (const listener of inputs) listener(id, data)
-      cli?.write(data)
+      if (cli) { cli.write(data); return }
+      // The stand-in draws what is pasted, and takes it with Enter.
+      const pasted = /^\x1b\[200~([\s\S]*)\x1b\[201~$/.exec(data)
+      if (pasted) {
+        input = pasted[1]
+        setTimeout(() => { for (const listener of outputs) listener(id, data) }, 0)
+      } else if (data === '\r' && input !== null) {
+        const text = input
+        input = null
+        setTimeout(() => { typed.push(text); answerPrompt(text) }, 0)
+      }
     },
     cwd: async () => cwd,
     read: async () => ({ alt: false, text: '' }),
@@ -94,6 +122,8 @@ export async function createAgentChatHarness(agentId: AgentId, directory: string
     settings: { agentHookInjection: () => ({ [agentId]: 'on' }) },
     relationRole: (type) => panelDefinition(type)?.relation,
     panelContent: async () => null,
+    ...(cli ? {} : { isAlive: (pid: number) => processes.nameByPid.has(pid) }),
+    readableFile: async (file) => typeof file === 'string' ? file : file.name,
     skills: { automatic: () => [], mark: () => '', reference: async () => ({ description: '', path: null }) },
     hostsAgent: (type) => panelDefinition(type)?.hostsAgent === true,
     document,
@@ -108,7 +138,7 @@ export async function createAgentChatHarness(agentId: AgentId, directory: string
         approvalConfigReaders: { codex: { envKeys: [], read: async () => ({ source: 'config', mode: 'manual', detail: 'test' }) } },
         sessionStores: {
           ...AGENT_SESSION_STORES,
-          [agentId]: { ...store, files: undefined, title: async () => null, subagents: async () => [], conversation: async () => [...messages] },
+          [agentId]: { ...store, files: undefined, title: async () => null, subagents: async () => [...subagents], subagentSession: async ({ session }: { session: AgentSessionLocator }, id: string) => ({ ...session, subagentId: id }), conversation: async () => [...messages] },
         },
       }),
     },
@@ -120,11 +150,17 @@ export async function createAgentChatHarness(agentId: AgentId, directory: string
     await core.hooks.prepareWorkspace(cwd, {}, undefined, agentId)
     env = { ...await cli.configure() }
   }
-  const present = (pid: number) => {
-    processes = { nameByPid: new Map([[pid, AGENT_DEFS[agentId].command]]), childrenByPid: new Map() }
+  const scan = (pid: number, running: string | null) => {
     for (const listener of activity) {
-      listener({ terminalId: TERMINAL, panelId: PANEL, pid, activity: { type: 'running', processName: AGENT_DEFS[agentId].command }, readsInput: true, tree: processes })
+      listener({ terminalId: TERMINAL, panelId: PANEL, pid, activity: running ? { type: 'running', processName: running } : { type: 'idle' }, readsInput: true, tree: processes })
     }
+  }
+  const present = (pid: number, children: Array<[pid: number, name: string]> = []) => {
+    processes = {
+      nameByPid: new Map([[pid, AGENT_DEFS[agentId].command], ...children]),
+      childrenByPid: new Map(children.map(([child], index) => [index === 0 ? pid : children[index - 1][0], [child]])),
+    }
+    scan(pid, AGENT_DEFS[agentId].command)
   }
   const spawn = async () => {
     for (const contribute of contributors) {
@@ -137,6 +173,7 @@ export async function createAgentChatHarness(agentId: AgentId, directory: string
   const timeline = createChatTimeline()
   const chats: MobileChat[] = [timeline.update(null)]
   let off: (() => void) | null = null
+  const subagentOffs: Array<() => void> = []
   const watch = () => {
     off ??= core.conversations.watch(PANEL, (conversation: AgentConversation) => {
       const next = timeline.update(conversation)
@@ -151,20 +188,35 @@ export async function createAgentChatHarness(agentId: AgentId, directory: string
     chats,
     chat: () => chats.at(-1)!,
     notifications,
-    async post(payload) {
+    typed,
+    onPrompt: (answer) => { answerPrompt = answer },
+    subagents,
+    openSubagent(id) {
+      const own = createChatTimeline()
+      let shown = own.update(null)
+      subagentOffs.push(core.conversations.watch(PANEL, (conversation) => { shown = own.update(conversation) }, id))
+      return () => shown
+    },
+    gone() {
+      processes = { nameByPid: new Map(), childrenByPid: new Map() }
+      scan(1, null)
+    },
+    async post(payload, from) {
       await fetch(`${env.CATE_HOOK_ENDPOINT}/hook`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', authorization: `Bearer ${env.CATE_HOOK_TOKEN}` },
-        body: JSON.stringify({ agentId, terminalId: env.CATE_TERMINAL_ID, payload }),
+        body: JSON.stringify({ agentId: from?.agentId ?? agentId, terminalId: env.CATE_TERMINAL_ID, payload, ...(from ? { pid: from.pid } : {}) }),
       })
     },
     reply: (text) => { messages.push({ role: 'assistant', text, createdAt: new Date().toISOString() }) },
     prompt: (text) => { messages.push({ role: 'user', text, createdAt: new Date().toISOString() }) },
     type: (data) => terminal.write(TERMINAL, data),
+    send: (prompt) => { core.send(PANEL, prompt) },
     present,
     output: (data) => { for (const listener of outputs) listener(TERMINAL, data) },
     async dispose() {
       off?.()
+      for (const stop of subagentOffs) stop()
       terminals.dispose()
       await core.dispose()
     },

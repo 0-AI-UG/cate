@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { AgentPanelStatesChange, AgentSendResult, AgentStatus, PanelAgentState } from '../contract'
 import { createAgentPrompts } from './prompts'
 
-function setup() {
+function setup(retryMs?: number) {
   const states = new Map<string, PanelAgentState>()
   const listeners = new Set<(change: AgentPanelStatesChange) => void>()
   const panels = {
@@ -28,14 +28,14 @@ function setup() {
   const send = vi.fn((_panelId: string, _text: string, _attachments?: readonly string[]) =>
     new Promise<AgentSendResult>((resolve) => { settles.push(resolve) }))
   let ids = 0
-  const prompts = createAgentPrompts({ panels, terminals: { send }, newId: () => `p${++ids}` })
+  const prompts = createAgentPrompts({ panels, terminals: { send }, ...(retryMs ? { retryMs } : {}), newId: () => `p${++ids}` })
   /** Settles the send in flight and lets the prompts take its outcome. */
   const settle = async (result: AgentSendResult) => {
     settles.shift()!(result)
     await vi.waitFor(() => expect(prompts.of('p1').some((prompt) => prompt.state === 'sending')).toBe(false))
   }
   const states_ = () => prompts.of('p1').map((prompt) => `${prompt.text}:${prompt.state}`)
-  return { prompts, setStatus, send, settle, states: states_ }
+  return { prompts, setStatus, send, settles, settle, states: states_ }
 }
 
 const NOT_TAKEN = 'agent-prompt-not-taken: no turn'
@@ -129,6 +129,17 @@ describe('agent prompts', () => {
     expect(t.states()).toEqual(['one:queued', 'two:queued'])
     t.setStatus('waitingForInput')
     expect(t.send).toHaveBeenLastCalledWith('p1', 'one', [])
+  })
+
+  it('sends a prompt refused before it was typed again although the agent\'s state never changes', async () => {
+    const t = setup(20)
+    t.setStatus('waitingForInput')
+    t.prompts.send('p1', 'one')
+    t.settles.shift()!({ ok: false, error: 'agent-busy' })
+    await vi.waitFor(() => expect(t.send).toHaveBeenCalledTimes(2))
+    expect(t.states()).toEqual(['one:sending'])
+    await t.settle({ ok: true })
+    expect(t.prompts.of('p1')).toEqual([])
   })
 
   it('drops the prompts of a panel whose agent is gone', () => {

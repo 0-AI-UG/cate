@@ -36,6 +36,7 @@ describe('claude spec', () => {
       [
         'PermissionRequest', 'Notification', 'PermissionDenied', 'PostToolUseFailure', 'PostToolUse', 'PreToolUse', 'SessionEnd',
         'SessionStart', 'Stop', 'StopFailure', 'UserPromptSubmit', 'Interrupt', 'PreCompact', 'PostCompact',
+        'SubagentStart', 'SubagentStop',
       ].sort(),
     )
     for (const groups of Object.values(parsed.hooks)) {
@@ -321,17 +322,17 @@ describe('what an agent does beyond running', () => {
 
   test('a tool that starts and ends, in every CLI', () => {
     const tool = { id: 'c1', name: 'Bash', input: { command: 'ls' } }
-    const done = { id: 'c1', name: 'Bash', done: true }
+    const done = { id: 'c1', done: true }
     for (const agent of ['claude-code', 'codex'] as const) {
       const payload = { tool_use_id: 'c1', tool_name: 'Bash', tool_input: { command: 'ls' } }
       expect(read(agent, { hook_event_name: 'PreToolUse', ...payload })?.tool).toEqual(tool)
-      expect(read(agent, { hook_event_name: 'PostToolUse', ...payload })?.tool).toEqual(done)
+      expect(read(agent, { hook_event_name: 'PostToolUse', ...payload })?.tool).toMatchObject(done)
     }
     const part = (status: string) => ({ type: 'message.part.updated', part: { type: 'tool', tool: 'Bash', callID: 'c1', state: { status, input: { command: 'ls' } } } })
     expect(read('opencode', part('running'))?.tool).toEqual(tool)
-    expect(read('opencode', part('error'))?.tool).toEqual(done)
+    expect(read('opencode', part('error'))?.tool).toMatchObject(done)
     expect(read('pi', { type: 'tool_execution_start', toolCallId: 'c1', toolName: 'Bash', input: { command: 'ls' } })?.tool).toEqual(tool)
-    expect(read('pi', { type: 'tool_execution_end', toolCallId: 'c1', toolName: 'Bash' })?.tool).toEqual(done)
+    expect(read('pi', { type: 'tool_execution_end', toolCallId: 'c1', toolName: 'Bash' })?.tool).toMatchObject(done)
   })
 
   test('a question to the person waits, with the question', () => {
@@ -369,19 +370,30 @@ describe('what an agent does beyond running', () => {
     const end = AGENT_HOOK_SPECS['claude-code'].unreportedEnd!
     const line = (type: string, content: unknown, extra = {}) => JSON.stringify({ type, message: { role: type, content }, ...extra })
     const marker = '[Request interrupted by user for tool use]'
-    expect(end(line('user', [{ type: 'text', text: marker }]), undefined)).toEqual({ interrupted: true })
-    expect(end(line('user', [{ type: 'text', text: marker }], { isSidechain: true }), undefined)).toBeNull()
-    expect(end(line('assistant', [{ type: 'text', text: marker }]), undefined)).toBeNull()
-    expect(end(line('user', [{ type: 'tool_result', content: marker }]), undefined)).toBeNull()
-    expect(end(line('user', [{ type: 'text', text: `What does ${marker} mean?` }]), undefined)).toBeNull()
+    expect(end(line('user', [{ type: 'text', text: marker }]), undefined, 0)).toEqual({ interrupted: true })
+    expect(end(line('user', [{ type: 'text', text: marker }], { isSidechain: true }), undefined, 0)).toBeNull()
+    expect(end(line('assistant', [{ type: 'text', text: marker }]), undefined, 0)).toBeNull()
+    expect(end(line('user', [{ type: 'tool_result', content: marker }]), undefined, 0)).toBeNull()
+    expect(end(line('user', [{ type: 'text', text: `What does ${marker} mean?` }]), undefined, 0)).toBeNull()
+  })
+
+  test('claude reads a turn that just finished off its transcript, and not the end of the turn before', () => {
+    const end = AGENT_HOOK_SPECS['claude-code'].unreportedEnd!
+    const finished = (at: string, extra = {}) => JSON.stringify({ type: 'system', subtype: 'turn_duration', durationMs: 5, timestamp: at, ...extra })
+    const since = Date.parse('2026-01-01T00:00:10Z')
+    expect(end(finished('2026-01-01T00:00:12Z'), undefined, since)).toEqual({})
+    expect(end(finished('2026-01-01T00:00:09Z'), undefined, since)).toBeNull()
+    expect(end(finished('2026-01-01T00:00:12Z', { isSidechain: true }), undefined, since)).toBeNull()
   })
 
   test('codex reads a failed turn off its rollout, and only that turn', () => {
     const failure = AGENT_HOOK_SPECS.codex.unreportedEnd!
     const line = (turn: string, error: object | null) => JSON.stringify({ type: 'event_msg', payload: { type: 'task_complete', turn_id: turn, error } })
-    expect(failure(line('t1', { message: '{"error":{"message":"PROBE no"}}' }), 't1')).toEqual({ error: 'PROBE no' })
-    expect(failure(line('t1', { message: 'unexpected status 529' }), 't1')).toEqual({ error: 'unexpected status 529' })
-    expect(failure(line('t0', { message: 'old' }), 't1')).toBeNull()
-    expect(failure(line('t1', null), 't1')).toBeNull()
+    expect(failure(line('t1', { message: '{"error":{"message":"PROBE no"}}' }), 't1', 0)).toEqual({ error: 'PROBE no' })
+    expect(failure(line('t1', { message: 'unexpected status 529' }), 't1', 0)).toEqual({ error: 'unexpected status 529' })
+    expect(failure(line('t0', { message: 'old' }), 't1', 0)).toBeNull()
+    // Its Stop hook can be lost: the rollout says it just finished.
+    expect(failure(line('t1', null), 't1', 0)).toEqual({})
+    expect(failure(line('t0', null), 't1', 0)).toBeNull()
   })
 })

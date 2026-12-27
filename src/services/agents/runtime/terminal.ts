@@ -25,6 +25,7 @@ import {
   matchAgentDef,
   openTerminalAgent,
   resumeCommandForAgent,
+  type AgentBackgroundWork,
   type AgentConversationMessage,
   type AgentHookTrust,
   type AgentId,
@@ -40,7 +41,7 @@ import { createAgentStatusMachine, type AgentStatusMachine } from './status'
 import { HOOK_TRUST_READERS } from './hooks/hookTrust'
 import { AGENT_WAIT_SETTLE_MS } from './settle'
 import { createResumeStamps, type ResumeStamps } from './stamps'
-import { agentStepOf } from './steps'
+import { agentStepWords, createAgentStepLog } from './steps'
 import { typePrompt } from './promptInput'
 import { createConversationResets } from './conversationResets'
 
@@ -144,6 +145,8 @@ interface TerminalInfo {
  *  not taken: the CLI showed a dialog that the Enter answered instead, or the
  *  text went to something else on the screen. */
 const SUBMIT_CONFIRM_MS = 10_000
+/** How long connected editors may take to save before a prompt goes. */
+const CONTEXT_FLUSH_MS = 3_000
 /** After this many reads in a row that do not say whether the CLI trusts its
  *  hooks, the person is told: one read may just have been slow. */
 const UNCONFIRMED_READS = 2
@@ -164,7 +167,14 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
   stampsFile.update((all) => Object.fromEntries(Object.entries(all).filter(([panelId]) => document.panel(panelId))))
   const changeListeners = new Set<(panelId: string) => void>()
   const exitListeners = new Set<(panelId: string, exitCode: number) => void>()
-  const stepListeners = new Set<(panelId: string, step: AgentStep) => void>()
+  const stepListeners = new Set<(panelId: string, step: AgentStep, subagentId?: string) => void>()
+  const steps = createAgentStepLog((terminalId, step, subagentId) => {
+    const panelId = panelOf(terminalId)
+    if (!panelId) return
+    for (const listener of stepListeners) {
+      try { listener(panelId, step, subagentId) } catch { /* a subscriber must not break the others */ }
+    }
+  })
   const resetListeners = new Set<(panelId: string) => void>()
   const resets = createConversationResets((terminalId) => {
     const panelId = panelOf(terminalId)
@@ -245,6 +255,7 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
   }
 
   const forget = (terminalId: string): void => {
+    steps.drop(terminalId)
     resets.drop(terminalId)
     clearTimeout(pendingAttention.get(terminalId))
     pendingAttention.delete(terminalId)
@@ -332,14 +343,7 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
 
   offs.push(terminal.onInput((terminalId, data) => hooks.noteInput(terminalId, data)))
 
-  offs.push(hooks.onToolCall((terminalId, call) => {
-    const panelId = panelOf(terminalId)
-    if (!panelId) return
-    const step = agentStepOf(call, terminals.get(terminalId)?.cwd ?? null)
-    for (const listener of stepListeners) {
-      try { listener(panelId, step) } catch { /* a subscriber must not break the others */ }
-    }
-  }))
+  offs.push(hooks.onToolUse((terminalId, use) => steps.use(terminalId, use, terminals.get(terminalId)?.cwd ?? null)))
 
   offs.push(terminal.onExit((terminalId, exitCode) => {
     const panelId = panelOf(terminalId)
@@ -409,7 +413,10 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
     const agentId = opened?.id ?? hook.agentId
     const wasPresent = status.present(scan.terminalId)
     status.notePresence(scan.terminalId, hook.agentPresent || opened !== null, !hook.agentPresent, agentId, bootsSilently(scan.terminalId, agentId), scan.readsInput)
-    if (hook.endedAgentPid !== undefined || (wasPresent && !status.present(scan.terminalId))) hooks.changeAgentGone(scan.terminalId)
+    if (hook.endedAgentPid !== undefined || (wasPresent && !status.present(scan.terminalId))) {
+      hooks.changeAgentGone(scan.terminalId)
+      steps.drop(scan.terminalId)
+    }
     if (status.present(scan.terminalId) && agentId && hookAgent.get(scan.terminalId) !== agentId) hooksMissing(scan.terminalId, agentId)
     // An agent can come to take a prompt without a status change (a resume).
     const receivable = status.canReceivePrompt(scan.terminalId)
@@ -437,7 +444,10 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
     }
     if (event.sessionId && event.kind !== 'input-submit') processSessions.delete(event.terminalId)
     stamps.ingest(event)
-    if (status.noteHookEvent(event)) changed(event.terminalId)
+    const did = status.noteHookEvent(event)
+    if (event.subagent?.done) steps.settleSubagent(event.terminalId, event.subagent.id)
+    steps.settle(event.terminalId, status.runningCalls(event.terminalId))
+    if (did) changed(event.terminalId)
   }))
 
   offs.push(document.onChange(() => {
@@ -536,12 +546,20 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
     return files && files.unknownReads >= UNCONFIRMED_READS ? { hooksUnconfirmed: true } : {}
   }
 
+  const backgroundOf = (terminalId: string): Pick<PanelAgentState, 'background'> => {
+    const cwd = terminals.get(terminalId)?.cwd ?? null
+    const background = status.background(terminalId).map(({ id, name, input, startedAt }): AgentBackgroundWork => {
+      const { tool, subject, description } = agentStepWords({ name, input, output: undefined }, cwd)
+      return { id, kind: 'command', title: description ?? subject ?? tool, startedAt }
+    })
+    return background.length ? { background } : {}
+  }
+
   const activityOf = (terminalId: string): Pick<PanelAgentState, 'activity'> => {
     const activity = status.activity(terminalId)
     if (!activity) return {}
     if (activity.kind !== 'tool') return { activity }
-    const call = { sessionId: null, name: activity.name, input: activity.input, output: undefined }
-    const { tool, subject } = agentStepOf(call, terminals.get(terminalId)?.cwd ?? null)
+    const { tool, subject } = agentStepWords({ name: activity.name, input: activity.input, output: undefined }, terminals.get(terminalId)?.cwd ?? null)
     return { activity: { kind: 'tool', tool, ...(subject ? { subject } : {}) } }
   }
 
@@ -567,7 +585,7 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
       // its hooks hold the prompt back.
       status: current === 'notRunning' && present && promptsPending.has(panelId) && !Object.keys(issue).length ? 'running' : current,
       present,
-      ...(present ? activityOf(terminalId) : {}),
+      ...(present ? { ...activityOf(terminalId), ...backgroundOf(terminalId) } : {}),
       canReceivePrompt: status.canReceivePrompt(terminalId),
       ...(status.resumeObserved(terminalId) ? { resumeObserved: true as const } : {}),
       session: sessionOf(panelId, terminalId),
@@ -598,7 +616,7 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
     }
   }
 
-  /** Resolves true when the terminal's agent starts a turn within
+  /** Resolves true when the terminal's agent takes a prompt within
    *  SUBMIT_CONFIRM_MS, false otherwise. */
   const nextTurnStart = (terminalId: string): Promise<boolean> => new Promise((resolve) => {
     const done = (started: boolean): void => {
@@ -607,7 +625,7 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
       resolve(started)
     }
     const off = hooks.subscribe((event) => {
-      if (event.terminalId === terminalId && event.kind === 'turn-start') done(true)
+      if (event.terminalId === terminalId && event.kind === 'turn-start' && !event.automatic) done(true)
     })
     const timer = setTimeout(() => done(false), SUBMIT_CONFIRM_MS)
   })
@@ -628,7 +646,12 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
       if (!status.canReceivePrompt(terminalId)) return { ok: false, error: 'agent-busy' }
       const input = agentPromptInput(status.agentId(terminalId), prompt, attachments)
       // The native hook selects and consumes context when it injects it.
-      await agents.promptContext.flush(panelId).catch(() => {})
+      // An editor that does not answer must not hold the prompt.
+      await Promise.race([
+        agents.promptContext.flush(panelId).catch(() => {}),
+        new Promise<void>((resolve) => { setTimeout(resolve, CONTEXT_FLUSH_MS).unref() }),
+      ])
+      if (liveTerminal(panelId) !== terminalId || !status.canReceivePrompt(terminalId)) return { ok: false, error: 'agent-busy' }
       // Delivered means a turn started: a prompt typed into a dialog the CLI
       // opened after its last turn is lost without one. A slash command is
       // the CLI's own and may start none (`/compact`, `/clear`).
@@ -656,7 +679,10 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
     },
     async subagents(panelId) {
       const locator = await locatorOf(panelId)
-      return locator ? hooks.readSubagents(locator) : []
+      const terminalId = liveTerminal(panelId)
+      const found = locator ? await hooks.readSubagents(locator) : []
+      return found.map((subagent) => subagent.finished || (terminalId && !status.subagentEnded(terminalId, subagent.id, Date.parse(subagent.startedAt)))
+        ? subagent : { ...subagent, finished: true })
     },
     async image(panelId, id, subagentId) {
       const locator = await locatorOf(panelId, subagentId)

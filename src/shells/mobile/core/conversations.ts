@@ -31,10 +31,7 @@ function sameItem(a: MobileChatItem, b: MobileChatItem): boolean {
   if (a.kind === 'reply') return b.kind === 'reply' && a.text === b.text && a.createdAt === b.createdAt && sameFiles(a.files, b.files)
   if (a.kind === 'subagents') return b.kind === 'subagents' && JSON.stringify(a.subagents) === JSON.stringify(b.subagents)
   return b.kind === 'steps' && a.ghost === b.ghost && a.steps.length === b.steps.length
-    && a.steps.every((step, index) => {
-      const other = b.steps[index]
-      return step.at === other.at && step.tool === other.tool && step.subject === other.subject && step.file === other.file
-    })
+    && a.steps.every((step, index) => step === b.steps[index] || JSON.stringify(step) === JSON.stringify(b.steps[index]))
 }
 
 export function createMobileConversations(bridge: MobileBridge): MobileConversations {
@@ -78,7 +75,7 @@ export function createMobileConversations(bridge: MobileBridge): MobileConversat
           && before.earlier === window.earlier
           && JSON.stringify(before.queued) === JSON.stringify(window.queued) && JSON.stringify(before.failed) === JSON.stringify(window.failed)
           && JSON.stringify(before.turn) === JSON.stringify(window.turn)
-          && JSON.stringify(before.activity) === JSON.stringify(window.activity)
+          && JSON.stringify(before.now) === JSON.stringify(window.now)
         shown = window
         if (same) return
         emit({ kind: 'chat', ...window, from: changed, items: window.items.slice(changed) })

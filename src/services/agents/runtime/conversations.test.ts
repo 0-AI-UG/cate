@@ -1,7 +1,6 @@
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  agentStep,
   applyAgentConversationChange,
   diffAgentConversation,
   type AgentConversation,
@@ -109,6 +108,31 @@ describe('agent conversations', () => {
     conversations.dispose()
   })
 
+  it('does not take the reply of the turn before, read late, for the one of a turn that began right after', async () => {
+    const { panels, terminals, prompts, setStatus, write } = setup()
+    setStatus('running')
+    const conversations = createAgentConversations({ panels, terminals, prompts, presentMs: 100, settleMs: [] })
+    const seen: AgentConversation[] = []
+    conversations.watch('p1', (next) => seen.push(next))
+    await vi.advanceTimersByTimeAsync(300)
+    const at = () => new Date().toISOString()
+    const one: AgentConversationMessage[] = [{ role: 'user', text: 'one', createdAt: at() }, { role: 'assistant', text: 'did one', createdAt: at() }]
+    await vi.advanceTimersByTimeAsync(20)
+    setStatus('waitingForInput')
+    setStatus('running')
+    await vi.advanceTimersByTimeAsync(20)
+    write(one)
+    setStatus('waitingForInput')
+    await vi.advanceTimersByTimeAsync(300)
+    expect(seen.at(-1)).toMatchObject({ status: 'running', canReceivePrompt: false })
+    write([...one, { role: 'user', text: 'two', createdAt: at() }, { role: 'assistant', text: 'did two', createdAt: at() }])
+    await vi.advanceTimersByTimeAsync(300)
+    expect(seen.at(-1)).toMatchObject({ status: 'waitingForInput', canReceivePrompt: true })
+    expect(seen.at(-1)?.messages).toHaveLength(4)
+    expect(seen.some((next) => next.status === 'waitingForInput' && next.messages.length < 4)).toBe(false)
+    conversations.dispose()
+  })
+
   it('holds a turn\'s end until its reply is read, then sends both together', async () => {
     const { panels, terminals, prompts, setStatus, write } = setup()
     setStatus('running')
@@ -134,7 +158,7 @@ describe('agent conversations', () => {
     const changes: AgentConversationChange[] = []
     conversations.watch('p1', (_conversation, change) => { if (change) changes.push(change) })
     await vi.advanceTimersByTimeAsync(0)
-    step('p1', { tool: 'Bash', subject: 'npm test', at: '2026-01-01T00:00:02.000Z' })
+    step('p1', { id: 'c2', state: 'done', tool: 'Bash', subject: 'npm test', at: '2026-01-01T00:00:02.000Z' })
     changes.length = 0
     setStatus('waitingForInput')
     await vi.advanceTimersByTimeAsync(900)
@@ -148,7 +172,7 @@ describe('agent conversations', () => {
     const { panels, terminals, prompts, conversation, setStatus, step } = setup()
     setStatus('running')
     const conversations = createAgentConversations({ panels, terminals, prompts, workingMs: 10_000, settleMs: [] })
-    const first: AgentStep = { tool: 'Bash', subject: 'npm test', at: '2026-01-01T00:00:01.000Z' }
+    const first: AgentStep = { id: 'c1', state: 'done', tool: 'Bash', subject: 'npm test', at: '2026-01-01T00:00:01.000Z' }
     step('p1', first)
     const changes: AgentConversationChange[] = []
     let read: AgentConversation | null = null
@@ -158,7 +182,7 @@ describe('agent conversations', () => {
     })
     await vi.advanceTimersByTimeAsync(0)
     expect(read!.steps).toEqual([first])
-    const second: AgentStep = { tool: 'Read', subject: 'src/a.ts', at: '2026-01-01T00:00:02.000Z' }
+    const second: AgentStep = { id: 'c2', state: 'done', tool: 'Read', subject: 'src/a.ts', at: '2026-01-01T00:00:02.000Z' }
     step('p1', second)
     expect(changes).toEqual([{ stepsFrom: 1, steps: [second] }])
     expect(conversation).toHaveBeenCalledTimes(1)
@@ -184,7 +208,7 @@ describe('agent conversations', () => {
     const { panels, terminals, prompts, setStatus, step, remove } = setup()
     setStatus('running')
     const conversations = createAgentConversations({ panels, terminals, prompts, workingMs: 10_000, settleMs: [] })
-    step('p1', { tool: 'Bash', subject: 'npm test', at: '2026-01-01T00:00:01.000Z' })
+    step('p1', { id: 'c1', state: 'done', tool: 'Bash', subject: 'npm test', at: '2026-01-01T00:00:01.000Z' })
     remove()
     let read: AgentConversation | null = null
     conversations.watch('p1', (conversation, change) => { if (!change) read = conversation })
@@ -205,7 +229,7 @@ describe('agent conversations', () => {
     })
     await vi.advanceTimersByTimeAsync(0)
     const at = (i: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString()
-    for (let i = 0; i < 560; i++) step('p1', { tool: 'Bash', subject: `step ${i}`, at: at(i) })
+    for (let i = 0; i < 560; i++) step('p1', { id: `c${i}`, state: 'done', tool: 'Bash', subject: `step ${i}`, at: at(i) })
     // Trimmed now and then, never on every step.
     expect(changes.filter((change) => (change.steps?.length ?? 0) > 1).length).toBeLessThanOrEqual(1)
     const steps = changes.reduce((conversation, change) => applyAgentConversationChange(conversation, change), read!).steps
@@ -234,7 +258,7 @@ describe('agent conversations', () => {
     const seen: AgentConversation[] = []
     conversations.watch('p1', (next) => seen.push(next))
     await vi.advanceTimersByTimeAsync(0)
-    step('p1', { tool: 'Bash', subject: 'old command', at: new Date().toISOString() })
+    step('p1', { id: 'old', state: 'done', tool: 'Bash', subject: 'old command', at: new Date().toISOString() })
     conversation.mockResolvedValue(null)
     reset()
     setStatus('waitingForInput', { ...session, sessionId: 's2' })
@@ -258,7 +282,7 @@ describe('agent conversations', () => {
     const seen: AgentConversation[] = []
     conversations.watch('p1', (next) => seen.push(next))
     await vi.advanceTimersByTimeAsync(0)
-    step('p1', { tool: 'Bash', subject: 'old tool', at: new Date().toISOString() })
+    step('p1', { id: 'old', state: 'done', tool: 'Bash', subject: 'old tool', at: new Date().toISOString() })
     let finish!: (value: Awaited<ReturnType<typeof conversation>>) => void
     conversation.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
     setStatus('running')
@@ -293,6 +317,10 @@ describe('agent conversations', () => {
     expect(await conversations.preview('p1', 'uuid#0')).toEqual({ type: 'image/png', data: 'uuid#0' })
     expect(await conversations.preview('p1', 'other#0')).toBeNull()
     expect(await conversations.preview('p1', '/etc/secret.png')).toBeNull()
+    // Opened whole under the same rule.
+    expect(await conversations.file('p1', '/data/shot.png')).toEqual({ path: '/data/shot.png' })
+    expect(await conversations.file('p1', 'uuid#0')).toEqual({ type: 'image/png', bytes: Buffer.from('uuid#0', 'base64') })
+    expect(await conversations.file('p1', '/etc/secret.png')).toBeNull()
     conversations.dispose()
   })
 
@@ -336,7 +364,7 @@ describe('conversation changes', () => {
       status: 'waitingForInput',
       canReceivePrompt: true,
       messages: [{ role: 'user', text: 'a' }, { role: 'assistant', text: 'bc' }, { role: 'user', text: 'd' }],
-      steps: [{ tool: 'Bash', at: 't' }],
+      steps: [{ id: 'c', state: 'done', tool: 'Bash', at: 't' }],
     }
     const change = diffAgentConversation(base, next)!
     expect(change).toEqual({
@@ -364,15 +392,5 @@ describe('conversation changes', () => {
     const change = diffAgentConversation(base, next)!
     expect(change).toEqual({ generation: 1 })
     expect(applyAgentConversationChange(base, change)).toEqual(next)
-  })
-})
-
-describe('agent steps', () => {
-  it('reads what a tool call worked on from any CLI\'s input the same way', () => {
-    expect(agentStep({ name: 'Bash', input: { command: 'npm test\nmore' } }, 't')).toEqual({ tool: 'Bash', subject: 'npm test', at: 't' })
-    expect(agentStep({ name: 'shell', input: { command: ['git', 'status'] } }, 't')).toEqual({ tool: 'Bash', subject: 'git status', at: 't' })
-    expect(agentStep({ name: 'read_file', input: { filePath: '/repo/a.ts' } }, 't')).toEqual({ tool: 'Read', subject: '/repo/a.ts', at: 't' })
-    expect(agentStep({ name: ' ', input: 42 }, 't')).toEqual({ tool: 'Tool', at: 't' })
-    expect(agentStep({ name: 'Grep', input: { pattern: 'x'.repeat(300) } }, 't').subject).toHaveLength(160)
   })
 })

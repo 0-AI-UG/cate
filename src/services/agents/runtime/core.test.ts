@@ -35,6 +35,7 @@ it('keeps the latest source title after rename, close and restart, including con
       onChange: (listener) => { listeners.add(listener); return () => { listeners.delete(listener) } },
     },
     panelContent: async () => null, skills: { automatic: () => [], mark: () => '', reference: async () => ({ description: '', path: null }) }, relationRole: () => ({ execution: true }), hostsAgent: () => true, resolveCheckout: async (cwd) => cwd ?? '/repo',
+    readableFile: async (file) => typeof file === 'string' ? file : file.name,
     snapshot: async () => ({ nameByPid: new Map(), childrenByPid: new Map() }), notify() {},
   }
   let core = createAgentsCore(deps, () => terminals)
@@ -80,6 +81,7 @@ it('reads a source\'s conversation on from the last prompt, afresh after a reset
       relations: () => [{ id: 'r', from: { kind: 'panel', id: 'source' }, to: { kind: 'panel', id: 'target' } }],
       worktreePath: () => undefined, setRelationContextMode() {}, setTitleFromAgent() {}, onChange: () => () => {},
     },
+    readableFile: async (file) => typeof file === 'string' ? file : file.name,
     panelContent: async () => null, skills: { automatic: () => [], mark: () => '', reference: async () => ({ description: '', path: null }) },
     relationRole: () => ({ execution: true }), hostsAgent: () => true, resolveCheckout: async (cwd) => cwd ?? '/repo',
     snapshot: async () => ({ nameByPid: new Map(), childrenByPid: new Map() }), notify() {},

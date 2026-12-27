@@ -14,24 +14,53 @@
 // - The agents it started show in the turn they started in, before the first
 //   message dated after them, together when none lies between.
 // - A turn is open while a prompt is being sent and while the agent works.
-//   While it is, the activity is what the agent does; between turns, how the
-//   last one ended. A prompt on its way hides the last one's ending.
+// - `now` says what happens at this moment, from the runtime's state alone: in
+//   a turn what the agent does; between turns what it asks, that something it
+//   started still works, or how the last one ended. A prompt on its way hides
+//   the last one's ending.
 // A new agent's first prompt (passed at launch) shows as being sent until
 // the conversation has a prompt of the person's.
 
-import { ATTACHMENTS_ONLY_PROMPT, agentStepGroups, type AgentActivity, type AgentConversation, type AgentConversationMessage, type AgentPrompt, type AgentStep, type AgentSubagent } from '@services/agents/contract'
+import { ATTACHMENTS_ONLY_PROMPT, agentStepGroups, type AgentConversation, type AgentConversationMessage, type AgentPrompt, type AgentStep, type AgentSubagent } from '@services/agents/contract'
 import { PROMPT_NOT_TAKEN } from '@services/agents/contract'
-import type { MobileChat, MobileChatItem } from '../contract'
+import type { MobileChat, MobileChatItem, MobileChatNow } from '../contract'
 
 export interface ChatTimeline {
   /** Render the requested window without losing the anchors of older steps. */
   update(conversation: AgentConversation | null, start?: number): MobileChat
 }
 
-const stepKey = (step: AgentStep): string => `${step.at}\0${step.tool}\0${step.subject ?? ''}`
+const stepKey = (step: AgentStep): string => `${step.at}\0${step.id}`
 
-/** What an agent does while a turn is open; the other kinds are how one ended. */
-const DOING: ReadonlySet<AgentActivity['kind']> = new Set(['tool', 'compacting'])
+const counted = (count: number, word: string): string => `${count} ${word}${count === 1 ? '' : 's'}`
+
+/** What works beside the turn, in words. */
+function backgroundText(work: NonNullable<AgentConversation['background']>): string {
+  if (work.length === 1) return `${work[0].kind === 'agent' ? 'Agent working' : 'Running in background'} · ${work[0].title}`
+  const agents = work.filter(({ kind }) => kind === 'agent').length
+  const commands = work.length - agents
+  return `${[agents && counted(agents, 'agent'), commands && counted(commands, 'command')].filter(Boolean).join(' and ')} running in background`
+}
+
+/** `turn`: the open one's state. */
+function nowOf(conversation: AgentConversation | null, turn: 'starting' | 'sending' | 'working' | null): MobileChatNow | null {
+  const { activity = null, background = [], steps = [] } = conversation ?? {}
+  if (turn === 'starting') return { kind: 'starting', text: 'Starting' }
+  if (turn === 'sending') return { kind: 'sending', text: 'Sending' }
+  if (turn === 'working') {
+    if (activity?.kind === 'compacting') return { kind: 'compacting', text: 'Compacting context' }
+    if (activity?.kind !== 'tool') return { kind: 'thinking', text: 'Thinking' }
+    const running = steps.filter((step) => step.state === 'running' && !step.background)
+    const step = running.findLast(({ tool, subject }) => tool === activity.tool && subject === activity.subject)
+    const what = [activity.tool, step?.description ?? activity.subject].filter(Boolean).join(' · ')
+    return { kind: 'tool', text: running.length > 1 ? `${what} (+${running.length - 1})` : what, ...(step ? { since: step.at } : {}) }
+  }
+  if (activity?.kind === 'asking') return { kind: 'asking', text: activity.message }
+  if (activity?.kind === 'failed') return { kind: 'failed', text: activity.message }
+  if (activity?.kind === 'interrupted') return { kind: 'interrupted', text: background.length ? `Interrupted. ${backgroundText(background)}` : 'Interrupted' }
+  if (background.length) return { kind: 'background', text: backgroundText(background), since: background[0].startedAt }
+  return null
+}
 
 /** A prompt of only attachments reads as the runtime types it. */
 const promptText = ({ text, attachments }: AgentPrompt): string =>
@@ -107,7 +136,10 @@ export function createChatTimeline(first: string | null = null): ChatTimeline {
         }
         for (const step of group.steps) {
           const key = stepKey(step)
-          const before = Math.min(anchors.get(key) ?? group.before, count)
+          // Not where it first showed when its own prompt was recorded since.
+          const first = anchors.get(key) ?? group.before
+          const late = first < group.before && messages.slice(Math.max(0, first - offset), group.before - offset).some(({ role }) => role === 'user')
+          const before = Math.min(late ? group.before : first, count)
           next.set(key, before)
           if (before >= start) {
             const at = byAnchor.get(before)
@@ -141,8 +173,6 @@ export function createChatTimeline(first: string | null = null): ChatTimeline {
 
       const open = outgoing !== null || running
       const state = running ? 'working' : status === null || status === 'notRunning' ? 'starting' : 'sending'
-      const activity = conversation?.activity ?? null
-      const shown = activity && DOING.has(activity.kind) === running && (running || !open) ? activity : null
       return {
         generation: conversation?.generation ?? 0,
         loaded: conversation !== null,
@@ -152,7 +182,7 @@ export function createChatTimeline(first: string | null = null): ChatTimeline {
         failed: prompts.filter((prompt) => prompt.state === 'failed')
           .map((prompt) => ({ id: prompt.id, text: promptText(prompt), message: PROMPT_NOT_TAKEN })),
         turn: open ? { state } : null,
-        activity: shown,
+        now: nowOf(conversation, open ? state : null),
         items,
       }
     },

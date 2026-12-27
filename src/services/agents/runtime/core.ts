@@ -7,6 +7,7 @@ import type { PatchHistory } from '@workspace/repository/runtime'
 import type { FlowContent, RelationRoleOf } from '@workspace/relations/contract'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
+import { RpcError } from '@kernel/rpc/contract'
 import { asObject } from '@kernel/state/contract'
 import { createJsonStateFile } from '@kernel/state/node'
 import type { Logger } from '@kernel/log/contract'
@@ -70,6 +71,9 @@ export interface AgentsCoreDeps {
   flushConnected?(panelId: string): Promise<void>
   /** What a panel gives as context, from its session. */
   panelContent(panelId: string): Promise<FlowContent | null>
+  /** Where clients can read a file a conversation shows (the workspace's
+   *  files: `readable`). */
+  readableFile(file: string | { name: string; bytes: Uint8Array }): Promise<string>
   /** The workspace's skills, for prompt context. */
   skills: PromptSkills
   /** Each panel type's relation role, for prompt context. */
@@ -109,8 +113,10 @@ export interface AgentTerminals extends AgentPanelSource {
   subagents(panelId: string): Promise<AgentSubagent[]>
   /** An image a message carries inside the session store. */
   image(panelId: string, id: string, subagentId?: string): Promise<AgentFilePreview | null>
-  /** A panel's agent completed a tool call (its hooks reported it). */
-  onStep(listener: (panelId: string, step: AgentStep) => void): () => void
+  /** A tool call of a panel's agent, or of `subagentId` it started, began,
+   *  went on in the background or ended: the step as it is now, known by its
+   *  id and start. */
+  onStep(listener: (panelId: string, step: AgentStep, subagentId?: string) => void): () => void
   /** The CLI replaced/cleared its visible conversation. */
   onConversationReset(listener: (panelId: string) => void): () => void
   /** Whether prompts are on their way to the panel's agent (prompts.ts). */
@@ -129,6 +135,8 @@ export interface AgentsCore extends AgentsBase {
   resolveCheckout(cwd: string | undefined): Promise<string>
   inspectHooks(cwd?: string): Promise<AgentHookAgentState[]>
   panel(panelId: string): PanelAgentState | null
+  /** Where a file the panel's conversation shows can be opened. */
+  openable(panelId: string, id: string, subagentId?: string): Promise<{ path: string }>
   /** Hands a prompt to the panel's prompts (prompts.ts): it goes out once
    *  the agent can take one. The caller checked that an agent is there. */
   send(panelId: string, prompt: string, attachments?: readonly string[]): AgentPrompt
@@ -178,8 +186,8 @@ export function createAgentsCore(deps: AgentsCoreDeps, createTerminals: (base: A
     isTrusted: () => deps.trust.isTrusted(),
     installed: deps.installed,
     ...deps.hookOptions,
-    onPost: ({ terminalId, agentId, pid }) =>
-      presence.notePost(terminalId, agentId, pid),
+    onPost: ({ terminalId, agentId, pid, sessionId, starts }) =>
+      presence.notePost(terminalId, agentId, pid, { id: sessionId, starts }),
     onChangeError: (error) => deps.log?.warn('could not capture agent edits', error),
   })
   const notifications = { publish: (event: NotificationEvent) => deps.notify(event) }
@@ -274,6 +282,12 @@ export function createAgentsCore(deps: AgentsCoreDeps, createTerminals: (base: A
     withdraw(panelId, promptId) {
       deps.trust.requireTrusted()
       return prompts.withdraw(panelId, promptId)
+    },
+    async openable(panelId, id, subagentId) {
+      const file = await conversations.file(panelId, id, subagentId)
+      if (!file) throw new RpcError('rejected', 'The conversation does not show this file any more.')
+      return { path: await deps.readableFile('path' in file ? file.path
+        : { name: `pasted.${file.type.replace(/^image\//, '').replace('jpeg', 'jpg')}`, bytes: file.bytes }) }
     },
     async interrupt(panelId) {
       deps.trust.requireTrusted()

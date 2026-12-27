@@ -1,5 +1,5 @@
-// Where an agent chat shows its steps (pure, for every client) (the tool calls its hooks reported):
-// each under the turn it ran in, a turn being a prompt and everything up to
+// Where an agent chat shows its steps, the tool calls its hooks reported (pure,
+// for every client): each under the turn it ran in, a turn being a prompt and everything up to
 // the next one. Steps are matched to turns by time, the same for every CLI.
 // A step shows before the turn's first reply dated after it, so steps sit
 // between the replies they came between; one no reply follows shows before
@@ -34,7 +34,8 @@ export function agentStepGroups(conversation: Pick<AgentConversation, 'status' |
     last = Math.max(last, timeOf(message.createdAt) ?? last)
     turns.push({ index, time: last })
   })
-  if (turns.length === 0) return []
+  // The store has no prompt yet, but the agent already works on one.
+  if (turns.length === 0) turns.push({ index: -1, time: -Infinity, ghost: Infinity })
 
   const stepsOf: AgentStep[][] = turns.map(() => [])
   for (const step of conversation.steps) {

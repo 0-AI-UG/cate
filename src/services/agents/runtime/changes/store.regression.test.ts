@@ -6,8 +6,8 @@ import os from 'node:os'
 import { createAgentHooks } from '../hooks/agentHooks'
 import { createAgentChangesStore } from './store'
 import { filterAgentChanges } from '../../contract'
-import type { AgentId, AgentToolCall } from '../../contract'
-import { agentStepOf } from '../steps'
+import type { AgentId, AgentToolUse } from '../../contract'
+import { agentStepWords } from '../steps'
 
 import type { StoredAgentChange } from './store'
 /** Stored records as the agents core resolves them: their panel. */
@@ -98,8 +98,8 @@ describe.each(adapters)('$id capture contract', (adapter) => {
   })
 
   if (adapter.start) it.skipIf(process.platform === 'win32')('runs the materialized stdin bridge through HTTP to durable capture', async () => {
-    const calls: Array<[string, AgentToolCall]> = []
-    hooks.onToolCall((terminalId, call) => calls.push([terminalId, call]))
+    const calls: Array<[string, AgentToolUse]> = []
+    hooks.onToolUse((terminalId, use) => { if (use.phase === 'end') calls.push([terminalId, use]) })
     const env = await hooks.envForPty('one', { PATH: process.env.PATH ?? '' })
     const endpoint = await hooks.endpoint()
     const bridge = (payload: unknown) => new Promise<void>((resolve, reject) => {
@@ -112,7 +112,7 @@ describe.each(adapters)('$id capture contract', (adapter) => {
     await bridge(adapter.wrap(input, {}, 'bridge-session', 'bridge-call'))
     expect((await hooks.listChanges('/repo')).flatMap((record) => record.files)).toMatchObject([{ path: 'bridge.ts', additions: 1, deletions: 1 }])
     // The same call is the panel's chat step, named by the file.
-    expect(calls.map(([terminalId, call]) => [terminalId, agentStepOf(call, '/repo', 't')])).toEqual([['one', { tool: 'Edit', subject: 'bridge.ts', at: 't' }]])
+    expect(calls.map(([terminalId, call]) => [terminalId, agentStepWords({ name: call.name!, input: call.input, output: call.result }, '/repo')])).toEqual([['one', { tool: 'Edit', subject: 'bridge.ts' }]])
   })
 })
 
@@ -131,13 +131,14 @@ it('executes the generated OpenCode plugin and gives a subagent\'s writes to its
     await bridge.event({ event: { type: 'message.part.updated', properties: { part: { sessionID: 'child', type: 'tool', tool: 'bash', callID: 'refused', state: { status: 'error', input: { command: 'rm -rf build' }, error: 'The user rejected permission to use this specific tool call.' } } } } });
     ${status('idle')}
   `
-  const calls: AgentToolCall[] = []
-  hooks.onToolCall((_terminalId, call) => calls.push(call))
+  const calls: AgentToolUse[] = []
+  hooks.onToolUse((_terminalId, use) => calls.push(use))
   patches.push(patch('plugin.ts'))
   await new Promise<void>((resolve, reject) => execFile(process.execPath, ['--input-type=module', '-e', script], { env, timeout: 10000 }, (error) => error ? reject(error) : resolve()))
   await expect.poll(async () => filterAgentChanges(shown(await hooks.listChanges('/repo')), { sessionId: 'parent' }))
     .toMatchObject([{ agentId: 'opencode', sessionId: 'parent', files: [{ path: 'plugin.ts', additions: 1, deletions: 1 }] }])
-  // Steps are the calls that ran: not one still running, nor an errored one
+  // The steps that ran: not one still running, nor an errored one
   // (OpenCode's refused calls are errored parts).
-  expect(calls.map((call) => agentStepOf(call, '/repo', 't').subject)).toEqual(['plugin.ts'])
+  const ran = calls.filter(({ phase, failed }) => phase === 'end' && !failed)
+  expect(ran.map((call) => agentStepWords({ name: call.name!, input: call.input, output: call.result }, '/repo').subject)).toEqual(['plugin.ts'])
 })

@@ -22,6 +22,7 @@ export const NATIVE_HOOK_KINDS: Record<string, AgentHookEventKind | 'stored-edit
   PermissionDenied: 'turn-resume',
   'permission.replied': 'turn-resume',
   Stop: 'turn-end', StopFailure: 'turn-end', Interrupt: 'turn-end',
+  SubagentStart: 'activity', SubagentStop: 'activity',
   PreCompact: 'activity', PostCompact: 'activity', 'session.error': 'activity', 'session.compacted': 'activity',
   'message.updated': 'activity', // Only an aborted message's.
   'question.asked': 'permission-wait', 'question.replied': 'turn-resume', 'question.rejected': 'turn-resume',
@@ -40,7 +41,7 @@ export const PI_MANUAL_COMPACTION_CASES = [
 /** What only agentStates.itest.ts drives, which reads the chat against the
  *  screen; these count for the hook coverage too. */
 export const AGENT_STATE_HOOKS: Record<AgentId, string[]> = {
-  'claude-code': ['PreCompact', 'PostCompact', 'Interrupt', 'PreToolUse', 'StopFailure'],
+  'claude-code': ['PreCompact', 'PostCompact', 'Interrupt', 'PreToolUse', 'StopFailure', 'SubagentStart', 'SubagentStop'],
   codex: ['PreCompact', 'PostCompact', 'Interrupt', 'PreToolUse'],
   opencode: ['question.asked', 'question.replied', 'question.rejected', 'session.error', 'session.compacted', 'message.updated'],
   pi: ['tool_execution_start'],

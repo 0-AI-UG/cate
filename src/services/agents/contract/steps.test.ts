@@ -3,7 +3,7 @@ import type { AgentConversation, AgentStep } from './conversation'
 import { agentStepGroups } from './steps'
 
 const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString()
-const step = (tool: string, second: number): AgentStep => ({ tool, at: at(second) })
+const step = (tool: string, second: number): AgentStep => ({ id: `${tool}${second}`, state: 'done', tool, at: at(second) })
 
 function conversation(overrides: Partial<AgentConversation>): AgentConversation {
   return { generation: 0, status: 'waitingForInput', canReceivePrompt: true, messages: [], steps: [], stepsSince: at(0), prompts: [], ...overrides }

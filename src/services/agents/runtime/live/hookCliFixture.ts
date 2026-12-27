@@ -14,7 +14,7 @@ const OPENCODE_DEPENDENCIES = process.env.CATE_OPENCODE_HOOK_DEPS
 export function relocatedStore(agentId: AgentId, env: Record<string, string>): [string, string] | null {
   switch (agentId) {
     case 'claude-code': return ['.claude/projects', path.join(env.CLAUDE_CONFIG_DIR, 'projects')]
-    case 'codex': return ['.codex/sessions', path.join(env.CODEX_HOME, 'sessions')]
+    case 'codex': return ['.codex', env.CODEX_HOME] // Its thread index is beside the sessions.
     case 'pi': return ['.pi/agent/sessions', path.join(env.PI_CODING_AGENT_DIR, 'sessions')]
     case 'opencode': return ['.local/share/opencode', path.join(env.XDG_DATA_HOME, 'opencode')]
   }

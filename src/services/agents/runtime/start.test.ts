@@ -33,6 +33,7 @@ beforeEach(() => {
     installed: () => true,
     settings: { agentHookInjection: () => hookConfig },
     panelContent: async () => null, skills: { automatic: () => [], mark: () => '', reference: async () => ({ description: '', path: null }) }, relationRole: () => undefined,
+    readableFile: async (file) => typeof file === 'string' ? file : file.name,
     hostsAgent: () => false,
     document: {
       panel: (id) => panels.find((panel) => panel.id === id),

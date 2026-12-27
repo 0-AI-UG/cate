@@ -18,7 +18,8 @@ const SHARED_TOOLS: Readonly<Record<string, string>> = {
 
 export function toolName(name: string): string {
   const own = name.trim()
-  const key = own.toLowerCase()
+  // Codex puts the group before the name of a tool of one.
+  const key = own.toLowerCase().replace(/^collaboration[._]*/, '')
   return Object.hasOwn(SHARED_TOOLS, key) ? SHARED_TOOLS[key] : own || 'Tool'
 }
 
@@ -45,6 +46,38 @@ export function toolSubject(input: unknown): string | undefined {
   const line = (typeof input === 'string' ? input : fieldOf(input, SUBJECT_FIELDS))?.trim().split('\n')[0]?.trim()
   if (!line) return undefined
   return line.length > MAX_SUBJECT ? `${line.slice(0, MAX_SUBJECT - 1)}…` : line
+}
+
+/** The start or the end of a long text. */
+const clipped = (text: string, max: number, keep: 'start' | 'end' = 'start'): string =>
+  text.length <= max ? text : keep === 'start' ? `${text.slice(0, max - 1)}…` : `…${text.slice(1 - max)}`
+
+const MAX_DETAIL = 2_000
+const MAX_OUTPUT = 1_200
+const MAX_FIELDS = 400
+
+/** What a call was asked beyond its subject: why, in the CLI's words, and the
+ *  whole command or task. A tool Cate knows nothing about shows its input. */
+export function toolDetail(name: string, input: unknown): { description?: string; detail?: string } {
+  const subject = toolSubject(input)
+  const command = fieldOf(input, COMMAND_FIELDS)?.trim()
+  const said = command && !command.startsWith('*** Begin Patch') ? fieldOf(input, ['description'])?.trim() : undefined
+  const task = toolName(name) === 'Agent' ? fieldOf(input, ['prompt', 'message', 'task'])?.trim() : undefined
+  const fields = input && typeof input === 'object' && Object.keys(input).length > 0 ? JSON.stringify(input) : undefined
+  const whole = command ?? task ?? (subject === undefined && fields ? clipped(fields, MAX_FIELDS) : undefined)
+  return {
+    ...(said ? { description: clipped(said.split('\n')[0], MAX_SUBJECT) } : {}),
+    ...(whole && whole !== subject ? { detail: clipped(whole, MAX_DETAIL) } : {}),
+  }
+}
+
+// eslint-disable-next-line no-control-regex
+const ESCAPES = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g
+
+/** A result as a chat shows it: its end, where the outcome is. */
+export function toolOutput(output: string | undefined): string | undefined {
+  const text = output?.replace(ESCAPES, '').replace(/\r\n?/g, '\n').trim()
+  return text ? clipped(text, MAX_OUTPUT, 'end') : undefined
 }
 
 /** What an agent asks to do: the command it wants to run, else the tool and

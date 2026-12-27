@@ -174,7 +174,7 @@ describe('mobile actions', () => {
         prompts: [],
       } })
       expect(events.at(-1)).toEqual({
-        kind: 'chat', generation: 0, loaded: true, status: 'waitingForInput', canReceivePrompt: true, queued: [], failed: [], turn: null, activity: null, from: 0, earlier: false,
+        kind: 'chat', generation: 0, loaded: true, status: 'waitingForInput', canReceivePrompt: true, queued: [], failed: [], turn: null, now: null, from: 0, earlier: false,
         items: [
           { kind: 'prompt', id: 'm0', text: 'Say hi', sent: true },
           { kind: 'reply', id: 'm1', text: 'Hi.' },
@@ -192,12 +192,12 @@ describe('mobile actions', () => {
         status: 'running', canReceivePrompt: false, prompts: [], from: 2, messages: [{ role: 'user', text: 'go', createdAt: '2026-01-01T00:00:02.000Z' }],
       } })
       expect(events.at(-1)).toEqual({
-        kind: 'chat', generation: 0, loaded: true, status: 'running', canReceivePrompt: false, queued: [], failed: [], turn: { state: 'working' }, activity: null, from: 2, earlier: false,
+        kind: 'chat', generation: 0, loaded: true, status: 'running', canReceivePrompt: false, queued: [], failed: [], turn: { state: 'working' }, now: { kind: 'thinking', text: 'Thinking' }, from: 2, earlier: false,
         items: [{ kind: 'prompt', id: 'm2', text: 'go', sent: true }],
       })
 
       // A step of the running turn shows at its end.
-      const step = { tool: 'Bash', subject: 'npm test', at: '2026-01-01T00:00:05.000Z' }
+      const step = { id: 'c', state: 'done' as const, tool: 'Bash', subject: 'npm test', at: '2026-01-01T00:00:05.000Z' }
       conversation.emit({ kind: 'change', rev: 3, change: { stepsFrom: 0, steps: [step] } })
       expect(events.at(-1)).toMatchObject({ from: 3, items: [{ kind: 'steps', id: 's3', steps: [step], ghost: false }] })
 

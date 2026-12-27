@@ -78,8 +78,8 @@ final class AgentConversation {
     private(set) var failed: [OutgoingPrompt] = []
     /// The turn in progress; nil between turns.
     private(set) var turn: ChatTurn?
-    /// What the agent does in the turn, or how the last one ended.
-    private(set) var activity: ChatActivity?
+    /// What happens at this moment; nil when nothing does.
+    private(set) var now: ChatNow?
     /// The runtime's conversation came in (what shows before may be cached).
     private(set) var loaded = false
     @ObservationIgnored let viewId = UUID().uuidString
@@ -118,7 +118,7 @@ final class AgentConversation {
         followedAt = Date()
         cacheKey = [workspaceId, panelId, subagentId].compactMap(\.self).joined(separator: "-")
         if items.isEmpty, let cached = ChatCache.load(cacheKey) {
-            items = cached.compactMap { Item($0, live: false) }
+            items = cached.compactMap { Item($0.kept, live: false) }
         }
         if let pending, items.isEmpty, let item = Item(ChatItemData(kind: "prompt", id: "m0", text: pending, sent: false, steps: nil, ghost: nil), live: true) {
             items = [item]
@@ -156,7 +156,7 @@ final class AgentConversation {
         if queued != event.queued { queued = event.queued }
         if failed != event.failed { failed = event.failed }
         if turn != event.turn { turn = event.turn }
-        if activity != event.activity { activity = event.activity }
+        if now != event.now { now = event.now }
         if earlier != event.earlier { earlier = event.earlier }
         // While it is not read, the items are the prompt on its way at most:
         // what is cached stays.
@@ -217,16 +217,37 @@ final class AgentConversation {
                 ChatItemData(kind: "prompt", id: "m40", text: "What is wrong in these?", sent: true, steps: nil, ghost: nil, files: ["fixture:photo", "fixture:display"]),
                 ChatItemData(kind: "subagents", id: "a41", text: nil, sent: nil, steps: nil, ghost: nil, subagents: [
                     Subagent(id: "one", title: "Find the layout bug", kind: "Explore", finished: true),
-                    Subagent(id: "two", title: "Check the other screens", kind: "general-purpose", finished: false),
+                    Subagent(id: "two", title: "Check the other screens", kind: "general-purpose", finished: false, doing: "Bash · npm run build:mobile"),
                 ]),
                 ChatItemData(kind: "steps", id: "s41", text: nil, sent: nil, steps: [AgentStep(tool: "Read", subject: "shot.png", file: "fixture:photo", at: "")], ghost: false),
-                ChatItemData(kind: "steps", id: "s42", text: nil, sent: nil, steps: (1...12).map { AgentStep(tool: "Bash", subject: "npm run check-\($0)", file: nil, at: "") }, ghost: false),
+                ChatItemData(kind: "steps", id: "s42", text: nil, sent: nil, steps: (1...12).map {
+                    AgentStep(id: "\($0)", tool: "Bash", subject: "npm run check-\($0)", at: "2026-01-01T00:00:00Z", state: $0 == 3 ? "failed" : "done",
+                              description: "Check part \($0)", detail: "npm run check-\($0)\nnpm run lint", output: "All good", endedAt: "2026-01-01T00:01:12Z")
+                } + [AgentStep(id: "run", tool: "Bash", subject: "npm run dev", at: ISO8601DateFormatter().string(from: .now), state: "running", background: true, description: "Start the dev server")], ghost: false),
                 ChatItemData(kind: "reply", id: "m41", text: "The header overlaps the list.", sent: nil, steps: nil, ghost: nil, files: ["fixture:plan.md", "fixture:page.html"]),
             ]
         }
-        apply(ChatEvent(kind: "chat", generation: 0, from: 0, earlier: start > 0, loaded: true, status: "waitingForInput", canReceivePrompt: true, queued: [], failed: [], turn: nil, items: rows))
+        apply(ChatEvent(kind: "chat", generation: 0, from: 0, earlier: start > 0, loaded: true, status: "waitingForInput", canReceivePrompt: true, queued: [], failed: [], turn: nil,
+                         now: ProcessInfo.processInfo.arguments.contains("--chat-media-fixture") ? ChatNow(kind: "background", text: "1 agent and 1 command running in background", since: ISO8601DateFormatter().string(from: .now)) : nil, items: rows))
     }
     #endif
+}
+
+private extension ChatItemData {
+    /// As a kept chat shows it: what ran then may have ended since, so nothing
+    /// is said to run until the runtime says so.
+    var kept: ChatItemData {
+        ChatItemData(kind: kind, id: id, text: text, sent: sent, steps: steps?.map { step in
+            var step = step
+            if step.running { step.state = nil }
+            return step
+        }, ghost: ghost, createdAt: createdAt, files: files, subagents: subagents?.map { subagent in
+            var subagent = subagent
+            if subagent.finished == false { subagent.finished = nil }
+            subagent.doing = nil
+            return subagent
+        })
+    }
 }
 
 /// The chats last shown, by workspace and panel: in memory, and on disk for

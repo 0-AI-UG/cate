@@ -6,7 +6,7 @@ const at = (second: number): string => new Date(Date.UTC(2026, 0, 1, 0, 0, secon
 const messages = (count: number): AgentConversationMessage[] => Array.from({ length: count }, (_, i) => ({
   role: i % 4 === 0 ? 'user' : 'assistant', text: `message ${i}`, createdAt: at(i * 10),
 }))
-const steps = (count: number) => Array.from({ length: count }, (_, i) => ({ tool: 'Bash', subject: `step ${i}`, at: at(i * 10 + 5) }))
+const steps = (count: number) => Array.from({ length: count }, (_, i) => ({ id: `c${i}`, state: 'done' as const, tool: 'Bash', subject: `step ${i}`, at: at(i * 10 + 5) }))
 const conversation = (patch: Partial<AgentConversation> = {}): AgentConversation => ({
   generation: 0, status: 'running', canReceivePrompt: false, messages: messages(40), steps: steps(40), stepsSince: at(0), prompts: [], ...patch,
 })

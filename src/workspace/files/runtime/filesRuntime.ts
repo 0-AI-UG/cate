@@ -5,6 +5,7 @@
 
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { createHash, randomUUID } from 'node:crypto'
 import { RpcError } from '@kernel/rpc/contract'
 import type { CapabilityImpl, StreamSink } from '@kernel/rpc/runtime'
 import { KeyedLock } from '@kernel/state/contract'
@@ -32,7 +33,7 @@ import {
   type fileCapability,
   type searchCapability,
 } from '../contract'
-import { createPathScope, type PathScope } from './pathScope'
+import { createPathScope, realpathAllowingMissing, type PathScope } from './pathScope'
 import { createWatchPool, type WatchPool, type WatchPoolDeps } from './watchPool'
 import { createBufferService, type BufferService } from './buffers'
 import { ByteInput } from './byteInput'
@@ -99,6 +100,10 @@ export interface FilesRuntime {
   downloadsDir(): string
   /** Where screenshots are stored. */
   screenshotsDir(): string
+  /** Where clients can read a file the runtime decided to show them: `file`
+   *  itself in the workspace, else a copy in the workspace's data. The same
+   *  file, or bytes, is kept once. */
+  readable(file: string | { name: string; bytes: Uint8Array }): Promise<string>
   setExclusions(names: readonly string[]): Promise<void>
   dispose(): Promise<void>
 }
@@ -253,6 +258,30 @@ export function createFilesRuntime(deps: FilesRuntimeDeps): FilesRuntime {
     },
     downloadsDir: () => deps.dataPaths.downloads,
     screenshotsDir: () => deps.dataPaths.screenshots,
+    async readable(file) {
+      const name = path.basename(typeof file === 'string' ? file : file.name)
+      const info = typeof file === 'string' ? await fs.stat(file).catch(() => null) : null
+      if (typeof file === 'string') {
+        if (!info?.isFile()) throw new RpcError('rejected', `${name} is no longer there.`)
+        if (paths.contains(await realpathAllowingMissing(file))) return file
+      }
+      const key = createHash('sha256').update(typeof file === 'string' ? `${file}\0${info!.mtimeMs}\0${info!.size}` : file.bytes).digest('hex').slice(0, 16)
+      const dir = deps.dataPaths.screenshots
+      const target = path.join(dir, `${key}-${name}`)
+      if (await fs.stat(target).then(() => true, () => false)) return target
+      await fs.mkdir(dir, { recursive: true })
+      // Whole or not there: another client may open it at the same time.
+      const partial = `${target}.${randomUUID()}.partial`
+      try {
+        if (typeof file === 'string') await fs.copyFile(file, partial)
+        else await fs.writeFile(partial, file.bytes)
+        await fs.rename(partial, target)
+      } catch (error) {
+        await fs.rm(partial, { force: true })
+        throw error
+      }
+      return target
+    },
     async setExclusions(names) {
       exclusions.clear()
       for (const name of names) exclusions.add(name)

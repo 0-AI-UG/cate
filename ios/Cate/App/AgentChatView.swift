@@ -181,37 +181,14 @@ struct AgentChatView: View {
         if connected, agent?.needsYou == true { return nil }
         if connected, let turn = conversation?.turn, alive(agent) {
             if interrupting { return .stopping }
-            return busy(turn, conversation?.activity)
+            return conversation?.now.map(TailContent.init) ?? .waiting(turn.state == "starting" ? "Starting" : "Thinking")
         }
         if connected, sending { return .waiting("Sending") }
         // Started here and not heard from yet: it is on its way.
         if connected, startedAt != nil, conversation?.loaded != true { return .waiting("Starting") }
-        if connected, let ended = conversation?.activity.flatMap(ending) { return .note(ended) }
-        return note(workspace, agent, panel).map { .note($0) }
-    }
-
-    /// What the agent does while its turn runs.
-    private func busy(_ turn: ChatTurn, _ activity: ChatActivity?) -> TailContent {
-        switch activity?.kind {
-        case "tool":
-            return .step([activity?.tool, activity?.subject].compactMap(\.self).joined(separator: " · "))
-        case "compacting":
-            return .waiting("Compacting context")
-        default:
-            return .waiting(turn.state == "starting" ? "Starting" : turn.state == "sending" ? "Sending" : "Thinking")
-        }
-    }
-
-    /// How the last turn ended, when it did not just finish.
-    private func ending(_ activity: ChatActivity) -> String? {
-        switch activity.kind {
-        case "failed":
-            return activity.message ?? "The turn failed."
-        case "interrupted":
-            return "Interrupted"
-        default:
-            return nil
-        }
+        let gone = note(workspace, agent, panel)
+        if connected, let now = conversation?.now, conversation?.turn == nil, !now.busy || gone == nil { return TailContent(now) }
+        return gone.map { .note($0) }
     }
 
     /// The agent can still answer: it is there, or one started here has
@@ -639,7 +616,7 @@ struct AgentChatScrollFixtureList: View {
     let attachments: ComposerAttachments
 
     var body: some View {
-        ConversationList(conversation: conversation, starting: nil, tail: nil, startFailure: nil,
+        ConversationList(conversation: conversation, starting: nil, tail: conversation.now.map(TailContent.init), startFailure: nil,
                          attention: nil, workspaceId: "scroll-fixture", input: input, attachments: attachments)
     }
 }
@@ -662,7 +639,7 @@ struct SubagentChatView: View {
 
     var body: some View {
         let loading = !conversation.loaded && conversation.items.isEmpty
-        ConversationList(conversation: conversation, starting: nil, tail: conversation.working ? .waiting() : nil, startFailure: nil,
+        ConversationList(conversation: conversation, starting: nil, tail: conversation.now.map(TailContent.init), startFailure: nil,
                          attention: nil, workspaceId: route.workspaceId, input: input, attachments: attachments)
             .overlay { DelayedSpinner(active: loading) }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

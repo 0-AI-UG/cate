@@ -6,7 +6,7 @@ import { createChatTimeline } from './chatTimeline'
 const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString()
 const user = (text: string, second: number): AgentConversationMessage => ({ role: 'user', text, createdAt: at(second) })
 const reply = (text: string, second: number): AgentConversationMessage => ({ role: 'assistant', text, createdAt: at(second) })
-const step = (tool: string, second: number): AgentStep => ({ tool, at: at(second) })
+const step = (tool: string, second: number): AgentStep => ({ id: `${tool}${second}`, state: 'done', tool, at: at(second) })
 const prompt = (id: string, text: string, state: AgentPrompt['state'], attachments: string[] = []): AgentPrompt => ({ id, text, attachments, state })
 
 function chat(status: AgentStatus | null, messages: AgentConversationMessage[], extra: Partial<AgentConversation> = {}): AgentConversation {
@@ -130,15 +130,38 @@ describe('chat timeline', () => {
       { kind: 'steps', id: 's1', steps: [step('Read', 2), step('Bash', 3)], ghost: false },
     ])
     // Steps are what it did: what it does now is the runtime's to say.
-    expect(view).toMatchObject({ turn: { state: 'working' }, activity: null })
+    expect(view).toMatchObject({ turn: { state: 'working' }, now: { kind: 'thinking' } })
     const activity = { kind: 'tool' as const, tool: 'Bash', subject: 'npm test' }
-    expect(timeline.update(chat('running', [user('go', 1)], { activity })).activity).toEqual(activity)
+    expect(timeline.update(chat('running', [user('go', 1)], { activity })).now).toEqual({ kind: 'tool', text: 'Bash · npm test' })
     // How a turn ended shows between turns only, and not once a prompt is on its way.
     const interrupted = { kind: 'interrupted' as const }
-    expect(timeline.update(chat('running', [user('go', 1)], { activity: interrupted })).activity).toBeNull()
-    expect(timeline.update(chat('waitingForInput', [user('go', 1)], { activity: interrupted })).activity).toEqual(interrupted)
+    expect(timeline.update(chat('running', [user('go', 1)], { activity: interrupted })).now).toEqual({ kind: 'thinking', text: 'Thinking' })
+    expect(timeline.update(chat('waitingForInput', [user('go', 1)], { activity: interrupted })).now).toEqual({ kind: 'interrupted', text: 'Interrupted' })
     expect(timeline.update(chat('waitingForInput', [user('go', 1)], { activity: interrupted, prompts: [prompt('b', 'on', 'sending')] })))
-      .toMatchObject({ turn: { state: 'sending' }, activity: null })
+      .toMatchObject({ turn: { state: 'sending' }, now: { kind: 'sending' } })
+  })
+
+  it('shows a step under its prompt, also when the CLI records the prompt after the step', () => {
+    const timeline = createChatTimeline()
+    const ran = step('Bash', 2)
+    const kinds = (messages: AgentConversationMessage[], steps: AgentStep[]) => timeline.update(chat('running', messages, { steps })).items.map(({ kind }) => kind)
+    expect(kinds([], [ran])).toEqual(['steps'])
+    expect(kinds([user('one', 1)], [ran])).toEqual(['prompt', 'steps'])
+    const again = step('Read', 6)
+    kinds([user('one', 1), reply('done', 3)], [ran, again])
+    expect(kinds([user('one', 1), reply('done', 3), user('two', 5)], [ran, again])).toEqual(['prompt', 'steps', 'reply', 'prompt', 'steps'])
+  })
+
+  it('says what runs beside the turn, how many, and what more a turn runs', () => {
+    const now = (status: AgentStatus, extra: Partial<AgentConversation>) => createChatTimeline().update(chat(status, [user('go', 1)], extra)).now
+    const work = (id: string, kind: 'command' | 'agent') => ({ id, kind, title: id, startedAt: at(2) })
+    expect(now('waitingForInput', { background: [work('build', 'command')] })).toEqual({ kind: 'background', text: 'Running in background · build', since: at(2) })
+    expect(now('waitingForInput', { background: [work('a', 'agent'), work('b', 'agent'), work('c', 'command')] })?.text).toBe('2 agents and 1 command running in background')
+    expect(now('waitingForInput', { background: [work('a', 'agent')], activity: { kind: 'asking', message: 'rm -rf build' } })).toEqual({ kind: 'asking', text: 'rm -rf build' })
+    expect(now('waitingForInput', { background: [work('a', 'agent')], activity: { kind: 'interrupted' } })?.text).toBe('Interrupted. Agent working · a')
+    const running = (id: string, second: number): AgentStep => ({ id, state: 'running', tool: 'Bash', subject: id, description: `Do ${id}`, at: at(second) })
+    expect(now('running', { steps: [running('one', 2), running('two', 3)], activity: { kind: 'tool', tool: 'Bash', subject: 'two' } }))
+      .toEqual({ kind: 'tool', text: 'Bash · Do two (+1)', since: at(3) })
   })
 
   it('leaves steps on screen where they are when a message dated before them is read late', () => {
