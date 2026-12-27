@@ -4,14 +4,17 @@
 //! push is dropped and the device sees the state when it next connects.
 
 use cate_foundation::{JsonStore, StoreError};
+use cate_model::PanelId;
+use cate_protocol::agent_notices::{AGENT_WAIT_SETTLE, AgentNotice, AgentNotices};
 pub use cate_protocol::push::ConnectPush;
 use cate_protocol::push::{
     ConnectPushResult, PushBlocked, PushMessage, PushStatus, PushWorkspace, decode_push_key,
     push_collapse_id, valid_push_target,
 };
-use cate_transport::push::seal_push;
+use cate_transport::{Rendezvous, push::seal_push};
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeMap,
     future::Future,
     path::Path,
     sync::{Arc, Mutex},
@@ -19,6 +22,7 @@ use std::{
 
 const MAX_TARGETS: usize = 128;
 const MAX_BYTES: usize = 256 * 1024;
+const SEND: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// What the push service answered for one push.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,14 +53,94 @@ pub trait PushSender: Send + Sync {
 }
 
 /// No Cate Connect sender is composed yet, so pushes report Cate Connect off.
-pub(crate) enum NoSender {}
+/// Pushes through the Cate Connect this machine is registered with.
+pub(crate) struct ConnectSender {
+    service: Rendezvous,
+    /// The service said it sends pushes.
+    sends: bool,
+}
 
-impl PushSender for NoSender {
-    fn available(&self) -> bool {
-        match *self {}
+impl ConnectSender {
+    pub(crate) fn new(service: Rendezvous, sends: bool) -> Self {
+        Self { service, sends }
     }
-    async fn push(&self, _: ConnectPush) -> PushDelivery {
-        match *self {}
+}
+
+impl PushSender for ConnectSender {
+    fn available(&self) -> bool {
+        self.sends
+    }
+    async fn push(&self, push: ConnectPush) -> PushDelivery {
+        let deadline = tokio::time::Instant::now() + SEND;
+        self.service
+            .push(push, deadline)
+            .await
+            .map_or(PushDelivery::Unavailable, PushDelivery::from)
+    }
+}
+
+/// Pushes the agents' wishes for the person, as the clients would show them
+/// (Electron sends each to every registered device).
+pub(crate) async fn follow_agents(
+    trust: crate::TrustHandle,
+    sessions: crate::TerminalSessions,
+    network: crate::direct_network::DirectNetwork,
+    workspace: PushWorkspace,
+) {
+    let Ok(mut activity) = trust.agent_activity() else {
+        return;
+    };
+    let mut notices = AgentNotices::new(activity.cursor.epoch.clone());
+    // Waits settle first, so one the agent ends itself is not pushed.
+    let mut waiting: BTreeMap<PanelId, (tokio::time::Instant, AgentNotice)> = BTreeMap::new();
+    loop {
+        if let Ok(catalog) = sessions.catalog() {
+            let news = notices.observe(&activity, &catalog);
+            for panel in news.cancelled {
+                waiting.remove(&panel);
+            }
+            let due = tokio::time::Instant::now() + AGENT_WAIT_SETTLE;
+            for notice in news.notices {
+                waiting.insert(notice.panel.clone(), (due, notice));
+            }
+        }
+        let poll = trust.poll_agent_activity(activity.cursor.clone());
+        tokio::pin!(poll);
+        activity = loop {
+            let due = waiting.values().map(|(due, _)| *due).min();
+            tokio::select! {
+                changed = &mut poll => match changed {
+                    Ok(changed) => break changed,
+                    Err(_) => return,
+                },
+                () = tokio::time::sleep_until(due.unwrap_or_else(tokio::time::Instant::now)),
+                    if due.is_some() =>
+                {
+                    let now = tokio::time::Instant::now();
+                    let ready: Vec<_> = waiting
+                        .iter()
+                        .filter(|(_, (due, _))| *due <= now)
+                        .map(|(panel, _)| panel.clone())
+                        .collect();
+                    for panel in ready {
+                        let Some((_, notice)) = waiting.remove(&panel) else {
+                            continue;
+                        };
+                        let Some(push) = network.push() else {
+                            continue;
+                        };
+                        let event = PushEvent {
+                            kind: notice.kind.event().to_owned(),
+                            panel_id: Some(panel.as_str().to_owned()),
+                            title: notice.title,
+                            body: notice.body,
+                        };
+                        push.notify(&workspace, &event, network.push_sender().as_ref())
+                            .await;
+                    }
+                }
+            }
+        };
     }
 }
 
@@ -221,9 +305,24 @@ impl PushService {
             &event.title,
             &event.body,
         );
-        let collapse_id =
-            push_collapse_id(&workspace.id, event.panel_id.as_deref(), (self.clock)());
+        // Workspaces of two machines may have panels of the same id.
+        let collapse_id = push_collapse_id(
+            &format!("{}.{}", self.machine_id, workspace.id),
+            event.panel_id.as_deref(),
+            (self.clock)(),
+        );
         for entry in targets {
+            // One removed while the others were sent to gets nothing more.
+            let registered = self
+                .state
+                .lock()
+                .expect("push state")
+                .file
+                .targets
+                .contains(&entry);
+            if !registered {
+                continue;
+            }
             let Some(sealed) =
                 decode_push_key(&entry.key).and_then(|key| seal_push(&key, &message))
             else {
@@ -363,8 +462,14 @@ mod tests {
                 .map(|push| (push.target.as_str(), push.collapse_id.as_str()))
                 .collect::<Vec<_>>(),
             [
-                (target("cd").as_str(), "aaaaaaaaaaaaaaaa.claude"),
-                (target("cd").as_str(), "aaaaaaaaaaaaaaaa.notice.5"),
+                (
+                    target("cd").as_str(),
+                    "bbbbbbbbbbbbbbbb.aaaaaaaaaaaaaaaa.claude"
+                ),
+                (
+                    target("cd").as_str(),
+                    "bbbbbbbbbbbbbbbb.aaaaaaaaaaaaaaaa.notice.5"
+                ),
             ]
         );
         assert_eq!(
@@ -447,5 +552,47 @@ mod tests {
             Err(PushRegistrationError::InvalidKey)
         ));
         assert!(!directory.root().join("push.json").exists());
+    }
+
+    /// Removes the second device while the first push goes out.
+    struct Revoking {
+        push: PushService,
+        sent: Mutex<usize>,
+    }
+
+    impl PushSender for Revoking {
+        fn available(&self) -> bool {
+            true
+        }
+        async fn push(&self, _: ConnectPush) -> PushDelivery {
+            *self.sent.lock().unwrap() += 1;
+            self.push.forget_device("second").unwrap();
+            PushDelivery::Sent
+        }
+    }
+
+    #[tokio::test]
+    async fn a_device_removed_while_pushes_go_out_gets_none() {
+        let directory = cate_test_support::TestRun::new().unwrap();
+        let push = service(directory.root());
+        let sender = Revoking {
+            push: push.clone(),
+            sent: Mutex::new(0),
+        };
+        let key = encode_push_key(&KEY);
+        for (device, token) in [("first", "ab"), ("second", "cd")] {
+            push.register(device, &target(token), &key, Some(&sender))
+                .unwrap();
+        }
+        let event = PushEvent {
+            kind: "agent.needsInput".into(),
+            panel_id: Some("claude".into()),
+            title: "t".into(),
+            body: "b".into(),
+        };
+        push.notify(&workspace(), &event, Some(&sender)).await;
+        push.notify(&workspace(), &event, Some(&sender)).await;
+        // Only the first, once for each event.
+        assert_eq!(*sender.sent.lock().unwrap(), 2);
     }
 }

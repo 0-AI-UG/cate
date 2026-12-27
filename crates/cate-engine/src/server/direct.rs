@@ -156,6 +156,14 @@ impl DirectRuntimeAccess {
         )
     }
 
+    /// What pushes go out through; none unless access is by Cate Connect.
+    pub(crate) fn push_sender(&self) -> Option<crate::push::ConnectSender> {
+        let policy = self.policy.upgrade()?;
+        let published = policy.published.borrow();
+        let service = published.service.clone()?;
+        Some(crate::push::ConnectSender::new(service, published.push))
+    }
+
     /// How this listener stands with the service it is advertised at.
     pub(crate) fn connect_state(&self) -> ConnectState {
         self.policy

@@ -1,4 +1,4 @@
-use crate::{DirectRuntimeAccess, PushRegistrationError, PushService, push::NoSender};
+use crate::{DirectRuntimeAccess, PushRegistrationError, PushService};
 use cate_model::EpochId;
 use cate_protocol::{
     Reply, RpcError, RpcErrorCode, RpcMethod, pairing::parse_direct_device_key, runtime_rpc as rpc,
@@ -112,12 +112,15 @@ impl DirectAccessService {
                 Ok(rpc::RevokeDirectDevice::reply(&changed).expect("Direct revocation serializes"))
             }
             rpc::Call::DevicePushStatus(()) => {
-                let status = self.push(|push, device| Ok(push.status(device, NO_SENDER)))?;
+                let sender = self.network.push_sender();
+                let status =
+                    self.push(move |push, device| Ok(push.status(device, sender.as_ref())))?;
                 Ok(rpc::DevicePushStatus::reply(&status.await?).expect("push status serializes"))
             }
             rpc::Call::RegisterDevicePush(request) => {
+                let sender = self.network.push_sender();
                 let status = self.push(move |push, device| {
-                    push.register(device, &request.target, &request.key, NO_SENDER)
+                    push.register(device, &request.target, &request.key, sender.as_ref())
                         .map_err(|cause| match cause {
                             PushRegistrationError::InvalidTarget => {
                                 error(RpcErrorCode::InvalidRequest, "invalid push target")
@@ -135,8 +138,9 @@ impl DirectAccessService {
                 Ok(rpc::RegisterDevicePush::reply(&status.await?).expect("push status serializes"))
             }
             rpc::Call::UnregisterDevicePush(()) => {
-                let status = self.push(|push, device| {
-                    push.unregister(device, NO_SENDER)
+                let sender = self.network.push_sender();
+                let status = self.push(move |push, device| {
+                    push.unregister(device, sender.as_ref())
                         .map_err(|_| push_store_failed())
                 })?;
                 Ok(rpc::UnregisterDevicePush::reply(&status.await?)
@@ -183,8 +187,6 @@ impl DirectAccessService {
             .ok_or_else(|| error(RpcErrorCode::Gone, "Direct access is disabled"))
     }
 }
-
-const NO_SENDER: Option<&NoSender> = None;
 
 fn push_store_failed() -> RpcError {
     error(RpcErrorCode::Internal, "push registrations are unavailable")

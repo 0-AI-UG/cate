@@ -58,6 +58,9 @@ pub(crate) struct Drivers {
     settings: crate::workspace::MachineSettings,
     notifications: crate::workspace_notifications::WorkspaceNotifications,
     told_of_settings: bool,
+    /// Where pushes to paired devices go, and what they call this workspace.
+    network: crate::direct_network::DirectNetwork,
+    pushed: cate_protocol::push::PushWorkspace,
 }
 
 /// Why the drivers of a workspace ended; a healthy workspace never does.
@@ -229,6 +232,15 @@ impl Workspace {
             settings: self.settings.clone(),
             notifications: self.document.notifications.clone(),
             told_of_settings: self.told_of_settings,
+            network: hosting.direct.network.clone(),
+            pushed: cate_protocol::push::PushWorkspace {
+                id: endpoint.paths().runtime_id().to_owned(),
+                name: endpoint
+                    .paths()
+                    .workspace()
+                    .file_name()
+                    .map_or_else(String::new, |name| name.to_string_lossy().into_owned()),
+            },
         };
         let service_computer = self.computer.clone();
         let Hosting {
@@ -410,6 +422,8 @@ impl Drivers {
             settings,
             notifications,
             told_of_settings,
+            network,
+            pushed,
         } = self;
         let settings_view = settings.view();
         let mut driven = Driven::default();
@@ -437,6 +451,22 @@ impl Drivers {
             () = async {
                 match &sessions {
                     Some(sessions) => sessions.drive_continuations().await,
+                    None => std::future::pending().await,
+                }
+            } => {},
+            () = async {
+                match &sessions {
+                    Some(sessions) => {
+                        crate::push::follow_agents(
+                            trust.clone(),
+                            sessions.clone(),
+                            network,
+                            pushed,
+                        )
+                        .await;
+                        // Nothing more to push; the workspace goes on.
+                        std::future::pending().await
+                    }
                     None => std::future::pending().await,
                 }
             } => {},

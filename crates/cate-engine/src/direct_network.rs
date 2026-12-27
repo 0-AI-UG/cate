@@ -134,6 +134,10 @@ impl DirectNetwork {
         self.push.as_ref()
     }
 
+    pub(crate) fn push_sender(&self) -> Option<crate::push::ConnectSender> {
+        self.access()?.push_sender()
+    }
+
     pub(crate) async fn set(
         &self,
         request: DirectNetworkChange,
