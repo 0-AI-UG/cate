@@ -71,6 +71,7 @@ tokio-rustls = { version = "=0.26.6", default-features = false }
 hyper = { version = "=1.12.0", default-features = false }
 hyper-util = { version = "=0.1.21", default-features = false }
 http-body-util = "=0.1.5"
+rustls-platform-verifier = "=0.7.1"
 notify = "=8.2.2"
 image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png"] }
 objc2 = { version = "=0.6.5", default-features = false, features = ["std"] }

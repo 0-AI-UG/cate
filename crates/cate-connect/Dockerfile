@@ -10,6 +10,8 @@ RUN cargo build --release --locked -p cate-connect
 FROM debian:bookworm-slim
 RUN useradd --system --uid 10001 --no-create-home connect \
     && install -d -o connect -m 0700 /data
+# Apple's certificate is checked against these.
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY --from=build /source/target/release/cate-connect /usr/local/bin/cate-connect
 USER connect
 ENV CATE_CONNECT_DATA_DIR=/data

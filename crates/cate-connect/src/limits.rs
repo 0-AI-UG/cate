@@ -31,6 +31,8 @@ pub struct Limits {
     /// connection carries one request.
     pub requests_per_address: Rate,
     pub requests_per_key: Rate,
+    /// Pushes one runtime may have sent.
+    pub pushes_per_key: Rate,
     pub registrations: usize,
     pub registrations_per_address: usize,
     pub registrations_per_key: usize,
@@ -68,6 +70,7 @@ impl Default for Limits {
             connections_per_address: 128,
             requests_per_address: Rate::new(240.0, 20.0),
             requests_per_key: Rate::new(60.0, 3.0),
+            pushes_per_key: Rate::new(120.0, 120.0 / 3600.0),
             registrations: 8_192,
             registrations_per_address: 256,
             registrations_per_key: 4,

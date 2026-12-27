@@ -107,7 +107,9 @@ async fn handle(
                 .registry
                 .register(peer, subscriber(address), registration)
                 .map_err(busy)?;
-            Ok(reply(&RegistrationReceipt { push: false }))
+            Ok(reply(&RegistrationReceipt {
+                push: shared.apns.is_some(),
+            }))
         }
         WITHDRAW_PATH => {
             let request: RuntimeWithdrawal = read(body, MAX_BODY_BYTES).await?;
@@ -136,7 +138,7 @@ async fn handle(
         }
         PUSH_PATH => {
             let request: ConnectPushRequest = read(body, MAX_BODY_BYTES).await?;
-            push(shared, peer, request)
+            push(shared, peer, request).await
         }
         _ => Err(StatusCode::NOT_FOUND),
     }
@@ -202,7 +204,7 @@ async fn poll(
     }
 }
 
-fn push(
+async fn push(
     shared: &Shared,
     runtime: RuntimeKey,
     request: ConnectPushRequest,
@@ -214,11 +216,12 @@ fn push(
     if !shared.registry.registered(runtime) {
         return Err(StatusCode::NOT_FOUND);
     }
-    // Deliveries to a phone are not built. The runtime keeps what it has.
-    Ok(reply(&ConnectPushReply::Pushed {
-        id,
-        result: ConnectPushResult::Unavailable,
-    }))
+    let result = match &shared.apns {
+        None => ConnectPushResult::Unavailable,
+        Some(_) if !shared.pushes_of_key.take(runtime) => ConnectPushResult::RateLimited,
+        Some(apns) => apns.send(&push).await,
+    };
+    Ok(reply(&ConnectPushReply::Pushed { id, result }))
 }
 
 async fn read<T: DeserializeOwned>(body: Incoming, limit: usize) -> Result<T, StatusCode> {

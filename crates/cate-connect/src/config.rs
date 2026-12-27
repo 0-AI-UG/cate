@@ -1,7 +1,7 @@
 //! Configuration from environment variables. Only the data directory has no
 //! default.
 
-use crate::{Limits, Rate};
+use crate::{ApnsConfig, Limits, Rate};
 use std::{
     io,
     net::{IpAddr, Ipv4Addr, SocketAddr},
@@ -21,9 +21,12 @@ pub struct ServiceConfig {
     /// The Apple team that signs the phone app. Without it the service
     /// serves no association file, and the app claims no links.
     pub apple_team: Option<String>,
+    /// The key pushes are sent with. Without it the service sends none.
+    pub apns: Option<ApnsConfig>,
 }
 
 const DEFAULT_GRACE_SECONDS: u16 = 20;
+const DEFAULT_APNS_TOPIC: &str = "com.0ai.cate.beta.ios";
 
 impl ServiceConfig {
     /// Free loopback ports and default limits: for tests and development.
@@ -36,6 +39,7 @@ impl ServiceConfig {
             data_dir,
             limits: Limits::default(),
             apple_team: None,
+            apns: None,
         }
     }
 
@@ -91,6 +95,31 @@ impl ServiceConfig {
             ),
             None => None,
         };
+        // All three or none: the key may hold `\n` for its line breaks.
+        let apns = match (
+            get("CATE_CONNECT_APNS_KEY"),
+            get("CATE_CONNECT_APNS_KEY_ID"),
+            get("CATE_CONNECT_APNS_TEAM_ID"),
+        ) {
+            (None, None, None) => None,
+            (Some(key), Some(key_id), Some(team_id)) => Some(ApnsConfig {
+                key: key.replace("\\n", "\n"),
+                key_id: key_id.trim().to_owned(),
+                team_id: team_id.trim().to_owned(),
+                topic: get("CATE_CONNECT_APNS_TOPIC").map_or_else(
+                    || DEFAULT_APNS_TOPIC.to_owned(),
+                    |topic| topic.trim().to_owned(),
+                ),
+                stand_in: None,
+            }),
+            (key, key_id, _) => {
+                return Err(invalid(match (key, key_id) {
+                    (None, _) => "CATE_CONNECT_APNS_KEY",
+                    (_, None) => "CATE_CONNECT_APNS_KEY_ID",
+                    _ => "CATE_CONNECT_APNS_TEAM_ID",
+                }));
+            }
+        };
         let config = Self {
             rendezvous: port("CATE_CONNECT_RENDEZVOUS_PORT", 7443)?,
             relay: port("CATE_CONNECT_RELAY_PORT", 7444)?,
@@ -98,6 +127,7 @@ impl ServiceConfig {
             data_dir,
             limits,
             apple_team,
+            apns,
         };
         let grace = number("CATE_CONNECT_DRAIN_SECONDS", DEFAULT_GRACE_SECONDS)?;
         Ok((config, Duration::from_secs(grace.into())))
