@@ -313,7 +313,7 @@ const INTERRUPT_CHECK: Duration = Duration::from_millis(250);
 
 /// How a turn ended that no hook reports.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum Unreported {
+pub(in crate::workspace::trust::processes) enum Unreported {
     Interrupted,
     Failed(String),
 }
@@ -420,10 +420,7 @@ impl InterruptWatch {
         }
         self.due = now + INTERRUPT_CHECK;
         if self.pinned.is_none() {
-            match self.pin() {
-                Some(pinned) => self.pinned = Some(pinned),
-                None => return None,
-            }
+            self.pinned = Some(self.pin()?);
         }
         let relative = self.relative.as_path();
         let (directory, file) = self.pinned.as_ref().expect("pinned transcript");
@@ -800,7 +797,7 @@ mod tests {
         .unwrap();
         let check = |watch: &mut InterruptWatch| {
             watch.due = Instant::now();
-            watch.observe()
+            watch.observe().is_some()
         };
         assert!(!check(&mut first));
         fs::write(&path, &earlier).unwrap();

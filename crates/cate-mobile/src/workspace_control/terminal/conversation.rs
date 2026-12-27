@@ -331,7 +331,6 @@ mod tests {
         revision: u64,
         generation: u64,
         state: AgentStatus,
-        activity: None,
     ) {
         let (id, _) = poll(conversation);
         conversation.receive(Message::Response {
@@ -342,6 +341,7 @@ mod tests {
                     terminal: target.clone(),
                     provider: AgentProvider::Codex,
                     state,
+                    activity: None,
                     generation,
                     provider_title: None,
                     page: None,
@@ -515,7 +515,6 @@ mod tests {
             provider: AgentProvider::Codex,
             provider_session: "session".into(),
             state: AgentStatus::Running,
-            activity: None,
             generation: 3,
             messages: vec![message("Recent")],
             older: Some(cursor.clone()),

@@ -50,6 +50,7 @@ fn snapshot(
                 provider: page.provider,
                 generation: page.generation,
                 state,
+                activity: None,
                 provider_title: None,
                 page: Some(page),
                 steps,
