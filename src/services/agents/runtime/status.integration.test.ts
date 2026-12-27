@@ -202,7 +202,9 @@ describe('coding-agent hook status integration', () => {
 
   it.each(['codex', 'claude-code'] as const)('%s child hooks cannot mark the parent as ready', (agentId) => {
     emit(agentId, fixtures.find((f) => f.agentId === agentId)!.turnStart)
-    for (const hook_event_name of ['SessionStart', 'PermissionRequest', 'Stop', 'SessionEnd']) {
+    // What it asks is said as its own, and only checked so far.
+    emit(agentId, { hook_event_name: 'PermissionRequest', session_id: 'child-session', agent_id: 'child-agent' })
+    for (const hook_event_name of ['SessionStart', 'Stop', 'SessionEnd']) {
       expect(normalizeAgentHookPayload(agentId, PTY, {
         hook_event_name, session_id: 'child-session', agent_id: 'child-agent',
       })).toBeNull()

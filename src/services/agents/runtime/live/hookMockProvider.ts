@@ -7,7 +7,7 @@ import { gunzipSync } from 'node:zlib'
  * terminal environment and hook execution; this server never posts a hook. */
 export type MockHookReply =
   | { type: 'text'; hold?: boolean; text?: string; promptTokens?: number }
-  | { type: 'tool'; name: string; arguments: Record<string, unknown> | string; id?: string }
+  | { type: 'tool'; name: string; arguments: Record<string, unknown> | string; id?: string; /** Codex groups some of its tools. */ namespace?: string }
   | { type: 'error'; status?: number; message?: string }
 
 export async function createHookMockProvider(options: {
@@ -42,7 +42,7 @@ export async function createHookMockProvider(options: {
         res.end(JSON.stringify({ error: { type: 'invalid_request_error', message: reply.message ?? 'Cate lifecycle fixture: deliberate provider failure' } }))
         return
       }
-      const call = reply.type === 'tool' ? { id: reply.id ?? 'call_cate_lifecycle', name: reply.name, arguments: reply.arguments } : undefined
+      const call = reply.type === 'tool' ? { id: reply.id ?? 'call_cate_lifecycle', name: reply.name, arguments: reply.arguments, namespace: reply.namespace } : undefined
       const hold = reply.type === 'text' && reply.hold
       const replyText = reply.type === 'text' ? reply.text ?? answer : answer
       const model = input.model ?? 'cate-mock'
@@ -86,7 +86,7 @@ export async function createHookMockProvider(options: {
       } else if (route.endsWith('/responses')) {
         const part = { type: 'output_text', text: replyText, annotations: [], logprobs: [] }
         const item = call
-          ? { id: call.id, call_id: call.id, type: typeof call.arguments === 'string' ? 'custom_tool_call' : 'function_call', status: 'completed', name: call.name,
+          ? { id: call.id, call_id: call.id, type: typeof call.arguments === 'string' ? 'custom_tool_call' : 'function_call', status: 'completed', name: call.name, ...(call.namespace ? { namespace: call.namespace } : {}),
             ...(typeof call.arguments === 'string' ? { input: call.arguments } : { arguments: JSON.stringify(call.arguments) }) }
           : { id: 'msg_cate', type: 'message', status: 'completed', role: 'assistant', content: [part] }
         const response = { id: 'resp_cate', object: 'response', created_at: 1, status: 'completed', model,

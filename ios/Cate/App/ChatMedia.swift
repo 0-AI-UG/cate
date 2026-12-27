@@ -202,6 +202,8 @@ private struct ChatFile: View {
     @State private var preview: ChatFilePreview?
     @State private var failed = false
     @State private var opening = false
+    /// Why it did not open.
+    @State private var refusal: String?
 
     /// Markdown and pages: a card with the file's name.
     private static func isDocument(_ id: String) -> Bool { TextPreview.kind(id) != nil }
@@ -239,6 +241,11 @@ private struct ChatFile: View {
         .disabled(failed && shown == nil)
         .accessibilityLabel(Self.isDocument(id) ? name : "Image")
         .accessibilityHint("Opens the file")
+        .alert("Couldn't open this file", isPresented: Binding { refusal != nil } set: { if !$0 { refusal = nil } }) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(refusal ?? "")
+        }
         .task(id: id) {
             guard let source else { return }
             let loaded = await ChatFileCache.load(id, source, core)
@@ -283,8 +290,12 @@ private struct ChatFile: View {
         Task {
             var params: [String: Any] = ["workspaceId": source.workspaceId, "panelId": source.panelId, "id": id]
             if let subagentId = source.subagentId { params["subagentId"] = subagentId }
-            if case let panelId?? = try? await core.call("agents.openFile", params, as: String?.self) {
-                navigate(PanelRoute(workspaceId: source.workspaceId, panelId: panelId))
+            do {
+                if let panelId = try await core.call("agents.openFile", params, as: String?.self) {
+                    navigate(PanelRoute(workspaceId: source.workspaceId, panelId: panelId))
+                }
+            } catch {
+                refusal = error.localizedDescription
             }
             opening = false
         }
@@ -307,10 +318,10 @@ struct SubagentsRow: View {
                 } label: {
                     HStack(spacing: 12) {
                         Group {
-                            if subagent.finished {
-                                Image(systemName: "checkmark.circle.fill").foregroundStyle(.theme(\.textMuted))
-                            } else {
-                                ProgressView().controlSize(.small)
+                            switch subagent.finished {
+                            case true: Image(systemName: "checkmark.circle.fill").foregroundStyle(.theme(\.textMuted))
+                            case false: ProgressView().controlSize(.small)
+                            default: Image(systemName: "person.crop.circle").foregroundStyle(.theme(\.textMuted))
                             }
                         }
                         .frame(width: 20)
@@ -319,7 +330,7 @@ struct SubagentsRow: View {
                                 .font(.subheadline.weight(.medium))
                                 .foregroundStyle(.theme(\.textPrimary))
                                 .lineLimit(1)
-                            Text(subagent.kind ?? "Subagent")
+                            Text(subagent.doing ?? [subagent.kind ?? "Subagent", subagent.finished == false ? "Working" : nil].compactMap(\.self).joined(separator: " · "))
                                 .font(.caption)
                                 .foregroundStyle(.theme(\.textSecondary))
                                 .lineLimit(1)
@@ -335,7 +346,7 @@ struct SubagentsRow: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityElement(children: .combine)
-                .accessibilityValue(subagent.finished ? "Finished" : "Working")
+                .accessibilityValue(subagent.finished.map { $0 ? "Finished" : "Working" } ?? "")
             }
         }
         .background(.theme(\.surface), in: .rect(cornerRadius: 16))

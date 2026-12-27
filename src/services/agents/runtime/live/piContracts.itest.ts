@@ -3,7 +3,7 @@ import path from 'node:path'
 import { snapshotProcessTree } from '@services/terminal/runtime'
 import { createAgentPresenceTracker } from '../presence'
 import { describe, expect, test } from 'vitest'
-import { AGENT_DEFS, type AgentSessionLocator, type AgentToolCall } from '../../contract'
+import { AGENT_DEFS, type AgentSessionLocator, type AgentToolUse } from '../../contract'
 import { createResumeStamps } from '../stamps'
 import { PI_MANUAL_COMPACTION_CASES } from './hookLifecycle.config'
 import { piSessionStore, piUsageParser } from '../sessions/pi'
@@ -146,8 +146,8 @@ describe.skipIf(!enabled)('installed Pi integration assumptions', () => {
     const fixture = await piContractFixture({ reply: () => ++requests === 1
       ? { type: 'tool', name: 'edit', arguments: { path: 'target.txt', oldText: success ? 'before' : 'missing', newText: 'after' } }
       : { type: 'text' } })
-    const calls: AgentToolCall[] = []
-    const off = fixture.hooks.onToolCall((_terminalId, call) => calls.push(call))
+    const calls: AgentToolUse[] = []
+    const off = fixture.hooks.onToolUse((_terminalId, use) => { if (use.phase === 'end') calls.push(use) })
     const pi = await startPiRpc(fixture)
     try {
       await pi.request({ type: 'prompt', message: 'CATE_EDIT' })
@@ -156,7 +156,6 @@ describe.skipIf(!enabled)('installed Pi integration assumptions', () => {
       expect(calls).toHaveLength(1)
       expect(calls[0]).toMatchObject({ name: 'edit', input: { path: 'target.txt', oldText: success ? 'before' : 'missing', newText: 'after' } })
       expect(calls[0].failed === true).toBe(!success)
-      expect(calls[0].turnId).toBeTruthy()
       const changes = await fixture.records()
       expect(changes).toHaveLength(success ? 1 : 0)
       if (success) {

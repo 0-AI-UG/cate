@@ -1,7 +1,5 @@
-import type { AgentToolCall } from './hooks'
 import type { AgentId } from './registry'
-import type { AgentActivity, AgentStatus } from './session'
-import { toolName, toolSubject } from './tools'
+import type { AgentActivity, AgentBackgroundWork, AgentStatus } from './session'
 
 /** One visible turn of an agent conversation. Tool calls, reasoning, injected
  *  context and other machine records are deliberately not messages. */
@@ -29,6 +27,8 @@ export interface AgentSubagent {
   startedAt: string
   /** Its record ends in a final answer, or in a stop. */
   finished: boolean
+  /** The tool it runs now: its name and what it works on, on one line. */
+  doing?: string
 }
 
 /** A file of a chat, for a client that previews it. */
@@ -39,19 +39,33 @@ export interface AgentFilePreview {
   data: string
 }
 
-/** A tool call the agent completed, as its hooks reported it
- *  (`AgentHookSpec.toolCall`, the same for every CLI). Kept only in the
+/** A tool call of the agent, from its start on, as its hooks reported it
+ *  (`AgentHookSpec.toolUses`, the same for every CLI). Kept only in the
  *  runtime's memory: what ran before it started has no steps. */
 export interface AgentStep {
+  /** The CLI's id for the call. */
+  id: string
+  /** `running` until its end was reported, also while it goes on in the
+   *  background; `stopped`: the turn or the agent ended first. */
+  state: 'running' | 'done' | 'failed' | 'stopped'
+  /** It runs, or ran, on beside the turn. */
+  background?: true
   /** The tool's name as the CLI calls it. */
   tool: string
   /** What it worked on (a command, a path, a pattern), one line. */
   subject?: string
+  /** What for, in the agent's words. */
+  description?: string
+  /** All of what it was asked (a script, a task) when that is more. */
+  detail?: string
+  /** The end of what it returned. */
+  output?: string
   /** The file it made or looked at that a chat previews: an absolute path, as
    *  in a message's `files`. */
   file?: string
-  /** ISO timestamp, the runtime's clock. */
+  /** When it started, and when it ended (ISO). */
   at: string
+  endedAt?: string
 }
 
 /** Steps a chat shows together before message `before` (the message count:
@@ -106,6 +120,9 @@ export interface AgentConversation {
   prompts: AgentPrompt[]
   /** The agents it started, oldest first; absent when there are none. */
   subagents?: AgentSubagent[]
+  /** What works beside its turn now, commands and agents; absent when nothing
+   *  does. */
+  background?: AgentBackgroundWork[]
 }
 
 /** The part of a conversation a client asks for: its `latest` messages, and
@@ -133,13 +150,14 @@ export interface AgentConversationChange {
   stepsSince?: string
   prompts?: AgentPrompt[]
   subagents?: AgentSubagent[]
+  background?: AgentBackgroundWork[]
 }
 
 const sameMessage = (a: AgentConversationMessage, b: AgentConversationMessage): boolean =>
   a.role === b.role && a.text === b.text && a.createdAt === b.createdAt && a.files?.join('\0') === b.files?.join('\0')
 
 const sameStep = (a: AgentStep, b: AgentStep): boolean =>
-  a.tool === b.tool && a.subject === b.subject && a.at === b.at && a.file === b.file
+  a === b || JSON.stringify(a) === JSON.stringify(b)
 
 /** Where `after` stops sharing `before`'s items, or null when it does not. */
 function firstChange<T>(before: readonly T[], after: readonly T[], same: (a: T, b: T) => boolean): number | null {
@@ -147,14 +165,6 @@ function firstChange<T>(before: readonly T[], after: readonly T[], same: (a: T, 
   const shared = Math.min(before.length, after.length)
   while (from < shared && same(before[from], after[from])) from++
   return from < before.length || from < after.length ? from : null
-}
-
-/** The step a reported tool call shows as; read the same way for every CLI.
- *  `files` are the checkout files it edited, which name it when there are
- *  any (an edit's input may be a whole patch). */
-export function agentStep(call: Pick<AgentToolCall, 'name' | 'input'>, at: string, files: readonly string[] = []): AgentStep {
-  const subject = toolSubject(files.length ? files.join(', ') : call.input)
-  return { tool: toolName(call.name), ...(subject ? { subject } : {}), at }
 }
 
 /** The change from `before` to `after`, or null when nothing changed. */
@@ -180,11 +190,13 @@ export function diffAgentConversation(before: AgentConversation, after: AgentCon
   if (before.stepsSince !== after.stepsSince) change.stepsSince = after.stepsSince
   if (JSON.stringify(before.prompts) !== JSON.stringify(after.prompts)) change.prompts = after.prompts
   if (JSON.stringify(before.subagents ?? []) !== JSON.stringify(after.subagents ?? [])) change.subagents = after.subagents ?? []
+  if (JSON.stringify(before.background ?? []) !== JSON.stringify(after.background ?? [])) change.background = after.background ?? []
   return Object.keys(change).length > 0 ? change : null
 }
 
 export function applyAgentConversationChange(conversation: AgentConversation, change: AgentConversationChange): AgentConversation {
   const subagents = change.subagents ?? conversation.subagents
+  const background = change.background ?? conversation.background
   const activity = change.activity !== undefined ? change.activity : conversation.activity
   const grown = change.from !== undefined && change.append !== undefined ? conversation.messages[change.from] : undefined
   return {
@@ -202,6 +214,7 @@ export function applyAgentConversationChange(conversation: AgentConversation, ch
     stepsSince: change.stepsSince ?? conversation.stepsSince,
     prompts: change.prompts ?? conversation.prompts,
     ...(subagents ? { subagents } : {}),
+    ...(background?.length ? { background } : {}),
   }
 }
 

@@ -70,7 +70,7 @@ test('a Pi started by another reports its tools but never takes the terminal, an
   expect([...(await loadExtension()).keys()].sort()).toEqual(['tool_execution_end', 'tool_execution_start'])
 })
 
-test('reports what running subagents said at most once a second, their words alone', async () => {
+test('reports what running subagents said at most once a second, without their thoughts', async () => {
   vi.useFakeTimers()
   const posted: Record<string, unknown>[] = []
   vi.stubGlobal('fetch', async (_url: string, { body }: { body: string }) => { posted.push(JSON.parse(body).payload); return { ok: true } })
@@ -84,7 +84,10 @@ test('reports what running subagents said at most once a second, their words alo
   await vi.advanceTimersByTimeAsync(1_000)
   expect(posted).toHaveLength(1)
   expect(AGENT_HOOK_SPECS.pi.toolProgress!(posted[0])).toEqual({ sessionId: 's', callId: 'c', details: { results: [
-    { agent: 'a', task: 'One', exitCode: -1, messages: [{ role: 'assistant', content: [{ type: 'text', text: 'Half' }] }] },
+    { agent: 'a', task: 'One', exitCode: -1, messages: [
+      { role: 'toolResult', content: [{ type: 'text', text: 'long output' }] },
+      { role: 'assistant', content: [{ type: 'text', text: 'Half' }] },
+    ] },
   ] } })
   expect(normalizeAgentHookPayload('pi', 'pty', posted[0])).toBeNull()
 })

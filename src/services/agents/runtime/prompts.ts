@@ -7,7 +7,8 @@
 // prompt goes (the conversation then shows it); one typed that started no
 // turn stays `failed`, and since its text may still be in the CLI's input,
 // nothing more is typed until a turn starts (the person pressed Enter) or
-// someone withdraws it. Memory only: the agents live in this process, so
+// someone withdraws it. One the terminal refused untyped waits again and is
+// tried again, also when nothing about the agent changes. Memory only: the agents live in this process, so
 // their prompts cannot outlive it.
 
 import { randomUUID } from 'node:crypto'
@@ -18,8 +19,9 @@ import type { AgentPanels } from './panels'
 export interface AgentPromptsDeps {
   panels: Pick<AgentPanels, 'state' | 'subscribe'>
   terminals: Pick<AgentTerminals, 'send'>
-  /** Tests: prompt ids. */
+  /** Tests: prompt ids, and how soon a refused prompt is tried again. */
   newId?: () => string
+  retryMs?: number
 }
 
 export interface AgentPrompts {
@@ -35,11 +37,14 @@ export interface AgentPrompts {
   dispose(): void
 }
 
+const RETRY_MS = 1_000
+
 export function createAgentPrompts(deps: AgentPromptsDeps): AgentPrompts {
   const { panels, terminals } = deps
   const newId = deps.newId ?? randomUUID
   const prompts = new Map<string, AgentPrompt[]>()
   const listeners = new Set<(panelId: string) => void>()
+  const retries = new Set<ReturnType<typeof setTimeout>>()
 
   const of = (panelId: string): AgentPrompt[] => prompts.get(panelId) ?? []
   const set = (panelId: string, next: AgentPrompt[]): void => {
@@ -74,6 +79,16 @@ export function createAgentPrompts(deps: AgentPromptsDeps): AgentPrompts {
       : result.typed ? { id, text, attachments, state: 'failed', error: result.error }
       : { id, text, attachments, state: 'queued' })
     if (result.ok) flush(panelId)
+    else if (!result.typed) {
+      // The agent may have been ready again before the prompt was: no change
+      // would come to send it.
+      const retry = setTimeout(() => {
+        retries.delete(retry)
+        flush(panelId)
+      }, deps.retryMs ?? RETRY_MS)
+      retry.unref?.()
+      retries.add(retry)
+    }
   }
 
   const off = panels.subscribe((change) => {
@@ -110,6 +125,7 @@ export function createAgentPrompts(deps: AgentPromptsDeps): AgentPrompts {
     },
     dispose() {
       off()
+      for (const retry of retries) clearTimeout(retry)
       prompts.clear()
     },
   }

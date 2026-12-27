@@ -92,6 +92,7 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent as cl
           trust: { isTrusted: () => true, requireTrusted: () => {} },
           settings: { agentHookInjection: () => config },
           panelContent: async () => null, skills: { automatic: () => [], mark: () => '', reference: async () => ({ description: '', path: null }) }, relationRole: () => undefined,
+          readableFile: async (file) => typeof file === 'string' ? file : file.name,
           hostsAgent: (type) => type === 'terminal',
           document: {
             panel: (id) => panels.find((panel) => panel.id === id),

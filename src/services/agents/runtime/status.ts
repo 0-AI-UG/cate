@@ -12,6 +12,15 @@
 // resume edge on the same ordered stream. The events are authoritative, so no
 // settle timer.
 //
+// What runs beside the turn is kept apart from it: commands and agents left in
+// the background, and what an agent this one started asks the person. Neither
+// makes the turn run, so a prompt goes out between turns while they work, and
+// a question of theirs that was answered leaves the turn as it was.
+//
+// An ended turn stays ended for whatever its CLI reports late; only a tool
+// that starts in it (a stop hook of the person's sent the agent on) opens it
+// again, and nothing does after an interrupt.
+//
 // Presence stays authoritative for existence. It is hook-anchored: the pid a
 // hook post proved is registered (presence.ts) and its liveness is checked on
 // each activity scan. Hooks cannot report a crash or exit (codex never fires
@@ -23,7 +32,7 @@
 // the cursor: a TUI still starting, or in a menu, hides it and loses what is
 // typed.
 
-import { AGENT_APPROVAL_DETECTION, AGENT_HOOK_SPECS, type AgentActivity, type AgentApprovalMode, type AgentHookEvent, type AgentId, type AgentStatus } from '../contract'
+import { AGENT_APPROVAL_DETECTION, AGENT_HOOK_SPECS, type AgentActivity, type AgentApprovalMode, type AgentHookEvent, type AgentId, type AgentStatus, toolName } from '../contract'
 
 export interface StatusSignals {
   /** The agent is present in the terminal. */
@@ -91,6 +100,8 @@ interface Tracker {
   turnActive: boolean
   /** Only 'waiting' proves that a human response is needed. */
   permission: 'checking' | 'waiting' | null
+  /** The agent this one started that asks, when it is not the turn. */
+  askedBy: string | null
   /** Config fallback for an ambiguous permission-check. */
   approvalMode?: AgentApprovalMode
   /** When a CLI that reports nothing until a prompt reported its session: the
@@ -98,6 +109,13 @@ interface Tracker {
   sessionReportedAt?: number
   /** The tool calls running, oldest first. */
   tools: Map<string, { name: string; input: unknown }>
+  /** What calls left running, by its id, oldest first. */
+  background: Map<string, BackgroundWork>
+  /** Agents it started that ended. */
+  endedAgents: Set<string>
+  /** The agents that worked when the last turn ended, and those heard of
+   *  since; null while the CLI never said. */
+  workingAgents: Set<string> | null
   compacting: boolean
   /** The turn failed or was interrupted: said before it ended, kept after. */
   error: string | null
@@ -116,10 +134,27 @@ export type AgentStatusActivity =
   | Exclude<AgentActivity, { kind: 'tool' }>
   | { kind: 'tool'; name: string; input: unknown }
 
+/** What a call left running in the background. */
+interface BackgroundWork {
+  callId?: string
+  agent?: true
+  name: string
+  input: unknown
+  startedAt: string
+}
+
 export interface AgentStatusMachine {
-  /** True when what the agent does (`activity`) changed. */
+  /** True when what the agent does, also in the background, changed. */
   noteHookEvent(event: AgentHookEvent): boolean
   activity(terminalId: string): AgentStatusActivity | null
+  /** The commands that run on in the background. */
+  background(terminalId: string): Array<{ id: string; name: string; input: unknown; startedAt: string }>
+  /** The agent's calls that run, each with whether it does so in the
+   *  background. */
+  runningCalls(terminalId: string): Map<string, boolean>
+  /** Whether an agent this one started is known to have ended; `startedAt`:
+   *  when (epoch ms). Its session store says the rest. */
+  subagentEnded(terminalId: string, id: string, startedAt: number): boolean
   /** A deliberate resume opened its exact saved session. */
   noteResumedSession(terminalId: string, agentId: AgentId): void
   clearResumeObservation(terminalId: string): void
@@ -140,10 +175,29 @@ export interface AgentStatusMachine {
 
 const PERMISSION_BODY_MAX = 120
 
+const startOf = (time: number): string => new Date(time).toISOString()
+
 /** What the agent asks to do, as its hook spec extracted it. */
 function permissionBody(asked: string | undefined): string {
   const text = asked ?? 'Waiting for your approval.'
   return text.length > PERMISSION_BODY_MAX ? `${text.slice(0, PERMISSION_BODY_MAX - 1)}…` : text
+}
+
+/** A human answers what is asked: confirmed, or a check from a CLI whose
+ *  config says so. */
+const waits = (t: Tracker): boolean => t.permission === 'waiting' || (t.permission === 'checking' && t.approvalMode === 'manual'
+  && !!t.agentId && AGENT_APPROVAL_DETECTION[t.agentId].source === 'config')
+
+const answered = (t: Tracker): void => {
+  t.permission = null
+  t.askedBy = null
+}
+
+/** The process, or its session, is gone and what it ran with it. */
+const forgetBackground = (t: Tracker): void => {
+  t.background.clear()
+  t.endedAgents.clear()
+  t.workingAgents = null
 }
 
 /** What a turn did and how it ended, forgotten as the next one starts. */
@@ -157,7 +211,7 @@ const idle = (t: Tracker): void => {
 
 function activityOf(t: Tracker): AgentStatusActivity | null {
   // The question is what the person sees, not what runs under it.
-  if (t.permission) return null
+  if (waits(t)) return { kind: 'asking', message: permissionBody(t.asked) }
   if (t.compacting || t.onlyCompacts) return { kind: 'compacting' }
   if (t.turnActive) {
     const tool = [...t.tools.values()].at(-1)
@@ -183,6 +237,10 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
         activeTurnId: null,
         turnActive: false,
         permission: null,
+        askedBy: null,
+        background: new Map(),
+        endedAgents: new Set(),
+        workingAgents: null,
         tools: new Map(),
         compacting: false,
         error: null,
@@ -205,10 +263,7 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
       present: t.present,
       wasPresent: t.wasPresent,
       active: t.turnActive,
-      // A check from a CLI whose config says a human answers is a wait.
-      permission: t.permission === 'checking' && t.approvalMode === 'manual'
-        && !!t.agentId && AGENT_APPROVAL_DETECTION[t.agentId].source === 'config'
-        ? 'waiting' : t.permission,
+      permission: waits(t) ? 'waiting' : t.permission,
       compacting: t.compacting,
       processOnly: !t.lifecycleKnown && !t.resumeObserved,
       booted: booted(t),
@@ -233,9 +288,34 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
     // it processes the answer.
     const t = trackers.get(terminalId)
     if (!t?.permission) return
-    t.turnActive = true
-    t.permission = null
+    if (!t.askedBy) t.turnActive = true
+    answered(t)
     recompute(terminalId)
+  }
+
+  /** What an agent this one started says: it works on, asks, or ended. */
+  const noteSubagent = (t: Tracker, event: AgentHookEvent, { id, started, done }: NonNullable<AgentHookEvent['subagent']>): void => {
+    if (done) {
+      t.endedAgents.add(id)
+      t.workingAgents?.delete(id)
+      t.background.delete(id)
+    } else if (started) {
+      t.endedAgents.delete(id)
+      t.workingAgents?.add(id)
+    }
+    if (event.kind === 'permission-check') {
+      // One question at a time is on the screen.
+      if (t.permission) return
+      t.permission = 'checking'
+      t.askedBy = id
+      t.approvalMode = event.approvalMode
+      t.asked = event.permission
+      recompute(event.terminalId, { permission: permissionBody(event.permission) })
+    } else if (t.askedBy === id) {
+      // It goes on, or ended: its question was answered.
+      answered(t)
+      recompute(event.terminalId)
+    }
   }
 
   const note = (t: Tracker, event: AgentHookEvent): void => {
@@ -246,7 +326,17 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
       if (t.agentId && t.agentId !== event.agentId) return
       if (t.sessionId && event.sessionId && t.sessionId !== event.sessionId) return
       if (t.activeTurnId && event.turnId && t.activeTurnId !== event.turnId) return
-      if (event.turnId && event.turnId === t.endedTurnId) return
+      if (event.turnId && event.turnId === t.endedTurnId) {
+        const goesOn = event.kind === 'turn-resume' && event.tool && !event.tool.done && !t.interrupted
+        // The CLI confirms the question of an agent that works on.
+        const confirms = event.kind === 'permission-wait' && t.askedBy !== null
+        if (!goesOn && !confirms) return
+        if (goesOn) t.endedTurnId = null
+      }
+    }
+    if (event.subagent) {
+      if (t.agentId === event.agentId) noteSubagent(t, event, event.subagent)
+      return
     }
     // Esc cancels what no hook ends; a turn's interrupt has its hook, also
     // when the CLI compacts in a turn.
@@ -268,16 +358,30 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
     t.sessionReportedAt = undefined
     // What the turn does, ahead of the edge it may bring with it.
     if (event.kind === 'turn-start') {
-      // A CLI may say again that a running turn runs.
-      if (!t.turnActive) idle(t)
+      // A CLI may say again that a running turn runs. Another turn: the end of
+      // the last one never came.
+      if (!t.turnActive || (event.turnId && t.activeTurnId && event.turnId !== t.activeTurnId)) idle(t)
     } else if (event.kind === 'turn-resume' || event.kind === 'permission-wait') {
       t.error = null
       t.interrupted = false
     }
     if (event.tool) {
       t.onlyCompacts = false
-      if (event.tool.done) t.tools.delete(event.tool.id)
-      else t.tools.set(event.tool.id, { name: event.tool.name, input: event.tool.input })
+      const { id, name, done, background } = event.tool
+      const input = event.tool.input ?? t.tools.get(id)?.input
+      if (!done) t.tools.set(id, { name, input })
+      else {
+        t.tools.delete(id)
+        for (const [task, work] of t.background) if (work.callId === id) t.background.delete(task)
+        if (background && !t.endedAgents.has(background.id)) {
+          if (background.agent) t.workingAgents?.add(background.id)
+          t.background.set(background.id, { callId: id, name, input, startedAt: startOf(now()), ...(background.agent ? { agent: true } : {}) })
+        }
+      }
+    }
+    for (const task of event.backgroundEnded ?? []) {
+      t.background.delete(task)
+      if (t.workingAgents?.delete(task)) t.endedAgents.add(task)
     }
     // A new compaction: how what came before it ended is old news.
     if (event.compacting) {
@@ -308,13 +412,13 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
         t.activeTurnId = event.turnId ?? null
         t.endedTurnId = null
         t.turnActive = true
-        t.permission = null
+        if (!t.askedBy) t.permission = null
         update()
         break
       case 'turn-resume':
         t.turnActive = true
         t.activeTurnId ??= event.turnId ?? null
-        t.permission = null
+        if (!t.askedBy) t.permission = null
         update()
         break
       case 'turn-end': {
@@ -323,7 +427,21 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
         t.endedTurnId = event.turnId ?? t.activeTurnId
         t.activeTurnId = null
         t.turnActive = false
-        t.permission = null
+        if (event.commandsRunOn) {
+          for (const [callId, { name, input }] of t.tools) {
+            if (toolName(name) === 'Bash') t.background.set(callId, { callId, name, input, startedAt: startOf(now()) })
+          }
+        }
+        if (event.background) {
+          const still = new Map(event.background.map((work) => [work.id, work]))
+          for (const task of t.background.keys()) if (!still.has(task)) t.background.delete(task)
+          for (const { id, agent, input } of still.values()) {
+            if (!t.background.has(id)) t.background.set(id, { name: agent ? 'Agent' : 'Bash', input, startedAt: startOf(now()), ...(agent ? { agent } : {}) })
+          }
+          t.workingAgents = new Set(event.background.flatMap(({ id, agent }) => agent ? [id] : []))
+          if (t.askedBy && !t.workingAgents.has(t.askedBy)) t.askedBy = null
+        }
+        if (!t.askedBy) t.permission = null
         t.tools.clear()
         t.compacting = false
         // An interrupted turn is silent: the user is already at the terminal.
@@ -336,7 +454,7 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
       case 'session-end':
         t.activeTurnId = null
         t.turnActive = false
-        t.permission = null
+        answered(t)
         idle(t)
         update()
         break
@@ -354,7 +472,7 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
         t.sessionId = event.sessionId
         t.activeTurnId = null
         t.turnActive = false
-        t.permission = null
+        answered(t)
         update()
         break
       case 'permission-check':
@@ -364,17 +482,21 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
         t.turnActive = true
         t.activeTurnId ??= event.turnId ?? null
         if (t.permission !== 'waiting') t.permission = 'checking'
+        t.askedBy = null
         t.approvalMode = event.approvalMode
         t.asked = event.permission
         update({ permission: permissionBody(event.permission) })
         break
       case 'permission-wait': {
-        t.turnActive = true
-        t.activeTurnId ??= event.turnId ?? null
+        if (!t.askedBy) {
+          t.turnActive = true
+          t.activeTurnId ??= event.turnId ?? null
+        }
         // It may confirm a check, which said what for in the words of the call.
-        const asked = t.permission === 'checking' ? t.asked ?? event.permission : event.permission
+        if (t.permission !== 'checking') t.asked = event.permission
+        t.asked ??= event.permission
         t.permission = 'waiting'
-        update({ permission: permissionBody(asked) })
+        update({ permission: permissionBody(t.asked) })
         break
       }
     }
@@ -396,14 +518,30 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
     resumeObserved: (terminalId) => trackers.get(terminalId)?.resumeObserved === true,
     noteHookEvent(event) {
       const t = trackerFor(event.terminalId)
-      const before = JSON.stringify(activityOf(t))
+      const does = () => JSON.stringify([activityOf(t), [...t.background], [...t.endedAgents]])
+      const before = does()
       note(t, event)
-      return JSON.stringify(activityOf(t)) !== before
+      return does() !== before
     },
 
     activity: (terminalId) => {
       const t = trackers.get(terminalId)
       return t ? activityOf(t) : null
+    },
+    background: (terminalId) => [...trackers.get(terminalId)?.background ?? []]
+      .flatMap(([id, { agent, name, input, startedAt }]) => agent ? [] : [{ id, name, input, startedAt }]),
+    runningCalls: (terminalId) => {
+      const t = trackers.get(terminalId)
+      return new Map<string, boolean>(t ? [
+        ...[...t.tools.keys()].map((id) => [id, false] as const),
+        ...[...t.background.values()].flatMap(({ callId }) => callId ? [[callId, true] as const] : []),
+      ] : [])
+    },
+    subagentEnded(terminalId, id, startedAt) {
+      const t = trackers.get(terminalId)
+      // One of an earlier launch died with it.
+      if (!t?.present || startedAt < (t.presentSince ?? 0) - 1_000 || t.endedAgents.has(id)) return true
+      return t.workingAgents !== null && !t.workingAgents.has(id)
     },
 
     notePresence(terminalId, present, processOnly, agentId, bootsSilently = false, readsInput = true) {
@@ -428,8 +566,9 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
         t.endedTurnId = null
         t.sessionId = null
         t.turnActive = false
-        t.permission = null
+        answered(t)
         idle(t)
+        forgetBackground(t)
       }
       recompute(terminalId, undefined, resumeChanged)
       // Kept through the recompute so the finished edge still names the agent.
@@ -442,7 +581,8 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
 
     canReceivePrompt(terminalId) {
       const t = trackers.get(terminalId)
-      if (!t?.present || t.turnActive || t.permission || t.compacting) return false
+      // One of its agents only checking a permission is no question yet.
+      if (!t?.present || t.turnActive || t.compacting || (t.permission && (!t.askedBy || waits(t)))) return false
       if (t.sessionReportedAt !== undefined && now() - t.sessionReportedAt < AGENT_BOOT_MS) return false
       return t.lifecycleKnown || booted(t)
     },

@@ -162,6 +162,7 @@ beforeEach(() => {
     settings: { agentHookInjection: () => hookConfig },
     relationRole: (type) => panelDefinition(type)?.relation,
     panelContent: async () => null,
+    readableFile: async (file) => typeof file === 'string' ? file : file.name,
     flushConnected: (panelId) => flushConnected(panelId),
     skills: { automatic: () => [], mark: () => '', reference: async () => ({ description: '', path: null }) },
     hostsAgent: (type) => panelDefinition(type)?.hostsAgent === true,

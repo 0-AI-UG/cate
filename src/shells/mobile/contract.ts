@@ -12,7 +12,7 @@
 import type { PowerState, KeepAwakeDuration } from '@runtime/power/contract'
 import type { PushStatus } from '@runtime/push/contract'
 import type { FolderListing } from '@runtime/workspaces/contract'
-import type { AgentActivity, AgentFilePreview, AgentHooksIssue, AgentId, AgentPhase, AgentStatus, AgentStep, AgentSubagent, AgentTypeInfo, ChangedLines } from '@services/agents/contract'
+import type { AgentFilePreview, AgentHooksIssue, AgentId, AgentPhase, AgentStatus, AgentStep, AgentSubagent, AgentTypeInfo, ChangedLines } from '@services/agents/contract'
 import type { BrowserCredentialSuggestion, BrowserCredentialFill, BrowserCredentialSaveInput, BrowserCredentialSaveDisposition, BrowserCredentialSaveResult, LinkOpenTarget } from '@services/browser/contract'
 import type { Point, RegionGrowth } from '@workspace/canvas/contract'
 import type { PlacementSubject, RelationEnd } from '@workspace/document/contract'
@@ -519,10 +519,22 @@ export interface MobileChat {
    *  it; null between turns. `starting`: the agent is not up yet; `sending`:
    *  it has not taken the prompt yet; `working`: it is at it. */
   turn: { state: 'starting' | 'sending' | 'working' } | null
-  /** In a turn, what the agent does beyond thinking (a tool it runs, a
-   *  compaction, a retry); after one, how it ended when not just done. */
-  activity: AgentActivity | null
+  /** What happens at this moment; null when nothing does and nothing is
+   *  left to say: the agent waits for a prompt, or is gone. */
+  now: MobileChatNow | null
   items: MobileChatItem[]
+}
+
+/** What an agent chat's last line says, the same for every CLI. At work:
+ *  `starting`, `sending` (the prompt was not taken yet), `thinking`, `tool`,
+ *  `compacting`. Its turn is over but not all it started: `background`. It
+ *  waits for the person: `asking`. How its turn ended when it did not just
+ *  finish: `failed`, `interrupted`. */
+export interface MobileChatNow {
+  kind: 'starting' | 'sending' | 'thinking' | 'tool' | 'compacting' | 'background' | 'asking' | 'failed' | 'interrupted'
+  text: string
+  /** Since when a tool or the background work runs (ISO). */
+  since?: string
 }
 
 /** A chat's item. Ids stay while the chat grows: a message's is its place,

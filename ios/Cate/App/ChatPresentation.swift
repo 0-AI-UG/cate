@@ -3,8 +3,9 @@
 // reads the agent's session store, which a CLI writes a message at a time),
 // so the chat paces what it shows:
 // - One slot at the end of the chat says what the agent does: thinking, the
-//   tool it runs, that it compacts, or that it is stopping; after a
-//   turn, how it ended when it did not just finish. The slot always takes its
+//   tool it runs and for how long, that it compacts, or that it is stopping;
+//   after a turn, what still works in the background, what it asks, or how
+//   the turn ended when it did not just finish. The slot always takes its
 //   room, so nothing moves when it shows or goes; what it says crossfades.
 //   Once shown it stays a moment (no flash), a step shows long enough to be
 //   read, and a newer one skips those in between.
@@ -20,12 +21,16 @@ enum TailContent: Hashable {
     /// Thinking, or what else it does without a tool: starting, sending,
     /// compacting.
     case waiting(String = "Thinking")
-    /// The tool the agent runs.
-    case step(String)
+    /// The tool the agent runs, or what works on beside its turn.
+    case step(String, since: String? = nil)
     /// Stopping the agent's turn.
     case stopping
     /// Why nothing more happens here.
     case note(String)
+
+    init(_ now: ChatNow) {
+        self = !now.busy ? .note(now.text) : now.kind == "tool" || now.kind == "background" ? .step(now.text, since: now.since) : .waiting(now.text)
+    }
 
     var busy: Bool {
         if case .note = self { return false }
@@ -89,8 +94,16 @@ private struct TailLine: View {
         switch content {
         case .waiting(let text):
             ShimmerText(text: text).font(.subheadline).lineLimit(2)
-        case .step(let step):
-            ShimmerText(text: step).font(.subheadline).lineLimit(1)
+        case .step(let step, let since):
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                ShimmerText(text: step).font(.subheadline).lineLimit(1)
+                if let since {
+                    ElapsedText(since: since)
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.theme(\.textMuted))
+                        .fixedSize()
+                }
+            }
         case .stopping:
             ShimmerText(text: "Stopping").font(.subheadline)
         case .note(let note):

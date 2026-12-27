@@ -33,29 +33,17 @@ export function agentWorktreeName(prompt: string, suffix = Math.random().toStrin
 }
 
 export function createActionHandlers(conversations: MobileConversations): Handlers<ActionMethod> {
-  /** Images opened from a chat, by the file they were stored in. */
-  const pasted = new Map<string, string>()
-  const preview: Handlers<'agents.preview'>['agents.preview'] = ({ workspaceId, panelId, subagentId, id }) =>
-    runtimeFor(workspaceId).agents.preview({ panelId, id, ...(subagentId !== undefined ? { subagentId } : {}) }).catch(() => null)
   return {
     async 'agents.watch'(params) {
       conversations.watch(params)
       return null
     },
-    'agents.preview': preview,
-    async 'agents.openFile'(params) {
-      const { workspaceId, panelId, subagentId, id } = params
-      if (id.startsWith('/')) return openFilePanel(workspaceId, id, panelId)
-      // Pasted into the CLI: a file of its own from the first time it opens.
-      const key = [workspaceId, panelId, subagentId ?? '', id].join('\0')
-      let path = pasted.get(key)
-      if (!path) {
-        const image = await preview(params)
-        if (!image) return null
-        const name = `pasted.${image.type.replace(/^image\//, '').replace('jpeg', 'jpg')}`
-        path = (await fsClient(workspaceId).storeScreenshot(name, base64ToBytes(image.data))).path
-        pasted.set(key, path)
-      }
+    'agents.preview': ({ workspaceId, panelId, subagentId, id }) =>
+      runtimeFor(workspaceId).agents.preview({ panelId, id, ...(subagentId !== undefined ? { subagentId } : {}) }).catch(() => null),
+    async 'agents.openFile'({ workspaceId, panelId, subagentId, id }) {
+      // Often outside the workspace (an agent's scratch folder) or only in the
+      // CLI's store: the runtime says where it can be opened.
+      const { path } = await runtimeFor(workspaceId).agents.openable({ panelId, id, ...(subagentId !== undefined ? { subagentId } : {}) })
       return openFilePanel(workspaceId, path, panelId)
     },
     async 'agents.unwatch'({ viewId }) {

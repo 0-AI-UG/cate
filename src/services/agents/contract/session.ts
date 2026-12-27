@@ -20,15 +20,27 @@ export interface AgentSession {
 
 /** What a panel's agent does beyond its status. Only what every CLI reports is
  *  a kind here, so a chat reads the same whichever runs in it. None while an
- *  agent runs: it thinks. None while it waits: for the person's answer when
- *  blocked, else for a prompt.
+ *  agent runs: it thinks. None while it waits: for a prompt. `asking`: it, or
+ *  an agent it started, waits for the person's answer.
  *  `tool`: the call it has running. `failed`, `interrupted`: how its last turn
  *  or compaction ended. */
 export type AgentActivity =
   | { kind: 'tool'; tool: string; subject?: string }
   | { kind: 'compacting' }
+  | { kind: 'asking'; message: string }
   | { kind: 'failed'; message: string }
   | { kind: 'interrupted' }
+
+/** Work that runs beside the agent's turn, and on after it: a command it left
+ *  in the background, or an agent it started. */
+export interface AgentBackgroundWork {
+  id: string
+  kind: 'command' | 'agent'
+  /** The command or the agent's task, in a few words. */
+  title: string
+  /** ISO timestamp. */
+  startedAt: string
+}
 
 /** What one terminal panel hosts: its agent and status. A panel hosting an
  *  agent has one even before a session exists (a CLI before its first hook). */
@@ -42,6 +54,8 @@ export interface PanelAgentState {
   label: string | null
   status: AgentStatus
   activity?: AgentActivity
+  /** The commands it left running, oldest first; absent when there are none. */
+  background?: AgentBackgroundWork[]
   /** An agent is observable in the panel right now. */
   present: boolean
   /** At its normal prompt: not busy, not parked on an approval or question. */

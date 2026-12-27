@@ -87,8 +87,21 @@ export interface AgentHookEvent {
   /** turn-end only: neither a completion nor an interrupt (a dialog of the
    *  CLI's own closed). Silent. */
   silent?: true
+  /** turn-start only: the CLI started the turn itself (background work
+   *  ended), so no prompt anyone sent was taken. */
+  automatic?: true
+  /** The agent it is about, one this one started: its asking and its end say
+   *  nothing about the turn. */
+  subagent?: { id: string; started?: true; done?: true }
   /** A tool call that started, or with `done` ended. */
   tool?: AgentHookTool
+  /** turn-end only: all that still runs in the background, when the CLI says. */
+  background?: AgentHookBackground[]
+  /** Background work that ended, by its ids. */
+  backgroundEnded?: string[]
+  /** turn-end only: commands the CLI did not report the end of run on in the
+   *  background (their end is read by `endedCalls`). */
+  commandsRunOn?: true
   /** Compaction of the context started, or ended. */
   compacting?: boolean
   /** A compaction failed, with the CLI's words; nothing for an agent that is
@@ -107,6 +120,37 @@ export interface AgentHookTool {
   name: string
   input?: unknown
   done?: true
+  /** With `done`: the call returned, its work runs on under this id. */
+  background?: { id: string; agent?: true }
+}
+
+/** Work an agent left running: a command, or an agent it started. */
+export interface AgentHookBackground {
+  id: string
+  agent?: true
+  /** What a command runs, as a tool's input. */
+  input?: unknown
+}
+
+/** A tool call as a chat follows it, from any CLI: it starts, may go on in the
+ *  background, and ends. */
+export interface AgentToolUse {
+  phase: 'start' | 'background' | 'end'
+  /** The CLI's id for the call; absent when only `task` says which. */
+  callId?: string
+  /** The background work it became. */
+  task?: string
+  name?: string
+  input?: unknown
+  /** The raw result, and what it reads as. */
+  result?: unknown
+  output?: string
+  failed?: true
+  cwd?: string
+  /** The agent that made the call, when one the panel's agent started did. */
+  subagentId?: string
+  /** When it started, when the CLI says (ISO). */
+  at?: string
 }
 
 /** One tool call, as a hook payload reports it starting or having run: the
@@ -129,7 +173,7 @@ export interface AgentToolCall {
 
 export type NormalizedHookFields = Pick<AgentHookEvent, 'kind' | 'sessionId'> &
   Partial<Pick<AgentHookEvent, 'cwd' | 'transcriptPath' | 'leafId' | 'permission' | 'interrupted' | 'silent' | 'conversationReset'
-    | 'tool' | 'compacting' | 'compactionError' | 'error'>>
+    | 'tool' | 'compacting' | 'compactionError' | 'error' | 'turnId' | 'automatic' | 'subagent' | 'background' | 'backgroundEnded' | 'commandsRunOn'>>
 
 // ---------------------------------------------------------------------------
 // Injection declarations
@@ -167,11 +211,15 @@ export interface AgentHookAgentState {
 }
 
 export interface AgentHookSpec {
-  /** The end of a turn some version of the CLI pushes no hook for, read from
-   *  what it appended to its transcript since the turn (or compaction)
-   *  `turnId` started. A hook that does report it comes first or changes
-   *  nothing. */
-  unreportedEnd?(appended: string, turnId: string | undefined): { error: string } | { interrupted: true } | null
+  /** The end of a turn, read from what the CLI appended to its transcript
+   *  since the turn (or compaction) `turnId` started at `since` (epoch ms):
+   *  some ends have no hook, and a hook's post can be lost. A hook that does
+   *  report it comes first or changes nothing. Empty: it just finished. */
+  unreportedEnd?(appended: string, turnId: string | undefined, since: number): { error?: string; interrupted?: true } | null
+  /** Commands that ended, read from what the CLI appended to its transcript:
+   *  for a CLI whose hooks do not say how a command ended, or that one left in
+   *  the background did. */
+  endedCalls?(appended: string): AgentToolUse[]
   /** The CLI's hooks report it at its prompt as it opens. One that sends none
    *  until its first prompt counts as at its prompt once booted (the status
    *  machine's AGENT_BOOT_MS). */
@@ -218,6 +266,8 @@ export interface AgentHookSpec {
   /** The tool call this payload says is about to run, or null. Change
    *  capture gives a CLI that announces none its whole turn as one span. */
   toolStart?(payload: Record<string, unknown>): AgentToolCall | null
+  /** What the payload says about tool calls, for the chat's steps. */
+  toolUses(payload: Record<string, unknown>): AgentToolUse[]
   /** What a tool call still running has done so far, for a CLI that keeps
    *  the agents it starts inside a tool call; its store reads it
    *  (`AgentSessionContext.toolProgress`). Null for any other payload. */
@@ -244,7 +294,7 @@ function permission(detail: unknown): Pick<AgentHookEvent, 'permission'> {
 
 /** The turn id a payload carries, in any CLI's spelling. */
 function payloadTurnId(p: Record<string, unknown>): string | undefined {
-  return str(p.turn_id) ?? str(p.turnId) ?? str(p.promptId) ?? undefined
+  return str(p.turn_id) ?? str(p.turnId) ?? str(p.prompt_id) ?? str(p.promptId) ?? undefined
 }
 
 /** `text` on one line a chat can show. */
@@ -264,6 +314,52 @@ const hookTool = (p: Record<string, unknown>, done?: true): Pick<AgentHookEvent,
   const name = str(p.tool_name)
   const id = str(p.tool_use_id) ?? name
   return name && id ? { tool: { id, name, ...(done ? { done } : { input: p.tool_input }) } } : {}
+}
+
+/** What a tool's result reads as, in any CLI's shape. */
+function outputText(result: unknown): string | undefined {
+  if (typeof result === 'string') return result.trim() ? result : undefined
+  if (Array.isArray(result)) {
+    return result.map((block) => typeof block === 'string' ? block : str(obj(block).text)).filter(Boolean).join('\n') || undefined
+  }
+  const said = obj(result)
+  const streams = [said.stdout, said.stderr].filter((text): text is string => typeof text === 'string' && !!text.trim()).join('\n')
+  if (streams) return streams
+  for (const field of ['output', 'content', 'result', 'text', 'message', 'error']) {
+    const text = said[field] === undefined ? undefined : outputText(said[field])
+    if (text) return text
+  }
+  return undefined
+}
+
+/** A snake_case payload's agent, when one the panel's agent started posts it. */
+const childAgent = (p: Record<string, unknown>): string | undefined => str(p.agent_id) || undefined
+
+/** The tool use a snake_case payload (claude, codex) reports. */
+function snakeCaseToolUse(p: Record<string, unknown>, phase: AgentToolUse['phase'], extra: Partial<AgentToolUse> = {}): AgentToolUse[] {
+  const name = str(p.tool_name)
+  const callId = str(p.tool_use_id) ?? name
+  if (!name || !callId) return []
+  const subagentId = childAgent(p)
+  const cwd = str(p.cwd)
+  const output = phase === 'start' ? undefined : extra.output ?? outputText(p.tool_response)
+  return [{ phase, callId, name, input: p.tool_input, ...(phase === 'start' ? {} : { result: p.tool_response }),
+    ...(cwd ? { cwd } : {}), ...(subagentId ? { subagentId } : {}), ...extra, ...(output ? { output } : {}) }]
+}
+
+/** What an agent the panel's agent started says about itself (claude, codex):
+ *  what it asks, that it goes on, that it ended. Its turn ids and transcript
+ *  are its own. */
+function childAgentEvent(p: Record<string, unknown>, id: string): NormalizedHookFields | null {
+  const base = { sessionId: str(p.session_id), turnId: undefined }
+  switch (p.hook_event_name) {
+    case 'PermissionRequest': return { kind: 'permission-check', ...base, subagent: { id }, ...permission(toolRequest(str(p.tool_name), p.tool_input)) }
+    case 'SubagentStop': return { kind: 'activity', ...base, subagent: { id, done: true } }
+    case 'SubagentStart': return { kind: 'activity', ...base, subagent: { id, started: true } }
+    case 'PreToolUse': case 'PostToolUse': case 'PostToolUseFailure': case 'PermissionDenied':
+      return { kind: 'activity', ...base, subagent: { id } }
+    default: return null
+  }
 }
 
 /** A reported tool call, `failed` when the CLI marked it so. The CLIs all
@@ -418,24 +514,49 @@ function stripSharedHooksFile(existing: string, events: readonly string[]): Agen
 const CLAUDE_EVENTS = [
   'SessionStart', 'UserPromptSubmit', 'PermissionRequest', 'Notification',
   'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionDenied', 'Stop', 'StopFailure', 'Interrupt',
-  'PreCompact', 'PostCompact', 'SessionEnd',
+  'PreCompact', 'PostCompact', 'SessionEnd', 'SubagentStart', 'SubagentStop',
 ]
 
-/** Claude and Codex subagents inherit the parent's terminal env and post with
- *  `agent_id` set. Their approval and Stop hooks must not change the parent
- *  terminal's activity or announce it as ready; edit capture still reads them. */
-const isChildAgentPayload = (p: Record<string, unknown>): boolean =>
-  typeof p.agent_id === 'string' && p.agent_id !== ''
+/** What Claude submits itself when background work ends. */
+const TASK_NOTIFICATION = /<task-notification>[\s\S]*?<\/task-notification>/g
+const endedTasks = (prompt: unknown): Array<{ id: string; failed: boolean; summary?: string }> =>
+  [...(str(prompt) ?? '').matchAll(TASK_NOTIFICATION)].flatMap(([text]) => {
+    const said = (tag: string) => new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`).exec(text)?.[1].trim()
+    const id = said('task-id')
+    return id ? [{ id, failed: said('status') === 'failed', summary: said('summary') }] : []
+  })
+
+/** The background work a Claude tool's result says it became. */
+const claudeTask = (p: Record<string, unknown>): { id: string; agent?: true } | undefined => {
+  const response = obj(p.tool_response)
+  const command = str(response.backgroundTaskId)
+  if (command) return { id: command }
+  const agent = response.isAsync === true ? str(response.agentId) : null
+  return agent ? { id: agent, agent: true } : undefined
+}
+
+/** All that still runs when a Claude turn ends. */
+const claudeBackground = (p: Record<string, unknown>): Pick<AgentHookEvent, 'background'> => Array.isArray(p.background_tasks) ? {
+  background: p.background_tasks.map(obj).flatMap((task) => {
+    const id = str(task.id)
+    if (!id || (task.status !== undefined && task.status !== 'running')) return []
+    return [task.type === 'subagent' ? { id, agent: true as const } : { id, input: { command: task.command, description: task.description } }]
+  }),
+} : {}
 
 const claudeSpec: AgentHookSpec = {
   reportsAtLaunch: true,
   // Claude Code before 2.1.335 has no Interrupt hook: an aborted turn is only
-  // a message of the user's in the transcript ("... for tool use" too).
-  unreportedEnd: (appended) => {
+  // a message of the user's in the transcript ("... for tool use" too). A turn
+  // that finished leaves its duration; the last one's may be written late.
+  unreportedEnd: (appended, _turnId, since) => {
     for (const line of appended.split('\n')) {
-      if (!line.includes('[Request interrupted by user')) continue
+      const finished = line.includes('"turn_duration"')
+      if (!finished && !line.includes('[Request interrupted by user')) continue
       let entry: Record<string, unknown>
       try { entry = obj(JSON.parse(line)) } catch { continue }
+      if (finished && entry.type === 'system' && entry.subtype === 'turn_duration' && entry.isSidechain !== true
+        && Date.parse(str(entry.timestamp) ?? '') > since) return {}
       if (entry.type !== 'user' || entry.isSidechain === true) continue
       const { content } = obj(entry.message)
       const said = Array.isArray(content) ? content.map((block) => obj(block).type === 'text' ? str(obj(block).text) : undefined) : [str(content)]
@@ -463,14 +584,18 @@ const claudeSpec: AgentHookSpec = {
     }
     // Claude compacts in an agent of its own, whose failure is the only word
     // of a compaction that failed.
-    if (isChildAgentPayload(p)) {
+    const child = childAgent(p)
+    if (child) {
       return p.hook_event_name === 'StopFailure'
         ? { kind: 'activity', ...base, compactionError: words(p.last_assistant_message) ?? words(p.error) ?? 'Compaction failed.' }
-        : null
+        : childAgentEvent(p, child)
     }
     switch (p.hook_event_name) {
       case 'SessionStart': return { kind: 'session-start', ...base }
-      case 'UserPromptSubmit': return { kind: 'turn-start', ...base }
+      case 'UserPromptSubmit': {
+        const ended = endedTasks(p.prompt)
+        return { kind: 'turn-start', ...base, ...(ended.length ? { automatic: true as const, backgroundEnded: ended.map(({ id }) => id) } : {}) }
+      }
       // PreToolUse is activity, not evidence that approval was granted. The
       // two tools that are a question to the person wait from here: their
       // Notification comes seconds later.
@@ -482,9 +607,13 @@ const claudeSpec: AgentHookSpec = {
       // active and remains a fallback resume edge for older Claude versions.
       case 'PostToolUse':
       case 'PostToolUseFailure':
-      case 'PermissionDenied': return { kind: 'turn-resume', ...base, ...hookTool(p, true) }
-      case 'Stop': return { kind: 'turn-end', ...base }
-      case 'StopFailure': return { kind: 'turn-end', ...base, error: words(p.last_assistant_message) ?? words(p.error) ?? 'The request failed.' }
+      case 'PermissionDenied': {
+        const { tool } = hookTool(p, true)
+        const background = claudeTask(p)
+        return { kind: 'turn-resume', ...base, ...(tool ? { tool: { ...tool, input: p.tool_input, ...(background ? { background } : {}) } } : {}) }
+      }
+      case 'Stop': return { kind: 'turn-end', ...base, ...claudeBackground(p) }
+      case 'StopFailure': return { kind: 'turn-end', ...base, ...claudeBackground(p), error: words(p.last_assistant_message) ?? words(p.error) ?? 'The request failed.' }
       case 'Interrupt': return { kind: 'turn-end', ...base, interrupted: true }
       case 'PreCompact': return { kind: 'activity', ...base, compacting: true }
       case 'PostCompact': return { kind: 'activity', ...base, compacting: false }
@@ -505,6 +634,21 @@ const claudeSpec: AgentHookSpec = {
     ? snakeCaseToolCall(p, str(p.session_id), p.hook_event_name === 'PostToolUseFailure')
     : null,
   toolStart: (p) => p.hook_event_name === 'PreToolUse' ? snakeCaseToolCall(p, str(p.session_id)) : null,
+  toolUses: (p) => {
+    switch (p.hook_event_name) {
+      case 'PreToolUse': return snakeCaseToolUse(p, 'start')
+      case 'PostToolUse': {
+        const task = claudeTask(p)
+        return task ? snakeCaseToolUse(p, 'background', { task: task.id, output: undefined }) : snakeCaseToolUse(p, 'end')
+      }
+      case 'PostToolUseFailure': return snakeCaseToolUse(p, 'end', { failed: true, output: outputText(p.error) })
+      case 'PermissionDenied': return snakeCaseToolUse(p, 'end', { failed: true, output: outputText(p.reason) ?? 'Not allowed.' })
+      case 'UserPromptSubmit': return endedTasks(p.prompt).map(({ id, failed, summary }) =>
+        ({ phase: 'end', task: id, ...(failed ? { failed: true as const } : {}), ...(summary ? { output: summary } : {}) }))
+      case 'SubagentStop': return childAgent(p) ? [{ phase: 'end', task: childAgent(p) }] : []
+      default: return []
+    }
+  },
 }
 
 // ---------------------------------------------------------------------------
@@ -534,15 +678,15 @@ const CODEX_HOOK_TIMEOUT = 60
 const codexSpec: AgentHookSpec = {
   readsMainCheckout: true,
   // A request that failed ends the turn with no hook (verified live): only the
-  // rollout's `task_complete` carries the error.
+  // rollout's `task_complete` says so, with the error.
   unreportedEnd: (appended, turnId) => {
     for (const line of appended.split('\n')) {
-      if (!line.includes('"task_complete"') || !line.includes('"error"')) continue
+      if (!line.includes('"task_complete"')) continue
       let payload: Record<string, unknown>
       try { payload = obj(obj(JSON.parse(line)).payload) } catch { continue }
       if (payload.type !== 'task_complete' || (turnId && payload.turn_id !== turnId)) continue
       const error = str(obj(payload.error).message)
-      if (!error) continue
+      if (!error) return {}
       // The provider's own JSON, as far as it reads as one.
       let said: unknown
       try { said = obj(obj(JSON.parse(error)).error).message } catch { /* words as they are */ }
@@ -550,6 +694,19 @@ const codexSpec: AgentHookSpec = {
     }
     return null
   },
+  // The rollout records every command's end with its exit code, also of one
+  // left in the background, whose end no hook reports.
+  endedCalls: (appended) => appended.split('\n').flatMap((line): AgentToolUse[] => {
+    if (!line.includes('"CommandExecution"')) return []
+    let payload: Record<string, unknown>
+    try { payload = obj(obj(JSON.parse(line)).payload) } catch { return [] }
+    const item = obj(payload.item)
+    const callId = str(item.id)
+    if (payload.type !== 'item_completed' || item.type !== 'CommandExecution' || !callId) return []
+    const output = outputText(item.aggregated_output) ?? (item.status === 'declined' ? 'Not allowed.' : undefined)
+    const failed = item.status === 'declined' || item.status === 'failed' || (typeof item.exit_code === 'number' && item.exit_code !== 0)
+    return [{ phase: 'end', callId, ...(output ? { output } : {}), ...(failed ? { failed: true as const } : {}) }]
+  }),
   reportsAtLaunch: false,
   projectFiles: [
     {
@@ -573,7 +730,8 @@ const codexSpec: AgentHookSpec = {
   // identity for a plain `codex` invocation. A user-selected executor URL wins.
   ptyEnv: (enabled): Record<string, string> => enabled ? { CODEX_EXEC_SERVER_URL: '' } : {},
   normalize: (p) => {
-    if (isChildAgentPayload(p)) return null
+    const child = childAgent(p)
+    if (child) return childAgentEvent(p, child)
     const base = {
       sessionId: str(p.session_id),
       cwd: str(p.cwd) ?? undefined,
@@ -582,8 +740,9 @@ const codexSpec: AgentHookSpec = {
     switch (p.hook_event_name) {
       case 'SessionStart': return { kind: 'session-start', ...base }
       case 'UserPromptSubmit': return { kind: 'turn-start', ...base }
-      case 'Stop': return { kind: 'turn-end', ...base }
-      case 'Interrupt': return { kind: 'turn-end', ...base, interrupted: true }
+      // A command it yielded from runs on, also after an interrupt.
+      case 'Stop': return { kind: 'turn-end', ...base, commandsRunOn: true }
+      case 'Interrupt': return { kind: 'turn-end', ...base, interrupted: true, commandsRunOn: true }
       case 'PreCompact': return { kind: 'activity', ...base, compacting: true }
       case 'PostCompact': return { kind: 'activity', ...base, compacting: false }
       // Runs BEFORE Codex chooses hooks, automatic review, or the user. The
@@ -608,6 +767,8 @@ const codexSpec: AgentHookSpec = {
   },
   toolCall: (p) => p.hook_event_name === 'PostToolUse' ? snakeCaseToolCall(p, str(p.session_id)) : null,
   toolStart: (p) => p.hook_event_name === 'PreToolUse' ? snakeCaseToolCall(p, str(p.session_id)) : null,
+  toolUses: (p) => p.hook_event_name === 'PreToolUse' ? snakeCaseToolUse(p, 'start')
+    : p.hook_event_name === 'PostToolUse' ? snakeCaseToolUse(p, 'end') : [],
 }
 
 // ---------------------------------------------------------------------------
@@ -634,6 +795,14 @@ const OPENCODE_PLUGIN_SOURCE = `// cate-hook — generated by Cate (agent hook i
 const ENDPOINT = process.env.${CATE_HOOK_ENDPOINT_ENV}
 const TOKEN = process.env.${CATE_HOOK_TOKEN_ENV}
 const TRACKED = new Set(["session.created", "session.status", "session.error", "session.compacted", "permission.asked", "permission.replied", "question.asked", "question.replied", "question.rejected", "message.part.updated", "message.updated"])
+/** Posts one after another, and again when Cate was too busy to answer: a lost
+ *  post would leave the agent's state wrong. */
+async function deliver(url, headers, body) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try { await fetch(url, { method: "POST", headers, signal: AbortSignal.timeout(3000), body }); return }
+    catch (error) { if (/refused/i.test(String(error?.cause?.code ?? error?.code ?? ""))) return }
+  }
+}
 /** An agent's sessions started for it, by the one they work for. */
 const SUBAGENT_SESSIONS = new Map()
 async function promptContext(sessionId) {
@@ -674,10 +843,12 @@ export const CateHookBridge = async () => {
       const toolDone = status === "completed"
       const toolEnded = toolDone || status === "error"
       const toolStarted = status === "running" && !running.has(part.callID)
+      // What an agent it started does is posted as that agent's.
+      const parentID = SUBAGENT_SESSIONS.get(sessionID) ?? null
       if (toolStarted) running.add(part.callID)
       if (toolEnded) running.delete(part.callID)
       if (part && !toolStarted && !toolEnded && part.type !== "compaction") return
-      if (SUBAGENT_SESSIONS.has(sessionID) && !toolDone) {
+      if (parentID && !toolStarted && !toolEnded) {
         // What it asks the person is the terminal's to answer.
         if (!/^(permission|question)\\./.test(event.type)) return
         while (SUBAGENT_SESSIONS.has(sessionID)) sessionID = SUBAGENT_SESSIONS.get(sessionID)
@@ -689,6 +860,7 @@ export const CateHookBridge = async () => {
         payload: {
           type: event.type,
           sessionID,
+          ...(part && parentID ? { parentID } : {}),
           status: props.status ?? null,
           directory: props.info?.directory ?? null,
           permission: props.permission ?? null,
@@ -698,12 +870,7 @@ export const CateHookBridge = async () => {
           ...(part ? { part } : {}),
         },
       })
-      delivery = delivery.then(() => fetch(ENDPOINT + "/hook", {
-        method: "POST",
-        headers: { "content-type": "application/json", authorization: "Bearer " + TOKEN },
-        signal: AbortSignal.timeout(3000),
-        body,
-      })).catch(() => {})
+      delivery = delivery.then(() => deliver(ENDPOINT + "/hook", { "content-type": "application/json", authorization: "Bearer " + TOKEN }, body))
     },
   }
 }
@@ -724,6 +891,8 @@ const opencodeSpec: AgentHookSpec = {
     },
   ],
   normalize: (p) => {
+    // An agent it started: its calls are its own.
+    if (str(p.parentID)) return null
     const base = { sessionId: str(p.sessionID), cwd: str(p.directory) ?? undefined }
     switch (p.type) {
       case 'session.created': return { kind: 'session-start', ...base }
@@ -778,6 +947,21 @@ const opencodeSpec: AgentHookSpec = {
       cwd: str(p.directory) ?? undefined,
     })
   },
+  toolUses: (p) => {
+    const part = obj(p.part), state = obj(part.state), metadata = obj(state.metadata)
+    const callId = str(part.callID), name = str(part.tool)
+    if (p.type !== 'message.part.updated' || part.type !== 'tool' || !callId || !name) return []
+    const started = Number(obj(state.time).start)
+    const use: AgentToolUse = {
+      phase: state.status === 'running' ? 'start' : 'end', callId, name, input: state.input,
+      ...(started > 0 ? { at: new Date(started).toISOString() } : {}),
+      ...(str(p.directory) ? { cwd: str(p.directory)! } : {}), ...(str(p.parentID) ? { subagentId: str(p.sessionID)! } : {}),
+    }
+    if (use.phase === 'start') return [use]
+    const output = outputText(state.error) ?? outputText(state.output)
+    const failed = state.status === 'error' || (typeof metadata.exit === 'number' && metadata.exit !== 0)
+    return [{ ...use, result: state.metadata, ...(output ? { output } : {}), ...(failed ? { failed: true as const } : {}) }]
+  },
 }
 
 // ---------------------------------------------------------------------------
@@ -787,6 +971,14 @@ const opencodeSpec: AgentHookSpec = {
 // Pi's project extension runs inside the CLI; no subprocess or global config.
 // Target Pi >= 1.4: agent_settled includes retries, compaction and queued work.
 const PI_EXTENSION_SOURCE = `// cate-hook — generated by Cate; do not edit.
+/** Posts one after another, and again when Cate was too busy to answer: a lost
+ *  post would leave the agent's state wrong. */
+async function deliver(url, headers, body) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try { await fetch(url, { method: "POST", headers, signal: AbortSignal.timeout(3000), body }); return }
+    catch (error) { if (/refused/i.test(String(error?.cause?.code ?? error?.code ?? ""))) return }
+  }
+}
 export default function (pi) {
   const endpoint = process.env.CATE_HOOK_ENDPOINT
   const token = process.env.CATE_HOOK_TOKEN
@@ -807,8 +999,8 @@ export default function (pi) {
   function post(event, ctx, extra = {}) {
     const payload = { type: event.type, sessionId: ctx.sessionManager.getSessionId(), cwd: ctx.cwd,
       transcriptPath: ctx.sessionManager.getSessionFile(), leafId: running ? undefined : ctx.sessionManager.getLeafId(), turnId, reason: event.reason, ...extra }
-    delivery = delivery.then(() => fetch(endpoint + "/hook", { method: "POST", headers,
-      signal: AbortSignal.timeout(3000), body: JSON.stringify({ agentId: "pi", terminalId, pid: process.pid, payload }) })).catch(() => {})
+    const body = JSON.stringify({ agentId: "pi", terminalId, pid: process.pid, payload })
+    delivery = delivery.then(() => deliver(endpoint + "/hook", headers, body))
     return delivery
   }
   pi.on("tool_execution_start", (event, ctx) => {
@@ -824,8 +1016,8 @@ export default function (pi) {
       result: event.result, isError: event.isError, executed: typeof event.durationMs === "number" })
   })
   if (started) return
-  // The agents a subagent call runs, at most once a second and their words
-  // alone: Pi writes them to the session only when the call ends.
+  // The agents a subagent call runs, at most once a second, their words and
+  // their tool calls: Pi writes them to the session only when the call ends.
   pi.on("tool_execution_update", (event, ctx) => {
     if (event.toolName !== "subagent") return
     const results = event.partialResult?.details?.results
@@ -835,12 +1027,18 @@ export default function (pi) {
     own.results = results
     own.timer ??= setTimeout(() => {
       own.timer = undefined
-      const words = (content) => (Array.isArray(content) ? content : []).filter((block) => block?.type === "text")
+      const clip = (value) => typeof value === "string" ? value.slice(0, 2000) : value
+      const words = (content) => (Array.isArray(content) ? content : []).flatMap((block) =>
+        block?.type === "text" ? [{ ...block, text: String(block.text) }]
+        : block?.type === "toolCall" ? [{ type: "toolCall", id: block.id, name: block.name,
+          arguments: Object.fromEntries(Object.entries(block.arguments ?? {}).map(([key, value]) => [key, clip(value)])) }] : [])
+      const result_ = (message) => ({ role: message.role, timestamp: message.timestamp, toolCallId: message.toolCallId, isError: message.isError,
+        content: words(message.content).filter((block) => block.type === "text").map((block) => ({ type: "text", text: block.text.slice(-2000) })) })
       post({ type: "tool_execution_update" }, ctx, { toolCallId: event.toolCallId, details: { results: own.results.map((result) => ({
         agent: result.agent, task: result.task, exitCode: result.exitCode, stopReason: result.stopReason,
-        messages: (result.messages ?? []).filter((message) => message.role === "assistant")
-          .map((message) => ({ role: message.role, timestamp: message.timestamp, content: words(message.content) }))
-          .filter((message) => message.content.length > 0),
+        messages: (result.messages ?? []).flatMap((message) => message.role === "toolResult" ? [result_(message)]
+          : message.role === "assistant" ? [{ role: message.role, timestamp: message.timestamp, content: words(message.content) }] : [])
+          .filter((message) => message.role === "toolResult" || message.content.length > 0),
       })) } })
     }, 1000)
   })
@@ -885,6 +1083,27 @@ export default function (pi) {
 }
 `
 
+/** The calls of the agents a Pi `subagent` call runs, as it reports them; an
+ *  agent goes by its call and place (`sessions/pi.ts`). */
+function piSubagentUses(callId: string, details: unknown, ended: boolean): AgentToolUse[] {
+  const { results } = obj(details)
+  return (Array.isArray(results) ? results : []).flatMap((result, index) => {
+    const messages = (Array.isArray(obj(result).messages) ? obj(result).messages as unknown[] : []).map(obj)
+    const done = new Map(messages.filter((message) => message.role === 'toolResult').map((message) => [message.toolCallId, message]))
+    return messages.filter((message) => message.role === 'assistant').flatMap((message) =>
+      (Array.isArray(message.content) ? message.content : []).map(obj).flatMap((block): AgentToolUse[] => {
+        const id = str(block.id), name = str(block.name)
+        if (block.type !== 'toolCall' || !id || !name) return []
+        const at = typeof message.timestamp === 'number' ? { at: new Date(message.timestamp).toISOString() } : {}
+        const use = { callId: id, name, input: block.arguments, subagentId: `${callId}:${index}`, ...at }
+        const answer = done.get(id)
+        if (!answer) return ended ? [] : [{ phase: 'start', ...use }]
+        const output = outputText(answer.content)
+        return [{ phase: 'end', ...use, ...(output ? { output } : {}), ...(answer.isError === true ? { failed: true as const } : {}) }]
+      }))
+  })
+}
+
 const piSpec: AgentHookSpec = {
   reportsAtLaunch: true,
   projectFiles: [{
@@ -921,6 +1140,19 @@ const piSpec: AgentHookSpec = {
     callId: str(p.toolCallId) ?? undefined, cwd: str(p.cwd) ?? undefined,
     ...(p.isError === true ? { failed: true as const } : {}),
   } : null,
+  toolUses: (p) => {
+    const callId = str(p.toolCallId), name = str(p.toolName)
+    if (!callId) return []
+    if (p.type === 'tool_execution_update') return piSubagentUses(callId, p.details, false)
+    if (!name || (p.type !== 'tool_execution_start' && p.type !== 'tool_execution_end')) return []
+    const use = { callId, name, input: p.input, ...(str(p.cwd) ? { cwd: str(p.cwd)! } : {}) }
+    if (p.type === 'tool_execution_start') return [{ phase: 'start', ...use }]
+    const output = outputText(p.result)
+    return [
+      ...(name === 'subagent' ? piSubagentUses(callId, obj(p.result).details, true) : []),
+      { phase: 'end', ...use, result: p.result, ...(output ? { output } : {}), ...(p.isError === true ? { failed: true as const } : {}) },
+    ]
+  },
   toolProgress: (p) => {
     const sessionId = str(p.sessionId), callId = str(p.toolCallId)
     return p.type === 'tool_execution_update' && sessionId && callId ? { sessionId, callId, details: p.details } : null

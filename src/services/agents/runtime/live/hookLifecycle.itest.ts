@@ -13,7 +13,7 @@ import { AGENT_DEFS, AGENT_INTERRUPT_INPUT, agentStepGroups, type AgentConversat
 import { toolName } from '../../contract/tools'
 import { AGENT_SESSION_STORES } from '../sessions'
 import { createConversationResets } from '../conversationResets'
-import { agentStepOf } from '../steps'
+import { createAgentStepLog } from '../steps'
 import { createAgentHooks } from '../hooks/agentHooks'
 import { createGitHost } from '@workspace/repository/runtime'
 import { createAgentChangesStore } from '../changes/store'
@@ -79,10 +79,17 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent full 
         // tool calls the real CLI's hooks report.
         const stepsSince = new Date().toISOString()
         const steps: AgentStep[] = []
-        const offSteps = hooks.onToolCall((id, call) => { if (id === terminalId) steps.push(agentStepOf(call, cwd)) })
+        const log = createAgentStepLog((id, step) => {
+          if (id !== terminalId || step.state === 'running') return
+          const before = steps.findIndex((other) => other.id === step.id && other.at === step.at)
+          if (before < 0) steps.push(step)
+          else steps[before] = step
+        })
+        const offSteps = hooks.onToolUse((id, use) => log.use(id, use, cwd))
         const unsubscribe = hooks.subscribe((event) => {
           resets.note(event)
           events.push(event); status.noteHookEvent(event)
+          log.settle(terminalId, status.runningCalls(terminalId))
           trace.push({ event, state: state(), ready: canAgentReceivePrompt(terminalId), notifications })
         })
         const env = cleanHookEnv()
@@ -418,14 +425,19 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent full 
               .toEqual([{ before: messages!.findLastIndex((message) => message.role === 'assistant'), steps: [], ghost: true }])
           }
           // A command that ran is a step named by the command, failed or not
-          // (not every CLI can tell a failed one); one that was refused is none.
+          // (not every CLI can tell a failed one); one that was refused failed,
+          // or was stopped with its turn.
           // The hook may name the tool its own way (Codex's exec_command is Bash).
           const commandSteps = steps.filter((step) => step.subject === command)
           if (['permission-allow', 'automatic-approval', 'tool-failure'].includes(scenario)) {
             expect(commandSteps, 'the command that ran is a step').toHaveLength(1)
             expect(commandSteps[0].tool).toBeTruthy()
           }
-          if (scenario === 'permission-deny' || scenario === 'automatic-denial') expect(commandSteps, 'a refused command is no step').toEqual([])
+          if (scenario === 'permission-deny' || scenario === 'automatic-denial') {
+            // Codex writes it down a moment after its turn.
+            await expect.poll(() => steps.filter((step) => step.subject === command), { message: 'a refused command is a step that did not go through', timeout: 5000 })
+              .toMatchObject([{ state: expect.stringMatching(/^(failed|stopped)$/) }])
+          }
           if (scenario === 'provider-failure') expect(posts.some((post) => agentId === 'pi' ? post.type === 'agent_settled' : ['StopFailure', 'stop_failure'].includes(String(post.hook_event_name ?? post.hookEventName)))).toBe(true)
 
         } finally {

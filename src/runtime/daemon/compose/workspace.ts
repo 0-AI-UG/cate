@@ -321,6 +321,7 @@ function composeWorkspace(deps: WorkspaceDeps, listed: () => ListedWorkspace, pa
     snapshot: snapshotProcessTree,
     notify: (event) => notifications.publish(event),
     flushConnected: (panelId) => connectedEditors.flush(panelId),
+    readableFile: (file) => files.readable(file),
     panelContent: async (panelId) => (await sessionOf(panelId)?.flowContent()) ?? null,
     skills,
     relationRole: (type) => relationRole(type),

@@ -123,6 +123,26 @@ describe('notePost → presenceFor', () => {
     expect(tracker.presenceFor(T, both)).toEqual({ agentId: 'codex', agentPresent: true })
   })
 
+  test('an agent run inside the panel\'s agent never takes its place, and one started after it does', async () => {
+    let now = tree([[10, 1, 'zsh'], [40, 10, 'claude'], [50, 40, 'zsh'], [60, 50, 'claude'], [61, 60, 'sh'], [70, 50, 'codex']])
+    const alive = new Set([40, 60, 70])
+    const tracker = createAgentPresenceTracker({ snapshot: async () => now, isAlive: (pid) => alive.has(pid) })
+    expect(await tracker.notePost(T, 'claude-code', 40, { id: 'outer' })).toBe(true)
+    expect(await tracker.notePost(T, 'claude-code', 61, { id: 'inner', starts: true })).toBe(false)
+    expect(await tracker.notePost(T, 'codex', 70, { id: 'other' })).toBe(false)
+    expect(tracker.registeredAgent(T)).toBe('claude-code')
+    // Its process is gone before its last post is looked at.
+    now = tree([[10, 1, 'zsh'], [40, 10, 'claude']])
+    expect(await tracker.notePost(T, 'claude-code', 61, { id: 'inner' })).toBe(false)
+    expect(await tracker.notePost(T, 'claude-code', 40, { id: 'outer' })).toBe(true)
+
+    alive.clear()
+    alive.add(80)
+    now = tree([[10, 1, 'zsh'], [80, 10, 'codex']])
+    expect(await tracker.notePost(T, 'codex', 80, { id: 'next', starts: true })).toBe(true)
+    expect(tracker.registeredAgent(T)).toBe('codex')
+  })
+
   test('a process missing from a stale snapshot remains present when it is alive', async () => {
     const processes = tree([[10, 1, 'zsh'], [40, 10, 'claude'], [41, 40, 'sh']])
     const { tracker } = makeTracker(processes, { alive: () => true })

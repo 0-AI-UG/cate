@@ -118,7 +118,7 @@ it('starts a page with the steps of its first message', () => {
   // The page starts at a reply: the steps of its turn show before it.
   const first = 31 - CHAT_PAGE
   const all = messages(31)
-  load(all, [{ tool: 'Bash', subject: 'npm test', at: (all[first - 1] as { createdAt: string }).createdAt.replace('.000Z', '.500Z') }])
+  load(all, [{ id: 'c', state: 'done', tool: 'Bash', subject: 'npm test', at: (all[first - 1] as { createdAt: string }).createdAt.replace('.000Z', '.500Z') }])
   expect(ids(events.at(-1))).toEqual([`s${first}`, ...range(first, 31)])
   chats.unwatch('v')
 })

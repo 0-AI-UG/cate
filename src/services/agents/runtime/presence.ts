@@ -49,8 +49,11 @@ export interface AgentPresenceTracker {
   /** Ingest one authenticated hook post's lineage claim. Resolves (and
    *  re-resolves after an agent relaunch) the registered agent pid for the
    *  terminal. Await it before answering the post — the bridge's ancestry
-   *  chain is only guaranteed alive while the post is in flight. */
-  notePost(terminalId: string, agentId: AgentId, pid: number | undefined): Promise<void>
+   *  chain is only guaranteed alive while the post is in flight.
+   *  Resolves false when the post came from another agent that runs inside
+   *  the registered one (a CLI it called in a command). `session`: the
+   *  post's, looked at once; `starts`: it just started. */
+  notePost(terminalId: string, agentId: AgentId, pid: number | undefined, session?: { id?: string; starts?: boolean }): Promise<boolean>
   /** Liveness verdict against a process-table snapshot (the scan tick's own).
    *  A registered pid that vanished — or changed comm (pid reuse) — is
    *  deregistered and reads absent: the falling edge. */
@@ -83,6 +86,9 @@ interface Registration {
   /** comm at registration time — presenceFor requires it unchanged, so a
    *  recycled pid can't impersonate the agent. */
   comm: string
+  /** The sessions its posts and those of agents inside it named. */
+  own: Set<string>
+  nested: Set<string>
 }
 
 /** Invert childrenByPid into child→parent (ProcTree stores only the downward
@@ -100,18 +106,23 @@ export function createAgentPresenceTracker(deps: AgentPresenceDeps): AgentPresen
   const registrations = new Map<string, Registration>()
 
   return {
-    async notePost(terminalId, agentId, pid) {
+    async notePost(terminalId, agentId, pid, session) {
       // Reject anything that isn't a plain positive pid: posts are made by
       // processes inside the terminal, so the value is untrusted input (and
       // pid 0 / negatives address process GROUPS in kill()).
-      if (pid === undefined || !Number.isInteger(pid) || pid <= 0) return
+      if (pid === undefined || !Number.isInteger(pid) || pid <= 0) return true
       const def = AGENT_DEFS[agentId]
-      if (!def) return
+      if (!def) return true
 
       // Fast path: this terminal's agent is already registered and alive —
-      // the common per-tool-call event needs no snapshot.
-      const existing = registrations.get(terminalId)
-      if (existing && existing.agentId === agentId && isAlive(existing.pid)) return
+      // the common per-tool-call event of a known session needs no snapshot.
+      const registered = registrations.get(terminalId)
+      const existing = registered && isAlive(registered.pid) ? registered : undefined
+      const key = session?.id && `${agentId}\0${session.id}`
+      if (existing && !session?.starts) {
+        if (key ? existing.own.has(key) : existing.agentId === agentId) return true
+        if (key && existing.nested.has(key)) return false
+      }
 
       const tree = await deps.snapshot()
       const parent = parentMap(tree)
@@ -122,13 +133,27 @@ export function createAgentPresenceTracker(deps: AgentPresenceDeps): AgentPresen
         visited.add(p)
         const comm = tree.nameByPid.get(p)
         if (comm && def.matchProcess(comm.toLowerCase())) {
-          registrations.set(terminalId, { agentId, pid: p, comm })
-          return
+          if (existing && p !== existing.pid) {
+            const above = new Set<number>()
+            for (let up = parent.get(p); up !== undefined && !above.has(up); up = parent.get(up)) above.add(up)
+            if (above.has(existing.pid)) {
+              if (key) existing.nested.add(key)
+              return false
+            }
+          }
+          const registration = p === existing?.pid ? existing : { agentId, pid: p, comm, own: new Set<string>(), nested: new Set<string>() }
+          if (key) {
+            registration.own.add(key)
+            registration.nested.delete(key)
+          }
+          registrations.set(terminalId, registration)
+          return true
         }
       }
       // No matching ancestor (matcher miss, or the chain died before the
       // snapshot): leave nothing registered — a wrong pid (a shell, a tmux
       // server) would never fall, which is worse than reading absent.
+      return true
     },
 
     presenceFor(terminalId, tree) {

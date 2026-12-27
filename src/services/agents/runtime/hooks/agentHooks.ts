@@ -65,10 +65,13 @@ import {
   type AgentId,
   type AgentSessionLocator,
   type AgentToolCall,
+  type AgentToolUse,
   type HookInjectionContext,
+  toolName,
 } from '../../contract'
 
-const MAX_BODY_BYTES = 2 * 1024 * 1024
+/** A tool result goes along whole, also an image it read. */
+const MAX_BODY_BYTES = 64 * 1024 * 1024
 const CLI_CONFIG_ENV = ['PATH', 'HOME', 'USERPROFILE', 'CODEX_HOME']
 
 export interface AgentHooks {
@@ -148,8 +151,9 @@ export interface AgentHooks {
   forgetTerminal(terminalId: string): void
   /** Subscribe to normalized hook events. Returns an unsubscribe. */
   subscribe(onEvent: (event: AgentHookEvent) => void): () => void
-  /** Subscribe to the completed tool calls hooks report, by terminal. */
-  onToolCall(listener: (terminalId: string, call: AgentToolCall) => void): () => void
+  /** Subscribe to what hooks report about tool calls, by terminal; ahead of
+   *  the event of the same post. */
+  onToolUse(listener: (terminalId: string, use: AgentToolUse) => void): () => void
   /** The ingestion endpoint (boots it if needed) — for tests/diagnostics.
    *  `tokenFor` derives the bearer token a given terminal's posts must carry. */
   endpoint(): Promise<{ url: string; dir: string; tokenFor: (terminalId: string) => string }>
@@ -184,8 +188,10 @@ export interface AgentHooksDeps {
    *  (`pid`: the bridge's parent / the in-process agent itself; undefined
    *  when the poster didn't send one). AWAITED before the HTTP response goes
    *  out: the presence tracker's ancestry walk needs the bridge's process
-   *  chain alive, and the bridge holds it exactly until it hears back. */
-  onPost?: (post: { terminalId: string; agentId: AgentId; pid?: number }) => void | Promise<void>
+   *  chain alive, and the bridge holds it exactly until it hears back.
+   *  Resolves false for a post of an agent that runs inside the terminal's
+   *  own (a CLI it called in a command): it says nothing about that one. */
+  onPost?: (post: { terminalId: string; agentId: AgentId; pid?: number; sessionId?: string; starts?: boolean }) => void | boolean | Promise<void | boolean>
   /** Tests may replace the filesystem-backed CLI session stores. */
   sessionStores?: AgentSessionStores
   /** Runtime-host home containing each CLI's session store. */
@@ -300,19 +306,24 @@ process.stdin.on('end', () => {
   // never the bridge itself. The daemon walks the ancestry from here to find
   // the agent process for liveness tracking.
   const body = JSON.stringify({ agentId, terminalId: process.env.${CATE_TERMINAL_ID_ENV} || null, pid: process.ppid, payload })
-  const req = http.request(endpoint + '/hook', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token, 'content-length': Buffer.byteLength(body) },
-    timeout: 3000,
-  }, (res) => {
-    let output = ''
-    res.setEncoding('utf8')
-    res.on('data', (chunk) => { output += chunk })
-    res.on('end', () => { if (res.statusCode === 200 && output) process.stdout.write(output); process.exit(0) })
-  })
-  req.on('timeout', () => { req.destroy(); process.exit(0) })
-  req.on('error', () => process.exit(0))
-  req.end(body)
+  // Again when Cate was too busy to answer: a lost post would leave the
+  // agent's state wrong. Nobody listening is not waited for.
+  const post = (attempt) => {
+    const req = http.request(endpoint + '/hook', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token, 'content-length': Buffer.byteLength(body) },
+      timeout: 3000,
+    }, (res) => {
+      let output = ''
+      res.setEncoding('utf8')
+      res.on('data', (chunk) => { output += chunk })
+      res.on('end', () => { if (res.statusCode === 200 && output) process.stdout.write(output); process.exit(0) })
+    })
+    req.on('timeout', () => req.destroy(new Error('timeout')))
+    req.on('error', (error) => { if (error.code === 'ECONNREFUSED' || attempt === 3) process.exit(0); else post(attempt + 1) })
+    req.end(body)
+  }
+  post(1)
 })
 // Hard cap so a wedged pipe can never hold the CLI's hook slot open.
 setTimeout(() => process.exit(0), 10000)
@@ -323,7 +334,9 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
   const changes = createAgentChangesStore(deps.changesDir, deps.panelTitle, deps.patchHistory, deps.pullRequestNumber, deps.onChangeError)
   const homeDir = deps.homeDir ?? os.homedir()
   const listeners = new Set<(event: AgentHookEvent) => void>()
-  const toolCallListeners = new Set<(terminalId: string, call: AgentToolCall) => void>()
+  const toolUseListeners = new Set<(terminalId: string, use: AgentToolUse) => void>()
+  /** Sessions of agents that run inside a terminal's own, by terminal. */
+  const nestedSessions = new Map<string, Set<string>>()
   let ready: Promise<HookState> | null = null
   let disposed = false
   const inputSessions = new Map<string, Pick<AgentHookEvent, 'agentId' | 'sessionId'>>()
@@ -382,6 +395,14 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
     })
   }
 
+  const reportUses = (terminalId: string, uses: readonly AgentToolUse[]): void => {
+    for (const use of uses) {
+      for (const listener of toolUseListeners) {
+        try { listener(terminalId, use) } catch { /* a subscriber must not break ingestion */ }
+      }
+    }
+  }
+
   let titleTracker: ReturnType<typeof createAgentTitleTracker> | null = null
   const emit = (event: AgentHookEvent): void => {
     if (event.kind === 'session-end') inputSessions.delete(event.terminalId)
@@ -420,10 +441,13 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
     /** Transcript size at the start. Only bytes appended after it belong to
      *  this turn, so an earlier turn's end is never re-detected. */
     baseline: number
+    /** When it started (epoch ms). */
+    since: number
   }
   const endWatches = new Map<string, EndWatch>()
   let endTimer: ReturnType<typeof setInterval> | null = null
   const END_TAIL_BYTES = 64 * 1024
+  const CALLS_READ_BYTES = 8 * 1024 * 1024
 
   const fileSize = async (file: string): Promise<number> => {
     try { return (await stat(file)).size } catch { return 0 }
@@ -460,7 +484,7 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
   const scanEndWatches = async (): Promise<void> => {
     for (const [terminalId, w] of [...endWatches]) {
       const tail = await readTail(w.transcriptPath, w.baseline)
-      const end = tail ? w.read(tail, w.turnId) : null
+      const end = tail ? w.read(tail, w.turnId, w.since) : null
       if (!end || endWatches.get(terminalId) !== w) continue
       endWatches.delete(terminalId)
       const ended: AgentHookEvent = {
@@ -491,7 +515,7 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
    *  turn-start or compaction of a CLI with `unreportedEnd` arms it (baselined at
    *  the current transcript size); a turn-end, session-end or finished
    *  compaction disarms it (that was reported through a hook). */
-  const updateEndWatch = async (event: AgentHookEvent): Promise<void> => {
+  const updateEndWatch = async (event: AgentHookEvent, since: number): Promise<void> => {
     const read = AGENT_HOOK_SPECS[event.agentId]?.unreportedEnd
     if (!read) return
     if (event.kind === 'turn-end' || event.kind === 'session-end' || event.compacting === false) {
@@ -506,9 +530,98 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
         transcriptPath: event.transcriptPath,
         read,
         baseline: await fileSize(event.transcriptPath),
+        since,
       })
       ensureEndTimer()
     }
+  }
+
+  /** Commands whose end the CLI's transcript records (`endedCalls`), from
+   *  their start: read on from `offset` until each ended. */
+  interface CallWatch {
+    agentId: AgentId
+    sessionId: string | null
+    calls: Map<string, { name: string; subagentId?: string; returned?: true }>
+    offset: number
+    /** The line being written at the last read. */
+    rest: Buffer
+  }
+  const callWatches = new Map<string, Map<string, CallWatch>>()
+  let callTimer: ReturnType<typeof setTimeout> | null = null
+
+  const readOn = async (file: string, watch: CallWatch): Promise<string> => {
+    let fh: Awaited<ReturnType<typeof open>>
+    try { fh = await open(file, 'r') } catch { return '' }
+    try {
+      const { size } = await fh.stat()
+      const buf = Buffer.allocUnsafe(Math.min(Math.max(0, size - watch.offset), CALLS_READ_BYTES))
+      const { bytesRead } = await fh.read(buf, 0, buf.length, watch.offset)
+      watch.offset += bytesRead
+      const all = Buffer.concat([watch.rest, buf.subarray(0, bytesRead)])
+      const end = all.lastIndexOf(10) + 1
+      watch.rest = all.subarray(end)
+      return all.subarray(0, end).toString('utf8')
+    } catch {
+      return ''
+    } finally {
+      try { await fh.close() } catch { /* already gone */ }
+    }
+  }
+
+  const scanCallWatches = async (): Promise<void> => {
+    callTimer = null
+    for (const [terminalId, files] of [...callWatches]) {
+      for (const [file, watch] of [...files]) {
+        // In the terminal's order: an end must not overtake its start.
+        await deliver(terminalId, async () => {
+          const appended = await readOn(file, watch)
+          if (disposed || callWatches.get(terminalId)?.get(file) !== watch) return
+          for (const use of AGENT_HOOK_SPECS[watch.agentId].endedCalls!(appended)) {
+            const call = use.callId ? watch.calls.get(use.callId) : undefined
+            if (!call) continue
+            watch.calls.delete(use.callId!)
+            reportUses(terminalId, [{ ...use, ...(call.subagentId ? { subagentId: call.subagentId } : {}) }])
+            if (!call.subagentId) {
+              emit({ terminalId, agentId: watch.agentId, kind: 'activity', sessionId: watch.sessionId, tool: { id: use.callId!, name: call.name, done: true }, raw: {} })
+            }
+          }
+          if (watch.calls.size === 0) files.delete(file)
+        }).catch(() => {})
+      }
+      if (files.size === 0 && callWatches.get(terminalId) === files) callWatches.delete(terminalId)
+    }
+    ensureCallTimer()
+  }
+
+  const ensureCallTimer = (): void => {
+    if (callTimer || disposed || callWatches.size === 0) return
+    callTimer = setTimeout(() => { void scanCallWatches() }, deps.endPollMs ?? 600)
+    callTimer.unref?.()
+  }
+
+  const watchCalls = async (terminalId: string, agentId: AgentId, payload: Record<string, unknown>, uses: readonly AgentToolUse[]): Promise<void> => {
+    if (!AGENT_HOOK_SPECS[agentId].endedCalls) return
+    const file = typeof payload.transcript_path === 'string' ? payload.transcript_path : null
+    if (!file) return
+    for (const use of uses) {
+      if (!use.callId || !use.name || toolName(use.name) !== 'Bash') continue
+      const files = callWatches.get(terminalId) ?? new Map<string, CallWatch>()
+      let watch = files.get(file)
+      if (use.phase === 'start') {
+        if (!watch) {
+          watch = { agentId, sessionId: typeof payload.session_id === 'string' ? payload.session_id : null, calls: new Map(), offset: await fileSize(file), rest: Buffer.alloc(0) }
+          files.set(file, watch)
+          callWatches.set(terminalId, files)
+        }
+        // One that returned and has no record by now gets none.
+        for (const [id, call] of watch.calls) if (call.returned) watch.calls.delete(id)
+        watch.calls.set(use.callId, { name: use.name, ...(use.subagentId ? { subagentId: use.subagentId } : {}) })
+      } else {
+        const call = watch?.calls.get(use.callId)
+        if (call) call.returned = true
+      }
+    }
+    ensureCallTimer()
   }
 
   /** Constant-time check of the presented bearer against the terminal's
@@ -547,7 +660,9 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
               || !tokenMatches(req.headers.authorization, secret, body.terminalId)) {
               res.statusCode = 401; res.end(); return
             }
-            const context = await takePromptContext(body.agentId as AgentId, body.terminalId, typeof body.sessionId === 'string' ? body.sessionId : undefined)
+            // Not the terminal's own agent: the context is not for it.
+            const nested = typeof body.sessionId === 'string' && nestedSessions.get(body.terminalId)?.has(body.sessionId)
+            const context = nested ? '' : await takePromptContext(body.agentId as AgentId, body.terminalId, typeof body.sessionId === 'string' ? body.sessionId : undefined)
             res.statusCode = 200
             res.setHeader('content-type', 'text/plain; charset=utf-8')
             res.end(context)
@@ -571,20 +686,24 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
             const event = normalizeAgentHookPayload(body.agentId, body.terminalId, body.payload as Record<string, unknown>)
             const agentId = body.agentId
             const terminalId = body.terminalId
+            const since = Date.now()
             let output = ''
             await deliver(terminalId, async () => {
               if (disposed) return
+              let nested = false
               // Presence lineage: every authenticated post from a known agent
               // counts, even one whose payload normalizes to null — the post
               // itself proves the agent is alive. Awaited BEFORE responding so
               // the bridge keeps its ancestry chain alive through the walk.
               if (deps.onPost && agentId in AGENT_HOOK_SPECS) {
                 try {
-                  await deps.onPost({
+                  nested = await deps.onPost({
                     terminalId,
                     agentId: agentId as AgentId,
                     pid: typeof body.pid === 'number' ? body.pid : undefined,
-                  })
+                    sessionId: event?.sessionId ?? undefined,
+                    starts: event?.kind === 'session-start',
+                  }) === false
                 } catch { /* presence tracking must never fail the hook */ }
               }
               // An ambiguous permission-check of a CLI whose approvals are
@@ -600,6 +719,12 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
                 try { changes.ingestHook(terminalId, agentId as AgentId, event, call, spec.toolStart?.(body.payload as Record<string, unknown>) ?? null) }
                 catch (error) { deps.onChangeError?.(error) }
               }
+              // Its edits count; the rest is about an agent of its own.
+              if (nested) {
+                if (event?.sessionId) nestedSessions.set(terminalId, (nestedSessions.get(terminalId) ?? new Set()).add(event.sessionId))
+                return
+              }
+              if (event?.sessionId) nestedSessions.get(terminalId)?.delete(event.sessionId)
               const progress = spec?.toolProgress?.(body.payload as Record<string, unknown>)
               if (progress) {
                 const calls = toolProgress.get(progress.sessionId) ?? new Map<string, unknown>()
@@ -607,20 +732,21 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
               }
               // By then the store has what the last turn's calls did.
               if (event?.sessionId && (event.kind === 'turn-start' || event.kind === 'session-end')) toolProgress.delete(event.sessionId)
-              if (call) {
-                for (const listener of toolCallListeners) {
-                  try { listener(terminalId, call) } catch { /* a subscriber must not break ingestion */ }
-                }
+              if (spec) {
+                const uses = spec.toolUses(body.payload as Record<string, unknown>)
+                await watchCalls(terminalId, agentId as AgentId, body.payload as Record<string, unknown>, uses)
+                reportUses(terminalId, uses)
               }
               if (event) {
                 emit(event)
                 // Boundaries (including an identity first reported on submit)
                 // are resolved before selecting and consuming the exact payload.
-                if (event.kind === 'turn-start') output = await encodedPromptContext(agentId as AgentId, terminalId, event.sessionId ?? undefined)
+                // A turn the CLI started itself carries nobody's prompt.
+                if (event.kind === 'turn-start' && !event.automatic) output = await encodedPromptContext(agentId as AgentId, terminalId, event.sessionId ?? undefined)
                 // Awaited (a cheap local stat) so the watch is armed by the time
                 // the bridge's post resolves — no window where the interrupt
                 // marker could land before the baseline is taken.
-                await updateEndWatch(event)
+                await updateEndWatch(event, since)
               }
             })
             if (output) {
@@ -741,6 +867,8 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
       inputSessions.delete(terminalId)
       promptContexts.delete(terminalId)
       cliEnvs.delete(terminalId)
+      nestedSessions.delete(terminalId)
+      callWatches.delete(terminalId)
     },
     setPromptContext(terminalId, context) {
       if (context) promptContexts.set(terminalId, context)
@@ -934,9 +1062,9 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
       return () => { listeners.delete(onEvent) }
     },
 
-    onToolCall(listener) {
-      toolCallListeners.add(listener)
-      return () => { toolCallListeners.delete(listener) }
+    onToolUse(listener) {
+      toolUseListeners.add(listener)
+      return () => { toolUseListeners.delete(listener) }
     },
 
     async endpoint() {
@@ -958,6 +1086,8 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
       approvalCache.clear()
       hookTrustReads.clear()
       endWatches.clear()
+      callWatches.clear()
+      if (callTimer) clearTimeout(callTimer)
       if (endTimer) {
         clearInterval(endTimer)
         endTimer = null

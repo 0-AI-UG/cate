@@ -442,7 +442,7 @@ describe('agentHooks capability', () => {
     const res = await post(url, tokenFor('rpty-p'), { agentId: 'claude-code', terminalId: 'rpty-p', pid: 4242, payload })
     expect(res.status).toBe(204)
     expect(postSettledBeforeResponse).toBe(true)
-    expect(calls).toEqual([{ terminalId: 'rpty-p', agentId: 'claude-code', pid: 4242 }])
+    expect(calls).toEqual([{ terminalId: 'rpty-p', agentId: 'claude-code', pid: 4242, sessionId: payload.session_id, starts: false }])
     await waitFor(() => events.length === 1)
 
     // A payload that normalizes to null still proves the agent is alive.
@@ -501,7 +501,7 @@ describe('agentHooks capability', () => {
     // node in place, so the bridge's parent here is THIS test process — in
     // production it is the agent CLI (or its sh hook-command layer), which is
     // what the presence tracker walks up from.
-    expect(posts).toEqual([{ terminalId: 'rpty-bridge', agentId: 'codex', pid: process.pid }])
+    expect(posts).toMatchObject([{ terminalId: 'rpty-bridge', agentId: 'codex', pid: process.pid }])
   })
 
   test.skipIf(!posix)('the generated bridge writes native Codex context only on prompt submit', async () => {

@@ -203,11 +203,16 @@ final class CoreHost {
     func call<Result: Decodable>(_ method: String, _ params: [String: Any], as _: Result.Type) async throws -> Result {
         await whenReady()
         let paramsJson = String(decoding: try JSONSerialization.data(withJSONObject: params), as: UTF8.self)
-        let value = try await webView.callAsyncJavaScript(
-            "return await window.cateCore.call(method, params)",
-            arguments: ["method": method, "params": paramsJson],
-            contentWorld: .page
-        )
+        let value: Any?
+        do {
+            value = try await webView.callAsyncJavaScript(
+                "return await window.cateCore.call(method, params)",
+                arguments: ["method": method, "params": paramsJson],
+                contentWorld: .page
+            )
+        } catch {
+            throw CoreFailure(error)
+        }
         guard let text = value as? String else { throw CoreError.badReply(method) }
         return try JSONDecoder().decode(Result.self, from: Data(text.utf8))
     }

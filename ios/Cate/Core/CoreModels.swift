@@ -586,6 +586,8 @@ struct OutgoingPrompt: Decodable, Hashable, Sendable, Identifiable {
 
 /// A tool call an agent completed, as its hooks reported it.
 struct AgentStep: Codable, Hashable, Sendable {
+    /// The CLI's id for the call.
+    var id: String? = nil
     /// The tool's name as the CLI calls it.
     let tool: String
     /// What it worked on (a command, a path), one line.
@@ -593,6 +595,20 @@ struct AgentStep: Codable, Hashable, Sendable {
     /// The file it made or looked at, for `agents.preview`.
     var file: String? = nil
     let at: String
+    /// `running`, `done`, `failed` or `stopped`; nil for a kept chat's step
+    /// that ran when it was last seen.
+    var state: String? = nil
+    /// The turn does not wait for it.
+    var background: Bool? = nil
+    /// What it is for, in the agent's words.
+    var description: String? = nil
+    /// All of it when `subject` is only its start: a whole command.
+    var detail: String? = nil
+    /// The end of what came of it.
+    var output: String? = nil
+    var endedAt: String? = nil
+
+    var running: Bool { state == "running" }
 }
 
 /// An agent the chat's agent started; its own chat opens by its id.
@@ -600,7 +616,10 @@ struct Subagent: Codable, Hashable, Identifiable, Sendable {
     let id: String
     let title: String
     let kind: String?
-    let finished: Bool
+    /// Nil for a kept chat's agent that worked when it was last seen.
+    var finished: Bool?
+    /// The tool it runs now, on one line.
+    var doing: String? = nil
 }
 
 /// A file's preview (`agents.preview`): an image whole, the start of a text.
@@ -631,13 +650,17 @@ struct ChatTurn: Decodable, Hashable, Sendable {
     let state: String
 }
 
-/// What the agent does beyond thinking (`tool`, `compacting`), or how its
-/// last turn ended (`failed`, `interrupted`); the same for every CLI.
-struct ChatActivity: Decodable, Hashable, Sendable {
+/// What happens in the chat at this moment (`MobileChatNow`), the same for
+/// every CLI: `starting`, `sending`, `thinking`, `tool`, `compacting`,
+/// `background`, `asking`, `failed` or `interrupted`.
+struct ChatNow: Decodable, Hashable, Sendable {
     let kind: String
-    var tool: String? = nil
-    var subject: String? = nil
-    var message: String? = nil
+    let text: String
+    /// Since when a tool or the background work runs (ISO).
+    var since: String? = nil
+
+    /// Something works; else it waits for the person, or says how it ended.
+    var busy: Bool { !["asking", "failed", "interrupted"].contains(kind) }
 }
 
 /// What changed in a followed agent chat (`agents.watch`'s `chat` event):
@@ -660,7 +683,7 @@ struct ChatEvent: Decodable, Sendable {
     let failed: [OutgoingPrompt]
     /// Nil between turns.
     let turn: ChatTurn?
-    var activity: ChatActivity? = nil
+    var now: ChatNow? = nil
     let items: [ChatItemData]
 }
 

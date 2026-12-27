@@ -192,9 +192,9 @@ async function image(context: AgentSessionContext, id: string): Promise<AgentFil
  *  ended; its rollout's last turn event does. */
 async function subagents({ session, homeDir }: AgentSessionContext): Promise<AgentSubagent[]> {
   const rows = await withReadOnlySqlite(path.join(homeDir, '.codex', 'state_5.sqlite'), (database) => database.prepare(
-    `SELECT t.id, t.rollout_path, t.created_at, t.title, t.agent_nickname, t.agent_role FROM thread_spawn_edges e
+    `SELECT t.* FROM thread_spawn_edges e
      JOIN threads t ON t.id = e.child_thread_id WHERE e.parent_thread_id = ? ORDER BY t.created_at, t.id`,
-  ).all(session.sessionId) as unknown as { id: string; rollout_path: string; created_at: number; title: string; agent_nickname: string | null; agent_role: string | null }[])
+  ).all(session.sessionId) as unknown as { id: string; rollout_path: string; created_at: number; title: string; agent_nickname: string | null; agent_role: string | null; agent_path?: string | null }[])
   const found = await Promise.all((rows ?? []).map(async (row): Promise<AgentSubagent | null> => {
     // Its rollout was deleted: nothing says what it did.
     if (!await exists(row.rollout_path)) return null
@@ -202,7 +202,7 @@ async function subagents({ session, homeDir }: AgentSessionContext): Promise<Age
       .filter((type) => type === 'task_started' || type === 'task_complete' || type === 'turn_aborted').at(-1)
     return {
       id: row.id,
-      title: row.title.trim().split('\n')[0] || row.agent_nickname || 'Agent',
+      title: row.title.trim().split('\n')[0] || row.agent_path?.split('/').at(-1)?.replaceAll('_', ' ') || row.agent_nickname || 'Agent',
       ...(row.agent_role ? { kind: row.agent_role } : {}),
       startedAt: isoTimestamp(row.created_at) ?? new Date(0).toISOString(),
       finished: turn === 'task_complete' || turn === 'turn_aborted',
