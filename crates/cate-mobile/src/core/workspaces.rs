@@ -6,8 +6,10 @@
 //! when they still run.
 
 use super::ask;
+use super::bridge::Bridge;
 use super::computers::{Machines, Update};
 use super::session;
+use super::terminals::Ask;
 use cate_client::{
     AgentNotificationSnapshot, ComputerState, Redial, computer_of, id_on_computer, lost,
 };
@@ -43,6 +45,8 @@ pub(super) enum Command {
     },
     /// The app came to the front or left it.
     Active(bool),
+    /// What the app asks of a terminal it shows.
+    Terminal { terminal: String, ask: Ask },
 }
 
 pub(super) enum News {
@@ -182,6 +186,7 @@ impl Workspaces {
                 id: id.to_owned(),
                 number: open.number,
                 updates: machines.updates(),
+                bridge: machines.bridge(),
             },
             endpoint,
             machines.declaration(),
@@ -237,6 +242,16 @@ impl Workspaces {
             .collect();
         for id in waiting {
             self.retry(machines, &id);
+        }
+    }
+
+    /// Tells the connected workspace `id` what the app asks of a terminal;
+    /// one that is not connected hears it when it is.
+    pub(super) fn terminal(&self, id: &str, terminal: String, ask: Ask) {
+        if let Some(open) = self.opened.get(id)
+            && let Some(commands) = &open.connection
+        {
+            let _ = commands.send(Command::Terminal { terminal, ask });
         }
     }
 
@@ -384,6 +399,7 @@ pub(super) struct Tell {
     id: String,
     number: u64,
     pub(super) updates: mpsc::UnboundedSender<Update>,
+    pub(super) bridge: Bridge,
 }
 
 impl Tell {

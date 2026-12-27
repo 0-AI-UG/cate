@@ -2,6 +2,7 @@
 //! core over the one connection, each asking and hearing under its own numbers.
 
 use super::computers::Update;
+use super::terminals::{Part, Terminals};
 use super::workspaces::{Command, News, Seen, Tell};
 use cate_client::{
     AgentNotificationRequests, AgentReviewConnection, DocumentConnection, PresenceConnection,
@@ -10,7 +11,7 @@ use cate_client::{
 use cate_foundation::WorkspaceStopped;
 use cate_model::{ClientId, Document};
 use cate_protocol::{
-    ClientDeclaration, Message, Reply, RpcMethod,
+    BulkHandle, ClientDeclaration, Message, Reply, RpcMethod,
     agent_rpc::SourceLines,
     presence_rpc::{Attention, PresenceEntry},
     repository_rpc::{CheckoutsWatch, WatchCheckouts},
@@ -45,6 +46,7 @@ enum Source {
     Checkouts,
     /// A question of a task.
     Asked,
+    Terminal(Part),
     Leave,
 }
 
@@ -123,6 +125,7 @@ pub(super) async fn follow(
     let mut shown: Option<Document> = None;
     let mut changed: Vec<SourceLines> = Vec::new();
     let mut writing = false;
+    let mut terminals = Terminals::new(tell.bridge.clone()).map_err(io::Error::other)?;
     loop {
         if !wire.asked(Source::Trust) {
             let after = trust::TrustPoll {
@@ -172,40 +175,28 @@ pub(super) async fn follow(
                 WatchCheckouts::request(1, &watch).map_err(io::Error::other)?,
             );
         }
+        if let Some(projection) = document.projection() {
+            terminals.drive(&projection.confirmed().epoch);
+        }
+        for (part, message) in terminals.requests() {
+            wire.push(Source::Terminal(part), message);
+        }
         if !writing && let Some(message) = wire.queue.pop_front() {
             session.write.enqueue(&Frame::Control(message))?;
             writing = true;
         }
         if let Some(fetch) = document.take_bulk_fetch() {
-            let fetched = timeout(FETCH, async {
-                let channel = session
-                    .resources
-                    .bulk(
-                        declaration.clone(),
-                        fetch.handle.clone(),
-                        tokio::time::Instant::now() + FETCH,
-                    )
-                    .await?;
-                let limits = BulkTransferLimits {
-                    max_bytes: fetch.handle.descriptor.length,
-                    idle_timeout: DEADLINE,
-                };
-                channel
-                    .receive(
-                        Vec::new(),
-                        fetch.handle.descriptor.clone(),
-                        limits,
-                        std::future::pending(),
-                    )
-                    .await
-            })
-            .await;
-            match fetched {
-                Ok(Ok(bytes)) => {
+            match download(session, &declaration, fetch.handle.clone()).await {
+                Some(bytes) => {
                     let _ = document.complete_bulk_fetch(&fetch, &bytes);
                 }
-                _ => document.bulk_fetch_failed(&fetch),
+                None => document.bulk_fetch_failed(&fetch),
             }
+            continue;
+        }
+        if let Some(fetch) = terminals.take_bulk_fetch() {
+            let bytes = download(session, &declaration, fetch.handle.clone()).await;
+            terminals.fetched(&fetch, bytes);
             continue;
         }
         if let Some(read) = activity.take_snapshot() {
@@ -216,7 +207,11 @@ pub(super) async fn follow(
             continue;
         }
         let deadline = wire.pending.values().map(|(.., at)| *at).min();
-        let wake = deadline.into_iter().chain(activity.retry_at()).min();
+        let wake = deadline
+            .into_iter()
+            .chain(activity.retry_at())
+            .chain(terminals.wake())
+            .min();
         tokio::select! {
             frame = session.read.next_frame() => {
                 let (id, reply) = match frame? {
@@ -289,6 +284,7 @@ pub(super) async fn follow(
                             let _ = done.send(reply);
                         }
                     }
+                    Source::Terminal(part) => terminals.receive(part, id, reply),
                     Source::Leave => {}
                 }
             }
@@ -296,7 +292,9 @@ pub(super) async fn follow(
                 flushed?;
                 writing = false;
             }
+            Some(view) = terminals.done.recv() => terminals.drawn(view),
             command = commands.recv() => match command {
+                Some(Command::Terminal { terminal, ask }) => terminals.ask(terminal, ask),
                 Some(Command::Trust(call)) => {
                     let _ = tell.updates.send(Update::answer(call, None));
                 }
@@ -336,9 +334,41 @@ pub(super) async fn follow(
                 if activity.retry_at().is_some_and(|at| at <= now) {
                     activity.retry_ready();
                 }
+                terminals.retry_due();
             }
         }
     }
+}
+
+async fn download(
+    session: &mut NetworkSession,
+    declaration: &ClientDeclaration,
+    handle: BulkHandle,
+) -> Option<Vec<u8>> {
+    let fetched = timeout(FETCH, async {
+        let channel = session
+            .resources
+            .bulk(
+                declaration.clone(),
+                handle.clone(),
+                tokio::time::Instant::now() + FETCH,
+            )
+            .await?;
+        let limits = BulkTransferLimits {
+            max_bytes: handle.descriptor.length,
+            idle_timeout: DEADLINE,
+        };
+        channel
+            .receive(
+                Vec::new(),
+                handle.descriptor.clone(),
+                limits,
+                std::future::pending(),
+            )
+            .await
+    })
+    .await;
+    fetched.ok()?.ok()
 }
 
 async fn sleep_until(at: Option<Instant>) {

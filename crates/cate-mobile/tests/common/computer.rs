@@ -69,6 +69,13 @@ impl Computer {
         Self::prepared(service, named, |_| {})
     }
 
+    /// One whose terminals run `/bin/sh`.
+    pub fn with_shell(service: &Service) -> Self {
+        Self::prepared(service, "127.0.0.1", |root| {
+            fs::create_dir_all(root.join("shell-home")).unwrap();
+        })
+    }
+
     /// One whose OpenCode is `script`, a shell script that reports through the
     /// `report` it is given.
     pub fn with_agent(service: &Service, script: &str) -> Self {
@@ -116,12 +123,18 @@ impl Computer {
         let data = self.run.root().join("data");
         let addresses = format!("127.0.0.1,{}", self.named);
         let agents = self.run.root().join("agents.json");
+        let home = self.run.root().join("shell-home");
         let daemon = self
             .runtime
             .block_on(FixtureDaemon::start(&data, |command| {
                 command
                     .env("CATE_CONNECT_SERVICE", &self.service)
                     .env("CATE_ENGINE_CONNECT_ADDRESSES", addresses);
+                if home.is_dir() {
+                    command
+                        .args(["--shell", "/bin/sh", "--shell-home"])
+                        .arg(&home);
+                }
                 if agents.is_file() {
                     command.arg("--agent-profiles").arg(&agents);
                 }

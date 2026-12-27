@@ -285,6 +285,10 @@ impl Machines {
         })
     }
 
+    pub(super) fn bridge(&self) -> Bridge {
+        self.dialer.bridge.clone()
+    }
+
     pub(super) fn declaration(&self) -> ClientDeclaration {
         self.dialer.declaration.clone()
     }

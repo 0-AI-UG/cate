@@ -15,6 +15,7 @@ mod session;
 mod skills;
 mod spots;
 mod state;
+mod terminals;
 mod theme;
 mod words;
 mod workspaces;
@@ -23,6 +24,7 @@ use actions::Action;
 use agents::Agents;
 use bridge::{Bridge, Pending};
 use cate_client::{computer_of, id_on_computer, remove_warning, workspace_id_on};
+use cate_model::PanelId;
 use cate_protocol::external_api::TerminalResource;
 use cate_protocol::runtime_rpc::KeepAwake;
 use cate_protocol::{ClientDeclaration, rendezvous::ConnectService};
@@ -31,9 +33,10 @@ use panel_ops::PanelAction;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use state::State;
-use std::{thread::JoinHandle, time::Duration};
+use std::{collections::BTreeMap, thread::JoinHandle, time::Duration};
+use terminals::{Ask, Shown};
 use tokio::sync::mpsc;
-use workspaces::Workspaces;
+use workspaces::{News, Workspaces};
 
 /// What the core tells the app. It arrives on the core's own thread, in order.
 #[derive(Debug)]
@@ -192,6 +195,42 @@ async fn due(at: Option<std::time::Instant>) {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OpenTerminal {
+    terminal_id: String,
+    workspace_id: String,
+    panel_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Terminal {
+    terminal_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TerminalInput {
+    terminal_id: String,
+    data: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FitTerminal {
+    terminal_id: String,
+    cols: u16,
+    rows: u16,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ShowTerminal {
+    terminal_id: String,
+    shown: bool,
+}
+
+#[derive(Deserialize)]
 struct AppInfo {
     device: String,
     #[serde(default)]
@@ -204,6 +243,9 @@ struct App {
     machines: Machines,
     workspaces: Workspaces,
     agents: Agents,
+    /// The terminals the app has open, by its name for each: the workspace
+    /// and what it last said.
+    terminals: BTreeMap<String, (String, Shown)>,
     /// This device's name.
     device: String,
     /// Tapped pushes waiting for their workspace to be named: call and id.
@@ -245,6 +287,7 @@ impl App {
             machines,
             workspaces: Workspaces::default(),
             agents: Agents::new(bridge.clone()),
+            terminals: BTreeMap::new(),
             device: info.device,
             pushed_for: Vec::new(),
             bridge,
@@ -511,7 +554,17 @@ impl App {
                 self.workspaces.follow(&self.machines);
             }
             Update::Workspace { id, number, news } => {
+                let connected = matches!(news, News::Connected);
                 self.workspaces.heard(&self.machines, &id, number, news);
+                // A new connection starts every terminal's screen again.
+                if connected {
+                    for (terminal, (workspace, shown)) in &self.terminals {
+                        if *workspace == id {
+                            let open = Ask::Open(shown.clone());
+                            self.workspaces.terminal(workspace, terminal.clone(), open);
+                        }
+                    }
+                }
             }
             Update::Paired { call, paired } => {
                 let added = match paired {
@@ -603,6 +656,56 @@ impl App {
                 self.state.set_query(&search.query);
                 Ok(Value::Null)
             }
+            "terminal.open" => {
+                let open: OpenTerminal = parse(method, params)?;
+                let shown = Shown {
+                    panel: PanelId::new(open.panel_id).map_err(|error| error.to_string())?,
+                    wanted: None,
+                    shown: true,
+                };
+                let ask = Ask::Open(shown.clone());
+                self.workspaces
+                    .terminal(&open.workspace_id, open.terminal_id.clone(), ask);
+                self.terminals
+                    .insert(open.terminal_id, (open.workspace_id, shown));
+                Ok(Value::Null)
+            }
+            "terminal.input" => {
+                let input: TerminalInput = parse(method, params)?;
+                self.terminal(input.terminal_id, Ask::Input(input.data));
+                Ok(Value::Null)
+            }
+            "terminal.fit" => {
+                let fit: FitTerminal = parse(method, params)?;
+                if let Some(size) = terminals::grid(fit.cols, fit.rows) {
+                    if let Some((_, shown)) = self.terminals.get_mut(&fit.terminal_id) {
+                        shown.wanted = Some(size);
+                    }
+                    self.terminal(fit.terminal_id, Ask::Fit(size));
+                }
+                Ok(Value::Null)
+            }
+            "terminal.show" => {
+                let show: ShowTerminal = parse(method, params)?;
+                if let Some((_, shown)) = self.terminals.get_mut(&show.terminal_id) {
+                    shown.shown = show.shown;
+                }
+                self.terminal(show.terminal_id, Ask::Show(show.shown));
+                Ok(Value::Null)
+            }
+            "terminal.take" => {
+                let one: Terminal = parse(method, params)?;
+                self.terminal(one.terminal_id, Ask::Take);
+                Ok(Value::Null)
+            }
+            "terminal.close" => {
+                let one: Terminal = parse(method, params)?;
+                self.terminal(one.terminal_id.clone(), Ask::Close);
+                self.terminals.remove(&one.terminal_id);
+                Ok(Value::Null)
+            }
+            // A panel's screen starts when it is opened: nothing to warm.
+            "panel.warm" => Ok(Value::Null),
             "links.setTarget" => {
                 let link: LinkTarget = parse(method, params)?;
                 self.state.settings.link_open_target = link.target;
@@ -674,6 +777,12 @@ impl App {
                 Ok(json!(self.machines.list().get(&id).map(|row| row.id)))
             }
             other => Err(format!("unknown core method {other}")),
+        }
+    }
+
+    fn terminal(&self, terminal: String, ask: Ask) {
+        if let Some((workspace, _)) = self.terminals.get(&terminal) {
+            self.workspaces.terminal(workspace, terminal, ask);
         }
     }
 
