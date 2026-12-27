@@ -15,7 +15,7 @@ use crate::native_ui::{
 };
 use cate_desktop::{facing_side, node_at_connection_end, opposite, takes_connection};
 use cate_model::{
-    AreaPort, Batch, CanvasId, CanvasItemId, EpochId, NewPanelIds, NodeId, Operation,
+    AreaPort, Batch, CanvasId, CanvasItemId, DockId, EpochId, NodeId, Operation, PanelId,
     PlacementTarget, Point, Rect, RelationEnd, SURFACE_DEFINITION, canvas::area_port,
     canvas::largest_first,
 };
@@ -254,14 +254,18 @@ impl WorkspaceCanvas {
             .document
             .ready_area_worktree(&drag.canvas, rect)
             .or_else(|| source.and_then(|panel| self.ready_worktree(panel)));
-        let ids = NewPanelIds::new(&SURFACE_DEFINITION, suffix);
-        let record = self
-            .document
-            .new_panel(&SURFACE_DEFINITION, worktree, ids.canvas);
-        let (surface, node, stack) = (ids.panel, ids.node, ids.stack);
-        let Some(relation) = new_relation_id() else {
+        let (Ok(surface), Ok(node), Ok(stack), Ok(canvas), Some(relation)) = (
+            PanelId::new(format!("surface-{suffix:032x}")),
+            NodeId::new(format!("surface-node-{suffix:032x}")),
+            DockId::new(format!("surface-stack-{suffix:032x}")),
+            CanvasId::new(format!("canvas-{suffix:032x}")),
+            new_relation_id(),
+        ) else {
             return;
         };
+        let record = self
+            .document
+            .new_panel(&SURFACE_DEFINITION, worktree, canvas);
         let create = Operation::CreatePanel {
             id: surface.clone(),
             panel: record,
