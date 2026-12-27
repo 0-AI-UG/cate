@@ -82,6 +82,8 @@ pub(super) async fn follow(
     session: &mut NetworkSession,
     declaration: ClientDeclaration,
     mut trusted: trust::TrustSnapshot,
+    // The last number the connection has used.
+    used: u64,
     commands: &mut mpsc::UnboundedReceiver<Command>,
 ) -> io::Result<()> {
     let client = ClientId::new(cate_foundation::device_id(&declaration.public_key))
@@ -91,7 +93,10 @@ pub(super) async fn follow(
     let mut activity = AgentNotificationRequests::default();
     let mut lines = AgentReviewConnection::default();
     lines.watch_changed_lines(true);
-    let mut wire = Wire::default();
+    let mut wire = Wire {
+        next: used,
+        ..Wire::default()
+    };
     let mut shown: Option<Document> = None;
     let mut changed: Vec<SourceLines> = Vec::new();
     let mut writing = false;

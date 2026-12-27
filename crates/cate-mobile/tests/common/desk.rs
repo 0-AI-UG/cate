@@ -5,9 +5,10 @@ use cate_client::{DocumentConnection, DocumentConnectionId};
 use cate_model::{
     Batch, ClientId, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId,
 };
-use cate_protocol::{ClientDeclaration, Message, Reply, RpcMethod, VersionInfo, terminal_rpc};
+use cate_protocol::{ClientDeclaration, Message, Reply, RpcMethod, terminal_rpc};
 use cate_transport::{
-    Frame, FrameReader, FrameWriter, LocalAddress, LocalClientStream, NegotiatedConnection,
+    BulkTransferLimits, Frame, FrameReader, FrameWriter, LocalAddress, LocalClientStream,
+    NegotiatedConnection, bulk_channel,
 };
 use std::{path::PathBuf, time::Duration};
 use tokio::{
@@ -19,9 +20,18 @@ pub struct Desk {
     runtime: tokio::runtime::Runtime,
     read: FrameReader<ReadHalf<LocalClientStream>>,
     write: FrameWriter<WriteHalf<LocalClientStream>>,
+    address: LocalAddress,
     next: u64,
     document: DocumentConnection,
     attachment: Option<DocumentConnectionId>,
+}
+
+fn declaration() -> ClientDeclaration {
+    ClientDeclaration {
+        public_key: vec![0xde; 44],
+        name: "the desk".into(),
+        features: Vec::new(),
+    }
 }
 
 /// Where the numbers of single calls begin, above the document's own.
@@ -38,12 +48,8 @@ impl Desk {
         let (read, write) = runtime.block_on(async {
             NegotiatedConnection::connect_client(
                 address.connect().await.unwrap(),
-                VersionInfo::default(),
-                ClientDeclaration {
-                    public_key: vec![0xde; 44],
-                    name: "the desk".into(),
-                    features: Vec::new(),
-                },
+                address.hello(),
+                declaration(),
                 Instant::now() + Duration::from_secs(10),
             )
             .await
@@ -54,6 +60,7 @@ impl Desk {
             runtime,
             read,
             write,
+            address,
             next: CALLS,
             document: DocumentConnection::new(ClientId::new("desk").unwrap()),
             attachment: None,
@@ -116,6 +123,36 @@ impl Desk {
                     write.enqueue(&Frame::Control(outbound.message)).unwrap();
                     write.flush().await.unwrap();
                 });
+            }
+            if let Some(fetch) = self.document.take_bulk_fetch() {
+                let address = &self.address;
+                let bytes = self.runtime.block_on(async {
+                    let deadline = Instant::now() + Duration::from_secs(30);
+                    let channel = bulk_channel(
+                        address.connect().await.unwrap(),
+                        address.hello(),
+                        declaration(),
+                        fetch.handle.clone(),
+                        deadline,
+                    )
+                    .await
+                    .unwrap();
+                    let limits = BulkTransferLimits {
+                        max_bytes: fetch.handle.descriptor.length,
+                        idle_timeout: Duration::from_secs(30),
+                    };
+                    channel
+                        .receive(
+                            Vec::new(),
+                            fetch.handle.descriptor.clone(),
+                            limits,
+                            std::future::pending(),
+                        )
+                        .await
+                        .unwrap()
+                });
+                self.document.complete_bulk_fetch(&fetch, &bytes).unwrap();
+                continue;
             }
             if self
                 .document

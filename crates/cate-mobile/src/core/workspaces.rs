@@ -451,7 +451,7 @@ async fn hold(
         }
     }
     tell.tell(News::Connected);
-    session::follow(tell, session, declaration, snapshot, commands).await?;
+    session::follow(tell, session, declaration, snapshot, id, commands).await?;
     Ok(ComputerState::Closed)
 }
 
