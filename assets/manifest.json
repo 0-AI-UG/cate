@@ -978,6 +978,14 @@
       "license_sha256": "b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57"
     },
     {
+      "path": "assets/icons/lucide/smartphone.svg",
+      "sha256": "f9fdb700b50feb5fc6436f53eb9813e9eb56a9071ac4cdcba69c7f7c1c13877d",
+      "source": "https://raw.githubusercontent.com/lucide-icons/lucide/1.43.0/icons/smartphone.svg",
+      "license": "ISC AND MIT",
+      "license_file": "assets/licenses/lucide-1.43.0.txt",
+      "license_sha256": "b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57"
+    },
+    {
       "path": "assets/icons/lucide/sparkles.svg",
       "sha256": "f5499f33f09d7158151e9bd2ec0faf79ff8fb57292f84fdd7286d96d0f0424d8",
       "source": "https://raw.githubusercontent.com/lucide-icons/lucide/1.43.0/icons/sparkles.svg",

@@ -915,6 +915,22 @@ impl LocalReconnectSession {
     ) -> Result<bool, cate_client::ScreenConnectionIssue> {
         self.session.set_screen_history_offset(view, offset)
     }
+    pub fn want_screen(
+        &mut self,
+        view: cate_client::ScreenViewId,
+        size: cate_protocol::terminal_screen::Size,
+    ) {
+        self.session.want_screen(view, size)
+    }
+    pub fn set_screen_visible(&mut self, view: cate_client::ScreenViewId, visible: bool) {
+        self.session.set_screen_visible(view, visible)
+    }
+    pub fn take_screen(
+        &mut self,
+        view: cate_client::ScreenViewId,
+    ) -> Result<Option<cate_client::TerminalIntentId>, cate_client::TerminalConnectionIssue> {
+        self.session.take_screen(view)
+    }
     pub fn close_screen(&mut self, view: cate_client::ScreenViewId) -> bool {
         self.session.close_screen(view)
     }

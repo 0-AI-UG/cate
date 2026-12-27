@@ -93,6 +93,7 @@ pub(super) use {
 };
 mod terminal_drop;
 mod terminal_find;
+mod terminal_held;
 mod terminal_ime;
 mod terminal_links;
 mod terminal_navigation;
@@ -208,6 +209,8 @@ pub(super) struct WorkspaceCanvas {
     terminal_link: Option<PendingLink>,
     /// The last drawn surface of each terminal, for its tab menu's fit.
     terminal_surfaces: RefCell<BTreeMap<PanelId, Rc<TerminalSurface>>>,
+    /// The covers of terminals other screens hold.
+    terminal_covers: RefCell<BTreeMap<PanelId, terminal_held::Cover>>,
     /// The grid each shown terminal was fitted to.
     terminal_fits: RefCell<BTreeMap<PanelId, terminal_panel_fit::PanelFit>>,
     canvas: Option<CanvasId>,
@@ -341,6 +344,7 @@ impl WorkspaceCanvas {
             terminal_link_hover: None,
             terminal_link: None,
             terminal_surfaces: RefCell::default(),
+            terminal_covers: Default::default(),
             terminal_fits: RefCell::default(),
             canvas: None,
             selection: BTreeSet::new(),
@@ -486,6 +490,7 @@ impl WorkspaceCanvas {
         });
         self.copy_terminal_clipboards(&terminals, cx);
         self.terminals = terminals;
+        self.retain_covers();
         // A terminal shown again takes its panel's grid again.
         let shown = &self.terminals;
         self.terminal_fits
@@ -904,6 +909,7 @@ impl WorkspaceCanvas {
         mut terminals: Vec<PanelId>,
         mut review: Vec<PanelId>,
         preferred_browser: Option<&PanelId>,
+        off_screen: BTreeSet<PanelId>,
     ) {
         // Detached windows show panels too.
         for demand in self.dock_state.detached_demand.values() {
@@ -926,6 +932,7 @@ impl WorkspaceCanvas {
         self.canvas_demand.send_if_modified(|old| {
             if old.folder.as_ref() == Some(&self.folder)
                 && old.terminals == terminals
+                && old.off_screen == off_screen
                 && old.review == review
                 && old.browser == browser
                 && old.browser_visible == browser_visible
@@ -936,6 +943,7 @@ impl WorkspaceCanvas {
             *old = CanvasDemand {
                 folder: Some(self.folder.clone()),
                 terminals,
+                off_screen,
                 review,
                 browser,
                 browser_visible,
@@ -1231,6 +1239,11 @@ impl WorkspaceCanvas {
                     }
                 },
             ));
+            let screen = screen.children(
+                pane.held
+                    .as_ref()
+                    .map(|holder| self.terminal_cover(id, &node, holder, frame, cx)),
+            );
             return div()
                 .flex()
                 .flex_col()
@@ -1559,7 +1572,7 @@ impl WorkspaceCanvas {
                 .observe(None, None, &document, std::time::Instant::now());
             self.prepare_browser_surfaces(None, &BTreeSet::new(), window, cx);
             self.publish_presence(BTreeSet::new(), None);
-            self.publish_canvas_demand(Vec::new(), Vec::new(), None);
+            self.publish_canvas_demand(Vec::new(), Vec::new(), None, Default::default());
             return self.render_empty_window(cx);
         };
         let now = std::time::Instant::now();
@@ -1623,6 +1636,7 @@ impl WorkspaceCanvas {
         let mut demanded = dock.terminals;
         let mut demanded_review = dock.review;
         let mut demanded_browsers = dock.browsers;
+        let mut off_screen = BTreeSet::new();
         let mut preferred_browser = demanded_browsers.iter().next().cloned();
         let mut preferred_selected = preferred_browser.is_some();
         let canvas_panel = self.document.panels.iter().find_map(|(panel, record)| {
@@ -1877,6 +1891,11 @@ impl WorkspaceCanvas {
             scene = scene.child(self.in_world(world));
             // On-screen terminals come first when screens run out.
             for node in offscreen {
+                off_screen.extend(
+                    self.shown_panels_of_kind(&node.dock, PanelKind::Terminal)
+                        .into_iter()
+                        .cloned(),
+                );
                 for panel in self.shown_panels_of_kind(&node.dock, PanelKind::Terminal) {
                     if demanded.len() < cate_client::MAX_CLIENT_SCREENS && !demanded.contains(panel)
                     {
@@ -1899,7 +1918,12 @@ impl WorkspaceCanvas {
         scene = scene.children(self.screenshot_preview(window, cx));
         scene = scene.children(self.render_relation_drag(window, cx));
         scene = scene.children(self.render_skill_drag(cx));
-        self.publish_canvas_demand(demanded, demanded_review, preferred_browser.as_ref());
+        self.publish_canvas_demand(
+            demanded,
+            demanded_review,
+            preferred_browser.as_ref(),
+            off_screen,
+        );
         let focused = active
             .then(|| {
                 self.terminal_focus
@@ -2048,6 +2072,7 @@ mod tests {
             launch_failed: false,
             pending: false,
             foreground: None,
+            held: None,
             clipboard: None,
             exit: None,
             session: SessionInfo {

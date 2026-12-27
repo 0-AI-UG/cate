@@ -942,13 +942,12 @@ mod ui_scale_tests {
 
     #[test]
     fn terminal_cells_follow_the_device_ui_scale() {
-        use crate::native_ui::terminal_settings::{font_size, row_height};
-        let preferences = cate_desktop::EditorPreferences::default();
+        use crate::native_ui::terminal_settings::{CODE_FONT_SIZE, row_height};
         let mut kit = KitTheme::default();
         scale_text(&mut kit, 1.0);
-        let plain = font_size(&preferences) * scale_of(&kit);
+        let plain = CODE_FONT_SIZE * scale_of(&kit);
         scale_text(&mut kit, 1.25);
-        let scaled = font_size(&preferences) * scale_of(&kit);
+        let scaled = CODE_FONT_SIZE * scale_of(&kit);
         assert!((scaled - plain * 1.25).abs() < 1e-4);
         assert!(row_height(scaled) > row_height(plain));
     }

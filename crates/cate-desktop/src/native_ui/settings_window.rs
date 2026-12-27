@@ -433,7 +433,7 @@ impl WorkspacesView {
             return bodies;
         }
         bodies.push((SettingsPage::General, self.general_page(cx)));
-        bodies.push((SettingsPage::Appearance, self.appearance_page(window, cx)));
+        bodies.push((SettingsPage::Appearance, self.appearance_page(cx)));
         bodies.push((SettingsPage::Input, self.input_page(cx)));
         bodies.push((
             SettingsPage::Advanced,

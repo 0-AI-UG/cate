@@ -111,6 +111,7 @@ mod tests {
             scrolling: false,
             find: None,
             foreground: None,
+            held: None,
             clipboard: clipboard.map(|(sequence, text)| TerminalClipboard {
                 sequence,
                 text: text.into(),

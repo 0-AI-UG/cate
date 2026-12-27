@@ -352,6 +352,7 @@ pub(super) fn menus() -> Vec<Menu> {
             MenuItem::separator(),
             MenuItem::action("Close Window", CloseWindow),
             canvas_item(CanvasCommand::PickRename),
+            panel_item(PanelAction::CopyReference),
             panel_item(PanelAction::Close),
         ]),
         Menu::new("Edit").items([
@@ -758,7 +759,7 @@ mod tests {
             .items
             .iter()
             .rev()
-            .take(4)
+            .take(5)
             .map(|item| match item {
                 MenuItem::Action { name, action, .. } => {
                     (name.to_string(), action.partial_eq(&CloseWindow))
@@ -771,6 +772,12 @@ mod tests {
             [
                 (
                     CanvasCommand::Panel(PanelAction::Close).title().to_string(),
+                    false
+                ),
+                (
+                    CanvasCommand::Panel(PanelAction::CopyReference)
+                        .title()
+                        .to_string(),
                     false
                 ),
                 (

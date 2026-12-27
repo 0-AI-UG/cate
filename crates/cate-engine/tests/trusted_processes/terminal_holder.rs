@@ -109,11 +109,9 @@ impl Screen {
         }
     }
     async fn pump(&mut self, config: &EngineConfig) {
-        // A shell has the catalog before it shows a view.
-        if self.terminals.catalog().is_some() {
-            for fit in self.screens.take_fits() {
-                self.terminals.fit(fit).unwrap();
-            }
+        let catalog = self.terminals.catalog().is_some();
+        for fit in self.screens.take_fits(|_| catalog) {
+            self.terminals.fit(fit).unwrap();
         }
         let mut out: Vec<_> = self
             .screens

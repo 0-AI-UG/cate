@@ -48,36 +48,14 @@ pub(super) fn screen(
     let program_blinks = frame.metadata.caret.blinking;
     canvas(
         move |_, window, cx| {
-            let editor = super::editor_settings::current(cx);
-            let font = font(terminal_settings::font_family(&editor));
-            // The device UI scale sizes the font and so the cell metrics.
-            let font_size = terminal_settings::font_size(&editor) * design::ui_scale(cx);
-            let sample = window.text_system().shape_line(
-                "M".into(),
-                px(font_size),
-                &[TextRun {
-                    len: 1,
-                    font: font.clone(),
-                    ..Default::default()
-                }],
-                None,
-            );
+            let mut glyphs = glyphs(window, cx);
             // Like xterm, an unfocused terminal shows a steady outline caret.
-            let focused = focus
+            glyphs.focused = focus
                 .as_ref()
                 .is_some_and(|focus| focus.is_focused(window) && window.is_window_active());
-            let blinking = focused && program_blinks;
-            let theme = &cx.cate().terminal;
-            Glyphs {
-                selection: theme.selection,
-                font,
-                advance: sample.width(),
-                font_size,
-                row_height: terminal_settings::row_height(font_size),
-                contrast: terminal_settings::MINIMUM_CONTRAST,
-                caret_on: !blinking || terminal_settings::blink_phase(window, cx),
-                focused,
-            }
+            let blinking = glyphs.focused && program_blinks;
+            glyphs.caret_on = !blinking || terminal_settings::blink_phase(window, cx);
+            glyphs
         },
         move |bounds, mut glyphs, window, cx| {
             let fit = terminal_fit::fit_size(
@@ -138,6 +116,78 @@ pub(super) fn screen(
         },
     )
     .size_full()
+}
+
+/// The frame at `scale` of its size, for a terminal another screen holds: cut
+/// off where it does not fit, with its last written row kept in view.
+pub(super) fn preview(frame: Arc<Frame>, scale: f32) -> impl IntoElement {
+    canvas(
+        |_, window, cx| {
+            let mut glyphs = glyphs(window, cx);
+            glyphs.caret_on = true;
+            glyphs
+        },
+        move |bounds, mut glyphs, window, cx| {
+            glyphs.advance *= scale;
+            glyphs.row_height *= scale;
+            glyphs.font_size *= scale;
+            let cols = usize::from(frame.size.cols).max(1);
+            let written = frame
+                .cells
+                .chunks(cols)
+                .rposition(|row| row.iter().any(has_glyph))
+                .unwrap_or(0)
+                .max(usize::from(frame.metadata.caret.row));
+            let row_height = glyphs.row_height;
+            let up = (px((written + 1) as f32 * row_height) - bounds.size.height).max(px(0.0));
+            let width = px(PADDING * 2.0) + glyphs.advance * cols as f32;
+            let height = px(PADDING * 2.0 + row_height * f32::from(frame.size.rows));
+            let whole = Bounds::new(
+                bounds.origin - point(px(PADDING), px(PADDING) + up),
+                size(width, height),
+            );
+            window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                paint(
+                    &frame,
+                    (None, None),
+                    None,
+                    glyphs,
+                    whole,
+                    &LocalCell::new(None),
+                    window,
+                    cx,
+                );
+            });
+        },
+    )
+    .size_full()
+}
+
+/// What this device's settings and the app theme draw terminals with.
+fn glyphs(window: &mut Window, cx: &mut App) -> Glyphs {
+    let font = font(terminal_settings::CODE_FONT_FAMILY);
+    // The device UI scale sizes the font and so the cell metrics.
+    let font_size = terminal_settings::CODE_FONT_SIZE * design::ui_scale(cx);
+    let sample = window.text_system().shape_line(
+        "M".into(),
+        px(font_size),
+        &[TextRun {
+            len: 1,
+            font: font.clone(),
+            ..Default::default()
+        }],
+        None,
+    );
+    Glyphs {
+        selection: cx.cate().terminal.selection,
+        font,
+        advance: sample.width(),
+        font_size,
+        row_height: terminal_settings::row_height(font_size),
+        contrast: terminal_settings::MINIMUM_CONTRAST,
+        caret_on: true,
+        focused: false,
+    }
 }
 
 /// How this device's terminal settings and the app theme draw a frame.

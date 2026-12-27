@@ -404,7 +404,7 @@ pub(super) fn file_section(
     (!section.1.is_empty()).then_some(section)
 }
 
-fn kind_label(kind: PanelKind) -> &'static str {
+pub(super) fn kind_label(kind: PanelKind) -> &'static str {
     match kind {
         PanelKind::Terminal => "Terminal",
         PanelKind::Editor => "Editor",
@@ -540,7 +540,6 @@ fn workspace_commands(views: Views, document: Option<&Document>) -> Vec<ShellCom
         ShellCommand::Canvas(CanvasCommand::Undo),
         ShellCommand::Canvas(CanvasCommand::Redo),
         ShellCommand::Canvas(CanvasCommand::OpenSkillsMenu),
-        ShellCommand::Canvas(CanvasCommand::Panel(PanelAction::FitTerminal)),
         ShellCommand::Canvas(CanvasCommand::Panel(PanelAction::RestartTerminal)),
     ]);
     candidates.extend(

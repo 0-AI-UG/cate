@@ -289,18 +289,6 @@ extension MacOSProbeInput {
             throw ProbeError("the two editors disagreed on the painted shared default font: \(before)")
         }
         trace("the first editor painted \(singleWidth) points before both mounted editors agreed at the canvas zoom")
-        try await pressShortcut(try layoutKeyCode(for: ","), app: app, pid: pid, until: deadline)
-        try await pressButton("Appearance")
-        try await pressButton("Font size")
-        let size = try await desktopControl("20", role: kAXMenuItemRole, app: app, pid: pid, until: deadline)
-        try press(size.element, until: deadline, name: "20 point Editor font")
-        try await replaceDesktopText("Font", role: kAXTextFieldRole, from: "", to: "Monaco",
-                                     app: app, pid: pid, until: deadline)
-        try await pressShortcut(36, flags: [], app: app, pid: pid, until: deadline)
-        try await pressButton("Close Settings")
-        let after = try await widths(texts, name: "editors-updated-font.png", minimum: before.map { $0 * 1.3 })
-        trace("both mounted editors increased their glyph widths from \(before) to \(after)")
-
         for (theme, name, light) in [("Graphite", "editor-graphite.png", false),
                                      ("Light Subtle", "editor-light.png", true),
                                      ("Graphite", "editor-graphite-restored.png", false)] {
@@ -310,8 +298,7 @@ extension MacOSProbeInput {
             try await pressButton("Close Settings")
             try await sampleEditors(name, light: light)
         }
-        try MacOSWindowProbe.printJSON(["bothEditorsMounted": true, "bothFontsUpdated": true,
-                                       "bothThemesChangedAndRestored": true])
+        try MacOSWindowProbe.printJSON(["bothEditorsMounted": true, "bothThemesChangedAndRestored": true])
     }
 
     private static func copyPairingValue(_ label: String, prefix: String, app: AXUIElement, pid: Int32,

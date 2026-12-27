@@ -24,7 +24,6 @@ mod editor;
 mod editor_markdown;
 mod editor_preview_resources;
 mod editor_session;
-mod editor_settings;
 mod errors;
 mod file_drop;
 mod file_export;
@@ -577,7 +576,6 @@ struct WorkspacesView {
     sidebar_search: Option<Entity<InputState>>,
     workspace_settings_inputs: workspace_settings::WorkspaceSettingsInputs,
     browser_settings_input: Option<browser_settings::ProxyInput>,
-    editor_settings_inputs: Option<editor_settings::EditorSettingsInputs>,
     /// Whether this window is translucent behind a tinted sidebar.
     /// Settings › Shortcuts lists every shortcut (legacy "Show all").
     shortcuts_expanded: bool,
@@ -908,7 +906,6 @@ impl WorkspacesView {
             sidebar_search: None,
             workspace_settings_inputs: Default::default(),
             browser_settings_input: None,
-            editor_settings_inputs: None,
             shortcuts_expanded: false,
             recording_shortcut: None,
             shortcut_conflict: None,
@@ -1070,9 +1067,6 @@ impl WorkspacesView {
         }
         if let Some(terminal) = snapshot.terminal_preferences.clone() {
             terminal_settings::install(terminal, cx);
-        }
-        if let Some(editor) = snapshot.editor_preferences.clone() {
-            editor_settings::install(editor, cx);
         }
         self.sync_sidebar_width(snapshot.ui_state.as_ref());
         if let Screen::Workspace {

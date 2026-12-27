@@ -208,10 +208,6 @@ impl WorkspaceCanvas {
 
     fn can_run(&self, panel: &PanelId, place: Option<&TabPlace>, action: PanelAction) -> bool {
         match action {
-            PanelAction::FitTerminal => {
-                self.terminals.contains_key(panel)
-                    && self.terminal_surfaces.borrow().contains_key(panel)
-            }
             PanelAction::CopyPath | PanelAction::CopyRelativePath => self
                 .document
                 .panels
@@ -235,24 +231,11 @@ impl WorkspaceCanvas {
             }),
             PanelAction::RestartTerminal
             | PanelAction::Rename
+            | PanelAction::CopyReference
             | PanelAction::Close
             | PanelAction::MoveIntoDock
             | PanelAction::MoveToWindow => true,
         }
-    }
-
-    /// The grid the panel holds, for its terminal.
-    fn terminal_fit_request(&self, panel: &PanelId) -> Option<Request> {
-        let pane = self.terminals.get(panel)?;
-        let frame = pane.frame.as_ref()?;
-        let surface = self.terminal_surfaces.borrow().get(panel).cloned()?;
-        let size = surface.fit.get()?;
-        Some(Request::FitTerminal {
-            panel: panel.clone(),
-            epoch: frame.cursor.epoch.clone(),
-            terminal: frame.cursor.terminal,
-            size,
-        })
     }
 
     /// Runs `action` on `panel`, whatever offered it.
@@ -273,9 +256,10 @@ impl WorkspaceCanvas {
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
                 }
             }
-            PanelAction::FitTerminal => {
-                if let Some(request) = self.terminal_fit_request(panel) {
-                    let _ = self.requests.try_send(request);
+            PanelAction::CopyReference => {
+                if let Some(record) = self.document.panels.get(panel) {
+                    let text = panel_reference_text(record, panel);
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
                 }
             }
             PanelAction::RestartTerminal => self.restart_terminal(panel, window, cx),
@@ -560,6 +544,16 @@ impl WorkspaceCanvas {
     }
 }
 
+/// How a prompt names a panel: its row's label and its id.
+fn panel_reference_text(record: &cate_model::Panel, id: &PanelId) -> String {
+    let label = if record.title.is_empty() {
+        crate::native_ui::palette::kind_label(record.kind)
+    } else {
+        &record.title
+    };
+    format!("\"{label}\" (panel {})", id.as_str())
+}
+
 #[cfg(test)]
 mod phase2_desktop_panels_canvas_close;
 
@@ -576,7 +570,7 @@ struct TabContext {
 impl TabContext {
     fn offers(self, action: PanelAction) -> bool {
         match action {
-            PanelAction::FitTerminal => self.kind == PanelKind::Terminal,
+            PanelAction::CopyReference => true,
             PanelAction::RestartTerminal => self.editable && self.kind == PanelKind::Terminal,
             PanelAction::CopyPath | PanelAction::CopyRelativePath => true,
             PanelAction::MoveIntoDock => self.editable && self.on_canvas && self.dock_beside_canvas,
@@ -625,11 +619,11 @@ pub(super) fn collect_panels(dock: &Dock, out: &mut Vec<PanelId>) {
 /// An action on one panel (Electron's declared panel actions).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::native_ui) enum PanelAction {
-    FitTerminal,
     RestartTerminal,
     CopyPath,
     CopyRelativePath,
     Rename,
+    CopyReference,
     Close,
     MoveIntoDock,
     MoveToWindow,
@@ -644,9 +638,13 @@ pub(in crate::native_ui) const PANEL_ACTION_COUNT: usize = 13;
 
 /// Every panel action in menu order.
 const PANEL_ACTIONS: &[&[PanelAction]] = &[
-    &[PanelAction::FitTerminal, PanelAction::RestartTerminal],
+    &[PanelAction::RestartTerminal],
     &[PanelAction::CopyPath, PanelAction::CopyRelativePath],
-    &[PanelAction::Rename, PanelAction::Close],
+    &[
+        PanelAction::Rename,
+        PanelAction::CopyReference,
+        PanelAction::Close,
+    ],
     &[PanelAction::MoveIntoDock, PanelAction::MoveToWindow],
     &[
         PanelAction::SplitRight,
@@ -660,11 +658,11 @@ const PANEL_ACTIONS: &[&[PanelAction]] = &[
 impl PanelAction {
     pub(in crate::native_ui) const fn title(self) -> &'static str {
         match self {
-            Self::FitTerminal => "Fit Terminal to Panel",
             Self::RestartTerminal => "Restart Terminal",
             Self::CopyPath => "Copy Path",
             Self::CopyRelativePath => "Copy Relative Path",
             Self::Rename => "Rename Panel",
+            Self::CopyReference => "Copy Panel Reference",
             Self::Close => "Close Panel",
             Self::MoveIntoDock => "Move Panel into Dock",
             Self::MoveToWindow => "Move Panel into New Window",
@@ -710,9 +708,9 @@ mod tests {
         assert_eq!(
             offered(tab(PanelKind::Terminal)),
             vec![
-                vec![FitTerminal, RestartTerminal],
+                vec![RestartTerminal],
                 vec![CopyPath, CopyRelativePath],
-                vec![Rename, Close],
+                vec![Rename, CopyReference, Close],
                 vec![MoveToWindow],
                 vec![
                     SplitRight,
@@ -753,8 +751,8 @@ mod tests {
         assert_eq!(
             offered(read_only),
             vec![
-                vec![FitTerminal],
                 vec![CopyPath, CopyRelativePath],
+                vec![CopyReference],
                 vec![ToggleMaximized]
             ]
         );

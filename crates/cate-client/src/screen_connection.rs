@@ -383,11 +383,12 @@ impl ScreenConnection {
         })
     }
     /// What views ask of their terminals since the last call: a free PTY
-    /// takes the grid of a view on screen.
-    pub fn take_fits(&mut self) -> Vec<TerminalFit> {
+    /// takes the grid of a view on screen. A view of a terminal that cannot
+    /// be `commanded` yet asks later.
+    pub fn take_fits(&mut self, commanded: impl Fn(u64) -> bool) -> Vec<TerminalFit> {
         let mut fits = Vec::new();
         for (id, view) in &mut self.views {
-            if view.closing.is_some() || !view.settle {
+            if view.closing.is_some() || !view.settle || !commanded(view.terminal) {
                 continue;
             }
             let holding = &view.holding;

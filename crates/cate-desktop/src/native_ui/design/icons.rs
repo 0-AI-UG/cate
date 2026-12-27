@@ -503,6 +503,7 @@ glyphs! {
     Info => "info",
     Keyboard => "keyboard",
     Laptop => "laptop",
+    Smartphone => "smartphone",
     LayoutDashboard => "layout-dashboard",
     Library => "library",
     ListFilter => "list-filter",
