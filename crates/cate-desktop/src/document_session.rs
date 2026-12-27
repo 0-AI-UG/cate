@@ -9,7 +9,6 @@ use crate::{
     },
 };
 mod agent_launch_requests;
-mod agent_notification_requests;
 mod browser_upload;
 mod direct_access_requests;
 mod file_import;
@@ -21,8 +20,8 @@ mod path_watch;
 mod power_requests;
 mod repository_requests;
 use agent_launch_requests::AgentLaunchRequests;
-use agent_notification_requests::AgentNotificationRequests;
-pub use agent_notification_requests::AgentNotificationSnapshot;
+use cate_client::AgentNotificationRequests;
+pub use cate_client::AgentNotificationSnapshot;
 use cate_client::{
     BookmarkChange, BookmarkConnection, BookmarkFailure, BrowserDataFailure, DirectoryConnection,
     DirectoryConnectionIssue, DirectoryFailure, DirectoryListingId, DirectoryPage,
@@ -2529,7 +2528,9 @@ impl LocalDocumentSession {
                     }
                 }
                 RequestOwner::DirectAccess => self.direct_access_requests.expire(origin.id),
-                RequestOwner::AgentNotifications => self.agent_notifications.expire(origin.id, now),
+                RequestOwner::AgentNotifications => {
+                    self.agent_notifications.expire(origin.id, now.into_std())
+                }
                 RequestOwner::WorkspaceWarnings => {
                     self.workspace_warnings.expire(origin.id, now.into_std())
                 }
@@ -3293,7 +3294,8 @@ impl LocalDocumentSession {
                 None => pending().await,
             }
         };
-        let agent_notification_retry_at = self.agent_notifications.retry_at();
+        let agent_notification_retry_at =
+            self.agent_notifications.retry_at().map(Instant::from_std);
         let agent_notification_retry = async {
             match agent_notification_retry_at {
                 Some(at) => tokio::time::sleep_until(at).await,
@@ -3489,7 +3491,7 @@ impl LocalDocumentSession {
                         Ok(DocumentTransportProgress::Received)
                     }
                     RequestOwner::AgentNotifications=>{
-                        self.agent_notifications.receive(origin.id, reply, Instant::now());
+                        self.agent_notifications.receive(origin.id, reply, Instant::now().into_std());
                         Ok(DocumentTransportProgress::Received)
                     }
                     RequestOwner::WorkspaceWarnings=>{

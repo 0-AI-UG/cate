@@ -13,6 +13,7 @@ workspace = true
 
 [dependencies]
 aws-lc-rs.workspace = true
+cate-foundation.workspace = true
 cate-protocol.workspace = true
 bytes.workspace = true
 http-body-util.workspace = true
@@ -30,7 +31,6 @@ tokio-rustls.workspace = true
 rustix = { workspace = true, features = ["fs"] }
 
 [dev-dependencies]
-cate-foundation.workspace = true
 hyper = { workspace = true, features = ["server"] }
 tokio = { workspace = true, features = ["rt", "time", "test-util", "fs"] }
 cate-test-support.workspace = true

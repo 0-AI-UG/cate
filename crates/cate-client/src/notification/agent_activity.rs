@@ -85,6 +85,7 @@ impl AgentNotificationActivity {
         });
     }
 
+    /// Returns what it scheduled, for a shell that also shows it in place.
     pub fn observe<W: Clone + Eq>(
         &mut self,
         activity: &ActivitySnapshot,
@@ -92,9 +93,10 @@ impl AgentNotificationActivity {
         gate: &mut NotificationGate<W>,
         workspace: &W,
         now: Duration,
-    ) {
+    ) -> Vec<NotificationEvent> {
+        let mut news = Vec::new();
         if sessions.epoch != self.epoch || !sessions.valid() {
-            return;
+            return news;
         }
         self.reconcile_sessions(sessions, gate, workspace);
         if activity.cursor.epoch != self.epoch
@@ -103,7 +105,7 @@ impl AgentNotificationActivity {
                 .revision
                 .is_some_and(|revision| activity.cursor.revision <= revision)
         {
-            return;
+            return news;
         }
 
         let observed: Vec<_> = sessions
@@ -183,12 +185,14 @@ impl AgentNotificationActivity {
                     _ => None,
                 };
                 if let Some(event) = event {
+                    news.push(event.clone());
                     gate.schedule(workspace.clone(), event, now);
                 }
             }
         }
         self.revision = Some(activity.cursor.revision);
         self.observed = observed;
+        news
     }
 }
 

@@ -1,3 +1,4 @@
+use crate::AgentProvider;
 use crate::{
     Axis, Dock, Document, DocumentError, FilePath, Panel, PanelId, PanelKind, Placement, WorktreeId,
 };
@@ -7,6 +8,31 @@ use std::collections::BTreeMap;
 
 pub const TERMINAL_TITLE_OVERRIDE: &str = "titleUserOverridden";
 pub const MAX_AGENT_TITLE_CHARS: usize = 120;
+
+/// Cate's generic labels, as in legacy: empty, a numbered "Terminal" or an
+/// agent's name. A real title wins over an agent's name, these do not.
+pub fn is_fallback_title(title: &str) -> bool {
+    let default = TERMINAL_DEFINITION.default_title;
+    title.is_empty()
+        || title.strip_prefix(default).is_some_and(|rest| {
+            rest.is_empty()
+                || rest.strip_prefix(' ').is_some_and(|number| {
+                    !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+                })
+        })
+        || AgentProvider::ALL
+            .into_iter()
+            .any(|provider| provider.definition().display_name == title)
+}
+
+/// A panel's title, with the open agent's name in place of a generic label
+/// (Electron `agentPanelTitle`).
+pub fn agent_title(title: &str, agent: Option<AgentProvider>) -> &str {
+    match agent {
+        Some(provider) if is_fallback_title(title.trim()) => provider.definition().display_name,
+        _ => title,
+    }
+}
 
 pub fn valid_agent_title(title: &str) -> bool {
     !title.trim().is_empty()

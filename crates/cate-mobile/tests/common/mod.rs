@@ -1,5 +1,13 @@
 //! A phone for host tests: it keeps what the app keeps, answers what the core
 //! asks, and records what the core tells it.
+#![allow(dead_code)]
+
+mod computer;
+mod desk;
+#[allow(unused_imports)]
+pub use computer::{Computer, Service, kind, listed, machine, pair, paired};
+#[allow(unused_imports)]
+pub use desk::Desk;
 
 use cate_mobile::{Core, Event};
 use cate_protocol::rendezvous::ConnectService;
@@ -24,6 +32,9 @@ pub struct Phone {
     /// The last state pushed.
     pub state: Value,
     pub ready: bool,
+    /// What the core asked the app to show, and to take back.
+    pub notifications: Vec<Value>,
+    pub withdrawn: Vec<String>,
     replies: HashMap<u64, Result<String, String>>,
     next: u64,
 }
@@ -48,6 +59,8 @@ impl Phone {
             stored,
             state: Value::Null,
             ready: false,
+            notifications: Vec::new(),
+            withdrawn: Vec::new(),
             replies: HashMap::new(),
             next: 1,
         }
@@ -98,6 +111,14 @@ impl Phone {
                     }
                     "core.state" => {
                         self.state = serde_json::from_str(&text("json")).unwrap();
+                        Value::Null
+                    }
+                    "notification.show" => {
+                        self.notifications.push(params.clone());
+                        Value::Null
+                    }
+                    "notification.withdraw" => {
+                        self.withdrawn.push(text("id"));
                         Value::Null
                     }
                     "core.ready" => {

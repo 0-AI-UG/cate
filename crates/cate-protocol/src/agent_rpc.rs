@@ -338,6 +338,32 @@ impl AgentHooksIssue {
         }
     }
 
+    /// A few words, as every client labels it (Electron `AGENT_HOOKS_LABELS`).
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Cate integration off",
+            Self::Outside => "Outside the workspace",
+            Self::NeedsApproval => "Cate integration needs approval",
+            Self::Unconfirmed => "Cate integration not confirmed",
+        }
+    }
+
+    /// What it means for the agent named `agent`, in a sentence.
+    pub fn describe(self, agent: &str) -> String {
+        match self {
+            Self::Off => format!(
+                "{agent} runs without Cate integration, so its status and connected panels do not reach Cate."
+            ),
+            Self::Outside => format!(
+                "{agent} runs outside the workspace, where Cate's integration is not installed, so its status and connected panels do not reach Cate."
+            ),
+            Self::NeedsApproval => format!("{agent} has not approved Cate integration yet."),
+            Self::Unconfirmed => format!(
+                "{agent} has not confirmed Cate integration yet. It may be asking something in its terminal."
+            ),
+        }
+    }
+
     /// What to do about it, for who prompts the agent.
     pub const fn hint(self) -> &'static str {
         match self {

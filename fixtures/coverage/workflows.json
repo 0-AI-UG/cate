@@ -22228,7 +22228,7 @@
             "line": 33,
             "column": 3
           },
-          "path": "crates/cate-desktop/src/document_session/agent_notification_requests/tests.rs",
+          "path": "crates/cate-client/src/agent_activity_connection/tests.rs",
           "test": "activity_observation_reads_sessions_after_each_activity_reply"
         },
         {
@@ -22236,7 +22236,7 @@
             "line": 57,
             "column": 3
           },
-          "path": "crates/cate-desktop/src/document_session/agent_notification_requests/tests.rs",
+          "path": "crates/cate-client/src/agent_activity_connection/tests.rs",
           "test": "activity_observation_retires_deadlines_leaves_and_late_replies"
         }
       ],
@@ -22357,7 +22357,7 @@
             "line": 16,
             "column": 1
           },
-          "path": "crates/cate-desktop/src/document_session/agent_notification_requests/tests.rs",
+          "path": "crates/cate-client/src/agent_activity_connection/tests.rs",
           "test": "the_same_agent_panel_id_has_independent_activity_on_each_workspace_attachment"
         },
         {
@@ -27152,7 +27152,7 @@
             "line": 49,
             "column": 3
           },
-          "path": "crates/cate-desktop/src/document_session/agent_notification_requests/tests.rs",
+          "path": "crates/cate-client/src/agent_activity_connection/tests.rs",
           "test": "activity_observation_retires_deadlines_leaves_and_late_replies"
         },
         {
@@ -53577,7 +53577,7 @@
           "test": "panel_agent_follows_only_the_current_terminal"
         },
         {
-          "path": "crates/cate-desktop/src/document_session/agent_notification_requests/tests.rs",
+          "path": "crates/cate-client/src/agent_activity_connection/tests.rs",
           "test": "activity_observation_retires_deadlines_leaves_and_late_replies"
         }
       ]
@@ -67406,7 +67406,7 @@
             "line": 24,
             "column": 1
           },
-          "path": "crates/cate-desktop/src/document_session/agent_notification_requests/tests.rs",
+          "path": "crates/cate-client/src/agent_activity_connection/tests.rs",
           "test": "activity_observation_retires_deadlines_leaves_and_late_replies"
         },
         {

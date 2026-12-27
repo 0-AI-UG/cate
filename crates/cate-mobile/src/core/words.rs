@@ -44,12 +44,25 @@ pub(super) fn not_open() -> Connection {
 /// A computer's connection. `newer` says that a computer this app cannot
 /// speak with runs the newer version of the two.
 pub(super) fn computer(state: Option<&ComputerState>, newer: bool, now: Instant) -> Connection {
+    describe(state, newer, false, now)
+}
+
+/// A workspace's own state, on a computer that is connected.
+pub(super) fn workspace(state: &ComputerState, now: Instant) -> Connection {
+    describe(Some(state), false, true, now)
+}
+
+fn describe(state: Option<&ComputerState>, newer: bool, opening: bool, now: Instant) -> Connection {
     let app = env!("CARGO_PKG_VERSION");
     match state {
         None | Some(ComputerState::Connecting) => connection(
             "connecting",
             "Connecting",
-            "Connecting to the computer.",
+            if opening {
+                "Opening the workspace."
+            } else {
+                "Connecting to the computer."
+            },
             &[],
         ),
         Some(ComputerState::Connected) => connection("connected", "", "Connected", &[]),
@@ -81,10 +94,14 @@ pub(super) fn computer(state: Option<&ComputerState>, newer: bool, now: Instant)
         Some(ComputerState::Incompatible { version }) => connection(
             "incompatible",
             "Computer needs an update",
-            format!(
-                "The computer runs Cate {version}. Update it to {app} to use it. That ends the terminals and running agents of all its workspaces."
-            ),
-            &["updateRuntime"],
+            format!("The computer runs Cate {version}. Update it there to {app} to use it."),
+            &[],
+        ),
+        Some(ComputerState::Stopped) if opening => connection(
+            "stopped",
+            "Workspace stopped",
+            "Its terminals and agents have ended.",
+            &["retry"],
         ),
         Some(ComputerState::Stopped) => connection(
             "stopped",
@@ -143,16 +160,34 @@ mod tests {
     }
 
     #[test]
-    fn only_an_older_computer_is_offered_an_update() {
+    fn the_words_say_which_of_the_two_needs_the_update() {
         let other = ComputerState::Incompatible {
             version: "9.0.0".into(),
         };
         let now = Instant::now();
         assert_eq!(computer(Some(&other), true, now).title, "Update Cate");
-        assert!(computer(Some(&other), true, now).actions.is_empty());
         assert_eq!(
-            computer(Some(&other), false, now).actions,
-            ["updateRuntime"]
+            computer(Some(&other), false, now).title,
+            "Computer needs an update"
+        );
+        // Nothing a phone presses updates a computer.
+        assert!(computer(Some(&other), false, now).actions.is_empty());
+    }
+
+    #[test]
+    fn a_workspace_speaks_of_itself_on_a_connected_computer() {
+        let now = Instant::now();
+        let words = |state| {
+            let shown = workspace(&state, now);
+            format!("{}: {}", shown.title, shown.text)
+        };
+        assert_eq!(
+            words(ComputerState::Connecting),
+            "Connecting: Opening the workspace."
+        );
+        assert_eq!(
+            words(ComputerState::Stopped),
+            "Workspace stopped: Its terminals and agents have ended."
         );
     }
 }

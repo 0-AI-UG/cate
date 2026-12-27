@@ -4,8 +4,7 @@ use cate_protocol::{
     agent_rpc::{Activity, ActivityCursor, ActivitySnapshot, PollActivity},
     terminal_rpc::{SessionCatalog, Sessions},
 };
-use std::time::Duration;
-use tokio::time::Instant;
+use std::time::{Duration, Instant};
 
 const RETRY_DELAY: Duration = Duration::from_secs(1);
 
@@ -17,7 +16,9 @@ pub struct AgentNotificationSnapshot {
 }
 
 #[derive(Default)]
-pub(super) struct AgentNotificationRequests {
+/// Reads what the agents of a workspace do: the activity and the sessions
+/// it belongs to, again after every change.
+pub struct AgentNotificationRequests {
     epoch: Option<EpochId>,
     next: u64,
     pending: Option<(u64, Request)>,
@@ -36,7 +37,7 @@ enum Request {
 }
 
 impl AgentNotificationRequests {
-    pub(super) fn watch(&mut self, epoch: Option<EpochId>) {
+    pub fn watch(&mut self, epoch: Option<EpochId>) {
         if self.epoch == epoch {
             return;
         }
@@ -50,7 +51,7 @@ impl AgentNotificationRequests {
         self.retry_at = None;
     }
 
-    pub(super) fn take_request(&mut self) -> Option<Message> {
+    pub fn take_request(&mut self) -> Option<Message> {
         if let Some(id) = self.cancel.take() {
             return Some(Message::Cancel { id });
         }
@@ -72,11 +73,11 @@ impl AgentNotificationRequests {
         Some(message)
     }
 
-    pub(super) fn take_snapshot(&mut self) -> Option<AgentNotificationSnapshot> {
+    pub fn take_snapshot(&mut self) -> Option<AgentNotificationSnapshot> {
         self.snapshot.take()
     }
 
-    pub(super) fn receive(&mut self, id: u64, reply: Reply, now: Instant) {
+    pub fn receive(&mut self, id: u64, reply: Reply, now: Instant) {
         let Some((pending, request)) = self.pending else {
             return;
         };
@@ -123,7 +124,7 @@ impl AgentNotificationRequests {
             && activity.valid()
     }
 
-    pub(super) fn expire(&mut self, id: u64, now: Instant) {
+    pub fn expire(&mut self, id: u64, now: Instant) {
         if self.pending.is_some_and(|(pending, _)| pending == id) {
             self.pending = None;
             self.cancel = Some(id);
@@ -136,11 +137,11 @@ impl AgentNotificationRequests {
         self.retry_at = Some(now + RETRY_DELAY);
     }
 
-    pub(super) fn retry_at(&self) -> Option<Instant> {
+    pub fn retry_at(&self) -> Option<Instant> {
         self.retry_at
     }
 
-    pub(super) fn retry_ready(&mut self) {
+    pub fn retry_ready(&mut self) {
         self.retry_at = None;
     }
 }

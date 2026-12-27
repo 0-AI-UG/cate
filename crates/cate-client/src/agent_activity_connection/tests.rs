@@ -1,7 +1,5 @@
 use super::*;
-use cate_client::{
-    AgentNotificationActivity, NotificationEvent, NotificationGate, NotificationSettings,
-};
+use crate::{AgentNotificationActivity, NotificationEvent, NotificationGate, NotificationSettings};
 use cate_model::{AgentProvider, AgentStatus, PanelId};
 use cate_protocol::{
     RpcError, RpcErrorCode,
