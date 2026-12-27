@@ -3,6 +3,7 @@
 
 import { Terminal, type ITheme } from '@xterm/xterm'
 import { SearchAddon } from '@xterm/addon-search'
+import type { WebglAddon } from '@xterm/addon-webgl'
 import { TERMINAL_SCROLLBACK } from '@services/terminal/contract'
 import { createLinkProvider, createOsc8Handler, type LinkPorts } from './linkProvider'
 import { makeTerminalKeyEventHandler } from './input'
@@ -13,6 +14,9 @@ import type { TerminalOptionsFromSettings } from './settings'
  *  xterm's DOM renderer after the two accelerated slots are occupied. */
 const MAX_WEBGL_TERMINALS = 2
 let webglTerminals = 0
+/** Kept once loaded, so a terminal that comes back has its renderer, and with
+ *  it its cell, before it is painted. */
+let Webgl: typeof WebglAddon | null = null
 
 export interface TerminalXtermOptions {
   options: TerminalOptionsFromSettings
@@ -74,9 +78,9 @@ export function createTerminalXterm(config: TerminalXtermOptions): TerminalXterm
     if (webgl || webglLost || webglTerminals >= MAX_WEBGL_TERMINALS) return
     webglTerminals++
     try {
-      const { WebglAddon } = await import('@xterm/addon-webgl')
+      Webgl ??= (await import('@xterm/addon-webgl')).WebglAddon
       if (disposed) throw new Error('disposed')
-      const addon = new WebglAddon()
+      const addon = new Webgl()
       addon.onContextLoss(() => {
         // Re-acquiring just loses it again: stay on the DOM renderer.
         webglLost = true
