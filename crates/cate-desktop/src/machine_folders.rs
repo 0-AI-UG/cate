@@ -141,7 +141,7 @@ pub(crate) fn machine_error_message(target: &MachineTarget, stderr: &str) -> Opt
 }
 
 /// A listing is taken only in the shape a chooser can follow.
-fn listed(reply: FolderReply) -> io::Result<FolderListing> {
+pub(crate) fn listed(reply: FolderReply) -> io::Result<FolderListing> {
     match reply {
         FolderReply::Listed(list)
             if canonical_machine_path(&list.path)
@@ -158,7 +158,7 @@ fn listed(reply: FolderReply) -> io::Result<FolderListing> {
     }
 }
 
-fn created(reply: FolderReply) -> io::Result<String> {
+pub(crate) fn created(reply: FolderReply) -> io::Result<String> {
     match reply {
         FolderReply::Created { path } if canonical_machine_path(&path) => Ok(path),
         _ => Err(invalid_reply()),
@@ -176,7 +176,7 @@ fn invalid_reply() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, "invalid machine folder reply")
 }
 
-fn folder_failure(failure: FolderFailure) -> io::Error {
+pub(crate) fn folder_failure(failure: FolderFailure) -> io::Error {
     use io::ErrorKind;
     let (kind, message) = match failure {
         FolderFailure::NotFound => return FolderMissing.into(),

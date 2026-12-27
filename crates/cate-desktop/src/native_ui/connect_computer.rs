@@ -119,7 +119,6 @@ impl WorkspacesView {
                 Field::Ssh => state.placeholder("ssh user@example.com -p 22"),
                 Field::Code => state
                     .placeholder("Pairing code or link")
-                    .masked(true)
                     .validate(|value, _| value.len() <= 256 && !value.contains(['\r', '\n', '\0'])),
             }
         });
@@ -321,9 +320,10 @@ impl WorkspacesView {
                 }
             });
         }
-        Some(self.list_dialog(
+        Some(Self::list_dialog(
             "connect-computer",
-            "Connect to a computer",
+            "Connect to a computer".into(),
+            380.0,
             |view, _| view.connect = None,
             cx.listener(Self::connect_key),
             list.into_any_element(),
