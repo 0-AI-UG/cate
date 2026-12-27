@@ -174,13 +174,16 @@ impl TerminalSessions {
     }
 
     /// An install or a sign-in that ended changed the computer's CLIs.
-    pub(crate) fn note_ended_setups(&self) -> Result<(), TerminalSessionError> {
+    pub(crate) fn note_ended_setups(
+        &self,
+        asked: Option<&crate::computer_agents::ComputerAgentsOwner>,
+    ) -> Result<(), TerminalSessionError> {
         for session in self.snapshot()? {
             if session.state != TerminalSessionState::Exited {
                 continue;
             }
             let state = self.0.lock().unwrap_or_else(|p| p.into_inner());
-            if let Some(computer) = &state.computer
+            if let Some(computer) = asked.or(state.computer.as_ref())
                 && let Some(slot) = state.sessions.get(&session.id.panel)
                 && slot.id == session.id
                 && slot.setup.load(Ordering::Acquire)
@@ -205,7 +208,7 @@ impl TerminalSessions {
             return Ok(());
         }
         let mut busy = false;
-        self.note_ended_setups()?;
+        self.note_ended_setups(None)?;
         for session in self.snapshot()? {
             let slot = {
                 let state = self.0.lock().unwrap_or_else(|p| p.into_inner());
