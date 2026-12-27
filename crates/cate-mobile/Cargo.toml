@@ -24,6 +24,7 @@ tokio = { workspace = true, features = ["io-util", "macros", "rt", "sync", "time
 url.workspace = true
 
 [dev-dependencies]
+base64.workspace = true
 cate-test-support.workspace = true
 tokio = { workspace = true, features = ["rt", "time"] }
 

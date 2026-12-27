@@ -12,17 +12,13 @@ use super::{
     panel_ops, review, streams,
     workspaces::Workspaces,
 };
-use base64::{Engine as _, engine::general_purpose::STANDARD};
 use cate_model::{
     AgentProvider, BrowserPanelState, BrowserTabOperation, Document, Operation, PanelId, PanelKind,
 };
 use cate_protocol::{
     agent_rpc::{EditCheckout, ReviewPromptRequest},
     document_rpc::{ClosePreparation, DocumentRpcResult, PrepareClose},
-    file_rpc::{
-        self as rpc, FileEntryKind, FileListRequest, FileListingId, FilePath, FileReadRequest,
-        search,
-    },
+    file_rpc::{self as rpc, FileEntryKind, FileListRequest, FileListingId, FilePath, search},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -218,10 +214,12 @@ fn file_path(path: &str) -> FilePath {
 
 /// The files an editor previews instead of editing as text, and their type.
 async fn applied(edit: Option<impl Future<Output = bool>>) -> Value {
-    match edit {
-        Some(edit) if edit.await => done(),
-        _ => refused("The browser cannot be changed.", None),
+    if let Some(edit) = edit
+        && edit.await
+    {
+        return done();
     }
+    refused("The browser cannot be changed.", None)
 }
 
 fn document_type(path: &str) -> Option<&'static str> {
@@ -508,10 +506,8 @@ impl Views {
                 let tabs = |pages: &mut browser::Pages, state: &BrowserPanelState| {
                     pages.navigated(state, &report)
                 };
-                if let Some((link, edited)) = self.report(workspaces, &report.view_id, tabs) {
-                    if edited {
-                        browser::visit(link, report.url.clone(), report.title.clone());
-                    }
+                if let Some((link, true)) = self.report(workspaces, &report.view_id, tabs) {
+                    browser::visit(link, report.url.clone(), report.title.clone());
                 }
                 Value::Null
             }),

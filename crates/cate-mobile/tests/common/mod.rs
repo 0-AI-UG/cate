@@ -42,6 +42,8 @@ pub struct Phone {
     pub terminals: Vec<Value>,
     /// What the core told the app's panel and text views.
     pub views: Vec<(String, Value)>,
+    /// What the core told the app's loopback streams.
+    pub streams: Vec<Value>,
     replies: HashMap<u64, Result<String, String>>,
     next: u64,
 }
@@ -72,6 +74,7 @@ impl Phone {
             confirms: false,
             terminals: Vec::new(),
             views: Vec::new(),
+            streams: Vec::new(),
             replies: HashMap::new(),
             next: 1,
         }
@@ -137,6 +140,10 @@ impl Phone {
                     "view.event" => {
                         let event = serde_json::from_str(&text("json")).unwrap();
                         self.views.push((text("viewId"), event));
+                        Value::Null
+                    }
+                    "stream.event" => {
+                        self.streams.push(params.clone());
                         Value::Null
                     }
                     "notification.show" => {

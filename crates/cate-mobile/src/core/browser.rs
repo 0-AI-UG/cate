@@ -8,7 +8,8 @@ use cate_model::{
     Batch, BrowserPanelState, BrowserTabOperation, Operation, PanelId, valid_browser_title,
 };
 use cate_protocol::{
-    browser_data_rpc::{self, BrowserPage},
+    browser_data_rpc::BrowserPage,
+    browser_history_rpc,
     browser_password_rpc::{self as passwords, FillRequest, LoginDraft, LoginPage, SavedLogin},
     runtime_rpc::{self, MachineSettingsFeed},
 };
@@ -200,7 +201,9 @@ pub(super) fn visit(workspace: Workspace, url: String, title: String) {
     if page.url.starts_with("http") && page.valid() {
         tokio::spawn(async move {
             // History that cannot be kept does not stop the page.
-            let _ = workspace.call::<browser_data_rpc::RecordVisit>(&page).await;
+            let _ = workspace
+                .call::<browser_history_rpc::RecordVisit>(&page)
+                .await;
         });
     }
 }
