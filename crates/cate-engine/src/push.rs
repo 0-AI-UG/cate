@@ -52,7 +52,6 @@ pub trait PushSender: Send + Sync {
     fn push(&self, push: ConnectPush) -> impl Future<Output = PushDelivery> + Send;
 }
 
-/// No Cate Connect sender is composed yet, so pushes report Cate Connect off.
 /// Pushes through the Cate Connect this machine is registered with.
 pub(crate) struct ConnectSender {
     service: Rendezvous,
