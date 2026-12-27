@@ -351,7 +351,7 @@ fn logins_are_added_changed_removed_and_imported_in_the_passwords_tab() {
 fn passwords_for_agents(root: &Path) {
     let paths = WorkspacePaths::new(&root.join("project"), &DataPaths::new(root).unwrap()).unwrap();
     prepare_private_directory(paths.directory()).unwrap();
-    let settings = paths.directory().join("workspace-settings.json");
+    let settings = paths.directory().join("settings.json");
     fs::write(&settings, r#"{"cliBrowserPasswordsEnabled":true}"#).unwrap();
     fs::set_permissions(&settings, fs::Permissions::from_mode(0o600)).unwrap();
 }

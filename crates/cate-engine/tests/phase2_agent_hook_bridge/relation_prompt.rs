@@ -1,4 +1,5 @@
 use super::*;
+use crate::choose_before_start;
 use cate_model::{Relation, RelationId};
 
 #[tokio::test]
@@ -195,11 +196,6 @@ async fn codex_relation_replies(
         )])).unwrap();
         let trust = runtime.trust();
         trust.change(TrustChange { expected: trust.current().cursor, trusted: true }).await.unwrap();
-        trust.set_agent_hook_mode(agent::HookModeChange {
-            expected: trust.agent_hook_policy().await.unwrap().cursor,
-            provider: AgentProvider::Codex,
-            mode: AgentHookMode::On,
-        }).await.unwrap();
         drop(trust);
 
         let (source, browser, title) = match route {
@@ -496,6 +492,7 @@ async fn connected_prompt_context(
         ).unwrap();
         fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
         let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
+        choose_before_start(&config, provider, hook_mode);
         let mut runtime = config.start_local_terminals_with_shell(TerminalShellProfile {
             preferred: Some(ShellCandidate { program: "/bin/sh".into(), args: vec!["-i".into()] }),
             fallbacks: vec![],
@@ -523,11 +520,6 @@ async fn connected_prompt_context(
         )])).unwrap();
         let trust = runtime.trust();
         trust.change(TrustChange { expected: trust.current().cursor, trusted: true }).await.unwrap();
-        trust.set_agent_hook_mode(agent::HookModeChange {
-            expected: trust.agent_hook_policy().await.unwrap().cursor,
-            provider,
-            mode: hook_mode,
-        }).await.unwrap();
         drop(trust);
 
         let title = "Connected Browser";
@@ -562,17 +554,15 @@ async fn connected_prompt_context(
         // The footer says whether context goes with the next prompt.
         wait_for_context(&mut peer, &agent, (hooks_enabled, false)).await;
         if !hooks_enabled {
-            let policy = peer.call::<agent::HookPolicy>(&()).await;
-            assert_eq!(policy.overrides.get(&provider), Some(&AgentHookMode::Off));
             let observed = peer.call::<agent::Activity>(&()).await;
             assert!(observed.entries.iter().all(|entry| {
                 entry.session != agent.session || entry.status == AgentStatus::Unknown
             }), "hooks-off provider must not publish hook-derived activity");
         }
         let first = if from_cli {
-            use cate_protocol::runtime_rpc::{SetWorkspaceSetting, WorkspaceSettingChange};
+            use cate_protocol::runtime_rpc::{SetMachineSetting, MachineSettingChange};
             for key in ["cliEnabled"] {
-                peer.call::<SetWorkspaceSetting>(&WorkspaceSettingChange {
+                peer.call::<SetMachineSetting>(&MachineSettingChange {
                     key: key.into(), value: json!(true),
                 }).await;
             }
@@ -718,11 +708,6 @@ async fn a_sent_prompt_waits_for_connected_editors_and_a_conflict_does_not_stop_
         )])).unwrap();
         let trust = runtime.trust();
         trust.change(TrustChange { expected: trust.current().cursor, trusted: true }).await.unwrap();
-        trust.set_agent_hook_mode(agent::HookModeChange {
-            expected: trust.agent_hook_policy().await.unwrap().cursor,
-            provider: AgentProvider::ClaudeCode,
-            mode: AgentHookMode::On,
-        }).await.unwrap();
         drop(trust);
 
         let agent_id = PanelId::new("editor-sync-agent").unwrap();

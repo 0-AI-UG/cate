@@ -131,7 +131,8 @@ the sync comes with it.
 | **Document** | runtime | windows and their panels, canvases and what is on them, relations, worktrees | every client |
 | **Session** | runtime | terminal screen, text buffer, agent status, prompt queue | every viewer |
 | **Resource** | runtime | processes, files, git | through the runtime |
-| **Workspace data** | runtime | workspace settings, passwords, trust, devices, history | every client |
+| **Workspace data** | runtime | passwords, trust, history | every client |
+| **Machine** | runtime | settings, devices, keep awake | every client |
 | **Device** | one device | client settings, workspace list, window layouts and geometry, website storage | never |
 | **Client** | one client, in memory | focus, selection, camera, undo, view options | never |
 
@@ -165,8 +166,8 @@ from its composition root. Nothing changes `HOME`.
 
 **Settings.** A setting is declared once, in the catalog of
 `cate-model/src/settings`. What is about a person's screen, keyboard or device
-is a device setting; what the runtime needs, or what changes shared state, is a
-workspace setting. Prefer a good default to a setting.
+is a device setting; anything else is a setting of its machine, the same for
+every workspace there. Prefer a good default to a setting.
 
 ## 5. Runtime and clients
 
@@ -221,7 +222,7 @@ reports success, and a gate that is not implemented fails.
 | `panels`, `review`, `browser` | Panel definitions, their hooks, what some show |
 | `relations`, `skills` | What context flows where, and what a skill is |
 | `agents` | The agent registry and what an agent is doing |
-| `interaction` | Canvas actions and their shortcuts |
+| `interaction`, `theme` | Canvas actions and their shortcuts; which shipped theme shows |
 | `settings` | Every setting, its scope, default and check |
 | `text`, `files`, `file_path` | Text edits, positions, search and file paths |
 

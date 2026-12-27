@@ -2218,9 +2218,12 @@ mod tests {
                 std::fs::create_dir(&root).unwrap();
                 let config = EngineConfig::new(&root, &fixture.root().join("d")).unwrap();
                 let endpoint = Arc::new(config.acquire_local_endpoint().unwrap());
-                let settings = crate::workspace::WorkspaceSettings::open(endpoint.clone())
-                    .await
-                    .unwrap();
+                let settings = crate::workspace::MachineSettings::open(
+                    endpoint.paths().directory(),
+                    endpoint.epoch().clone(),
+                )
+                .await
+                .unwrap();
                 let owner = endpoint.open_trust(settings.view()).await.unwrap();
                 let trust = owner.handle();
                 trust

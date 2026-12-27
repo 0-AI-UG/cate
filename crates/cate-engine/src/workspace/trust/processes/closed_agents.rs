@@ -132,7 +132,7 @@ impl TrustHandle {
             let (Some(profile), true, true) = (
                 profile,
                 kept.closed.elapsed() < KEPT,
-                resumes(state, kept.provider),
+                resumes(inner, kept.provider),
             ) else {
                 return ReturnedAgent::Gone;
             };

@@ -79,7 +79,7 @@ pub(super) fn render(
                         .disabled(row.disabled || screen.saving())
                         .accessibility_label(row.label)
                         .on_click(move |checked, _, cx| {
-                            let request = Request::WorkspaceSettings {
+                            let request = Request::MachineSettings {
                                 folder: folder.clone(),
                                 intent: WorkspaceSettingsIntent::Set {
                                     key: row.key,
@@ -111,7 +111,7 @@ mod tests {
                 .map(|row| (row.label, row.checked, row.disabled))
                 .collect()
         };
-        let mut policy = CliPolicy::from_settings(&SettingsTable::workspace().defaults());
+        let mut policy = CliPolicy::from_settings(&SettingsTable::machine().defaults());
         assert_eq!(
             state(&policy),
             [
@@ -123,7 +123,7 @@ mod tests {
         assert!(state(&policy)[1].2);
         assert_eq!(rows(&policy, false).len(), 1, "no command uses the opt-in");
         for row in rows(&policy, true) {
-            assert!(SettingsTable::workspace().has(row.key), "{}", row.key);
+            assert!(SettingsTable::machine().has(row.key), "{}", row.key);
         }
     }
 }

@@ -7,14 +7,12 @@
 
 use super::{WorkspacesView, bind_button_action, design, worker::Request};
 use crate::native_ui::design::ui_px;
-use cate_client::{
-    ReconnectState, WorkspaceSettingEdit, WorkspaceSettings, WorkspaceSettingsUpdate,
-};
+use cate_client::{MachineSettingEdit, MachineSettings, MachineSettingsUpdate, ReconnectState};
 use cate_desktop::{DesktopWorkspace, LocalReconnectSession};
 use cate_model::settings::SettingsTable;
 use cate_protocol::{
     RpcErrorCode,
-    runtime_rpc::{WorkspaceSettingChange, WorkspaceSettingsFeed},
+    runtime_rpc::{MachineSettingChange, MachineSettingsFeed},
 };
 use gpui_kit::{
     AnyElement, Context, Entity, IntoElement, Window,
@@ -95,8 +93,8 @@ impl WorkspaceSettingsScreen {
 
 pub(super) struct WorkspaceSettingsOwner {
     screen: WorkspaceSettingsScreen,
-    settings: WorkspaceSettings,
-    pending: Option<WorkspaceSettingEdit>,
+    settings: MachineSettings,
+    pending: Option<MachineSettingEdit>,
     retry: Option<Instant>,
 }
 
@@ -104,7 +102,7 @@ impl Default for WorkspaceSettingsOwner {
     fn default() -> Self {
         Self {
             screen: WorkspaceSettingsScreen::default(),
-            settings: WorkspaceSettings::new(SettingsTable::workspace_service()),
+            settings: MachineSettings::new(SettingsTable::machine()),
             pending: None,
             retry: None,
         }
@@ -150,11 +148,11 @@ impl WorkspaceSettingsOwner {
                 let Ok(edit) = self.settings.edit(key, value) else {
                     return;
                 };
-                let change = WorkspaceSettingChange {
+                let change = MachineSettingChange {
                     key: edit.key.clone(),
                     value: edit.value.clone(),
                 };
-                if client.set_workspace_setting(&change) {
+                if client.set_machine_setting(&change) {
                     self.pending = Some(edit);
                     self.screen.error = None;
                 } else {
@@ -176,26 +174,26 @@ impl WorkspaceSettingsOwner {
             self.reset();
             return;
         };
-        if let Some((reply, observed)) = client.take_workspace_settings_reply() {
+        if let Some((reply, observed)) = client.take_machine_settings_reply() {
             self.receive(reply, observed, admitted_epoch(client));
         }
         if self.pending.is_none() && self.retry.is_none_or(|retry| retry <= Instant::now()) {
             self.retry = None;
-            client.observe_workspace_settings(self.settings.cursor());
+            client.observe_machine_settings(self.settings.cursor());
         }
         self.publish();
     }
 
     fn receive(
         &mut self,
-        reply: Result<WorkspaceSettingsFeed, cate_protocol::RpcError>,
+        reply: Result<MachineSettingsFeed, cate_protocol::RpcError>,
         observed: bool,
         epoch: Option<&cate_model::EpochId>,
     ) {
         let edit = if observed { None } else { self.pending.take() };
         match reply {
             Ok(feed) if epoch == Some(&feed.cursor().epoch) => {
-                if self.settings.apply(feed) == WorkspaceSettingsUpdate::Resubscribe {
+                if self.settings.apply(feed) == MachineSettingsUpdate::Resubscribe {
                     self.retry = None;
                 }
                 if self.screen.error == Some(READ_ERROR) {
@@ -220,7 +218,7 @@ impl WorkspaceSettingsOwner {
     }
 
     fn reset(&mut self) {
-        self.settings = WorkspaceSettings::new(SettingsTable::workspace_service());
+        self.settings = MachineSettings::new(SettingsTable::machine());
         self.pending = None;
         self.retry = None;
         self.publish();
@@ -272,7 +270,7 @@ fn send(
     cx: &mut Context<WorkspacesView>,
 ) {
     view.request(
-        Request::WorkspaceSettings {
+        Request::MachineSettings {
             folder: folder.clone(),
             intent,
         },
@@ -393,7 +391,7 @@ pub(super) fn render_tools(
 /// empty auto-detects.
 fn entered_shell(value: &str) -> Option<String> {
     let value = value.trim();
-    SettingsTable::workspace_service()
+    SettingsTable::machine()
         .validate("defaultShellPath", &json!(value))
         .then(|| value.to_owned())
 }
@@ -447,10 +445,10 @@ mod tests {
     use super::*;
     use cate_model::EpochId;
 
-    fn snapshot(epoch: &EpochId, revision: u64, shell: &str) -> WorkspaceSettingsFeed {
-        let mut values = SettingsTable::workspace_service().defaults();
+    fn snapshot(epoch: &EpochId, revision: u64, shell: &str) -> MachineSettingsFeed {
+        let mut values = SettingsTable::machine().defaults();
         values.insert("defaultShellPath".into(), json!(shell));
-        WorkspaceSettingsFeed::Snapshot {
+        MachineSettingsFeed::Snapshot {
             epoch: epoch.clone(),
             revision,
             values,
@@ -481,7 +479,7 @@ mod tests {
             owner.screen().value("defaultShellPath"),
             Some(&json!("/bin/home"))
         );
-        let reply = WorkspaceSettingsFeed::Change {
+        let reply = MachineSettingsFeed::Change {
             epoch: epoch.clone(),
             revision: 3,
             patch: [("defaultShellPath".into(), json!("/bin/home"))]
@@ -524,10 +522,10 @@ mod tests {
         assert_eq!(owner.settings.get("cliEnabled"), Some(json!(true)));
         assert_eq!(owner.screen().value("cliEnabled"), None);
 
-        let mut values = SettingsTable::workspace_service().defaults();
+        let mut values = SettingsTable::machine().defaults();
         values.insert("cliEnabled".into(), json!(false));
         owner.receive(
-            Ok(WorkspaceSettingsFeed::Snapshot {
+            Ok(MachineSettingsFeed::Snapshot {
                 epoch: epoch.clone(),
                 revision: 1,
                 values,
@@ -549,7 +547,7 @@ mod tests {
         assert!(!owner.screen().saving());
 
         owner.receive(
-            Ok(WorkspaceSettingsFeed::Change {
+            Ok(MachineSettingsFeed::Change {
                 epoch: epoch.clone(),
                 revision: 2,
                 patch: [("cliEnabled".into(), json!(true))].into_iter().collect(),
@@ -585,7 +583,7 @@ mod tests {
             owner.screen().value("defaultShellPath"),
             Some(&json!("/bin/zsh"))
         );
-        let reply = WorkspaceSettingsFeed::Change {
+        let reply = MachineSettingsFeed::Change {
             epoch: epoch.clone(),
             revision: 2,
             patch: [("defaultShellPath".into(), json!("/bin/zsh"))]

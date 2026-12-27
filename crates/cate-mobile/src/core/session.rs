@@ -1,0 +1,274 @@
+//! What an open, trusted workspace is read through: several parts of the client
+//! core over the one connection, each asking and hearing under its own numbers.
+
+use super::computers::Update;
+use super::workspaces::{Command, News, Seen, Tell};
+use cate_client::{AgentNotificationRequests, AgentReviewConnection, DocumentConnection};
+use cate_foundation::WorkspaceStopped;
+use cate_model::{ClientId, Document};
+use cate_protocol::{
+    ClientDeclaration, Message, Reply, RpcMethod, agent_rpc::SourceLines, runtime_rpc,
+    trust_rpc as trust,
+};
+use cate_transport::{BulkTransferLimits, Frame, NetworkSession};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    io,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use tokio::{sync::mpsc, time::timeout};
+
+/// No request is held this long; one unanswered means the link is gone.
+const DEADLINE: Duration = Duration::from_secs(45);
+/// A snapshot too large for a message arrives whole within this.
+const FETCH: Duration = Duration::from_secs(60);
+/// How long leaving waits for the computer to take note.
+const LEAVE: Duration = Duration::from_secs(2);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Source {
+    Trust,
+    Document,
+    Activity,
+    Lines,
+    Leave,
+}
+
+/// Numbers every part's requests for the wire and back.
+#[derive(Default)]
+struct Wire {
+    next: u64,
+    pending: BTreeMap<u64, (Source, u64, Instant)>,
+    queue: VecDeque<Message>,
+}
+
+impl Wire {
+    fn push(&mut self, source: Source, message: Message) {
+        match message {
+            Message::Request { id, method, params } => {
+                self.next += 1;
+                let deadline = Instant::now() + DEADLINE;
+                self.pending.insert(self.next, (source, id, deadline));
+                self.queue.push_back(Message::Request {
+                    id: self.next,
+                    method,
+                    params,
+                });
+            }
+            Message::Cancel { id } => {
+                let sent = self
+                    .pending
+                    .iter()
+                    .find(|(_, (from, local, _))| *from == source && *local == id)
+                    .map(|(wire, _)| *wire);
+                if let Some(wire) = sent {
+                    self.pending.remove(&wire);
+                    self.queue.push_back(Message::Cancel { id: wire });
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn asked(&self, source: Source) -> bool {
+        self.pending.values().any(|(from, ..)| *from == source)
+    }
+}
+
+/// Reads the workspace until the person leaves it or the connection ends.
+pub(super) async fn follow(
+    tell: &Tell,
+    session: &mut NetworkSession,
+    declaration: ClientDeclaration,
+    mut trusted: trust::TrustSnapshot,
+    // The last number the connection has used.
+    used: u64,
+    commands: &mut mpsc::UnboundedReceiver<Command>,
+) -> io::Result<()> {
+    let client = ClientId::new(cate_foundation::device_id(&declaration.public_key))
+        .map_err(io::Error::other)?;
+    let mut document = DocumentConnection::new(client);
+    let attachment = document.attach().map_err(io::Error::other)?;
+    let mut activity = AgentNotificationRequests::default();
+    let mut lines = AgentReviewConnection::default();
+    lines.watch_changed_lines(true);
+    let mut wire = Wire {
+        next: used,
+        ..Wire::default()
+    };
+    let mut shown: Option<Document> = None;
+    let mut changed: Vec<SourceLines> = Vec::new();
+    let mut writing = false;
+    loop {
+        if !wire.asked(Source::Trust) {
+            let after = trust::TrustPoll {
+                after: Some(trusted.cursor.clone()),
+            };
+            wire.push(
+                Source::Trust,
+                trust::Poll::request(1, &after).map_err(io::Error::other)?,
+            );
+        }
+        // A part that cannot go on has said so in its state; the others do.
+        for outbound in document.take_requests().unwrap_or_default() {
+            wire.push(Source::Document, outbound.message);
+        }
+        activity.watch(
+            document
+                .projection()
+                .map(|projection| projection.confirmed().epoch.clone()),
+        );
+        while let Some(message) = activity.take_request() {
+            wire.push(Source::Activity, message);
+        }
+        while let Some(message) = lines.take_request() {
+            wire.push(Source::Lines, message);
+        }
+        if !writing && let Some(message) = wire.queue.pop_front() {
+            session.write.enqueue(&Frame::Control(message))?;
+            writing = true;
+        }
+        if let Some(fetch) = document.take_bulk_fetch() {
+            let fetched = timeout(FETCH, async {
+                let channel = session
+                    .resources
+                    .bulk(
+                        declaration.clone(),
+                        fetch.handle.clone(),
+                        tokio::time::Instant::now() + FETCH,
+                    )
+                    .await?;
+                let limits = BulkTransferLimits {
+                    max_bytes: fetch.handle.descriptor.length,
+                    idle_timeout: DEADLINE,
+                };
+                channel
+                    .receive(
+                        Vec::new(),
+                        fetch.handle.descriptor.clone(),
+                        limits,
+                        std::future::pending(),
+                    )
+                    .await
+            })
+            .await;
+            match fetched {
+                Ok(Ok(bytes)) => {
+                    let _ = document.complete_bulk_fetch(&fetch, &bytes);
+                }
+                _ => document.bulk_fetch_failed(&fetch),
+            }
+            continue;
+        }
+        if let Some(read) = activity.take_snapshot() {
+            tell.tell(News::Seen(Seen::Activity(Arc::new(read))));
+            if lines.changed_lines_failed() {
+                lines.retry_changed_lines();
+            }
+            continue;
+        }
+        let deadline = wire.pending.values().map(|(.., at)| *at).min();
+        let wake = deadline.into_iter().chain(activity.retry_at()).min();
+        tokio::select! {
+            frame = session.read.next_frame() => {
+                let (id, reply) = match frame? {
+                    Some(Frame::Control(Message::Response { id, reply })) => (id, reply),
+                    Some(Frame::Control(Message::RuntimeStopped(notice))) => {
+                        return Err(io::Error::other(WorkspaceStopped { epoch: notice.epoch }));
+                    }
+                    _ => return Err(io::ErrorKind::ConnectionAborted.into()),
+                };
+                let Some((source, id, _)) = wire.pending.remove(&id) else {
+                    continue;
+                };
+                match source {
+                    Source::Trust => match reply {
+                        Reply::Ok(value) => {
+                            trusted = trust::Poll::decode_output(value)
+                                .map_err(io::Error::other)?;
+                        }
+                        Reply::Error(error) => return Err(io::Error::other(error.message)),
+                    },
+                    Source::Document => {
+                        let _ = document.receive(attachment, Message::Response { id, reply });
+                        let visible = document.projection().map(|projection| projection.visible());
+                        if let Some(visible) = visible
+                            && shown.as_ref() != Some(visible)
+                        {
+                            shown = Some(visible.clone());
+                            tell.tell(News::Seen(Seen::Document(Arc::new(visible.clone()))));
+                        }
+                    }
+                    Source::Activity => activity.receive(id, reply, Instant::now()),
+                    Source::Lines => {
+                        lines.receive(id, reply);
+                        let now = lines.changed_lines().unwrap_or_default();
+                        if changed != now {
+                            changed = now.to_vec();
+                            tell.tell(News::Seen(Seen::Lines(changed.clone())));
+                        }
+                    }
+                    Source::Leave => {}
+                }
+            }
+            flushed = session.write.flush(), if writing => {
+                flushed?;
+                writing = false;
+            }
+            command = commands.recv() => match command {
+                Some(Command::Trust(call)) => {
+                    let _ = tell.updates.send(Update::answer(call, None));
+                }
+                None => {
+                    leave(session, &mut wire, writing).await;
+                    return Ok(());
+                }
+            },
+            () = sleep_until(wake) => {
+                let now = Instant::now();
+                if deadline.is_some_and(|deadline| deadline <= now) {
+                    return Err(io::ErrorKind::TimedOut.into());
+                }
+                if activity.retry_at().is_some_and(|at| at <= now) {
+                    activity.retry_ready();
+                }
+            }
+        }
+    }
+}
+
+async fn sleep_until(at: Option<Instant>) {
+    match at {
+        Some(at) => tokio::time::sleep_until(at.into()).await,
+        None => std::future::pending().await,
+    }
+}
+
+/// Gone on purpose, so a workspace nothing else holds does not wait for this
+/// phone.
+async fn leave(session: &mut NetworkSession, wire: &mut Wire, writing: bool) {
+    let Ok(request) = runtime_rpc::Leave::request(1, &()) else {
+        return;
+    };
+    wire.queue.clear();
+    wire.push(Source::Leave, request);
+    let _ = timeout(LEAVE, async {
+        if writing {
+            session.write.flush().await?;
+        }
+        if let Some(message) = wire.queue.pop_front() {
+            session.write.enqueue(&Frame::Control(message))?;
+            session.write.flush().await?;
+        }
+        while let Some(frame) = session.read.next_frame().await? {
+            if let Frame::Control(Message::Response { id, .. }) = frame
+                && wire.pending.get(&id).map(|(source, ..)| *source) == Some(Source::Leave)
+            {
+                break;
+            }
+        }
+        io::Result::Ok(())
+    })
+    .await;
+}

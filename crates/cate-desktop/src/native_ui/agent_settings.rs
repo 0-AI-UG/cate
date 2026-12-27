@@ -570,13 +570,7 @@ mod tests {
         );
         assert!(status(Some(true), Some(AgentHookMode::Off)).contains("Off"));
         let screen = AgentSpawnScreen {
-            hooks: Some(cate_protocol::agent_rpc::HookPolicySnapshot {
-                cursor: cate_protocol::agent_rpc::HookPolicyCursor {
-                    epoch: cate_model::EpochId::new("fixture-epoch").unwrap(),
-                    revision: 1,
-                },
-                overrides: [(AgentProvider::Pi, AgentHookMode::Off)].into(),
-            }),
+            hooks: Some(serde_json::json!({"pi": "off"})),
             ..AgentSpawnScreen::default()
         };
         assert_eq!(

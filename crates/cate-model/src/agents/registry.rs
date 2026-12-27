@@ -9,6 +9,34 @@ pub enum AgentHookMode {
     Off,
 }
 
+/// The agents turned off in a computer's `agentHookInjection` setting; every
+/// other one is on, and the entry of an agent Cate no longer supports says
+/// nothing.
+pub fn agents_off(setting: &serde_json::Value) -> Vec<AgentProvider> {
+    AgentProvider::ALL
+        .into_iter()
+        .filter(|provider| setting[provider.as_str()] == "off")
+        .collect()
+}
+
+/// `setting` with `provider` turned `mode`. On is what an absent entry means.
+pub fn with_agent_hook_mode(
+    setting: &serde_json::Value,
+    provider: AgentProvider,
+    mode: AgentHookMode,
+) -> serde_json::Value {
+    let mut entries = setting.as_object().cloned().unwrap_or_default();
+    match mode {
+        AgentHookMode::On => {
+            entries.remove(provider.as_str());
+        }
+        AgentHookMode::Off => {
+            entries.insert(provider.as_str().to_owned(), "off".into());
+        }
+    }
+    entries.into()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum AgentProvider {

@@ -19,7 +19,7 @@ use std::{borrow::Cow, collections::BTreeMap};
 
 /// The IDs of agent panels begin with it.
 const AGENT_PANEL: &str = "agent";
-const HOOKS_OFF: &str = "agent-hooks-not-ready: its Cate integration is not on in this checkout; turn it on in Settings";
+const NONE_READY: &str = "agent-hooks-not-ready: No agent CLI is installed on this computer, or all are off in Settings → Agents.";
 const IDLE_CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 /// Legacy titled an unnamed agent panel after the start of its prompt.
 const PROMPT_TITLE_CHARS: usize = 54;
@@ -56,25 +56,27 @@ impl CallerService {
             .agent_providers_after_login()
             .await
             .map_err(session_error)?;
-        let ready = self.hook_ready_agents(None).await?;
+        // One is ready when it is on and in use: installed, or set up here.
+        let configured = self.configured_agents(None).await?;
         Ok(AgentProvider::ALL
             .into_iter()
             .map(|agent_id| api::AgentType {
                 agent_id,
                 display_name: agent_id.definition().display_name.into(),
-                ready: found.contains(&agent_id) && ready.contains(&agent_id),
+                ready: self.trust.hooks_on(agent_id)
+                    && (found.contains(&agent_id) || configured.contains(&agent_id)),
             })
             .collect())
     }
 
-    async fn hook_ready_agents(
+    async fn configured_agents(
         &self,
         checkout: Option<String>,
     ) -> Result<Vec<AgentProvider>, RpcError> {
         self.trust
-            .hook_ready_agents(checkout)
+            .configured_agents(checkout)
             .await
-            .map_err(|_| error(Code::Gone, "the agent settings are unavailable"))
+            .map_err(|_| error(Code::Gone, "the checkout is unavailable"))
     }
 
     pub(super) async fn start_agent(
@@ -126,27 +128,26 @@ impl CallerService {
                 .or_else(|| document.document.panels.get(&caller)?.worktree.as_ref())
                 .and_then(|id| Some(document.document.worktrees.get(id)?.path.clone()))
         };
-        let ready = self.hook_ready_agents(checkout).await?;
-        if found.is_empty() {
-            return Err(error(Code::Gone, "no agent CLI is installed here"));
-        }
+        // A named agent only has to be on. Without one, the first the
+        // project is set up for, else the first on the computer.
         let agent_id = match request.agent_id {
+            Some(agent) if !self.trust.hooks_on(agent) => return Err(off(agent)),
             Some(agent) if !found.contains(&agent) => {
                 return Err(error(Code::Gone, "that agent CLI is not installed here"));
             }
-            Some(agent) if !ready.contains(&agent) => {
-                return Err(error(Code::Conflict, HOOKS_OFF));
-            }
             Some(agent) => agent,
-            None => found
-                .into_iter()
-                .find(|agent| ready.contains(agent))
-                .ok_or_else(|| {
-                    error(
-                        Code::Conflict,
-                        "agent-hooks-not-ready: no installed agent CLI has its Cate integration on in this checkout",
-                    )
-                })?,
+            None => {
+                let configured = self.configured_agents(checkout).await?;
+                let on: Vec<_> = found
+                    .into_iter()
+                    .filter(|&agent| self.trust.hooks_on(agent))
+                    .collect();
+                on.iter()
+                    .copied()
+                    .find(|agent| configured.contains(agent))
+                    .or_else(|| on.first().copied())
+                    .ok_or_else(|| error(Code::Conflict, NONE_READY))?
+            }
         };
         let (size, history_lines, palette) = reused
             .as_ref()
@@ -345,7 +346,7 @@ impl CallerService {
             }),
             rpc::LaunchOutcome::Rejected {
                 reason: rpc::LaunchRejection::AgentHooksOff,
-            } => Err(error(Code::Conflict, HOOKS_OFF)),
+            } => Err(off(agent_id)),
             rpc::LaunchOutcome::Rejected { .. } => {
                 Err(error(Code::Conflict, "the agent could not start"))
             }
@@ -622,6 +623,14 @@ fn resolve_canvas(document: &Document, selector: &str) -> Result<CanvasId, Comma
         (Some(_), Some(_)) => Err(invalid("that canvas prefix names several canvas panels")),
         _ => Err(invalid("no canvas panel has that ID")),
     }
+}
+
+fn off(agent: AgentProvider) -> RpcError {
+    let name = agent.definition().display_name;
+    error(
+        Code::Conflict,
+        &format!("agent-hooks-not-ready: {name} is off in Settings → Agents."),
+    )
 }
 
 #[cfg(test)]

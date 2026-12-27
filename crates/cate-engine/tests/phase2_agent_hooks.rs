@@ -52,11 +52,9 @@ use cate_model::{
 };
 use cate_protocol::{
     CallerToken, ClientDeclaration, DocumentMutation, Message, OperationKey, Reply, RpcErrorCode,
-    RpcMethod, VersionInfo,
-    agent_rpc::{self as agent, HookModeChange},
-    external_api as api,
+    RpcMethod, VersionInfo, agent_rpc as agent, external_api as api,
     file_rpc::FilePath,
-    repository_rpc as repo,
+    repository_rpc as repo, runtime_rpc,
     terminal_rpc::{
         self as terminal, AgentLaunchRequest, LaunchOutcome, LaunchPalette, ShellLaunchRequest,
     },
@@ -144,6 +142,41 @@ impl ActivityPeer {
 /// PTY fixture entrypoints share this integration test executable. Running
 /// the ignored gap tests can select them, but only a fixture launch owns
 /// their environment and working directory.
+fn choose(hooks: serde_json::Value) -> runtime_rpc::MachineSettingChange {
+    runtime_rpc::MachineSettingChange {
+        key: "agentHookInjection".into(),
+        value: hooks,
+    }
+}
+
+fn hooks_in(feed: runtime_rpc::MachineSettingsFeed) -> Option<serde_json::Value> {
+    match feed {
+        runtime_rpc::MachineSettingsFeed::Snapshot { mut values, .. } => {
+            values.remove("agentHookInjection")
+        }
+        runtime_rpc::MachineSettingsFeed::Change { .. } => None,
+    }
+}
+
+/// Write the computer's choice for one agent, before the runtime starts.
+fn choose_before_start(config: &EngineConfig, provider: AgentProvider, mode: AgentHookMode) {
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    let directory = config.runtime.directory();
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(directory)
+        .unwrap();
+    let hooks = cate_model::with_agent_hook_mode(&serde_json::json!({}), provider, mode);
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(directory.join("settings.json"))
+        .unwrap();
+    serde_json::to_writer(&mut file, &serde_json::json!({"agentHookInjection": hooks})).unwrap();
+}
+
 fn hook_fixture_child_requested() -> bool {
     std::env::var_os("CATE_TEST_PTY_CHILD").as_deref() == Some(std::ffi::OsStr::new("1"))
         && std::env::args_os().any(|arg| arg == "--exact")
@@ -297,7 +330,6 @@ async fn launch_terminal(
 }
 
 struct HookLaunch {
-    configured_before_launch: bool,
     hook_file: Option<String>,
     provider: String,
     executor_url: String,
@@ -355,6 +387,7 @@ exec /bin/cat
         );
         script(&bridge, "exit 0");
         let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
+        choose_before_start(&config, provider, mode);
         let shell = shell(home);
         let mut runtime = config
             .start_local_terminals_with_shell(shell)
@@ -380,17 +413,6 @@ exec /bin/cat
             })
             .await
             .unwrap();
-        let expected = trust.agent_hook_policy().await.unwrap().cursor;
-        let policy = trust
-            .set_agent_hook_mode(HookModeChange {
-                expected,
-                provider,
-                mode,
-            })
-            .await
-            .unwrap();
-        let configured_before_launch =
-            policy.overrides.get(&provider).copied().unwrap_or_default() == mode;
         assert!(!hook_path.exists());
 
         let doc = runtime.document_handle();
@@ -407,7 +429,6 @@ exec /bin/cat
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         let observation = HookLaunch {
-            configured_before_launch,
             hook_file: match fs::read_to_string(hook_path) {
                 Ok(content) => Some(content),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
@@ -431,7 +452,6 @@ exec /bin/cat
 #[tokio::test]
 async fn an_agent_that_is_on_installs_hooks_before_launch_in_a_fresh_workspace() {
     let launched = launch_codex(AgentHookMode::On, None).await;
-    assert!(launched.configured_before_launch);
     assert_eq!(launched.provider, "codex");
     assert_eq!(launched.executor_url, "");
     let hooks = launched.hook_file.unwrap();
@@ -443,7 +463,6 @@ async fn an_agent_that_is_on_installs_hooks_before_launch_in_a_fresh_workspace()
 #[ignore = "gap: legacy-auto-hooks-without-folder"]
 async fn an_agent_that_is_on_skips_hooks_when_its_config_folder_is_absent() {
     let launched = launch_codex(AgentHookMode::On, None).await;
-    assert!(!launched.configured_before_launch);
     assert!(
         launched.hook_file.is_none(),
         "An agent that is on may launch Codex without installing hooks into an unused workspace"
@@ -997,6 +1016,7 @@ exec /bin/cat
         script(&bridge, "exit 0");
 
         let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
+        choose_before_start(&config, provider, mode);
         let mut runtime = config
             .start_local_terminals_with_shell(shell(home))
             .await
@@ -1019,19 +1039,6 @@ exec /bin/cat
             })
             .await
             .unwrap();
-        let expected = trust.agent_hook_policy().await.unwrap().cursor;
-        let policy = trust
-            .set_agent_hook_mode(HookModeChange {
-                expected,
-                provider,
-                mode,
-            })
-            .await
-            .unwrap();
-        assert_eq!(
-            policy.overrides.get(&provider).copied(),
-            (mode != AgentHookMode::On).then_some(mode)
-        );
         let doc = runtime.document_handle().clone();
         let (shutdown, stopped) = tokio::sync::oneshot::channel();
         let serving = tokio::spawn(runtime.serve(async {
@@ -1221,25 +1228,13 @@ async fn inspecting_native_hook_policy_does_not_run_provider_executables() {
                 .collect::<std::collections::BTreeSet<_>>(),
             AgentProvider::ALL.into_iter().collect()
         );
-        let policy = call::<agent::HookPolicy>(&mut read, &mut write, 2, &()).await;
-        assert!(policy.overrides.is_empty());
-        let changed = call::<agent::SetHookMode>(
-            &mut read,
-            &mut write,
-            3,
-            &HookModeChange {
-                expected: policy.cursor,
-                provider: AgentProvider::ClaudeCode,
-                mode: AgentHookMode::Off,
-            },
-        )
-        .await;
-        let reread = call::<agent::HookPolicy>(&mut read, &mut write, 4, &()).await;
-        assert_eq!(reread, changed);
-        assert_eq!(
-            reread.overrides,
-            BTreeMap::from([(AgentProvider::ClaudeCode, AgentHookMode::Off)])
-        );
+        let initial = call::<runtime_rpc::MachineSettings>(&mut read, &mut write, 2, &()).await;
+        assert_eq!(hooks_in(initial), Some(serde_json::json!({})));
+        let off = serde_json::json!({"claude-code": "off"});
+        call::<runtime_rpc::SetMachineSetting>(&mut read, &mut write, 3, &choose(off.clone()))
+            .await;
+        let reread = call::<runtime_rpc::MachineSettings>(&mut read, &mut write, 4, &()).await;
+        assert_eq!(hooks_in(reread), Some(off));
         let sessions = call::<terminal::Sessions>(&mut read, &mut write, 5, &()).await;
         assert!(sessions.sessions.is_empty());
         let started = workspace.join("provider-started");
@@ -1313,17 +1308,6 @@ async fn choosing_codex_without_its_required_hooks_never_falls_back_to_claude() 
             })
             .await
             .unwrap();
-        for provider in [AgentProvider::Codex, AgentProvider::ClaudeCode] {
-            let expected = trust.agent_hook_policy().await.unwrap().cursor;
-            trust
-                .set_agent_hook_mode(HookModeChange {
-                    expected,
-                    provider,
-                    mode: AgentHookMode::On,
-                })
-                .await
-                .unwrap();
-        }
         let doc = runtime.document_handle().clone();
         let (shutdown, stopped) = tokio::sync::oneshot::channel();
         let serving = tokio::spawn(runtime.serve(async {
@@ -1476,15 +1460,6 @@ exec /bin/cat
             .change(TrustChange { expected: trust.current().cursor, trusted: true })
             .await
             .unwrap();
-        let expected = trust.agent_hook_policy().await.unwrap().cursor;
-        trust
-            .set_agent_hook_mode(HookModeChange {
-                expected,
-                provider: AgentProvider::Codex,
-                mode: AgentHookMode::On,
-            })
-            .await
-            .unwrap();
         let doc = runtime.document_handle().clone();
         let (shutdown, stopped) = tokio::sync::oneshot::channel();
         let serving = tokio::spawn(runtime.serve(async { let _ = stopped.await; }));
@@ -1573,59 +1548,18 @@ async fn scoped_hook_modes_preserve_other_providers_and_remove_only_the_auto_ove
             let _ = stopped.await;
         }));
         let mut peer = connect(&config).await;
-        let initial = peer.request::<agent::HookPolicy>(&()).await;
-        assert!(initial.overrides.is_empty());
-
-        let codex = peer
-            .request::<agent::SetHookMode>(&HookModeChange {
-                expected: initial.cursor,
-                provider: AgentProvider::Codex,
-                mode: AgentHookMode::Off,
-            })
+        let initial = peer.request::<runtime_rpc::MachineSettings>(&()).await;
+        assert_eq!(hooks_in(initial), Some(serde_json::json!({})));
+        let both = serde_json::json!({"codex": "off", "claude-code": "off"});
+        for chosen in [serde_json::json!({"codex": "off"}), both] {
+            peer.request::<runtime_rpc::SetMachineSetting>(&choose(chosen))
+                .await;
+        }
+        let kept = serde_json::json!({"claude-code": "off"});
+        peer.request::<runtime_rpc::SetMachineSetting>(&choose(kept.clone()))
             .await;
-        assert_eq!(
-            codex.overrides,
-            BTreeMap::from([(AgentProvider::Codex, AgentHookMode::Off)])
-        );
-        let both = peer
-            .request::<agent::SetHookMode>(&HookModeChange {
-                expected: codex.cursor.clone(),
-                provider: AgentProvider::ClaudeCode,
-                mode: AgentHookMode::Off,
-            })
-            .await;
-        assert_eq!(
-            both.overrides,
-            BTreeMap::from([
-                (AgentProvider::Codex, AgentHookMode::Off),
-                (AgentProvider::ClaudeCode, AgentHookMode::Off),
-            ])
-        );
-        let remove = HookModeChange {
-            expected: both.cursor.clone(),
-            provider: AgentProvider::Codex,
-            mode: AgentHookMode::On,
-        };
-        let stale = HookModeChange {
-            expected: codex.cursor,
-            ..remove.clone()
-        };
-        let stale_reply = rpc_reply::<agent::SetHookMode>(
-            &mut peer.read,
-            &mut peer.write,
-            peer.next_request,
-            &stale,
-        )
-        .await;
-        peer.next_request += 1;
-        assert!(matches!(stale_reply, Reply::Error(error) if error.code == RpcErrorCode::Conflict));
-        assert_eq!(peer.request::<agent::HookPolicy>(&()).await, both);
-
-        let confirmed = peer.request::<agent::SetHookMode>(&remove).await;
-        assert_eq!(
-            confirmed.overrides,
-            BTreeMap::from([(AgentProvider::ClaudeCode, AgentHookMode::Off)])
-        );
+        let confirmed = peer.request::<runtime_rpc::MachineSettings>(&()).await;
+        assert_eq!(hooks_in(confirmed), Some(kept.clone()));
         drop(peer);
         shutdown.send(()).unwrap();
         serving.await.unwrap().unwrap();
@@ -1636,9 +1570,8 @@ async fn scoped_hook_modes_preserve_other_providers_and_remove_only_the_auto_ove
             let _ = stopped.await;
         }));
         let mut peer = connect(&config).await;
-        let restored = peer.request::<agent::HookPolicy>(&()).await;
-        assert_ne!(restored.cursor.epoch, confirmed.cursor.epoch);
-        assert_eq!(restored.overrides, confirmed.overrides);
+        let restored = peer.request::<runtime_rpc::MachineSettings>(&()).await;
+        assert_eq!(hooks_in(restored), Some(kept));
         drop(peer);
         shutdown.send(()).unwrap();
         serving.await.unwrap().unwrap();

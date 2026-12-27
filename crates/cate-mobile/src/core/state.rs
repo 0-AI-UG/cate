@@ -1,9 +1,16 @@
 //! The whole state the app draws (`CoreState` in `ios/Cate/Core`). Every key
 //! is always there: the app's decoder has no defaults.
 
-use super::{computers::Machines, device::Settings, theme, words, workspaces::Workspaces};
+use super::{
+    agents::{Agent, Agents, ChangedLines},
+    computers::Machines,
+    device::Settings,
+    theme, words,
+    workspaces::Workspaces,
+};
 use cate_client::ComputerState;
-use cate_model::relations::RelationContextMode;
+use cate_client::{Thread, WorkspaceThreads};
+use cate_model::{Document, PanelId, matches_search, relations::RelationContextMode};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -11,6 +18,7 @@ pub(super) struct State {
     client_id: String,
     pub(super) settings: Settings,
     query: String,
+    dark: bool,
     theme: Value,
 }
 
@@ -23,8 +31,8 @@ struct Snapshot<'a> {
     trust_prompt: Option<Value>,
     link_open_target: super::device::LinkOpenTarget,
     link_prompt: Option<()>,
-    threads: [(); 0],
-    unreported_agents: Option<()>,
+    threads: Vec<MobileThread>,
+    unreported_agents: Option<Value>,
     search: Value,
     theme: &'a Value,
     context_modes: Vec<Value>,
@@ -52,17 +60,28 @@ struct Workspace {
     panels: Option<()>,
     worktrees: [(); 0],
     relations: [(); 0],
-    agents: [(); 0],
+    agents: Vec<Agent>,
     others: [(); 0],
 }
 
 impl State {
     pub(super) fn new(client_id: String, settings: Settings) -> Self {
+        // Dark until the app says otherwise: the default theme is dark.
+        let theme = theme::active(&settings.theme, true);
         Self {
             client_id,
             settings,
             query: String::new(),
-            theme: theme::active(),
+            dark: true,
+            theme,
+        }
+    }
+
+    /// The app's appearance, which a theme that follows the system takes.
+    pub(super) fn set_dark(&mut self, dark: bool) {
+        if dark != self.dark {
+            self.dark = dark;
+            self.theme = theme::active(&self.settings.theme, dark);
         }
     }
 
@@ -70,7 +89,12 @@ impl State {
         self.query = query.trim().to_owned();
     }
 
-    pub(super) fn json(&self, computers: &Machines, opened: &Workspaces) -> String {
+    pub(super) fn json(
+        &self,
+        computers: &Machines,
+        opened: &Workspaces,
+        agents: &mut Agents,
+    ) -> String {
         use RelationContextMode::{Always, Auto, Off, Once};
         let machines: Vec<_> = computers
             .list()
@@ -84,37 +108,61 @@ impl State {
                 push: None,
             })
             .collect();
+        agents.reading();
+        let mut threads = Vec::new();
+        let mut unreported = 0;
+        let mut first_unreported = None;
         let workspaces: Vec<_> = computers
             .list()
             .entries()
             .into_iter()
-            .map(|row| Workspace {
-                connection: match opened.state(&row.id) {
-                    None => words::not_open(),
-                    // While its computer is away it says what the computer
-                    // does.
-                    Some(state) if computers.live(&row.computer) => {
-                        words::workspace(state, std::time::Instant::now())
+            .map(|row| {
+                let contents = opened.contents(&row.id);
+                let rows =
+                    contents.map_or_else(Vec::new, |contents| agents.rows(&row.id, contents));
+                if let Some(contents) = contents {
+                    let read = agents.threads(&row.id, contents);
+                    if read.unreported > 0 {
+                        unreported += read.unreported;
+                        first_unreported.get_or_insert_with(|| row.id.clone());
                     }
-                    Some(ComputerState::Closed) => words::not_open(),
-                    Some(_) => computers.connection(&row.computer),
-                },
-                id: row.id,
-                machine: row.computer,
-                name: row.name,
-                root: row.root,
-                open: row.open,
-                panels: None,
-                worktrees: [],
-                relations: [],
-                agents: [],
-                others: [],
+                    let machine = computers
+                        .list()
+                        .computer(&row.computer)
+                        .map_or_else(String::new, |computer| computer.name);
+                    if let Some(document) = contents.document.as_deref() {
+                        threads.extend(listed(&row.id, &row.name, &machine, document, read, &rows));
+                    }
+                }
+                Workspace {
+                    connection: match opened.state(&row.id) {
+                        None => words::not_open(),
+                        // While its computer is away it says what the computer
+                        // does.
+                        Some(state) if computers.live(&row.computer) => {
+                            words::workspace(state, std::time::Instant::now())
+                        }
+                        Some(ComputerState::Closed) => words::not_open(),
+                        Some(_) => computers.connection(&row.computer),
+                    },
+                    id: row.id,
+                    machine: row.computer,
+                    name: row.name,
+                    root: row.root,
+                    open: row.open,
+                    panels: None,
+                    worktrees: [],
+                    relations: [],
+                    agents: rows,
+                    others: [],
+                }
             })
             .collect();
-        let search = self.query.to_lowercase();
+        threads
+            .retain(|thread| matches_search(&self.query, &[&thread.title, &thread.workspace_name]));
         let found: Vec<_> = workspaces
             .iter()
-            .filter(|row| row.name.to_lowercase().contains(&search))
+            .filter(|row| matches_search(&self.query, &[&row.name]))
             .map(|row| row.id.clone())
             .collect();
         let trust_prompt = opened.trust_question().and_then(|id| {
@@ -128,8 +176,9 @@ impl State {
             trust_prompt,
             link_open_target: self.settings.link_open_target,
             link_prompt: None,
-            threads: [],
-            unreported_agents: None,
+            threads,
+            unreported_agents: first_unreported
+                .map(|id| json!({ "count": unreported, "workspaceId": id })),
             search: json!({ "query": self.query, "workspaceIds": found }),
             theme: &self.theme,
             context_modes: [Auto, Once, Always, Off]
@@ -139,4 +188,74 @@ impl State {
         // Strings, numbers and lists only: it always serialises.
         serde_json::to_string(&snapshot).unwrap_or_default()
     }
+}
+
+/// `MobileThread`.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MobileThread {
+    key: String,
+    workspace_id: String,
+    workspace_name: String,
+    machine_name: String,
+    panel_id: String,
+    panel_type: Value,
+    title: String,
+    agent_id: &'static str,
+    agent_name: &'static str,
+    worktree: Option<String>,
+    attention: Option<String>,
+    since: Option<u64>,
+    changed_lines: Option<ChangedLines>,
+}
+
+fn listed(
+    workspace: &str,
+    name: &str,
+    machine: &str,
+    document: &Document,
+    read: WorkspaceThreads,
+    agents: &[Agent],
+) -> Vec<MobileThread> {
+    let thread = |thread: Thread| {
+        let panel = document.panels.get(&thread.panel)?;
+        let agent = agents
+            .iter()
+            .find(|agent| agent.panel_id == thread.panel.as_str());
+        Some(MobileThread {
+            key: json!([workspace, thread.panel.as_str()]).to_string(),
+            workspace_id: workspace.to_owned(),
+            workspace_name: name.to_owned(),
+            machine_name: machine.to_owned(),
+            panel_id: thread.panel.as_str().to_owned(),
+            panel_type: json!(panel.kind),
+            title: thread.title,
+            agent_id: thread.provider.as_str(),
+            agent_name: thread.provider.definition().display_name,
+            worktree: worktree_label(document, &thread.panel),
+            attention: agent.and_then(|agent| agent.attention.clone()),
+            since: agent.map(|agent| agent.since),
+            changed_lines: agent.and_then(|agent| agent.changed_lines),
+        })
+    };
+    read.threads.into_iter().filter_map(thread).collect()
+}
+
+/// The label of the linked checkout a panel is in (Electron `worktreeLabel`):
+/// the one a person gave it, else its folder's name.
+fn worktree_label(document: &Document, panel: &PanelId) -> Option<String> {
+    let id = document.panels.get(panel)?.worktree.as_ref()?;
+    let worktree = document.worktrees.get(id)?;
+    let folder = || {
+        worktree
+            .path
+            .rsplit(['/', '\\'])
+            .find(|part| !part.is_empty())
+    };
+    worktree
+        .label
+        .as_deref()
+        .filter(|label| !label.is_empty())
+        .or_else(folder)
+        .map(str::to_owned)
 }

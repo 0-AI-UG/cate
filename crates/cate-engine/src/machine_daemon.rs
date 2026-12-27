@@ -8,7 +8,7 @@ use crate::{
     machine_socket::MachineSocket,
     network_home::NetworkHome,
     server::{Answered, Arrival, Handed, hook_peer},
-    workspace::{Computer, LidTools, PowerOwner},
+    workspace::{Computer, LidTools, MachineSettings, PowerOwner},
 };
 use cate_foundation::device_id;
 use cate_protocol::{
@@ -142,9 +142,11 @@ impl MachineDaemon {
         let (kept, demanded) = watch::channel(false);
         let epoch = OsEpochSource.fresh_epoch()?;
         let directory = self.socket.data.machine.clone();
+        // The machine's lock makes this daemon their only writer.
+        let settings = MachineSettings::open(&directory, epoch.clone()).await?;
         let computer = Computer {
             program: self.keep_awake,
-            file: Some(directory.join("power.json")),
+            settings: Some(settings.clone()),
             lid: LidTools::system(&self.socket.data.root),
         };
         let power = PowerOwner::start(epoch.clone(), demanded, computer);
@@ -159,7 +161,8 @@ impl MachineDaemon {
         let devices = LocalDeviceRegistry::open(directory, Box::new(()))
             .await
             .map_err(io::Error::other)?;
-        let (mut listeners, network) = DirectNetworkOwner::open(home, devices.clone()).await;
+        let (mut listeners, network) =
+            DirectNetworkOwner::open(home, devices.clone(), settings.clone()).await;
         let direct = match self.direct {
             Some(address) => Some(listeners.configure_manual(address, None).await?),
             None => None,
@@ -169,6 +172,7 @@ impl MachineDaemon {
             power: power.handle(),
             server: self.server,
             grace: self.grace,
+            settings: settings.clone(),
             network: network.clone(),
             devices: devices.clone(),
         };
@@ -179,6 +183,7 @@ impl MachineDaemon {
             epoch,
             self.server,
             network,
+            settings.clone(),
         );
         let (stopping, stopped) = watch::channel(Stopping::No);
         let mut connections = JoinSet::new();
@@ -194,7 +199,8 @@ impl MachineDaemon {
         ));
         let mut stop = control.stop.subscribe();
         let idle = idle(&control, self.grace);
-        tokio::pin!(shutdown, idle);
+        let disk = settings.drive_disk();
+        tokio::pin!(shutdown, idle, disk);
         let announced = self.ready.map_or(Ok(()), |ready| {
             ready(&MachineReady {
                 socket: self.socket.data.machine_socket(),
@@ -213,6 +219,7 @@ impl MachineDaemon {
                     break Ok(how.ok().and_then(|how| *how).unwrap_or(Stopping::Asked));
                 }
                 () = &mut idle => break Ok(Stopping::Dropped),
+                result = &mut disk => break result.map(|()| Stopping::Dropped),
                 Some(_) = connections.join_next() => {}
                 accepted = self.socket.listener.accept() => match accepted {
                     Ok(stream) => {

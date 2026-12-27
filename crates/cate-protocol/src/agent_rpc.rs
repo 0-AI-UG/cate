@@ -1,7 +1,7 @@
 use crate::{external_api::TerminalResource, terminal_rpc::SessionId};
-use cate_model::{AgentHookMode, AgentProvider, AgentStatus, EpochId};
+use cate_model::{AgentProvider, AgentStatus, EpochId};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 mod conversation;
 mod edits;
 mod usage;
@@ -11,8 +11,6 @@ pub use usage::*;
 
 crate::rpc::methods! {
     include [];
-    HookPolicy, HOOK_POLICY, "agent.hookPolicy", () => HookPolicySnapshot, Workspace, 5000;
-    SetHookMode, SET_HOOK_MODE, "agent.setHookMode", HookModeChange => HookPolicySnapshot, Workspace, 5000;
     Activity, ACTIVITY, "agent.activity", () => ActivitySnapshot, Workspace, 5000;
     PollActivity, POLL_ACTIVITY, "agent.pollActivity", ActivityCursor => ActivitySnapshot, Workspace, 30000;
     Prompts, PROMPTS, "agent.prompts", SessionId => PromptQueue, Workspace, 5000;
@@ -340,6 +338,32 @@ impl AgentHooksIssue {
         }
     }
 
+    /// A few words, as every client labels it (Electron `AGENT_HOOKS_LABELS`).
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Cate integration off",
+            Self::Outside => "Outside the workspace",
+            Self::NeedsApproval => "Cate integration needs approval",
+            Self::Unconfirmed => "Cate integration not confirmed",
+        }
+    }
+
+    /// What it means for the agent named `agent`, in a sentence.
+    pub fn describe(self, agent: &str) -> String {
+        match self {
+            Self::Off => format!(
+                "{agent} runs without Cate integration, so its status and connected panels do not reach Cate."
+            ),
+            Self::Outside => format!(
+                "{agent} runs outside the workspace, where Cate's integration is not installed, so its status and connected panels do not reach Cate."
+            ),
+            Self::NeedsApproval => format!("{agent} has not approved Cate integration yet."),
+            Self::Unconfirmed => format!(
+                "{agent} has not confirmed Cate integration yet. It may be asking something in its terminal."
+            ),
+        }
+    }
+
     /// What to do about it, for who prompts the agent.
     pub const fn hint(self) -> &'static str {
         match self {
@@ -403,26 +427,4 @@ pub struct ActivityEntry {
     /// When context last went with a prompt, in milliseconds since the epoch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_sent_at: Option<u64>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct HookPolicyCursor {
-    pub epoch: EpochId,
-    pub revision: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct HookPolicySnapshot {
-    pub cursor: HookPolicyCursor,
-    pub overrides: BTreeMap<AgentProvider, AgentHookMode>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct HookModeChange {
-    pub expected: HookPolicyCursor,
-    pub provider: AgentProvider,
-    pub mode: AgentHookMode,
 }

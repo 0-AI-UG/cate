@@ -176,7 +176,7 @@ async fn stop_workspace_fixture(mut runtime: FixtureProcess) {
 fn desktop_scrollback_setting_is_shared_through_the_workspace_settings_service() {
     use cate_client::TrustState;
     use cate_desktop::LocalReconnectSession;
-    use cate_protocol::runtime_rpc::{WorkspaceSettingChange, WorkspaceSettingsFeed};
+    use cate_protocol::runtime_rpc::{MachineSettingChange, MachineSettingsFeed};
     use serde_json::{Value, json};
 
     async fn connect(
@@ -208,9 +208,9 @@ fn desktop_scrollback_setting_is_shared_through_the_workspace_settings_service()
         client
     }
 
-    async fn reply(client: &mut LocalReconnectSession) -> WorkspaceSettingsFeed {
+    async fn reply(client: &mut LocalReconnectSession) -> MachineSettingsFeed {
         loop {
-            if let Some((reply, _)) = client.take_workspace_settings_reply() {
+            if let Some((reply, _)) = client.take_machine_settings_reply() {
                 return reply.unwrap();
             }
             client.step().await.unwrap();
@@ -218,19 +218,19 @@ fn desktop_scrollback_setting_is_shared_through_the_workspace_settings_service()
     }
 
     async fn engine(client: &mut LocalReconnectSession) -> Value {
-        assert!(client.observe_workspace_settings(None));
-        let WorkspaceSettingsFeed::Snapshot { values, .. } = reply(client).await else {
+        assert!(client.observe_machine_settings(None));
+        let MachineSettingsFeed::Snapshot { values, .. } = reply(client).await else {
             panic!("a fresh observation answers with a snapshot")
         };
         values["browserSearchEngine"].clone()
     }
 
     async fn set_engine(client: &mut LocalReconnectSession, engine: Value) {
-        assert!(client.set_workspace_setting(&WorkspaceSettingChange {
+        assert!(client.set_machine_setting(&MachineSettingChange {
             key: "browserSearchEngine".into(),
             value: engine.clone(),
         }));
-        let WorkspaceSettingsFeed::Change { patch, .. } = reply(client).await else {
+        let MachineSettingsFeed::Change { patch, .. } = reply(client).await else {
             panic!("an edit answers with its change")
         };
         assert_eq!(patch["browserSearchEngine"], engine);
@@ -249,12 +249,12 @@ fn desktop_scrollback_setting_is_shared_through_the_workspace_settings_service()
         set_engine(&mut right, json!("bing")).await;
         assert_eq!(engine(&mut left).await, json!("bing"));
         // Out of the catalog's bounds: refused, the stored value stays.
-        assert!(right.set_workspace_setting(&WorkspaceSettingChange {
+        assert!(right.set_machine_setting(&MachineSettingChange {
             key: "browserSearchEngine".into(),
             value: json!("yahoo"),
         }));
         loop {
-            if let Some((reply, _)) = right.take_workspace_settings_reply() {
+            if let Some((reply, _)) = right.take_machine_settings_reply() {
                 assert!(reply.is_err());
                 break;
             }

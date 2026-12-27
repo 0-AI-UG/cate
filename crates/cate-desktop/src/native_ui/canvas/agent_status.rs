@@ -220,32 +220,15 @@ impl WorkspaceCanvas {
         let hooks = entry.and_then(|entry| {
             let name = entry.provider.definition().display_name;
             let activity = &self.agent_activity.as_deref()?.activity;
-            Some(match activity.hooks_issue(entry)? {
-                AgentHooksIssue::Off => (
-                    "Cate integration off",
-                    format!(
-                        "{name} runs without Cate integration, so its status and connected panels do not reach Cate. Click to fix."
-                    ),
-                ),
-                AgentHooksIssue::Outside => (
-                    "Outside the workspace",
-                    format!(
-                        "{name} runs outside the workspace, where Cate's integration is not installed, so its status and connected panels do not reach Cate. Start it inside the workspace."
-                    ),
-                ),
-                AgentHooksIssue::NeedsApproval => (
-                    "Cate integration needs approval",
-                    format!(
-                        "{name} has not approved Cate integration yet. Approve them in the agent, or click for settings."
-                    ),
-                ),
-                AgentHooksIssue::Unconfirmed => (
-                    "Cate integration not confirmed",
-                    format!(
-                        "{name} has not confirmed Cate integration yet. It may be asking something in its terminal. Approve them in the agent, or click for settings."
-                    ),
-                ),
-            })
+            let issue = activity.hooks_issue(entry)?;
+            let next = match issue {
+                AgentHooksIssue::Off => "Click to fix.",
+                AgentHooksIssue::Outside => "Start it inside the workspace.",
+                AgentHooksIssue::NeedsApproval | AgentHooksIssue::Unconfirmed => {
+                    "Approve them in the agent, or click for settings."
+                }
+            };
+            Some((issue.label(), format!("{} {next}", issue.describe(name))))
         });
         let connected = self.connection_chips(panel);
         let any = !connected.is_empty();

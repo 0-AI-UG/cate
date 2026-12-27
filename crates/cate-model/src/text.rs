@@ -46,6 +46,16 @@ macro_rules! identity {
         }
     };
 }
+/// Whether any of `texts` contains the search `query`, ignoring case and
+/// surrounding spaces (Electron `matchesSearch`). An empty one matches all.
+pub fn matches_search(query: &str, texts: &[&str]) -> bool {
+    let query = query.trim().to_lowercase();
+    query.is_empty()
+        || texts
+            .iter()
+            .any(|text| text.to_lowercase().contains(&query))
+}
+
 identity!(TextBufferId);
 identity!(TextActorId);
 

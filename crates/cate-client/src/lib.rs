@@ -1,5 +1,12 @@
 //! Portable UI-free client core. Native work and transport boot use injected ports.
+mod agent_activity_connection;
+pub use agent_activity_connection::{AgentNotificationRequests, AgentNotificationSnapshot};
 mod agent_conversation;
+mod agent_threads;
+pub use agent_threads::{
+    AgentPhase, Thread, ThreadSources, ThreadWatch, WorkspaceThreads, agent_phase,
+    panel_agent_entry,
+};
 mod computers;
 pub use agent_conversation::{
     AgentConversationConnection, AgentConversationFeed, AgentThreadWatches,
@@ -42,9 +49,9 @@ pub use notification::{
 };
 mod workspace_warnings;
 pub use workspace_warnings::WorkspaceWarningRequests;
-mod workspace_settings;
-pub use workspace_settings::{
-    InvalidWorkspaceSetting, WorkspaceSettingEdit, WorkspaceSettings, WorkspaceSettingsUpdate,
+mod machine_settings;
+pub use machine_settings::{
+    InvalidMachineSetting, MachineSettingEdit, MachineSettings, MachineSettingsUpdate,
 };
 mod page_driver_connection;
 pub use page_driver_connection::{PageDriverCommand, PageDriverConnection, PageDriverResult};

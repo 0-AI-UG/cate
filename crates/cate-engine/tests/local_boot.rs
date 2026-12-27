@@ -1883,8 +1883,8 @@ fn executable_launches_a_real_terminal_retries_once_controls_it_and_returns_join
         )
         .await;
         // The catalog defaults admit the CLI.
-        let cate_protocol::runtime_rpc::WorkspaceSettingsFeed::Snapshot { values, .. } =
-            lifecycle_call::<cate_protocol::runtime_rpc::WorkspaceSettings>(
+        let cate_protocol::runtime_rpc::MachineSettingsFeed::Snapshot { values, .. } =
+            lifecycle_call::<cate_protocol::runtime_rpc::MachineSettings>(
                 &mut read,
                 &mut write,
                 &mut wire,

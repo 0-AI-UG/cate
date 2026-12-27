@@ -1,4 +1,4 @@
-use super::super::{Computer, PowerHandle, PowerOwner};
+use super::super::{Computer, MachineSettings, PowerHandle, PowerOwner};
 use super::*;
 use cate_model::EpochId;
 use cate_protocol::runtime_rpc::{KeepAwake, LidState, PowerChange, PowerSnapshot};
@@ -67,14 +67,17 @@ case "$7" in "/usr/bin/pmset -a disablesleep 0"*) echo 0 > '{at}/disabled' ;; *)
         fs::read_to_string(self.run.root().join("asked")).unwrap_or_default()
     }
 
-    fn owner(&self) -> (PowerOwner, watch::Sender<bool>) {
+    async fn owner(&self) -> (PowerOwner, watch::Sender<bool>) {
         let (demand, demanded) = watch::channel(false);
+        let epoch = EpochId::new("lid-test").unwrap();
+        let settings = MachineSettings::open(self.run.root(), epoch.clone())
+            .await
+            .unwrap();
         let computer = Computer {
             program: Some(self.tools.caffeinate.clone()),
-            file: Some(self.run.root().join("power.json")),
+            settings: Some(settings),
             lid: Some(self.tools.clone()),
         };
-        let epoch = EpochId::new("lid-test").unwrap();
         (PowerOwner::start(epoch, demanded, computer), demand)
     }
 }
@@ -105,7 +108,7 @@ async fn awake(handle: &PowerHandle, mode: KeepAwake) -> PowerSnapshot {
 #[tokio::test]
 async fn the_lid_is_kept_after_one_prompt_and_let_go_with_the_request() {
     let mac = Mac::new();
-    let (owner, _demand) = mac.owner();
+    let (owner, _demand) = mac.owner().await;
     let handle = owner.handle();
     until(&handle, |now| now.lid == Some(LidState::Off)).await;
     assert_eq!(lid(&handle, true).await.lid, Some(LidState::Asking));
@@ -135,7 +138,7 @@ async fn the_lid_is_kept_after_one_prompt_and_let_go_with_the_request() {
 async fn a_cancelled_prompt_a_refusal_and_turning_it_off_meanwhile_leave_it_off() {
     let mac = Mac::new();
     mac.put("answer", "no");
-    let (owner, _demand) = mac.owner();
+    let (owner, _demand) = mac.owner().await;
     let handle = owner.handle();
     until(&handle, |now| now.lid == Some(LidState::Off)).await;
     lid(&handle, true).await;
@@ -173,7 +176,7 @@ async fn a_low_battery_and_sleep_turned_off_by_hand_are_refused_without_a_prompt
     ] {
         let mac = Mac::new();
         mac.put(file, text);
-        let (owner, _demand) = mac.owner();
+        let (owner, _demand) = mac.owner().await;
         let handle = owner.handle();
         until(&handle, |now| now.lid == Some(LidState::Off)).await;
         lid(&handle, true).await;
@@ -192,7 +195,7 @@ async fn sleep_a_restart_left_off_is_shown_and_turned_on_with_one_prompt() {
     let mac = Mac::new();
     mac.put("markers/cate-lid.5", "");
     mac.put("disabled", "1");
-    let (owner, _demand) = mac.owner();
+    let (owner, _demand) = mac.owner().await;
     let handle = owner.handle();
     until(&handle, |now| now.lid == Some(LidState::Left)).await;
     lid(&handle, false).await;
@@ -206,7 +209,7 @@ async fn sleep_a_restart_left_off_is_shown_and_turned_on_with_one_prompt() {
     // Another keeper holding it is no leftover.
     mac.put("disabled", "1");
     mac.put("keeper", "sh -c ... cate-lid 1");
-    let (owner, _demand) = mac.owner();
+    let (owner, _demand) = mac.owner().await;
     until(&owner.handle(), |now| now.lid == Some(LidState::Off)).await;
     owner.shutdown().await.unwrap();
 }
@@ -219,7 +222,7 @@ async fn keeping_the_screen_on_is_kept_and_followed_by_a_request() {
         &mac.tools.caffeinate,
         &format!("echo \"$*\" >> '{}'; exec /bin/sleep 30", calls.display()),
     );
-    let (owner, _demand) = mac.owner();
+    let (owner, _demand) = mac.owner().await;
     let handle = owner.handle();
     let timed = awake(&handle, KeepAwake::Timed { seconds: 600 }).await;
     let written = |count| {
@@ -250,7 +253,7 @@ async fn keeping_the_screen_on_is_kept_and_followed_by_a_request() {
         "{ran}"
     );
     owner.shutdown().await.unwrap();
-    let (owner, _demand) = mac.owner();
+    let (owner, _demand) = mac.owner().await;
     assert!(owner.handle().subscribe().borrow().keep_screen_on);
     owner.shutdown().await.unwrap();
 }

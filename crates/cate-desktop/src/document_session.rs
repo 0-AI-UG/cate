@@ -9,7 +9,6 @@ use crate::{
     },
 };
 mod agent_launch_requests;
-mod agent_notification_requests;
 mod browser_upload;
 mod direct_access_requests;
 mod file_import;
@@ -21,8 +20,8 @@ mod path_watch;
 mod power_requests;
 mod repository_requests;
 use agent_launch_requests::AgentLaunchRequests;
-use agent_notification_requests::AgentNotificationRequests;
-pub use agent_notification_requests::AgentNotificationSnapshot;
+use cate_client::AgentNotificationRequests;
+pub use cate_client::AgentNotificationSnapshot;
 use cate_client::{
     BookmarkChange, BookmarkConnection, BookmarkFailure, BrowserDataFailure, DirectoryConnection,
     DirectoryConnectionIssue, DirectoryFailure, DirectoryListingId, DirectoryPage,
@@ -76,7 +75,7 @@ pub use files_lanes::FilesView;
 use files_lanes::{FilesLaneIssue, FilesLanes};
 use github_requests::GitHubRequests;
 use historical_usage_requests::HistoricalUsageRequests;
-use power_requests::{PowerRequests, WorkspaceSettingsRequests};
+use power_requests::{MachineSettingsRequests, PowerRequests};
 pub use repository_requests::RepositoryRequests;
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -372,7 +371,7 @@ pub struct LocalDocumentSession {
     files_lanes: FilesLanes,
     last_device_key: Option<Vec<u8>>,
     power_requests: PowerRequests,
-    workspace_settings_requests: WorkspaceSettingsRequests,
+    machine_settings_requests: MachineSettingsRequests,
     direct_access_requests: DirectAccessRequests,
     agent_notifications: AgentNotificationRequests,
     workspace_warnings: WorkspaceWarningRequests,
@@ -549,7 +548,7 @@ impl LocalDocumentSession {
             files_lanes: FilesLanes::default(),
             last_device_key: None,
             power_requests: PowerRequests::default(),
-            workspace_settings_requests: WorkspaceSettingsRequests::default(),
+            machine_settings_requests: MachineSettingsRequests::default(),
             direct_access_requests: DirectAccessRequests::default(),
             agent_notifications: AgentNotificationRequests::default(),
             workspace_warnings: WorkspaceWarningRequests::default(),
@@ -834,22 +833,12 @@ impl LocalDocumentSession {
             .is_some_and(|(_, epoch)| request.terminal.session.epoch == epoch)
             && self.agent_launch_requests.launch(request)
     }
-    pub(crate) fn request_agent_hooks(
-        &mut self,
-        change: Option<cate_protocol::agent_rpc::HookModeChange>,
-    ) -> bool {
-        self.agent_notification_connection()
-            .is_some_and(|(_, epoch)| {
-                change
-                    .as_ref()
-                    .is_none_or(|change| change.expected.epoch == epoch)
-            })
-            && self.agent_launch_requests.hooks(change)
+    pub(crate) fn request_agent_hooks(&mut self, change: Option<serde_json::Value>) -> bool {
+        self.agent_notification_connection().is_some() && self.agent_launch_requests.hooks(change)
     }
     pub(crate) fn take_agent_hooks(
         &mut self,
-    ) -> Option<Result<cate_protocol::agent_rpc::HookPolicySnapshot, cate_protocol::RpcErrorCode>>
-    {
+    ) -> Option<Result<serde_json::Value, cate_protocol::RpcErrorCode>> {
         self.agent_notification_connection()?;
         self.agent_launch_requests.take_hooks()
     }
@@ -1217,29 +1206,29 @@ impl LocalDocumentSession {
     pub(crate) fn cancel_power_observation(&mut self) {
         self.power_requests.cancel_observation();
     }
-    pub(crate) fn observe_workspace_settings(
+    pub(crate) fn observe_machine_settings(
         &mut self,
-        after: Option<cate_protocol::runtime_rpc::WorkspaceSettingsCursor>,
+        after: Option<cate_protocol::runtime_rpc::MachineSettingsCursor>,
     ) -> bool {
-        self.workspace_settings_requests.observe(after)
+        self.machine_settings_requests.observe(after)
     }
-    pub(crate) fn set_workspace_setting(
+    pub(crate) fn set_machine_setting(
         &mut self,
-        change: &cate_protocol::runtime_rpc::WorkspaceSettingChange,
+        change: &cate_protocol::runtime_rpc::MachineSettingChange,
     ) -> bool {
-        self.workspace_settings_requests.set(change)
+        self.machine_settings_requests.set(change)
     }
     #[allow(clippy::type_complexity)]
-    pub(crate) fn take_workspace_settings_reply(
+    pub(crate) fn take_machine_settings_reply(
         &mut self,
     ) -> Option<(
-        Result<cate_protocol::runtime_rpc::WorkspaceSettingsFeed, cate_protocol::RpcError>,
+        Result<cate_protocol::runtime_rpc::MachineSettingsFeed, cate_protocol::RpcError>,
         bool,
     )> {
-        self.workspace_settings_requests.take_reply()
+        self.machine_settings_requests.take_reply()
     }
-    pub(crate) fn cancel_workspace_settings_observation(&mut self) {
-        self.workspace_settings_requests.cancel_observation();
+    pub(crate) fn cancel_machine_settings_observation(&mut self) {
+        self.machine_settings_requests.cancel_observation();
     }
     pub(crate) fn request_direct_access(&mut self, command: DirectAccessCommand) -> bool {
         if self.core.state() != cate_client::DocumentConnectionState::Live {
@@ -2532,16 +2521,16 @@ impl LocalDocumentSession {
                     }
                 }
                 RequestOwner::WorkspacePower => self.power_requests.expire(origin.id),
-                RequestOwner::WorkspaceSettings => {
-                    self.workspace_settings_requests.expire(origin.id)
-                }
+                RequestOwner::MachineSettings => self.machine_settings_requests.expire(origin.id),
                 RequestOwner::SavedPasswords => {
                     if let Some(saved) = &mut self.saved_passwords {
                         saved.request_expired(origin.id);
                     }
                 }
                 RequestOwner::DirectAccess => self.direct_access_requests.expire(origin.id),
-                RequestOwner::AgentNotifications => self.agent_notifications.expire(origin.id, now),
+                RequestOwner::AgentNotifications => {
+                    self.agent_notifications.expire(origin.id, now.into_std())
+                }
                 RequestOwner::WorkspaceWarnings => {
                     self.workspace_warnings.expire(origin.id, now.into_std())
                 }
@@ -2769,7 +2758,7 @@ impl LocalDocumentSession {
         }
         self.files_lanes.connection_lost();
         self.power_requests = PowerRequests::default();
-        self.workspace_settings_requests = WorkspaceSettingsRequests::default();
+        self.machine_settings_requests = MachineSettingsRequests::default();
         self.direct_access_requests = DirectAccessRequests::default();
         self.agent_notifications = AgentNotificationRequests::default();
         self.workspace_warnings = WorkspaceWarningRequests::default();
@@ -3004,8 +2993,8 @@ impl LocalDocumentSession {
             while let Some(message) = self.power_requests.take_request() {
                 self.queue_control(RequestOwner::WorkspacePower, message)?;
             }
-            while let Some(message) = self.workspace_settings_requests.take_request() {
-                self.queue_control(RequestOwner::WorkspaceSettings, message)?;
+            while let Some(message) = self.machine_settings_requests.take_request() {
+                self.queue_control(RequestOwner::MachineSettings, message)?;
             }
             while let Some(message) = self.direct_access_requests.take_request() {
                 self.queue_control(RequestOwner::DirectAccess, message)?;
@@ -3305,7 +3294,8 @@ impl LocalDocumentSession {
                 None => pending().await,
             }
         };
-        let agent_notification_retry_at = self.agent_notifications.retry_at();
+        let agent_notification_retry_at =
+            self.agent_notifications.retry_at().map(Instant::from_std);
         let agent_notification_retry = async {
             match agent_notification_retry_at {
                 Some(at) => tokio::time::sleep_until(at).await,
@@ -3492,8 +3482,8 @@ impl LocalDocumentSession {
                         self.power_requests.receive(origin.id, reply);
                         Ok(DocumentTransportProgress::Received)
                     }
-                    RequestOwner::WorkspaceSettings=>{
-                        self.workspace_settings_requests.receive(origin.id, reply);
+                    RequestOwner::MachineSettings=>{
+                        self.machine_settings_requests.receive(origin.id, reply);
                         Ok(DocumentTransportProgress::Received)
                     }
                     RequestOwner::DirectAccess=>{
@@ -3501,7 +3491,7 @@ impl LocalDocumentSession {
                         Ok(DocumentTransportProgress::Received)
                     }
                     RequestOwner::AgentNotifications=>{
-                        self.agent_notifications.receive(origin.id, reply, Instant::now());
+                        self.agent_notifications.receive(origin.id, reply, Instant::now().into_std());
                         Ok(DocumentTransportProgress::Received)
                     }
                     RequestOwner::WorkspaceWarnings=>{

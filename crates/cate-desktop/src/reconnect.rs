@@ -749,17 +749,13 @@ impl LocalReconnectSession {
         matches!(self.state(), ReconnectState::Live { .. })
             && self.session.request_agent_launch(request)
     }
-    pub fn request_agent_hooks(
-        &mut self,
-        change: Option<cate_protocol::agent_rpc::HookModeChange>,
-    ) -> bool {
+    pub fn request_agent_hooks(&mut self, change: Option<serde_json::Value>) -> bool {
         matches!(self.state(), ReconnectState::Live { .. })
             && self.session.request_agent_hooks(change)
     }
     pub fn take_agent_hooks(
         &mut self,
-    ) -> Option<Result<cate_protocol::agent_rpc::HookPolicySnapshot, cate_protocol::RpcErrorCode>>
-    {
+    ) -> Option<Result<serde_json::Value, cate_protocol::RpcErrorCode>> {
         if !matches!(self.state(), ReconnectState::Live { .. }) {
             return None;
         }
@@ -1699,35 +1695,35 @@ impl LocalReconnectSession {
     }
 
     /// Queue a workspace settings read or long poll; `None` asks for a snapshot.
-    pub fn observe_workspace_settings(
+    pub fn observe_machine_settings(
         &mut self,
-        after: Option<cate_protocol::runtime_rpc::WorkspaceSettingsCursor>,
+        after: Option<cate_protocol::runtime_rpc::MachineSettingsCursor>,
     ) -> bool {
         matches!(self.state(), ReconnectState::Live { .. })
-            && self.session.observe_workspace_settings(after)
+            && self.session.observe_machine_settings(after)
     }
 
-    pub fn set_workspace_setting(
+    pub fn set_machine_setting(
         &mut self,
-        change: &cate_protocol::runtime_rpc::WorkspaceSettingChange,
+        change: &cate_protocol::runtime_rpc::MachineSettingChange,
     ) -> bool {
         matches!(self.state(), ReconnectState::Live { .. })
-            && self.session.set_workspace_setting(change)
+            && self.session.set_machine_setting(change)
     }
 
     /// The next settings reply and whether it answered an observation.
     #[allow(clippy::type_complexity)]
-    pub fn take_workspace_settings_reply(
+    pub fn take_machine_settings_reply(
         &mut self,
     ) -> Option<(
-        Result<cate_protocol::runtime_rpc::WorkspaceSettingsFeed, cate_protocol::RpcError>,
+        Result<cate_protocol::runtime_rpc::MachineSettingsFeed, cate_protocol::RpcError>,
         bool,
     )> {
-        self.session.take_workspace_settings_reply()
+        self.session.take_machine_settings_reply()
     }
 
-    pub fn cancel_workspace_settings_observation(&mut self) {
-        self.session.cancel_workspace_settings_observation();
+    pub fn cancel_machine_settings_observation(&mut self) {
+        self.session.cancel_machine_settings_observation();
     }
 
     pub fn agent_review(&mut self) -> &mut cate_client::AgentReviewConnection {
@@ -1764,14 +1760,6 @@ impl LocalReconnectSession {
     ) -> Result<cate_protocol::runtime_rpc::PowerSnapshot, DocumentTransportError> {
         self.session
             .runtime_request::<cate_protocol::runtime_rpc::SetKeepAwake>(change)
-            .await
-    }
-
-    pub async fn agent_hook_policy(
-        &mut self,
-    ) -> Result<cate_protocol::agent_rpc::HookPolicySnapshot, DocumentTransportError> {
-        self.session
-            .runtime_request::<cate_protocol::agent_rpc::HookPolicy>(&())
             .await
     }
 
@@ -2322,15 +2310,6 @@ impl LocalReconnectSession {
     ) -> Result<cate_protocol::agent_rpc::ActivitySnapshot, DocumentTransportError> {
         self.session
             .runtime_request::<cate_protocol::agent_rpc::PollActivity>(after)
-            .await
-    }
-
-    pub async fn set_agent_hook_mode(
-        &mut self,
-        change: &cate_protocol::agent_rpc::HookModeChange,
-    ) -> Result<cate_protocol::agent_rpc::HookPolicySnapshot, DocumentTransportError> {
-        self.session
-            .runtime_request::<cate_protocol::agent_rpc::SetHookMode>(change)
             .await
     }
 

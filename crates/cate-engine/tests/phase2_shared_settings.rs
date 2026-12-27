@@ -1,7 +1,7 @@
 #![cfg(unix)]
 
 use cate_client::{
-    DocumentConnectionState, ReconnectState, TrustState, WorkspaceSettings, WorkspaceSettingsUpdate,
+    DocumentConnectionState, MachineSettings, MachineSettingsUpdate, ReconnectState, TrustState,
 };
 use cate_desktop::{LocalDocumentSession, LocalReconnectSession};
 use cate_engine::{
@@ -16,7 +16,7 @@ use cate_model::{
 use cate_protocol::{
     CallerToken, ClientDeclaration, Message, Reply, RpcError, RpcErrorCode, RpcMethod, VersionInfo,
     external_api as api,
-    runtime_rpc::{WorkspaceSettingChange, WorkspaceSettingsCursor, WorkspaceSettingsFeed},
+    runtime_rpc::{MachineSettingChange, MachineSettingsCursor, MachineSettingsFeed},
     terminal_rpc::{SessionId, SessionState},
     trust_rpc::TrustChange,
 };
@@ -123,10 +123,10 @@ async fn ready(client: &mut LocalReconnectSession) {
 async fn settings_reply(
     client: &mut LocalReconnectSession,
     observation: bool,
-) -> Result<WorkspaceSettingsFeed, RpcError> {
+) -> Result<MachineSettingsFeed, RpcError> {
     let (result, observed) = timeout(WAIT, async {
         loop {
-            if let Some(reply) = client.take_workspace_settings_reply() {
+            if let Some(reply) = client.take_machine_settings_reply() {
                 break reply;
             }
             client.step().await.unwrap();
@@ -140,9 +140,9 @@ async fn settings_reply(
 
 async fn snapshot(
     client: &mut LocalReconnectSession,
-    cursor: Option<WorkspaceSettingsCursor>,
-) -> WorkspaceSettingsFeed {
-    assert!(client.observe_workspace_settings(cursor));
+    cursor: Option<MachineSettingsCursor>,
+) -> MachineSettingsFeed {
+    assert!(client.observe_machine_settings(cursor));
     settings_reply(client, true).await.unwrap()
 }
 
@@ -150,16 +150,16 @@ async fn set(
     client: &mut LocalReconnectSession,
     key: &str,
     value: Value,
-) -> Result<WorkspaceSettingsFeed, RpcError> {
-    assert!(client.set_workspace_setting(&WorkspaceSettingChange {
+) -> Result<MachineSettingsFeed, RpcError> {
+    assert!(client.set_machine_setting(&MachineSettingChange {
         key: key.into(),
         value
     }));
     settings_reply(client, false).await
 }
 
-fn confirmed_value(feed: &WorkspaceSettingsFeed, key: &str) -> Value {
-    let WorkspaceSettingsFeed::Snapshot { values, .. } = feed else {
+fn confirmed_value(feed: &MachineSettingsFeed, key: &str) -> Value {
+    let MachineSettingsFeed::Snapshot { values, .. } = feed else {
         panic!("expected a settings snapshot");
     };
     values[key].clone()
@@ -168,7 +168,7 @@ fn confirmed_value(feed: &WorkspaceSettingsFeed, key: &str) -> Value {
 #[tokio::test]
 async fn the_same_settings_mirror_follows_peer_changes_after_a_real_attachment_reconnect() {
     let mut pair = SharedSettings::start().await;
-    let mut mirror = WorkspaceSettings::new(SettingsTable::workspace_service());
+    let mut mirror = MachineSettings::new(SettingsTable::machine());
     let initial = snapshot(&mut pair.a, None).await;
     let control = confirmed_value(&initial, OPT_IN).as_bool().unwrap();
     mirror.apply(initial);
@@ -190,14 +190,14 @@ async fn the_same_settings_mirror_follows_peer_changes_after_a_real_attachment_r
     let resumed = snapshot(&mut pair.a, mirror.cursor()).await;
     assert_eq!(resumed.cursor(), offline.cursor());
     assert_eq!(resumed.cursor().epoch, before.epoch);
-    assert_eq!(mirror.apply(resumed), WorkspaceSettingsUpdate::Changed);
+    assert_eq!(mirror.apply(resumed), MachineSettingsUpdate::Changed);
     assert_eq!(mirror.get(OPT_IN), Some(json!(!control)));
 
-    assert!(pair.a.observe_workspace_settings(mirror.cursor()));
+    assert!(pair.a.observe_machine_settings(mirror.cursor()));
     let restored = set(&mut pair.b, OPT_IN, json!(control)).await.unwrap();
     let pushed = settings_reply(&mut pair.a, true).await.unwrap();
     assert_eq!(pushed, restored);
-    assert_eq!(mirror.apply(pushed), WorkspaceSettingsUpdate::Changed);
+    assert_eq!(mirror.apply(pushed), MachineSettingsUpdate::Changed);
     assert_eq!(mirror.get(OPT_IN), Some(json!(control)));
     pair.finish().await;
 }
@@ -211,25 +211,25 @@ async fn a_cancelled_settings_observation_cannot_deliver_after_its_owner_leaves(
 
     // Drop an unsent local observation, then let a fresh long poll reach the
     // live owner and cancel that request before any settings change.
-    assert!(pair.a.observe_workspace_settings(Some(cursor.clone())));
-    pair.a.cancel_workspace_settings_observation();
-    assert!(pair.a.observe_workspace_settings(Some(cursor.clone())));
+    assert!(pair.a.observe_machine_settings(Some(cursor.clone())));
+    pair.a.cancel_machine_settings_observation();
+    assert!(pair.a.observe_machine_settings(Some(cursor.clone())));
     let pending = timeout(
         Duration::from_millis(100),
         settings_reply(&mut pair.a, true),
     )
     .await;
     assert!(pending.is_err());
-    pair.a.cancel_workspace_settings_observation();
+    pair.a.cancel_machine_settings_observation();
     let _ = pair.a.runtime_power_status().await.unwrap();
-    assert!(pair.a.take_workspace_settings_reply().is_none());
+    assert!(pair.a.take_machine_settings_reply().is_none());
 
     let written = set(&mut pair.b, OPT_IN, json!(!before)).await.unwrap();
     assert_eq!(written.cursor().revision, cursor.revision + 1);
     let _ = pair.a.runtime_power_status().await.unwrap();
-    assert!(pair.a.take_workspace_settings_reply().is_none());
+    assert!(pair.a.take_machine_settings_reply().is_none());
     assert_eq!(snapshot(&mut pair.a, Some(cursor)).await, written);
-    assert!(pair.a.take_workspace_settings_reply().is_none());
+    assert!(pair.a.take_machine_settings_reply().is_none());
     pair.finish().await;
 }
 
@@ -238,7 +238,7 @@ async fn a_peer_setting_patch_is_pushed_and_both_clients_reject_invalid_updates(
     let mut pair = SharedSettings::start().await;
     let initial = snapshot(&mut pair.a, None).await;
     assert_eq!(confirmed_value(&initial, OPT_IN), json!(false));
-    assert!(pair.a.observe_workspace_settings(Some(initial.cursor())));
+    assert!(pair.a.observe_machine_settings(Some(initial.cursor())));
     let (pushed, authored) = tokio::join!(settings_reply(&mut pair.a, true), async {
         sleep(Duration::from_millis(30)).await;
         set(&mut pair.b, OPT_IN, json!(true)).await
@@ -248,7 +248,7 @@ async fn a_peer_setting_patch_is_pushed_and_both_clients_reject_invalid_updates(
     assert_eq!(authored, pushed);
     assert_eq!(pushed.cursor().revision, initial.cursor().revision + 1);
     assert!(
-        matches!(&pushed, WorkspaceSettingsFeed::Change { patch, .. } if patch[OPT_IN] == json!(true))
+        matches!(&pushed, MachineSettingsFeed::Change { patch, .. } if patch[OPT_IN] == json!(true))
     );
     assert_eq!(
         set(&mut pair.b, OPT_IN, json!("yes"))
@@ -297,7 +297,7 @@ async fn competing_writes_to_the_same_runtime_setting_converge_at_one_revision()
         assert!((previous + 1..=previous + 2).contains(&revision));
         for receipt in [success_a, success_b] {
             if receipt.cursor().revision == revision
-                && let WorkspaceSettingsFeed::Change { patch, .. } = &receipt
+                && let MachineSettingsFeed::Change { patch, .. } = &receipt
                 && let Some(value) = patch.get(CLI_ENABLED)
             {
                 assert_eq!(&confirmed_value(&committed, CLI_ENABLED), value);
@@ -558,10 +558,10 @@ async fn an_unopened_workspace_uses_defaults_and_an_open_mirror_sends_edits_to_i
     let mut pair = SharedSettings::start().await;
     pair.a.stop();
     let off = set(&mut pair.b, CLI_ENABLED, json!(false)).await.unwrap();
-    let mut mirror = WorkspaceSettings::new(SettingsTable::workspace_service());
+    let mut mirror = MachineSettings::new(SettingsTable::machine());
     assert!(!mirror.is_ready());
     assert_eq!(mirror.get(CLI_ENABLED), Some(json!(true)));
-    assert!(!pair.a.set_workspace_setting(&WorkspaceSettingChange {
+    assert!(!pair.a.set_machine_setting(&MachineSettingChange {
         key: CLI_ENABLED.into(),
         value: json!(true),
     }));
@@ -573,7 +573,7 @@ async fn an_unopened_workspace_uses_defaults_and_an_open_mirror_sends_edits_to_i
     ready(&mut pair.a).await;
     assert_eq!(
         mirror.apply(snapshot(&mut pair.a, None).await),
-        WorkspaceSettingsUpdate::Changed
+        MachineSettingsUpdate::Changed
     );
     assert!(mirror.is_ready());
     assert_eq!(mirror.get(CLI_ENABLED), Some(json!(false)));

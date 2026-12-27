@@ -1,36 +1,30 @@
-//! The phone's theme: Graphite, the default, with every color as `#rrggbbaa`,
-//! which the app reads without a CSS parser.
+//! The phone's theme, resolved as every client resolves it, with every color
+//! as `#rrggbbaa`, which the app reads without a CSS parser.
 
+use cate_model::theme::{ANSI_KEYS, BUILT_IN, DEFAULT_DARK, DEFAULT_LIGHT, base_app, resolve};
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-const GRAPHITE: &str = include_str!("../../../../assets/themes/graphite.json");
-/// The app colors a dark theme inherits.
-const DARK_BASE: &str = include_str!("../../../../assets/themes/dark-warm.json");
-const ANSI: [&str; 16] = [
-    "black",
-    "red",
-    "green",
-    "yellow",
-    "blue",
-    "magenta",
-    "cyan",
-    "white",
-    "brightBlack",
-    "brightRed",
-    "brightGreen",
-    "brightYellow",
-    "brightBlue",
-    "brightMagenta",
-    "brightCyan",
-    "brightWhite",
-];
 const TERMINAL: [&str; 4] = ["background", "foreground", "cursor", "selectionBackground"];
 
-pub(super) fn active() -> Value {
+/// The theme the choice shows while the app's appearance is `dark`.
+pub(super) fn active(choice: &Choice, dark: bool) -> Value {
+    let found = |id: &str| {
+        BUILT_IN
+            .iter()
+            .filter_map(|source| serde_json::from_str::<Value>(source).ok())
+            .find(|theme| theme["id"] == id)
+    };
     // The files are built in, and a test reads every color of them.
-    let theme: Value = serde_json::from_str(GRAPHITE).unwrap_or_default();
-    let base: Value = serde_json::from_str(DARK_BASE).unwrap_or_default();
-    let mut app = base["app"].as_object().cloned().unwrap_or_default();
+    let theme = resolve(
+        &choice.active_theme_id,
+        &choice.system_dark_theme_id,
+        &choice.system_light_theme_id,
+        dark,
+        found,
+    )
+    .unwrap_or_default();
+    let mut app = base_app(theme["type"] != "light").clone();
     app.extend(theme["app"].as_object().cloned().unwrap_or_default());
     let terminal = theme["terminal"].as_object().cloned().unwrap_or_default();
     let color = |key: &str| terminal.get(key).and_then(Value::as_str).and_then(hex);
@@ -42,7 +36,7 @@ pub(super) fn active() -> Value {
         .iter()
         .filter_map(|key| Some(((*key).to_owned(), color(key)?.into())))
         .collect();
-    let ansi: Option<Vec<String>> = ANSI.iter().map(|key| color(key)).collect();
+    let ansi: Option<Vec<String>> = ANSI_KEYS.iter().map(|key| color(key)).collect();
     json!({
         "id": theme["id"],
         "name": theme["name"],
@@ -51,6 +45,26 @@ pub(super) fn active() -> Value {
         "terminal": terminal_colors,
         "ansi": ansi.unwrap_or_default(),
     })
+}
+
+/// This phone's theme settings (`activeThemeId` and the two it follows the
+/// system with).
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(super) struct Choice {
+    active_theme_id: String,
+    system_dark_theme_id: String,
+    system_light_theme_id: String,
+}
+
+impl Default for Choice {
+    fn default() -> Self {
+        Self {
+            active_theme_id: DEFAULT_DARK.into(),
+            system_dark_theme_id: DEFAULT_DARK.into(),
+            system_light_theme_id: DEFAULT_LIGHT.into(),
+        }
+    }
 }
 
 /// A theme color (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `rgba()`
@@ -111,6 +125,9 @@ mod tests {
     fn colors_reach_the_app_as_hex_in_every_form_a_theme_writes() {
         for (written, read) in [
             ("#abc", Some("#aabbccff")),
+            ("rgb(0 0 0 / 50%)", Some("#00000080")),
+            ("#B0B8C440", Some("#b0b8c440")),
+            ("red", None),
             ("#ABCD", Some("#aabbccdd")),
             ("#101010", Some("#101010ff")),
             ("#10101080", Some("#10101080")),
@@ -126,12 +143,34 @@ mod tests {
 
     #[test]
     fn the_default_theme_carries_every_color_graphite_names() {
-        let theme = active();
-        let source: Value = serde_json::from_str(GRAPHITE).unwrap();
+        let theme = active(&Choice::default(), false);
+        let source = BUILT_IN
+            .iter()
+            .map(|source| serde_json::from_str::<Value>(source).unwrap())
+            .find(|theme| theme["id"] == DEFAULT_DARK)
+            .unwrap();
         for key in source["app"].as_object().unwrap().keys() {
             assert!(theme["colors"][key].is_string(), "{key}");
         }
+        assert_eq!(theme["colors"]["canvas-bg"], "#121212ff");
+        assert_eq!(theme["colors"]["grid-dot"], "#ffffff12");
+        assert_eq!(theme["terminal"]["background"], "#141414ff");
+        assert_eq!(theme["ansi"][4], "#7f9cf0ff");
         assert_eq!(theme["ansi"].as_array().unwrap().len(), 16);
         assert_eq!(theme["terminal"].as_object().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn it_follows_the_appearance_of_the_app_while_the_setting_follows_the_system() {
+        let mut choice = Choice {
+            active_theme_id: "system".into(),
+            system_light_theme_id: "one-light".into(),
+            ..Choice::default()
+        };
+        assert_eq!(active(&choice, true)["id"], "graphite");
+        assert_eq!(active(&choice, false)["id"], "one-light");
+        assert_eq!(active(&choice, false)["appearance"], "light");
+        choice.active_theme_id = "graphite".into();
+        assert_eq!(active(&choice, false)["id"], "graphite");
     }
 }
