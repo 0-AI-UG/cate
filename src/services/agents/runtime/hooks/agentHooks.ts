@@ -58,6 +58,9 @@ import {
   type AgentHookTrust,
   type AgentHookConfig,
   type AgentHookEvent,
+  type AgentHookSpec,
+  type AgentFilePreview,
+  type AgentSubagent,
   type AgentConversationMessage,
   type AgentId,
   type AgentSessionLocator,
@@ -128,6 +131,12 @@ export interface AgentHooks {
   /** Readies a session whose process is gone to continue in the checkout
    *  `to`. Rejects when its CLI could not. */
   relocateSession(agentId: AgentId, sessionId: string, to: string, env: NodeJS.ProcessEnv): Promise<void>
+  /** The agents a session started. */
+  readSubagents(session: AgentSessionLocator): Promise<AgentSubagent[]>
+  /** Where a subagent's own session is. */
+  subagentSession(session: AgentSessionLocator, id: string): Promise<AgentSessionLocator | null>
+  /** An image a session's store holds. */
+  readImage(session: AgentSessionLocator, id: string): Promise<AgentFilePreview | null>
   /** Changes whenever the session's conversation may have (its store files'
    *  times and sizes); null when its store cannot tell. */
   conversationStamp(session: AgentSessionLocator): Promise<string | null>
@@ -167,9 +176,9 @@ export interface AgentHooksDeps {
    *  (process.execPath). Tests point it at a missing path to exercise the
    *  wrapper's fail-soft guard. */
   nodePath?: string
-  /** Poll cadence (ms) of Claude's interrupt transcript tail-watch. Default
+  /** Poll cadence (ms) of the transcript tail-watch (`unreportedEnd`). Default
    *  600; tests lower it for speed. */
-  interruptPollMs?: number
+  endPollMs?: number
   /** Called on every AUTHENTICATED post for a known agent — including ones
    *  whose payload normalizes to null — with the poster's lineage claim
    *  (`pid`: the bridge's parent / the in-process agent itself; undefined
@@ -376,7 +385,7 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
   let titleTracker: ReturnType<typeof createAgentTitleTracker> | null = null
   const emit = (event: AgentHookEvent): void => {
     if (event.kind === 'session-end') inputSessions.delete(event.terminalId)
-    else if (event.kind !== 'session-title' && event.kind !== 'input-submit') {
+    else if (event.kind !== 'session-title' && event.kind !== 'input-submit' && event.kind !== 'input-cancel') {
       inputSessions.set(event.terminalId, { agentId: event.agentId, sessionId: event.sessionId })
     }
     for (const cb of listeners) {
@@ -385,6 +394,9 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
     titleTracker?.note(event)
   }
   const sessionStores = deps.sessionStores ?? AGENT_SESSION_STORES
+  /** By session, then call: what running tool calls have done so far. */
+  const toolProgress = new Map<string, Map<string, unknown>>()
+  const storeContext = (session: AgentSessionLocator) => ({ session, homeDir, toolProgress: toolProgress.get(session.sessionId) })
   const conversationFiles = new Map<string, string[]>()
   titleTracker = createAgentTitleTracker({
     homeDir,
@@ -394,38 +406,38 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
   })
 
   // -------------------------------------------------------------------------
-  // Claude interrupt recovery — Claude exposes no user-interrupt hook. While
-  // its turn is in flight we tail its transcript; the deterministic interrupt
-  // marker synthesizes the turn-end that its hook API cannot report.
+  // Turn ends with no hook: while a turn (or a compaction) is in flight we tail
+  // the transcript of a CLI that may say so there only (`unreportedEnd`) and
+  // synthesize the turn-end its hook API cannot report.
   // -------------------------------------------------------------------------
-  interface InterruptWatch {
+  interface EndWatch {
     agentId: AgentId
     sessionId: string | null
+    turnId?: string
     cwd?: string
     transcriptPath: string
-    marker: RegExp
-    /** Transcript size at turn-start. Only bytes appended after it belong to
-     *  the aborted turn, so a marker from an EARLIER turn in the same file is
-     *  never re-detected. */
+    read: NonNullable<AgentHookSpec['unreportedEnd']>
+    /** Transcript size at the start. Only bytes appended after it belong to
+     *  this turn, so an earlier turn's end is never re-detected. */
     baseline: number
   }
-  const interruptWatches = new Map<string, InterruptWatch>()
-  let interruptTimer: ReturnType<typeof setInterval> | null = null
-  const INTERRUPT_TAIL_BYTES = 64 * 1024
+  const endWatches = new Map<string, EndWatch>()
+  let endTimer: ReturnType<typeof setInterval> | null = null
+  const END_TAIL_BYTES = 64 * 1024
 
   const fileSize = async (file: string): Promise<number> => {
     try { return (await stat(file)).size } catch { return 0 }
   }
 
-  /** Read at most the last INTERRUPT_TAIL_BYTES of `file`, never before `from`.
-   *  The marker is the last thing the CLI writes on abort, so a bounded tail
-   *  read catches it however large the turn's output was. */
+  /** Read at most the last END_TAIL_BYTES of `file`, never before `from`.
+   *  The end is among the last things a CLI writes, so a bounded tail read
+   *  catches it however large the turn's output was. */
   const readTail = async (file: string, from: number): Promise<string> => {
     let fh: Awaited<ReturnType<typeof open>>
     try { fh = await open(file, 'r') } catch { return '' }
     try {
       const { size } = await fh.stat()
-      const start = Math.max(from, size - INTERRUPT_TAIL_BYTES, 0)
+      const start = Math.max(from, size - END_TAIL_BYTES, 0)
       const len = size - start
       if (len <= 0) return ''
       const buf = Buffer.allocUnsafe(len)
@@ -438,75 +450,64 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
     }
   }
 
-  const stopInterruptTimerIfIdle = (): void => {
-    if (interruptWatches.size === 0 && interruptTimer) {
-      clearInterval(interruptTimer)
-      interruptTimer = null
+  const stopEndTimerIfIdle = (): void => {
+    if (endWatches.size === 0 && endTimer) {
+      clearInterval(endTimer)
+      endTimer = null
     }
   }
 
-  const scanInterruptWatches = async (): Promise<void> => {
-    for (const [terminalId, w] of [...interruptWatches]) {
+  const scanEndWatches = async (): Promise<void> => {
+    for (const [terminalId, w] of [...endWatches]) {
       const tail = await readTail(w.transcriptPath, w.baseline)
-      if (!tail) continue
-      w.marker.lastIndex = 0
-      if (!w.marker.test(tail)) continue
-      // The CLI pushed no hook, so emit the turn-end its transcript now proves.
-      // sessionId/cwd carry through from turn-start so the session-stamp
-      // tracker re-stamps the same (correct) session; the raw marker lets a
-      // consumer tell this apart from a real hook turn-end.
-      interruptWatches.delete(terminalId)
+      const end = tail ? w.read(tail, w.turnId) : null
+      if (!end || endWatches.get(terminalId) !== w) continue
+      endWatches.delete(terminalId)
       const ended: AgentHookEvent = {
         terminalId,
         agentId: w.agentId,
         kind: 'turn-end',
         sessionId: w.sessionId,
+        turnId: w.turnId,
         cwd: w.cwd,
         transcriptPath: w.transcriptPath,
-        interrupted: true,
+        ...end,
         raw: {},
       }
-      // The interrupted turn's spans end with it.
+      // The turn's spans end with it.
       changes.ingestHook(terminalId, w.agentId, ended, null)
       emit(ended)
     }
-    stopInterruptTimerIfIdle()
+    stopEndTimerIfIdle()
   }
 
-  const ensureInterruptTimer = (): void => {
-    if (interruptTimer || disposed) return
-    interruptTimer = setInterval(() => { void scanInterruptWatches() }, deps.interruptPollMs ?? 600)
-    interruptTimer.unref?.()
+  const ensureEndTimer = (): void => {
+    if (endTimer || disposed) return
+    endTimer = setInterval(() => { void scanEndWatches() }, deps.endPollMs ?? 600)
+    endTimer.unref?.()
   }
 
   /** Arm/disarm the transcript watch off the normalized event stream. A
-   *  turn-start for an agent whose interrupt is recovered from its transcript
-   *  arms it (baselined at the
-   *  current transcript size); a real turn-end/session-end disarms it (the
-   *  turn ended through a hook — no recovery needed). turn-resume and
-   *  permission-wait leave it armed: the turn is still in flight and still
-   *  interruptible. */
-  const updateInterruptWatch = async (event: AgentHookEvent): Promise<void> => {
-    const rec = AGENT_HOOK_SPECS[event.agentId]?.interrupt
-    if (rec?.via !== 'transcript') return
-    switch (event.kind) {
-      case 'turn-start':
-        if (!event.transcriptPath) return
-        interruptWatches.set(event.terminalId, {
-          agentId: event.agentId,
-          sessionId: event.sessionId,
-          cwd: event.cwd,
-          transcriptPath: event.transcriptPath,
-          marker: rec.marker,
-          baseline: await fileSize(event.transcriptPath),
-        })
-        ensureInterruptTimer()
-        break
-      case 'turn-end':
-      case 'session-end':
-        interruptWatches.delete(event.terminalId)
-        stopInterruptTimerIfIdle()
-        break
+   *  turn-start or compaction of a CLI with `unreportedEnd` arms it (baselined at
+   *  the current transcript size); a turn-end, session-end or finished
+   *  compaction disarms it (that was reported through a hook). */
+  const updateEndWatch = async (event: AgentHookEvent): Promise<void> => {
+    const read = AGENT_HOOK_SPECS[event.agentId]?.unreportedEnd
+    if (!read) return
+    if (event.kind === 'turn-end' || event.kind === 'session-end' || event.compacting === false) {
+      endWatches.delete(event.terminalId)
+      stopEndTimerIfIdle()
+    } else if ((event.kind === 'turn-start' || event.compacting) && event.transcriptPath) {
+      endWatches.set(event.terminalId, {
+        agentId: event.agentId,
+        sessionId: event.sessionId,
+        turnId: event.turnId,
+        cwd: event.cwd,
+        transcriptPath: event.transcriptPath,
+        read,
+        baseline: await fileSize(event.transcriptPath),
+      })
+      ensureEndTimer()
     }
   }
 
@@ -599,6 +600,13 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
                 try { changes.ingestHook(terminalId, agentId as AgentId, event, call, spec.toolStart?.(body.payload as Record<string, unknown>) ?? null) }
                 catch (error) { deps.onChangeError?.(error) }
               }
+              const progress = spec?.toolProgress?.(body.payload as Record<string, unknown>)
+              if (progress) {
+                const calls = toolProgress.get(progress.sessionId) ?? new Map<string, unknown>()
+                toolProgress.set(progress.sessionId, calls.set(progress.callId, progress.details))
+              }
+              // By then the store has what the last turn's calls did.
+              if (event?.sessionId && (event.kind === 'turn-start' || event.kind === 'session-end')) toolProgress.delete(event.sessionId)
               if (call) {
                 for (const listener of toolCallListeners) {
                   try { listener(terminalId, call) } catch { /* a subscriber must not break ingestion */ }
@@ -612,7 +620,7 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
                 // Awaited (a cheap local stat) so the watch is armed by the time
                 // the bridge's post resolves — no window where the interrupt
                 // marker could land before the baseline is taken.
-                await updateInterruptWatch(event)
+                await updateEndWatch(event)
               }
             })
             if (output) {
@@ -715,10 +723,13 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
       // therefore receives permission-wait before its corresponding input,
       // even when both events are still queued for delivery.
       const submit = data.includes('\r')
+      // Esc and Ctrl-C alone, as a terminal or the kitty keyboard protocol
+      // sends them.
+      const cancel = data === '\x1b' || data === '\x03' || data === '\x1b[27u' || data === '\x1b[99;5u'
       const report = (): void => {
         const session = inputSessions.get(terminalId)
         if (!session || disposed) return
-        if (submit) emit({ terminalId, ...session, kind: 'input-submit', raw: {} })
+        if (submit || cancel) emit({ terminalId, ...session, kind: submit ? 'input-submit' : 'input-cancel', raw: {} })
       }
       // Config inspection can be asynchronous; input must not overtake the
       // permission event that prompted the user's response.
@@ -846,17 +857,29 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
       const store = sessionStores[session.agentId]
       if (!store) return null
       try {
-        return await store.conversation({ session, homeDir, conversationLog })
+        return await store.conversation({ ...storeContext(session), conversationLog })
       } catch {
         return null
       }
+    },
+
+    async readSubagents(session) {
+      return await sessionStores[session.agentId]?.subagents(storeContext(session)).catch(() => []) ?? []
+    },
+
+    async subagentSession(session, id) {
+      return await sessionStores[session.agentId]?.subagentSession(storeContext(session), id).catch(() => null) ?? null
+    },
+
+    async readImage(session, id) {
+      return await sessionStores[session.agentId]?.image(storeContext(session), id).catch(() => null) ?? null
     },
 
     async conversationStamp(session) {
       const store = sessionStores[session.agentId]
       if (!store?.files) return null
       // Locating can query a CLI's index: once found, a session's files stay.
-      const key = `${session.agentId}\0${session.sessionId}\0${session.cwd ?? ''}`
+      const key = `${session.agentId}\0${session.sessionId}\0${session.cwd ?? ''}\0${session.subagentId ?? ''}`
       let files = conversationFiles.get(key)
       if (!files) {
         files = await store.files({ session, homeDir }).catch(() => [])
@@ -934,10 +957,10 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
       cliEnvs.clear()
       approvalCache.clear()
       hookTrustReads.clear()
-      interruptWatches.clear()
-      if (interruptTimer) {
-        clearInterval(interruptTimer)
-        interruptTimer = null
+      endWatches.clear()
+      if (endTimer) {
+        clearInterval(endTimer)
+        endTimer = null
       }
       const pending = ready
       ready = null

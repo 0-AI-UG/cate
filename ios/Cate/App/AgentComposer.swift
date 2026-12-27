@@ -1,13 +1,13 @@
 // The box at the bottom of an agent chat, like a chat app's: the text, and
 // for a new agent its options in the box itself. An existing agent's box
 // shows its connected panels and context controls. `+` holds where it works
-// (a new worktree keeps it off the branch you are on) and attaches photos
-// and files: each is stored on the runtime's machine and its path goes with
-// the prompt, which every agent CLI reads the same way. `@` names a file of
-// the agent's checkout. The picker on the right picks the agent CLI that
-// runs it in a terminal; the last choice is remembered on this device.
-// While the agent works, a prompt is queued until it can take it, and with
-// nothing typed the send button is its stop button.
+// (a new worktree keeps it off the branch you are on), gives a running agent
+// a skill, and attaches photos and files: each is stored on the runtime's
+// machine and its path goes with the prompt, which every agent CLI reads the
+// same way. `@` names a file of the agent's checkout. The picker on the right
+// picks the agent CLI that runs it in a terminal; the last choice is
+// remembered on this device. While the agent works, a prompt is queued until
+// it can take it, and with nothing typed the send button is its stop button.
 
 import PhotosUI
 import SwiftUI
@@ -162,6 +162,7 @@ struct AgentComposer: View {
     @State private var photos: [PhotosPickerItem] = []
     @State private var takingPhoto = false
     @State private var pickingFiles = false
+    @State private var pickingSkill = false
     @State private var matches: [FileMatch] = []
 
     var body: some View {
@@ -241,6 +242,9 @@ struct AgentComposer: View {
         .fileImporter(isPresented: $pickingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             for url in (try? result.get()) ?? [] { attachments.addFile(url, core: core, workspaceId: workspaceId) }
         }
+        .sheet(isPresented: $pickingSkill) {
+            if let panel { SkillPicker(workspaceId: workspaceId, target: .agent(panelId: panel.id)) }
+        }
         .fullScreenCover(isPresented: $takingPhoto) {
             CameraPicker { attachments.addPhoto($0, core: core, workspaceId: workspaceId) }
                 .ignoresSafeArea()
@@ -255,6 +259,9 @@ struct AgentComposer: View {
                     Button("Take Photo", systemImage: "camera") { takingPhoto = true }
                 }
                 Button("Files", systemImage: "folder") { pickingFiles = true }
+            }
+            if panel != nil {
+                Button("Skills", systemImage: "puzzlepiece.extension") { pickingSkill = true }
             }
             if let worktree {
                 Toggle(isOn: worktree) {

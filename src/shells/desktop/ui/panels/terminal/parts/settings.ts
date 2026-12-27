@@ -4,14 +4,12 @@
 
 import { useSyncExternalStore } from 'react'
 import { clientSettingsTable, type ClientSettings } from '../../../../settings'
+import { CODE_FONT } from '../../../kernel/codeFont'
 
 export interface TerminalSettingsSource {
   getAll(): ClientSettings
   subscribe(listener: () => void): () => void
 }
-
-const DEFAULT_FONT_FAMILY = 'Menlo, Monaco, "Courier New", monospace'
-const DEFAULT_FONT_SIZE = 13
 
 let source: TerminalSettingsSource | null = null
 const installListeners = new Set<() => void>()
@@ -25,12 +23,6 @@ export function terminalViewSettings(): ClientSettings {
   return source?.getAll() ?? clientSettingsTable.defaults
 }
 
-function resolveFontFamily(raw: string): string {
-  return (typeof raw === 'string' ? raw.trim() : '') || DEFAULT_FONT_FAMILY
-}
-
-const resolveFontSize = (size: number): number => (Number.isFinite(size) && size > 0 ? Math.max(1, Math.min(size, 32)) : DEFAULT_FONT_SIZE)
-
 /** What an xterm takes from the settings. */
 export interface TerminalOptionsFromSettings {
   fontFamily: string
@@ -43,8 +35,7 @@ export interface TerminalOptionsFromSettings {
 
 export function terminalOptions(settings: ClientSettings): TerminalOptionsFromSettings {
   return {
-    fontFamily: resolveFontFamily(settings.editorFontFamily),
-    fontSize: resolveFontSize(settings.editorFontSize),
+    ...CODE_FONT,
     minimumContrastRatio: 4.5,
     // Each blink wakes the compositor.
     cursorBlink: false,

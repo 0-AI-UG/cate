@@ -90,6 +90,7 @@ async function start() {
     agents: { agents: () => [] },
     computers: facts,
     links: { prompt: () => null },
+    spots: { request: () => null },
     threads: { snapshot: () => ({ threads: [], unreportedAgents: null, search: { query: '', workspaceIds: [] } }) },
     appearance: { theme: () => BUILT_IN_BY_ID[DEFAULT_DARK_THEME_ID] },
   } as unknown as StateParts

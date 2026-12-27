@@ -30,6 +30,8 @@ struct BrowserPanelView: View {
     @State private var address = ""
     @State private var showingTabs = false
     @FocusState private var editingAddress: Bool
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.palette) private var palette
 
     var body: some View {
         Group {
@@ -38,7 +40,7 @@ struct BrowserPanelView: View {
                 // float at the bottom and rise with the keyboard.
                 ZStack(alignment: .bottom) {
                     if let tab = pages.shownTab(in: snapshot), let page = pages.page(for: tab) {
-                        WebPage(controller: page)
+                        WebPage(controller: page, ownBackground: true)
                             .id(tab.id)
                             .ignoresSafeArea()
                     } else {
@@ -46,6 +48,7 @@ struct BrowserPanelView: View {
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                     chrome(snapshot)
+                        .environment(\.colorScheme, pages.pageScheme ?? colorScheme)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pages.chromeHeight = $0 }
                 }
                 .sheet(isPresented: $showingTabs) { tabList }
@@ -53,7 +56,13 @@ struct BrowserPanelView: View {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .panelTitle(panel.title)
+        // The page runs to the top of the screen with no header behind the
+        // controls; the title sits on glass to read over any page.
+        .scrollEdgeEffectHidden(true, for: .top)
+        .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
+        .panelTitle(panel.title, glass: true)
+        // The controls and the clock read over the page, not over the theme.
+        .toolbarColorScheme(pages.pageScheme, for: .navigationBar)
         .onAppear { pages.shownPage?.passwords.setActive(true) }
         .onDisappear { pages.shownPage?.passwords.setActive(false) }
         .onChange(of: pages.url) { if !editingAddress { address = pages.url } }
@@ -251,6 +260,7 @@ struct BrowserPanelView: View {
             }
             .scrollContentBackground(.hidden)
             .background(.theme(\.background))
+            .headerFade(palette.background)
             .navigationTitle("Tabs")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -324,6 +334,8 @@ final class BrowserPages {
     private(set) var loading = false
     private(set) var loadError: String?
     private(set) var progress = 0.0
+    /// Whether the page is light or dark; nil without one.
+    private(set) var pageScheme: ColorScheme?
     /// The height of the controls floating over the page, kept clear at
     /// the bottom of every page's scroll view.
     var chromeHeight: CGFloat = 0 {
@@ -397,6 +409,8 @@ final class BrowserPages {
         loading = page?.webView.isLoading ?? false
         progress = page?.webView.estimatedProgress ?? 0
         loadError = page?.loadError
+        let scheme = page?.webView.pageScheme
+        if pageScheme != scheme { pageScheme = scheme }
     }
 
     static func loadable(_ url: String) -> Bool {
@@ -449,6 +463,9 @@ final class BrowserPage: WebPageController, WKNavigationDelegate, WKUIDelegate {
                 MainActor.assumeIsolated { if let self { self.changed(self) } }
             },
             webView.observe(\.canGoForward, options: [.new]) { [weak self] _, _ in
+                MainActor.assumeIsolated { if let self { self.changed(self) } }
+            },
+            webView.observe(\.underPageBackgroundColor, options: [.new]) { [weak self] _, _ in
                 MainActor.assumeIsolated { if let self { self.changed(self) } }
             },
             webView.observe(\.estimatedProgress, options: [.new]) { [weak self] _, _ in

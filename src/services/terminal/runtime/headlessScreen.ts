@@ -9,7 +9,10 @@ import { Terminal } from '@xterm/headless'
 import { SerializeAddon } from '@xterm/addon-serialize'
 import type { ReadResult, TerminalLink, TerminalLinksParams } from '../contract'
 import { rowLinks } from './links'
-import { rewrap, styledRow, type Rows } from './rewrap'
+
+// The serializer says that a program takes the mouse, not how it wants it
+// told; a view that attaches would report in a form the program cannot read.
+const MOUSE_ENCODINGS: Record<string, string> = { SGR: '\x1b[?1006h', SGR_PIXELS: '\x1b[?1016h' }
 
 // A serialized xterm screen carries mouse modes but omits any incomplete
 // escape sequence. Keep a trailing private-mode prefix in the replay until
@@ -57,57 +60,6 @@ export class HeadlessScreen {
   /** Characters written but not yet parsed. */
   get backlog(): number { return this.queuedChars + this.modeTail.length }
 
-  /** The terminal's own answers to a program's queries (cursor position,
-   *  device attributes): for a screen no viewer answers for. */
-  onReply(listener: (data: string) => void): void {
-    this.term.onData(listener)
-  }
-
-  /** The program's output reached the scrollback: the terminal holds history,
-   *  not only the program's own screen. */
-  get scrolledBack(): boolean {
-    const buffer = this.term.buffer.active
-    return buffer.type === 'normal' && buffer.baseY > 0
-  }
-
-  get alternate(): boolean { return this.term.buffer.active.type === 'alternate' }
-
-  /** What the screen shows now, styles and scrollback aside: the same again
-   *  after a program repainted the same thing. */
-  shownText(): string {
-    const buffer = this.term.buffer.active
-    const rows: string[] = []
-    for (let y = buffer.baseY; y < buffer.baseY + this.term.rows; y++) rows.push(buffer.getLine(y)?.translateToString(true) ?? '')
-    return rows.join('\n')
-  }
-
-  /** The screen as it looks: every cell and its style, and the cursor. */
-  look(): string {
-    const buffer = this.term.buffer.active
-    const rows = [`${buffer.type} ${buffer.cursorX},${buffer.cursorY} ${this.cursor}`]
-    for (let y = buffer.baseY; y < buffer.baseY + this.term.rows; y++) rows.push(styledRow(buffer, y))
-    return rows.join('\n')
-  }
-
-  /** The buffer at another width (see `./rewrap`), with the modes a viewer
-   *  needs to send keys as the program reads them. */
-  rewrapped(cols: number, maxRows: number): Rows & { modes: string } {
-    const modes = this.term.modes
-    const mouse = { x10: '9', vt200: '1000', drag: '1002', any: '1003', none: '' }[modes.mouseTrackingMode]
-    return {
-      ...rewrap(this.term.buffer.active, cols, maxRows),
-      modes: [
-        `\x1b[?1${modes.applicationCursorKeysMode ? 'h' : 'l'}`,
-        `\x1b[?2004${modes.bracketedPasteMode ? 'h' : 'l'}`,
-        `\x1b[?25${this.cursor ? 'h' : 'l'}`,
-        mouse ? `\x1b[?${mouse}h\x1b[?1006h` : '\x1b[?1000l\x1b[?1002l\x1b[?1003l',
-      ].join(''),
-    }
-  }
-
-  /** Writes not yet parsed (an incomplete sequence kept back is none). */
-  get parsing(): boolean { return this.queue.length > 0 }
-
   write(data: string): void {
     if (this.disposed || data.length === 0) return
     data = this.modeTail + data
@@ -133,11 +85,25 @@ export class HeadlessScreen {
   /** The screen with at most `scrollback` lines above it (all by default). */
   capture(scrollback?: number): ScreenCapture {
     return {
-      screen: this.disposed ? '' : this.serializer.serialize(scrollback === undefined ? undefined : { scrollback }),
+      screen: this.disposed ? '' : this.serializer.serialize(scrollback === undefined ? undefined : { scrollback }) + this.mouseEncoding() + this.cursorPlace(),
       pending: this.modeTail ? [...this.queue, this.modeTail] : [...this.queue],
       cols: this.term.cols,
       rows: this.term.rows,
     }
+  }
+
+  /** The serializer moves the cursor back from the end of what it wrote, one
+   *  column too far after a row that is full, and does not say it is hidden. */
+  private cursorPlace(): string {
+    const { cursorX, cursorY } = this.term.buffer.active
+    // Past the last column (the next character wraps) no sequence puts it.
+    const place = cursorX < this.term.cols ? `\x1b[${cursorY + 1};${cursorX + 1}H` : ''
+    return this.cursor ? place : `${place}\x1b[?25l`
+  }
+
+  private mouseEncoding(): string {
+    const core = (this.term as unknown as { _core: { coreMouseService: { activeEncoding: string } } })._core
+    return MOUSE_ENCODINGS[core.coreMouseService.activeEncoding] ?? ''
   }
 
   resize(cols: number, rows: number): void {

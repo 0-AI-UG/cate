@@ -4,21 +4,21 @@ import { CLIENT_SETTINGS_DOCUMENT, createClientSettingsStore } from './clientSet
 import { clientSettingsTable } from '../../../shells/desktop/settings'
 
 it('loads the device document over defaults and persists valid edits', async () => {
-  const device = createMemoryDeviceStore({ [CLIENT_SETTINGS_DOCUMENT]: { uiScale: 1.2, editorFontSize: 99 } })
+  const device = createMemoryDeviceStore({ [CLIENT_SETTINGS_DOCUMENT]: { snapToGrid: true, uiScale: 99 } })
   const store = createClientSettingsStore(device, clientSettingsTable)
-  expect(store.get('uiScale')).toBe(clientSettingsTable.defaults.uiScale)
+  expect(store.get('snapToGrid')).toBe(clientSettingsTable.defaults.snapToGrid)
   await store.load()
-  expect(store.get('uiScale')).toBe(1.2)
-  expect(store.get('editorFontSize')).toBe(12)
+  expect(store.get('snapToGrid')).toBe(true)
+  expect(store.get('uiScale')).toBe(1)
 
   const cb = vi.fn()
   store.subscribe(cb)
-  expect(store.set('editorFontSize', 14)).toBe(true)
-  expect(store.set('editorFontSize', 100)).toBe(false)
+  expect(store.set('uiScale', 1.2)).toBe(true)
+  expect(store.set('uiScale', 100)).toBe(false)
   expect(cb).toHaveBeenCalledTimes(1)
-  expect(cb.mock.calls[0][1]).toEqual({ editorFontSize: 14 })
+  expect(cb.mock.calls[0][1]).toEqual({ uiScale: 1.2 })
   await Promise.resolve()
-  expect(await device.get(CLIENT_SETTINGS_DOCUMENT)).toMatchObject({ uiScale: 1.2, editorFontSize: 14 })
+  expect(await device.get(CLIENT_SETTINGS_DOCUMENT)).toMatchObject({ uiScale: 1.2, snapToGrid: true })
 })
 
 it('follows outside edits of the device document', async () => {

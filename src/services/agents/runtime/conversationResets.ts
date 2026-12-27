@@ -15,7 +15,7 @@ export function createConversationResets(reset: (terminalId: string) => void) {
   return {
     observe,
     note(event: AgentHookEvent) {
-      if (event.kind === 'session-title' || event.kind === 'input-submit' || !event.sessionId) return
+      if (event.kind === 'session-title' || event.kind === 'activity' || event.kind === 'input-submit' || event.kind === 'input-cancel' || !event.sessionId) return
       const key = keyOf({ agentId: event.agentId, sessionId: event.sessionId })
       if (event.conversationReset) {
         const previous = identities.get(event.terminalId)

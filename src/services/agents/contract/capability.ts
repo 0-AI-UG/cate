@@ -1,5 +1,5 @@
 import { channelStream, defineCapability, method } from '@kernel/rpc/contract'
-import type { AgentConversation, AgentConversationChange } from './conversation'
+import type { AgentConversation, AgentConversationChange, AgentConversationPart, AgentFilePreview } from './conversation'
 import type { AgentHookAgentState } from './hooks'
 import type { PanelAgentState } from './session'
 import type { AgentId } from './registry'
@@ -70,6 +70,9 @@ export const agentsCapability = defineCapability('agents', {
      *  the composer); null when there is none. */
     withdraw: method<{ panelId: string; promptId: string }, { prompt: string; attachments: string[] }>({ mutates: true }),
     interrupt: method<{ panelId: string }, { ok: true }>({ mutates: true }),
+    /** A file the panel's conversation, or its subagent's, shows; null when
+     *  it is gone or shown by neither. Only while that conversation is watched. */
+    preview: method<{ panelId: string; subagentId?: string; id: string }, AgentFilePreview | null>({ timeoutMs: 60_000 }),
     /** The agent CLIs' usage in this workspace for a window, totalled per
      *  agent, model and period (a cold 90-day scan reads every transcript
      *  on the machine). */
@@ -81,8 +84,9 @@ export const agentsCapability = defineCapability('agents', {
     /** Every agent panel's state: a snapshot, then changes. */
     panels: channelStream<void, AgentPanelStates, AgentPanelStatesChange>(),
     /** A panel's agent conversation with its state, live while the agent
-     *  works: a snapshot, then changes. */
-    conversation: channelStream<{ panelId: string }, AgentConversation, AgentConversationChange>(),
+     *  works: a snapshot, then changes. With `subagentId`, that of an agent
+     *  it started; with `latest`, only that part of it. */
+    conversation: channelStream<{ panelId: string; subagentId?: string } & AgentConversationPart, AgentConversation, AgentConversationChange>(),
   },
 })
 

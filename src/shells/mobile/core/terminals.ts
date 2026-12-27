@@ -2,16 +2,15 @@
 // panel's session for the live PTY and binds to it with `bindTerminal`, the
 // binding the desktop view uses, behind an `XtermLike` whose screen is the
 // app's native terminal: output goes over the bridge as `terminal.event`s,
-// acknowledged once the app has drawn it. Like every view, it draws the grid
-// it is told: the PTY's, or its own once the person asked to fit (which takes
-// the PTY to that grid).
+// acknowledged once the app has drawn it. Like every view, it draws the PTY's
+// grid and says which one would fit it (services/terminal decides).
 
 import type { SessionHandle } from '@client/connections'
 import { followSession, openClickedLink } from '@client/host'
 import { tryRuntimeFor } from '@kernel/rpc/client'
 import type { TerminalSnapshot } from '@panels/terminal/contract'
 import { bindTerminal, type TerminalBinding, type XtermLike } from '@services/terminal/client'
-import { osc8Target } from '@services/terminal/contract'
+import { osc8Target, type TerminalHolder } from '@services/terminal/contract'
 import { bytesToBase64 } from '@workspace/files/contract'
 import type { MobileBridge, MobileTerminalEvent } from '../contract'
 
@@ -22,8 +21,12 @@ type Event = MobileTerminalEvent extends infer E ? E extends unknown ? Omit<E, '
 
 interface OpenTerminal {
   input(data: string): void
-  /** Takes the PTY to the grid the view holds. */
+  /** The grid that fits the view. */
   fit(cols: number, rows: number): void
+  /** Whether the person is looking at the view. */
+  show(shown: boolean): void
+  /** The PTY takes the view's grid, whoever holds it. */
+  take(): void
   openLink(uri: string): void
   close(): void
 }
@@ -64,7 +67,7 @@ export function createMobileTerminals(bridge: MobileBridge): MobileTerminals {
         return { dispose: () => { dataListeners.delete(listener) } }
       },
     }
-    // The app's terminal always has the grid it is told.
+    // The app's terminal always has the PTY's grid.
     let told = ''
     const tell = (size: { cols: number; rows: number }) => {
       const event = { kind: 'size' as const, cols: size.cols, rows: size.rows }
@@ -81,11 +84,20 @@ export function createMobileTerminals(bridge: MobileBridge): MobileTerminals {
     let ptyId: string | null = null
     let binding: TerminalBinding | null = null
     let lastState = ''
+    let wanted: { cols: number; rows: number } | null = null
+    let heldBy: TerminalHolder | null = null
+    let shown = true
+    const held = (by: TerminalHolder | null) => {
+      if (by?.name === heldBy?.name && by?.kind === heldBy?.kind) return
+      heldBy = by
+      void emit({ kind: 'held', by }).catch(() => {})
+    }
 
     const unbind = () => {
       binding?.dispose()
       binding = null
       ptyId = null
+      held(null)
     }
     const update = () => {
       if (session !== boundTo) {
@@ -111,7 +123,10 @@ export function createMobileTerminals(bridge: MobileBridge): MobileTerminals {
         id: ptyId,
         scrollback: APP_SCROLLBACK,
         onSize: tell,
+        onHeld: held,
       })
+      binding.show(shown)
+      binding.want(wanted)
     }
     const unfollow = followSession<TerminalSnapshot>(workspaceId, panelId, (next) => {
       session = next
@@ -119,10 +134,17 @@ export function createMobileTerminals(bridge: MobileBridge): MobileTerminals {
     })
 
     return {
-      input(data) { for (const listener of [...dataListeners]) listener(data) },
+      // Nothing typed reaches a program laid out for another screen.
+      input(data) { if (!heldBy) for (const listener of [...dataListeners]) listener(data) },
       fit(cols, rows) {
-        binding?.fit({ cols, rows }, true)
+        wanted = { cols, rows }
+        binding?.want(wanted)
       },
+      show(next) {
+        shown = next
+        binding?.show(next)
+      },
+      take() { binding?.take() },
       openLink(uri) {
         const target = osc8Target(uri)
         if (target) void openClickedLink(workspaceId, target, { from: panelId }).catch(() => {})

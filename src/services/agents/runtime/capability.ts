@@ -5,6 +5,7 @@ import { applyAgentPanelStatesChange, type agentsCapability, type UsageSummary, 
 import type { AgentsCore } from './core'
 import { interruptAgent, sendToAgent, startAgent, withdrawFromAgent } from './api'
 import type { AgentStarter } from './start'
+import { createConversationWindow } from './conversationWindow'
 
 export function agentsCapabilityImpl(agents: AgentsCore, starter: AgentStarter, usage: (input: UsageSummaryInput) => Promise<UsageSummary>, setup?: AgentSetupService): CapabilityImpl<typeof agentsCapability> {
   const unavailable = (): never => { throw new RpcError('rejected', 'Agent setup is unavailable.') }
@@ -16,6 +17,7 @@ export function agentsCapabilityImpl(agents: AgentsCore, starter: AgentStarter, 
     types: () => starter.types(),
     send: ({ panelId, prompt, attachments }) => sendToAgent(agents, starter, panelId, prompt, attachments),
     withdraw: ({ panelId, promptId }) => withdrawFromAgent(agents, starter, panelId, promptId),
+    preview: ({ panelId, subagentId, id }) => agents.conversations.preview(panelId, id, subagentId),
     interrupt: ({ panelId }) => interruptAgent(agents, panelId),
     inspectHooks: ({ cwd }) => agents.inspectHooks(cwd),
     panel: ({ panelId }) => agents.panel(panelId),
@@ -38,12 +40,12 @@ export function agentsCapabilityImpl(agents: AgentsCore, starter: AgentStarter, 
         sink.emit({ kind: 'change', rev: ++rev, change })
       })
     },
-    conversation({ panelId }, sink) {
+    conversation({ panelId, subagentId, latest, from }, sink) {
       let rev = 0
-      return agents.conversations.watch(panelId, (conversation, change) => {
-        if (change) sink.emit({ kind: 'change', rev: ++rev, change })
-        else sink.emit({ kind: 'snapshot', rev: rev = 0, snapshot: conversation })
-      })
+      return agents.conversations.watch(panelId, createConversationWindow({ latest, from }, {
+        snapshot: (snapshot) => sink.emit({ kind: 'snapshot', rev: rev = 0, snapshot }),
+        change: (change) => sink.emit({ kind: 'change', rev: ++rev, change }),
+      }), subagentId)
     },
   }
 }

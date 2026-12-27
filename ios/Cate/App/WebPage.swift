@@ -30,14 +30,33 @@ class WebPageController: NSObject {
 struct WebPage: UIViewRepresentable {
     @Environment(\.palette) private var palette
     let controller: WebPageController
+    /// A web page keeps the canvas every browser gives it (a page that sets no
+    /// background counts on it); a file of the workspace sits on the theme's.
+    var ownBackground = false
 
     func makeUIView(context: Context) -> WKWebView {
         let view = controller.webView
-        view.isOpaque = false
+        view.isOpaque = ownBackground
+        // The system's own edge under a header has a line.
+        view.scrollView.topEdgeEffect.isHidden = true
         return view
     }
 
     func updateUIView(_ view: WKWebView, context: Context) {
-        view.underPageBackgroundColor = UIColor(palette.canvas)
+        view.underPageBackgroundColor = ownBackground ? nil : UIColor(palette.canvas)
+    }
+}
+
+extension WKWebView {
+    /// Light or dark, by the color the page itself has at its edges.
+    var pageScheme: ColorScheme { underPageBackgroundColor.resolvedColor(with: traitCollection).scheme }
+}
+
+extension UIColor {
+    /// The scheme whose text reads on this color.
+    var scheme: ColorScheme {
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+        getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+        return 0.299 * red + 0.587 * green + 0.114 * blue > 0.5 ? .light : .dark
     }
 }

@@ -68,7 +68,7 @@ export function createResumeStamps(deps: ResumeStampsDeps): ResumeStamps {
      */
     ingest(event) {
       const { terminalId } = event
-      if (event.kind === 'session-title' || event.kind === 'input-submit') return
+      if (event.kind === 'session-title' || event.kind === 'activity' || event.kind === 'input-submit' || event.kind === 'input-cancel') return
       const st = stateFor(terminalId)
       const agent = AGENT_DEFS[event.agentId]
       if (event.kind === 'session-end') {

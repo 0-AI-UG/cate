@@ -114,19 +114,28 @@ describe('mobile agents', () => {
   it('shows no banner while the app is in front, as notifyOnlyWhenUnfocused asks', async () => {
     const t = setup({ active: true })
     cleanup = t.stopResolver
-    t.panels.emit({ kind: 'snapshot', rev: 0, snapshot: { p1: state({ status: 'waitingForInput' }) } })
+    t.panels.emit({ kind: 'snapshot', rev: 0, snapshot: { p1: state({ status: 'waitingForInput', canReceivePrompt: true }) } })
     t.notifications.emit({ kind: 'agent.needsInput', panelId: 'p1', title: 'Claude Code needs input', body: 'Waiting.' })
     await new Promise((resolve) => setTimeout(resolve, 500))
     expect(t.shown).toEqual([])
-    // What it asked for still shows on the agent.
-    expect(t.agents.agents('ws')[0]).toMatchObject({ attention: 'Waiting.' })
+    // Done, not asking: it says no more than that it waits.
+    expect(t.agents.agents('ws')[0].attention).toBeNull()
+  })
+
+  it('says what every agent that asks waits for, also one that asked before the phone was there', () => {
+    const t = setup()
+    cleanup = t.stopResolver
+    t.panels.emit({ kind: 'snapshot', rev: 0, snapshot: { p1: state({ status: 'waitingForInput' }) } })
+    expect(t.agents.agents('ws')[0]).toMatchObject({ phase: 'blocked', attention: 'Claude Code is waiting for your answer.' })
+    t.panels.emit({ kind: 'change', rev: 1, change: { p1: state({ status: 'waitingForInput', canReceivePrompt: true }) } })
+    expect(t.agents.agents('ws')[0]).toMatchObject({ phase: 'attention', attention: null })
   })
 
   it('keeps what an agent asked for while the phone is not in its workspace', async () => {
     const t = setup()
     cleanup = t.stopResolver
     t.panels.emit({ kind: 'snapshot', rev: 0, snapshot: { p1: state({ status: 'waitingForInput' }) } })
-    t.notifications.emit({ kind: 'agent.needsInput', panelId: 'p1', title: 'Claude Code needs input', body: 'Which branch?' })
+    t.notifications.emit({ kind: 'agent.needsPermission', panelId: 'p1', title: 'Claude Code needs permission', body: 'Which branch?' })
     const { since } = t.agents.agents('ws')[0]
     t.setOpen(false)
     expect(t.agents.agents('ws')).toEqual([])
@@ -154,7 +163,7 @@ describe('mobile actions', () => {
     try {
       const actions = createActionHandlers(createMobileConversations(bridge))
       await actions['agents.watch']({ viewId: 'v', workspaceId: 'ws', panelId: 'p1' })
-      expect(runtime.agents.conversation).toHaveBeenCalledWith({ panelId: 'p1' }, { resume: true })
+      expect(runtime.agents.conversation).toHaveBeenCalledWith({ panelId: 'p1', latest: 10 }, { resume: true })
       conversation.emit({ kind: 'snapshot', rev: 0, snapshot: {
         generation: 0,
         status: 'waitingForInput',
@@ -165,7 +174,7 @@ describe('mobile actions', () => {
         prompts: [],
       } })
       expect(events.at(-1)).toEqual({
-        kind: 'chat', generation: 0, loaded: true, status: 'waitingForInput', canReceivePrompt: true, queued: [], failed: [], turn: null, from: 0, earlier: false,
+        kind: 'chat', generation: 0, loaded: true, status: 'waitingForInput', canReceivePrompt: true, queued: [], failed: [], turn: null, activity: null, from: 0, earlier: false,
         items: [
           { kind: 'prompt', id: 'm0', text: 'Say hi', sent: true },
           { kind: 'reply', id: 'm1', text: 'Hi.' },
@@ -176,21 +185,21 @@ describe('mobile actions', () => {
       expect(send).toHaveBeenCalledWith({ panelId: 'p1', prompt: 'go' })
       // The runtime says it is on its way.
       conversation.emit({ kind: 'change', rev: 1, change: { prompts: [{ id: 'a', text: 'go', attachments: [], state: 'sending' }] } })
-      expect(events.at(-1)).toMatchObject({ turn: { step: null }, from: 2, items: [{ kind: 'prompt', id: 'm2', text: 'go', sent: false }] })
+      expect(events.at(-1)).toMatchObject({ turn: { state: 'sending' }, from: 2, items: [{ kind: 'prompt', id: 'm2', text: 'go', sent: false }] })
 
       // Taken, and the turn shows with the prompt: one event, the same item sent.
       conversation.emit({ kind: 'change', rev: 2, change: {
         status: 'running', canReceivePrompt: false, prompts: [], from: 2, messages: [{ role: 'user', text: 'go', createdAt: '2026-01-01T00:00:02.000Z' }],
       } })
       expect(events.at(-1)).toEqual({
-        kind: 'chat', generation: 0, loaded: true, status: 'running', canReceivePrompt: false, queued: [], failed: [], turn: { step: null }, from: 2, earlier: false,
+        kind: 'chat', generation: 0, loaded: true, status: 'running', canReceivePrompt: false, queued: [], failed: [], turn: { state: 'working' }, activity: null, from: 2, earlier: false,
         items: [{ kind: 'prompt', id: 'm2', text: 'go', sent: true }],
       })
 
-      // A step of the running turn shows at its end and as what it is doing.
+      // A step of the running turn shows at its end.
       const step = { tool: 'Bash', subject: 'npm test', at: '2026-01-01T00:00:05.000Z' }
       conversation.emit({ kind: 'change', rev: 3, change: { stepsFrom: 0, steps: [step] } })
-      expect(events.at(-1)).toMatchObject({ from: 3, items: [{ kind: 'steps', id: 's3', steps: [step], ghost: false }], turn: { step } })
+      expect(events.at(-1)).toMatchObject({ from: 3, items: [{ kind: 'steps', id: 's3', steps: [step], ghost: false }] })
 
       // Sent while it works: the runtime keeps it queued and shows it to every chat.
       await expect(actions['agents.send']({ workspaceId: 'ws', panelId: 'p1', prompt: 'later', attachments: ['/data/photo.jpg'] }))

@@ -1,6 +1,7 @@
 import type { AgentToolCall } from './hooks'
 import type { AgentId } from './registry'
-import type { AgentStatus } from './session'
+import type { AgentActivity, AgentStatus } from './session'
+import { toolName, toolSubject } from './tools'
 
 /** One visible turn of an agent conversation. Tool calls, reasoning, injected
  *  context and other machine records are deliberately not messages. */
@@ -9,6 +10,33 @@ export interface AgentConversationMessage {
   text: string
   /** ISO timestamp, when the session store records one. */
   createdAt?: string
+  /** The files that go with it and a chat previews (`previewTypeOf`), by the
+   *  ids `agents.preview` takes: an absolute path on the runtime's machine, or
+   *  the store's own id for an image pasted into the CLI. */
+  files?: string[]
+}
+
+/** An agent the panel's agent started to work for it, as its CLI recorded it.
+ *  Its own conversation is read like the panel's (`subagentId`). */
+export interface AgentSubagent {
+  /** The CLI's id for it. */
+  id: string
+  /** What it was asked to do, in a few words. */
+  title: string
+  /** Which kind of agent, as the CLI calls it. */
+  kind?: string
+  /** ISO timestamp. */
+  startedAt: string
+  /** Its record ends in a final answer, or in a stop. */
+  finished: boolean
+}
+
+/** A file of a chat, for a client that previews it. */
+export interface AgentFilePreview {
+  /** Its media type (`image/png`, `text/markdown`). */
+  type: string
+  /** Base64: an image whole, the start of a text. */
+  data: string
 }
 
 /** A tool call the agent completed, as its hooks reported it
@@ -19,6 +47,9 @@ export interface AgentStep {
   tool: string
   /** What it worked on (a command, a path, a pattern), one line. */
   subject?: string
+  /** The file it made or looked at that a chat previews: an absolute path, as
+   *  in a message's `files`. */
+  file?: string
   /** ISO timestamp, the runtime's clock. */
   at: string
 }
@@ -60,7 +91,12 @@ export interface AgentConversation {
   generation: number
   /** Null while the panel hosts no agent. */
   status: AgentStatus | null
+  /** What it does beyond that; absent while it only thinks or idles. */
+  activity?: AgentActivity | null
   canReceivePrompt: boolean
+  /** How many earlier messages were left out (`AgentConversationPart`): the
+   *  index of `messages[0]`. Absent when none were. */
+  start?: number
   messages: AgentConversationMessage[]
   /** The panel's steps in the order they came. */
   steps: AgentStep[]
@@ -68,28 +104,42 @@ export interface AgentConversation {
   stepsSince: string
   /** The prompts on their way to the agent, oldest first. */
   prompts: AgentPrompt[]
+  /** The agents it started, oldest first; absent when there are none. */
+  subagents?: AgentSubagent[]
+}
+
+/** The part of a conversation a client asks for: its `latest` messages, and
+ *  those from index `from` on when that is earlier. Without `latest`, all. */
+export interface AgentConversationPart {
+  latest?: number
+  from?: number
 }
 
 /** A change to an `AgentConversation`: the messages from index `from` on are
- *  replaced by `messages` (a reply growing, a turn appended), the steps
+ *  replaced by `messages` (a turn appended), or, with `append`, message
+ *  `from` got that text added and `messages` follow it (a reply growing; only
+ *  for a client that asked for a part). `from` counts in what the client has. The steps
  *  from `stepsFrom` on by `steps`, and the prompts all at once. */
 export interface AgentConversationChange {
   generation?: number
   status?: AgentStatus | null
+  activity?: AgentActivity | null
   canReceivePrompt?: boolean
   from?: number
+  append?: string
   messages?: AgentConversationMessage[]
   stepsFrom?: number
   steps?: AgentStep[]
   stepsSince?: string
   prompts?: AgentPrompt[]
+  subagents?: AgentSubagent[]
 }
 
 const sameMessage = (a: AgentConversationMessage, b: AgentConversationMessage): boolean =>
-  a.role === b.role && a.text === b.text && a.createdAt === b.createdAt
+  a.role === b.role && a.text === b.text && a.createdAt === b.createdAt && a.files?.join('\0') === b.files?.join('\0')
 
 const sameStep = (a: AgentStep, b: AgentStep): boolean =>
-  a.tool === b.tool && a.subject === b.subject && a.at === b.at
+  a.tool === b.tool && a.subject === b.subject && a.at === b.at && a.file === b.file
 
 /** Where `after` stops sharing `before`'s items, or null when it does not. */
 function firstChange<T>(before: readonly T[], after: readonly T[], same: (a: T, b: T) => boolean): number | null {
@@ -99,47 +149,28 @@ function firstChange<T>(before: readonly T[], after: readonly T[], same: (a: T, 
   return from < before.length || from < after.length ? from : null
 }
 
-/** Input fields that say what a tool call worked on, in the spellings the
- *  CLIs use; the first one present is the step's subject. */
-const SUBJECT_FIELDS = [
-  'command', 'cmd', 'file_path', 'filePath', 'path', 'target_file', 'pattern', 'query', 'url', 'description', 'prompt',
-] as const
-const MAX_SUBJECT = 160
-
-function subjectOf(input: unknown): string | undefined {
-  const value = typeof input === 'string' ? input : (() => {
-    if (!input || typeof input !== 'object') return undefined
-    const fields = input as Record<string, unknown>
-    for (const field of SUBJECT_FIELDS) {
-      const candidate = fields[field]
-      if (typeof candidate === 'string' && candidate.trim()) return candidate
-      if (Array.isArray(candidate) && candidate.every((part) => typeof part === 'string') && candidate.length) return candidate.join(' ')
-    }
-    return undefined
-  })()
-  const line = value?.trim().split('\n')[0]?.trim()
-  if (!line) return undefined
-  return line.length > MAX_SUBJECT ? `${line.slice(0, MAX_SUBJECT - 1)}…` : line
-}
-
 /** The step a reported tool call shows as; read the same way for every CLI.
  *  `files` are the checkout files it edited, which name it when there are
  *  any (an edit's input may be a whole patch). */
 export function agentStep(call: Pick<AgentToolCall, 'name' | 'input'>, at: string, files: readonly string[] = []): AgentStep {
-  const subject = files.length ? subjectOf(files.join(', ')) : subjectOf(call.input)
-  return { tool: call.name.trim() || 'Tool', ...(subject ? { subject } : {}), at }
+  const subject = toolSubject(files.length ? files.join(', ') : call.input)
+  return { tool: toolName(call.name), ...(subject ? { subject } : {}), at }
 }
 
 /** The change from `before` to `after`, or null when nothing changed. */
-export function diffAgentConversation(before: AgentConversation, after: AgentConversation): AgentConversationChange | null {
+export function diffAgentConversation(before: AgentConversation, after: AgentConversation, opts: { append?: boolean } = {}): AgentConversationChange | null {
   const change: AgentConversationChange = {}
   if (before.generation !== after.generation) change.generation = after.generation
   if (before.status !== after.status) change.status = after.status
+  if (JSON.stringify(before.activity ?? null) !== JSON.stringify(after.activity ?? null)) change.activity = after.activity ?? null
   if (before.canReceivePrompt !== after.canReceivePrompt) change.canReceivePrompt = after.canReceivePrompt
   const from = firstChange(before.messages, after.messages, sameMessage)
   if (from !== null) {
     change.from = from
-    change.messages = after.messages.slice(from)
+    const [old, next] = [before.messages[from], after.messages[from]]
+    const grew = opts.append && old && next && next.text.startsWith(old.text) && sameMessage({ ...old, text: next.text }, next)
+    if (grew) change.append = next.text.slice(old.text.length)
+    change.messages = after.messages.slice(grew ? from + 1 : from)
   }
   const stepsFrom = firstChange(before.steps, after.steps, sameStep)
   if (stepsFrom !== null) {
@@ -148,22 +179,29 @@ export function diffAgentConversation(before: AgentConversation, after: AgentCon
   }
   if (before.stepsSince !== after.stepsSince) change.stepsSince = after.stepsSince
   if (JSON.stringify(before.prompts) !== JSON.stringify(after.prompts)) change.prompts = after.prompts
+  if (JSON.stringify(before.subagents ?? []) !== JSON.stringify(after.subagents ?? [])) change.subagents = after.subagents ?? []
   return Object.keys(change).length > 0 ? change : null
 }
 
 export function applyAgentConversationChange(conversation: AgentConversation, change: AgentConversationChange): AgentConversation {
+  const subagents = change.subagents ?? conversation.subagents
+  const activity = change.activity !== undefined ? change.activity : conversation.activity
+  const grown = change.from !== undefined && change.append !== undefined ? conversation.messages[change.from] : undefined
   return {
     generation: change.generation ?? conversation.generation,
     status: change.status !== undefined ? change.status : conversation.status,
+    ...(activity ? { activity } : {}),
     canReceivePrompt: change.canReceivePrompt ?? conversation.canReceivePrompt,
+    ...(conversation.start ? { start: conversation.start } : {}),
     messages: change.from !== undefined
-      ? [...conversation.messages.slice(0, change.from), ...(change.messages ?? [])]
+      ? [...conversation.messages.slice(0, change.from), ...(grown ? [{ ...grown, text: grown.text + change.append }] : []), ...(change.messages ?? [])]
       : conversation.messages,
     steps: change.stepsFrom !== undefined
       ? [...conversation.steps.slice(0, change.stepsFrom), ...(change.steps ?? [])]
       : conversation.steps,
     stepsSince: change.stepsSince ?? conversation.stepsSince,
     prompts: change.prompts ?? conversation.prompts,
+    ...(subagents ? { subagents } : {}),
   }
 }
 
@@ -177,4 +215,7 @@ export interface AgentSessionLocator {
   cwd?: string
   transcriptPath?: string
   leafId?: string | null
+  /** An agent this session started whose conversation its CLI keeps inside
+   *  the session, not in one of its own. */
+  subagentId?: string
 }

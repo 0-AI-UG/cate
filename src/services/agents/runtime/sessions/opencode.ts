@@ -2,9 +2,10 @@ import { spawn } from 'node:child_process'
 import { mkdtemp, open, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import type { AgentConversationMessage } from '../../contract'
+import { fileURLToPath } from 'node:url'
+import type { AgentConversationMessage, AgentFilePreview, AgentSessionLocator, AgentSubagent } from '../../contract'
 import { recordedCost, tokenCount, totalTokens } from '../usage/records'
-import { isoTimestamp, withReadOnlySqlite } from './storeFiles'
+import { dataUrlImage, isoTimestamp, withReadOnlySqlite } from './storeFiles'
 import type { AgentSessionContext, AgentSessionStore, AgentUsage, AgentUsageRecord } from './types'
 
 function databasePath(homeDir: string): string {
@@ -35,7 +36,7 @@ async function title({ session, homeDir }: AgentSessionContext): Promise<string 
 }
 
 interface MessageRow { id: string; time_created: number; data: string }
-interface PartRow { message_id: string; data: string }
+interface PartRow { id: string; message_id: string; data: string }
 interface SessionMessageRow { type: string; time_created: number; data: string }
 
 /** Visible text of an OpenCode message: its text parts, excluding synthetic
@@ -46,6 +47,48 @@ function textFromParts(parts: Record<string, unknown>[]): string {
     .map((part) => part.text as string)
     .join('')
 }
+
+/** The images of a message: its file parts, by path when they are files, else
+ *  by the part's id. */
+function imagesFromParts(parts: Record<string, unknown>[]): string[] {
+  return parts.flatMap((part) => {
+    if (part.type !== 'file' || typeof part.mime !== 'string' || !part.mime.startsWith('image/') || typeof part.url !== 'string') return []
+    if (part.url.startsWith('file://')) {
+      try { return [fileURLToPath(part.url)] } catch { return [] }
+    }
+    return dataUrlImage(part.url) ? [part.partId as string] : []
+  })
+}
+
+async function image({ homeDir, session }: AgentSessionContext, id: string): Promise<AgentFilePreview | null> {
+  return withReadOnlySqlite(databasePath(homeDir), (database) => {
+    const row = database.prepare('SELECT data FROM part WHERE id = ? AND session_id = ?').get(id, session.sessionId) as { data?: unknown } | undefined
+    return dataUrlImage(parseJson(row?.data)?.url)
+  })
+}
+
+/** OpenCode runs a subagent as a session of its own, with `parent_id`. It
+ *  ended when its last message is an answer that asks for no more tools. */
+async function subagents({ homeDir, session }: AgentSessionContext): Promise<AgentSubagent[]> {
+  return await withReadOnlySqlite(databasePath(homeDir), (database) => {
+    const last = database.prepare('SELECT data FROM message WHERE session_id = ? ORDER BY id DESC LIMIT 1')
+    const rows = database.prepare('SELECT id, title, agent, time_created FROM session WHERE parent_id = ? ORDER BY time_created, id')
+      .all(session.sessionId) as unknown as { id: string; title: string; agent: string | null; time_created: number }[]
+    return rows.map((row): AgentSubagent => {
+      const message = parseJson((last.get(row.id) as { data?: unknown } | undefined)?.data)
+      const completed = (message?.time as Record<string, unknown> | undefined)?.completed !== undefined
+      return {
+        id: row.id,
+        title: row.title.trim() || 'Agent',
+        ...(row.agent ? { kind: row.agent } : {}),
+        startedAt: isoTimestamp(row.time_created) ?? new Date(0).toISOString(),
+        finished: message?.role === 'assistant' && completed && message.finish !== 'tool-calls',
+      }
+    })
+  }) ?? []
+}
+
+const subagentSession = async (_context: AgentSessionContext, id: string): Promise<AgentSessionLocator> => ({ agentId: 'opencode', sessionId: id })
 
 /** OpenCode's newer `session_message` rows carry text directly (user) or as
  *  content parts (assistant). */
@@ -73,24 +116,26 @@ async function conversation({ session, homeDir }: AgentSessionContext): Promise<
     const rows = database.prepare('SELECT id, time_created, data FROM message WHERE session_id = ? ORDER BY id')
       .all(session.sessionId) as unknown as MessageRow[]
     if (rows.length > 0) {
-      const partRows = database.prepare('SELECT message_id, data FROM part WHERE session_id = ? ORDER BY id')
+      const partRows = database.prepare('SELECT id, message_id, data FROM part WHERE session_id = ? ORDER BY id')
         .all(session.sessionId) as unknown as PartRow[]
       const partsByMessage = new Map<string, Record<string, unknown>[]>()
       for (const row of partRows) {
         const part = parseJson(row.data)
         if (!part) continue
         const parts = partsByMessage.get(row.message_id) ?? []
-        parts.push(part)
+        parts.push({ ...part, partId: row.id })
         partsByMessage.set(row.message_id, parts)
       }
       const messages: AgentConversationMessage[] = []
       for (const row of rows) {
         const role = parseJson(row.data)?.role
         if (role !== 'user' && role !== 'assistant') continue
-        const text = textFromParts(partsByMessage.get(row.id) ?? [])
-        if (!text.trim()) continue
+        const parts = partsByMessage.get(row.id) ?? []
+        const text = textFromParts(parts)
+        const images = imagesFromParts(parts)
+        if (!text.trim() && !images.length) continue
         const createdAt = isoTimestamp(row.time_created)
-        messages.push({ role, text, ...(createdAt ? { createdAt } : {}) })
+        messages.push({ role, text, ...(createdAt ? { createdAt } : {}), ...(images.length ? { files: images } : {}) })
       }
       return messages
     }
@@ -207,4 +252,4 @@ async function relocate(sessionId: string, to: string, env: NodeJS.ProcessEnv): 
   }
 }
 
-export const openCodeSessionStore: AgentSessionStore = { title, conversation, files, relocate, usage: openCodeUsage }
+export const openCodeSessionStore: AgentSessionStore = { title, conversation, files, subagents, subagentSession, image, relocate, usage: openCodeUsage }

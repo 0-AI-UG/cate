@@ -18,12 +18,17 @@ const timeOf = (iso: string | undefined): number | null => {
   return Number.isNaN(time) ? null : time
 }
 
-export function agentStepGroups(conversation: Pick<AgentConversation, 'status' | 'messages' | 'steps' | 'stepsSince'>): AgentStepGroup[] {
-  const { messages } = conversation
+export function agentStepGroups(conversation: Pick<AgentConversation, 'status' | 'start' | 'messages' | 'steps' | 'stepsSince'>): AgentStepGroup[] {
+  const { messages, start = 0 } = conversation
   // Each turn's start: its prompt's time, or the turn before's when the
   // store did not record one.
-  const turns: Array<{ index: number; time: number }> = []
+  const turns: Array<{ index: number; time: number; ghost?: number }> = []
   let last = -Infinity
+  // The messages begin inside a turn: its prompt was left out, and its first
+  // reply here says how old it is.
+  if (start > 0 && messages[0]?.role === 'assistant') {
+    turns.push({ index: -1, time: last, ghost: timeOf(messages[0].createdAt) ?? Infinity })
+  }
   messages.forEach((message, index) => {
     if (message.role !== 'user') return
     last = Math.max(last, timeOf(message.createdAt) ?? last)
@@ -60,13 +65,13 @@ export function agentStepGroups(conversation: Pick<AgentConversation, 'status' |
     const steps = stepsOf[i]
     for (const step of steps) {
       const time = timeOf(step.at) ?? Infinity
-      const before = replies.find((reply) => reply.time > time)?.index ?? fallback
+      const before = start + (replies.find((reply) => reply.time > time)?.index ?? fallback)
       const group = groups[groups.length - 1]
       if (group && group.before === before && !group.ghost) group.steps.push(step)
       else groups.push({ before, steps: [step], ghost: false })
     }
     if (steps.length > 0) return
-    if (!running && reply >= 0 && turn.time < since - STORE_PRECISION_MS) groups.push({ before: fallback, steps: [], ghost: true })
+    if (!running && reply >= 0 && (turn.ghost ?? turn.time) < since - STORE_PRECISION_MS) groups.push({ before: start + fallback, steps: [], ghost: true })
   })
   return groups
 }

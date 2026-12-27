@@ -12,7 +12,6 @@ import { notificationSettings } from '@workspace/notifications/contract/settings
 import { terminalClientSettings, terminalSettings } from '@services/terminal/contract/settings'
 import { browserClientSettings, browserSettings } from '@services/browser/contract/settings'
 import { agentSettings } from '@services/agents/contract/settings'
-import { editorSettings } from '@panels/editor/contract/settings'
 
 export const SHARED_SETTINGS_SLICES = [
   appearanceSettings,
@@ -26,7 +25,6 @@ export const SHARED_SETTINGS_SLICES = [
   browserClientSettings,
   browserSettings,
   agentSettings,
-  editorSettings,
 ] as const
 
 type Slice = (typeof SHARED_SETTINGS_SLICES)[number]

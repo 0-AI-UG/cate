@@ -23,7 +23,7 @@
 // the cursor: a TUI still starting, or in a menu, hides it and loses what is
 // typed.
 
-import { AGENT_APPROVAL_DETECTION, AGENT_HOOK_SPECS, type AgentApprovalMode, type AgentHookEvent, type AgentId, type AgentStatus } from '../contract'
+import { AGENT_APPROVAL_DETECTION, AGENT_HOOK_SPECS, type AgentActivity, type AgentApprovalMode, type AgentHookEvent, type AgentId, type AgentStatus } from '../contract'
 
 export interface StatusSignals {
   /** The agent is present in the terminal. */
@@ -34,6 +34,8 @@ export interface StatusSignals {
   active: boolean
   /** Only 'waiting' proves that a human response is needed. */
   permission?: 'checking' | 'waiting' | null
+  /** Its context is being compacted: at work, also between turns. */
+  compacting?: boolean
   /** Present only by foreground process name: no hook has spoken for this
    *  launch, so idle vs busy is unknown. */
   processOnly?: boolean
@@ -52,7 +54,7 @@ export function resolveAgentStatus(s: StatusSignals): AgentStatus {
   if (!s.present) return 'notRunning'
   if (s.processOnly) return s.booted ? 'waitingForInput' : 'notRunning'
   if (s.permission === 'waiting') return 'waitingForInput'
-  if (s.active) return 'running'
+  if (s.active || s.compacting) return 'running'
   return 'waitingForInput'
 }
 
@@ -94,13 +96,30 @@ interface Tracker {
   /** When a CLI that reports nothing until a prompt reported its session: the
    *  prompt's turn-start follows, so it is not at its prompt. */
   sessionReportedAt?: number
+  /** The tool calls running, oldest first. */
+  tools: Map<string, { name: string; input: unknown }>
+  compacting: boolean
+  /** The turn failed or was interrupted: said before it ended, kept after. */
+  error: string | null
+  interrupted: boolean
+  /** The turn is a compaction the person asked for, and nothing else. */
+  onlyCompacts: boolean
+  /** What an unanswered permission-check asked for. */
+  asked?: string
   /** Rejects late lifecycle events from the last completed turn. */
   endedTurnId: string | null
   status: AgentStatus
 }
 
+/** `AgentActivity` as the machine knows it: a tool with its raw input. */
+export type AgentStatusActivity =
+  | Exclude<AgentActivity, { kind: 'tool' }>
+  | { kind: 'tool'; name: string; input: unknown }
+
 export interface AgentStatusMachine {
-  noteHookEvent(event: AgentHookEvent): void
+  /** True when what the agent does (`activity`) changed. */
+  noteHookEvent(event: AgentHookEvent): boolean
+  activity(terminalId: string): AgentStatusActivity | null
   /** A deliberate resume opened its exact saved session. */
   noteResumedSession(terminalId: string, agentId: AgentId): void
   clearResumeObservation(terminalId: string): void
@@ -122,9 +141,30 @@ export interface AgentStatusMachine {
 const PERMISSION_BODY_MAX = 120
 
 /** What the agent asks to do, as its hook spec extracted it. */
-function permissionBody(event: AgentHookEvent): string {
-  const text = event.permission ?? 'Waiting for your approval.'
+function permissionBody(asked: string | undefined): string {
+  const text = asked ?? 'Waiting for your approval.'
   return text.length > PERMISSION_BODY_MAX ? `${text.slice(0, PERMISSION_BODY_MAX - 1)}…` : text
+}
+
+/** What a turn did and how it ended, forgotten as the next one starts. */
+const idle = (t: Tracker): void => {
+  t.tools.clear()
+  t.compacting = false
+  t.error = null
+  t.interrupted = false
+  t.onlyCompacts = false
+}
+
+function activityOf(t: Tracker): AgentStatusActivity | null {
+  // The question is what the person sees, not what runs under it.
+  if (t.permission) return null
+  if (t.compacting || t.onlyCompacts) return { kind: 'compacting' }
+  if (t.turnActive) {
+    const tool = [...t.tools.values()].at(-1)
+    return tool ? { kind: 'tool', ...tool } : null
+  }
+  if (t.error !== null) return { kind: 'failed', message: t.error }
+  return t.interrupted ? { kind: 'interrupted' } : null
 }
 
 export function createAgentStatusMachine(onChange: (change: AgentStatusChange) => void, now: () => number = () => Date.now()): AgentStatusMachine {
@@ -143,6 +183,11 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
         activeTurnId: null,
         turnActive: false,
         permission: null,
+        tools: new Map(),
+        compacting: false,
+        error: null,
+        interrupted: false,
+        onlyCompacts: false,
         endedTurnId: null,
         status: 'notRunning',
       }
@@ -164,6 +209,7 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
       permission: t.permission === 'checking' && t.approvalMode === 'manual'
         && !!t.agentId && AGENT_APPROVAL_DETECTION[t.agentId].source === 'config'
         ? 'waiting' : t.permission,
+      compacting: t.compacting,
       processOnly: !t.lifecycleKnown && !t.resumeObserved,
       booted: booted(t),
     })
@@ -192,6 +238,148 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
     recompute(terminalId)
   }
 
+  const note = (t: Tracker, event: AgentHookEvent): void => {
+    // Metadata and delayed child or previous-session hooks cannot end or
+    // block the current turn. Session and turn starts are the identity
+    // boundaries.
+    if (event.kind !== 'session-start' && event.kind !== 'turn-start' && event.kind !== 'session-title') {
+      if (t.agentId && t.agentId !== event.agentId) return
+      if (t.sessionId && event.sessionId && t.sessionId !== event.sessionId) return
+      if (t.activeTurnId && event.turnId && t.activeTurnId !== event.turnId) return
+      if (event.turnId && event.turnId === t.endedTurnId) return
+    }
+    // Esc cancels what no hook ends; a turn's interrupt has its hook, also
+    // when the CLI compacts in a turn.
+    if (event.kind === 'input-cancel') {
+      if (!t.compacting || t.turnActive) return
+      t.compacting = false
+      t.onlyCompacts = false
+      t.interrupted = true
+      recompute(event.terminalId)
+      return
+    }
+    t.agentId = event.agentId
+    t.lifecycleKnown = true
+    if (event.kind === 'session-title') return
+    const resumeChanged = t.resumeObserved === true
+    t.resumeObserved = undefined
+    const update = (attention?: AgentStatusChange['attention']) => recompute(event.terminalId, attention, resumeChanged)
+    t.sessionId ??= event.sessionId
+    t.sessionReportedAt = undefined
+    // What the turn does, ahead of the edge it may bring with it.
+    if (event.kind === 'turn-start') {
+      // A CLI may say again that a running turn runs.
+      if (!t.turnActive) idle(t)
+    } else if (event.kind === 'turn-resume' || event.kind === 'permission-wait') {
+      t.error = null
+      t.interrupted = false
+    }
+    if (event.tool) {
+      t.onlyCompacts = false
+      if (event.tool.done) t.tools.delete(event.tool.id)
+      else t.tools.set(event.tool.id, { name: event.tool.name, input: event.tool.input })
+    }
+    // A new compaction: how what came before it ended is old news.
+    if (event.compacting) {
+      t.error = null
+      t.interrupted = false
+      if (!t.turnActive) t.onlyCompacts = true
+    }
+    if (event.compacting !== undefined) t.compacting = event.compacting
+    if (event.compactionError !== undefined && t.compacting) {
+      t.compacting = false
+      t.onlyCompacts = false
+      t.error = event.compactionError
+    }
+    if (event.error !== undefined) t.error = event.error
+    if (event.interrupted) t.interrupted = true
+    switch (event.kind) {
+      case 'activity':
+        // Over with it, unless the CLI runs it as a turn, which ends itself.
+        if (event.compacting === false && !t.turnActive) t.onlyCompacts = false
+        recompute(event.terminalId)
+        break
+      case 'input-submit':
+        inputSubmitted(event.terminalId)
+        if (resumeChanged) update()
+        break
+      case 'turn-start':
+        t.sessionId = event.sessionId
+        t.activeTurnId = event.turnId ?? null
+        t.endedTurnId = null
+        t.turnActive = true
+        t.permission = null
+        update()
+        break
+      case 'turn-resume':
+        t.turnActive = true
+        t.activeTurnId ??= event.turnId ?? null
+        t.permission = null
+        update()
+        break
+      case 'turn-end': {
+        // Also lands after a denied permission: the status already waits
+        // then, so the transition gate swallows a second notification.
+        t.endedTurnId = event.turnId ?? t.activeTurnId
+        t.activeTurnId = null
+        t.turnActive = false
+        t.permission = null
+        t.tools.clear()
+        t.compacting = false
+        // An interrupted turn is silent: the user is already at the terminal.
+        // So is a compaction: no work of the agent's finished.
+        const silent = event.silent || t.interrupted || t.onlyCompacts
+        t.onlyCompacts = false
+        update(silent ? undefined : {})
+        break
+      }
+      case 'session-end':
+        t.activeTurnId = null
+        t.turnActive = false
+        t.permission = null
+        idle(t)
+        update()
+        break
+      case 'session-start':
+        // Codex defers SessionStart until the first prompt and posts it
+        // separately from UserPromptSubmit. If the prompt won that race, a
+        // SessionStart of the same session only confirms identity.
+        if (t.sessionId === event.sessionId && t.turnActive) break
+        if (!AGENT_HOOK_SPECS[event.agentId].reportsAtLaunch) t.sessionReportedAt = now()
+        if (t.sessionId !== event.sessionId) {
+          t.endedTurnId = null
+          idle(t)
+        }
+        t.tools.clear()
+        t.sessionId = event.sessionId
+        t.activeTurnId = null
+        t.turnActive = false
+        t.permission = null
+        update()
+        break
+      case 'permission-check':
+        // Keep the turn busy, also when the approval hook is the first
+        // event seen. Never downgrade a confirmed human wait to an ambiguous
+        // check (parallel tool calls can emit both).
+        t.turnActive = true
+        t.activeTurnId ??= event.turnId ?? null
+        if (t.permission !== 'waiting') t.permission = 'checking'
+        t.approvalMode = event.approvalMode
+        t.asked = event.permission
+        update({ permission: permissionBody(event.permission) })
+        break
+      case 'permission-wait': {
+        t.turnActive = true
+        t.activeTurnId ??= event.turnId ?? null
+        // It may confirm a check, which said what for in the words of the call.
+        const asked = t.permission === 'checking' ? t.asked ?? event.permission : event.permission
+        t.permission = 'waiting'
+        update({ permission: permissionBody(asked) })
+        break
+      }
+    }
+  }
+
   return {
     noteResumedSession(terminalId, agentId) {
       const t = trackers.get(terminalId)
@@ -208,89 +396,14 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
     resumeObserved: (terminalId) => trackers.get(terminalId)?.resumeObserved === true,
     noteHookEvent(event) {
       const t = trackerFor(event.terminalId)
-      // Metadata and delayed child or previous-session hooks cannot end or
-      // block the current turn. Session and turn starts are the identity
-      // boundaries.
-      if (event.kind !== 'session-start' && event.kind !== 'turn-start' && event.kind !== 'session-title') {
-        if (t.agentId && t.agentId !== event.agentId) return
-        if (t.sessionId && event.sessionId && t.sessionId !== event.sessionId) return
-        if (t.activeTurnId && event.turnId && t.activeTurnId !== event.turnId) return
-        if (event.turnId && event.turnId === t.endedTurnId) return
-      }
-      t.agentId = event.agentId
-      t.lifecycleKnown = true
-      if (event.kind === 'session-title') return
-      const resumeChanged = t.resumeObserved === true
-      t.resumeObserved = undefined
-      const update = (attention?: AgentStatusChange['attention']) => recompute(event.terminalId, attention, resumeChanged)
-      t.sessionId ??= event.sessionId
-      t.sessionReportedAt = undefined
-      switch (event.kind) {
-        case 'input-submit':
-          inputSubmitted(event.terminalId)
-          if (resumeChanged) update()
-          break
-        case 'turn-start':
-          t.sessionId = event.sessionId
-          t.activeTurnId = event.turnId ?? null
-          t.endedTurnId = null
-          t.turnActive = true
-          t.permission = null
-          update()
-          break
-        case 'turn-resume':
-          t.turnActive = true
-          t.activeTurnId ??= event.turnId ?? null
-          t.permission = null
-          update()
-          break
-        case 'turn-end':
-          // Also lands after a denied permission: the status already waits
-          // then, so the transition gate swallows a second notification.
-          t.endedTurnId = event.turnId ?? t.activeTurnId
-          t.activeTurnId = null
-          t.turnActive = false
-          t.permission = null
-          // A turn-end recovered from a user interrupt is silent: the user is
-          // already at the terminal.
-          update(event.interrupted ? undefined : {})
-          break
-        case 'session-end':
-          t.activeTurnId = null
-          t.turnActive = false
-          t.permission = null
-          update()
-          break
-        case 'session-start':
-          // Codex defers SessionStart until the first prompt and posts it
-          // separately from UserPromptSubmit. If the prompt won that race, a
-          // SessionStart of the same session only confirms identity.
-          if (t.sessionId === event.sessionId && t.turnActive) break
-          if (!AGENT_HOOK_SPECS[event.agentId].reportsAtLaunch) t.sessionReportedAt = now()
-          if (t.sessionId !== event.sessionId) t.endedTurnId = null
-          t.sessionId = event.sessionId
-          t.activeTurnId = null
-          t.turnActive = false
-          t.permission = null
-          update()
-          break
-        case 'permission-check':
-          // Keep the turn busy, also when the approval hook is the first
-          // event seen. Never downgrade a confirmed human wait to an ambiguous
-          // check (parallel tool calls can emit both).
-          t.turnActive = true
-          t.activeTurnId ??= event.turnId ?? null
-          if (t.permission !== 'waiting') t.permission = 'checking'
-          t.approvalMode = event.approvalMode
-          update({ permission: permissionBody(event) })
-          break
-        case 'permission-wait':
-          t.turnActive = true
-          t.activeTurnId ??= event.turnId ?? null
-          t.permission = 'waiting'
-          update({ permission: permissionBody(event) })
-          break
-      }
+      const before = JSON.stringify(activityOf(t))
+      note(t, event)
+      return JSON.stringify(activityOf(t)) !== before
+    },
+
+    activity: (terminalId) => {
+      const t = trackers.get(terminalId)
+      return t ? activityOf(t) : null
     },
 
     notePresence(terminalId, present, processOnly, agentId, bootsSilently = false, readsInput = true) {
@@ -316,6 +429,7 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
         t.sessionId = null
         t.turnActive = false
         t.permission = null
+        idle(t)
       }
       recompute(terminalId, undefined, resumeChanged)
       // Kept through the recompute so the finished edge still names the agent.
@@ -328,7 +442,7 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
 
     canReceivePrompt(terminalId) {
       const t = trackers.get(terminalId)
-      if (!t?.present || t.turnActive || t.permission) return false
+      if (!t?.present || t.turnActive || t.permission || t.compacting) return false
       if (t.sessionReportedAt !== undefined && now() - t.sessionReportedAt < AGENT_BOOT_MS) return false
       return t.lifecycleKnown || booted(t)
     },

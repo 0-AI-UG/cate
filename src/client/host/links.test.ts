@@ -158,7 +158,7 @@ describe('openClickedLink', () => {
     installLinkSettings(settings)
     const ui = installMockClientUi({ promptLinkOpen: vi.fn(async () => 'cancel' as const) })
     const w = attach()
-    expect(await openClickedLink('w', url, { from: 't1' })).toBe(false)
+    expect(await openClickedLink('w', url, { from: 't1' })).toBeNull()
     expect(newOf(w, 'browser')).toEqual([])
     await openClickedLink('w', { kind: 'url', url: 'http://localhost:3000' }, { from: 't1' })
     await openClickedLink('w', { kind: 'file', path: '/repo/a.ts' }, { from: 't1' })

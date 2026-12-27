@@ -1,11 +1,12 @@
 // Binds an xterm to a runtime terminal: attach, write the serialized screen,
-// then the live output, and send keystrokes, visibility and fits back. The
+// then the live output, send keystrokes, visibility and fits back, and keep
+// the PTY sized for this view while no other screen holds it. The
 // view owns everything else (links, search, keymaps, clipboard, rendering).
 // Output is acknowledged once xterm has parsed it, so a slow view slows the
 // stream instead of piling bytes up in memory.
 
 import type { CapabilityProxy, Subscription } from '@kernel/rpc/contract'
-import type { AttachEnd, AttachEvent, processCapability } from '../contract'
+import type { AttachEnd, AttachEvent, processCapability, TerminalHolder } from '../contract'
 
 // xterm 5.5 keeps a UTF-32 scratch buffer sized to its largest write. Bound
 // each parser input so a large attach snapshot doesn't permanently grow it.
@@ -43,9 +44,11 @@ export interface BindTerminalOptions {
   /** The most scrollback lines this view keeps; the attach's screen carries
    *  no more. Default: all of it. */
   scrollback?: number
-  /** The grid the output is for (this view's once it fitted one, else the
-   *  PTY's): before the screen is written, and on every change. */
+  /** The PTY's grid: before the screen is written, and on every change. */
   onSize?: (size: { cols: number; rows: number }) => void
+  /** Another screen holds the PTY at a size this one cannot show as its own:
+   *  its device, or null once that is over. */
+  onHeld?: (holder: TerminalHolder | null) => void
   /** The PTY exited; the screen stays. */
   onExit?: (code: number) => void
   /** The attach failed (the terminal is gone, the connection refused). */
@@ -58,9 +61,11 @@ export interface BindTerminalOptions {
 export interface TerminalBinding {
   /** This viewer's id once attached. */
   readonly viewer: string | null
-  /** Tells the grid this view holds: it is shown the program at that grid.
-   *  The PTY takes it while this view owns it, which `take` asks for. */
-  fit(size: { cols: number; rows: number }, take?: boolean): void
+  /** The grid this view would show as its own. The PTY takes it while no
+   *  other screen on screen holds it; null asks for nothing. */
+  want(size: { cols: number; rows: number } | null): void
+  /** The person uses the terminal here: the PTY takes this view's grid. */
+  take(): void
   /** Whether the xterm is on screen. Off screen it stays current. */
   show(shown: boolean): void
   dispose(): void
@@ -73,14 +78,24 @@ export function bindTerminal(options: BindTerminalOptions): TerminalBinding {
   let sub: Subscription<AttachEvent, AttachEnd> | null = null
   let disposed = false
   let shown = true
-  /** The grid to tell each new attach. */
   let wanted: { cols: number; rows: number } | null = null
+  let pty: { cols: number; rows: number; holder: TerminalHolder | null; mine: boolean } | null = null
+  let held: TerminalHolder | null = null
 
-  const tellFit = (take: boolean): void => {
+  const fit = (take: boolean): void => {
     if (viewer && wanted) proc.fit({ id, viewer, cols: wanted.cols, rows: wanted.rows, ...(take ? { take } : {}) }).catch(() => {})
   }
-  /** A take asked for before the attach answered. */
-  let taking = false
+
+  /** Claims a free PTY, and says whether another screen's size is in the way. */
+  const settle = (): void => {
+    if (disposed || !viewer || !pty) return
+    const same = !wanted || (wanted.cols === pty.cols && wanted.rows === pty.rows)
+    if (shown && wanted && !pty.holder && (!pty.mine || !same)) fit(false)
+    const next = same ? null : pty.holder
+    if (next?.name === held?.name && next?.kind === held?.kind) return
+    held = next
+    options.onHeld?.(next)
+  }
 
   const tellShown = (): void => { if (viewer) proc.show({ id, viewer, shown }).catch(() => {}) }
 
@@ -95,13 +110,15 @@ export function bindTerminal(options: BindTerminalOptions): TerminalBinding {
         viewer = event.viewer
         // A new attach counts as on screen.
         if (!shown) tellShown()
-        tellFit(taking)
-        taking = false
         options.onSize?.({ cols: event.cols, rows: event.rows })
         terminal.reset()
         if (event.data) writeTerminal(terminal, event.data)
+        pty = event
+        settle()
       } else if (event.kind === 'size') {
         options.onSize?.({ cols: event.cols, rows: event.rows })
+        pty = event
+        settle()
       } else if (event.kind === 'exit') {
         options.onExit?.(event.code)
       }
@@ -131,16 +148,19 @@ export function bindTerminal(options: BindTerminalOptions): TerminalBinding {
 
   return {
     get viewer() { return viewer },
-    fit(size, take = false) {
-      if (disposed) return
-      wanted = { cols: size.cols, rows: size.rows }
-      if (!viewer) taking ||= take
-      tellFit(take)
+    want(size) {
+      if (disposed || (size?.cols === wanted?.cols && size?.rows === wanted?.rows)) return
+      wanted = size
+      settle()
+    },
+    take() {
+      if (!disposed) fit(true)
     },
     show(next) {
       if (disposed || shown === next) return
       shown = next
       tellShown()
+      settle()
     },
     dispose() {
       if (disposed) return

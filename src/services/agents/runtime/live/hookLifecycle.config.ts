@@ -12,7 +12,7 @@ export const CONVERSATION_RESET_COMMANDS: Record<AgentId, string> = {
 export const NATIVE_HOOK_KINDS: Record<string, AgentHookEventKind | 'stored-edit'> = {
   session_start: 'session-start', session_shutdown: 'session-end', session_tree: 'session-start', session_info_changed: 'session-start',
   session_before_compact: 'turn-start', session_compact: 'turn-end', session_compact_failed: 'turn-end',
-  before_agent_start: 'turn-start', agent_settled: 'turn-end', ui_prompt_start: 'permission-wait', ui_prompt_end: 'turn-resume', tool_execution_end: 'turn-resume',
+  before_agent_start: 'turn-start', agent_settled: 'turn-end', ui_prompt_start: 'permission-wait', ui_prompt_end: 'turn-resume', tool_execution_end: 'turn-resume', tool_execution_start: 'activity',
   SessionStart: 'session-start',
   'session.created': 'session-start',
   UserPromptSubmit: 'turn-start',
@@ -22,6 +22,8 @@ export const NATIVE_HOOK_KINDS: Record<string, AgentHookEventKind | 'stored-edit
   PermissionDenied: 'turn-resume',
   'permission.replied': 'turn-resume',
   Stop: 'turn-end', StopFailure: 'turn-end', Interrupt: 'turn-end',
+  PreCompact: 'activity', PostCompact: 'activity', 'session.error': 'activity', 'session.compacted': 'activity',
+  'question.asked': 'permission-wait', 'question.replied': 'turn-resume', 'question.rejected': 'turn-resume',
   SessionEnd: 'session-end',
   'session.status': 'turn-start', // The same native event with status=idle must also end the turn.
   'message.part.updated': 'stored-edit',
@@ -34,12 +36,21 @@ export const PI_MANUAL_COMPACTION_CASES = [
   { success: false, hooks: ['session_before_compact', 'session_compact_failed'] },
 ] as const
 
+/** What only agentStates.itest.ts drives, which reads the chat against the
+ *  screen; these count for the hook coverage too. */
+export const AGENT_STATE_HOOKS: Record<AgentId, string[]> = {
+  'claude-code': ['PreCompact', 'PostCompact', 'Interrupt', 'PreToolUse', 'StopFailure'],
+  codex: ['PreCompact', 'PostCompact', 'Interrupt', 'PreToolUse'],
+  opencode: ['question.asked', 'question.replied', 'question.rejected', 'session.error', 'session.compacted'],
+  pi: ['tool_execution_start'],
+}
+
 /** Every injected native event must be exercised by a real installed CLI.
  * Adding a production hook without a scenario fails the coverage unit test. */
 export const HOOK_LIFECYCLE_CASES: Record<AgentId, Record<string, string[]>> = {
   'claude-code': {
     edit: ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Stop'],
-    interrupt: [], // Cate tails the real CLI transcript's interrupt marker.
+    interrupt: ['Interrupt'],
     resume: ['SessionStart', 'UserPromptSubmit', 'Stop'],
     'session-end': ['SessionEnd'],
     'session-reset': ['SessionEnd', 'SessionStart'],

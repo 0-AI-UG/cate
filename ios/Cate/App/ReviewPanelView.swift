@@ -289,6 +289,7 @@ private struct DiffView: View {
     let source: DiffSource
     let openFile: () -> Void
     @AppStorage(ReviewDisplay.wrap) private var wrap = false
+    @Environment(\.palette) private var palette
     @State private var diff: FileDiff?
     @State private var error: String?
     @State private var page = 0
@@ -308,6 +309,7 @@ private struct DiffView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.theme(\.canvas))
+        .headerFade(palette.canvas)
         .navigationTitle((path as NSString).lastPathComponent)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -330,7 +332,11 @@ private struct DiffView: View {
                     Text("\(page + 1) / \(diff.pageCount)").font(.caption)
                     Spacer()
                     Button("Next") { page += 1 }.disabled(page + 1 >= diff.pageCount)
-                }.padding().background(.regularMaterial)
+                }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 12)
+                .glassEffect(.regular, in: .capsule)
+                .padding(.horizontal, 16)
             }
         }
         .task(id: page) { await load() }

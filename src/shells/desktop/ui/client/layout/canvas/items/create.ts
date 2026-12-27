@@ -2,11 +2,11 @@
 // menu opened, else where the person places them, as a panel, straight into
 // editing their text; skills where they are dropped.
 
-import { createAreaAt, createNote, placeSkill } from '@client/host'
+import { createAreaAt, createNote, giveSkill, placeSkill } from '@client/host'
 import { documentStoreFor } from '@client/document'
 import { ensureSkill, type PickedSkill } from '@workspace/skills/client'
 import { snapToGrid, type Point } from '@workspace/canvas/contract'
-import { growthChanges, newAreaRect, SKILL_SIZE, spotFor, type CanvasItemKind, type CanvasSkillId, type RelationEnd } from '@workspace/document/contract'
+import { newAreaRect, type CanvasItemKind, type CanvasSkillId, type RelationEnd } from '@workspace/document/contract'
 import type { CanvasViewStore } from '../store'
 import { selectionSize, type SelectionState } from '../selection'
 import { editItem } from './gesture'
@@ -81,12 +81,9 @@ export function addCanvasArea(workspaceId: string, canvasId: string, store: Canv
  *  to it and clear of what is there; on another skill, into its list. `from`
  *  is the list it was dragged out of. */
 export function dropCanvasSkill(workspaceId: string, canvasId: string, skill: PickedSkill, at: { point: Point; end?: RelationEnd }, from?: CanvasSkillId): boolean {
-  const doc = documentStoreFor(workspaceId)?.getSnapshot()
-  const canvas = doc?.canvases[canvasId]
-  if (!doc || !canvas || !ensureSkill(workspaceId, skill)) return false
+  if (!documentStoreFor(workspaceId)?.getSnapshot().canvases[canvasId] || !ensureSkill(workspaceId, skill)) return false
   const to = at.end
   if (!to) return placeSkill(workspaceId, canvasId, skill.name, { point: at.point }, from)
   if (to.kind === 'skill') return placeSkill(workspaceId, canvasId, skill.name, { into: to.id }, from)
-  const spot = spotFor(doc, canvas, { kind: 'skill' }, SKILL_SIZE, [to])
-  return placeSkill(workspaceId, canvasId, skill.name, { point: spot.point, to, room: growthChanges(canvas, spot.grows) }, from)
+  return giveSkill(workspaceId, canvasId, skill.name, to, from)
 }

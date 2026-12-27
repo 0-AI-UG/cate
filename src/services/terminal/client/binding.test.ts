@@ -19,7 +19,7 @@ function transport() {
     fit: async () => {},
     show: async () => {},
   }
-  return { proc, ack, screen: (data: string) => event({ kind: 'screen', viewer: 'v1', data, cols: 80, rows: 24 }), live: (data: Uint8Array) => bytes(data) }
+  return { proc, ack, screen: (data: string) => event({ kind: 'screen', viewer: 'v1', data, cols: 80, rows: 24, holder: null, mine: false }), live: (data: Uint8Array) => bytes(data) }
 }
 
 const flushed = (term: Terminal) => new Promise<void>(resolve => term.write('', resolve))
@@ -69,37 +69,5 @@ describe('terminal binding parser chunks', () => {
       callbacks.at(-1)!()
       expect(t.ack).toHaveBeenLastCalledWith(0)
     } finally { binding.dispose() }
-  })
-})
-
-describe('terminal binding grid', () => {
-  it('tells a new attach the grid fitted before it answered, and each one after it', async () => {
-    const fits: unknown[] = []
-    const attaches: Array<{ screen(viewer: string): void; end(): void }> = []
-    const proc: ProcessProxy = {
-      attach: () => {
-        let event!: (event: AttachEvent) => void
-        let end!: (end: { reason: 'lagged' }) => void
-        attaches.push({ screen: (viewer) => event({ kind: 'screen', viewer, data: '', cols: 80, rows: 24 }), end: () => end({ reason: 'lagged' }) })
-        return {
-          onEvent: (fn: typeof event) => { event = fn },
-          onBytes: () => {},
-          done: new Promise((resolve) => { end = resolve }),
-          ack: () => {}, cancel: () => {}, write: () => {},
-        } as unknown as ReturnType<ProcessProxy['attach']>
-      },
-      fit: async (params) => { fits.push(params) },
-      show: async () => {},
-    }
-    const binding = bindTerminal({ terminal: { write: () => {}, reset: () => {}, onData: () => ({ dispose() {} }) }, process: proc, id: 'p' })
-    binding.fit({ cols: 46, rows: 20 }, true)
-    expect(fits).toEqual([])
-    attaches[0].screen('v1')
-    expect(fits).toEqual([{ id: 'p', viewer: 'v1', cols: 46, rows: 20, take: true }])
-    attaches[0].end()
-    await vi.waitFor(() => expect(attaches).toHaveLength(2))
-    attaches[1].screen('v2')
-    expect(fits.at(-1)).toEqual({ id: 'p', viewer: 'v2', cols: 46, rows: 20 })
-    binding.dispose()
   })
 })

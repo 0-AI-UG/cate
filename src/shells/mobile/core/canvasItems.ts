@@ -2,14 +2,15 @@
 // and skills as the app draws them, and the core API that edits them with the
 // shared edits of `client/host` on the document mirror.
 
-import { createArea, createNote, moveArea, removeArea, removeNote, removeSkill, sendNoteToAgent, updateArea, updateNote, updateSkill } from '@client/host'
+import { createAreaAt, createNote, moveArea, removeArea, removeNote, removeSkill, sendNoteToAgent, updateArea, updateNote, updateSkill } from '@client/host'
 import { openAreaChanges } from '@panels/review/client'
 import { documentStoreFor } from '@client/document'
-import { largestFirst, originCentredOn, snapToGrid } from '@workspace/canvas/contract'
-import { AREA_SIZE, NOTE_SIZE, itemColorKey, areaHoldings, areaWorktree, notePanels, type CanvasItemKind, type CanvasModel, type WorkspaceDocument } from '@workspace/document/contract'
+import { largestFirst } from '@workspace/canvas/contract'
+import { itemColorKey, areaHoldings, areaWorktree, notePanels, type CanvasItemKind, type CanvasModel, type WorkspaceDocument } from '@workspace/document/contract'
 import type { Theme } from '@kernel/interaction/contract'
 import { worktreeColor } from '@workspace/repository/contract'
 import type { MobileCanvasArea, MobileCanvasNote, MobileCanvasSkill, MobileCoreMethods } from '../contract'
+import { atSpot } from './placement'
 import { colorHex } from './theme'
 
 type Handlers<M extends keyof MobileCoreMethods> = {
@@ -62,8 +63,9 @@ export function canvasItemsOf(doc: WorkspaceDocument, canvas: CanvasModel, theme
 
 export function createCanvasItemHandlers(): Handlers<CanvasItemMethod> {
   return {
-    async 'canvas.addNote'({ workspaceId, canvasId, center, text }) {
-      return createNote(workspaceId, canvasId, snapToGrid(originCentredOn(center, NOTE_SIZE)), text)
+    async 'canvas.addNote'({ workspaceId, placement, text }) {
+      const { spot } = placement
+      return spot ? atSpot(workspaceId, { ...placement, spot }, (at) => createNote(workspaceId, at.canvasId, at.rect.origin, text)) : null
     },
     async 'canvas.updateNote'({ workspaceId, canvasId, noteId, text, origin }) {
       const note = documentStoreFor(workspaceId)?.getSnapshot().canvases[canvasId]?.notes[noteId]
@@ -87,13 +89,15 @@ export function createCanvasItemHandlers(): Handlers<CanvasItemMethod> {
     async 'canvas.removeSkill'({ workspaceId, canvasId, skillId }) {
       return removeSkill(workspaceId, canvasId, skillId)
     },
-    async 'canvas.addArea'({ workspaceId, canvasId, center, around }) {
-      return createArea(workspaceId, canvasId, snapToGrid(originCentredOn(center, AREA_SIZE)), around)
+    async 'canvas.addArea'({ workspaceId, placement }) {
+      const { spot } = placement
+      return spot ? atSpot(workspaceId, { ...placement, spot }, (at) => createAreaAt(workspaceId, at.canvasId, at.rect)) : null
     },
-    async 'canvas.updateArea'({ workspaceId, canvasId, areaId, title, worktreeId }) {
+    async 'canvas.updateArea'({ workspaceId, canvasId, areaId, title, worktreeId, rect }) {
       return updateArea(workspaceId, canvasId, areaId, {
         ...(title !== undefined ? { title } : {}),
         ...(worktreeId !== undefined ? { worktreeId } : {}),
+        ...(rect ? { rect: { origin: { x: rect.x, y: rect.y }, size: { width: rect.width, height: rect.height } } } : {}),
       })
     },
     async 'canvas.moveArea'({ workspaceId, canvasId, areaId, origin }) {

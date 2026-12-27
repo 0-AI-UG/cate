@@ -53,7 +53,7 @@ beforeEach(() => {
     send: async () => ({ ok: true }),
     interrupt: async () => ({ ok: true }),
     conversation: async () => null,
-    conversationStamp: async () => null,
+    conversationStamp: async () => null, subagents: async () => [], image: async () => null,
     onStep: () => () => {},
     onConversationReset: () => () => {},
     notePromptsPending: () => {},

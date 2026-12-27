@@ -6,12 +6,12 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Terminal } from '@xterm/headless'
-import { createMemoryPortPair, isRpcError, RpcError, type ChannelEvent } from '@kernel/rpc/contract'
+import { createMemoryPortPair, isRpcError, RpcError, type ChannelEvent, type DeviceInfo } from '@kernel/rpc/contract'
 import { RpcServer } from '@kernel/rpc/runtime'
 import { RpcClient, createCapabilityProxy } from '@kernel/rpc/client'
 import { createLogger } from '@kernel/log/contract'
 import { createLifecycleBus } from '@kernel/lifecycle/contract'
-import { processCapability, applyStatusChange, type TerminalStatuses, type TerminalStatusChange } from './contract'
+import { processCapability, applyStatusChange, type TerminalHolder, type TerminalStatuses, type TerminalStatusChange } from './contract'
 import {
   createCateCliRuntime,
   createTerminalService,
@@ -27,27 +27,18 @@ import { bindTerminal, type TerminalBinding } from './client'
 class FakePty implements PtyProcess {
   static nextPid = 1000
   readonly pid = FakePty.nextPid++
+  readonly process = 'zsh'
   written: string[] = []
   sizes: Array<[number, number]> = []
   paused = false
   killed = false
-  /** The program in the foreground, as node-pty names it. */
-  private program = 'zsh'
-  looks = 0
-  get process() { this.looks++; return this.program }
-  set process(name: string) { this.program = name }
-  /** What the program does about a new size, a moment after it. */
-  onResize: ((cols: number, rows: number) => void) | null = null
   private dataListeners: Array<(d: string) => void> = []
   private exitListeners: Array<(e: { exitCode: number }) => void> = []
   constructor(readonly file: string, readonly args: string[], readonly options: Parameters<PtySpawner>[2]) {}
   onData(l: (d: string) => void) { this.dataListeners.push(l) }
   onExit(l: (e: { exitCode: number }) => void) { this.exitListeners.push(l) }
   write(data: string) { this.written.push(data) }
-  resize(cols: number, rows: number) {
-    this.sizes.push([cols, rows])
-    setTimeout(() => this.onResize?.(cols, rows), 1)
-  }
+  resize(cols: number, rows: number) { this.sizes.push([cols, rows]) }
   kill() { this.killed = true; this.exit(0) }
   pause() { this.paused = true }
   resume() { this.paused = false }
@@ -94,17 +85,16 @@ function setup(overrides: Partial<TerminalServiceDeps> = {}) {
       return pty
     },
     resolveShell: () => ({ path: '/bin/zsh', args: ['-l'] }),
-    viewTiming: { settleMs: 20, quietMs: 10, maxMs: 200, intervalMs: 40, typingMs: 150, restMs: 80 },
     ...overrides,
   })
   services.push(service)
   const server = new RpcServer({ version: '1.0.0', lifecycle: createLifecycleBus() })
   server.register(processCapability, processCapabilityImpl(service))
   let clients = 0
-  const connect = async () => {
+  const connect = async (device: DeviceInfo = { name: 'test', publicKey: 'fp' }) => {
     const client = new RpcClient({
       version: '1.0.0',
-      identity: { client: { clientId: `c${++clients}`, device: { name: 'test', publicKey: 'fp' }, features: [] } },
+      identity: { client: { clientId: `c${++clients}`, device, features: [] } },
     })
     const [serverPort, clientPort] = createMemoryPortPair()
     server.serve(serverPort)
@@ -248,26 +238,114 @@ describe('terminal service', () => {
     vb.binding.dispose()
   })
 
-  it('sizes the PTY only on a fit, and tells a viewer that never fitted', async () => {
-    const { ptys, connect } = setup()
-    const a = await connect()
-    const b = await connect()
-    const { id } = await a.spawn({ cols: 80, rows: 24 })
-    const va = await viewer(a, id, 100, 30)
-    let size = { cols: 0, rows: 0 }
-    const termB = new Terminal({ cols: 120, rows: 20, allowProposedApi: true })
-    const vb = bindTerminal({ terminal: termB, process: b, id, onSize: (next) => { size = next } })
-    // Attaching keeps the PTY's grid, whatever the viewer's.
-    await until(() => size.cols === 80)
-    expect(size).toEqual({ cols: 80, rows: 24 })
-    expect(ptys[0].sizes).toEqual([])
-    va.binding.fit({ cols: 100, rows: 30 })
-    await until(() => size.cols === 100)
-    expect(ptys[0].sizes).toEqual([[100, 30]])
-    expect(size).toEqual({ cols: 100, rows: 30 })
-    await expect(a.fit({ id, viewer: va.binding.viewer!, cols: 0, rows: 25 })).rejects.toThrow()
-    va.binding.dispose()
-    vb.dispose()
+  describe('one size for several screens', () => {
+    /** Two screens of different sizes on one PTY, as the views see it. */
+    async function screens() {
+      const context = setup()
+      const id = (await (await context.connect()).spawn({ cols: 80, rows: 24 })).id
+      const open = async (device?: DeviceInfo) => {
+        const state = { size: '', heldBy: null as TerminalHolder | null }
+        const term = new Terminal({ cols: 80, rows: 24, allowProposedApi: true })
+        const binding = bindTerminal({
+          terminal: term, process: await context.connect(device), id,
+          onSize: ({ cols, rows }) => { state.size = `${cols}x${rows}` },
+          onHeld: (holder) => { state.heldBy = holder },
+        })
+        await until(() => binding.viewer !== null)
+        const want = (cols: number, rows: number) => binding.want({ cols, rows })
+        return { state, binding, want }
+      }
+      const sizes = () => context.ptys[0].sizes.map(([cols, rows]) => `${cols}x${rows}`)
+      /** Everything sent before this has been served: one connection keeps its order. */
+      const probe = await context.connect()
+      const settle = async () => { for (let i = 0; i < 3; i++) await probe.read({ id }) }
+      return { ...context, id, open, sizes, settle }
+    }
+
+    it('names the holding device and says whether it is a phone', async () => {
+      const { open } = await screens()
+      const phone = await open({ name: 'Pocket', publicKey: 'fp2', kind: 'phone' })
+      phone.want(46, 70)
+      await until(() => phone.state.size === '46x70')
+      const desk = await open({ name: 'Desk', publicKey: 'fp3' })
+      desk.want(100, 30)
+      await until(() => desk.state.heldBy !== null)
+      expect(desk.state.heldBy).toEqual({ name: 'Pocket', kind: 'phone' })
+    })
+
+    it('gives a screen alone on it the size it wants', async () => {
+      const { open, sizes, settle } = await screens()
+      const desk = await open()
+      desk.want(100, 30)
+      await until(() => desk.state.size === '100x30')
+      expect(sizes()).toEqual(['100x30'])
+    })
+
+    it('leaves it with the screen that holds it, and tells the other who has it', async () => {
+      const { open, sizes, settle } = await screens()
+      const desk = await open()
+      desk.want(100, 30)
+      await until(() => desk.state.size === '100x30')
+      const phone = await open()
+      phone.want(46, 70)
+      await until(() => phone.state.heldBy !== null)
+      await settle()
+      expect(sizes()).toEqual(['100x30'])
+      expect(desk.state.heldBy).toBeNull()
+    })
+
+    it('moves it only when the person takes it, and the screen left behind does not take it back', async () => {
+      const { open, sizes, settle } = await screens()
+      const desk = await open()
+      desk.want(100, 30)
+      await until(() => desk.state.size === '100x30')
+      const phone = await open()
+      phone.want(46, 70)
+      await until(() => phone.state.heldBy !== null)
+      phone.binding.take()
+      await until(() => desk.state.heldBy !== null && phone.state.heldBy === null)
+      await settle()
+      expect(sizes()).toEqual(['100x30', '46x70'])
+    })
+
+    it('never gets in the way of two screens of the same size', async () => {
+      const { open, sizes, settle } = await screens()
+      const desk = await open()
+      desk.want(100, 30)
+      const other = await open()
+      other.want(100, 30)
+      await until(() => other.state.size === '100x30')
+      await settle()
+      expect([desk.state.heldBy, other.state.heldBy]).toEqual([null, null])
+      // Their shared panel resized: both want the new grid and one gives it.
+      desk.want(120, 40)
+      other.want(120, 40)
+      await until(() => desk.state.size === '120x40' && other.state.size === '120x40')
+      await until(() => desk.state.heldBy === null && other.state.heldBy === null)
+      expect(sizes()).toEqual(['100x30', '120x40'])
+    })
+
+    it('goes back to the screen still looking once the holder leaves or hides', async () => {
+      const { open, sizes, settle } = await screens()
+      const desk = await open()
+      desk.want(100, 30)
+      await until(() => desk.state.size === '100x30')
+      const phone = await open()
+      phone.want(46, 70)
+      await until(() => phone.state.heldBy !== null)
+      desk.binding.show(false)
+      await until(() => phone.state.size === '46x70' && phone.state.heldBy === null)
+      desk.binding.show(true)
+      await until(() => desk.state.heldBy !== null)
+      phone.binding.dispose()
+      await until(() => desk.state.size === '100x30' && desk.state.heldBy === null)
+      expect(sizes()).toEqual(['100x30', '46x70', '100x30'])
+    })
+
+    it('rejects a size no terminal has', async () => {
+      const { service, id } = await screens()
+      expect(() => service.fit({ id, viewer: 'v0', cols: 0, rows: 25 })).toThrow()
+    })
   })
 
   it('applies env contributors at spawn, including the cate CLI', async () => {
@@ -675,291 +753,3 @@ describe('terminal service with node-pty', () => {
 
 // Keeps the binding type in the public surface under test.
 export type { TerminalBinding }
-
-/** A program that paints its whole screen for the size it has, as agent CLIs do. */
-function painter(pty: FakePty, history = 0): { paint(cols: number, rows: number): void; extra: string[] } {
-  const extra: string[] = []
-  let grid = { cols: 80, rows: 24 }
-  const paint = (cols: number, rows: number) => {
-    grid = { cols, rows }
-    const lines = Array.from({ length: history }, (_, i) => `old ${i} at ${cols}`)
-    const shown = [...lines, `painted for ${cols}x${rows}`, ...extra]
-    // What fits below the home position scrolls the rest into scrollback.
-    pty.emit(`\x1b[H\x1b[2J${shown.join('\r\n')}`)
-  }
-  pty.process = 'agent'
-  pty.onResize = paint
-  return { paint: (cols, rows) => paint(cols, rows), extra }
-}
-
-/** A viewer with a grid of its own, typed at as its xterm would be. */
-async function sized(proc: Awaited<ReturnType<ReturnType<typeof setup>['connect']>>, id: string, cols: number, rows: number) {
-  const term = new Terminal({ cols, rows, allowProposedApi: true })
-  let size = { cols: 0, rows: 0 }
-  const binding = bindTerminal({ terminal: term, process: proc, id, onSize: (next) => { size = next; term.resize(next.cols, next.rows) } })
-  await until(() => binding.viewer !== null)
-  binding.fit({ cols, rows })
-  return { term, binding, size: () => size }
-}
-
-const settle = () => new Promise<void>((r) => setTimeout(r, 250))
-
-async function two(cols = 80) {
-  const context = setup()
-  const a = await context.connect()
-  const b = await context.connect()
-  const { id } = await a.spawn({ cols: 80, rows: 24 })
-  const desk = await sized(a, id, cols, 24)
-  await until(() => desk.size().cols === cols)
-  return { ...context, id, a, b, desk, pty: context.ptys[0] }
-}
-
-describe('terminal service: a size for every viewer', () => {
-  it('leaves the PTY to the first viewer and tells a second one its own grid', async () => {
-    const { pty, b, id, desk } = await two()
-    const phone = await sized(b, id, 46, 20)
-    await until(() => phone.size().cols === 46)
-    expect(phone.size()).toEqual({ cols: 46, rows: 20 })
-    expect(desk.size()).toEqual({ cols: 80, rows: 24 })
-    expect(pty.sizes).toEqual([])
-  })
-
-  it('gives the PTY to whoever types, and the others their own grid', async () => {
-    const { pty, b, id, desk } = await two()
-    const phone = await sized(b, id, 46, 20)
-    await until(() => phone.size().cols === 46)
-    phone.term.input('ls')
-    await until(() => pty.written.join('') === 'ls')
-    expect(pty.sizes).toEqual([[46, 20]])
-    expect(desk.size()).toEqual({ cols: 80, rows: 24 })
-    desk.term.input('x')
-    await until(() => pty.sizes.at(-1)?.[0] === 80)
-  })
-
-  it('gives the PTY to a viewer that asks for it', async () => {
-    const { pty, b, id } = await two()
-    const phone = await sized(b, id, 46, 20)
-    await until(() => phone.size().cols === 46)
-    phone.binding.fit({ cols: 46, rows: 20 }, true)
-    await until(() => pty.sizes.at(-1)?.[0] === 46)
-  })
-
-  it('does not take focus, mouse movement or a query answer for typing', async () => {
-    const { pty, b, id } = await two()
-    const phone = await sized(b, id, 46, 20)
-    await until(() => phone.size().cols === 46)
-    for (const report of ['\x1b[I', '\x1b[O', '\x1b[<35;4;2M', '\x1b[12;3R', '\x1b[?62c']) phone.term.input(report)
-    await until(() => pty.written.length === 5)
-    expect(pty.sizes).toEqual([])
-  })
-
-  it('passes the PTY on when its owner leaves or goes off screen', async () => {
-    const { pty, b, id, desk } = await two()
-    const phone = await sized(b, id, 46, 20)
-    await until(() => phone.size().cols === 46)
-    desk.binding.show(false)
-    await until(() => pty.sizes.at(-1)?.[0] === 46)
-    desk.binding.show(true)
-    desk.term.input('x')
-    await until(() => pty.sizes.at(-1)?.[0] === 80)
-    desk.binding.dispose()
-    await until(() => pty.sizes.at(-1)?.[0] === 46)
-  })
-
-  it('wraps a shell at each width without touching the PTY, styles and cursor with it', async () => {
-    const { pty, b, id, desk } = await two()
-    const phone = await sized(b, id, 20, 10)
-    await until(() => phone.size().cols === 20)
-    pty.emit('$ \x1b[31mabcdefghij klmnopqrst uvwxyz\x1b[0m\r\n$ 界界界界界界界界界界界')
-    await until(() => screenText(phone.term).includes('界'))
-    await flushed(phone.term)
-    const real = new Terminal({ cols: 20, rows: 10, allowProposedApi: true })
-    await new Promise<void>((r) => real.write('$ \x1b[31mabcdefghij klmnopqrst uvwxyz\x1b[0m\r\n$ 界界界界界界界界界界界', r))
-    expect(screenText(phone.term)).toBe(screenText(real))
-    expect([phone.term.buffer.active.cursorX, phone.term.buffer.active.cursorY]).toEqual([real.buffer.active.cursorX, real.buffer.active.cursorY])
-    expect(phone.term.buffer.active.getLine(0)!.getCell(2)!.getFgColor()).toBe(1)
-    // Later output joins what is there.
-    for (let i = 0; i < 20; i++) pty.emit(`\r\nline ${i} of the output here`)
-    await until(() => screenText(phone.term).includes('line 19'))
-    await flushed(phone.term)
-    await new Promise<void>((r) => real.write(Array.from({ length: 20 }, (_, i) => `\r\nline ${i} of the output here`).join(''), r))
-    expect(screenText(phone.term)).toBe(screenText(real))
-    expect(screenText(desk.term)).toContain('line 19 of the output here')
-    expect(pty.sizes).toEqual([])
-  })
-
-  it('shows a viewer of another width the last output of a program that exits', async () => {
-    const { pty, b, id } = await two()
-    const phone = await sized(b, id, 20, 10)
-    await until(() => phone.size().cols === 20)
-    pty.emit('the last words of this program')
-    pty.exit(0)
-    await until(() => screenText(phone.term).includes('program'))
-    expect(screenText(phone.term)).toBe('the last words of th\nis program')
-  })
-
-  it('rests after output that stops inside a sequence', async () => {
-    const { pty, b, id } = await two()
-    const phone = await sized(b, id, 20, 10)
-    await until(() => phone.size().cols === 20)
-    pty.emit('prompt \x1b[?')
-    await settle()
-    const looks = pty.looks
-    await settle()
-    expect(pty.looks).toBe(looks)
-  })
-
-  it('switches a program that paints to a viewer\'s size for one repaint and back', async () => {
-    const { pty, b, id, desk, service } = await two()
-    const program = painter(pty)
-    program.paint(80, 24)
-    const phone = await sized(b, id, 46, 20)
-    await until(() => screenText(phone.term).includes('painted for 46x20'))
-    await until(() => screenText(desk.term).includes('painted for 80x24') && pty.sizes.at(-1)?.[0] === 80)
-    expect(screenText(desk.term)).not.toContain('46')
-    expect((await service.read(id)).text).toBe('painted for 80x24')
-    // At rest nothing is switched.
-    await settle()
-    const switches = pty.sizes.length
-    await settle()
-    expect(pty.sizes.length).toBe(switches)
-    // New output is followed.
-    program.extra.push('more')
-    program.paint(80, 24)
-    await until(() => screenText(phone.term).includes('more'))
-    expect(screenText(desk.term)).toContain('more')
-  })
-
-  it('leaves the owner\'s screen and history alone when a repaint shows nothing new', async () => {
-    const { pty, b, id, desk, service } = await two()
-    // A program that loses count of its scrollback: every repaint at the
-    // PTY's own size adds its last line to it once more.
-    pty.process = 'agent'
-    let changed = 'one'
-    pty.onResize = (cols, rows) => pty.emit(cols === 80
-      ? `\x1b[${rows};1H${changed}\r\n\x1b[H\x1b[2J${changed}`
-      : `\x1b[H\x1b[2J${changed} narrow`)
-    pty.emit(`\x1b[H\x1b[2J${changed}`)
-    await until(() => screenText(desk.term) === 'one')
-    const phone = await sized(b, id, 46, 20)
-    await until(() => screenText(phone.term).includes('one narrow') && pty.sizes.at(-1)?.[0] === 80)
-    await settle()
-    expect(screenText(desk.term)).toBe('one')
-    expect((await service.read(id)).text).toBe('one')
-    // What did change does arrive.
-    changed = 'two'
-    pty.emit(`\x1b[H\x1b[2Jthree`)
-    await until(() => screenText(desk.term).includes('two') && screenText(phone.term).includes('two narrow'))
-  })
-
-  it('keeps what a program printed during a repaint when it exits there', async () => {
-    const { pty, b, id, service } = await two()
-    pty.process = 'agent'
-    pty.onResize = (cols) => {
-      if (cols !== 46) return
-      pty.emit('\x1b[H\x1b[2Jgoodbye')
-      pty.exit(0)
-    }
-    pty.emit('\x1b[Hstart')
-    await sized(b, id, 46, 20)
-    await until(() => !service.statuses()[id].alive)
-    expect((await service.read(id)).text).toContain('goodbye')
-  })
-
-  it('does not switch sizes while someone types, and goes back the moment they do', async () => {
-    const { pty, b, id, desk } = await two()
-    const program = painter(pty)
-    program.paint(80, 24)
-    const phone = await sized(b, id, 46, 20)
-    await until(() => screenText(phone.term).includes('painted for 46x20'))
-    await settle()
-    desk.term.input('a')
-    await until(() => pty.written.includes('a'))
-    const switches = pty.sizes.length
-    program.extra.push('typed')
-    program.paint(80, 24)
-    await new Promise((r) => setTimeout(r, 60))
-    expect(pty.sizes.length).toBe(switches)
-    // The repaint comes once typing stops; input during it ends it at once.
-    pty.onResize = null
-    await until(() => pty.sizes.at(-1)?.[0] === 46)
-    desk.term.input('b')
-    await until(() => pty.written.includes('b'))
-    expect(pty.sizes.at(-1)).toEqual([80, 24])
-  })
-
-  it('keeps the output of a program that does not paint on a resize, and wraps it instead', async () => {
-    const { pty, b, id, desk } = await two()
-    pty.process = 'python3'
-    pty.onResize = (cols) => { if (cols === 46) pty.emit('\r\nprinted meanwhile') }
-    pty.emit('>>> a long line of input that is wider than the forty six columns of the phone')
-    const phone = await sized(b, id, 46, 20)
-    await until(() => screenText(desk.term).includes('printed meanwhile'))
-    await until(() => screenText(phone.term).includes('printed meanwhile'))
-    await settle()
-    const switches = pty.sizes.length
-    pty.emit('\r\nand later')
-    await until(() => screenText(phone.term).includes('and later'))
-    await settle()
-    expect(pty.sizes.length).toBe(switches)
-    expect(switches).toBe(2)
-  })
-
-  it('switches for a program whose repaint was missed, once it places the cursor', async () => {
-    const { pty, b, id } = await two()
-    pty.process = 'agent'
-    pty.emit('loading')
-    const phone = await sized(b, id, 46, 20)
-    await until(() => pty.sizes.length === 2)
-    await settle()
-    painter(pty)
-    pty.emit('\x1b[Hloaded')
-    await until(() => screenText(phone.term).includes('painted for 46x20'))
-  })
-
-  it('switches a full-screen program even if it did not answer the first resize', async () => {
-    const { pty, b, id } = await two()
-    pty.process = 'agent'
-    pty.emit('\x1b[?1049hloading')
-    const phone = await sized(b, id, 46, 20)
-    await until(() => pty.sizes.length === 2)
-    // Not asked again while its screen stays as it is.
-    await settle()
-    expect(pty.sizes).toHaveLength(2)
-    pty.onResize = (cols, rows) => pty.emit(`\x1b[Hpainted for ${cols}x${rows}`)
-    pty.emit(' still')
-    await until(() => screenText(phone.term).includes('painted for 46x20'))
-  })
-
-  it('brings a viewer the program\'s whole history at its width once output rests', async () => {
-    const { pty, b, id } = await two()
-    const program = painter(pty, 60)
-    program.paint(80, 24)
-    const phone = await sized(b, id, 46, 20)
-    await until(() => screenText(phone.term).includes('old 0 at 46'))
-    const lines = screenText(phone.term).split('\n')
-    expect(lines.filter((line) => line.startsWith('old '))).toEqual(Array.from({ length: 60 }, (_, i) => `old ${i} at 46`))
-  })
-
-  it('still answers a query of a repaint that typing cut short', async () => {
-    const { pty, b, id, desk } = await two()
-    pty.process = 'agent'
-    pty.onResize = (cols) => {
-      if (cols !== 46) return
-      pty.emit('\x1b[H\x1b[6n')
-      desk.term.input('k')
-    }
-    pty.emit('\x1b[Hstart')
-    await sized(b, id, 46, 20)
-    await until(() => pty.written.some((data) => /^\x1b\[\d+;\d+R$/.test(data)))
-  })
-
-  it('answers a program\'s query while its repaint goes to no viewer', async () => {
-    const { pty, b, id } = await two()
-    pty.process = 'agent'
-    pty.onResize = (cols) => pty.emit(`\x1b[1;1Hat ${cols}\x1b[6n`)
-    pty.emit('\x1b[Hstart')
-    await sized(b, id, 46, 20)
-    await until(() => pty.written.some((data) => /^\x1b\[\d+;\d+R$/.test(data)))
-  })
-})

@@ -120,6 +120,29 @@ describe.runIf(nodeSqliteAvailable)('OpenCode session conversation', () => {
     ])
   })
 
+  it('keeps pasted images and lists the sessions a session started', async () => {
+    const db = await createConversationDatabase()
+    db.exec('DROP TABLE IF EXISTS session; CREATE TABLE session (id TEXT PRIMARY KEY, parent_id TEXT, title TEXT NOT NULL, agent TEXT, time_created INTEGER NOT NULL);')
+    const session = db.prepare('INSERT INTO session VALUES (?, ?, ?, ?, ?)')
+    session.run('ses_done', 'ses_target', 'Find it', 'explore', 1789119600000)
+    session.run('ses_busy', 'ses_target', 'Still at it', null, 1789119601000)
+    session.run('ses_else', 'ses_other', 'Other', null, 1789119601000)
+    const message = db.prepare('INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?)')
+    message.run('m1', 'ses_done', 1, 0, JSON.stringify({ role: 'assistant', finish: 'stop', time: { completed: 2 } }))
+    message.run('m2', 'ses_busy', 1, 0, JSON.stringify({ role: 'assistant', finish: 'tool-calls', time: { completed: 2 } }))
+    message.run('m3', 'ses_target', 1789119600864, 0, JSON.stringify({ role: 'user' }))
+    const part = db.prepare('INSERT INTO part (id, message_id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?, ?)')
+    part.run('p1', 'm3', 'ses_target', 0, 0, JSON.stringify({ type: 'file', mime: 'image/png', url: 'data:image/png;base64,AAAA' }))
+    part.run('p2', 'm3', 'ses_target', 0, 0, JSON.stringify({ type: 'file', mime: 'text/plain', url: 'data:text/plain;base64,AAAA' }))
+
+    await expect(openCodeSessionStore.conversation(context())).resolves.toMatchObject([{ role: 'user', text: '', files: ['p1'] }])
+    await expect(openCodeSessionStore.image(context(), 'p1')).resolves.toEqual({ type: 'image/png', data: 'AAAA' })
+    await expect(openCodeSessionStore.subagents!(context())).resolves.toEqual([
+      { id: 'ses_done', title: 'Find it', kind: 'explore', startedAt: new Date(1789119600000).toISOString(), finished: true },
+      { id: 'ses_busy', title: 'Still at it', startedAt: new Date(1789119601000).toISOString(), finished: false },
+    ])
+  })
+
   it('falls back to session_message rows ordered by seq', async () => {
     const db = await createConversationDatabase()
     const row = db.prepare('INSERT INTO session_message (id, session_id, type, seq, time_created, data) VALUES (?, ?, ?, ?, ?, ?)')

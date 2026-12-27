@@ -15,6 +15,7 @@ struct PanelView: View {
     @Environment(CoreHost.self) private var core
     @Environment(Notifier.self) private var notifier
     @Environment(\.panelOnScreen) private var onScreen
+    @Environment(\.palette) private var palette
     let route: PanelRoute
     /// Shown in the workspace's screen, whose title picks it.
     var inWorkspace = false
@@ -80,11 +81,11 @@ struct PanelView: View {
         let workspaceId = route.workspaceId
         switch panel.type {
         case "terminal": TerminalPanelView(workspaceId: workspaceId, panel: panel)
-        case "editor": EditorPanelView(workspaceId: workspaceId, panel: panel)
+        case "editor": EditorPanelView(workspaceId: workspaceId, panel: panel).headerFade(palette.canvas)
         case "browser": BrowserPanelView(workspaceId: workspaceId, panel: panel)
-        case "review": ReviewPanelView(workspaceId: workspaceId, panel: panel)
+        case "review": ReviewPanelView(workspaceId: workspaceId, panel: panel).headerFade(palette.canvas)
         case "canvas": CanvasPanelView(workspaceId: workspaceId, panel: panel)
-        case "surface": SurfacePanelView(workspaceId: workspaceId, panel: panel)
+        case "surface": SurfacePanelView(workspaceId: workspaceId, panel: panel).headerFade(palette.canvas)
         default:
             ContentUnavailableView(panel.typeLabel, systemImage: PanelIcon.symbol(panel.icon), description: Text("This panel cannot be shown on this device."))
                 .panelTitle(panel.title)
@@ -113,8 +114,9 @@ struct PanelMark: Equatable {
 
 extension View {
     /// A panel view's title, unless its workspace's screen shows it.
-    func panelTitle(_ title: String) -> some View {
-        modifier(PanelTitle(title: title))
+    /// `glass`: over content that scrolls under the header.
+    func panelTitle(_ title: String, glass: Bool = false) -> some View {
+        modifier(PanelTitle(title: title, glass: glass))
     }
 }
 
@@ -122,6 +124,7 @@ private struct PanelTitle: ViewModifier {
     @Environment(\.panelInWorkspace) private var inWorkspace
     @Environment(\.panelMark) private var mark
     let title: String
+    let glass: Bool
 
     func body(content: Content) -> some View {
         if inWorkspace {
@@ -149,6 +152,18 @@ private struct PanelTitle: ViewModifier {
             content
                 .navigationTitle(title)
                 .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    if glass {
+                        ToolbarItem(placement: .principal) {
+                            Text(title)
+                                .font(.subheadline.weight(.semibold))
+                                .lineLimit(1)
+                                .padding(.horizontal, 16)
+                                .frame(height: 44)
+                                .glassEffect(.regular, in: .capsule)
+                        }
+                    }
+                }
         }
     }
 }

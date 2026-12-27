@@ -30,6 +30,7 @@ import {
   type AgentId,
   type AgentSendResult,
   type AgentSession,
+  type AgentSessionLocator,
   type AgentStep,
   type PanelAgentState,
   type TerminalResumeStamp,
@@ -436,7 +437,7 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
     }
     if (event.sessionId && event.kind !== 'input-submit') processSessions.delete(event.terminalId)
     stamps.ingest(event)
-    status.noteHookEvent(event)
+    if (status.noteHookEvent(event)) changed(event.terminalId)
   }))
 
   offs.push(document.onChange(() => {
@@ -535,6 +536,15 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
     return files && files.unknownReads >= UNCONFIRMED_READS ? { hooksUnconfirmed: true } : {}
   }
 
+  const activityOf = (terminalId: string): Pick<PanelAgentState, 'activity'> => {
+    const activity = status.activity(terminalId)
+    if (!activity) return {}
+    if (activity.kind !== 'tool') return { activity }
+    const call = { sessionId: null, name: activity.name, input: activity.input, output: undefined }
+    const { tool, subject } = agentStepOf(call, terminals.get(terminalId)?.cwd ?? null)
+    return { activity: { kind: 'tool', tool, ...(subject ? { subject } : {}) } }
+  }
+
   const state = (panelId: string): PanelAgentState | null => {
     const terminalId = liveTerminal(panelId)
     if (!terminalId) return null
@@ -557,11 +567,21 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
       // its hooks hold the prompt back.
       status: current === 'notRunning' && present && promptsPending.has(panelId) && !Object.keys(issue).length ? 'running' : current,
       present,
+      ...(present ? activityOf(terminalId) : {}),
       canReceivePrompt: status.canReceivePrompt(terminalId),
       ...(status.resumeObserved(terminalId) ? { resumeObserved: true as const } : {}),
       session: sessionOf(panelId, terminalId),
       ...issue,
     }
+  }
+
+  /** Where the conversation of the panel's agent is, or of one it started. */
+  const locatorOf = async (panelId: string, subagentId?: string): Promise<AgentSessionLocator | null> => {
+    const terminalId = liveTerminal(panelId)
+    const session = sessionOf(panelId, terminalId)
+    if (!session?.agentId) return null
+    const locator = { ...stamps.latest(terminalId ?? ''), agentId: session.agentId, sessionId: session.sessionId, cwd: session.cwd }
+    return subagentId === undefined ? locator : hooks.subagentSession(locator, subagentId)
   }
 
   const submit = async (panelId: string, prompt: string): Promise<boolean> => {
@@ -624,26 +644,23 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
       }
       return result
     },
-    async conversation(panelId, log): Promise<{ session: AgentSession; messages: AgentConversationMessage[] } | null> {
+    async conversation(panelId, log, subagentId): Promise<{ session: AgentSession; messages: AgentConversationMessage[] } | null> {
       const session = sessionOf(panelId, liveTerminal(panelId))
-      if (!session?.agentId) return null
-      const messages = await hooks.readConversation({
-        ...stamps.latest(liveTerminal(panelId) ?? ''),
-        agentId: session.agentId,
-        sessionId: session.sessionId,
-        cwd: session.cwd,
-      }, log)
-      return messages ? { session, messages } : null
+      const locator = await locatorOf(panelId, subagentId)
+      const messages = locator && await hooks.readConversation(locator, log)
+      return session && messages ? { session, messages } : null
     },
-    async conversationStamp(panelId) {
-      const session = sessionOf(panelId, liveTerminal(panelId))
-      if (!session?.agentId) return null
-      return hooks.conversationStamp({
-        ...stamps.latest(liveTerminal(panelId) ?? ''),
-        agentId: session.agentId,
-        sessionId: session.sessionId,
-        cwd: session.cwd,
-      })
+    async conversationStamp(panelId, subagentId) {
+      const locator = await locatorOf(panelId, subagentId)
+      return locator && hooks.conversationStamp(locator)
+    },
+    async subagents(panelId) {
+      const locator = await locatorOf(panelId)
+      return locator ? hooks.readSubagents(locator) : []
+    },
+    async image(panelId, id, subagentId) {
+      const locator = await locatorOf(panelId, subagentId)
+      return locator && hooks.readImage(locator, id)
     },
     async interrupt(panelId): Promise<AgentSendResult> {
       const terminalId = liveTerminal(panelId)

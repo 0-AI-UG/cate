@@ -20,6 +20,8 @@ import { createMobileAppearance } from './theme'
 import { installClientUi } from '@kernel/interaction'
 import { createMobileClientUi } from './clientUi'
 import { createMobileLinks } from './links'
+import { installCanvasTargetPicker } from '@client/host'
+import { createMobileSpots } from './spotRequest'
 import { installMobileCloseWork } from './close'
 import { noteClientActivity } from '@client/document'
 
@@ -33,6 +35,8 @@ async function start(): Promise<void> {
   const bridge = nativeBridge()
   const links = createMobileLinks()
   installClientUi(createMobileClientUi(bridge, links))
+  const spots = createMobileSpots()
+  installCanvasTargetPicker(spots)
   installMobileCloseWork()
   const client = await bootMobileClient(bridge)
   const views = createMobileViews(bridge)
@@ -48,6 +52,7 @@ async function start(): Promise<void> {
     streams: createMobileStreams(client, bridge),
     conversations: createMobileConversations(bridge),
     links,
+    spots,
     opening: createMobileOpening(client),
     computers,
     threads,
@@ -62,7 +67,7 @@ async function start(): Promise<void> {
       return JSON.stringify(await handler(JSON.parse(paramsJson)))
     },
   }
-  const parts = { agents, computers, links, threads, appearance }
+  const parts = { agents, computers, links, spots, threads, appearance }
   // A change that leaves the state as it was is not pushed.
   let pushed = ''
   const push = () => {

@@ -18,16 +18,24 @@ final class AgentConversation {
     @Observable
     final class Item: Identifiable {
         enum Kind: String {
-            case prompt, reply, steps
+            case prompt, reply, steps, subagents
         }
 
         let id: String
         let kind: Kind
         fileprivate(set) var text: String
+        /// The text's Markdown blocks, split once per text.
+        var blocks: [String] {
+            if split?.text != text { split = (text, MarkdownBlocks.split(text)) }
+            return split?.blocks ?? []
+        }
+        @ObservationIgnored private var split: (text: String, blocks: [String])?
         /// A prompt the conversation shows (false: on its way).
         fileprivate(set) var sent: Bool
         fileprivate(set) var steps: [AgentStep]
         fileprivate(set) var ghost: Bool
+        fileprivate(set) var files: [String]
+        fileprivate(set) var subagents: [Subagent]
         /// Came in while the chat was on screen.
         let live: Bool
 
@@ -39,6 +47,8 @@ final class AgentConversation {
             sent = data.sent ?? true
             steps = data.steps ?? []
             ghost = data.ghost ?? false
+            files = data.files ?? []
+            subagents = data.subagents ?? []
             self.live = live
         }
 
@@ -47,10 +57,13 @@ final class AgentConversation {
             if let next = data.sent, next != sent { sent = next }
             if let next = data.steps, next != steps { steps = next }
             if let next = data.ghost, next != ghost { ghost = next }
+            if (data.files ?? []) != files { files = data.files ?? [] }
+            if let next = data.subagents, next != subagents { subagents = next }
         }
 
         fileprivate var data: ChatItemData {
-            ChatItemData(kind: kind.rawValue, id: id, text: text, sent: sent, steps: steps, ghost: ghost)
+            ChatItemData(kind: kind.rawValue, id: id, text: text, sent: sent, steps: steps, ghost: ghost,
+                         files: files.isEmpty ? nil : files, subagents: subagents.isEmpty ? nil : subagents)
         }
     }
 
@@ -65,11 +78,15 @@ final class AgentConversation {
     private(set) var failed: [OutgoingPrompt] = []
     /// The turn in progress; nil between turns.
     private(set) var turn: ChatTurn?
+    /// What the agent does in the turn, or how the last one ended.
+    private(set) var activity: ChatActivity?
     /// The runtime's conversation came in (what shows before may be cached).
     private(set) var loaded = false
     @ObservationIgnored let viewId = UUID().uuidString
     /// The agent's panel.
     @ObservationIgnored let panelId: String
+    /// The chat of an agent the panel's agent started; nil for its own.
+    @ObservationIgnored let subagentId: String?
     @ObservationIgnored private var cacheKey = ""
     @ObservationIgnored private var followedAt = Date()
     @ObservationIgnored private var hasHistory = false
@@ -80,8 +97,9 @@ final class AgentConversation {
     @ObservationIgnored var loadFixturePage: (() -> Void)?
     #endif
 
-    init(panelId: String) {
+    init(panelId: String, subagentId: String? = nil) {
         self.panelId = panelId
+        self.subagentId = subagentId
     }
 
     var working: Bool { status == "running" }
@@ -98,14 +116,14 @@ final class AgentConversation {
     /// Follows the panel's conversation until cancelled.
     func run(_ core: CoreHost, workspaceId: String, pending: String?) async {
         followedAt = Date()
-        cacheKey = "\(workspaceId)-\(panelId)"
+        cacheKey = [workspaceId, panelId, subagentId].compactMap(\.self).joined(separator: "-")
         if items.isEmpty, let cached = ChatCache.load(cacheKey) {
             items = cached.compactMap { Item($0, live: false) }
         }
         if let pending, items.isEmpty, let item = Item(ChatItemData(kind: "prompt", id: "m0", text: pending, sent: false, steps: nil, ghost: nil), live: true) {
             items = [item]
         }
-        core.watchAgent(viewId, workspaceId: workspaceId, panelId: panelId, pending: pending) { [weak self] data in
+        core.watchAgent(viewId, workspaceId: workspaceId, panelId: panelId, subagentId: subagentId, pending: pending) { [weak self] data in
             Self.decoding.async {
                 guard let event = try? JSONDecoder().decode(ChatEvent.self, from: data), event.kind == "chat" else { return }
                 DispatchQueue.main.async {
@@ -138,6 +156,7 @@ final class AgentConversation {
         if queued != event.queued { queued = event.queued }
         if failed != event.failed { failed = event.failed }
         if turn != event.turn { turn = event.turn }
+        if activity != event.activity { activity = event.activity }
         if earlier != event.earlier { earlier = event.earlier }
         // While it is not read, the items are the prompt on its way at most:
         // what is cached stays.
@@ -171,7 +190,7 @@ final class AgentConversation {
     }
 
     func showFixturePage(start: Int) {
-        let rows = (start..<40).map { index in
+        var rows = (start..<40).map { index in
             let number = index + 1
             let text: String
             if index.isMultiple(of: 2) {
@@ -183,6 +202,27 @@ final class AgentConversation {
                 text = "## Message \(number)\n\n" + paragraphs.joined(separator: "\n\n") + "\n\nEnd of message \(number)."
             }
             return ChatItemData(kind: index.isMultiple(of: 2) ? "prompt" : "reply", id: "m\(index)", text: text, sent: true, steps: nil, ghost: nil)
+        }
+        if ProcessInfo.processInfo.arguments.contains("--chat-perf") {
+            rows = (start..<40).map { index in
+                if index.isMultiple(of: 2) { return ChatItemData(kind: "prompt", id: "m\(index)", text: "Message \(index): explain the next change.", sent: true, steps: nil, ghost: nil) }
+                let code = (0..<14).map { "    let value\($0) = compute(input: \($0), scale: 2) // step \($0)" }.joined(separator: "\n")
+                let text = "## Result \(index)\n\nThe **layout** now reads `insets` once, see [the file](a.swift).\n\n- First point with `code`\n- Second point, a bit longer so that it wraps over two lines on a phone\n\n```swift\nfunc run() {\n\(code)\n}\n```\n\n| Step | Before | After |\n|---|---|---|\n| Open | 505 ms | 110 ms |\n| Scroll | 12 | 0 |\n\nDone, message \(index)."
+                return ChatItemData(kind: "reply", id: "m\(index)", text: text, sent: nil, steps: nil, ghost: nil)
+            }
+        }
+        // Images and subagents, for looking at: launch with --chat-media-fixture too.
+        if ProcessInfo.processInfo.arguments.contains("--chat-media-fixture") {
+            rows += [
+                ChatItemData(kind: "prompt", id: "m40", text: "What is wrong in these?", sent: true, steps: nil, ghost: nil, files: ["fixture:photo", "fixture:display"]),
+                ChatItemData(kind: "subagents", id: "a41", text: nil, sent: nil, steps: nil, ghost: nil, subagents: [
+                    Subagent(id: "one", title: "Find the layout bug", kind: "Explore", finished: true),
+                    Subagent(id: "two", title: "Check the other screens", kind: "general-purpose", finished: false),
+                ]),
+                ChatItemData(kind: "steps", id: "s41", text: nil, sent: nil, steps: [AgentStep(tool: "Read", subject: "shot.png", file: "fixture:photo", at: "")], ghost: false),
+                ChatItemData(kind: "steps", id: "s42", text: nil, sent: nil, steps: (1...12).map { AgentStep(tool: "Bash", subject: "npm run check-\($0)", file: nil, at: "") }, ghost: false),
+                ChatItemData(kind: "reply", id: "m41", text: "The header overlaps the list.", sent: nil, steps: nil, ghost: nil, files: ["fixture:plan.md", "fixture:page.html"]),
+            ]
         }
         apply(ChatEvent(kind: "chat", generation: 0, from: 0, earlier: start > 0, loaded: true, status: "waitingForInput", canReceivePrompt: true, queued: [], failed: [], turn: nil, items: rows))
     }
@@ -197,10 +237,10 @@ enum ChatCache {
     private static var saving: [String: Task<Void, Never>] = [:]
     /// Match the core's initial page, including each message's step group.
     private static func latestPage(_ items: [ChatItemData]) -> [ChatItemData] {
-        let messages = items.indices.filter { items[$0].kind != "steps" }
+        let messages = items.indices.filter { items[$0].kind == "prompt" || items[$0].kind == "reply" }
         guard messages.count > 10 else { return items }
         var first = messages[messages.count - 10]
-        if first > 0, items[first - 1].kind == "steps" { first -= 1 }
+        while first > 0, items[first - 1].kind == "steps" || items[first - 1].kind == "subagents" { first -= 1 }
         return Array(items[first...])
     }
 

@@ -7,13 +7,13 @@ import type * as Y from 'yjs'
 import { MonacoBinding } from 'y-monaco'
 import { getActiveTheme, subscribeTheme } from '../../kernel/interaction'
 import { CATE_MONACO_THEME, applyMonacoTheme, detectLanguage, monaco } from './monacoSetup'
-import type { EditorFont } from './editorSettings'
+import type { CodeFont } from '../../kernel/codeFont'
 
 export interface CodeEditorProps {
   panelId: string
   filePath: string
   text: Y.Text | null
-  font: EditorFont
+  font: CodeFont
   hidden?: boolean
   /** The editor instance, once created and bound; null when gone. */
   onEditor?: (editor: monaco.editor.IStandaloneCodeEditor | null) => void

@@ -32,6 +32,11 @@ enum CanvasModelTests {
         precondition(area.worktreeId == "w1" && area.panels == ["p1"])
         precondition(area.holds.nodes == ["n1"] && area.holds.notes == ["t1"] && area.holds.skills == ["s1"] && area.holds.areas.isEmpty)
         precondition(area.rect.rect == CGRect(x: -40, y: -40, width: 1200, height: 800))
+        let start = CanvasRect(CGRect(x: 100, y: 50, width: 600, height: 400))
+        precondition(start.dragging(.right, by: CGSize(width: 50, height: -20)).rect == CGRect(x: 100, y: 50, width: 650, height: 380))
+        precondition(start.dragging(.left, by: CGSize(width: 50, height: 30)).rect == CGRect(x: 150, y: 50, width: 550, height: 430))
+        // At its smallest, the side not dragged stays where it is.
+        precondition(start.dragging(.left, by: CGSize(width: 5000, height: -5000)).rect == CGRect(x: 460, y: 50, width: 240, height: 160))
         precondition(canvas.areas[1].color == nil && canvas.areas[1].worktreeId == nil)
         let note = canvas.notes[0]
         precondition(note.text == "Use the v2 API" && note.author == "Sam's iPhone")

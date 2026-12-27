@@ -41,7 +41,14 @@ it('the agent status line squeezes the view and leaves the PTY its grid', async 
   } as unknown as TerminalXterm
 
   let grid!: TerminalGrid
-  const fit = vi.fn((next: Grid) => grid.bindingOptions(xterm).onSize!(next))
+  let last = ''
+  // As the binding: the same grid asked again changes nothing.
+  const fit = vi.fn((next: Grid) => {
+    if (last === JSON.stringify(next)) return
+    last = JSON.stringify(next)
+    grid.bindingOptions(xterm).onSize!(next)
+  })
+  const fitted = () => new Set(fit.mock.calls.map(([next]) => JSON.stringify(next))).size
   const cellScale = { w: 1, h: 1 }
   function View() {
     grid = useTerminalGrid({
@@ -49,7 +56,8 @@ it('the agent status line squeezes the view and leaves the PTY its grid', async 
       container: useRef(panel.element),
       fitArea: useRef(area.element),
       xterm: useRef(xterm),
-      binding: useRef({ fit } as unknown as TerminalBinding),
+      binding: useRef({ want: fit } as unknown as TerminalBinding),
+      canvas: () => null,
       cellScale,
       busy: () => false,
       font: 'mono',
@@ -67,21 +75,62 @@ it('the agent status line squeezes the view and leaves the PTY its grid', async 
     panel.size.height = 360
     await resize()
     await settled(() => expect(grid.layout).toEqual({ width: 800, height: 400, scaleX: 1, scaleY: 0.9 }))
-    expect(fit).toHaveBeenCalledTimes(1)
+    expect(fitted()).toBe(1)
 
     panel.size.height = 400
     await resize()
     await settled(() => expect(grid.layout).toBeNull())
-    expect(fit).toHaveBeenCalledTimes(1)
+    expect(fitted()).toBe(1)
 
     // A resized panel does fit the PTY again.
     panel.size.width = area.size.width = 600
     await resize()
     await settled(() => expect(fit).toHaveBeenLastCalledWith({ cols: 60, rows: 20 }))
+  } finally {
+    await act(async () => root.unmount())
+  }
+})
 
-    // Asked for by the person, the panel's grid takes the PTY.
-    await act(async () => grid.fit(true))
-    expect(fit).toHaveBeenLastCalledWith({ cols: 60, rows: 20 }, true)
+it('takes a canvas panel\'s grid from its size alone, stretched to its edges', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const element = document.createElement('div')
+  Object.defineProperties(element, { clientWidth: { get: () => 820 }, clientHeight: { get: () => 400 } })
+  const terminal = {
+    cols: 0, rows: 0,
+    resize(cols: number, rows: number) { terminal.cols = cols; terminal.rows = rows },
+    scrollToBottom() {},
+    onRender: () => ({ dispose() {} }),
+  }
+  // Cells of this computer differ from what the grid was worked out with.
+  const xterm = {
+    terminal,
+    isAtBottom: () => true,
+    gridFor: () => ({ cols: 90, rows: 25 }),
+    gridBox: () => ({ width: terminal.cols * 10, height: terminal.rows * 20 }),
+  } as unknown as TerminalXterm
+  let grid!: TerminalGrid
+  const want = vi.fn((next: Grid) => grid.bindingOptions(xterm).onSize!(next))
+  const cellScale = { w: 1, h: 1 }
+  function View() {
+    grid = useTerminalGrid({
+      ready: true,
+      container: useRef(element),
+      fitArea: useRef(element),
+      xterm: useRef(xterm),
+      binding: useRef({ want } as unknown as TerminalBinding),
+      canvas: () => ({ cols: 80, rows: 20 }),
+      cellScale,
+      busy: () => false,
+      font: 'mono',
+    })
+    return null
+  }
+  const root = createRoot(document.createElement('div'))
+  try {
+    await act(async () => root.render(<View />))
+    await settled(() => expect(grid.layout).toEqual({ width: 800, height: 400, scaleX: 1.025, scaleY: 1 }))
+    expect(want).toHaveBeenLastCalledWith({ cols: 80, rows: 20 })
   } finally {
     await act(async () => root.unmount())
   }

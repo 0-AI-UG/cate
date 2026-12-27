@@ -21,8 +21,9 @@ export interface MobileAgents {
 /** What this phone saw of a workspace's agents: kept while it is not in the
  *  workspace, which its agents outlive. */
 interface Seen {
-  /** What each panel's agent last asked for, until it works again. */
-  attention: Map<string, string>
+  /** The panels whose agent wanted the person since it last worked, with
+   *  what it asks permission for, if it does. */
+  attention: Map<string, string | null>
   since: Map<string, { phase: AgentPhase | null; at: number }>
 }
 
@@ -96,7 +97,7 @@ export function createMobileAgents(client: MobileClient, bridge: MobileBridge): 
   })
   attachNotifications(client.connections, (workspaceId, event) => {
     const entry = live.get(workspaceId)
-    if (entry && event.panelId) entry.attention.set(event.panelId, event.body)
+    if (entry && event.panelId) entry.attention.set(event.panelId, event.kind === 'agent.needsPermission' ? event.body : null)
     changed()
     gate.show(workspaceId, event)
   })
@@ -124,7 +125,9 @@ export function createMobileAgents(client: MobileClient, bridge: MobileBridge): 
           logo: state.label ? state.agentId : null,
           phase,
           present: state.present,
-          attention: phase === 'attention' || phase === 'blocked' ? entry.attention.get(state.panelId) ?? null : null,
+          // Only an agent that asks something says what; one that is just
+          // done is in the list for that.
+          attention: phase === 'blocked' ? entry.attention.get(state.panelId) ?? `${state.agentName ?? 'The agent'} is waiting for your answer.` : null,
           since: entry.since.get(state.panelId)?.at ?? Date.now(),
           checkout: state.session?.cwd ?? (panel.worktreeId ? doc?.worktrees[panel.worktreeId]?.path ?? null : null),
           changedLines: state.changedLines ?? null,

@@ -11,20 +11,27 @@ import type { RuntimeProxy } from '@kernel/rpc/contract'
 import {
   applyAgentConversationChange,
   type AgentConversation,
+  type AgentConversationPart,
 } from '../contract'
 
 export interface AgentChatHandle {
   /** Null until it was first read. */
   get(): AgentConversation | null
   subscribe(listener: () => void): () => void
+  /** Also reads the messages from index `from` on; what was read stays until
+   *  they came. */
+  earlier(from: number): void
   release(): void
 }
 
-export function watchAgentChat(workspaceId: string, panelId: string): AgentChatHandle {
+/** `subagentId`: the chat of an agent the panel's agent started. `latest`:
+ *  only that many messages, and earlier ones as asked for. */
+export function watchAgentChat(workspaceId: string, panelId: string, { subagentId, latest }: { subagentId?: string; latest?: number } = {}): AgentChatHandle {
   const listeners = new Set<() => void>()
   let conversation: AgentConversation | null = null
   let runtime: RuntimeProxy | null = null
   let mirror: ChannelMirror<AgentConversation> | null = null
+  let part: AgentConversationPart = latest === undefined ? {} : { latest }
 
   const take = (next: AgentConversation) => {
     conversation = next
@@ -39,9 +46,12 @@ export function watchAgentChat(workspaceId: string, panelId: string): AgentChatH
     mirror?.dispose()
     mirror = null
     runtime = next
-    if (!next) return
+    if (next) open(next)
+  }
+  const open = (runtime: RuntimeProxy) => {
+    mirror?.dispose()
     mirror = mirrorChannel(
-      () => next.agents.conversation({ panelId }, { resume: true }),
+      () => runtime.agents.conversation({ panelId, ...(subagentId !== undefined ? { subagentId } : {}), ...part }, { resume: true }),
       applyAgentConversationChange,
     )
     mirror.subscribe((state) => { if (state) take(state.snapshot) })
@@ -54,6 +64,11 @@ export function watchAgentChat(workspaceId: string, panelId: string): AgentChatH
     subscribe(listener) {
       listeners.add(listener)
       return () => { listeners.delete(listener) }
+    },
+    earlier(from) {
+      if (latest === undefined) return
+      part = { latest, from }
+      if (runtime) open(runtime)
     },
     release() {
       stopRuntimes()

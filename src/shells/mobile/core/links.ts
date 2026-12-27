@@ -3,7 +3,7 @@
 // link opens is the app's to ask, so it waits in the state (`linkPrompt`)
 // until the app answers `links.answer`.
 
-import { markdownLinkTarget, openClickedLink } from '@client/host'
+import { markdownLinkTarget, openClickedLink, openLink } from '@client/host'
 import type { MobileCoreMethods } from '../contract'
 import type { MobileClient } from './boot'
 
@@ -46,6 +46,13 @@ export function createMobileLinks(): MobileLinks {
   }
 }
 
+/** Opens a file where files open, from `panelId` when no panel shows it yet
+ *  (on a canvas the person picks the new panel's spot); answers with the panel, which the app then shows. */
+export async function openFilePanel(workspaceId: string, path: string, panelId: string): Promise<string | null> {
+  const opened = await openLink(workspaceId, { kind: 'file', path }, { from: panelId })
+  return opened === 'external' ? null : opened
+}
+
 type Handlers<M extends keyof MobileCoreMethods> = {
   [K in M]: (params: MobileCoreMethods[K]['params']) => Promise<MobileCoreMethods[K]['result']>
 }
@@ -56,7 +63,8 @@ export function createLinkHandlers(client: MobileClient, links: MobileLinks): Ha
   return {
     async 'links.open'({ workspaceId, panelId, href, filePath }) {
       const target = markdownLinkTarget(href, filePath)
-      return !!target && await openClickedLink(workspaceId, target, { from: panelId })
+      const opened = target && await openClickedLink(workspaceId, target, { from: panelId })
+      return opened === 'external' ? null : opened
     },
     async 'links.answer'({ choice }) {
       links.answer(choice)

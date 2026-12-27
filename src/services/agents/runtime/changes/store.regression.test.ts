@@ -112,7 +112,7 @@ describe.each(adapters)('$id capture contract', (adapter) => {
     await bridge(adapter.wrap(input, {}, 'bridge-session', 'bridge-call'))
     expect((await hooks.listChanges('/repo')).flatMap((record) => record.files)).toMatchObject([{ path: 'bridge.ts', additions: 1, deletions: 1 }])
     // The same call is the panel's chat step, named by the file.
-    expect(calls.map(([terminalId, call]) => [terminalId, agentStepOf(call, '/repo', 't')])).toEqual([['one', { tool: adapter.tool, subject: 'bridge.ts', at: 't' }]])
+    expect(calls.map(([terminalId, call]) => [terminalId, agentStepOf(call, '/repo', 't')])).toEqual([['one', { tool: 'Edit', subject: 'bridge.ts', at: 't' }]])
   })
 })
 

@@ -99,6 +99,41 @@ describe('Claude Code session conversation', () => {
     type: 'assistant', isSidechain: false, timestamp, message: { id, role: 'assistant', content: blocks },
   })
 
+  it('keeps pasted images by id and reads their bytes, also of a prompt without words', async () => {
+    const source = { type: 'base64', media_type: 'image/png', data: 'AAAA' }
+    const file = await transcript(
+      { type: 'user', uuid: 'u1', message: { content: [{ type: 'text', text: 'Look' }, { type: 'image', source }] } },
+      { type: 'user', uuid: 'u2', message: { content: [{ type: 'image', source: { ...source, data: 'BBBB' } }] } },
+    )
+    const context = { session: session(file), homeDir: '/unused' }
+    await expect(claudeSessionStore.conversation(context)).resolves.toMatchObject([{ text: 'Look', files: ['u1#1'] }, { text: '', files: ['u2#0'] }])
+    await expect(claudeSessionStore.image(context, 'u2#0')).resolves.toEqual({ type: 'image/png', data: 'BBBB' })
+    await expect(claudeSessionStore.image(context, 'u1#0')).resolves.toBeNull()
+  })
+
+  it('lists the agents a session started, whether each finished, and reads their conversations', async () => {
+    const file = await transcript({ type: 'user', message: { content: 'Go' } })
+    const dir = join(file.replace(/\.jsonl$/, ''), 'subagents')
+    await mkdir(dir, { recursive: true })
+    const write = async (id: string, description: string, ...records: unknown[]) => {
+      await writeFile(join(dir, `agent-${id}.meta.json`), JSON.stringify({ agentType: 'Explore', description }))
+      await writeFile(join(dir, `agent-${id}.jsonl`), records.map((record) => `${JSON.stringify(record)}\n`).join(''))
+    }
+    const task = { type: 'user', isSidechain: true, message: { content: 'Find it' } }
+    const answer = { type: 'assistant', isSidechain: true, message: { id: 'm', stop_reason: 'end_turn', content: [{ type: 'text', text: 'Found.' }] } }
+    await write('done', 'Find the file', task, answer)
+    await write('busy', 'Still looking', task)
+    await write('stopped', 'Stopped', task, { type: 'user', isSidechain: true, message: { content: [{ type: 'text', text: '[Request interrupted by user]' }] } })
+    const context = { session: session(file), homeDir: '/unused' }
+    const found = await claudeSessionStore.subagents!(context)
+    expect(Object.fromEntries(found.map(({ id, title, kind, finished }) => [id, [title, kind, finished]]))).toEqual({
+      done: ['Find the file', 'Explore', true], busy: ['Still looking', 'Explore', false], stopped: ['Stopped', 'Explore', true],
+    })
+    const child = await claudeSessionStore.subagentSession!(context, 'done')
+    await expect(claudeSessionStore.conversation({ session: child!, homeDir: '/unused' })).resolves.toMatchObject([{ role: 'user', text: 'Find it' }, { role: 'assistant', text: 'Found.' }])
+    await expect(claudeSessionStore.subagentSession!(context, '../x')).resolves.toBeNull()
+  })
+
   it('keeps typed prompts and merges per-block assistant records by message id', async () => {
     const file = await transcript(
       { type: 'mode', mode: 'default' },

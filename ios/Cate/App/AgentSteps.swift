@@ -8,23 +8,34 @@ import SwiftUI
 struct AgentStepsRow: View {
     let item: AgentConversation.Item
 
+    /// The files the steps made or looked at, each once, the latest ones.
+    private var files: [String] {
+        var seen = Set<String>()
+        return Array(item.steps.compactMap(\.file).filter { seen.insert($0).inserted }.suffix(6))
+    }
+
     var body: some View {
         if item.ghost {
             GhostSteps()
         } else {
-            StepList(steps: item.steps)
+            VStack(alignment: .leading, spacing: 8) {
+                StepList(steps: item.steps)
+                // What it looked at or made, without opening the steps.
+                ChatFiles(ids: files, imageSide: 88)
+            }
         }
     }
 }
 
 private struct StepList: View {
     let steps: [AgentStep]
+    @Environment(\.resizeChatRow) private var resizeRow
     @State private var open = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Button {
-                withAnimation(.snappy) { open.toggle() }
+                resizeRow { open.toggle() }
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "wrench.and.screwdriver")
@@ -109,7 +120,9 @@ private struct StepLine: View {
         if name.contains("edit") || name.contains("write") || name.contains("patch") { return "pencil" }
         if name.contains("read") || name.contains("view") { return "doc.text" }
         if name.contains("grep") || name.contains("glob") || name.contains("search") || name.contains("find") { return "magnifyingglass" }
-        if name.contains("web") || name.contains("fetch") { return "globe" }
+        if name == "web" || name.contains("fetch") { return "globe" }
+        if name == "plan" { return "checklist" }
+        if name == "question" { return "questionmark.bubble" }
         if name.contains("task") || name.contains("agent") { return "person.2" }
         return "wrench.and.screwdriver"
     }

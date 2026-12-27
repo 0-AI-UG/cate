@@ -13,6 +13,7 @@ import type { Logger } from '@kernel/log/contract'
 import type {
   AgentChangesSnapshot,
   AgentConversationMessage,
+  AgentFilePreview,
   AgentPrompt,
   AgentHookAgentState,
   AgentHookConfig,
@@ -20,6 +21,7 @@ import type {
   AgentSendResult,
   AgentSession,
   AgentStep,
+  AgentSubagent,
   PanelAgentState,
 } from '../contract'
 import type { StoredAgentChange } from './changes/store'
@@ -77,7 +79,7 @@ export interface AgentsCoreDeps {
   log?: Logger
   /** Tests: the host home dir and hook internals. */
   homeDir?: string
-  hookOptions?: Partial<Pick<AgentHooksDeps, 'nodePath' | 'interruptPollMs' | 'sessionStores' | 'titleRetryDelaysMs'>>
+  hookOptions?: Partial<Pick<AgentHooksDeps, 'nodePath' | 'endPollMs' | 'approvalConfigReaders' | 'sessionStores' | 'titleRetryDelaysMs'>>
   isAlive?: (pid: number) => boolean
 }
 
@@ -98,10 +100,15 @@ export interface AgentTerminals extends AgentPanelSource {
   send(panelId: string, prompt: string, attachments?: readonly string[]): Promise<AgentSendResult>
   /** Stops the agent's turn as the person would (Esc, Ctrl-C). */
   interrupt(panelId: string): Promise<AgentSendResult>
-  conversation(panelId: string, log?: ConversationLog): Promise<{ session: AgentSession; messages: AgentConversationMessage[] } | null>
+  /** `subagentId`: here and below, of that agent it started. */
+  conversation(panelId: string, log?: ConversationLog, subagentId?: string): Promise<{ session: AgentSession; messages: AgentConversationMessage[] } | null>
   /** Changes whenever the conversation may have (the session store's file
    *  times), or null when it cannot tell, so it is read on every look. */
-  conversationStamp(panelId: string): Promise<string | null>
+  conversationStamp(panelId: string, subagentId?: string): Promise<string | null>
+  /** The agents the panel's agent started, oldest first. */
+  subagents(panelId: string): Promise<AgentSubagent[]>
+  /** An image a message carries inside the session store. */
+  image(panelId: string, id: string, subagentId?: string): Promise<AgentFilePreview | null>
   /** A panel's agent completed a tool call (its hooks reported it). */
   onStep(listener: (panelId: string, step: AgentStep) => void): () => void
   /** The CLI replaced/cleared its visible conversation. */

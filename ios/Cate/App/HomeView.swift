@@ -10,6 +10,8 @@ struct HomeView: View {
     @Environment(\.navigate) private var navigate
     let connect: () -> Void
     @State private var query = ""
+    /// The search field is open in the header.
+    @State private var searching = false
     @State private var managing: WorkspaceChange?
     @State private var choosingWorkspace = false
 
@@ -25,22 +27,25 @@ struct HomeView: View {
         .background(palette.background)
         .navigationTitle("Cate")
         .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search agents, terminals, workspaces")
         .onChange(of: query) { _, query in core.setSearch(query) }
         .workspaceChange($managing)
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                NavigationLink(value: DeviceSettingsRoute()) {
-                    Label("Settings", systemImage: "gearshape")
-                }
+        // The header is the app's own: search grows in it as one piece of
+        // glass, which the system's bar can only swap items for.
+        .toolbarVisibility(.hidden, for: .navigationBar)
+        .overlay {
+            GeometryReader { proxy in
+                HeaderFade(color: palette.background, height: proxy.safeAreaInsets.top)
+                    .frame(maxHeight: .infinity, alignment: .top)
+                    .ignoresSafeArea()
             }
-            ToolbarItem(placement: .primaryAction) {
-                Button("Connect a computer", systemImage: "plus", action: connect)
-                    .disabled(!core.ready)
-            }
+            .allowsHitTesting(false)
+        }
+        // Over the fade.
+        .safeAreaInset(edge: .top, spacing: 0) {
+            HomeHeader(query: $query, searching: $searching, ready: core.ready, connect: connect)
         }
         .safeAreaInset(edge: .bottom, alignment: .trailing) {
-            if !core.workspaces.isEmpty { newAgentButton }
+            if !core.workspaces.isEmpty, !searching { newAgentButton }
         }
     }
 
@@ -75,10 +80,11 @@ struct HomeView: View {
         .disabled(connected.isEmpty)
         .padding(.trailing, 20)
         .padding(.bottom, 8)
-        .confirmationDialog("New agent in", isPresented: $choosingWorkspace, titleVisibility: .visible) {
+        .alert("New agent in", isPresented: $choosingWorkspace) {
             ForEach(connected) { workspace in
                 Button(core.computers.count > 1 ? "\(workspace.name) on \(core.computer(workspace.machine)?.name ?? "")" : workspace.name) { navigate(NewAgentRoute(workspaceId: workspace.id)) }
             }
+            Button("Cancel", role: .cancel) {}
         }
     }
 
@@ -90,7 +96,7 @@ struct HomeView: View {
         return List {
             if !query.isEmpty, core.threads.isEmpty, workspaces.isEmpty, core.unreportedAgents == nil {
                 ContentUnavailableView.search(text: query).listRowBackground(Color.clear)
-            } else {
+            } else if !core.threads.isEmpty || core.unreportedAgents != nil {
                 Section {
                     if let unreported = core.unreportedAgents {
                         UnreportedAgentsRow(unreported: unreported)
@@ -98,13 +104,8 @@ struct HomeView: View {
                     ForEach(core.threads) { thread in
                         ThreadRow(thread: thread)
                     }
-                    if core.threads.isEmpty, core.unreportedAgents == nil {
-                        Text(query.isEmpty ? "No threads need your attention" : "No matching threads")
-                            .font(.subheadline)
-                            .foregroundStyle(.theme(\.textSecondary))
-                    }
                 } header: {
-                    sectionTitle("Threads")
+                    sectionTitle("Needs attention")
                 }
                 .listRowBackground(palette.surface)
             }
@@ -144,6 +145,8 @@ struct HomeView: View {
         }
         .listSectionSpacing(14)
         .scrollContentBackground(.hidden)
+        .scrollEdgeEffectHidden(true, for: .top)
+        .scrollDismissesKeyboard(.immediately)
         .refreshable { await core.retryAll() }
     }
 
@@ -154,6 +157,102 @@ struct HomeView: View {
             .textCase(nil)
             .padding(.vertical, 4)
             .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// Settings, search and connecting a computer, as glass over the list. The
+/// search button is the field: it widens over the header, and everything in
+/// it is there from the start, so opening it only moves and fades.
+private struct HomeHeader: View {
+    static let height: CGFloat = 52
+    private static let button: CGFloat = 44
+    private static let gap: CGFloat = 10
+
+    @Binding var query: String
+    @Binding var searching: Bool
+    let ready: Bool
+    let connect: () -> Void
+    @FocusState private var typing: Bool
+    @State private var width: CGFloat = 0
+    @Environment(\.navigate) private var navigate
+
+    var body: some View {
+        let step = Self.button + Self.gap
+        ZStack(alignment: .leading) {
+            Text("Cate")
+                .font(.headline)
+                .foregroundStyle(.theme(\.textPrimary))
+                .frame(maxWidth: .infinity)
+                .opacity(searching ? 0 : 1)
+                .accessibilityAddTraits(.isHeader)
+            GlassEffectContainer(spacing: Self.gap) {
+                ZStack(alignment: .leading) {
+                    Button { navigate(DeviceSettingsRoute()) } label: { symbol("gearshape").opacity(searching ? 0 : 1) }
+                        // Its glass flows into the field's.
+                        .glassEffect(searching ? .identity : .regular.interactive(), in: .circle)
+                        .allowsHitTesting(!searching)
+                        .accessibilityHidden(searching)
+                        .accessibilityLabel("Settings")
+                    field
+                        .frame(width: searching ? max(Self.button, width - step) : Self.button, height: Self.button, alignment: .leading)
+                        .clipShape(.capsule)
+                        .glassEffect(.regular.interactive(), in: .capsule)
+                        .offset(x: searching ? 0 : step)
+                    Button { if searching { search(false) } else { connect() } } label: {
+                        // The plus turns into the cross that closes search.
+                        symbol("plus").rotationEffect(.degrees(searching ? 45 : 0))
+                    }
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .disabled(!searching && !ready)
+                    .accessibilityLabel(searching ? "Close search" : "Connect a computer")
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .padding(.horizontal, 16)
+        .frame(height: Self.height, alignment: .top)
+    }
+
+    private var field: some View {
+        HStack(spacing: 0) {
+            Button { search(true) } label: { symbol("magnifyingglass") }
+                .allowsHitTesting(!searching)
+                .accessibilityLabel("Search")
+            TextField("Agents, terminals, workspaces", text: $query)
+                .focused($typing)
+                .submitLabel(.search)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .frame(width: max(0, width - 3 * Self.button - Self.gap), alignment: .leading)
+                .opacity(searching ? 1 : 0)
+                .allowsHitTesting(searching)
+                .accessibilityHidden(!searching)
+            Button { query = "" } label: { symbol("xmark.circle.fill").foregroundStyle(.theme(\.textMuted)) }
+                .opacity(searching && !query.isEmpty ? 1 : 0)
+                .allowsHitTesting(searching && !query.isEmpty)
+                .accessibilityHidden(!searching || query.isEmpty)
+                .accessibilityLabel("Clear")
+        }
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private func symbol(_ name: String) -> some View {
+        Image(systemName: name)
+            .font(.system(size: 18, weight: .medium))
+            .frame(width: Self.button, height: Self.button)
+            .contentShape(.rect)
+    }
+
+    private func search(_ open: Bool) {
+        typing = open
+        // Once the keyboard is set up, which holds up the frame it is asked
+        // in: the glass then moves without a missed frame.
+        Task {
+            withAnimation(.spring(duration: 0.38, bounce: 0.12)) { searching = open }
+            if !open { query = "" }
+        }
     }
 }
 
@@ -357,7 +456,8 @@ struct ThreadRow: View {
                     Spacer(minLength: 0)
                     if let since = thread.since {
                         TimelineView(.everyMinute) { _ in
-                            Text(Date(timeIntervalSince1970: since / 1000), format: .relative(presentation: .numeric, unitsStyle: .narrow))
+                            let date = Date(timeIntervalSince1970: since / 1000)
+                            if date.timeIntervalSinceNow > -60 { Text("now") } else { Text(date, format: .relative(presentation: .numeric, unitsStyle: .narrow)) }
                         }
                         .font(.caption)
                         .foregroundStyle(.theme(\.textMuted))

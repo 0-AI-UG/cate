@@ -11,11 +11,13 @@ type ChatEvent = Extract<MobileViewEvent, { kind: 'chat' }>
 let conversation: ReturnType<typeof fakeStream<ChannelEvent<AgentConversation, AgentConversationChange>>>
 let events: ChatEvent[]
 let stopResolver: () => void
+let asked: unknown[]
 
 beforeEach(() => {
   conversation = fakeStream()
   events = []
-  const runtime = { agents: { panels: () => fakeStream().sub, conversation: vi.fn(() => conversation.sub) } }
+  asked = []
+  const runtime = { agents: { panels: () => fakeStream().sub, conversation: vi.fn((params: unknown) => { asked.push(params); return conversation.sub }) } }
   stopResolver = setRuntimeResolver((id) => (id === 'ws' ? (runtime as never) : null))
 })
 
@@ -166,5 +168,37 @@ it('notifies the native view when switching between two empty conversations', ()
   conversation.emit({ kind: 'change', rev: 1, change: { generation: 1 } })
   expect(events).toHaveLength(before + 1)
   expect(events.at(-1)).toMatchObject({ generation: 1, from: 0, items: [] })
+  chats.unwatch('v')
+})
+
+it('reads only the latest page, and earlier ones with some ahead as they are asked for', () => {
+  const chats = createMobileConversations(bridge)
+  chats.watch({ viewId: 'v', workspaceId: 'ws', panelId: 'p1' })
+  expect(asked).toEqual([{ panelId: 'p1', latest: CHAT_PAGE }])
+  const all = messages(80)
+  // Undated turns also show that steps may be missing; the messages count here.
+  const shown = () => ids(events.at(-1))?.filter((id) => id.startsWith('m'))
+  const part = (start: number) => conversation.emit({ kind: 'snapshot', rev: 0, snapshot: {
+    generation: 0, status: 'waitingForInput', canReceivePrompt: true, start, messages: all.slice(start), steps: [], stepsSince: '2026-01-01T00:00:00.000Z', prompts: [],
+  } })
+  part(70)
+  expect(events.at(-1)).toMatchObject({ loaded: true, earlier: true })
+  expect(shown()).toEqual(range(70, 80))
+
+  // What shows stays until the earlier page came.
+  const sent = events.length
+  chats.more('v')
+  expect(asked.at(-1)).toEqual({ panelId: 'p1', latest: CHAT_PAGE, from: 40 })
+  expect(events).toHaveLength(sent)
+  part(40)
+  expect(shown()).toEqual(range(60, 80))
+
+  // The pages read ahead need no answer from the runtime.
+  chats.more('v')
+  chats.more('v')
+  expect(asked).toHaveLength(2)
+  expect(shown()).toEqual(range(40, 80))
+  chats.more('v')
+  expect(asked.at(-1)).toMatchObject({ from: 10 })
   chats.unwatch('v')
 })

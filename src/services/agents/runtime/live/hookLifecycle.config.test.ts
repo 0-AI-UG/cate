@@ -1,11 +1,12 @@
 import { expect, test } from 'vitest'
 import { AGENT_HOOK_SPECS } from '../../contract'
-import { HOOK_LIFECYCLE_CASES, NATIVE_HOOK_KINDS, PI_MANUAL_COMPACTION_CASES, CONVERSATION_RESET_COMMANDS, selectHookLifecycleCases } from './hookLifecycle.config'
+import { AGENT_STATE_HOOKS, HOOK_LIFECYCLE_CASES, NATIVE_HOOK_KINDS, PI_MANUAL_COMPACTION_CASES, CONVERSATION_RESET_COMMANDS, selectHookLifecycleCases } from './hookLifecycle.config'
 
 test('real CLI scenarios cover every hook Cate installs', () => {
   expect(Object.keys(HOOK_LIFECYCLE_CASES).sort()).toEqual(Object.keys(AGENT_HOOK_SPECS).sort())
   for (const [agent, spec] of Object.entries(AGENT_HOOK_SPECS)) {
     const exercised = new Set(Object.values(HOOK_LIFECYCLE_CASES[agent as keyof typeof HOOK_LIFECYCLE_CASES]).flat())
+    for (const name of AGENT_STATE_HOOKS[agent as keyof typeof AGENT_STATE_HOOKS]) exercised.add(name)
     if (agent === 'pi') for (const scenario of PI_MANUAL_COMPACTION_CASES) for (const name of scenario.hooks) exercised.add(name)
     for (const name of exercised) expect(NATIVE_HOOK_KINDS[name], `normalized expectation: ${name}`).toBeDefined()
     const installed: string[] = []
@@ -14,7 +15,7 @@ test('real CLI scenarios cover every hook Cate installs', () => {
       if (agent === 'opencode') {
         installed.push(...JSON.parse(content.match(/const TRACKED = new Set\((\[[^\n]+\])\)/)![1]))
       } else if (agent === 'pi') {
-        installed.push(...[...content.matchAll(/pi\.on\("([^"]+)"/g)].map((match) => match[1]).filter((name) => name !== 'tool_execution_start'))
+        installed.push(...[...content.matchAll(/pi\.on\("([^"]+)"/g)].map((match) => match[1]).filter((name) => !['tool_execution_update', 'agent_end'].includes(name)))
       } else {
         const { hooks } = JSON.parse(content)
         installed.push(...(Array.isArray(hooks) ? hooks.map((hook: { trigger: string }) => hook.trigger) : Object.keys(hooks)))

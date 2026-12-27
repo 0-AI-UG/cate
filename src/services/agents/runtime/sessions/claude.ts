@@ -1,8 +1,9 @@
+import { readFile, readdir, stat } from 'node:fs/promises'
 import path from 'node:path'
-import type { AgentConversationMessage, UsageAgentLimits, UsageLimitWindow } from '../../contract'
+import type { AgentConversationMessage, AgentFilePreview, AgentSessionLocator, AgentSubagent, UsageAgentLimits, UsageLimitWindow } from '../../contract'
 import { isoInstant, parseJsonLine, recordedCost, tokenCount } from '../usage/records'
 import { WEEK_WINDOW_MINS, SESSION_WINDOW_MINS, clampPercent, probeJsonLines, sortLimitWindows } from '../usage/probe'
-import { SAFE_SESSION_ID, exists, findInWorkspaceBuckets, isoTimestamp, object } from './storeFiles'
+import { SAFE_SESSION_ID, exists, findInWorkspaceBuckets, forEachJsonlRecord, isoTimestamp, lastJsonlRecords, object } from './storeFiles'
 import { conversationParser, createConversationLog } from './conversationLog'
 import { readTranscript, type CreateParser } from '../transcripts'
 import type { AgentSessionContext, AgentSessionStore, AgentUsage, AgentUsageLineParser, AgentUsageRecord } from './types'
@@ -73,8 +74,8 @@ async function title(context: AgentSessionContext): Promise<string | null> {
 const COMMAND_ECHO = /^<(command-name|command-message|local-command-stdout|local-command-stderr|local-command-caveat)>/
 const INTERRUPT_MARKER = /^\[Request interrupted by user/
 
-function userText(record: Record<string, unknown>): string | null {
-  if (record.isMeta === true || record.isSidechain === true || record.isCompactSummary === true) return null
+function userMessage(record: Record<string, unknown>, sidechain: boolean): Pick<AgentConversationMessage, 'text' | 'files'> | null {
+  if (record.isMeta === true || (record.isSidechain === true) !== sidechain || record.isCompactSummary === true) return null
   const origin = object(record.origin)?.kind
   if (origin === 'peer' || origin === 'task-notification' || record.promptSource === 'system') return null
   const content = object(record.message)?.content
@@ -86,8 +87,10 @@ function userText(record: Record<string, unknown>): string | null {
         : [])
       : []
   const text = texts.filter((part) => !INTERRUPT_MARKER.test(part.trim())).join('\n\n').trim()
-  if (!text || COMMAND_ECHO.test(text)) return null
-  return text
+  if (COMMAND_ECHO.test(text)) return null
+  const images = typeof record.uuid !== 'string' || !Array.isArray(content) ? []
+    : content.flatMap((block, index) => object(block)?.type === 'image' ? [`${record.uuid}#${index}`] : [])
+  return text || images.length ? { text, ...(images.length ? { files: images } : {}) } : null
 }
 
 /**
@@ -99,20 +102,21 @@ function userText(record: Record<string, unknown>): string | null {
  *   are complete, so text blocks of consecutive same-id records concatenate.
  *   `thinking`/`tool_use` blocks and API-error records are dropped.
  * - everything else (`ai-title`, `attachment`, `system`, snapshots…) is meta.
- * Subagents live in separate files; `isSidechain` records are skipped anyway.
+ * Subagents live in separate files, where every record is `isSidechain`; one
+ * in the session's own file is skipped.
  */
-const parseConversation = conversationParser(
+const conversationOf = (sidechain: boolean) => conversationParser(
   { assistantId: undefined as unknown, continuing: false },
   (record, state, edits) => {
     if (record.type === 'user') {
-      const text = userText(record)
-      if (!text) return
+      const message = userMessage(record, sidechain)
+      if (!message) return
       state.assistantId = undefined
       state.continuing = false
-      edits.push({ role: 'user', text, createdAt: isoTimestamp(record.timestamp) })
+      edits.push({ role: 'user', ...message, createdAt: isoTimestamp(record.timestamp) })
       return
     }
-    if (record.type !== 'assistant' || record.isSidechain === true || record.isApiErrorMessage === true) return
+    if (record.type !== 'assistant' || (record.isSidechain === true) !== sidechain || record.isApiErrorMessage === true) return
     const message = object(record.message)
     const id = message?.id
     if (id === undefined || id !== state.assistantId) {
@@ -132,9 +136,92 @@ const parseConversation = conversationParser(
   },
 )
 
+const parseConversation = conversationOf(false)
+const parseSubagent = conversationOf(true)
+const SUBAGENTS = 'subagents'
+
 async function conversation(context: AgentSessionContext): Promise<AgentConversationMessage[] | null> {
   const file = await locateTranscript(context)
-  return file ? (context.conversationLog ?? createConversationLog()).read(file, parseConversation) : null
+  if (!file) return null
+  const parser = path.basename(path.dirname(file)) === SUBAGENTS ? parseSubagent : parseConversation
+  return (context.conversationLog ?? createConversationLog()).read(file, parser)
+}
+
+/** Claude Code 2.1.358 keeps each subagent beside the session's transcript:
+ *  `<sessionId>/subagents/agent-<id>.jsonl` and `.meta.json` (`agentType`,
+ *  `description`, `spawnDepth`). */
+async function subagentsDir(context: AgentSessionContext): Promise<string | null> {
+  const file = await locateTranscript(context)
+  return file ? path.join(file.replace(/\.jsonl$/, ''), SUBAGENTS) : null
+}
+
+/** A subagent ended: its last message is a final answer, or the note of its
+ *  interruption. */
+async function subagentFinished(file: string): Promise<boolean> {
+  const last = (await lastJsonlRecords(file)).filter((record) => record.type === 'assistant' || record.type === 'user').at(-1)
+  const message = object(last?.message)
+  if (last?.type === 'assistant') return message?.stop_reason === 'end_turn' || last.isApiErrorMessage === true
+  const content = message?.content
+  const texts = typeof content === 'string' ? [content] : Array.isArray(content) ? content.map((block) => object(block)?.text) : []
+  return texts.some((text) => typeof text === 'string' && INTERRUPT_MARKER.test(text.trim()))
+}
+
+/** What was read of each subagent, until its transcript changes: a busy
+ *  session has dozens, looked at again and again. */
+const readSubagents = new Map<string, { stamp: string; subagent: AgentSubagent }>()
+const MAX_READ_SUBAGENTS = 1_000
+
+async function subagents(context: AgentSessionContext): Promise<AgentSubagent[]> {
+  const dir = await subagentsDir(context)
+  const names = dir ? await readdir(dir).catch(() => []) : []
+  const found = await Promise.all(names.map(async (name): Promise<AgentSubagent | null> => {
+    const id = /^agent-(.+)\.meta\.json$/.exec(name)?.[1]
+    if (!dir || !id) return null
+    const file = path.join(dir, `agent-${id}.jsonl`)
+    const info = await stat(file).catch(() => null)
+    if (!info) return null
+    const stamp = `${info.mtimeMs}:${info.size}`
+    const known = readSubagents.get(file)
+    if (known?.stamp === stamp) return known.subagent
+    let meta: Record<string, unknown> | undefined
+    try { meta = object(JSON.parse(await readFile(path.join(dir, name), 'utf8'))) } catch { return null }
+    const kind = typeof meta?.agentType === 'string' ? meta.agentType : undefined
+    const subagent: AgentSubagent = {
+      id,
+      title: typeof meta?.description === 'string' && meta.description.trim() ? meta.description.trim() : kind ?? 'Agent',
+      ...(kind ? { kind } : {}),
+      startedAt: known?.subagent.startedAt ?? new Date(info.birthtimeMs || info.mtimeMs).toISOString(),
+      finished: await subagentFinished(file),
+    }
+    if (readSubagents.size >= MAX_READ_SUBAGENTS) readSubagents.clear()
+    readSubagents.set(file, { stamp, subagent })
+    return subagent
+  }))
+  return found.filter((subagent) => subagent !== null).sort((a, b) => a.startedAt.localeCompare(b.startedAt))
+}
+
+async function subagentSession(context: AgentSessionContext, id: string): Promise<AgentSessionLocator | null> {
+  if (!SAFE_SESSION_ID.test(id)) return null
+  const dir = await subagentsDir(context)
+  const transcriptPath = dir && path.join(dir, `agent-${id}.jsonl`)
+  return transcriptPath && await exists(transcriptPath) ? { agentId: 'claude-code', sessionId: id, transcriptPath } : null
+}
+
+/** An image block by its record's `uuid` and place: `<uuid>#<index>`. */
+async function image(context: AgentSessionContext, id: string): Promise<AgentFilePreview | null> {
+  const [uuid, index] = id.split('#')
+  const file = await locateTranscript(context)
+  if (!file) return null
+  let found: AgentFilePreview | null = null
+  await forEachJsonlRecord(file, (record) => {
+    if (found || record.uuid !== uuid) return
+    const content = object(record.message)?.content
+    const source = object(object(Array.isArray(content) ? content[Number(index)] : undefined)?.source)
+    if (source?.type === 'base64' && typeof source.media_type === 'string' && typeof source.data === 'string') {
+      found = { type: source.media_type, data: source.data }
+    }
+  })
+  return found
 }
 
 const files = async (context: AgentSessionContext): Promise<string[]> => {
@@ -251,4 +338,4 @@ const claudeUsage: AgentUsage = {
   },
 }
 
-export const claudeSessionStore: AgentSessionStore = { title, conversation, files, usage: claudeUsage }
+export const claudeSessionStore: AgentSessionStore = { title, conversation, files, subagents, subagentSession, image, usage: claudeUsage }

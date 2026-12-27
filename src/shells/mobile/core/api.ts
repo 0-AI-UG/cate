@@ -14,13 +14,15 @@ import type { MobileBrowsers } from './browser'
 import type { MobileBuffers } from './buffers'
 import type { MobileConversations } from './conversations'
 import { createLinkHandlers, type MobileLinks } from './links'
-import { placementOptions, planPlacementOn } from './placement'
+import type { MobileSpots } from './spotRequest'
+import { atSpot, freeSpotOn, placementOptions, planPlacementOn } from './placement'
 import { createRelationHandlers } from './relations'
 import { createCanvasItemHandlers } from './canvasItems'
 import { attempt } from './attempt'
 import { createComputerHandlers, type MobileComputers } from './computers'
 import { pushedWorkspace, type MobileOpening } from './opening'
 import { createReviewHandlers } from './review'
+import { createSkillHandlers } from './skills'
 import { loopbackPort, type MobileStreams } from './streams'
 import type { MobileTerminals } from './terminals'
 import type { MobileViews } from './views'
@@ -40,6 +42,7 @@ export interface CoreParts {
   streams: MobileStreams
   conversations: MobileConversations
   links: MobileLinks
+  spots: MobileSpots
   opening: MobileOpening
   computers: MobileComputers
   threads: MobileThreads
@@ -55,9 +58,10 @@ const choice = (definition: AnyPanelDefinition): MobilePanelChoice => ({
 
 export function createCoreApi(client: MobileClient, parts: CoreParts): Handlers {
   const { machines, connections } = client
-  const { terminals, views, browsers, buffers, streams, opening, conversations, links } = parts
+  const { terminals, views, browsers, buffers, streams, opening, conversations, links, spots } = parts
   return {
     ...createActionHandlers(conversations),
+    ...createSkillHandlers(),
     ...createRelationHandlers(),
     ...createCanvasItemHandlers(),
     ...createComputerHandlers(client, parts.computers),
@@ -113,6 +117,14 @@ export function createCoreApi(client: MobileClient, parts: CoreParts): Handlers 
       terminals.get(terminalId)?.fit(cols, rows)
       return null
     },
+    async 'terminal.show'({ terminalId, shown }) {
+      terminals.get(terminalId)?.show(shown)
+      return null
+    },
+    async 'terminal.take'({ terminalId }) {
+      terminals.get(terminalId)?.take()
+      return null
+    },
     async 'terminal.close'({ terminalId }) {
       terminals.get(terminalId)?.close()
       return null
@@ -139,7 +151,10 @@ export function createCoreApi(client: MobileClient, parts: CoreParts): Handlers 
       return creatableDefinitions().map(choice)
     },
     async 'panel.create'({ workspaceId, type, placement }) {
-      return isPanelType(type) ? createPanel(workspaceId, type, { ...placementOptions(type, placement) }) : null
+      if (!isPanelType(type)) return null
+      const spot = placement?.spot
+      if (!spot) return createPanel(workspaceId, type, { ...placementOptions(type, placement) })
+      return atSpot(workspaceId, { ...placement, spot }, (at) => createPanel(workspaceId, type, { at }))
     },
     'panel.remove': ({ workspaceId, panelId }) => closePanel(workspaceId, panelId),
     async 'canvas.moveNode'({ workspaceId, canvasId, nodeId, origin }) {
@@ -148,9 +163,17 @@ export function createCoreApi(client: MobileClient, parts: CoreParts): Handlers 
       if (!store || !node) return false
       return store.propose({ kind: 'setNodeRects', canvasId, rects: [{ nodeId, rect: { origin, size: node.rect.size } }] }).ok
     },
-    async 'canvas.plan'({ workspaceId, canvasPanelId, type, visible }) {
+    async 'canvas.plan'({ workspaceId, canvasPanelId, subject, visible, sourcePanelId }) {
       const doc = documentStoreFor(workspaceId)?.getSnapshot()
-      return doc ? planPlacementOn(doc, canvasPanelId, type, visible) : null
+      return doc ? planPlacementOn(doc, canvasPanelId, subject, visible, sourcePanelId) : null
+    },
+    async 'canvas.answerSpot'({ id, spot }) {
+      spots.answer(id, spot)
+      return null
+    },
+    async 'canvas.freeSpot'({ workspaceId, canvasPanelId, subject, point, sourcePanelId }) {
+      const doc = documentStoreFor(workspaceId)?.getSnapshot()
+      return doc ? freeSpotOn(doc, canvasPanelId, subject, point, sourcePanelId) : null
     },
     async 'panel.setWorktree'({ workspaceId, panelId, worktreeId }) {
       try {
