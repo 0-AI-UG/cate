@@ -36,6 +36,7 @@ async fn downloads_view_cancels_a_partially_staged_save_and_retries_with_a_fresh
             LocalDocumentSession::new(ClientId::new("downloads-view-fixture").unwrap()),
             paths.socket(),
             ClientDeclaration {
+                kind: Default::default(),
                 public_key: vec![1],
                 name: "Downloads view fixture".into(),
                 features: vec!["pageDriver".into()],
@@ -154,6 +155,7 @@ async fn downloads_view_cancels_a_partially_staged_save_and_retries_with_a_fresh
             LocalDocumentSession::new(ClientId::new("downloads-peer").unwrap()),
             paths.socket(),
             ClientDeclaration {
+                kind: Default::default(),
                 public_key: vec![2],
                 name: "Downloads peer fixture".into(),
                 features: vec!["pageDriver".into()],

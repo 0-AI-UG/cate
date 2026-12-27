@@ -96,6 +96,7 @@ fn bridge(config: &EngineConfig) -> OwnedProcess {
 }
 fn declaration() -> ClientDeclaration {
     ClientDeclaration {
+        kind: Default::default(),
         public_key: vec![19],
         name: "bridge fixture".into(),
         features: vec![],

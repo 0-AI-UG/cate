@@ -1296,8 +1296,10 @@ impl Inner {
     }
 }
 fn terminal_action(
+    holders: &crate::terminal_holders::TerminalHolders,
     state: &mut State,
     terminal: u64,
+    connection: u64,
     action: cate_protocol::terminal_rpc::TerminalAction,
 ) -> Result<cate_protocol::terminal_rpc::TerminalOutcome, TrustedProcessError> {
     use cate_protocol::terminal_rpc::{TerminalAction, TerminalOutcome};
@@ -1335,12 +1337,24 @@ fn terminal_action(
             })
         }
         TerminalAction::Resize { size } => {
-            entry.resize(NativePtySize {
-                rows: size.rows,
-                cols: size.cols,
-                pixel_width: size.pixel_width,
-                pixel_height: size.pixel_height,
-            })?;
+            entry.resize(native_size(size))?;
+            holders.clear(terminal);
+            Ok(TerminalOutcome::Resized)
+        }
+        TerminalAction::Fit { viewer, size, take } => {
+            if holders.claim(terminal, (connection, viewer), take) {
+                let size = native_size(size);
+                if entry
+                    .pty
+                    .as_ref()
+                    .ok_or(TrustedProcessError::Unknown)?
+                    .size()
+                    .map_err(TrustedProcessError::Io)?
+                    != size
+                {
+                    entry.resize(size)?;
+                }
+            }
             Ok(TerminalOutcome::Resized)
         }
         TerminalAction::SetPalette { palette } => {
@@ -1352,6 +1366,14 @@ fn terminal_action(
                 .map_err(TrustedProcessError::Screen)?;
             Ok(TerminalOutcome::PaletteSet)
         }
+    }
+}
+fn native_size(size: cate_protocol::terminal_screen::Size) -> NativePtySize {
+    NativePtySize {
+        rows: size.rows,
+        cols: size.cols,
+        pixel_width: size.pixel_width,
+        pixel_height: size.pixel_height,
     }
 }
 #[derive(Debug)]
@@ -1733,8 +1755,10 @@ impl TrustHandle {
                     let outcome = if live {
                         api::ControlOutcome::Completed {
                             outcome: crate::terminal_rpc::completed_outcome(terminal_action(
+                                &inner.holders,
                                 state,
                                 binding.resource.terminal,
+                                0,
                                 request.action.clone(),
                             )),
                         }
@@ -2235,6 +2259,7 @@ impl TrustHandle {
         &self,
         terminal: u64,
         action: cate_protocol::terminal_rpc::TerminalAction,
+        connection: u64,
         open: Arc<AtomicBool>,
         complete: impl FnOnce(
             Result<cate_protocol::terminal_rpc::TerminalOutcome, TrustedProcessError>,
@@ -2254,7 +2279,7 @@ impl TrustHandle {
                     return Err(TrustedProcessError::Untrusted);
                 }
                 inner.verify_process_root(state)?;
-                terminal_action(state, terminal, action)
+                terminal_action(&inner.holders, state, terminal, connection, action)
             })();
             complete(result)
         })

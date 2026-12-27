@@ -66,6 +66,7 @@ impl Workspace {
         .await
         .unwrap();
         let declaration = ClientDeclaration {
+            kind: Default::default(),
             public_key: vec![3],
             name: "Window layouts".into(),
             features: vec![],

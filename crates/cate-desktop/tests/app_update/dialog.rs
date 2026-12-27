@@ -141,6 +141,7 @@ async fn run_native_dialog(scenario: &str) -> Value {
         LocalDocumentSession::new(ClientId::new("signed-update-dialog").unwrap()),
         paths.socket(),
         ClientDeclaration {
+            kind: Default::default(),
             public_key: vec![111],
             name: "private update dialog".into(),
             features: vec![],

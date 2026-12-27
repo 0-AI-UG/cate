@@ -34,6 +34,7 @@ fn desktop(path: PathBuf) -> LocalReconnectSession {
         LocalDocumentSession::new(ClientId::new("legacy-reconnect").unwrap()),
         path,
         ClientDeclaration {
+            kind: Default::default(),
             public_key: vec![111],
             name: "desktop reconnect fixture".into(),
             features: vec!["canvas".into()],

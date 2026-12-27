@@ -22,6 +22,7 @@ impl WorkspaceClient {
             connect_local(&config.runtime.socket()).await.unwrap(),
             local,
             ClientDeclaration {
+                kind: Default::default(),
                 public_key: vec![key],
                 name: format!("Cate {product}"),
                 features: vec![],

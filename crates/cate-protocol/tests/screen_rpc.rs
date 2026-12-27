@@ -5,6 +5,8 @@ fn screen_methods_are_typed_workspace_reads_with_strict_scope_and_request_fields
     assert_eq!(rpc::Next::SPEC.scope, MethodScope::Workspace);
     assert_eq!(rpc::Close::SPEC.scope, MethodScope::Workspace);
     let request = rpc::ScreenNext {
+        viewer: 1,
+        told: Default::default(),
         history_offset: 0,
         measured_at: None,
         view: 1,

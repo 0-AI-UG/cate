@@ -73,6 +73,7 @@ async fn dial(
         wrapper,
         fixture.root().join(format!("recovery-{client}")),
         ClientDeclaration {
+            kind: Default::default(),
             public_key: vec![client],
             name: format!("private client {client}"),
             features: vec![],

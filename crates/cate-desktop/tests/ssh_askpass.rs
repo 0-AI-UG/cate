@@ -29,6 +29,7 @@ fn browser(
         data_root: root.join("data").to_str().unwrap().into(),
         install_root: None,
         declaration: ClientDeclaration {
+            kind: Default::default(),
             public_key: vec![5],
             name: "askpass fixture".into(),
             features: vec![],

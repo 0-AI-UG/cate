@@ -174,6 +174,7 @@ impl Runtime {
                 stream,
                 version,
                 ClientDeclaration {
+                    kind: Default::default(),
                     public_key: vec![key],
                     name: format!("fixture-{key}"),
                     features: vec![],
@@ -339,6 +340,7 @@ fn desktop_blocks_replay_on_quarantine_until_durable_history_is_restored() {
             session,
             runtime.config.runtime.socket(),
             ClientDeclaration {
+                kind: Default::default(),
                 public_key: vec![1],
                 name: "fixture".into(),
                 features: vec![],
@@ -515,6 +517,7 @@ async fn connect_layout_client(
         .connect(
             &runtime.config.runtime.socket(),
             ClientDeclaration {
+                kind: Default::default(),
                 public_key: vec![key],
                 name: name.into(),
                 features: vec![],
@@ -2284,6 +2287,7 @@ fn bulk_subscription_installs_a_large_atomic_snapshot_then_delivers_following_ev
             stream,
             VersionInfo::default(),
             ClientDeclaration {
+                kind: Default::default(),
                 public_key: vec![1],
                 name: "fixture-1".into(),
                 features: vec![],
@@ -2379,6 +2383,7 @@ async fn download(runtime: &Runtime, key: u8, handle: cate_protocol::BulkHandle)
         stream,
         VersionInfo::default(),
         ClientDeclaration {
+            kind: Default::default(),
             public_key: vec![key],
             name: format!("fixture-{key}"),
             features: vec![],
@@ -2613,6 +2618,7 @@ async fn upload_document_bytes(
         stream,
         VersionInfo::default(),
         ClientDeclaration {
+            kind: Default::default(),
             public_key: vec![key],
             name: format!("fixture-{key}"),
             features: vec![],
@@ -3011,6 +3017,7 @@ fn ambiguous_native_control_closes_before_dispatch_and_never_processes_the_next_
         let mut read = FrameReader::new(read);
         let mut hello = cate_protocol::HelloInfo::from(VersionInfo::default());
         hello.client = Some(ClientDeclaration {
+            kind: Default::default(),
             public_key: vec![71],
             name: "ambiguous input fixture".into(),
             features: vec![],

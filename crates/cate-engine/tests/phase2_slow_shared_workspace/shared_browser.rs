@@ -273,6 +273,7 @@ async fn the_shared_browser_accepts_valid_page_zoom_and_rejects_out_of_range_zoo
             .unwrap(),
         VersionInfo::default(),
         ClientDeclaration {
+            kind: Default::default(),
             public_key: vec![84],
             name: "browser zoom fixture".into(),
             features: vec!["canvas".into()],

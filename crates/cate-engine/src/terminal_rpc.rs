@@ -66,6 +66,8 @@ impl Drop for Job {
 pub(crate) struct TerminalService {
     handle: TrustHandle,
     admitted: bool,
+    /// The number this connection's views are known by.
+    connection: u64,
     sessions: Option<crate::TerminalSessions>,
     open: Arc<AtomicBool>,
     receipt: Arc<Mutex<Receipt>>,
@@ -78,6 +80,7 @@ impl TerminalService {
         Self {
             handle,
             admitted,
+            connection: 0,
             sessions: None,
             open: Arc::new(AtomicBool::new(true)),
             receipt: Arc::new(Mutex::new(Receipt::default())),
@@ -91,8 +94,10 @@ impl TerminalService {
         admitted: bool,
         sessions: Option<crate::TerminalSessions>,
         bulk: Option<Arc<crate::BulkSession>>,
+        connection: u64,
     ) -> Self {
         let mut service = Self::new(handle, admitted);
+        service.connection = connection;
         service.sessions = sessions;
         service.bulk = bulk;
         service
@@ -137,6 +142,7 @@ impl TerminalService {
             .control_terminal(
                 request.terminal,
                 request.action,
+                self.connection,
                 self.open.clone(),
                 move |result| job.complete(result),
             )
@@ -341,7 +347,7 @@ mod tests {
                 let job=Job{receipt:receipt.clone(),request:request.clone()};
                 let worker=handle.clone();let open=service.open.clone();let action=request.action.clone();
                 let(entered,entry)=std::sync::mpsc::channel();let(release,released)=std::sync::mpsc::channel();
-                let observer=tokio::spawn(async move {worker.control_terminal(terminal,action,open,move |result| {
+                let observer=tokio::spawn(async move {worker.control_terminal(terminal,action,0,open,move |result| {
                     entered.send(()).unwrap();
                     released.recv_timeout(Duration::from_secs(10)).unwrap();
                     job.complete(result)
@@ -359,7 +365,7 @@ mod tests {
                 assert_eq!(rpc::Control::decode_output(value).unwrap().outcome,rpc::TerminalOutcome::Input{accepted:2});
                 loop {match handle.reap_processes().await {Err(TrustError::Capacity)=>tokio::time::sleep(Duration::from_millis(1)).await,result=>{result.unwrap();break;}}}
                 // A disconnected connection's not-yet-admitted work cannot write.
-                let outcome=handle.control_terminal(terminal,request.action,Arc::new(AtomicBool::new(false)),|result|result).await.unwrap();
+                let outcome=handle.control_terminal(terminal,request.action,0,Arc::new(AtomicBool::new(false)),|result|result).await.unwrap();
                 assert!(matches!(outcome,Err(TrustedProcessError::Closing)));
                 owner.shutdown().await.unwrap();drop(process);
             }).await.unwrap();

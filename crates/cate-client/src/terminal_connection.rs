@@ -87,6 +87,7 @@ struct Retry {
 enum Action {
     Input(Box<[u8]>),
     Resize(Size),
+    Fit(crate::TerminalFit),
     Palette(Box<rpc::LaunchPalette>),
 }
 struct Intent {
@@ -100,13 +101,13 @@ impl Intent {
     fn bytes(&self) -> usize {
         match &self.action {
             Action::Input(bytes) => bytes.len(),
-            Action::Resize(_) | Action::Palette(_) => 0,
+            Action::Resize(_) | Action::Fit(_) | Action::Palette(_) => 0,
         }
     }
     fn kind(&self) -> TerminalIntentKind {
         match self.action {
             Action::Input(_) => TerminalIntentKind::Input,
-            Action::Resize(_) => TerminalIntentKind::Resize,
+            Action::Resize(_) | Action::Fit(_) => TerminalIntentKind::Resize,
             Action::Palette(_) => TerminalIntentKind::Palette,
         }
     }
@@ -289,6 +290,16 @@ impl TerminalConnection {
         }
         self.push(terminal, Action::Resize(size))
     }
+    /// Send what a screen view asks for its terminal's size.
+    pub fn fit(
+        &mut self,
+        fit: crate::TerminalFit,
+    ) -> Result<TerminalIntentId, TerminalConnectionIssue> {
+        if fit.viewer == 0 || fit.size.cells().is_none() {
+            return Err(TerminalConnectionIssue::InvalidCommand);
+        }
+        self.push(fit.terminal, Action::Fit(fit))
+    }
     /// Update the theme colors a live screen answers color queries with.
     pub fn set_palette(
         &mut self,
@@ -467,6 +478,11 @@ impl TerminalConnection {
                         bytes: bytes[intent.accepted..].to_vec(),
                     },
                     Action::Resize(size) => rpc::TerminalAction::Resize { size: *size },
+                    Action::Fit(fit) => rpc::TerminalAction::Fit {
+                        viewer: fit.viewer,
+                        size: fit.size,
+                        take: fit.take,
+                    },
                     Action::Palette(palette) => rpc::TerminalAction::SetPalette {
                         palette: (**palette).clone(),
                     },

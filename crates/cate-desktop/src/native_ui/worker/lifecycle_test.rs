@@ -640,6 +640,7 @@ pub(super) async fn open_folders(paths: &WorkspacePaths) -> Vec<String> {
         cate_transport::connect_local(&socket).await.unwrap(),
         VersionInfo::default(),
         cate_protocol::ClientDeclaration {
+            kind: Default::default(),
             public_key: vec![2],
             name: "a list reader".into(),
             features: vec![],

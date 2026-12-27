@@ -52,6 +52,7 @@ fn socket_fixture() -> (TestRun, LocalListener) {
 }
 fn declaration() -> ClientDeclaration {
     ClientDeclaration {
+        kind: Default::default(),
         public_key: vec![3],
         name: "native client fixture".into(),
         features: vec![],

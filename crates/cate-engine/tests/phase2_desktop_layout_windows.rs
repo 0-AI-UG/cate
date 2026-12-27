@@ -68,6 +68,7 @@ async fn peer(config: &EngineConfig, name: &str, key: u8) -> LocalDocumentSessio
     peer.connect(
         &config.runtime.socket(),
         ClientDeclaration {
+            kind: Default::default(),
             public_key: vec![key],
             name: name.into(),
             features: vec![],

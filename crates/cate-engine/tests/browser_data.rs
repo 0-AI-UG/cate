@@ -41,6 +41,7 @@ impl Peer {
                     stream,
                     version,
                     ClientDeclaration {
+                        kind: Default::default(),
                         public_key: vec![key],
                         name: format!("bookmark fixture {key}"),
                         features,
@@ -719,6 +720,7 @@ async fn download_transfer(
         connect_local(&config.runtime.socket()).await.unwrap(),
         VersionInfo::default(),
         ClientDeclaration {
+            kind: Default::default(),
             public_key: vec![key],
             name: format!("download fixture {key}"),
             features: vec![],

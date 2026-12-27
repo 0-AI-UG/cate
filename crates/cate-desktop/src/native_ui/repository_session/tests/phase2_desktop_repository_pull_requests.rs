@@ -268,6 +268,7 @@ impl Live {
             LocalDocumentSession::new(ClientId::new("pull-requests").unwrap()),
             paths.socket(),
             ClientDeclaration {
+                kind: Default::default(),
                 public_key: vec![23],
                 name: "Pull Requests Fixture".into(),
                 features: vec![],

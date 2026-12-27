@@ -2913,6 +2913,7 @@ mod replacement_tests {
             LocalDocumentSession::new(ClientId::new("runtime-replacement").unwrap()),
             socket,
             ClientDeclaration {
+                kind: Default::default(),
                 public_key: vec![93],
                 name: "replacement fixture".into(),
                 features: vec![],

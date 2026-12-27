@@ -20,7 +20,7 @@ fn host_exit_waits_for_a_cancelled_startups_probe_before_returning_ownership() {
             let installed = install(&fixture.root().join("engine"), script.as_bytes());
             let mut host = LocalWorkspaceHost::new();
             let mut startup = host.reserve(&paths).unwrap();
-            let mut opening = Box::pin(startup.open(&installed, fixture.root().join("recovery"), cate_protocol::ClientDeclaration {
+            let mut opening = Box::pin(startup.open(&installed, fixture.root().join("recovery"), cate_protocol::ClientDeclaration { kind: Default::default(),
                 public_key: vec![1], name: "cancelled startup".into(), features: vec![],
             }, Duration::from_secs(1)));
             loop {

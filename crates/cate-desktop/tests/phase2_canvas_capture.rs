@@ -38,6 +38,7 @@ fn read_private_canvas_capture_presence() {
                     stream,
                     VersionInfo::default(),
                     ClientDeclaration {
+                        kind: Default::default(),
                         public_key: vec![93, 82],
                         name: "private Canvas capability observer".into(),
                         features: Vec::new(),

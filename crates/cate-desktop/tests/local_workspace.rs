@@ -174,6 +174,7 @@ fn installed_boot_refuses_signed_wrong_metadata_and_the_real_cli_before_workspac
             let mut candidate = None;
             let recovery = fixture.root().join(format!("recovery-{change}"));
             let declaration = ClientDeclaration {
+                kind: Default::default(),
                 public_key: vec![1],
                 name: "metadata refusal".into(),
                 features: vec![],
@@ -224,6 +225,7 @@ fn a_runtime_that_stops_between_the_probe_and_the_connection_is_started_again() 
             &installed,
             fixture.root().join("recovery"),
             ClientDeclaration {
+                kind: Default::default(),
                 public_key: vec![1],
                 name: "reopening client".into(),
                 features: vec![],
@@ -815,6 +817,7 @@ fn idle_workspace_update_replaces_the_verified_engine_and_recovers_the_document(
         let previous = install_update_source(&root);
         let requested = install_fixture(&root, &executable());
         let declaration = ClientDeclaration {
+            kind: Default::default(),
             public_key: vec![152],
             name: "update fixture".into(),
             features: vec![],
@@ -860,6 +863,7 @@ fn idle_workspace_update_replaces_the_verified_engine_and_recovers_the_document(
                 &previous,
                 fixture.root().join("observer"),
                 ClientDeclaration {
+                    kind: Default::default(),
                     public_key: vec![153],
                     name: "update observer".into(),
                     features: vec![],
@@ -997,6 +1001,7 @@ fn failed_engine_activation_can_restore_the_reviewed_previous_selection() {
         assert!(pins.select_current(&verifier, &previous).await.unwrap());
         let mut host = Jobs(LocalWorkspaceHost::new());
         let declaration = ClientDeclaration {
+            kind: Default::default(),
             public_key: vec![156],
             name: "engine activation fixture".into(),
             features: vec![],
@@ -1468,6 +1473,7 @@ fn selected_workspace_automatically_updates_only_an_older_sole_connection() {
                 &previous,
                 fixture.root().join("observer"),
                 ClientDeclaration {
+                    kind: Default::default(),
                     public_key: vec![154],
                     name: "update observer".into(),
                     features: vec![],
@@ -1596,6 +1602,7 @@ fn selected_workspace_automatically_updates_only_an_older_sole_connection() {
                 key,
                 fixture.root().join("client"),
                 ClientDeclaration {
+                    kind: Default::default(),
                     public_key: vec![155],
                     name: "automatic update".into(),
                     features: vec![],
@@ -1747,6 +1754,7 @@ fn desktop_device_reuses_identity_and_composes_feed_updates_and_offline_startup(
                 &previous,
                 fixture.root().join("initial"),
                 ClientDeclaration {
+                    kind: Default::default(),
                     public_key: vec![156],
                     name: "initial client".into(),
                     features: vec![],
@@ -2354,6 +2362,7 @@ fn a_runtime_trust_storage_error_surfaces_a_failed_decision_and_withholds_admiss
                 &installed,
                 fixture.root().join("trust-recovery"),
                 ClientDeclaration {
+                    kind: Default::default(),
                     public_key: vec![66],
                     name: "private trust storage failure".into(),
                     features: vec![],
@@ -2478,6 +2487,7 @@ fn deliberate_runtime_stop_requires_a_current_window_and_respects_shared_decline
                 paths.runtime_id().to_owned(),
             ),
             ClientDeclaration {
+                kind: Default::default(),
                 public_key: vec![197],
                 name: "stop observer".into(),
                 features: vec![],
@@ -2919,6 +2929,7 @@ fn run_incompatible_repair(busy: bool) {
         let mut host = Jobs(LocalWorkspaceHost::new());
         let idle = Duration::from_secs(3);
         let declaration = ClientDeclaration {
+            kind: Default::default(),
             public_key: vec![159],
             name: "repairing client".into(),
             features: vec![],
@@ -2948,6 +2959,7 @@ fn run_incompatible_repair(busy: bool) {
             stream,
             older_version,
             ClientDeclaration {
+                kind: Default::default(),
                 public_key: vec![160],
                 name: "older compatible observer".into(),
                 features: vec![],
@@ -3206,6 +3218,7 @@ fn workspace_boot_uses_saved_engine_only_when_it_needs_a_launch() {
             .await
             .unwrap();
         let declaration = ClientDeclaration {
+            kind: Default::default(),
             public_key: vec![146],
             name: "saved build fixture".into(),
             features: vec![],
@@ -3605,6 +3618,7 @@ fn dropping_the_startup_host_closes_surviving_leases_before_any_client_state() {
                 &installed,
                 recovery.clone(),
                 ClientDeclaration {
+                    kind: Default::default(),
                     public_key: vec![1],
                     name: "late startup".into(),
                     features: vec![],
@@ -3625,6 +3639,7 @@ fn project_owned_or_corrupt_recovery_is_refused_before_starting_a_process() {
     run(async {
         let (fixture, paths) = fixture();
         let declaration = ClientDeclaration {
+            kind: Default::default(),
             public_key: vec![1],
             name: "refusal fixture".into(),
             features: vec![],
@@ -3699,6 +3714,7 @@ fn changed_runtime_namespace_is_refused_before_client_state_or_process_creation(
         let recovery = fixture.root().join("recovery");
         let mut candidate = None;
         let declaration = ClientDeclaration {
+            kind: Default::default(),
             public_key: vec![1],
             name: "namespace fixture".into(),
             features: vec![],
@@ -3733,6 +3749,7 @@ fn installed_boot_refuses_tampering_and_project_owned_installations_before_clien
         std::fs::write(&executable, b"tampered bytes").unwrap();
         std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o500)).unwrap();
         let declaration = ClientDeclaration {
+            kind: Default::default(),
             public_key: vec![1],
             name: "install refusal".into(),
             features: vec![],
@@ -3920,6 +3937,7 @@ fn run_private_older_peer_repair(product: &str, action: RepairFixtureAction) {
                 key,
                 fixture.root().join("client"),
                 ClientDeclaration {
+                    kind: Default::default(),
                     public_key: vec![181],
                     name: "private runtime upgrade fixture".into(),
                     features: vec![],

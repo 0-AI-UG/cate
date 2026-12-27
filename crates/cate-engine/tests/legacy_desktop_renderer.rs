@@ -18,6 +18,7 @@ async fn featureless_desktop(config: &EngineConfig, name: &str, key: u8) -> Loca
         .connect(
             &config.runtime.socket(),
             ClientDeclaration {
+                kind: Default::default(),
                 public_key: vec![key],
                 name: name.into(),
                 features: vec![],

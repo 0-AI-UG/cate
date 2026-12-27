@@ -18,6 +18,7 @@ fn an_admission_after_candidate_verification_fences_the_idle_runtime_update() {
                 &previous,
                 fixture.root().join("update-client"),
                 ClientDeclaration {
+                    kind: Default::default(),
                     public_key: vec![181],
                     name: "private runtime upgrade owner".into(),
                     features: vec![],
@@ -55,6 +56,7 @@ fn an_admission_after_candidate_verification_fences_the_idle_runtime_update() {
                     .connect(
                         &socket,
                         ClientDeclaration {
+                            kind: Default::default(),
                             public_key: vec![182],
                             name: "private late update observer".into(),
                             features: vec![],
@@ -176,6 +178,7 @@ fn a_live_runtime_refuses_malformed_mismatched_and_older_replacement_releases() 
                 &current,
                 fixture.root().join("current-update-client"),
                 ClientDeclaration {
+                    kind: Default::default(),
                     public_key: vec![183],
                     name: "private runtime version validation".into(),
                     features: vec![],
@@ -288,6 +291,7 @@ fn overlapping_requests_for_one_runtime_share_only_the_exact_release_update() {
         let idle = Duration::from_secs(2);
         let mut host = Jobs(LocalWorkspaceHost::new());
         let declaration = |id| ClientDeclaration {
+            kind: Default::default(),
             public_key: vec![id],
             name: format!("private overlapping updater {id}"),
             features: vec![],
@@ -521,6 +525,7 @@ fn a_live_compatible_workspace_uses_the_core_update_policy_once_per_connection()
                     *signer.public_key(),
                     scratch.root().join("core-update-policy"),
                     ClientDeclaration {
+                        kind: Default::default(),
                         public_key: vec![181],
                         name: "private compatible-peer fixture".into(),
                         features: vec![],

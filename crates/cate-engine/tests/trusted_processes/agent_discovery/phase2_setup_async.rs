@@ -155,6 +155,8 @@ exit 0
         );
 
         let mut screen = screen::ScreenNext {
+            viewer: 1,
+            told: Default::default(),
             measured_at: None,
             view: 1,
             terminal,

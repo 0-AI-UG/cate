@@ -776,6 +776,7 @@ mod tests {
                     panic!("Retry may not select a build for a deliberately stopped workspace")
                 },
                 ClientDeclaration {
+                    kind: Default::default(),
                     public_key: vec![1],
                     name: "Retry fixture".into(),
                     features: vec![],

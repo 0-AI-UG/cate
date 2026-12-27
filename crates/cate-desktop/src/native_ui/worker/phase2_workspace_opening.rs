@@ -50,6 +50,7 @@ async fn save_trust_and_layout(paths: &WorkspacePaths) -> EpochId {
     seed.connect(
         &paths.socket(),
         ClientDeclaration {
+            kind: Default::default(),
             public_key: vec![111],
             name: "fixture setup".into(),
             features: vec![],
@@ -752,6 +753,7 @@ async fn a_window_stays_connected_to_a_workspace_it_stops_showing_until_it_is_cl
                 LocalDocumentSession::new(ClientId::new("observer").unwrap()),
                 paths.socket(),
                 ClientDeclaration {
+                    kind: Default::default(),
                     public_key: vec![112],
                     name: "observer".into(),
                     features: vec![],
@@ -983,6 +985,7 @@ async fn stopping_beside_an_idle_shell_and_another_device_asks_nothing() {
                 LocalDocumentSession::new(ClientId::new("other").unwrap()),
                 paths.socket(),
                 ClientDeclaration {
+                    kind: Default::default(),
                     public_key: vec![112],
                     name: "other".into(),
                     features: vec![],
@@ -1072,6 +1075,7 @@ async fn the_stop_question_follows_what_runs_and_never_stops_work_it_did_not_nam
                 LocalDocumentSession::new(ClientId::new("other").unwrap()),
                 paths.socket(),
                 ClientDeclaration {
+                    kind: Default::default(),
                     public_key: vec![112],
                     name: "other".into(),
                     features: vec![],

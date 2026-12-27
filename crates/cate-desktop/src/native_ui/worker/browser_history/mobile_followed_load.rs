@@ -48,6 +48,7 @@ async fn the_native_browser_reports_local_visits_and_does_not_publish_a_followed
             paths.runtime_id()
         );
         let declaration = |name: &str, key, features| ClientDeclaration {
+            kind: Default::default(),
             public_key: vec![key],
             name: name.into(),
             features,

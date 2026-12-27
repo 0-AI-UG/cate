@@ -37,6 +37,7 @@ async fn client(config: &EngineConfig, name: &str, key: u8) -> LocalDocumentSess
         .connect(
             &config.runtime.socket(),
             ClientDeclaration {
+                kind: Default::default(),
                 public_key: vec![key],
                 name: name.into(),
                 features: vec![],

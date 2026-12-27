@@ -146,6 +146,7 @@ async fn connect_owner(config: &EngineConfig) -> Peer {
         stream,
         VersionInfo::default(),
         ClientDeclaration {
+            kind: Default::default(),
             public_key: vec![119],
             name: "fixture permission hook owner".into(),
             features: Vec::new(),

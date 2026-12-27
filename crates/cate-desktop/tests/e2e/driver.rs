@@ -306,6 +306,7 @@ impl App {
                 LocalDocumentSession::new(ClientId::new("another").unwrap()),
                 paths.socket(),
                 ClientDeclaration {
+                    kind: Default::default(),
                     public_key: vec![8],
                     name: "Another device".into(),
                     features: vec![],

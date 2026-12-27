@@ -1971,6 +1971,7 @@ mod tests {
             cate_desktop::LocalDocumentSession::new(cate_model::ClientId::new("editor").unwrap()),
             std::path::PathBuf::new(),
             cate_protocol::ClientDeclaration {
+                kind: Default::default(),
                 public_key: vec![1],
                 name: "editor fixture".into(),
                 features: vec![],

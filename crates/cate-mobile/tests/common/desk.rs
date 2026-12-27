@@ -28,6 +28,7 @@ pub struct Desk {
 
 fn declaration() -> ClientDeclaration {
     ClientDeclaration {
+        kind: Default::default(),
         public_key: vec![0xde; 44],
         name: "the desk".into(),
         features: Vec::new(),

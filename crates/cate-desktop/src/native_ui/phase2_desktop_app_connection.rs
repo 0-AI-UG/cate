@@ -118,6 +118,7 @@ async fn an_actual_older_native_handshake_blocks_workspace_editing_without_retry
             LocalDocumentSession::new(ClientId::new("old-runtime-connection").unwrap()),
             socket,
             ClientDeclaration {
+                kind: Default::default(),
                 public_key: vec![181],
                 name: "private runtime version fixture".into(),
                 features: vec![],
@@ -195,6 +196,7 @@ async fn a_real_nested_workspace_refusal_exposes_its_exact_parent_to_the_connect
             &executable,
             fixture.root().join("recovery"),
             ClientDeclaration {
+                kind: Default::default(),
                 public_key: vec![181],
                 name: "private nested workspace fixture".into(),
                 features: vec![],

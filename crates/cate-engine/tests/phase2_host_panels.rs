@@ -41,6 +41,7 @@ async fn an_admitted_workspace_rejects_an_unknown_panel_type_without_creating_an
         connect_local(&config.runtime.socket()).await.unwrap(),
         VersionInfo::default(),
         ClientDeclaration {
+            kind: Default::default(),
             public_key: vec![93],
             name: "host panel fixture".into(),
             features: vec![],

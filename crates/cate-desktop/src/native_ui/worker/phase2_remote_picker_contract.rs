@@ -356,6 +356,7 @@ exec /usr/bin/env -i PATH=/usr/bin:/bin HOME="${0%/*}/home" /bin/sh -c "$4"
             data_root: root.join("m").to_str().unwrap().into(),
             install_root: None,
             declaration: cate_protocol::ClientDeclaration {
+                kind: Default::default(),
                 public_key: vec![5],
                 name: "picker fixture".into(),
                 features: vec![],

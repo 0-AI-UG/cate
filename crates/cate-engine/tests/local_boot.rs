@@ -159,6 +159,7 @@ async fn connect_as(
 }
 fn declaration() -> ClientDeclaration {
     ClientDeclaration {
+        kind: Default::default(),
         public_key: vec![77],
         name: "boot fixture".into(),
         features: vec![],
@@ -2096,6 +2097,8 @@ fn executable_launches_a_real_terminal_retries_once_controls_it_and_returns_join
                 &mut write,
                 &mut wire,
                 &screen::ScreenNext {
+                    viewer: 1,
+                    told: Default::default(),
                     measured_at: None,
                     history_offset: 0,
                     view: 1,

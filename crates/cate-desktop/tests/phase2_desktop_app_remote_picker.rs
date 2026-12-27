@@ -35,6 +35,7 @@ fn picker_fixture(root: &Path) -> MachineFolderBrowser {
         data_root: root.join("data").to_str().unwrap().into(),
         install_root: None,
         declaration: ClientDeclaration {
+            kind: Default::default(),
             public_key: vec![5],
             name: "picker fixture".into(),
             features: vec![],

@@ -33,6 +33,7 @@ mod runtime_rpc;
 mod screen_publisher;
 #[cfg(unix)]
 mod screen_rpc;
+mod terminal_holders;
 #[cfg(unix)]
 pub use screen_rpc::{
     MAX_SCREEN_RETAINED_BYTES, MAX_SCREEN_VIEWERS, SCREEN_SCRATCH_BYTES, ScreenFeedMonitor,

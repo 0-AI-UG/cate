@@ -56,6 +56,7 @@ async fn client_tls(
 
 fn declaration(identity: &DirectIdentity) -> ClientDeclaration {
     ClientDeclaration {
+        kind: Default::default(),
         public_key: identity.public_key().to_vec(),
         name: "Relay fixture".into(),
         features: vec![],

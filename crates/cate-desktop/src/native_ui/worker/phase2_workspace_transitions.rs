@@ -61,6 +61,7 @@ async fn seed_mixed_workspace(
         LocalDocumentSession::new(ClientId::new(format!("transition-seed-{device_key}")).unwrap()),
         paths.socket(),
         ClientDeclaration {
+            kind: Default::default(),
             public_key: vec![device_key],
             name: format!("transition seed {name}"),
             features: vec![],

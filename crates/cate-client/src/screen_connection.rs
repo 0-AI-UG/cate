@@ -2,13 +2,17 @@ use crate::{ScreenAttachment, ScreenProjection};
 use cate_model::EpochId;
 use cate_protocol::{
     BulkHandle, Message, Reply, RpcError, RpcErrorCode, RpcMethod, screen_rpc as rpc,
-    terminal_screen::{Cursor, Frame, MAX_PACKET_BYTES, Packet, Snapshot},
+    terminal_screen::{Cursor, Frame, MAX_PACKET_BYTES, Packet, Size, Snapshot},
 };
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, time::Duration};
 pub const MAX_CLIENT_SCREENS: usize = rpc::MAX_VIEWS;
 const CAPACITY_RETRY_SLOTS: usize = 8;
 const CAPACITY_RETRY_SPACING_MS: u64 = 20;
+
+fn grid(size: Size) -> (u16, u16) {
+    (size.cols, size.rows)
+}
 
 fn retry_delay(attempt: u8) -> Duration {
     Duration::from_millis(100u64 << (attempt.saturating_sub(1).min(6)))
@@ -44,6 +48,15 @@ pub enum ScreenViewState {
     Closing,
     Scrolling,
     Failed,
+}
+/// A view asking for its terminal to take its grid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TerminalFit {
+    pub terminal: u64,
+    pub viewer: u64,
+    pub size: Size,
+    /// The person uses the terminal here: take it from the screen that has it.
+    pub take: bool,
 }
 pub struct ScreenOutbound {
     pub connection: ScreenConnectionId,
@@ -94,6 +107,12 @@ struct View {
     closing: Option<Closing>,
     remote_closed: bool,
     hidden: bool,
+    /// The grid this view would show as its own.
+    wanted: Option<Size>,
+    /// Who holds the terminal's size, as the engine last told this view.
+    holding: rpc::Holding,
+    /// Something changed that may ask for a fit.
+    settle: bool,
     exit: Option<rpc::ScreenExit>,
     issue: Option<ScreenConnectionIssue>,
     busy: u8,
@@ -201,6 +220,9 @@ impl ScreenConnection {
                 closing: None,
                 remote_closed: false,
                 hidden: false,
+                wanted: None,
+                holding: rpc::Holding::default(),
+                settle: false,
                 exit: None,
                 issue: None,
                 busy: 0,
@@ -332,10 +354,78 @@ impl ScreenConnection {
             return true;
         }
         view.hidden = !visible;
-        if visible && view.closing.is_none() {
+        view.settle |= visible;
+        // The engine learns at once who is looking.
+        if view.closing.is_none() {
             self.retire_pending(id);
         }
         true
+    }
+    /// The grid this view would show as its own. The PTY takes it while no
+    /// other viewer on screen holds it; none asks for nothing.
+    pub fn want(&mut self, id: ScreenViewId, size: Option<Size>) {
+        let Some(view) = self.views.get_mut(&id) else {
+            return;
+        };
+        if view.wanted.map(grid) != size.map(grid) {
+            view.settle = true;
+        }
+        view.wanted = size;
+    }
+    /// The person uses the terminal in this view: the PTY takes its grid.
+    pub fn take(&self, id: ScreenViewId) -> Option<TerminalFit> {
+        let view = self.views.get(&id)?;
+        Some(TerminalFit {
+            terminal: view.terminal,
+            viewer: id.0,
+            size: view.wanted?,
+            take: true,
+        })
+    }
+    /// What views ask of their terminals since the last call: a free PTY
+    /// takes the grid of a view on screen.
+    pub fn take_fits(&mut self) -> Vec<TerminalFit> {
+        let mut fits = Vec::new();
+        for (id, view) in &mut self.views {
+            if view.closing.is_some() || !view.settle {
+                continue;
+            }
+            let holding = &view.holding;
+            let Some(frame) = view.projection.frame() else {
+                continue;
+            };
+            view.settle = false;
+            let Some(wanted) = view.wanted else {
+                continue;
+            };
+            if view.hidden
+                || holding.holder.is_some()
+                || (holding.mine && grid(wanted) == grid(frame.size))
+                || view.exit.is_some()
+            {
+                continue;
+            }
+            fits.push(TerminalFit {
+                terminal: view.terminal,
+                viewer: id.0,
+                size: wanted,
+                take: false,
+            });
+        }
+        fits
+    }
+    /// The device whose viewer keeps the PTY at a size this view cannot show
+    /// as its own.
+    pub fn held_by(&self, id: ScreenViewId) -> Option<&rpc::Holder> {
+        let view = self.views.get(&id)?;
+        let frame = view.projection.frame()?;
+        if view
+            .wanted
+            .is_none_or(|wanted| grid(wanted) == grid(frame.size))
+        {
+            return None;
+        }
+        view.holding.holder.as_ref()
     }
     pub fn close(&mut self, id: ScreenViewId) -> bool {
         let Some(view) = self.views.get(&id) else {
@@ -345,7 +435,11 @@ impl ScreenConnection {
             self.views.remove(&id);
             return true;
         }
-        if view.closing.is_some() {
+        if let Some(closing) = view.closing {
+            // A feed closing to reopen elsewhere says nothing of leaving.
+            if closing == Closing::Viewport {
+                self.retire_pending(id);
+            }
             self.views.get_mut(&id).expect("known view").closing = Some(Closing::User);
             return true;
         }
@@ -452,7 +546,18 @@ impl ScreenConnection {
             let (message, kind) = if view.closing.is_some() {
                 view.closes += 1;
                 (
-                    rpc::Close::request(rpc, &rpc::ScreenClose { view: view.remote }),
+                    rpc::Close::request(
+                        rpc,
+                        &rpc::ScreenClose {
+                            view: view.remote,
+                            leaves: (view.closing != Some(Closing::Viewport)).then_some(
+                                rpc::ScreenLeaves {
+                                    terminal: view.terminal,
+                                    viewer: id.0,
+                                },
+                            ),
+                        },
+                    ),
                     Pending::Close(id),
                 )
             } else if view.offer.is_none() {
@@ -466,6 +571,8 @@ impl ScreenConnection {
                             terminal: view.terminal,
                             after: view.projection.cursor().cloned(),
                             hidden: view.hidden,
+                            viewer: id.0,
+                            told: view.holding.clone(),
                         },
                     ),
                     Pending::Next(id),
@@ -545,7 +652,8 @@ impl ScreenConnection {
                         .map_err(|_| ScreenConnectionIssue::MalformedReply)?;
                     let (number, cursor) = match &reply {
                         rpc::ScreenReply::Idle { view, cursor }
-                        | rpc::ScreenReply::Update { view, cursor, .. } => (*view, cursor),
+                        | rpc::ScreenReply::Update { view, cursor, .. }
+                        | rpc::ScreenReply::Held { view, cursor, .. } => (*view, cursor),
                     };
                     if number != view.remote
                         || (view.history_offset == 0 && cursor.viewport != 0)
@@ -561,6 +669,16 @@ impl ScreenConnection {
                             if view.projection.cursor() != Some(&cursor) {
                                 return Err(ScreenConnectionIssue::MalformedReply);
                             }
+                            Ok(())
+                        }
+                        rpc::ScreenReply::Held {
+                            cursor, holding, ..
+                        } => {
+                            if view.projection.cursor() != Some(&cursor) {
+                                return Err(ScreenConnectionIssue::MalformedReply);
+                            }
+                            view.holding = holding;
+                            view.settle = true;
                             Ok(())
                         }
                         rpc::ScreenReply::Update {
@@ -709,6 +827,7 @@ impl ScreenConnection {
             return Err(ScreenConnectionIssue::MalformedReply);
         }
         let view = self.views.get_mut(&fetch.view).expect("fetch view");
+        let before = view.projection.frame().map(|frame| grid(frame.size));
         // The first frame shows the lines the offset named, or the oldest
         // ones left. Later frames keep them, also across a resize.
         if let Packet::Snapshot(Snapshot { metadata, .. }) = &packet
@@ -732,6 +851,7 @@ impl ScreenConnection {
         if view.exit.is_some() {
             view.closing = Some(Closing::Ended);
         }
+        view.settle |= before != view.projection.frame().map(|frame| grid(frame.size));
         Ok(true)
     }
     pub fn fail_bulk_fetch(

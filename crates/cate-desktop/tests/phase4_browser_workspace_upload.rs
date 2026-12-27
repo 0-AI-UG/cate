@@ -73,6 +73,7 @@ async fn the_desktop_upload_reads_only_confined_workspace_grants_in_order() {
         LocalDocumentSession::new(ClientId::new("upload-fixture").unwrap()),
         paths.socket(),
         ClientDeclaration {
+            kind: Default::default(),
             public_key: vec![42],
             name: "Browser upload fixture".to_owned(),
             features: vec!["pageDriver".to_owned()],

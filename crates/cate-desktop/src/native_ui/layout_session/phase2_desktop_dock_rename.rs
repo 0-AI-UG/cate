@@ -36,6 +36,7 @@ async fn renaming_a_docked_panel_confirms_only_its_title_through_the_native_layo
             LocalDocumentSession::new(ClientId::new("dock-title-client").unwrap()),
             paths.socket(),
             ClientDeclaration {
+                kind: Default::default(),
                 public_key: vec![42],
                 name: "Dock Title Fixture".into(),
                 features: vec![],

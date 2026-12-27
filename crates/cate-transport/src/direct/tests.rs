@@ -110,6 +110,7 @@ fn loopback() -> SocketAddr {
 
 fn declaration(client: &DirectIdentity) -> ClientDeclaration {
     ClientDeclaration {
+        kind: Default::default(),
         public_key: client.public_key().to_vec(),
         name: "Direct fixture".into(),
         features: vec!["canvas".into()],

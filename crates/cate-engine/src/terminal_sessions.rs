@@ -2926,6 +2926,7 @@ mod tests {
                     .control_terminal(
                         u64::MAX,
                         rpc::TerminalAction::Input { bytes: vec![1] },
+                        0,
                         Arc::new(AtomicBool::new(true)),
                         move |_| {
                             entered.send(()).unwrap();
