@@ -280,7 +280,7 @@ fn browser_menu_has_submenus_a_zoom_row_and_size_fields() {
 /// An agent that waits has its own short menu, which goes with its card.
 #[test]
 fn menu_of_a_waiting_agent_renames_dismisses_and_closes_with_its_card() {
-    const CARD: &str = "Terminal, project";
+    const CARD: &str = "Claude Code, project";
     let mut app = App::start("agent-card", &[], None);
     let root = app.fixture.root().to_owned();
     let claude = root.join("bin/claude");
@@ -339,7 +339,7 @@ fn menu_of_a_waiting_agent_renames_dismisses_and_closes_with_its_card() {
     app.wait_element("AXButton", "Create new terminal at position 1");
     app.key("enter");
     app.wait_element("AXButton", CARD);
-    app.click("AXButton", "Dismiss Terminal");
+    app.click("AXButton", "Dismiss Claude Code");
     app.wait_gone("AXButton", CARD);
     app.wait_for("both terminals to stay", |app| {
         let tabs = app.elements();
