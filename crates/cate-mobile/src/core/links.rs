@@ -7,7 +7,10 @@ use super::computers::Update;
 use super::panel_ops::{self, Open};
 use super::spots::{Placement, Spot};
 use cate_client::LinkPosition;
-use cate_model::{FilePath, PanelId, PanelKind, PanelOpen, PanelRegistry, WorktreeId};
+use cate_model::{
+    AreaId, Document, FilePath, PanelId, PanelKind, PanelOpen, PanelRegistry, WorktreeId,
+    review::{area_review_fields, review_fields},
+};
 use cate_protocol::{
     repository_rpc::Worktrees,
     terminal_rpc::{self as rpc, TerminalLinkRequest},
@@ -256,6 +259,17 @@ async fn resolve(open: &Open, from: Option<&PanelId>, target: Target) -> Option<
             let worktree = from
                 .and_then(|from| open.document.panels.get(from))
                 .and_then(|panel| panel.worktree.clone());
+            // An editor names its file from the workspace folder; its panel
+            // names it from the checkout.
+            let folder = worktree
+                .as_ref()
+                .and_then(|worktree| open.document.worktrees.get(worktree))
+                .and_then(|worktree| {
+                    let root = open.root.trim_end_matches('/');
+                    Some(worktree.path.strip_prefix(root)?.trim_start_matches('/'))
+                });
+            let inside = folder.and_then(|folder| path.strip_prefix(folder)?.strip_prefix('/'));
+            let path = inside.unwrap_or(&path).to_owned();
             (FilePath::Utf8(path), worktree)
         }
     };
@@ -316,4 +330,37 @@ async fn resolve_terminal_file(
     let worktree =
         cate_client::document_worktree(&open.document, &inventory, &checkout.registration)?;
     Some((file, Some(worktree)))
+}
+
+/// A new review of what the agent in `terminal` changed (Electron
+/// `openAgentChanges`).
+pub(super) fn changes_of(document: &Document, terminal: PanelId) -> Option<NewPanel> {
+    let worktree = document.panels.get(&terminal)?.worktree.clone();
+    Some(NewPanel {
+        kind: PanelKind::Review,
+        fields: review_fields(worktree.as_ref(), &terminal),
+        title: Some("Agent changes".into()),
+        worktree,
+        from: Some(terminal),
+        at: None,
+    })
+}
+
+/// A new review of what the panels in `area` changed, beside one of them
+/// (Electron `openAreaChanges`).
+pub(super) fn changes_in(document: &Document, area: &AreaId) -> Option<NewPanel> {
+    let (canvas, record) = document.find_area(area)?;
+    let title = match record.title.as_str() {
+        "" => "Area changes".to_owned(),
+        title => format!("{title} changes"),
+    };
+    let near = document.area_panels(canvas, area).into_iter().next();
+    Some(NewPanel {
+        kind: PanelKind::Review,
+        fields: area_review_fields(area),
+        title: Some(title),
+        worktree: document.area_checkout(canvas, area).cloned(),
+        from: near.or_else(|| document.canvas_panel(canvas).cloned()),
+        at: None,
+    })
 }

@@ -165,6 +165,9 @@ pub use terminal_search::{
 mod text_capture;
 pub use text_capture::{CapturedText, verify_text_capture};
 
+mod review_history;
+pub use review_history::{ReviewHistory, review_hunks, reviews};
+
 mod editor_connection;
 pub use editor_connection::{
     EditorCapture, EditorCommand, EditorConnection, EditorFailure, EditorHistoryDirection,

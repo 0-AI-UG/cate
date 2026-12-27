@@ -7,12 +7,14 @@ use super::{
     bridge::Bridge,
     buffers::{self, Done, Msg, lock},
     computers::{Machines, Update},
-    panel_ops,
+    links::Target,
+    panel_ops, review,
     workspaces::Workspaces,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use cate_model::{Document, Operation, PanelId, PanelKind};
+use cate_model::{AgentProvider, Document, Operation, PanelId, PanelKind};
 use cate_protocol::{
+    agent_rpc::{EditCheckout, ReviewPromptRequest},
     document_rpc::{ClosePreparation, DocumentRpcResult, PrepareClose},
     file_rpc::{
         self as rpc, FileEntryKind, FileListRequest, FileListingId, FilePath, FileReadRequest,
@@ -49,6 +51,8 @@ pub(super) struct Views {
     bridge: Bridge,
     updates: mpsc::UnboundedSender<Update>,
     files: BTreeMap<Key, buffers::File>,
+    /// The reviews on screen, by view.
+    reviews: BTreeMap<String, review::Review>,
     /// The file each text view shows.
     texts: BTreeMap<String, Key>,
     panels: BTreeMap<String, Panel>,
@@ -71,6 +75,13 @@ struct OpenPanel {
 struct OpenText {
     view_id: String,
     workspace_id: String,
+    path: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReviewFile {
+    view_id: String,
     path: String,
 }
 
@@ -100,6 +111,22 @@ struct PanelOp {
 #[serde(tag = "kind", rename_all = "camelCase")]
 enum Op {
     Save,
+    Refresh,
+    #[serde(rename = "updateFilter")]
+    UpdateFilter {
+        patch: serde_json::Map<String, Value>,
+    },
+    #[serde(rename = "recordedDiff", rename_all = "camelCase")]
+    RecordedDiff {
+        record_id: String,
+        path: String,
+        #[serde(default)]
+        page: u32,
+    },
+    #[serde(rename = "reviewWithAgent", rename_all = "camelCase")]
+    ReviewWithAgent {
+        agent_id: String,
+    },
     #[serde(rename = "resolveConflict")]
     ResolveConflict {
         resolution: String,
@@ -160,6 +187,22 @@ fn document_type(path: &str) -> Option<(&'static str, &'static str)> {
     })
 }
 
+/// The checkout of a panel, relative to the workspace folder.
+fn checkout_path(
+    machines: &Machines,
+    workspace: &str,
+    document: &Document,
+    record: &cate_model::Panel,
+) -> Option<String> {
+    let Some(worktree) = &record.worktree else {
+        return Some(".".to_owned());
+    };
+    let root = machines.list().get(workspace)?.root;
+    let path = &document.worktrees.get(worktree)?.path;
+    let inside = path.strip_prefix(root.trim_end_matches('/'))?;
+    Some(inside.trim_start_matches('/').to_owned())
+}
+
 fn path_of(document: &Document, panel: &PanelId) -> Option<String> {
     match document.panels.get(panel)?.editor_file_path()? {
         FilePath::Utf8(path) => Some(path),
@@ -173,6 +216,7 @@ impl Views {
             bridge,
             updates,
             files: BTreeMap::new(),
+            reviews: BTreeMap::new(),
             texts: BTreeMap::new(),
             panels: BTreeMap::new(),
             reveals: BTreeMap::new(),
@@ -195,12 +239,16 @@ impl Views {
     /// The open editor of a panel about to close, so it can be saved first.
     pub(super) fn saver(
         &mut self,
+        machines: &Machines,
         workspaces: &Workspaces,
         workspace: &str,
         panel: &str,
     ) -> Option<mpsc::UnboundedSender<Msg>> {
         let document = workspaces.contents(workspace)?.document.clone()?;
-        let path = path_of(&document, &PanelId::new(panel).ok()?)?;
+        let id = PanelId::new(panel).ok()?;
+        let record = document.panels.get(&id)?;
+        let folder = checkout_path(machines, workspace, &document, record)?;
+        let path = join(&folder, &path_of(&document, &id)?);
         if document_type(&path).is_some() {
             return None;
         }
@@ -213,6 +261,15 @@ impl Views {
         let Some(link) = workspaces.ask(workspace) else {
             return;
         };
+        for (view, review) in &self.reviews {
+            if self
+                .panels
+                .get(view)
+                .is_some_and(|panel| panel.workspace == workspace)
+            {
+                let _ = review.send.send(review::Msg::Link(link.clone()));
+            }
+        }
         for ((of, _), file) in &self.files {
             if of == workspace {
                 let _ = file.send.send(Msg::Link(link.clone()));
@@ -276,16 +333,12 @@ impl Views {
                         position.column,
                     );
                 }
-                let root = machines.list().get(&workspace).map(|row| row.root);
-                let checkout = match &record.worktree {
-                    None => Some(".".to_owned()),
-                    Some(worktree) => document.worktrees.get(worktree).and_then(|worktree| {
-                        let root = root?;
-                        let inside = worktree.path.strip_prefix(root.trim_end_matches('/'))?;
-                        Some(inside.trim_start_matches('/').to_owned())
-                    }),
-                };
-                let path = path_of(&document, &id);
+                let checkout = checkout_path(machines, &workspace, &document, record);
+                // A panel of a worktree names its file from that checkout.
+                let path = checkout
+                    .as_deref()
+                    .zip(path_of(&document, &id))
+                    .map(|(folder, path)| join(folder, &path));
                 let kind = path.as_deref().and_then(document_type);
                 let file = path
                     .clone()
@@ -322,6 +375,35 @@ impl Views {
                     "reveal": reveal,
                 })
             }
+            PanelKind::Review => {
+                let checkout = record.worktree.clone();
+                let link = workspaces.ask(&workspace);
+                let updates = self.updates.clone();
+                let shown = self
+                    .reviews
+                    .entry(view.to_owned())
+                    .or_insert_with(|| review::follow(checkout.clone(), link, updates));
+                let state = review::lock(&shown.state);
+                let source = cate_model::review::review_source(record, checkout.as_ref());
+                let among = document.reviewed_panels(record);
+                json!({
+                    "review": {
+                        "repoPath": checkout_path(machines, &workspace, &document, record)
+                            .unwrap_or_else(|| ".".into()),
+                        "agentChanges": source.as_ref().map(|source| {
+                            json!({ "panelId": source.as_str() })
+                        }),
+                    },
+                    "recorded": {
+                        "loading": !state.loaded && state.error.is_none(),
+                        "error": state.error,
+                        "files": review::files(&state, source.as_ref(), among.as_ref()),
+                    },
+                    "loading": false,
+                    "agentBusy": state.agent_busy,
+                    "error": null,
+                })
+            }
             _ => return,
         };
         let event = json!({ "kind": "snapshot", "snapshot": snapshot }).to_string();
@@ -354,6 +436,7 @@ impl Views {
             }),
             "panel.close" => parse::<OneView>(method, params).map(|one| {
                 self.panels.remove(&one.view_id);
+                self.reviews.remove(&one.view_id);
                 Value::Null
             }),
             "buffer.open" => parse::<OpenText>(method, params).map(|open| {
@@ -402,15 +485,25 @@ impl Views {
     /// The calls a task answers: `panel.op` and `files.*`.
     pub(super) fn start(
         &mut self,
+        machines: &Machines,
         workspaces: &Workspaces,
+        open: Option<panel_ops::Open>,
         call: u64,
         method: &str,
         params: &str,
     ) -> Result<bool, String> {
         match method {
+            "review.agents" => {
+                let workspace = open.ok_or(CLOSED)?.workspace;
+                let updates = self.updates.clone();
+                tokio::spawn(async move {
+                    answer(&updates, call, review::agents(&workspace).await);
+                });
+                Ok(true)
+            }
             "panel.op" => {
                 let op: PanelOp = parse(method, params)?;
-                self.op(workspaces, call, op);
+                self.op(machines, workspaces, open, call, op);
                 Ok(true)
             }
             "files.list" | "files.url" | "files.search" => {
@@ -435,7 +528,34 @@ impl Views {
         }
     }
 
-    fn op(&mut self, workspaces: &Workspaces, call: u64, op: PanelOp) {
+    /// The workspace of the view a call names.
+    pub(super) fn workspace_of(&self, params: &str) -> Option<String> {
+        let one: OneView = serde_json::from_str(params).ok()?;
+        Some(self.panels.get(&one.view_id)?.workspace.clone())
+    }
+
+    /// The changed file a review's `review.openFile` names.
+    pub(super) fn review_file(&self, params: &str) -> Result<(String, PanelId, Target), String> {
+        let open: ReviewFile = parse("review.openFile", params)?;
+        let panel = self
+            .panels
+            .get(&open.view_id)
+            .ok_or("The panel is not open.")?;
+        Ok((
+            panel.workspace.clone(),
+            panel.panel.clone(),
+            Target::File(open.path),
+        ))
+    }
+
+    fn op(
+        &mut self,
+        machines: &Machines,
+        workspaces: &Workspaces,
+        open: Option<panel_ops::Open>,
+        call: u64,
+        op: PanelOp,
+    ) {
         let updates = self.updates.clone();
         let Some(panel) = self.panels.get(&op.view_id) else {
             return answer(&updates, call, Ok(refused("The panel is not open.", None)));
@@ -446,6 +566,81 @@ impl Views {
             panel.file.clone(),
         );
         match op.op {
+            Op::Refresh => {
+                if let Some(shown) = self.reviews.get(&op.view_id) {
+                    let _ = shown.send.send(review::Msg::Refresh);
+                }
+                answer(&updates, call, Ok(done()));
+            }
+            Op::UpdateFilter { patch } => {
+                let Some(open) = open else {
+                    return answer(&updates, call, Ok(refused(CLOSED, None)));
+                };
+                let source = patch
+                    .get("panelId")
+                    .and_then(Value::as_str)
+                    .and_then(|source| PanelId::new(source).ok());
+                let worktree = open
+                    .document
+                    .panels
+                    .get(&id)
+                    .and_then(|record| record.worktree.clone());
+                let pick = Operation::SetReviewSource {
+                    id,
+                    worktree,
+                    source,
+                };
+                tokio::spawn(async move {
+                    let value = if open.submit(vec![pick]).await {
+                        done()
+                    } else {
+                        refused("The review cannot be changed.", None)
+                    };
+                    answer(&updates, call, Ok(value));
+                });
+            }
+            Op::RecordedDiff {
+                record_id,
+                path,
+                page,
+            } => {
+                let Some(link) = workspaces.ask(&workspace) else {
+                    return answer(&updates, call, Ok(refused(CLOSED, None)));
+                };
+                tokio::spawn(async move {
+                    let value = match review::diff(&link, record_id, path, page).await {
+                        Ok(diff) => json!({ "ok": true, "result": diff }),
+                        Err(message) => refused(message, None),
+                    };
+                    answer(&updates, call, Ok(value));
+                });
+            }
+            Op::ReviewWithAgent { agent_id } => {
+                let provider: Result<AgentProvider, _> =
+                    serde_json::from_value(Value::String(agent_id));
+                let (Some(open), Ok(provider), Some(shown)) =
+                    (open, provider, self.reviews.get(&op.view_id))
+                else {
+                    return answer(&updates, call, Ok(refused(CLOSED, None)));
+                };
+                let Some(record) = open.document.panels.get(&id) else {
+                    return answer(&updates, call, Ok(refused("The panel was closed.", None)));
+                };
+                let worktree = record.worktree.clone();
+                let scope = ReviewPromptRequest {
+                    checkout: Some(EditCheckout::of(worktree.as_ref())),
+                    source: cate_model::review::review_source(record, worktree.as_ref()),
+                    among: open.document.reviewed_panels(record),
+                };
+                let state = shown.state.clone();
+                review::lock(&state).agent_busy = true;
+                tokio::spawn(async move {
+                    let result = review::review_with(open, id, provider, scope).await;
+                    review::lock(&state).agent_busy = false;
+                    let value = result.map_or_else(|message| refused(message, None), |()| done());
+                    answer(&updates, call, Ok(value));
+                });
+            }
             Op::Save => self.ask_file(workspaces, call, key, Msg::Save),
             Op::ResolveConflict { resolution } => {
                 self.ask_file(workspaces, call, key, |done| Msg::Resolve(resolution, done));
@@ -472,20 +667,35 @@ impl Views {
                 ) else {
                     return answer(&updates, call, Ok(refused(CLOSED, None)));
                 };
+                let folder = document
+                    .panels
+                    .get(&id)
+                    .and_then(|record| checkout_path(machines, &workspace, &document, record));
+                let Some(inside) = folder.as_deref().and_then(|folder| match folder {
+                    "." => Some(path.as_str()),
+                    folder => path.strip_prefix(folder)?.strip_prefix('/'),
+                }) else {
+                    let message = "This file is outside the panel's checkout.";
+                    return answer(&updates, call, Ok(refused(message, None)));
+                };
+                let inside = inside.to_owned();
                 if let Some(line) = line {
                     self.reveal(workspace, id.clone(), line, column);
                 }
                 // A draft given up is not sent after all.
                 if discard && let Some(key) = &key {
-                    let elsewhere = document.panels.keys().any(|other| {
-                        other != &id && path_of(&document, other).as_ref() == Some(&key.1)
+                    let elsewhere = document.panels.iter().any(|(other, record)| {
+                        other != &id
+                            && checkout_path(machines, &key.0, &document, record)
+                                .zip(path_of(&document, other))
+                                .is_some_and(|(folder, path)| join(&folder, &path) == key.1)
                     });
                     if !elsewhere && let Some(file) = self.files.remove(key) {
                         let _ = file.send.send(Msg::Discard);
                     }
                 }
                 tokio::spawn(async move {
-                    let result = open_file(&link, &document, id, path, discard).await;
+                    let result = open_file(&link, &document, id, inside, discard).await;
                     let value = result.map_or_else(|message| refused(message, None), |()| done());
                     answer(&updates, call, Ok(value));
                 });

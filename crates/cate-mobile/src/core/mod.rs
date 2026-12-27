@@ -13,6 +13,7 @@ mod map;
 mod map_ops;
 mod panel_ops;
 mod panels;
+mod review;
 mod session;
 mod skills;
 mod spots;
@@ -445,9 +446,12 @@ impl App {
             }
             "panel.remove" => {
                 let one: Panel = parse(method, params)?;
-                let saver = self
-                    .views
-                    .saver(&self.workspaces, &one.workspace_id, &one.panel_id);
+                let saver = self.views.saver(
+                    &self.machines,
+                    &self.workspaces,
+                    &one.workspace_id,
+                    &one.panel_id,
+                );
                 let action = PanelAction::Remove {
                     panel: one.panel_id,
                     saver,
@@ -476,8 +480,41 @@ impl App {
                 self.change_panels(call.id, &pick.workspace_id, action);
                 return Ok(true);
             }
-            "panel.op" | "files.list" | "files.url" | "files.search" => {
-                return self.views.start(&self.workspaces, call.id, method, params);
+            "panel.op" | "files.list" | "files.url" | "files.search" | "review.agents" => {
+                let open = self
+                    .views
+                    .workspace_of(params)
+                    .and_then(|workspace| self.opened(&workspace));
+                return self.views.start(
+                    &self.machines,
+                    &self.workspaces,
+                    open,
+                    call.id,
+                    method,
+                    params,
+                );
+            }
+            "review.openFile" => {
+                let (workspace, from, target) = self.views.review_file(params)?;
+                self.follow_link(call.id, workspace, Some(from), target);
+                return Ok(true);
+            }
+            "agents.review" => {
+                let one: Panel = parse(method, params)?;
+                let terminal = PanelId::new(one.panel_id).map_err(|error| error.to_string())?;
+                self.open_review(call.id, &one.workspace_id, move |document| {
+                    links::changes_of(document, terminal)
+                });
+                return Ok(true);
+            }
+            "canvas.reviewArea" => {
+                let one: ReviewArea = parse(method, params)?;
+                let area =
+                    cate_model::AreaId::new(one.area_id).map_err(|error| error.to_string())?;
+                self.open_review(call.id, &one.workspace_id, move |document| {
+                    links::changes_in(document, &area)
+                });
+                return Ok(true);
             }
             "terminal.openLink" => {
                 let link: OpenTerminalLink = parse(method, params)?;
@@ -600,6 +637,30 @@ impl App {
             }
             None => self.answer_null(call),
         }
+    }
+
+    /// Makes a review panel and answers the call with it.
+    fn open_review(
+        &mut self,
+        call: u64,
+        workspace: &str,
+        new: impl FnOnce(&cate_model::Document) -> Option<links::NewPanel>,
+    ) {
+        let Some(open) = self.opened(workspace) else {
+            return self.answer_null(call);
+        };
+        let Some(new) = new(&open.document) else {
+            return self.answer_null(call);
+        };
+        let updates = self.machines.updates();
+        tokio::spawn(async move {
+            let panel = open.create_linked(new, None).await;
+            let _ = updates.send(Update::Answer {
+                call,
+                result: Ok(json!(panel)),
+                closes: None,
+            });
+        });
     }
 
     /// What an action on the connected workspace works on.
@@ -1049,6 +1110,13 @@ struct CreatePanel {
 struct Panel {
     workspace_id: String,
     panel_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReviewArea {
+    workspace_id: String,
+    area_id: String,
 }
 
 #[derive(Deserialize)]
