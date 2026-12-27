@@ -106,8 +106,11 @@ private struct CorePrompts: ViewModifier {
     func body(content: Content) -> some View {
         content
             .alert(core.confirmation?.title ?? "", isPresented: Binding(get: { core.confirmation != nil }, set: { _ in }), presenting: core.confirmation) { request in
-                Button(request.confirmLabel, role: .destructive) { core.answerConfirmation(true) }
-                Button("Cancel", role: .cancel) { core.answerConfirmation(false) }
+                if let save = request.saveLabel {
+                    Button(save) { core.answerConfirmation(.save) }
+                }
+                Button(request.confirmLabel, role: .destructive) { core.answerConfirmation(.confirm) }
+                Button("Cancel", role: .cancel) { core.answerConfirmation(.cancel) }
             } message: { request in
                 Text(request.message)
             }

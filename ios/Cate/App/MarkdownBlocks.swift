@@ -56,5 +56,46 @@ enum MarkdownBlocks {
         if !current.isEmpty { blocks.append(current.joined(separator: "\n")) }
         return blocks
     }
-}
 
+    /// A paragraph with inline marks alone (bold, code, links). Whatever could
+    /// be another block, math, an image, HTML or a hard line break is not one.
+    static func isProse(_ block: String) -> Bool {
+        if block.contains(where: { "$<|".contains($0) }) || block.contains("![") || block.contains("  \n") || block.contains("\\\n") { return false }
+        return block.split(separator: "\n", omittingEmptySubsequences: false).allSatisfy { line in
+            guard let first = line.first, !" \t#>=~".contains(first), !line.hasPrefix("```") else { return false }
+            // A list item, a rule, or the line under a heading.
+            if "-+*".contains(first), line.dropFirst().first.map({ $0 == " " || $0 == "\t" || $0 == first }) ?? true, !isStrong(line) { return false }
+            let digits = line.prefix { $0.isASCII && $0.isNumber }
+            if !digits.isEmpty, let mark = line.dropFirst(digits.count).first, mark == "." || mark == ")" {
+                let after = line.dropFirst(digits.count + 1).first
+                if after == nil || after == " " || after == "\t" { return false }
+            }
+            // A link's or footnote's definition.
+            return !(first == "[" && line.contains("]:"))
+        }
+    }
+
+    /// The code of a block that is one fence and nothing else, also while its
+    /// end has not come yet.
+    static func code(_ block: String) -> (language: String, text: String)? {
+        var lines = block.split(separator: "\n", omittingEmptySubsequences: false)
+        guard let open = lines.first, let mark = open.first, mark == "`" || mark == "~" else { return nil }
+        let fence = open.prefix { $0 == mark }
+        let info = open.dropFirst(fence.count).trimmingCharacters(in: .whitespaces)
+        guard fence.count >= 3, !info.contains("`") else { return nil }
+        lines.removeFirst()
+        if let end = lines.firstIndex(where: { line in
+            let count = line.prefix { $0 == mark }.count
+            return count >= fence.count && line.dropFirst(count).allSatisfy(\.isWhitespace)
+        }) {
+            guard end == lines.count - 1 else { return nil }
+            lines.removeLast()
+        }
+        return (info.split(separator: " ").first.map(String.init) ?? "", lines.joined(separator: "\n"))
+    }
+
+    /// Starts with bold text, not with a rule of stars.
+    private static func isStrong(_ line: Substring) -> Bool {
+        line.hasPrefix("**") && line.dropFirst(2).first.map { $0 != "*" && $0 != " " } ?? false
+    }
+}

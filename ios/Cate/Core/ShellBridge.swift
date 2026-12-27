@@ -31,11 +31,12 @@ final class ShellBridge {
         }
         switch method {
         case "app.confirm":
-            return await host?.confirm(Confirmation(
+            return (await host?.confirm(Confirmation(
                 title: params["title"] as? String ?? "Are you sure?",
                 message: try string("message"),
-                confirmLabel: params["confirmLabel"] as? String ?? "Continue"
-            )) ?? false
+                confirmLabel: params["confirmLabel"] as? String ?? "Continue",
+                saveLabel: params["saveLabel"] as? String
+            )))?.value ?? false
         case "app.info":
             // The client features this device has.
             // Web views route loopback through the workspace (LoopbackProxy).

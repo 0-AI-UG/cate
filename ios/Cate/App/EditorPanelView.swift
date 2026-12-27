@@ -22,6 +22,15 @@ struct EditorSnapshot: Decodable, Equatable {
     let connectedDraft: ConnectedDraft?
     let loading: Bool
     let error: String?
+    var readOnly: Bool?
+    /// A line a link named: shown once per `seq`.
+    var reveal: Reveal?
+
+    struct Reveal: Decodable, Equatable {
+        let seq: Int
+        let line: Int
+        let column: Int?
+    }
 }
 
 struct EditorPanelView: View {
@@ -75,6 +84,9 @@ struct EditorPanelView: View {
                     }
                 }
             }
+            .onChange(of: session.snapshot?.reveal?.seq, initial: true) { _, seq in
+                if seq != nil { sourceFor = session.snapshot?.filePath }
+            }
             .alert("Discard unsaved changes?", isPresented: Binding(get: { discarding != nil }, set: { if !$0 { discarding = nil } })) {
                 Button("Discard", role: .destructive) {
                     if var op = discarding {
@@ -119,7 +131,8 @@ struct EditorPanelView: View {
                     if snapshot.documentType != nil {
                         FilePreview(workspaceId: workspaceId, path: path)
                     } else {
-                        BufferEditor(workspaceId: workspaceId, panelId: panel.id, path: path, preview: showsPreview(snapshot))
+                        BufferEditor(workspaceId: workspaceId, panelId: panel.id, path: path, preview: showsPreview(snapshot),
+                                     readOnly: snapshot.readOnly == true, reveal: snapshot.reveal)
                             .id(path)
                     }
                 } else if snapshot.loading {
@@ -166,9 +179,20 @@ private struct ConflictBanner: View {
             .buttonStyle(.bordered)
             .controlSize(.small)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(.theme(\.raised))
+        .modifier(BannerCard())
+    }
+}
+
+/// What a file's banners sit on: a card of its own, so the header above it
+/// has no edge.
+private struct BannerCard: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12)
+            .background(.theme(\.raised), in: .rect(cornerRadius: 16))
+            .padding(.horizontal, 12)
+            .padding(.bottom, 8)
     }
 }
 
@@ -179,10 +203,8 @@ struct Banner: View {
     var body: some View {
         Label(text, systemImage: systemImage)
             .font(.callout)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(12)
             .foregroundStyle(.theme(\.textPrimary))
-            .background(.theme(\.raised))
+            .modifier(BannerCard())
     }
 }
 
@@ -192,6 +214,7 @@ struct FileBrowser: View {
     let workspaceId: String
     let path: String
     let open: (String) -> Void
+    @Environment(\.palette) private var palette
     @State private var entries: [FileEntry]?
     @State private var error: String?
 
@@ -223,6 +246,7 @@ struct FileBrowser: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .scrollContentBackground(.hidden)
         .background(.theme(\.canvas))
+        .headerFade(palette.canvas)
         .navigationTitle((path as NSString).lastPathComponent)
         .navigationBarTitleDisplayMode(.inline)
         .task {
@@ -232,6 +256,24 @@ struct FileBrowser: View {
                 self.error = error.localizedDescription
             }
         }
+    }
+}
+
+extension CoreHost {
+    /// A web view for a workspace file, which the runtime serves with what
+    /// lies next to it. It loads the file itself, or `html` in its place.
+    func filePage(_ workspaceId: String, path: String, html: String? = nil,
+                  configure: @escaping @MainActor (WKWebViewConfiguration) -> Void = { _ in }) async throws -> WebPageController {
+        let url = try await call("files.url", ["workspaceId": workspaceId, "path": path], as: String.self)
+        guard let target = URL(string: url) else { throw URLError(.badURL) }
+        await routeLoopback(workspaceId, target)
+        let page = WebPageController(store: webDataStore(workspaceId), route: { [weak self] in await self?.routeLoopback(workspaceId, $0) }, configure: configure)
+        if let html {
+            page.webView.loadHTMLString(html, baseURL: target)
+        } else {
+            page.webView.load(URLRequest(url: target))
+        }
+        return page
     }
 }
 
@@ -247,7 +289,7 @@ private struct FilePreview: View {
     var body: some View {
         Group {
             if let page {
-                WebPage(controller: page)
+                WebPage(controller: page).ignoresSafeArea()
             } else if let error {
                 ContentUnavailableView("Could not show the file", systemImage: "doc.questionmark", description: Text(error))
             } else {
@@ -256,12 +298,7 @@ private struct FilePreview: View {
         }
         .task(id: path) {
             do {
-                let url = try await core.call("files.url", ["workspaceId": workspaceId, "path": path], as: String.self)
-                guard let target = URL(string: url) else { return }
-                await core.routeLoopback(workspaceId, target)
-                let controller = WebPageController(store: core.webDataStore(workspaceId)) { [core, workspaceId] in await core.routeLoopback(workspaceId, $0) }
-                controller.webView.load(URLRequest(url: target))
-                page = controller
+                page = try await core.filePage(workspaceId, path: path)
             } catch {
                 self.error = error.localizedDescription
             }
@@ -372,10 +409,13 @@ final class BufferModel {
 
 private struct BufferEditor: View {
     @Environment(CoreHost.self) private var core
+    @Environment(\.navigate) private var navigate
     let workspaceId: String
     let panelId: String
     let path: String
     let preview: TextPreview?
+    let readOnly: Bool
+    let reveal: EditorSnapshot.Reveal?
     @State private var model = BufferModel()
 
     var body: some View {
@@ -391,7 +431,7 @@ private struct BufferEditor: View {
                     // A link opens where the core says: a relative one is a
                     // file next to this one.
                     .environment(\.openURL, OpenURLAction { url in
-                        core.openMarkdownLink(url.absoluteString, workspaceId: workspaceId, panelId: panelId, filePath: path)
+                        core.openMarkdownLink(url.absoluteString, workspaceId: workspaceId, panelId: panelId, filePath: path) { navigate($0) }
                         return .handled
                     })
                 case .html:
@@ -399,7 +439,11 @@ private struct BufferEditor: View {
                 case .table(let separator):
                     TablePreview(text: text, separator: separator)
                 case nil:
-                    BufferTextView(model: model, initial: text)
+                    // The text runs on under the header and the keyboard.
+                    GeometryReader { proxy in
+                        BufferTextView(model: model, initial: text, covered: proxy.safeAreaInsets, readOnly: readOnly, reveal: reveal)
+                            .ignoresSafeArea(edges: .vertical)
+                    }
                 }
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -416,6 +460,10 @@ private struct BufferTextView: UIViewRepresentable {
     @Environment(\.palette) private var palette
     let model: BufferModel
     let initial: String
+    /// What the header and the keyboard cover.
+    let covered: EdgeInsets
+    let readOnly: Bool
+    let reveal: EditorSnapshot.Reveal?
 
     func makeCoordinator() -> Coordinator { Coordinator(model: model) }
 
@@ -430,16 +478,53 @@ private struct BufferTextView: UIViewRepresentable {
         view.spellCheckingType = .no
         view.keyboardDismissMode = .interactive
         view.alwaysBounceVertical = true
+        view.contentInsetAdjustmentBehavior = .never
+        // `headerFade` is its edge; the system's own has a line.
+        view.topEdgeEffect.isHidden = true
         view.textContainerInset = UIEdgeInsets(top: 12, left: 8, bottom: 12, right: 8)
         view.text = initial
         view.delegate = context.coordinator
         context.coordinator.attach(view)
         colors(view)
+        cover(view)
         return view
     }
 
     func updateUIView(_ view: UITextView, context: Context) {
         colors(view)
+        cover(view)
+        view.isEditable = !readOnly
+        show(view, context.coordinator)
+    }
+
+    /// Puts the caret on the line a link named and scrolls it into view.
+    private func show(_ view: UITextView, _ coordinator: Coordinator) {
+        guard let reveal, coordinator.revealed != reveal.seq else { return }
+        coordinator.revealed = reveal.seq
+        let text = view.text as NSString
+        var start = 0
+        for _ in 1..<max(reveal.line, 1) {
+            let line = text.lineRange(for: NSRange(location: start, length: 0))
+            if NSMaxRange(line) >= text.length { break }
+            start = NSMaxRange(line)
+        }
+        let line = text.lineRange(for: NSRange(location: start, length: 0))
+        let column = min(max((reveal.column ?? 1) - 1, 0), max(line.length - 1, 0))
+        view.selectedRange = NSRange(location: start + column, length: 0)
+        // Once the view has its size.
+        Task { @MainActor in view.scrollRangeToVisible(line) }
+    }
+
+    private func cover(_ view: UITextView) {
+        let inset = UIEdgeInsets(top: covered.top, left: 0, bottom: covered.bottom, right: 0)
+        let old = view.contentInset
+        guard inset != old else { return }
+        let fromTop = view.contentOffset.y + old.top
+        view.contentInset = inset
+        view.verticalScrollIndicatorInsets = inset
+        view.contentOffset.y = fromTop - inset.top
+        // The keyboard came up: keep the line being written above it.
+        if inset.bottom > old.bottom, view.isFirstResponder { view.scrollRangeToVisible(view.selectedRange) }
     }
 
     /// The theme's background and text.
@@ -450,6 +535,8 @@ private struct BufferTextView: UIViewRepresentable {
 
     @MainActor
     final class Coordinator: NSObject, UITextViewDelegate {
+        /// The last reveal shown.
+        var revealed: Int?
         private let model: BufferModel
         private weak var view: UITextView?
         /// The text as the buffer last saw it from this view.
@@ -595,25 +682,19 @@ private struct HTMLPreview: View {
     let path: String
     let html: String
     @State private var page: WebPageController?
-    @State private var base: URL?
 
     var body: some View {
         Group {
             if let page {
-                WebPage(controller: page)
+                WebPage(controller: page).ignoresSafeArea()
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .task(id: path) {
-            let url = try? await core.call("files.url", ["workspaceId": workspaceId, "path": path], as: String.self)
-            base = url.flatMap(URL.init(string:))
-            if let base { await core.routeLoopback(workspaceId, base) }
-            let controller = WebPageController(store: core.webDataStore(workspaceId)) { [core, workspaceId] in await core.routeLoopback(workspaceId, $0) }
-            controller.webView.loadHTMLString(html, baseURL: base)
-            page = controller
+            page = try? await core.filePage(workspaceId, path: path, html: html)
         }
-        .onChange(of: html) { _, next in page?.webView.loadHTMLString(next, baseURL: base) }
+        .onChange(of: html) { _, next in page?.webView.loadHTMLString(next, baseURL: page?.webView.url) }
     }
 }
 
