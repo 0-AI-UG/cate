@@ -6,6 +6,42 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+## [2.2.0-beta.10] - 2026-12-27
+
+This beta is mostly about using agents and terminals from the phone. Connection compatibility version is now 5; Cate Mobile 0.1.6 (build 31) matches it.
+
+### Before you update
+
+- **Update the desktop app and the iPhone app together.** Devices on compatibility 4, including Cate Mobile 0.1.6 (build 30), cannot connect to a computer on this beta.
+
+### Added
+
+- **Copy Panel Reference** in a panel's menu copies its name and id. (#909)
+
+### Changed
+
+- **A terminal on two screens** keeps one size. The screen that holds it keeps it; the other shows it small with what its agent does, and can take it over. (#909)
+- **Canvas terminals** take their size from the panel alone. (#909)
+- **Terminal and editor font** settings are gone; both use one built-in code font. (#909)
+
+### Fixed
+
+- **Interrupting opencode** is now always noticed. (#909)
+
+## [iOS 0.1.6 (31)] - 2026-12-27
+
+### Added
+
+- **What the agent is doing** shows in chat: the running tool, compacting, a failure or an interrupt, and the agents it started with their chats.
+- **Images and file previews** in chat.
+- **A keyboard bar for terminals**, with Ctrl, Alt, arrows and paste, and better tap and swipe handling.
+- **Pick the spot** for new panels, notes and areas on the canvas, and add skills.
+
+### Changed
+
+- **Long chats** open on the latest messages and load earlier ones as you scroll.
+- **A terminal held by another screen** says so, and you can take it over.
+
 ## [2.2.0-beta.9] - 2026-12-26
 
 This beta simplifies workspaces, connections and the first start. Connection compatibility version stays 4, so paired devices keep working; Cate Mobile 0.1.6 (build 30) has the matching changes.
