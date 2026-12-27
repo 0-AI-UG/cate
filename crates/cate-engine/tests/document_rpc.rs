@@ -228,6 +228,12 @@ fn domain<T: DeserializeOwned>(reply: Reply) -> T {
     }
 }
 
+/// The smallest a canvas node with one surface gets: every pane's minimum.
+const SURFACE_NODE_MINIMUM: cate_model::PanelSize = cate_model::PanelSize {
+    width: 320.0,
+    height: 220.0,
+};
+
 #[test]
 fn document_quarantine_warning_survives_restart_until_artifact_is_removed() {
     use cate_protocol::DocumentWarning;
@@ -1153,8 +1159,8 @@ fn desktop_geometry_undo_preserves_a_peers_new_coordinate_and_redoes_only_its_ow
         let initial = Rect {
             x: 0.0,
             y: 0.0,
-            width: 100.0,
-            height: 100.0,
+            width: 400.0,
+            height: 300.0,
         };
         let panel = |kind, canvas| Panel {
             kind,
@@ -1206,7 +1212,7 @@ fn desktop_geometry_undo_preserves_a_peers_new_coordinate_and_redoes_only_its_ow
         };
         a.submit(set(Rect {
             x: 30.0,
-            width: 140.0,
+            width: 440.0,
             ..initial
         }))
         .unwrap();
@@ -1226,7 +1232,7 @@ fn desktop_geometry_undo_preserves_a_peers_new_coordinate_and_redoes_only_its_ow
         a.disconnect();
         b.submit(set(Rect {
             x: 60.0,
-            width: 140.0,
+            width: 440.0,
             ..initial
         }))
         .unwrap();
@@ -1242,7 +1248,7 @@ fn desktop_geometry_undo_preserves_a_peers_new_coordinate_and_redoes_only_its_ow
             observed(&a),
             Rect {
                 x: 60.0,
-                width: 140.0,
+                width: 440.0,
                 ..initial
             }
         );
@@ -1265,7 +1271,7 @@ fn desktop_geometry_undo_preserves_a_peers_new_coordinate_and_redoes_only_its_ow
         a.disconnect();
         let peer_geometry = Rect {
             x: 80.0,
-            width: 180.0,
+            width: 480.0,
             ..expected
         };
         b.submit(set(peer_geometry)).unwrap();
@@ -1302,7 +1308,7 @@ fn desktop_geometry_undo_preserves_a_peers_new_coordinate_and_redoes_only_its_ow
                     right: true,
                     bottom: true,
                 },
-                minimum: cate_model::SURFACE_DEFINITION.minimum_size,
+                minimum: SURFACE_NODE_MINIMUM,
             }],
             discard: Default::default(),
         })
@@ -1352,7 +1358,7 @@ fn desktop_geometry_undo_preserves_a_peers_new_coordinate_and_redoes_only_its_ow
                     right: false,
                     bottom: true,
                 },
-                minimum: cate_model::SURFACE_DEFINITION.minimum_size,
+                minimum: SURFACE_NODE_MINIMUM,
             }],
             discard: Default::default(),
         })
@@ -1384,7 +1390,7 @@ fn desktop_geometry_undo_preserves_a_peers_new_coordinate_and_redoes_only_its_ow
                     ..latest_peer
                 },
                 anchors: Default::default(),
-                minimum: cate_model::SURFACE_DEFINITION.minimum_size,
+                minimum: SURFACE_NODE_MINIMUM,
             }],
             discard: Default::default(),
         })
@@ -1422,7 +1428,7 @@ fn desktop_geometry_undo_preserves_a_peers_new_coordinate_and_redoes_only_its_ow
 #[test]
 fn desktop_shared_border_resize_replays_and_undoes_as_one_guarded_operation() {
     use cate_client::LayoutHistoryDirection::{Redo, Undo};
-    use cate_model::{CanvasId, CanvasRectChange, NodeId, Rect, SURFACE_DEFINITION, Side};
+    use cate_model::{CanvasId, CanvasRectChange, NodeId, Rect, Side};
 
     run(async {
         let runtime = Runtime::new().await;
@@ -1435,12 +1441,12 @@ fn desktop_shared_border_resize_replays_and_undoes_as_one_guarded_operation() {
         let base = Rect {
             x: 0.0,
             y: 0.0,
-            width: 300.0,
+            width: 400.0,
             height: 320.0,
         };
-        let neighbor = Rect { x: 300.0, ..base };
+        let neighbor = Rect { x: 400.0, ..base };
         let parked_rect = Rect {
-            x: 330.0,
+            x: 430.0,
             y: 230.0,
             ..base
         };
@@ -1491,12 +1497,12 @@ fn desktop_shared_border_resize_replays_and_undoes_as_one_guarded_operation() {
         let from = (base, neighbor);
         let to = (
             Rect {
-                width: 330.0,
+                width: 430.0,
                 ..base
             },
             Rect {
-                x: 330.0,
-                width: 270.0,
+                x: 430.0,
+                width: 370.0,
                 ..neighbor
             },
         );
@@ -1507,7 +1513,7 @@ fn desktop_shared_border_resize_replays_and_undoes_as_one_guarded_operation() {
                     node: node.clone(),
                     expected,
                     replacement,
-                    minimum: SURFACE_DEFINITION.minimum_size,
+                    minimum: SURFACE_NODE_MINIMUM,
                 })
                 .collect();
             batch(vec![Operation::CompareSharedBorderResize {
@@ -1568,9 +1574,9 @@ fn desktop_shared_border_resize_replays_and_undoes_as_one_guarded_operation() {
         a.disconnect();
         await_layout_sequence(&mut b, 6).await;
         let peer = Rect {
-            x: 301.0,
+            x: 401.0,
             y: 15.0,
-            width: 299.0,
+            width: 399.0,
             ..neighbor
         };
         b.submit(peer_rect(peer)).unwrap();
@@ -1584,12 +1590,12 @@ fn desktop_shared_border_resize_replays_and_undoes_as_one_guarded_operation() {
             (base, peer),
             (
                 Rect {
-                    width: 310.0,
+                    width: 410.0,
                     ..base
                 },
                 Rect {
-                    x: 311.0,
-                    width: 289.0,
+                    x: 411.0,
+                    width: 389.0,
                     ..peer
                 },
             ),
@@ -1600,7 +1606,7 @@ fn desktop_shared_border_resize_replays_and_undoes_as_one_guarded_operation() {
         b.submit(batch(vec![create_node(
             &NodeId::new("extra").unwrap(),
             Rect {
-                x: 300.0,
+                x: 400.0,
                 y: 240.0,
                 ..base
             },
@@ -1621,7 +1627,7 @@ fn desktop_shared_border_resize_replays_and_undoes_as_one_guarded_operation() {
 #[test]
 fn desktop_canvas_arrangement_is_atomic_through_undo_and_peer_edits() {
     use cate_client::LayoutHistoryDirection::{Redo, Undo};
-    use cate_model::{CanvasId, CanvasRectChange, NodeId, Rect, SURFACE_DEFINITION};
+    use cate_model::{CanvasId, CanvasRectChange, NodeId, Rect};
 
     run(async {
         let runtime = Runtime::new().await;
@@ -1634,15 +1640,15 @@ fn desktop_canvas_arrangement_is_atomic_through_undo_and_peer_edits() {
         let base = Rect {
             x: 0.0,
             y: 0.0,
-            width: 300.0,
+            width: 400.0,
             height: 320.0,
         };
         let original = Rect {
-            x: 460.0,
+            x: 560.0,
             y: 80.0,
             ..base
         };
-        let aligned = Rect { x: 316.0, ..base };
+        let aligned = Rect { x: 416.0, ..base };
         let panel = |kind, canvas| Panel {
             kind,
             title: "fixture".into(),
@@ -1696,7 +1702,7 @@ fn desktop_canvas_arrangement_is_atomic_through_undo_and_peer_edits() {
                     node: node.clone(),
                     expected,
                     replacement,
-                    minimum: SURFACE_DEFINITION.minimum_size,
+                    minimum: SURFACE_NODE_MINIMUM,
                 })
                 .collect();
             batch(vec![Operation::CompareCanvasArrangement {
@@ -1738,7 +1744,7 @@ fn desktop_canvas_arrangement_is_atomic_through_undo_and_peer_edits() {
             .unwrap();
         a.disconnect();
         await_layout_sequence(&mut b, 6).await;
-        let added_rect = Rect { x: 660.0, ..base };
+        let added_rect = Rect { x: 860.0, ..base };
         b.submit(batch(vec![create_node(&added, added_rect)]))
             .unwrap();
         await_layout_sequence(&mut b, 7).await;
