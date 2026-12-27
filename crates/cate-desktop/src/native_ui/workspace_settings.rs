@@ -175,7 +175,7 @@ impl WorkspaceSettingsOwner {
             return;
         };
         if let Some((reply, observed)) = client.take_machine_settings_reply() {
-            self.receive(reply, observed, admitted_epoch(client));
+            self.receive(reply, observed);
         }
         if self.pending.is_none() && self.retry.is_none_or(|retry| retry <= Instant::now()) {
             self.retry = None;
@@ -184,15 +184,17 @@ impl WorkspaceSettingsOwner {
         self.publish();
     }
 
+    /// The settings are the computer's and carry its epoch, not the
+    /// workspace's; `MachineSettings` follows that epoch itself. Leaving a
+    /// computer resets it, so a later change of that computer is not shown.
     fn receive(
         &mut self,
         reply: Result<MachineSettingsFeed, cate_protocol::RpcError>,
         observed: bool,
-        epoch: Option<&cate_model::EpochId>,
     ) {
         let edit = if observed { None } else { self.pending.take() };
         match reply {
-            Ok(feed) if epoch == Some(&feed.cursor().epoch) => {
+            Ok(feed) => {
                 if self.settings.apply(feed) == MachineSettingsUpdate::Resubscribe {
                     self.retry = None;
                 }
@@ -206,8 +208,7 @@ impl WorkspaceSettingsOwner {
                     _ => SAVE_ERROR,
                 });
             }
-            _ if edit.is_some() => self.screen.error = Some(SAVE_ERROR),
-            _ => {
+            Err(_) => {
                 self.screen.error = Some(READ_ERROR);
                 self.retry = Some(Instant::now() + RETRY_DELAY);
             }
@@ -228,14 +229,6 @@ impl WorkspaceSettingsOwner {
         self.screen.values = self.settings.is_ready().then(|| self.settings.values());
         self.screen.saving = self.pending.is_some();
     }
-}
-
-fn admitted_epoch(client: &LocalReconnectSession) -> Option<&cate_model::EpochId> {
-    client
-        .session()
-        .core()
-        .projection()
-        .map(|projection| &projection.confirmed().epoch)
 }
 
 /// Text inputs survive renders until the runtime value they edit changes.
@@ -469,7 +462,7 @@ mod tests {
         let epoch = EpochId::new("workspace-settings").unwrap();
         let mut owner = WorkspaceSettingsOwner::default();
         owner.screen.viewers.insert(SettingsViewer::Browser);
-        owner.receive(Ok(snapshot(&epoch, 2, "")), true, Some(&epoch));
+        owner.receive(Ok(snapshot(&epoch, 2, "")), true);
         owner.publish();
         assert_eq!(owner.screen().value("defaultShellPath"), Some(&json!("")));
 
@@ -486,7 +479,7 @@ mod tests {
                 .into_iter()
                 .collect(),
         };
-        owner.receive(Ok(reply), false, Some(&epoch));
+        owner.receive(Ok(reply), false);
         owner.publish();
         assert!(!owner.screen().saving);
         assert_eq!(
@@ -501,7 +494,6 @@ mod tests {
                 message: "changed".into(),
             }),
             false,
-            Some(&epoch),
         );
         owner.publish();
         assert_eq!(owner.screen().error, Some(CHANGED));
@@ -531,7 +523,6 @@ mod tests {
                 values,
             }),
             true,
-            Some(&epoch),
         );
         owner.publish();
         assert_eq!(owner.screen().value("cliEnabled"), Some(&json!(false)));
@@ -553,7 +544,6 @@ mod tests {
                 patch: [("cliEnabled".into(), json!(true))].into_iter().collect(),
             }),
             true,
-            Some(&epoch),
         );
         owner.publish();
         assert_eq!(owner.screen().value("cliEnabled"), Some(&json!(true)));
@@ -570,7 +560,7 @@ mod tests {
         let epoch = EpochId::new("workspace-shell").unwrap();
         let mut owner = WorkspaceSettingsOwner::default();
         owner.screen.viewers.insert(SettingsViewer::Terminal);
-        owner.receive(Ok(snapshot(&epoch, 1, "")), true, Some(&epoch));
+        owner.receive(Ok(snapshot(&epoch, 1, "")), true);
         owner.publish();
         assert_eq!(owner.screen().value("defaultShellPath"), Some(&json!("")));
         let edit = owner
@@ -590,7 +580,7 @@ mod tests {
                 .into_iter()
                 .collect(),
         };
-        owner.receive(Ok(reply), false, Some(&epoch));
+        owner.receive(Ok(reply), false);
         owner.publish();
         assert!(!owner.screen().saving);
         assert_eq!(
@@ -620,14 +610,37 @@ mod tests {
     }
 
     #[test]
-    fn a_reply_from_another_runtime_epoch_is_not_shown() {
-        let epoch = EpochId::new("current").unwrap();
+    fn a_reply_of_a_computer_no_longer_shown_is_not_shown() {
         let old = EpochId::new("old").unwrap();
+        let current = EpochId::new("current").unwrap();
+        let late = |revision| MachineSettingsFeed::Change {
+            epoch: old.clone(),
+            revision,
+            patch: [("defaultShellPath".into(), json!("/bin/late"))]
+                .into_iter()
+                .collect(),
+        };
         let mut owner = WorkspaceSettingsOwner::default();
-        owner.receive(Ok(snapshot(&old, 1, "/bin/old")), true, Some(&epoch));
+        owner.receive(Ok(snapshot(&old, 1, "/bin/old")), true);
+        owner.publish();
+        assert_eq!(
+            owner.screen().value("defaultShellPath"),
+            Some(&json!("/bin/old"))
+        );
+
+        owner.reconcile(None);
+        owner.receive(Ok(late(2)), true);
         owner.publish();
         assert_eq!(owner.screen().value("defaultShellPath"), None);
-        assert_eq!(owner.screen().error, Some(READ_ERROR));
-        assert!(owner.retry_deadline().is_some());
+
+        owner.receive(Ok(snapshot(&current, 1, "/bin/current")), true);
+        owner.receive(Ok(late(2)), true);
+        owner.publish();
+        assert_eq!(
+            owner.screen().value("defaultShellPath"),
+            Some(&json!("/bin/current"))
+        );
+        // The next request asks the shown computer for everything again.
+        assert_eq!(owner.settings.cursor(), None);
     }
 }
