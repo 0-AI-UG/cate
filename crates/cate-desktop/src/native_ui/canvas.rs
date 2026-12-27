@@ -1195,6 +1195,7 @@ impl WorkspaceCanvas {
             let area = Rc::default();
             let measure_area = terminal_panel_fit::measure(&area);
             let fitted = self.terminal_fit_observer(id, &frame.cursor, cx);
+            let panel_grid = cate_model::canvas::canvas_grid(&self.document, id);
             let screen = body.child(terminal::screen(
                 Arc::clone(frame),
                 highlight,
@@ -1209,6 +1210,7 @@ impl WorkspaceCanvas {
                         fitted(size, cx);
                     }
                 },
+                panel_grid,
                 (self.terminal_focus.as_ref() == Some(id)).then(|| self.focus.clone()),
                 move |caret, window, cx| {
                     if let Some(scope) = ime_scope

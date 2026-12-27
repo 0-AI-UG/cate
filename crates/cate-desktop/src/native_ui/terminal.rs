@@ -39,6 +39,8 @@ pub(super) fn screen(
     // The painted space of the screen with the agent status line.
     area: Rc<LocalCell<Bounds<Pixels>>>,
     fitted: impl Fn(Size, &mut App) + 'static,
+    // The columns and rows the panel's size gives it on a canvas.
+    panel_grid: Option<(u16, u16)>,
     // The canvas focus while this is its focused terminal.
     focus: Option<FocusHandle>,
     install_input: impl FnOnce(Bounds<Pixels>, &mut Window, &App) + 'static,
@@ -85,12 +87,22 @@ pub(super) fn screen(
                 px(PADDING),
                 window.layout_scale_factor(),
             );
+            // A canvas panel's grid follows from its size, whatever the
+            // letters here measure.
+            let fit = fit.map(|fit| match panel_grid {
+                Some((cols, rows)) => {
+                    let size = Size { cols, rows, ..fit };
+                    if size.cells().is_some() { size } else { fit }
+                }
+                None => fit,
+            });
             if let Some(fit) = fit {
                 fitted(fit, cx);
             }
             // A grid larger than the panel (another client's size) shrinks to
             // fit it, as the legacy view did.
-            let (across, down) = grid_scale(
+            let (across, down) = panel_scale(
+                panel_grid.is_some(),
                 (bounds.size.width.as_f32(), bounds.size.height.as_f32()),
                 (usize::from(frame.size.cols), usize::from(frame.size.rows)),
                 (glyphs.advance.as_f32(), glyphs.row_height),
@@ -379,6 +391,32 @@ fn paint_caret(bounds: Bounds<Pixels>, shape: Shape, color: Hsla, window: &mut W
 
 #[cfg(test)]
 mod phase2_desktop_panels_grid;
+
+/// How far a canvas panel's grid is stretched to meet its edges.
+const MAX_STRETCH: f32 = 0.15;
+
+/// `grid_scale`, but a canvas panel's grid meets the panel's edges when it is
+/// close to them.
+fn panel_scale(
+    on_canvas: bool,
+    (width, height): (f32, f32),
+    (columns, rows): (usize, usize),
+    (advance, row_height): (f32, f32),
+    fitted: bool,
+) -> (f32, f32) {
+    let natural = (columns as f32 * advance, rows as f32 * row_height);
+    let across = (width - 2.0 * PADDING) / natural.0;
+    let down = (height - 2.0 * PADDING) / natural.1;
+    if on_canvas && (across - 1.0).abs() <= MAX_STRETCH && (down - 1.0).abs() <= MAX_STRETCH {
+        return (across, down);
+    }
+    grid_scale(
+        (width, height),
+        (columns, rows),
+        (advance, row_height),
+        fitted,
+    )
+}
 
 /// The factors that fit a `columns` by `rows` grid of `advance` by
 /// `row_height` cells inside `panel` (with its padding), never enlarged.
