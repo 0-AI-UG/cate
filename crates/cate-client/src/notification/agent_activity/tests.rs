@@ -1,9 +1,9 @@
 use super::*;
 use crate::NotificationSettings;
-use cate_model::{AgentProvider, PanelId};
+use cate_model::{AgentProvider, AgentStatus, PanelId};
 use cate_protocol::{
-    agent_rpc::{ActivityCursor, AgentTurnCompletion},
-    terminal_rpc::SessionId,
+    agent_rpc::{ActivityCursor, ActivityEntry, AgentTurnCompletion},
+    terminal_rpc::{SessionId, SessionInfo, SessionState},
 };
 
 fn running_session(epoch: &str, generation: u64, terminal: u64) -> SessionInfo {
