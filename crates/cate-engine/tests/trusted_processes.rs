@@ -8946,16 +8946,23 @@ fn shell_links_resolve_in_its_directory_and_only_a_running_program_guards_close(
             ),
             "{guarded:?}"
         );
-        for (counter, terminal, target, discard) in [
-            (3, sleeper, "sleeper", "sleeper"),
-            (4, child_terminal, "canvas", "child-shell"),
+        // The first program replaces its shell, the second runs under it.
+        for (counter, terminal, target, discard, typed) in [
+            (3, sleeper, "sleeper", "sleeper", "exec /bin/sleep 30\n"),
+            (
+                4,
+                child_terminal,
+                "canvas",
+                "child-shell",
+                "/bin/sleep 30\n",
+            ),
         ] {
             let input = terminal::TerminalCommand {
                 epoch: epoch.clone(),
                 sequence: counter - 1,
                 terminal,
                 action: terminal::TerminalAction::Input {
-                    bytes: b"/bin/sleep 30\n".to_vec(),
+                    bytes: typed.as_bytes().to_vec(),
                 },
             };
             assert!(matches!(

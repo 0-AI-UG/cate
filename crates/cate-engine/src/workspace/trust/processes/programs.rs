@@ -99,6 +99,75 @@ pub(super) fn program_name(pid: u32) -> Option<String> {
     clean_name(&raw)
 }
 
+/// Electron's `SHELLS`: a shell of one of these names at its prompt is no
+/// program.
+const SHELLS: [&str; 7] = ["zsh", "bash", "fish", "sh", "tcsh", "ksh", "dash"];
+
+/// Whether `pid`, which leads the foreground of a terminal that started
+/// `shell`, is a shell that waits for a person. A shell started inside that
+/// one does not while it has a script or command to run, or is a fork of it
+/// (a subshell). A process that cannot be read is not at a prompt: this
+/// decides what may end without asking.
+///
+/// Read at once, unlike titles: after `exec` the same process is a program.
+pub(super) fn at_prompt(pid: u32, shell: u32) -> bool {
+    let nested = pid != shell;
+    let Some((name, arguments)) = inspect(pid, nested) else {
+        return false;
+    };
+    let name = name.strip_prefix('-').unwrap_or(&name).to_ascii_lowercase();
+    SHELLS.contains(&name.as_str())
+        && (!nested
+            || arguments
+                .iter()
+                .skip(1)
+                .all(|argument| argument.starts_with('-'))
+                && inspect(shell, true).is_none_or(|(_, own)| own != arguments))
+}
+
+/// The name of `pid`, and its arguments when asked for.
+#[cfg(target_os = "linux")]
+fn inspect(pid: u32, arguments: bool) -> Option<(String, Vec<String>)> {
+    let name = std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
+    let arguments = if arguments {
+        std::fs::read(format!("/proc/{pid}/cmdline"))
+            .ok()?
+            .split(|byte| *byte == 0)
+            .filter(|argument| !argument.is_empty())
+            .map(|argument| String::from_utf8_lossy(argument).into_owned())
+            .collect()
+    } else {
+        Vec::new()
+    };
+    Some((name.trim().to_owned(), arguments))
+}
+
+/// The name of `pid`, and its arguments when asked for.
+#[cfg(target_os = "macos")]
+fn inspect(pid: u32, arguments: bool) -> Option<(String, Vec<String>)> {
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+    let pid = Pid::from_u32(pid);
+    let mut system = System::new();
+    let kind = if arguments {
+        ProcessRefreshKind::new().with_cmd(UpdateKind::Always)
+    } else {
+        ProcessRefreshKind::new()
+    };
+    system.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), kind);
+    let process = system.process(pid)?;
+    let arguments = process
+        .cmd()
+        .iter()
+        .map(|argument| argument.to_string_lossy().into_owned())
+        .collect();
+    Some((process.name().to_string_lossy().into_owned(), arguments))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn inspect(_: u32, _: bool) -> Option<(String, Vec<String>)> {
+    None
+}
+
 /// The basename of a `comm` (a full path on macOS), without a login shell's
 /// leading dash, bounded for the wire.
 fn clean_name(raw: &str) -> Option<String> {
@@ -148,6 +217,61 @@ mod tests {
     fn the_running_test_process_has_a_name() {
         let name = program_name(std::process::id()).unwrap();
         assert!(!name.is_empty() && !name.contains('/'), "{name}");
+    }
+
+    #[test]
+    fn a_shell_waits_at_its_prompt_until_a_program_replaces_it_or_it_runs_a_script() {
+        use std::{
+            os::unix::process::CommandExt,
+            process::{Child, Command, Stdio},
+        };
+        struct Running(Child);
+        impl Drop for Running {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        let start = |command: &mut Command| {
+            Running(
+                command
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .unwrap(),
+            )
+        };
+        let until = |read: &dyn Fn() -> bool| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !read() {
+                assert!(Instant::now() < deadline);
+                thread::sleep(Duration::from_millis(5));
+            }
+        };
+
+        // Waiting for input: the terminal's shell, also as a login shell, and
+        // one started inside it.
+        let shell = start(&mut Command::new("/bin/sh"));
+        let login = start(Command::new("/bin/bash").arg0("-bash"));
+        until(&|| at_prompt(shell.0.id(), shell.0.id()) && at_prompt(login.0.id(), login.0.id()));
+        until(&|| at_prompt(shell.0.id(), login.0.id()) && at_prompt(login.0.id(), shell.0.id()));
+        // A process with the shell's own command line is a fork of it.
+        let fork = start(&mut Command::new("/bin/sh"));
+        until(&|| program_name(fork.0.id()).is_some());
+        assert!(!at_prompt(fork.0.id(), shell.0.id()));
+
+        // What `exec sleep` leaves in the shell's place.
+        let replaced = start(Command::new("/bin/sh").args(["-c", "exec /bin/sleep 30"]));
+        until(&|| program_name(replaced.0.id()).as_deref() == Some("sleep"));
+        assert!(!at_prompt(replaced.0.id(), replaced.0.id()));
+        assert!(!at_prompt(replaced.0.id(), shell.0.id()));
+
+        // A script is work of the shell it was started in.
+        let script = start(Command::new("/bin/sh").args(["-c", "/bin/sleep 30; :"]));
+        assert!(!at_prompt(script.0.id(), shell.0.id()));
+        // No such process.
+        assert!(!at_prompt(u32::MAX - 1, u32::MAX - 1));
     }
 
     #[test]
