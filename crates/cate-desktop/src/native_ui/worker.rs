@@ -58,7 +58,7 @@ use cate_protocol::{
     file_rpc::{FileHandoff, FilePath},
     presence_rpc::{Attention, PresenceEntry},
     repository_rpc::ExternalFileRequest,
-    runtime_rpc::{RuntimeMachine, UpdateOutcome},
+    runtime_rpc::UpdateOutcome,
     terminal_rpc::LaunchPalette,
 };
 use cate_transport::machine::SshTarget;
@@ -265,7 +265,8 @@ pub(super) enum Request {
     MachineFolder(u64, MachineFolderAction),
     CloseMachineFolder,
     /// Forget a saved SSH machine; its workspaces stay listed.
-    ForgetMachine(SshTarget),
+    /// Leaves a computer and drops everything kept about it on this device.
+    ForgetComputer(String),
     CancelSshPrompt(Arc<ssh_prompt::Prompt>),
     StartRuntime(DesktopWorkspace, WorkspaceStopped),
     /// Open the running workspace a refused folder lies in.
@@ -292,7 +293,8 @@ pub(super) enum Request {
         request: u64,
         approved: bool,
     },
-    SavedWorkspace(DesktopWorkspace, SavedWorkspaceAction),
+    /// Opens a workspace a row or a recent names.
+    OpenSaved(DesktopWorkspace),
     /// Dial a computer that is down, because the person wants it.
     WakeComputer(String),
     ShowKeptWorkspace {
@@ -642,12 +644,6 @@ pub(super) enum Request {
         terminal: u64,
         size: cate_protocol::terminal_screen::Size,
     },
-}
-
-#[derive(Clone, Copy)]
-pub(super) enum SavedWorkspaceAction {
-    Open,
-    Forget,
 }
 
 pub(super) enum RepositoryIntent {
@@ -1576,9 +1572,7 @@ impl Owner {
                         prompt.cancel();
                         continue;
                     }
-                    Request::SavedWorkspace(folder, SavedWorkspaceAction::Open) => {
-                        (folder, WorkspaceOpen::Saved)
-                    }
+                    Request::OpenSaved(folder) => (folder, WorkspaceOpen::Saved),
                     Request::ShowKeptWorkspace { workspace, shown } => {
                         let Some(selected) = drive_state.open.take_live(&workspace, shown).await
                         else {
@@ -1847,32 +1841,12 @@ impl Owner {
                         self.show(Screen::Welcome, None);
                     } else {
                         let failure = open_failure_of(error);
-                        // Legacy: an opened folder is listed before it
-                        // connects, so a refused nested folder keeps its row
-                        // (and its card) until it is closed.
-                        let list_notice = if matches!(
-                            (&failure.problem, &opened),
-                            (
-                                cate_desktop::ConnectionProblem::Overlap { .. },
-                                DesktopWorkspace::Local(_)
-                            )
-                        ) {
-                            workspaces
-                                .history()
-                                .remember_refused(opened.clone())
-                                .await
-                                .and(self.refresh_history(workspaces).await)
-                                .err()
-                                .map(|error| format!("Reading workspace history: {error}"))
-                        } else {
-                            None
-                        };
                         self.show(
                             Screen::OpeningFailed {
                                 folder: opened.clone(),
                                 problem: Box::new(failure.problem),
                             },
-                            failure.notice.or(list_notice),
+                            failure.notice,
                         );
                         failed_open = Some(opened);
                     }
@@ -2554,12 +2528,6 @@ impl Owner {
             power.set_version(connection.client());
             if machine.reconcile(connection.client(), &git_ended) {
                 power.set_machine(machine.known());
-                if matches!(folder, DesktopWorkspace::Direct { .. })
-                    && let Some(name) = machine.known().and_then(RuntimeMachine::name)
-                    && let Ok(true) = workspaces.history().remember_computer(&folder, name).await
-                {
-                    let _ = self.refresh_history(workspaces).await;
-                }
             }
             if let Some(message) = skills.reconcile(connection.client(), &git_ended) {
                 notice = Some(message);
@@ -3124,7 +3092,7 @@ impl Owner {
             };
             match incoming {
                 None => return Ok(None),
-                Some(Request::SavedWorkspace(workspace, SavedWorkspaceAction::Open)) => {
+                Some(Request::OpenSaved(workspace)) => {
                     if workspace == folder {
                         continue;
                     }
@@ -4048,7 +4016,7 @@ impl Owner {
                     }
                 }
                 Some(Request::ReorderWorkspaces(order)) => {
-                    if let Err(error) = Self::reorder_history(workspaces, &order)
+                    if let Err(error) = Self::reorder_rows(workspaces, &order)
                         .await
                         .and(self.refresh_history(workspaces).await)
                     {
@@ -4535,13 +4503,11 @@ impl Owner {
         }
     }
 
-    /// Stores a new sidebar order; a list that changed meanwhile keeps its
-    /// own order.
-    async fn reorder_history(
+    /// Stores a new sidebar order in the computer list.
+    async fn reorder_rows(
         workspaces: &DesktopWorkspaces,
         order: &[DesktopWorkspace],
     ) -> io::Result<()> {
-        // The computers' lists keep the order of their rows.
         let ids: Vec<_> = workspaces
             .computers()
             .sidebar("")
@@ -4554,27 +4520,10 @@ impl Owner {
             .filter_map(|workspace| ids.iter().find(|(listed, _)| listed == workspace))
             .map(|(_, id)| id.clone())
             .collect();
-        if !listed.is_empty() {
-            workspaces
-                .computers()
-                .edit(|list| list.reorder(&listed))
-                .await?;
-        }
-        // The history has its own set of rows: they take the new order among
-        // themselves, the others stay where they are.
-        let stored = workspaces.history().list().await?.sidebar;
-        let mut moved = order.iter().filter(|workspace| stored.contains(workspace));
-        let reordered: Vec<_> = stored
-            .iter()
-            .map(|workspace| {
-                if order.contains(workspace) {
-                    moved.next().unwrap_or(workspace).clone()
-                } else {
-                    workspace.clone()
-                }
-            })
-            .collect();
-        workspaces.history().reorder(&reordered).await.map(|_| ())
+        workspaces
+            .computers()
+            .edit(|list| list.reorder(&listed))
+            .await
     }
 
     /// The invitation a Join Workspace code names; why it does not read
@@ -4635,7 +4584,7 @@ impl Owner {
                     Err(error) => Some(format!("Could not save notification settings. {error}")),
                 }
             }
-            Request::ForgetMachine(target) => self.forget_machine(workspaces, &target).await,
+            Request::ForgetComputer(key) => self.forget_computer(workspaces, &key).await,
             Request::RenameWorkspace(workspace, name) => {
                 self.rename_workspace(workspaces, &workspace, &name).await
             }
@@ -4643,19 +4592,11 @@ impl Owner {
                 workspaces.computers().wake(&key);
                 None
             }
-            Request::ReorderWorkspaces(order) => Self::reorder_history(workspaces, &order)
+            Request::ReorderWorkspaces(order) => Self::reorder_rows(workspaces, &order)
                 .await
                 .and(self.refresh_history(workspaces).await)
                 .err()
                 .map(|error| error.to_string()),
-            Request::SavedWorkspace(workspace, SavedWorkspaceAction::Forget) => {
-                let forgotten = workspaces.forget_closed(&workspace).await;
-                match (forgotten, self.refresh_history(workspaces).await) {
-                    (Ok(true), Ok(())) => None,
-                    (Ok(false), Ok(())) => Some("The saved workspace list changed.".into()),
-                    (Err(error), _) | (_, Err(error)) => Some(error.to_string()),
-                }
-            }
             request => return Some(request),
         };
         if failure.is_some() {
@@ -4664,29 +4605,22 @@ impl Owner {
         None
     }
 
-    /// Renames it on its computer, for everyone; here when no computer lists
-    /// it.
+    /// Renames it on its computer, for everyone.
     async fn rename_workspace(
         &self,
         workspaces: &DesktopWorkspaces,
         workspace: &DesktopWorkspace,
         name: &str,
     ) -> Option<String> {
-        let listed = self.listed_id(workspaces, workspace);
-        let renamed = match listed {
-            // A blank name is not one.
-            Some(_) if name.is_empty() => return None,
-            Some((id, shown)) => workspaces
-                .computers()
-                .rename(&id, name)
-                .await
-                .map_err(|error| format!("Could not rename {shown}. {error}")),
-            None => workspaces
-                .history()
-                .rename(workspace, name)
-                .await
-                .map_err(|error| error.to_string()),
-        };
+        // A blank name is not one.
+        let (id, shown) = self
+            .listed_id(workspaces, workspace)
+            .filter(|_| !name.is_empty())?;
+        let renamed = workspaces
+            .computers()
+            .rename(&id, name)
+            .await
+            .map_err(|error| format!("Could not rename {shown}. {error}"));
         let refreshed = self.refresh_history(workspaces).await;
         renamed
             .and(refreshed.map_err(|error| error.to_string()))
@@ -4725,24 +4659,15 @@ impl Owner {
             .map(|(_, row)| (row.id, row.name))
     }
 
-    async fn forget_machine(
-        &self,
-        workspaces: &DesktopWorkspaces,
-        target: &SshTarget,
-    ) -> Option<String> {
-        let forgotten = async { workspaces.ssh_machines().await?.forget(target).await }.await;
+    async fn forget_computer(&self, workspaces: &DesktopWorkspaces, key: &str) -> Option<String> {
+        let forgotten = workspaces.forget_computer(key).await;
         forgotten
             .and(self.refresh_history(workspaces).await)
             .err()
-            .map(|error| format!("Could not remove the SSH computer. {error}"))
+            .map(|error| format!("Could not forget the computer. {error}"))
     }
 
     async fn refresh_history(&self, workspaces: &DesktopWorkspaces) -> io::Result<()> {
-        let history = workspaces.history().list().await?;
-        let listed = history.sidebar;
-        let recent = history.recent;
-        let names = workspaces.history().names().await?;
-        let computers = workspaces.history().computers().await?;
         let machines = workspaces
             .ssh_machines()
             .await?
@@ -4752,13 +4677,9 @@ impl Owner {
             .map(|saved| saved.target)
             .collect();
         let mut history = WorkspaceHistory {
-            listed: Vec::new(),
-            stored: listed,
-            recent,
-            names,
-            computers,
             machines,
             sidebar: workspaces.computers().sidebar(&own_device(workspaces)),
+            ..Default::default()
         };
         history.relist();
         self.updates.send_if_modified(|snapshot| {

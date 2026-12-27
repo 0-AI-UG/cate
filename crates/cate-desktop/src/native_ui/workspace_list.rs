@@ -1,27 +1,19 @@
 //! The workspaces the window lists: what each computer says it has, in the
-//! person's order, and for a computer that never said anything what this
-//! device remembers opening there.
+//! person's order.
 
 use super::worker::Snapshot;
 use cate_client::{ComputerState, placement_changes_at};
 use cate_desktop::{ComputerList, DesktopWorkspace, SidebarComputer};
 use cate_protocol::workspaces_rpc::DeviceInWorkspace;
 use cate_transport::machine::{MachineTarget, SshTarget};
-use std::collections::BTreeSet;
 use tokio::{sync::watch, task::JoinHandle, time::Instant};
 
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(super) struct WorkspaceHistory {
-    /// The sidebar's rows, computer by computer (see `relist`).
+    /// The sidebar's rows, computer by computer.
     pub listed: Vec<DesktopWorkspace>,
-    /// The workspaces this device has in its sidebar.
-    pub stored: Vec<DesktopWorkspace>,
-    /// Every remembered one, the last opened first.
+    /// Every computer's workspaces, the last opened first.
     pub recent: Vec<DesktopWorkspace>,
-    /// Names given on this device, for workspaces no computer lists.
-    pub names: Vec<(DesktopWorkspace, String)>,
-    /// The computers paired workspaces run on, as their runtimes named them.
-    pub computers: Vec<(DesktopWorkspace, String)>,
     /// The SSH machines this device saved, for the picker's Other computers.
     pub machines: Vec<SshTarget>,
     /// The computers this device knows with what they list.
@@ -35,54 +27,16 @@ pub(super) struct Listed<'a> {
 }
 
 impl WorkspaceHistory {
-    /// The rows of the sidebar, computer by computer: what each one lists,
-    /// then what else this device remembers of it. A paired computer that is
-    /// connected says all there is.
+    /// Draws the rows and the recents from what the computers list.
     pub fn relist(&mut self) {
-        let mut listed: Vec<DesktopWorkspace> = Vec::new();
-        let remembered = &self.stored;
-        let stored = |key: &str| {
-            remembered
-                .iter()
-                .filter(|workspace| workspace.computer_key() == key)
-                .cloned()
-                .collect::<Vec<_>>()
-        };
-        for one in &self.sidebar {
-            listed.extend(
-                one.workspaces
-                    .iter()
-                    .map(|(workspace, _)| workspace.clone()),
-            );
-            let paired = one.computer.kind == cate_client::ComputerKind::Paired;
-            if !(paired && (one.computer.live || !one.workspaces.is_empty())) {
-                listed.extend(stored(&one.computer.key));
-            }
-        }
-        let mut known: BTreeSet<String> = self
-            .sidebar
-            .iter()
-            .map(|one| one.computer.key.clone())
+        let rows = || self.sidebar.iter().flat_map(|one| &one.workspaces);
+        self.listed = rows().map(|(workspace, _)| workspace.clone()).collect();
+        let mut recent: Vec<_> = rows().collect();
+        recent.sort_by_key(|(_, row)| std::cmp::Reverse(row.last_opened_at));
+        self.recent = recent
+            .into_iter()
+            .map(|(workspace, _)| workspace.clone())
             .collect();
-        for workspace in &self.stored {
-            let key = workspace.computer_key();
-            if known.insert(key.clone()) {
-                listed.extend(stored(&key));
-            }
-        }
-        let mut seen = Vec::new();
-        listed.retain(|workspace| {
-            let new = !seen.contains(workspace);
-            seen.push(workspace.clone());
-            new
-        });
-        self.listed = listed;
-    }
-
-    /// The remembered workspaces that are not in the sidebar.
-    pub fn closed(&self) -> Vec<DesktopWorkspace> {
-        let closed = |entry: &&DesktopWorkspace| !self.listed.contains(entry);
-        self.recent.iter().filter(closed).cloned().collect()
     }
 
     pub fn on_computer(&self, workspace: &DesktopWorkspace) -> Option<Listed<'_>> {
@@ -98,19 +52,12 @@ impl WorkspaceHistory {
         })
     }
 
-    /// The name a workspace row shows: its computer's, else the one given
-    /// here, else its folder's.
+    /// The name a workspace row shows: its computer's, else its folder's.
     pub fn name(&self, workspace: &DesktopWorkspace) -> String {
-        if let Some(listed) = self.on_computer(workspace) {
-            return listed.row.name.clone();
-        }
-        self.names
-            .iter()
-            .find(|(named, _)| named == workspace)
-            .map_or_else(
-                || super::workspace_name(workspace),
-                |(_, name)| name.clone(),
-            )
+        self.on_computer(workspace).map_or_else(
+            || super::workspace_name(workspace),
+            |listed| listed.row.name.clone(),
+        )
     }
 
     /// The other computer a workspace runs on, as lists name it (Electron
@@ -130,12 +77,14 @@ impl WorkspaceHistory {
                 target: MachineTarget::Wsl { distribution },
                 ..
             } => Some(format!("WSL: {distribution}")),
-            DesktopWorkspace::Direct { .. } => Some(
-                self.computers
-                    .iter()
-                    .find(|(known, _)| known == workspace)
-                    .map_or_else(|| "Remote computer".into(), |(_, name)| name.clone()),
-            ),
+            DesktopWorkspace::Direct { scope, .. } => {
+                let key = cate_client::paired_key(scope);
+                let computer = self.sidebar.iter().find(|one| one.computer.key == key);
+                Some(
+                    computer
+                        .map_or_else(|| "Remote computer".into(), |one| one.computer.name.clone()),
+                )
+            }
         }
     }
 
@@ -146,7 +95,6 @@ impl WorkspaceHistory {
     }
 
     /// Whether what changes the workspace on its computer can be asked now.
-    /// One no computer lists is this device's alone.
     pub fn changeable(&self, workspace: &DesktopWorkspace) -> bool {
         self.on_computer(workspace)
             .is_none_or(|listed| listed.computer.live)
@@ -250,39 +198,28 @@ mod tests {
     }
 
     #[test]
-    fn rows_are_what_computers_list_and_what_else_is_remembered() {
-        let paired = |id: Option<&str>| DesktopWorkspace::Direct {
-            scope: [1; 32],
-            workspace: id.map(str::to_owned),
-        };
+    fn rows_are_what_computers_list_and_recents_are_the_last_opened() {
+        let mut one = this(true, &["/b", "/a"]);
+        one.workspaces[1].1.last_opened_at = 2;
+        one.workspaces[0].1.last_opened_at = 1;
+        let mut other = this(false, &["/c"]);
+        other.computer.key = "ssh:box".into();
+        other.workspaces[0].1.last_opened_at = 3;
         let mut history = WorkspaceHistory {
-            stored: vec![local("/old"), local("/a"), paired(None)],
-            sidebar: vec![this(true, &["/b", "/a"])],
+            sidebar: vec![one, other],
             ..Default::default()
         };
         history.relist();
-        assert_eq!(
-            history.listed,
-            [local("/b"), local("/a"), local("/old"), paired(None)]
-        );
+        assert_eq!(history.listed, [local("/b"), local("/a"), local("/c")]);
+        assert_eq!(history.recent, [local("/c"), local("/a"), local("/b")]);
         assert_eq!(history.name(&local("/a")), "named /a");
-
-        // A connected paired computer says all there is.
-        let mut theirs = this(true, &[]);
-        theirs.computer.key = paired(None).computer_key();
-        theirs.computer.kind = ComputerKind::Paired;
-        history.sidebar.push(theirs);
-        history.relist();
-        assert_eq!(history.listed, [local("/b"), local("/a"), local("/old")]);
-        history.sidebar[1].computer.live = false;
-        history.relist();
-        assert_eq!(history.listed.last(), Some(&paired(None)));
-
         // A list stays while its computer is away, unchangeable.
-        history.sidebar = vec![this(false, &["/a"])];
+        assert!(history.changeable(&local("/a")));
+        assert!(!history.changeable(&local("/c")));
+
+        // What no computer lists has no row.
+        history.sidebar.pop();
         history.relist();
-        assert_eq!(history.listed[0], local("/a"));
-        assert!(!history.changeable(&local("/a")));
-        assert!(history.changeable(&local("/old")));
+        assert_eq!(history.recent, [local("/a"), local("/b")]);
     }
 }

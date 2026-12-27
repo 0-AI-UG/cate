@@ -717,21 +717,25 @@ impl DesktopWorkspaces {
         &self.history
     }
 
-    /// Forget a closed recent. Direct recent entries also own local pairing pins.
-    pub async fn forget_closed(&self, workspace: &DesktopWorkspace) -> io::Result<bool> {
+    /// Leaves the computer `key` and drops everything kept about it here: its
+    /// list, how to reach it and its pairing. Its workspaces stay on it.
+    pub async fn forget_computer(&self, key: &str) -> io::Result<()> {
         self.ensure_open()?;
-        if let DesktopWorkspace::Direct { scope, workspace } = workspace {
-            return self
-                .history
-                .forget_closed_direct(
-                    *scope,
-                    workspace.clone(),
-                    self.direct_pairing_directory(*scope),
-                    *self.identity.public_key(),
-                )
-                .await;
+        let target = self.computers.read(|list| list.target(key).cloned());
+        let pairing = cate_client::paired_scope(key).map(|scope| {
+            (
+                self.direct_pairing_directory(scope),
+                scope,
+                *self.identity.public_key(),
+            )
+        });
+        if let Some(cate_client::ComputerTarget::Ssh { command }) = &target {
+            self.ssh_machines().await?.forget(&command.parse()?).await?;
         }
-        self.history.forget_closed(workspace).await
+        self.history
+            .forget_computer(key.to_owned(), pairing)
+            .await?;
+        self.computers.forget(key).await.map(|_| ())
     }
 
     pub async fn navigation(&self) -> io::Result<DesktopNavigation> {

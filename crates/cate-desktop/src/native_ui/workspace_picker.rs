@@ -17,16 +17,15 @@ use super::{
         metrics::{ROW_HEIGHT, TEXT_MD, TEXT_XS},
         ui_px,
     },
-    leaving::next_after_close,
     palette::ShellCommand,
-    worker::{Request, SavedWorkspaceAction, Screen},
+    worker::{Request, Screen},
 };
 use cate_desktop::DesktopWorkspace;
 use cate_transport::machine::SshTarget;
 use gpui_kit::{
     AnyElement, Bounds, Context, Entity, Focusable, FontWeight, IntoElement, KeyDownEvent, Length,
-    MouseButton, MouseDownEvent, ParentElement, Pixels, PromptLevel, Role, SharedString, Styled,
-    Subscription, Window, anchored,
+    MouseButton, MouseDownEvent, ParentElement, Pixels, Role, SharedString, Styled, Subscription,
+    Window, anchored,
     base::{Button, Disableable},
     canvas,
     component::{
@@ -155,11 +154,7 @@ impl WorkspacesView {
     /// most recent first, then the ways to open something else.
     fn picker_rows(&self) -> Vec<PickerRow> {
         let history = &self.snapshot.history;
-        let listed_only = history
-            .listed
-            .iter()
-            .filter(|workspace| !history.recent.contains(workspace));
-        let remembered = history.recent.iter().chain(listed_only).enumerate();
+        let remembered = history.recent.iter().enumerate();
         let (shared, own): (Vec<_>, Vec<_>) = remembered
             .partition(|(_, workspace)| matches!(workspace, DesktopWorkspace::Direct { .. }));
         let workspace = |section, glyph| {
@@ -171,10 +166,11 @@ impl WorkspacesView {
                 detail: history.computer(workspace).map(Into::into),
                 command: None,
                 pick: Pick::Workspace(workspace.clone()),
-                saved: true,
+                // Removing takes its computer.
+                saved: history.changeable(workspace),
             }
         };
-        let machine = |id: String, target: &SshTarget, detail: &'static str, saved| PickerRow {
+        let machine = |id: String, target: &SshTarget, detail: &'static str| PickerRow {
             id: id.into(),
             section: Section::Computers,
             glyph: Glyph::Server,
@@ -182,7 +178,7 @@ impl WorkspacesView {
             detail: Some(detail.into()),
             command: None,
             pick: Pick::Machine(target.clone()),
-            saved,
+            saved: false,
         };
         let action = |id: &'static str, section, glyph, label: &str, pick| PickerRow {
             id: id.into(),
@@ -211,9 +207,7 @@ impl WorkspacesView {
         });
         let machines = history.machines.iter().enumerate();
         rows.extend(
-            machines.map(|(index, target)| {
-                machine(format!("ssh-machine-{index}"), target, "SSH", true)
-            }),
+            machines.map(|(index, target)| machine(format!("ssh-machine-{index}"), target, "SSH")),
         );
         let configured = self.snapshot.ssh_config_hosts.iter();
         rows.extend(
@@ -221,7 +215,7 @@ impl WorkspacesView {
                 .filter(|target| !history.machines.contains(target))
                 .map(|target| {
                     let id = format!("ssh-config-{}", target.destination);
-                    machine(id, target, "SSH config", false)
+                    machine(id, target, "SSH config")
                 }),
         );
         rows.push(action(
@@ -406,7 +400,7 @@ impl WorkspacesView {
                     )
                     .xsmall(),
                     cx,
-                    move |view, window, cx| view.confirm_remove(pick.clone(), window, cx),
+                    move |view, window, cx| view.remove_recent(pick.clone(), window, cx),
                 ))
         });
         // A button, so that a row that is off says so; the keyboard stays with
@@ -645,64 +639,11 @@ impl WorkspacesView {
         cx.notify();
     }
 
-    /// Asks before a remembered workspace or machine is forgotten.
-    fn confirm_remove(&mut self, pick: Pick, window: &mut Window, cx: &mut Context<Self>) {
-        let question = match &pick {
-            Pick::Workspace(workspace) => {
-                let name = self.snapshot.history.name(workspace);
-                if matches!(workspace, DesktopWorkspace::Direct { .. }) {
-                    format!(
-                        "Remove \"{name}\" from recents and forget its access? Joining again will need a new invite."
-                    )
-                } else {
-                    format!("Remove \"{name}\" from recents?")
-                }
-            }
-            Pick::Machine(target) => format!(
-                "Remove {}? Its workspaces stay in the sidebar.",
-                target.destination
-            ),
-            Pick::Folder | Pick::AddMachine | Pick::Join => return,
-        };
-        let answer = window.prompt(
-            PromptLevel::Warning,
-            &question,
-            None,
-            &["Remove", "Cancel"],
-            cx,
-        );
-        cx.spawn(async move |view, cx| {
-            if answer.await == Ok(0) {
-                let _ = view.update(cx, |view, cx| view.remove_saved(pick, cx));
-            }
-        })
-        .detach();
-    }
-
-    fn remove_saved(&mut self, pick: Pick, cx: &mut Context<Self>) {
-        match pick {
-            Pick::Machine(target) => self.request(Request::ForgetMachine(target), cx),
-            Pick::Workspace(workspace) => {
-                // An open one closes first; the next in the list shows.
-                let listed = &self.snapshot.history.listed;
-                if listed.contains(&workspace) {
-                    let closing = vec![workspace.clone()];
-                    let next = self
-                        .shown_workspace()
-                        .and_then(|shown| next_after_close(listed, shown, &closing));
-                    self.request(
-                        Request::CloseWorkspaces {
-                            closing,
-                            next,
-                            remove: false,
-                        },
-                        cx,
-                    );
-                }
-                let forget = SavedWorkspaceAction::Forget;
-                self.request(Request::SavedWorkspace(workspace, forget), cx);
-            }
-            Pick::Folder | Pick::AddMachine | Pick::Join => {}
+    /// The X of a recent workspace removes it from its computer, after the
+    /// same question as the sidebar's.
+    fn remove_recent(&mut self, pick: Pick, window: &mut Window, cx: &mut Context<Self>) {
+        if let Pick::Workspace(workspace) = pick {
+            self.remove_workspaces(vec![workspace], window, cx);
         }
     }
 

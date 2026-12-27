@@ -2095,7 +2095,7 @@ fn saved_open_withdraws_when_the_workspace_is_forgotten_during_startup() {
             .await
             .unwrap();
         assert!(history.close(&entry).await.unwrap());
-        assert!(history.forget_closed(&entry).await.unwrap());
+        assert!(history.forget(&entry).await.unwrap());
         loop {
             if let Some(prompt) = pending.trust_prompt() {
                 pending.answer_trust(prompt, false).unwrap();

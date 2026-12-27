@@ -10497,10 +10497,6 @@
           "test": "a_machine_name_from_a_peer_is_shown_only_when_short_and_printable"
         },
         {
-          "path": "crates/cate-desktop/src/app/workspace_history.rs",
-          "test": "a_paired_workspace_keeps_the_name_of_its_computer_until_it_changes"
-        },
-        {
           "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs",
           "test": "a_joined_workspace_is_listed_by_the_name_of_its_computer_also_after_a_restart"
         }

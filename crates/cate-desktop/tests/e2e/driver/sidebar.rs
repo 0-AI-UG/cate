@@ -253,7 +253,7 @@ fn a_folded_workspace_shows_its_panels_as_icons() {
 }
 
 #[test]
-fn a_row_shares_its_workspace_and_says_that_it_lost_its_runtime() {
+fn the_footer_shares_this_computer_and_a_row_says_that_it_lost_its_runtime() {
     let mut app = App::launch("sidebar-share", &[], None, &[], false);
     app.click("AXButton", "Trust and open");
     let project = app.project();
@@ -262,10 +262,10 @@ fn a_row_shares_its_workspace_and_says_that_it_lost_its_runtime() {
     app.trust_folder(&beside.folder);
     app.wait_kept(&project);
 
-    let share = app.wait_for("the Share button of the other row", |app| {
-        app.find_in(&App::row(&project), "AXButton", "Share this workspace")
-    });
-    app.press_at(MouseButton::Left, share.center());
+    app.click_row(&project);
+    app.wait_open(&project);
+    assert!(app.find("AXButton", "Share this workspace").is_none());
+    app.click("AXButton", "Share this computer");
     app.wait_open(&project);
     app.wait_element("AXWindow", "Share \"project\"");
     app.key("escape");

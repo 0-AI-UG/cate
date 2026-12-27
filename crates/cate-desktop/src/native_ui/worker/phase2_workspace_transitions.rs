@@ -305,7 +305,7 @@ async fn warm_switches_of_two_mixed_workspaces_preserve_all_sixteen_native_ptys(
                 demand(workspace);
                 // The sidebar sends Back, then opens the selected saved workspace.
                 requests.send(Request::Back).await.unwrap();
-                requests.send(Request::SavedWorkspace(workspace.folder.clone(), SavedWorkspaceAction::Open))
+                requests.send(Request::OpenSaved(workspace.folder.clone()))
                     .await.unwrap();
                 let observed = tokio::time::timeout(Duration::from_secs(15),
                     observe_warm_workspace(&mut snapshots, workspace)).await

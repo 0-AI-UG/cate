@@ -185,12 +185,12 @@ fn another_computer_joins_works_and_is_removed_through_the_service() {
 #[test]
 fn a_workspace_is_shared_with_anywhere_in_the_share_dialog() {
     let (mut app, mut service) = start("connect-share");
-    app.click("AXButton", "Share this workspace");
+    app.click("AXButton", "Share this computer");
     app.click("AXButton", "Anywhere");
     app.key("escape");
-    app.wait_element("AXButton", "Shared: paired devices can join from anywhere");
+    app.wait_element("AXButton", "Shared from anywhere");
 
-    app.click("AXButton", "Shared: paired devices can join from anywhere");
+    app.click("AXButton", "Shared from anywhere");
     service.stop();
     let unreachable = "Cate Connect is unreachable. Check your internet connection.";
     app.wait_text_within(Duration::from_secs(45), unreachable);
@@ -206,5 +206,5 @@ fn a_workspace_is_shared_with_anywhere_in_the_share_dialog() {
     app.click("AXButton", "Host computer only");
     app.click("AXButton", "Continue");
     app.key("escape");
-    app.wait_element("AXButton", "Share this workspace");
+    app.wait_element("AXButton", "Share this computer");
 }

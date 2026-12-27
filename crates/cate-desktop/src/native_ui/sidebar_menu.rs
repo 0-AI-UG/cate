@@ -8,11 +8,11 @@ use super::{
     agent_threads::{CardAction, ThreadAction},
     canvas::{PanelAction, RunRename},
     design::{At, Menu, MenuRow, Picked, close_menu, menu_shows, show_menu},
-    palette::ShellCommand,
     sidebar_panels::OpenPanels,
     worker::{Request, Screen},
     workspace_sections::{ComputerAction, computer_actions},
 };
+use cate_client::ComputerKind;
 use cate_desktop::DesktopWorkspace;
 use cate_model::PanelId;
 use cate_protocol::agent_rpc::SourceLines;
@@ -64,7 +64,6 @@ enum Item {
 /// What a row's menu does in its workspace once that is shown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RowAction {
-    Share,
     CloseAllPanels,
 }
 
@@ -231,7 +230,19 @@ impl WorkspacesView {
                 )
             })
             .collect();
-        vec![rows]
+        let mut groups = vec![rows];
+        if computer.kind != ComputerKind::This {
+            let key = key.to_owned();
+            groups.push(vec![MenuRow::new(
+                "Forget\u{2026}",
+                "Forget\u{2026}",
+                cx.listener(move |view, _: &Picked, window, cx| {
+                    view.forget_computer(key.clone(), window, cx)
+                }),
+            )]);
+        }
+        groups.retain(|group| !group.is_empty());
+        groups
     }
 
     fn shown_document_panels(&self) -> Vec<PanelId> {
@@ -376,11 +387,7 @@ impl WorkspacesView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let command = |command| super::palette::Entry::Command(command);
         match action {
-            RowAction::Share => {
-                self.run_palette_entry(command(ShellCommand::ShareWorkspace), window, cx)
-            }
             RowAction::CloseAllPanels => {
                 let panels = self.shown_document_panels();
                 if let Some((_, canvas)) = &self.canvas {

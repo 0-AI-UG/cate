@@ -282,7 +282,7 @@ impl Owner {
             None => None,
         };
         match request {
-            Some(Request::SavedWorkspace(workspace, SavedWorkspaceAction::Open)) => {
+            Some(Request::OpenSaved(workspace)) => {
                 if workspace == *opening {
                     return false;
                 }

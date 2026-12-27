@@ -15,9 +15,9 @@ use super::{
     repository::RepositoryTab,
     repository_session::RepositoryScreen,
     shell::{EmptyOverlay, SettingsPage, drag_window},
-    sidebar_menu::{MenuTarget, RowAction, working_directory},
+    sidebar_menu::{MenuTarget, working_directory},
     sidebar_panels::{OpenPanels, PanelMark, folded_icons},
-    worker::{RepositoryIntent, Request, SavedWorkspaceAction, Screen},
+    worker::{RepositoryIntent, Request, Screen},
     workspace_label,
     workspace_sections::{Section, groups, window_connection},
     workspace_usage::UsageIntent,
@@ -38,7 +38,7 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use std::{cell::Cell, rc::Rc, time::Duration};
+use std::{cell::Cell, collections::BTreeMap, rc::Rc, time::Duration};
 
 /// How long a peek outlasts the pointer leaving a thread, for it to reach the
 /// next one (Electron `PEEK_LEAVE_MS`).
@@ -392,10 +392,7 @@ impl WorkspacesView {
         self.thread_peek = None;
         self.thread_peek_end = None;
         self.thread_peek_return = None;
-        self.request(
-            Request::SavedWorkspace(workspace, SavedWorkspaceAction::Open),
-            cx,
-        );
+        self.request(Request::OpenSaved(workspace), cx);
     }
 
     /// The rows of an open workspace's panels; none while it has none or is
@@ -709,7 +706,7 @@ impl WorkspacesView {
                     }),
             )
             .children(self.row_status(workspace, cx))
-            .children(self.presence_spot(index, workspace, cx))
+            .children(self.presence_spot(workspace, cx))
             .child(more_button(index, workspace, cx))
             .into_any_element()
     }
@@ -721,17 +718,12 @@ impl WorkspacesView {
             || kept.any(|kept| kept.workspace == *workspace)
     }
 
-    /// Who else is in a workspace: an open one's own people, with its share
-    /// button, else whom its computer says is there.
+    /// Who else is in a workspace, as its computer says.
     fn presence_spot(
         &self,
-        index: usize,
         workspace: &DesktopWorkspace,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
-        if let Some(spot) = self.sharing_spot(index, workspace, cx) {
-            return Some(spot);
-        }
         let there: Vec<_> = self
             .snapshot
             .history
@@ -749,41 +741,29 @@ impl WorkspacesView {
         })
     }
 
-    /// Who else is in an open workspace or can join it.
-    fn sharing_spot(
-        &self,
-        index: usize,
-        workspace: &DesktopWorkspace,
-        cx: &Context<Self>,
-    ) -> Option<AnyElement> {
-        let (others, network) = match &self.snapshot.screen {
-            Screen::Workspace {
-                folder,
-                presence,
-                share,
-                ..
-            } if folder == workspace => (
-                presence
-                    .as_ref()
-                    .map_or(&[][..], |presence| &presence.collaborators),
-                share.shared,
-            ),
-            _ => {
-                let mut kept = self.snapshot.kept.values();
-                let kept = kept.find(|kept| kept.workspace == *workspace)?;
-                (&kept.sharing.others[..], kept.sharing.network)
-            }
+    /// Who can reach this computer and who is connected to it, which opens
+    /// Share. The dialog needs a workspace of this computer on the canvas.
+    fn share_computer_button(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let Screen::Workspace { folder, share, .. } = &self.snapshot.screen else {
+            return None;
         };
-        let view = cx.entity().downgrade();
-        let shared = workspace.clone();
-        Some(super::presence_chrome::share_slot(
-            index,
-            others,
-            network,
-            move |_, window, cx| {
-                let share = ThreadAction::Row(shared.clone(), RowAction::Share);
-                let _ = view.update(cx, |view, cx| view.thread_action(share, window, cx));
-            },
+        if folder.computer_key() != cate_client::THIS_COMPUTER {
+            return None;
+        }
+        let connected: BTreeMap<_, _> = self
+            .snapshot
+            .history
+            .sidebar
+            .iter()
+            .filter(|one| one.computer.kind == cate_client::ComputerKind::This)
+            .flat_map(|one| &one.workspaces)
+            .flat_map(|(_, row)| &row.devices)
+            .map(|device| (device.id.clone(), (device.name.clone(), true)))
+            .collect();
+        let connected: Vec<_> = connected.into_values().collect();
+        Some(super::presence_chrome::share_computer(
+            share.shared,
+            &connected,
             cx,
         ))
     }
@@ -860,11 +840,6 @@ impl WorkspacesView {
         let matches = |workspace: &DesktopWorkspace| {
             agent_threads::matches_search(&query, &[&self.snapshot.history.name(workspace)])
         };
-        if let Some(folder) = shown.filter(|shown| !listed.contains(shown) && matches(shown)) {
-            let row = self.workspace_row(listed.len(), folder, true, true, cx);
-            let expanded = self.below_row(folder, cx);
-            workspaces.push(workspace_card(row, expanded));
-        }
         let groups = groups(
             &self.snapshot.history,
             |workspace| window_connection(&self.snapshot.screen, &self.snapshot.kept, workspace),
@@ -1050,6 +1025,7 @@ impl WorkspacesView {
                     .child(usage)
                     .child(settings)
                     .child(div().flex_1())
+                    .children(self.share_computer_button(cx))
                     .child(whats_new)
                     .children(update),
             )
@@ -1498,6 +1474,7 @@ impl WorkspacesView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cate_desktop::SidebarComputer;
     use cate_transport::machine::MachineTarget;
 
     #[test]
@@ -1515,7 +1492,16 @@ mod tests {
             workspace: None,
         };
         let history = super::super::workspace_list::WorkspaceHistory {
-            computers: vec![(shared.clone(), "studio".into())],
+            sidebar: vec![SidebarComputer {
+                computer: cate_client::ListedComputer {
+                    key: shared.computer_key(),
+                    kind: cate_client::ComputerKind::Paired,
+                    name: "studio".into(),
+                    state: None,
+                    live: false,
+                },
+                workspaces: Vec::new(),
+            }],
             ..Default::default()
         };
         let computer = |workspace: DesktopWorkspace| history.computer(&workspace);

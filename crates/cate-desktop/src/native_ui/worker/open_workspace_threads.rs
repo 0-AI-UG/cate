@@ -7,7 +7,7 @@ use crate::native_ui::agent_threads::{
     OpenThreads, SwitchProgress, ThreadAction, ThreadSwitch, ThreadWatches, unreported,
 };
 use cate_model::{AgentProvider, AgentStatus, Panel, PanelKind, PlacementTarget, WindowId};
-use cate_test_support::FixtureProcess;
+use cate_test_support::ListedRuntime;
 use serde_json::{Value, json};
 use std::{os::unix::fs::PermissionsExt, time::Instant};
 
@@ -17,7 +17,7 @@ struct Codex {
     root: PathBuf,
     state: PathBuf,
     panel: PanelId,
-    _runtime: FixtureProcess,
+    _runtime: ListedRuntime,
 }
 
 impl Codex {
@@ -60,20 +60,22 @@ impl Codex {
                 fs::write(&catalog, profiles.to_string()).unwrap();
                 let paths = WorkspacePaths::new(&root, data).unwrap();
                 let engine = std::env::var_os("CATE_TEST_ENGINE").expect("inject the engine");
-                let mut runtime = FixtureProcess::spawn(
-                    Command::new(engine)
-                        .env_clear()
-                        .arg("serve")
-                        .arg(paths.workspace())
-                        .arg("--data-root")
-                        .arg(paths.data_root())
-                        .args(["--shell", "/bin/sh", "--shell-home"])
-                        .arg(&state)
-                        .arg("--agent-profiles")
-                        .arg(catalog)
-                        .current_dir(fixture),
-                )
-                .unwrap();
+                let mut command = Command::new(engine);
+                command
+                    .env_clear()
+                    .arg("serve")
+                    .arg(paths.workspace())
+                    .arg("--data-root")
+                    .arg(paths.data_root())
+                    .args(["--shell", "/bin/sh", "--shell-home"])
+                    .arg(&state)
+                    .arg("--agent-profiles")
+                    .arg(catalog)
+                    .current_dir(fixture);
+                let mut runtime =
+                    ListedRuntime::start(paths.data_root(), paths.workspace(), &mut command)
+                        .await
+                        .unwrap();
                 let ready = runtime.read_json("").await.unwrap();
                 assert_eq!(ready["runtime_id"], paths.runtime_id());
                 runtime

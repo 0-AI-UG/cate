@@ -177,42 +177,6 @@ pub(super) struct Group {
     pub rows: Vec<usize>,
 }
 
-/// Every computer the rows belong to, this computer first: the ones known to
-/// the computer list, then those only the history still names.
-fn computers(history: &WorkspaceHistory) -> Vec<ListedComputer> {
-    let mut computers: Vec<_> = history
-        .sidebar
-        .iter()
-        .map(|one| one.computer.clone())
-        .collect();
-    for workspace in &history.listed {
-        let key = workspace.computer_key();
-        if computers.iter().any(|known| known.key == key) {
-            continue;
-        }
-        let kind = match workspace {
-            DesktopWorkspace::Local(_) => ComputerKind::This,
-            DesktopWorkspace::Remote {
-                target: MachineTarget::Ssh(_),
-                ..
-            } => ComputerKind::Ssh,
-            DesktopWorkspace::Remote { .. } => ComputerKind::Wsl,
-            DesktopWorkspace::Direct { .. } => ComputerKind::Paired,
-        };
-        let name = history
-            .computer(workspace)
-            .unwrap_or_else(|| "This computer".into());
-        computers.push(ListedComputer {
-            key,
-            kind,
-            name,
-            state: None,
-            live: false,
-        });
-    }
-    computers
-}
-
 /// The groups of the listed workspaces. A group of one computer's workspaces
 /// is there also while it is empty.
 pub(super) fn groups(
@@ -220,7 +184,11 @@ pub(super) fn groups(
     connection: impl Fn(&DesktopWorkspace) -> Option<ComputerState>,
     now: StdInstant,
 ) -> Vec<Group> {
-    let computers = computers(history);
+    let computers: Vec<_> = history
+        .sidebar
+        .iter()
+        .map(|one| one.computer.clone())
+        .collect();
     let rows = history.listed.iter().enumerate();
     if computers.len() > 1 {
         return computers
@@ -494,7 +462,9 @@ impl WorkspacesView {
                 )
                 .child(label)
         });
-        let menu = (!computer_actions(computer).is_empty()).then(|| {
+        let has_menu =
+            computer.kind != ComputerKind::This || !computer_actions(computer).is_empty();
+        let menu = has_menu.then(|| {
             let target = MenuTarget::Computer(key.clone());
             let name = SharedString::from(format!("Actions for {}", computer.name));
             div()
@@ -609,11 +579,11 @@ impl WorkspacesView {
         let muted = cx.cate().app.text_muted;
         // Under a heading that shows its computer's trouble, the row says
         // nothing about it.
-        let computers = computers(&self.snapshot.history);
+        let computers = &self.snapshot.history.sidebar;
         let key = workspace.computer_key();
         let under_trouble = computers.len() > 1
-            && computers.iter().any(|computer| {
-                computer.key == key && heading_state(computer, StdInstant::now()).is_some()
+            && computers.iter().any(|one| {
+                one.computer.key == key && heading_state(&one.computer, StdInstant::now()).is_some()
             });
         if under_trouble {
             return None;

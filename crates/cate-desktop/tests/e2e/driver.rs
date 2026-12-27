@@ -225,6 +225,12 @@ impl App {
         }
         prepare(root, &mut serve);
         let engine = start_engine(&mut serve);
+        // Folders the scenario wants listed before the app starts.
+        if let Ok(folders) = fs::read_to_string(root.join("listed-folders")) {
+            for folder in folders.lines() {
+                list_folder(root, Path::new(folder));
+            }
+        }
 
         let (driver, desktop) = start_desktop(&program, root, trusted);
         Self {
@@ -641,6 +647,15 @@ fn start_desktop(program: &Path, root: &Path, trusted: bool) -> (DriverClient, C
         }
     };
     (driver, desktop)
+}
+
+/// The device's computer list with one computer this device cannot take the
+/// list from, holding one workspace at `root`.
+fn computer_list(target: &str, root: &str) -> String {
+    format!(
+        r#"{{"computers":[{{"target":{target},"workspaces":[{{"id":"{:032x}","root":"{root}","name":"shop","lastOpenedAt":1}}]}}],"order":[]}}"#,
+        1
+    )
 }
 
 /// Puts `folder` on the list of the daemon of this data root.

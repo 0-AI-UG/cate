@@ -667,10 +667,7 @@ pub(super) fn sections(
 
 /// The palette on the welcome screen: its ways in, then the open and
 /// recent workspaces (no workspace is current).
-pub(super) fn welcome_sections(
-    listed: &[DesktopWorkspace],
-    recent: &[DesktopWorkspace],
-) -> Vec<(&'static str, Vec<Entry>)> {
+pub(super) fn welcome_sections(listed: &[DesktopWorkspace]) -> Vec<(&'static str, Vec<Entry>)> {
     // Ways in, then the device settings, which need no workspace.
     let commands = [
         ShellCommand::OpenFolder,
@@ -679,11 +676,6 @@ pub(super) fn welcome_sections(
     ];
     let workspaces: Vec<_> = listed
         .iter()
-        .chain(
-            recent
-                .iter()
-                .filter(|workspace| !listed.contains(workspace)),
-        )
         .map(|workspace| Entry::Workspace {
             workspace: workspace.clone(),
             current: false,
@@ -1210,7 +1202,7 @@ mod tests {
 
     #[test]
     fn the_welcome_palette_lists_ways_in_then_open_and_recent_workspaces() {
-        let sections = welcome_sections(&[local("/w/a")], &[local("/w/a"), local("/w/b")]);
+        let sections = welcome_sections(&[local("/w/a"), local("/w/b")]);
         assert_eq!(
             sections[0].1,
             [
@@ -1232,7 +1224,7 @@ mod tests {
                 },
             ]
         );
-        assert_eq!(welcome_sections(&[], &[]).len(), 1);
+        assert_eq!(welcome_sections(&[]).len(), 1);
     }
 
     fn file(path: &str) -> FilePath {
@@ -1328,7 +1320,7 @@ mod tests {
 
     #[test]
     fn canvas_commands_only_appear_when_a_workspace_is_selected() {
-        let welcome = welcome_sections(&[local("/w/a")], &[]);
+        let welcome = welcome_sections(&[local("/w/a")]);
         let expected = Entry::Command(ShellCommand::Canvas(CanvasCommand::NewTerminal));
         assert!(
             welcome

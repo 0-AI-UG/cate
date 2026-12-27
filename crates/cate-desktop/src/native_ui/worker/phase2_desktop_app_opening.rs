@@ -66,8 +66,6 @@ pub(in crate::native_ui::worker) async fn open_after_trust(
             unreachable!();
         };
         assert_eq!(folder, &workspace);
-        // Its computer lists it; this device remembers it once it opened.
-        assert!(!prompt.history.stored.contains(&workspace));
         *request
     };
     if let Some(previous) = previous_prompt {
@@ -96,18 +94,19 @@ pub(in crate::native_ui::worker) async fn open_after_trust(
             .await
             .unwrap();
         assert!(matches!(declined.screen, Screen::Welcome));
-        assert!(!declined.history.stored.contains(&workspace));
         return request;
     }
     let ready = snapshots
+        // Its row arrives with its computer's list.
         .wait_for(|state| {
-            matches!(
-                &state.screen,
-                Screen::Workspace {
-                    document: Some(_),
-                    ..
-                }
-            )
+            state.history.listed.contains(&workspace)
+                && matches!(
+                    &state.screen,
+                    Screen::Workspace {
+                        document: Some(_),
+                        ..
+                    }
+                )
         })
         .await
         .unwrap();
@@ -123,7 +122,6 @@ pub(in crate::native_ui::worker) async fn open_after_trust(
     assert_eq!(folder, &workspace);
     assert_eq!(*status, TRUSTED_STATUS);
     assert!(connection_problem.is_none());
-    assert!(ready.history.listed.contains(&workspace));
     request
 }
 

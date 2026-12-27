@@ -164,6 +164,43 @@ where
     output
 }
 
+/// A window whose folder its computer's daemon serves.
+async fn with_daemon_window<F, Fut>(action: F)
+where
+    F: FnOnce(OpeningWindow) -> Fut,
+    Fut: Future<Output = ()>,
+{
+    tokio::time::timeout(
+        Duration::from_secs(30),
+        Box::pin(async {
+            let run = TestRun::new_in(Path::new("/tmp")).unwrap();
+            let folder = run.root().join("p");
+            let data = run.root().join("d");
+            let home = run.root().join("home");
+            fs::create_dir(&folder).unwrap();
+            fs::create_dir(&home).unwrap();
+            let folder = folder.canonicalize().unwrap();
+            let daemon = cate_test_support::daemon_with_folder(&data, &folder, |command| {
+                command.env("HOME", &home);
+            })
+            .await
+            .unwrap();
+            let engine_root = run.root().join("empty-engine-root");
+            prepare_private_directory(&engine_root).unwrap();
+            let mut device = open_fixture_device(data, engine_root).await;
+            drive_opening_window(&device, run.root(), folder, None, |mut window| async move {
+                window.welcome().await;
+                action(window).await;
+            })
+            .await;
+            assert!(device.finish_exit().await.unwrap().is_empty());
+            drop(daemon);
+        }),
+    )
+    .await
+    .expect("private workspace opening fixture deadline");
+}
+
 async fn with_window<F, Fut>(saved: bool, action: F)
 where
     F: FnOnce(OpeningWindow, Option<EpochId>) -> Fut,
@@ -317,11 +354,13 @@ async fn welcome_keeps_listed_workspaces_without_selecting_one() {
         let engines = fixture.root().join("engines");
         prepare_private_directory(&engines).unwrap();
         let data = fixture.root().join("d");
-        let mut device = open_fixture_device(data.clone(), engines).await;
         let folder = fixture.root().join("listed");
         fs::create_dir(&folder).unwrap();
         let folder = folder.canonicalize().unwrap();
-        seed_listed_workspace(&data, &folder);
+        let _daemon = cate_test_support::daemon_with_folder(&data, &folder, |_| {})
+            .await
+            .unwrap();
+        let mut device = open_fixture_device(data, engines).await;
         let listed = DesktopWorkspace::Local(folder.clone());
 
         drive_opening_window(
@@ -349,22 +388,6 @@ async fn welcome_keeps_listed_workspaces_without_selecting_one() {
     .expect("a window with a listed workspace and no open request must reach Welcome");
 }
 
-fn seed_listed_workspace(data: &Path, folder: &Path) {
-    use std::os::unix::ffi::OsStrExt;
-
-    let path = data.join("device/local-workspace-history.json");
-    let mut store =
-        cate_foundation::JsonStore::new(&path, 4096, |_: &serde_json::Value| true).unwrap();
-    assert!(store.load_strict().unwrap().is_none());
-    let encoded = folder.as_os_str().as_bytes();
-    store
-        .save(&serde_json::json!({
-            "format": 2,
-            "history": {"recent": [encoded], "sidebar": [encoded]}
-        }))
-        .unwrap();
-}
-
 #[tokio::test]
 async fn a_removed_workspace_returns_the_native_window_to_welcome_with_saved_rows_left() {
     tokio::time::timeout(
@@ -383,9 +406,11 @@ async fn a_removed_workspace_returns_the_native_window_to_welcome_with_saved_row
             let saved = saved.canonicalize().unwrap();
             let runtime = start_fixture_runtime(fixture.root(), &folder, &data).await;
             let mut device = open_fixture_device(data.clone(), engines).await;
-            seed_listed_workspace(&data, &saved);
+            let daemon = cate_foundation::prepare_machine_socket(&data).unwrap();
+            cate_test_support::add_to_daemon(&daemon, &saved)
+                .await
+                .unwrap();
             let saved = DesktopWorkspace::Local(saved);
-            let history = device.workspaces().history();
 
             let showing_welcome = drive_opening_window(
                 &device,
@@ -403,11 +428,13 @@ async fn a_removed_workspace_returns_the_native_window_to_welcome_with_saved_row
                         assert!(snapshot.history.listed.contains(&active));
                         assert!(snapshot.history.listed.contains(&saved));
                     }
-                    assert!(history.close(&active).await.unwrap());
-                    // Refresh the window from the committed sidebar after the close.
                     window
                         .requests
-                        .send(Request::ReorderWorkspaces(vec![saved.clone()]))
+                        .send(Request::CloseWorkspaces {
+                            closing: vec![active.clone()],
+                            next: None,
+                            remove: true,
+                        })
                         .await
                         .unwrap();
                     tokio::time::timeout(
@@ -650,10 +677,7 @@ async fn closing_the_shown_workspace_keeps_the_close_request_during_successor_op
                     window.welcome().await;
                     window
                         .requests
-                        .send(Request::SavedWorkspace(
-                            beta.clone(),
-                            SavedWorkspaceAction::Open,
-                        ))
+                        .send(Request::OpenSaved(beta.clone()))
                         .await
                         .unwrap();
                     let listed = [alpha.clone(), beta.clone(), gamma.clone()];
@@ -663,7 +687,7 @@ async fn closing_the_shown_workspace_keeps_the_close_request_during_successor_op
                     wait_for_close_sidebar(
                         &mut window,
                         Some(gamma),
-                        &[alpha.clone(), gamma.clone()],
+                        &[alpha.clone(), beta.clone(), gamma.clone()],
                     )
                     .await;
                 },
@@ -681,18 +705,22 @@ async fn closing_the_shown_workspace_keeps_the_close_request_during_successor_op
                 gamma_path.clone(),
                 Some(Request::OpenLastWorkspace),
                 |mut window| async move {
-                    let [alpha, _, gamma] = workspaces;
-                    wait_for_close_sidebar(
-                        &mut window,
-                        Some(gamma),
-                        &[alpha.clone(), gamma.clone()],
-                    )
-                    .await;
-                    close_shown_sidebar_workspace(&mut window, gamma, Some(alpha)).await;
-                    wait_for_close_sidebar(&mut window, Some(alpha), std::slice::from_ref(alpha))
-                        .await;
-                    close_shown_sidebar_workspace(&mut window, alpha, None).await;
-                    wait_for_close_sidebar(&mut window, None, &[]).await;
+                    let [alpha, beta, gamma] = workspaces;
+                    let listed = [alpha.clone(), beta.clone(), gamma.clone()];
+                    wait_for_close_sidebar(&mut window, Some(gamma), &listed).await;
+                    // The one before it, as none is after it.
+                    close_shown_sidebar_workspace(&mut window, gamma, Some(beta)).await;
+                    wait_for_close_sidebar(&mut window, Some(beta), &listed).await;
+                    window
+                        .requests
+                        .send(Request::CloseWorkspaces {
+                            closing: listed.to_vec(),
+                            next: None,
+                            remove: false,
+                        })
+                        .await
+                        .unwrap();
+                    wait_for_close_sidebar(&mut window, None, &listed).await;
                 },
             )
             .await;
@@ -810,8 +838,13 @@ async fn a_window_stays_connected_to_a_workspace_it_stops_showing_until_it_is_cl
                         .await
                         .unwrap();
                     wait_for_devices(observer, |devices| devices.is_empty()).await;
-                    wait_for_close_sidebar(&mut window, Some(&beta), std::slice::from_ref(&beta))
-                        .await;
+                    // Closing leaves the row on its computer's list.
+                    wait_for_close_sidebar(
+                        &mut window,
+                        Some(&beta),
+                        &[alpha.clone(), beta.clone()],
+                    )
+                    .await;
                 },
             )
             .await;
@@ -1460,7 +1493,6 @@ async fn review_changes_in_empty_workspace(alias: bool) -> Vec<PanelKind> {
 #[tokio::test]
 async fn the_native_window_has_no_live_workspace_before_open_or_after_leaving_one() {
     with_window(false, |mut window, _| async move {
-        assert!(window.snapshots.borrow().history.listed.is_empty());
         assert!(matches!(window.snapshots.borrow().screen, Screen::Welcome));
         window.open_and_accept().await;
         let workspace = window.workspace();
@@ -1553,10 +1585,7 @@ async fn reopening_the_current_workspace_reuses_its_native_attachment_without_a_
 
         window
             .requests
-            .send(Request::SavedWorkspace(
-                workspace.clone(),
-                SavedWorkspaceAction::Open,
-            ))
+            .send(Request::OpenSaved(workspace.clone()))
             .await
             .unwrap();
         // A Files panel's tree gives the active worker a visible receipt
@@ -1613,10 +1642,7 @@ async fn opening_a_saved_sidebar_row_selects_its_live_workspace() {
 
         window
             .requests
-            .send(Request::SavedWorkspace(
-                workspace.clone(),
-                SavedWorkspaceAction::Open,
-            ))
+            .send(Request::OpenSaved(workspace.clone()))
             .await
             .unwrap();
         loop {
@@ -1667,14 +1693,12 @@ async fn reordering_sidebar_rows_keeps_the_shown_workspace_active() {
             let epoch = save_trust_and_layout(&paths).await;
             let mut device = open_fixture_device(data.clone(), engines.clone()).await;
 
-            // Only the local workspace is attached. The paired row is already
-            // saved, as in the legacy sidebar fixture.
-            let scope = [27_u8; 32];
-            let rows = serde_json::json!([
-                alpha_path.as_os_str().as_bytes(),
-                beta_path.as_os_str().as_bytes(),
-                { "scope": scope },
-            ]);
+            // Only alpha is attached; beta is only on the list.
+            let daemon = cate_foundation::prepare_machine_socket(&data).unwrap();
+            cate_test_support::add_to_daemon(&daemon, &beta_path)
+                .await
+                .unwrap();
+            let rows = serde_json::json!([alpha_path.as_os_str().as_bytes()]);
             let mut store = cate_foundation::JsonStore::new(
                 &data.join("device/local-workspace-history.json"),
                 4096,
@@ -1691,12 +1715,8 @@ async fn reordering_sidebar_rows_keeps_the_shown_workspace_active() {
 
             let alpha = DesktopWorkspace::Local(alpha_path.clone());
             let beta = DesktopWorkspace::Local(beta_path);
-            let paired = DesktopWorkspace::Direct {
-                scope,
-                workspace: None,
-            };
-            let original = [alpha.clone(), beta.clone(), paired.clone()];
-            let expected = [beta.clone(), alpha.clone(), paired.clone()];
+            let original = [alpha.clone(), beta.clone()];
+            let expected = [beta.clone(), alpha.clone()];
             let (shown, dragged, before, after) = (&alpha, &beta, &original, &expected);
             drive_opening_window(
                 &device,
@@ -1730,10 +1750,17 @@ async fn reordering_sidebar_rows_keeps_the_shown_workspace_active() {
             assert!(device.finish_exit().await.unwrap().is_empty());
             drop(device);
             let mut reopened = open_fixture_device(data, engines).await;
-            let history = reopened.workspaces().history().list().await.unwrap();
-            assert_eq!(history.sidebar, expected);
-            assert_eq!(history.recent, original);
-            assert_eq!(history.launch_workspace(), Some(&alpha));
+            let after = &expected;
+            drive_opening_window(
+                &reopened,
+                run.root(),
+                run.root().to_owned(),
+                None,
+                |mut window| async move {
+                    wait_for_close_sidebar(&mut window, None, after).await;
+                },
+            )
+            .await;
             assert!(reopened.finish_exit().await.unwrap().is_empty());
             stop_fixture(runtime).await;
         }),
@@ -2155,7 +2182,7 @@ async fn a_joined_workspace_is_listed_by_the_name_of_its_computer_also_after_a_r
     let bind = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     let address = bind.local_addr().unwrap();
     drop(bind);
-    with_window(false, |mut host, _| async move {
+    with_daemon_window(|mut host| async move {
         host.open_and_accept().await;
         let folder = host.workspace();
         let share = |intent| {
@@ -2217,16 +2244,16 @@ async fn a_joined_workspace_is_listed_by_the_name_of_its_computer_also_after_a_r
             |mut window| async move {
                 // Keeps the request sender too: without it the window closes.
                 let window = &mut window;
-                let state = window
+                window
                     .snapshots
-                    .wait_for(|state| !state.history.computers.is_empty())
+                    .wait_for(|state| {
+                        state.history.listed.iter().any(|joined| {
+                            matches!(joined, DesktopWorkspace::Direct { .. })
+                                && state.history.computer(joined).as_deref() == Some(expected)
+                        })
+                    })
                     .await
                     .unwrap();
-                let [(joined, _)] = state.history.computers.as_slice() else {
-                    panic!("one joined workspace");
-                };
-                assert!(matches!(joined, DesktopWorkspace::Direct { .. }));
-                assert_eq!(state.history.computer(joined).as_deref(), Some(expected));
             },
         )
         .await;
@@ -2234,9 +2261,15 @@ async fn a_joined_workspace_is_listed_by_the_name_of_its_computer_also_after_a_r
         drop(guest);
 
         let mut reopened = open_fixture_device(data, engines).await;
-        let computers = reopened.workspaces().history().computers().await.unwrap();
-        assert_eq!(computers.len(), 1);
-        assert_eq!(computers[0].1, computer);
+        let computers = reopened
+            .workspaces()
+            .computers()
+            .read(cate_client::Computers::computers);
+        assert!(
+            computers.iter().any(|one| {
+                one.kind == cate_client::ComputerKind::Paired && one.name == computer
+            })
+        );
         assert!(reopened.finish_exit().await.unwrap().is_empty());
     })
     .await;

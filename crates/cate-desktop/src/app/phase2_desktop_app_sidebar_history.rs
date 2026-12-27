@@ -32,7 +32,7 @@ fn pair_direct(root: &std::path::Path, scope: [u8; 32]) -> DirectPairingPin {
 }
 
 #[tokio::test]
-async fn the_sidebar_reorders_paired_and_local_workspaces_in_one_durable_list() {
+async fn paired_and_local_workspaces_stay_open_in_one_durable_list() {
     let fixture = TestRun::new().unwrap();
     let alpha = DesktopWorkspace::Local(fixture.root().join("alpha"));
     let beta = DesktopWorkspace::Local(fixture.root().join("beta"));
@@ -55,11 +55,7 @@ async fn the_sidebar_reorders_paired_and_local_workspaces_in_one_durable_list() 
         [alpha.clone(), beta.clone(), paired.clone()]
     );
 
-    let front = [paired.clone(), alpha.clone(), beta.clone()];
-    assert!(history.reorder(&front).await.unwrap());
-    assert!(!history.reorder(&front).await.unwrap());
     let end = [alpha.clone(), beta.clone(), paired.clone()];
-    assert!(history.reorder(&end).await.unwrap());
 
     let reopened = DeviceWorkspaceHistory::new(fixture.root().to_owned());
     assert_eq!(reopened.list().await.unwrap().sidebar, end);

@@ -547,9 +547,7 @@ async fn the_desktop_share_request_opens_private_workspace_controls_without_swit
                     .await
                     .unwrap();
                 snapshots
-                    .wait_for(|state| {
-                        matches!(state.screen, Screen::Welcome) && state.history.listed.is_empty()
-                    })
+                    .wait_for(|state| matches!(state.screen, Screen::Welcome))
                     .await
                     .unwrap();
 

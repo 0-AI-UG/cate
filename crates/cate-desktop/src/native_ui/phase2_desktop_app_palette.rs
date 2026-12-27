@@ -539,7 +539,7 @@ fn shell_lists_each_available_workspace_view() {
         }
     }
 
-    let welcome = welcome_sections(&[], &[]);
+    let welcome = welcome_sections(&[]);
     assert!(
         welcome
             .iter()
