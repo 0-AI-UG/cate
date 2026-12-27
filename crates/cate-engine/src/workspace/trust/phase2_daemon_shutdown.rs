@@ -117,8 +117,13 @@ async fn stalled_shutdown(require_deadline: bool) {
     assert!(config.runtime.socket().exists());
     assert!(!serving.is_finished(), "the shutdown must still be gated");
     let directory = config.runtime.directory();
-    let devices: serde_json::Value =
-        serde_json::from_slice(&fs::read(directory.join("devices.json")).unwrap()).unwrap();
+    // A worker writes the record, and the shutdown only waits for it later.
+    let record = directory.join("devices.json");
+    while !record.exists() {
+        assert!(Instant::now() < deadline, "the client was not recorded");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let devices: serde_json::Value = serde_json::from_slice(&fs::read(record).unwrap()).unwrap();
     let admitted: Vec<_> = devices["devices"].as_object().unwrap().values().collect();
     assert_eq!(admitted.len(), 1);
     assert_eq!(admitted[0]["name"], declaration.name);
