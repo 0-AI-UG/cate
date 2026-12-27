@@ -1,7 +1,7 @@
 //! The list itself: what this device keeps, what each connected computer says,
 //! and the rows made from the two.
 use super::{ComputerKind, ComputerState, ComputerTarget, computer_of, workspace_id_on};
-use cate_protocol::runtime_rpc::{RunningWork, valid_machine_name};
+use cate_protocol::runtime_rpc::{DirectNetworkMode, RunningWork, valid_machine_name};
 use cate_protocol::workspaces_rpc::{self as rpc, DeviceInWorkspace};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -69,6 +69,10 @@ pub struct ListedComputer {
     pub state: Option<ComputerState>,
     /// Its workspaces are what it says now, not what it said last.
     pub live: bool,
+    /// The devices connected to it, in a workspace or not. Empty until it says.
+    pub devices: Vec<rpc::DeviceInWorkspace>,
+    /// Who the network lets reach it. None until it says.
+    pub network: Option<DirectNetworkMode>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,6 +97,7 @@ pub struct Computers {
     file: ComputersFile,
     /// What each connected computer says.
     live: BTreeMap<String, Vec<rpc::WorkspaceEntry>>,
+    reports: BTreeMap<String, (Vec<rpc::DeviceInWorkspace>, DirectNetworkMode)>,
     states: BTreeMap<String, ComputerState>,
     changed: bool,
 }
@@ -176,6 +181,7 @@ impl Computers {
         let before = self.file.computers.len();
         self.file.computers.retain(|one| one.target.key() != key);
         self.live.remove(key);
+        self.reports.remove(key);
         self.states.remove(key);
         self.file.order.retain(|id| computer_of(id) != key);
         let forgot = before != self.file.computers.len();
@@ -187,6 +193,7 @@ impl Computers {
     pub fn set_state(&mut self, key: &str, state: Option<ComputerState>) {
         if state != Some(ComputerState::Connected) {
             self.live.remove(key);
+            self.reports.remove(key);
         }
         match state {
             Some(state) => self.states.insert(key.to_owned(), state),
@@ -221,6 +228,19 @@ impl Computers {
         changed |= before != self.file.order.len();
         self.changed |= changed;
         self.live.insert(key.to_owned(), workspaces.to_vec());
+    }
+
+    /// Who a connected computer says is on it and may reach it.
+    pub fn reported(
+        &mut self,
+        key: &str,
+        devices: &[rpc::DeviceInWorkspace],
+        network: DirectNetworkMode,
+    ) {
+        if self.stored(key).is_some() {
+            self.reports
+                .insert(key.to_owned(), (devices.to_vec(), network));
+        }
     }
 
     /// A computer's own name, and for a paired one where it was reached.
@@ -262,6 +282,11 @@ impl Computers {
                     name: name_of(one),
                     state: self.states.get(&key).cloned(),
                     live: self.live.contains_key(&key),
+                    devices: self
+                        .reports
+                        .get(&key)
+                        .map_or_else(Vec::new, |(devices, _)| devices.clone()),
+                    network: self.reports.get(&key).map(|(_, network)| *network),
                     key,
                 }
             })

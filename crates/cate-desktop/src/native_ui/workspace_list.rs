@@ -177,6 +177,8 @@ mod tests {
                 name: "This computer".into(),
                 state: None,
                 live,
+                devices: Vec::new(),
+                network: None,
             },
             workspaces: rows
                 .iter()

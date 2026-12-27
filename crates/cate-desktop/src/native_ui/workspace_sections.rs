@@ -423,17 +423,10 @@ impl WorkspacesView {
         let key = computer.key.clone();
         let row = SharedString::from(format!("sidebar-computer-{key}"));
         // This computer's are at the bottom, on its share button.
-        let devices: BTreeMap<_, _> = self
-            .snapshot
-            .history
-            .sidebar
-            .iter()
-            .filter(|one| one.computer.key == key && computer.kind != ComputerKind::This)
-            .flat_map(|one| &one.workspaces)
-            .flat_map(|(_, row)| &row.devices)
-            .map(|device| (device.id.clone(), (device.name.clone(), true)))
+        let connected: Vec<_> = (computer.devices.iter())
+            .filter(|_| computer.kind != ComputerKind::This)
+            .map(|device| (device.name.clone(), true))
             .collect();
-        let connected: Vec<_> = devices.into_values().collect();
         let avatars = (!connected.is_empty()).then(|| {
             super::presence_chrome::visitors(
                 SharedString::from(format!("connected-{key}")),
@@ -712,6 +705,8 @@ mod tests {
             kind,
             name: key.into(),
             live: state == Some(ComputerState::Connected),
+            devices: Vec::new(),
+            network: None,
             state,
         }
     }

@@ -412,7 +412,8 @@ impl ComputerList {
         self.read(|list| {
             list.groups()
                 .into_iter()
-                .filter_map(|(computer, rows)| {
+                .filter_map(|(mut computer, rows)| {
+                    computer.devices.retain(|device| device.id != own);
                     let target = list.target(&computer.key)?;
                     let workspaces = rows
                         .into_iter()
@@ -556,6 +557,7 @@ async fn watch_list(
                     host.as_ref().and_then(runtime_rpc::RuntimeMachine::name),
                 );
                 list.received(key, &listed.workspaces);
+                list.reported(key, &listed.devices, listed.network);
             })
             .await;
         drop(list);

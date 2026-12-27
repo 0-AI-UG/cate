@@ -38,7 +38,7 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use std::{cell::Cell, collections::BTreeMap, rc::Rc, time::Duration};
+use std::{cell::Cell, rc::Rc, time::Duration};
 
 /// How long a peek outlasts the pointer leaving a thread, for it to reach the
 /// next one (Electron `PEEK_LEAVE_MS`).
@@ -750,19 +750,16 @@ impl WorkspacesView {
         if folder.computer_key() != cate_client::THIS_COMPUTER {
             return None;
         }
-        let connected: BTreeMap<_, _> = self
-            .snapshot
-            .history
-            .sidebar
-            .iter()
-            .filter(|one| one.computer.kind == cate_client::ComputerKind::This)
-            .flat_map(|one| &one.workspaces)
-            .flat_map(|(_, row)| &row.devices)
-            .map(|device| (device.id.clone(), (device.name.clone(), true)))
+        let this = (self.snapshot.history.sidebar.iter())
+            .find(|one| one.computer.kind == cate_client::ComputerKind::This)
+            .map(|one| &one.computer);
+        let connected: Vec<_> = this
+            .into_iter()
+            .flat_map(|computer| &computer.devices)
+            .map(|device| (device.name.clone(), true))
             .collect();
-        let connected: Vec<_> = connected.into_values().collect();
         Some(super::presence_chrome::share_computer(
-            share.shared,
+            this.and_then(|computer| computer.network).or(share.shared),
             &connected,
             cx,
         ))
@@ -1499,6 +1496,8 @@ mod tests {
                     name: "studio".into(),
                     state: None,
                     live: false,
+                    devices: Vec::new(),
+                    network: None,
                 },
                 workspaces: Vec::new(),
             }],

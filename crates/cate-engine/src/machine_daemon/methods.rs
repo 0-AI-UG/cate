@@ -214,6 +214,53 @@ impl Control {
     fn revision(&self) -> u64 {
         *self.workspaces.changes().borrow() + *self.came_or_went.borrow()
     }
+
+    /// The workspaces with who is on the machine and who can reach it.
+    fn listing(&self) -> rpc::WorkspaceList {
+        // Read first: a change after it is seen by the next poll.
+        let revision = self.listing_revision();
+        let network = self.network.snapshot(false).mode;
+        let mut listed = self.workspaces.list();
+        let mut devices: std::collections::BTreeSet<_> = listed
+            .workspaces
+            .iter()
+            .flat_map(|workspace| workspace.devices.iter().cloned())
+            .collect();
+        devices.extend(
+            self.clients
+                .devices()
+                .into_iter()
+                .map(|(id, name)| rpc::DeviceInWorkspace { id, name }),
+        );
+        listed.revision = revision;
+        listed.devices = devices.into_iter().collect();
+        listed.network = network;
+        listed
+    }
+
+    /// Grows with every change of what `listing` says.
+    fn listing_revision(&self) -> u64 {
+        self.revision() + self.network.snapshot(false).revision
+    }
+
+    /// Returns once the listing differs from the one at `seen`.
+    async fn listing_changed(&self, seen: u64) {
+        let mut workspaces = self.workspaces.changes();
+        let mut clients = self.came_or_went.subscribe();
+        loop {
+            let network = self.network.changes();
+            workspaces.borrow_and_update();
+            clients.borrow_and_update();
+            if self.listing_revision() != seen {
+                return;
+            }
+            tokio::select! {
+                Ok(()) = workspaces.changed() => {}
+                Ok(()) = clients.changed() => {}
+                () = network => {}
+            }
+        }
+    }
 }
 
 pub(super) struct MachineService {
@@ -307,13 +354,12 @@ impl MachineService {
             // Asked for now, so ask each open workspace what it does now.
             rpc::Call::List(()) => {
                 workspaces.activities(None).await.map_err(failed)?;
-                rpc::List::reply(&workspaces.list())
+                rpc::List::reply(&self.control.listing())
             }
             rpc::Call::Poll(cursor) => {
-                let mut changes = workspaces.changes();
-                let changed = changes.wait_for(|revision| *revision != cursor.revision);
+                let changed = self.control.listing_changed(cursor.revision);
                 let _ = tokio::time::timeout(POLL, changed).await;
-                rpc::Poll::reply(&workspaces.list())
+                rpc::Poll::reply(&self.control.listing())
             }
             rpc::Call::ListFolders(query) => {
                 rpc::ListFolders::reply(&folders(query.directory, false).await?)
