@@ -2,7 +2,7 @@
 use crate::{
     MethodSpec, RpcMethod,
     machine_folders::FolderReply,
-    runtime_rpc::{self as runtime, LeaveOutcome, RunningWork},
+    runtime_rpc::{self as runtime, DirectNetworkMode, LeaveOutcome, RunningWork},
 };
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -74,6 +74,10 @@ pub const MAX_WORKSPACES: usize = 1024;
 pub struct WorkspaceList {
     pub revision: u64,
     pub workspaces: Vec<WorkspaceEntry>,
+    /// The devices connected to the machine, in a workspace or not, each once.
+    pub devices: Vec<DeviceInWorkspace>,
+    /// Who the network lets reach the machine.
+    pub network: DirectNetworkMode,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -255,6 +259,8 @@ mod choose_tests {
         let listed = WorkspaceList {
             revision: 1,
             workspaces: vec![entry("closed", false), entry("open", true)],
+            devices: Vec::new(),
+            network: DirectNetworkMode::Off,
         };
         assert_eq!(listed.choose(None), Some("open"));
         assert_eq!(listed.choose(Some("closed")), Some("closed"));
@@ -262,6 +268,8 @@ mod choose_tests {
         let empty = WorkspaceList {
             revision: 1,
             workspaces: Vec::new(),
+            devices: Vec::new(),
+            network: DirectNetworkMode::Off,
         };
         assert_eq!(empty.choose(None), None);
     }

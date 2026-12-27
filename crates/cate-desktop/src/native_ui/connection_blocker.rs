@@ -15,7 +15,7 @@ use super::{
     },
     workspace_sections::RECONNECT_GRACE,
 };
-use cate_client::ConnectionFailure;
+use cate_client::{ConnectionFailure, work_summary};
 use cate_desktop::{ConnectionOutage, ConnectionProblem, DesktopWorkspace};
 use gpui_kit::{
     AnyElement, Context, FocusHandle, IntoElement, ParentElement, Styled, Task, Window, div,
@@ -410,18 +410,39 @@ impl WorkspacesView {
     ) -> Status {
         let (folder, request) = (folder.clone(), control.request);
         let all = control.every_workspace;
-        Status {
-            title: "Update Cate".into(),
-            message: Some(self.snapshot.history.name(&folder)),
-            lines: vec![
+        let history = &self.snapshot.history;
+        let (title, message, lines) = if all {
+            let key = folder.computer_key();
+            let computer = (history.sidebar.iter()).find(|one| one.computer.key == key);
+            let name = computer.map_or("The computer", |one| one.computer.name.as_str());
+            let running = computer
+                .into_iter()
+                .flat_map(|one| &one.workspaces)
+                .filter(|(_, row)| !row.work.is_empty())
+                .map(|(_, row)| format!("{}: {}", row.name, work_summary(&row.work)));
+            let lines = [
                 control.versions(),
-                if all {
-                    "This stops the terminals and running agents of every workspace on this computer."
-                } else {
-                    "This stops the workspace\u{2019}s terminals and running agents for everyone."
-                }
-                .into(),
-            ],
+                "This stops the terminals and running agents of every workspace on it, \
+                 for everyone."
+                    .into(),
+            ];
+            (
+                format!("Update Cate on {name}").into(),
+                None,
+                lines.into_iter().chain(running).collect(),
+            )
+        } else {
+            let lines = vec![
+                control.versions(),
+                "This stops the workspace\u{2019}s terminals and running agents for everyone."
+                    .into(),
+            ];
+            ("Update Cate".into(), Some(history.name(&folder)), lines)
+        };
+        Status {
+            title,
+            message,
+            lines,
             failure: control.failure.clone(),
             note: (!all).then_some(OTHERS_USABLE),
             // It ends everybody's work.
@@ -447,8 +468,8 @@ impl WorkspacesView {
     /// While an update runs, until the runtime answers again.
     pub(super) fn updating_status(&self) -> Option<Status> {
         let title = match self.snapshot.updating? {
-            RuntimeUpdateStep::Updating => "Updating the workspace",
-            RuntimeUpdateStep::Reopening => "Reopening the workspace",
+            RuntimeUpdateStep::Updating => "Updating Cate",
+            RuntimeUpdateStep::Reopening => "Restarting Cate there",
         };
         Some(Status {
             title: title.into(),

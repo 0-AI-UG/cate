@@ -54,10 +54,12 @@ fn declaration_limits_bound_untrusted_identity_names_and_feature_lists() {
     };
     for invalid in [
         ClientDeclaration {
+            kind: Default::default(),
             public_key: vec![],
             ..valid.clone()
         },
         ClientDeclaration {
+            kind: Default::default(),
             public_key: vec![1; 4097],
             ..valid.clone()
         },

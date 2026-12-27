@@ -5,20 +5,13 @@ use super::{
     sidebar::{Beside, signal},
 };
 use cate_protocol::pairing::DirectInvitation;
-use std::{ffi::OsStr, net::UdpSocket, os::unix::fs::DirBuilderExt, path::Path, time::Duration};
+use std::{ffi::OsStr, net::UdpSocket, os::unix::fs::DirBuilderExt, time::Duration};
 
 /// Longer than a pairing waits for an answer.
 const PAIRING: Duration = Duration::from_secs(25);
 
 impl App {
-    /// Closes the workspace from its row's menu.
-    fn close_workspace(&mut self, folder: &Path) {
-        let row = self.wait_element("AXButton", &Self::row(folder));
-        self.press_at(MouseButton::Right, row.center());
-        self.click("AXMenuItem", "Close Workspace");
-        self.wait_gone("AXButton", &Self::row(folder));
-    }
-
+    /// Removes the workspace from its row's menu.
     /// Serves a folder to other computers; the code that joins it.
     fn serve_shared(&self) -> (Beside, String) {
         let invite = self.fixture.root().join("invite");
@@ -29,7 +22,7 @@ impl App {
             OsStr::new("--direct-invitation-dir"),
             invite.as_os_str(),
         ];
-        let shared = self.serve_beside_with("shared", &direct);
+        let shared = self.serve_computer("shared", &direct);
         let code = fs::read_to_string(invite.join("invitation.txt")).unwrap();
         (shared, code.trim().to_owned())
     }
@@ -61,7 +54,7 @@ impl App {
 }
 
 #[test]
-fn a_closed_workspace_is_recent_until_removed() {
+fn a_listed_workspace_is_recent_until_removed() {
     let mut app = App::launch(
         "workspaces-recent",
         &[("notes.txt", "kept")],
@@ -72,23 +65,21 @@ fn a_closed_workspace_is_recent_until_removed() {
     app.click("AXButton", "Trust and open");
     let project = app.project();
     app.wait_open(&project);
-    app.close_workspace(&project);
 
-    // The list has the keyboard, on what was open last.
-    app.wait_active("AXButton", "project");
-    app.key("enter");
-    app.wait_open(&project);
-    app.close_workspace(&project);
-
-    let question = "Remove \"project\" from recents?";
+    let question = "Remove project from this computer?";
+    app.click("AXButton", "Open Workspace\u{2026}");
     app.click("AXButton", "Remove project");
     app.wait_element("AXWindow", question);
     app.click("AXButton", "Cancel");
     app.wait_gone("AXWindow", question);
+    app.wait_element("AXButton", &App::row(&project));
+    app.click("AXButton", "Open Workspace\u{2026}");
     app.click("AXButton", "Remove project");
-    app.wait_element("AXWindow", question);
     app.click("AXButton", "Remove");
-    app.wait_gone("AXButton", "project");
+    // Neither a row nor a recent one.
+    app.wait_gone("AXButton", &App::row(&project));
+    app.wait_element("AXList", "Open a workspace");
+    assert!(app.find("AXButton", "project").is_none());
     assert_eq!(fs::read(project.join("notes.txt")).unwrap(), b"kept");
 }
 
@@ -98,8 +89,11 @@ fn an_open_workspace_can_be_removed_from_the_picker_too() {
     app.click("AXButton", "Trust and open");
     let project = app.project();
     app.wait_open(&project);
-    let beside = app.serve_beside("beside");
-    app.trust_folder(&beside.folder);
+    // Served by the daemon, which orders the recent ones by their opening.
+    let beside = project.with_file_name("beside");
+    fs::create_dir(&beside).unwrap();
+    app.list_folder(&beside);
+    app.trust_folder(&beside);
     app.wait_kept(&project);
 
     app.click("AXButton", "Open Workspace…");
@@ -110,7 +104,7 @@ fn an_open_workspace_can_be_removed_from_the_picker_too() {
     app.click("AXButton", "Remove beside");
     app.click("AXButton", "Remove");
     app.wait_open(&project);
-    app.wait_gone("AXButton", &App::row(&beside.folder));
+    app.wait_gone("AXButton", &App::row(&beside));
     app.click("AXButton", "Open Workspace…");
     app.wait_active("AXButton", "project");
     assert!(app.find("AXButton", "beside").is_none());
@@ -122,7 +116,7 @@ fn remove_is_beside_its_recent_workspace() {
     app.click("AXButton", "Trust and open");
     let project = app.project();
     app.wait_open(&project);
-    app.close_workspace(&project);
+    app.click("AXButton", "Open Workspace\u{2026}");
     let row = app.wait_element("AXButton", "project");
     let remove = app.wait_element("AXButton", "Remove project");
     let heading = app.wait_element("AXStaticText", "Recent workspaces");
@@ -136,12 +130,12 @@ fn a_joined_workspace_has_its_computers_name_and_keeps_its_own() {
     let mut app = App::launch("workspaces-join", &[], None, &[], false);
     app.show_welcome();
     let (_shared, code) = app.serve_shared();
-    let row = app.join(&code);
+    let label = app.join(&code);
     // The form went with the picker.
     assert!(app.find("AXTextField", "Pairing code").is_none());
     assert!(app.find("AXList", "Open a workspace").is_none());
 
-    let row = app.wait_element("AXButton", &row);
+    let row = app.wait_element("AXButton", &label);
     // Its name, before the computer it runs on.
     app.press_at(MouseButton::Left, (row.x + 50.0, row.center().1));
     app.wait_active("AXTextField", "Workspace name");
@@ -152,16 +146,20 @@ fn a_joined_workspace_has_its_computers_name_and_keeps_its_own() {
     });
     app.restart_desktop();
     app.show_welcome();
-    app.wait_element("AXStaticText", "Shared with you");
-    let row = app.wait_element("AXButton", "Theirs");
-    let heading = app.wait_element("AXStaticText", "Shared with you");
+    // Under its computer's heading in the sidebar.
+    let heading = app.wait_for("the other computer's heading", |app| {
+        let elements = app.elements();
+        elements
+            .into_iter()
+            .find(|it| it.role == "AXButton" && it.label.starts_with("Actions for "))
+    });
+    let row = app.wait_element("AXButton", &label);
     assert!(heading.y < row.y);
+    // And under its name in the picker.
+    app.wait_element("AXStaticText", "Shared with you");
+    app.wait_element("AXButton", "Theirs");
     app.click("AXButton", "Remove Theirs");
-    app.wait_element(
-        "AXWindow",
-        "Remove \"Theirs\" from recents and forget its access? \
-         Joining again will need a new invite.",
-    );
+    app.wait_element("AXButton", "Cancel");
     app.click("AXButton", "Cancel");
 }
 
@@ -261,7 +259,8 @@ fn closing_the_shown_workspace_with_its_neighbour_shows_the_one_left() {
     app.wait_open(&third.folder);
     let at = app.wait_element("AXButton", &rows[0]).center();
     app.press_at(MouseButton::Right, at);
-    app.click("AXMenuItem", "Close 2 Workspaces");
+    app.click("AXMenuItem", "Remove 2 Workspaces\u{2026}");
+    app.click("AXButton", "Remove");
     for row in &rows {
         app.wait_gone("AXButton", row);
     }

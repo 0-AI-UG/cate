@@ -473,10 +473,7 @@ impl WorkspacesView {
             ..
         } = &self.snapshot.screen
         else {
-            return palette::welcome_sections(
-                &self.snapshot.history.listed,
-                &self.snapshot.history.closed(),
-            );
+            return palette::welcome_sections(&self.snapshot.history.listed);
         };
         let files_available = document
             .as_ref()
@@ -495,6 +492,7 @@ impl WorkspacesView {
                 panel,
                 claims,
                 canvas_shown: self.canvas_on_screen(cx),
+                unchangeable: !self.snapshot.history.changeable(folder),
             },
             folder,
             &self.snapshot.history.listed,

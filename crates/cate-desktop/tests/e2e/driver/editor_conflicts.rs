@@ -3,7 +3,6 @@
 use super::App;
 use cate_client::{DocumentConnectionState, EditorCommand, EditorFailure, EditorValue};
 use cate_desktop::{FilesView, LocalDocumentSession};
-use cate_foundation::paths::{DataPaths, WorkspacePaths};
 use cate_model::{ClientId, TextEdit};
 use cate_protocol::{
     ClientDeclaration, RpcErrorCode,
@@ -38,8 +37,7 @@ impl App {
     /// The shared text of `notes.txt` at a second client, once it is
     /// `expected`. The client then writes `replacement` over it.
     fn second_client(&mut self, expected: &str, replacement: Option<&str>) {
-        let data = DataPaths::new(self.fixture.root()).unwrap();
-        let paths = WorkspacePaths::new(&self.project(), &data).unwrap();
+        let address = self.address();
         let work = async {
             let mut peer = LocalDocumentSession::new(ClientId::new("second").unwrap());
             let declaration = ClientDeclaration {
@@ -48,7 +46,7 @@ impl App {
                 name: "Second client".into(),
                 features: vec![],
             };
-            peer.connect(&paths.socket(), declaration).await.unwrap();
+            peer.connect_to(address, declaration).await.unwrap();
             while peer.core().state() != DocumentConnectionState::Live {
                 peer.step().await.unwrap();
             }

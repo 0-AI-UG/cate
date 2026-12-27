@@ -385,7 +385,6 @@ async fn the_desktop_share_request_opens_private_workspace_controls_without_swit
         paths::{DataPaths, WorkspacePaths},
         prepare_private_directory,
     };
-    use cate_test_support::FixtureProcess;
 
     timeout(
         Duration::from_secs(20),
@@ -400,15 +399,20 @@ async fn the_desktop_share_request_opens_private_workspace_controls_without_swit
             let paths = WorkspacePaths::new(&project, &data).unwrap();
             let engine =
                 std::env::var_os("CATE_TEST_ENGINE").expect("inject a private fixture engine");
-            let mut runtime = FixtureProcess::spawn(
-                std::process::Command::new(engine)
-                    .env_clear()
-                    .arg("serve")
-                    .arg(paths.workspace())
-                    .arg("--data-root")
-                    .arg(paths.data_root())
-                    .current_dir(&root),
+            let mut command = std::process::Command::new(engine);
+            command
+                .env_clear()
+                .arg("serve")
+                .arg(paths.workspace())
+                .arg("--data-root")
+                .arg(paths.data_root())
+                .current_dir(&root);
+            let mut runtime = cate_test_support::ListedRuntime::start(
+                &data.root,
+                paths.workspace(),
+                &mut command,
             )
+            .await
             .unwrap();
             assert_eq!(
                 runtime.read_json("").await.unwrap()["runtime_id"],
@@ -538,13 +542,12 @@ async fn the_desktop_share_request_opens_private_workspace_controls_without_swit
                     .send(Request::CloseWorkspaces {
                         closing: vec![folder.clone()],
                         next: None,
+                        remove: false,
                     })
                     .await
                     .unwrap();
                 snapshots
-                    .wait_for(|state| {
-                        matches!(state.screen, Screen::Welcome) && state.history.listed.is_empty()
-                    })
+                    .wait_for(|state| matches!(state.screen, Screen::Welcome))
                     .await
                     .unwrap();
 

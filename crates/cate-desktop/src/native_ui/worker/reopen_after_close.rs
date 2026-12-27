@@ -91,10 +91,12 @@ async fn close_and_reopen(
         let close = Request::CloseWorkspaces {
             closing: vec![folder.clone()],
             next: None,
+            remove: false,
         };
         requests.send(close).await.unwrap();
         let closed = snapshots.wait_for(|state| {
-            matches!(state.screen, Screen::Welcome) && state.history.listed.is_empty()
+            // Its computer still lists it, so the row stays.
+            matches!(state.screen, Screen::Welcome) && state.history.listed.contains(folder)
         });
         tokio::time::timeout(Duration::from_secs(5), closed)
             .await
@@ -273,7 +275,7 @@ exec /usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME="${0%/*}" /bin/sh -
                     })
                     .await
                     .unwrap();
-                let open = || Request::SavedWorkspace(folder.clone(), SavedWorkspaceAction::Open);
+                let open = || Request::OpenSaved(folder.clone());
                 close_and_reopen(&requests, &mut snapshots, &folder, open).await;
                 shutdown.send_replace(true);
             };

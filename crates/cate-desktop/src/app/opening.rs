@@ -283,6 +283,13 @@ pub struct DesktopOpeningWorkspace {
 }
 
 impl DesktopOpeningWorkspace {
+    /// What is being opened, as history and lists know it.
+    pub fn location(&self) -> Option<DesktopWorkspace> {
+        self.connection
+            .as_ref()
+            .map(DesktopWorkspaceConnection::location)
+    }
+
     /// Include presence in synchronization before handing the connection to
     /// the shell. An update can temporarily own the connection during open.
     pub fn enable_presence(&mut self) -> Result<(), DocumentTransportError> {

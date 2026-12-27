@@ -61,13 +61,16 @@ async fn saved_ssh_and_wsl_workspaces_keep_distinct_machine_targets_for_the_same
 }
 
 #[tokio::test]
-async fn reopening_history_preserves_mixed_manual_order_recency_and_the_pairing_pin() {
+async fn reopening_history_preserves_recency_and_the_pairing_pin() {
     let fixture = TestRun::new().unwrap();
     let alpha = local(&fixture, "Alpha");
     let beta = local(&fixture, "Beta");
     let machine = ssh("/srv/app");
     let scope = [12; 32];
-    let direct = DesktopWorkspace::Direct { scope };
+    let direct = DesktopWorkspace::Direct {
+        scope,
+        workspace: None,
+    };
     let history = DeviceWorkspaceHistory::new(fixture.root().to_owned());
     for workspace in [&alpha, &beta, &machine] {
         history.remember_open(workspace.clone()).await.unwrap();
@@ -94,7 +97,7 @@ async fn reopening_history_preserves_mixed_manual_order_recency_and_the_pairing_
     drop(pair_lock);
     let original_pin = fs::read(&path).unwrap();
     history
-        .remember_direct(scope, DirectPairingPin::capture(&pair).unwrap(), true)
+        .remember_direct(scope, None, DirectPairingPin::capture(&pair).unwrap(), true)
         .await
         .unwrap();
     assert_eq!(
@@ -102,14 +105,12 @@ async fn reopening_history_preserves_mixed_manual_order_recency_and_the_pairing_
         [alpha.clone(), beta.clone(), machine.clone(), direct.clone()]
     );
     assert!(history.remember_saved_open(alpha.clone()).await.unwrap());
-    let order = [direct.clone(), alpha.clone(), machine.clone(), beta.clone()];
-    assert!(history.reorder(&order).await.unwrap());
     drop(history);
 
     let reopened = DeviceWorkspaceHistory::new(fixture.root().to_owned());
     let expected = WorkspaceHistorySnapshot {
-        recent: vec![alpha, direct, machine, beta],
-        sidebar: order.to_vec(),
+        recent: vec![alpha.clone(), direct.clone(), machine.clone(), beta.clone()],
+        sidebar: vec![alpha, beta, machine, direct],
     };
     assert_eq!(reopened.list().await.unwrap(), expected);
     assert_eq!(fs::read(path).unwrap(), original_pin);
@@ -167,10 +168,9 @@ async fn closing_and_reopening_local_and_machine_history_rows_appends_them_once(
         owner.remember_open(other.clone()).await.unwrap();
         owner.remember_open(selected.clone()).await.unwrap();
         let front = [selected.clone(), other.clone()];
-        assert!(owner.reorder(&front).await.unwrap());
-        assert_eq!(owner.list().await.unwrap().sidebar, front);
+        let both = [other.clone(), selected.clone()];
         assert!(owner.remember_saved_open(selected.clone()).await.is_ok());
-        assert_eq!(owner.list().await.unwrap().sidebar, front);
+        assert_eq!(owner.list().await.unwrap().sidebar, both);
         assert!(owner.close(&selected).await.unwrap());
         let closed = owner.list().await.unwrap();
         assert_eq!(closed.sidebar.as_slice(), std::slice::from_ref(&other));

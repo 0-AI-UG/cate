@@ -20,7 +20,7 @@ pub use placement::{
 pub use redial::{Redial, lost};
 pub use target::{
     ComputerKind, ComputerTarget, THIS_COMPUTER, computer_of, id_on_computer, paired_key,
-    workspace_id_on,
+    paired_scope, workspace_id_on,
 };
 pub use warnings::{
     LeaveVerb, Overlap, StoppingWorkspace, forget_warning, overlap_words, remove_warning,

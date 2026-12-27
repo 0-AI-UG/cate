@@ -823,7 +823,7 @@ fn idle_workspace_update_replaces_the_verified_engine_and_recovers_the_document(
             features: vec![],
         };
         let idle = Duration::from_secs(1);
-        let mut host = Jobs(LocalWorkspaceHost::new());
+        let host = Jobs(LocalWorkspaceHost::new());
         let mut initial = host.0.reserve(&paths).unwrap();
         let mut client = Box::new(
             Box::pin(initial.open(
@@ -999,7 +999,7 @@ fn failed_engine_activation_can_restore_the_reviewed_previous_selection() {
             .await
             .unwrap();
         assert!(pins.select_current(&verifier, &previous).await.unwrap());
-        let mut host = Jobs(LocalWorkspaceHost::new());
+        let host = Jobs(LocalWorkspaceHost::new());
         let declaration = ClientDeclaration {
             kind: Default::default(),
             public_key: vec![156],
@@ -1466,7 +1466,7 @@ fn selected_workspace_automatically_updates_only_an_older_sole_connection() {
                 .unwrap()
         );
         let idle = Duration::from_secs(1);
-        let mut host = Jobs(LocalWorkspaceHost::new());
+        let host = Jobs(LocalWorkspaceHost::new());
         let mut initial = host.0.reserve(&paths).unwrap();
         let mut observer = Box::new(
             Box::pin(initial.open(
@@ -2103,7 +2103,7 @@ fn saved_open_withdraws_when_the_workspace_is_forgotten_during_startup() {
             .await
             .unwrap();
         assert!(history.close(&entry).await.unwrap());
-        assert!(history.forget_closed(&entry).await.unwrap());
+        assert!(history.forget(&entry).await.unwrap());
         loop {
             if let Some(prompt) = pending.trust_prompt() {
                 pending.answer_trust(prompt, false).unwrap();
@@ -2355,7 +2355,7 @@ fn a_runtime_trust_storage_error_surfaces_a_failed_decision_and_withholds_admiss
     run(Box::pin(async {
         let (fixture, paths) = fixture();
         let installed = install_fixture(&fixture.root().join("engines"), &executable());
-        let mut host = Jobs(LocalWorkspaceHost::new());
+        let host = Jobs(LocalWorkspaceHost::new());
         let mut job = host.0.reserve(&paths).unwrap();
         let mut client = Box::new(
             Box::pin(job.open(
@@ -2885,6 +2885,144 @@ fn local_driver(connection: &mut DesktopWorkspaceConnection) -> &mut LocalSelect
     workspace
 }
 
+/// After an app update that changed the protocol, the daemon of the version
+/// before still serves this computer. Nothing runs there, so nobody is asked.
+#[test]
+fn an_idle_older_daemon_of_this_computer_that_speaks_another_protocol_is_replaced() {
+    run(Box::pin(async {
+        let (fixture, paths) = fixture();
+        let root = fixture.root().join("engines");
+        let source = PathBuf::from(
+            std::env::var_os("CATE_TEST_REPAIR_SOURCE_ENGINE").expect("use cargo xtask test"),
+        );
+        let mut older = cate_test_support::FixtureProcess::spawn(
+            std::process::Command::new(&source)
+                .arg("serve")
+                .arg("--data-root")
+                .arg(paths.data_root())
+                .env_clear(),
+        )
+        .unwrap();
+        older.read_json("").await.unwrap();
+        let (installed, key) = install_declared_and_key(&root, &executable(), |_| {});
+        let mut desktop = DesktopDevice::open(DesktopDeviceConfig {
+            data_root: paths.data_root().to_owned(),
+            engine_root: root.clone(),
+            release_key: key,
+            client_name: "updated app".into(),
+            client_features: vec![],
+            idle_grace: Duration::from_secs(3),
+            feed: None,
+            bundled_engine: None,
+        })
+        .await
+        .unwrap();
+        let workspaces = desktop.workspaces();
+        workspaces
+            .engine_pins()
+            .select_current(&InstalledEngineVerifier::new(), &installed)
+            .await
+            .unwrap();
+        let mut workspace = Box::pin(workspaces.open(paths.workspace())).await.unwrap();
+        timeout(Duration::from_secs(60), async {
+            loop {
+                if let Some(client) = workspace.client()
+                    && matches!(client.state(), ReconnectState::Live { .. })
+                {
+                    break;
+                }
+                if let Some(client) = workspace.client_mut() {
+                    decline_fixture_trust(client);
+                }
+                match Box::pin(workspace.step(workspaces.host())).await.unwrap() {
+                    SelectedWorkspaceProgress::UpdateFinished(result) => {
+                        assert_eq!(result.unwrap(), Some(IdleUpdateResult::Updated));
+                    }
+                    SelectedWorkspaceProgress::HistoryRecorded(result) => {
+                        result.unwrap();
+                    }
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .expect("the workspace did not come back on the new daemon");
+        assert!(workspace.busy_update_prompt().is_none());
+        drop(older);
+        drop(workspace);
+        app_leaves(workspaces);
+        desktop.finish_exit().await.unwrap();
+    }));
+}
+
+/// Only workspaces of other computers may be open: this computer's daemon is
+/// brought up to date from the list of its workspaces.
+#[test]
+fn an_idle_older_daemon_of_this_computer_is_replaced_with_no_workspace_open() {
+    replaced_with_no_workspace_open("CATE_TEST_UPDATE_SOURCE_ENGINE");
+}
+
+#[test]
+fn an_idle_older_daemon_of_another_protocol_is_replaced_with_no_workspace_open() {
+    replaced_with_no_workspace_open("CATE_TEST_REPAIR_SOURCE_ENGINE");
+}
+
+fn replaced_with_no_workspace_open(source: &'static str) {
+    run(Box::pin(async move {
+        let (fixture, paths) = fixture();
+        let root = fixture.root().join("engines");
+        let source = PathBuf::from(std::env::var_os(source).expect("use cargo xtask test"));
+        let mut older = cate_test_support::FixtureProcess::spawn(
+            std::process::Command::new(&source)
+                .arg("serve")
+                .arg("--data-root")
+                .arg(paths.data_root())
+                .env_clear(),
+        )
+        .unwrap();
+        older.read_json("").await.unwrap();
+        let (installed, key) = install_declared_and_key(&root, &executable(), |_| {});
+        let data = DataPaths::new(paths.data_root()).unwrap();
+        let target = installed.release().manifest().target.clone();
+        DeviceEnginePins::initialize(data.device.clone(), root.clone(), target)
+            .await
+            .unwrap()
+            .select_current(&InstalledEngineVerifier::new(), &installed)
+            .await
+            .unwrap();
+        let mut desktop = DesktopDevice::open(DesktopDeviceConfig {
+            data_root: paths.data_root().to_owned(),
+            engine_root: root,
+            release_key: key,
+            client_name: "updated app".into(),
+            client_features: vec![],
+            idle_grace: Duration::from_secs(3),
+            feed: None,
+            bundled_engine: None,
+        })
+        .await
+        .unwrap();
+        let workspaces = desktop.workspaces();
+        timeout(Duration::from_secs(60), older.wait())
+            .await
+            .expect("the older daemon was left running")
+            .unwrap();
+        // The new one answers the list.
+        timeout(Duration::from_secs(30), async {
+            while !workspaces.computers().read(|list| {
+                list.computer(cate_client::THIS_COMPUTER)
+                    .is_some_and(|one| one.state == Some(cate_client::ComputerState::Connected))
+            }) {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("the new daemon did not answer the list");
+        app_leaves(workspaces);
+        desktop.finish_exit().await.unwrap();
+    }));
+}
+
 #[test]
 fn selected_workspace_repairs_an_incompatible_engine_after_its_client_leaves() {
     run_incompatible_repair(false);
@@ -2926,7 +3064,7 @@ fn run_incompatible_repair(busy: bool) {
                 .await
                 .unwrap()
         );
-        let mut host = Jobs(LocalWorkspaceHost::new());
+        let host = Jobs(LocalWorkspaceHost::new());
         let idle = Duration::from_secs(3);
         let declaration = ClientDeclaration {
             kind: Default::default(),
@@ -3223,7 +3361,7 @@ fn workspace_boot_uses_saved_engine_only_when_it_needs_a_launch() {
             name: "saved build fixture".into(),
             features: vec![],
         };
-        let mut host = Jobs(LocalWorkspaceHost::new());
+        let host = Jobs(LocalWorkspaceHost::new());
         let mut job = host.0.reserve(&paths).unwrap();
         let recover = fixture.root().join("client");
         let owner = || DeviceEnginePins::open(device.clone(), root.clone(), target.clone());
@@ -3336,7 +3474,7 @@ fn native_boot_launches_once_reuses_the_runtime_and_leaves_idle_lifetime_to_the_
         let identity = DeviceIdentity::open(fixture.root().join("device"))
             .await
             .unwrap();
-        let mut jobs = Jobs(LocalWorkspaceHost::new());
+        let jobs = Jobs(LocalWorkspaceHost::new());
         let mut candidate = jobs.0.reserve(&paths).unwrap();
         let candidate_id = candidate.id();
         let install_root = fixture.root().join("engines");
@@ -3929,7 +4067,7 @@ fn run_private_older_peer_repair(product: &str, action: RepairFixtureAction) {
             }
         });
 
-        let mut host = Jobs(LocalWorkspaceHost::new());
+        let host = Jobs(LocalWorkspaceHost::new());
         let mut workspace = Box::new(
             Box::pin(host.0.open_selected(
                 &paths,

@@ -347,7 +347,7 @@ pub(super) fn show_device_error(
 mod tests {
     use super::super::lifecycle_test::fixture_device;
     use super::*;
-    use crate::native_ui::worker::{SavedWorkspaceAction, WindowOpener};
+    use crate::native_ui::worker::WindowOpener;
     use cate_desktop::DesktopWorkspace;
     use cate_test_support::TestRun;
     use std::{fs, time::Duration};
@@ -652,10 +652,7 @@ mod tests {
                     .unwrap();
                 second
                     .requests
-                    .send(Request::SavedWorkspace(
-                        folder.clone(),
-                        SavedWorkspaceAction::Open,
-                    ))
+                    .send(Request::OpenSaved(folder.clone()))
                     .await
                     .unwrap();
                 shows_workspace(&mut second, &folder).await;

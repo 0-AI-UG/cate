@@ -1054,6 +1054,7 @@ fn machine_workspace_updates_only_after_staging_and_confirms_a_fresh_epoch() {
                 key.public_key(),
                 &older,
                 ClientDeclaration {
+                    kind: Default::default(),
                     public_key: vec![20],
                     ..declaration()
                 },
@@ -1437,6 +1438,7 @@ fn selected_machine_update(busy: bool) {
                 },
                 *key.public_key(),
                 ClientDeclaration {
+                    kind: Default::default(),
                     public_key: vec![20],
                     ..declaration()
                 },
@@ -1575,6 +1577,7 @@ fn selected_machine_repair(busy: bool) {
             &config,
             previous_version.clone(),
             ClientDeclaration {
+                kind: Default::default(),
                 public_key: vec![20],
                 ..declaration()
             },

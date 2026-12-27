@@ -90,6 +90,7 @@ async fn request_overlap(enclosing: bool) -> OverlapRun {
                     .send(Request::CloseWorkspaces {
                         closing: vec![blocked.clone()],
                         next: Some(original.clone()),
+                        remove: false,
                     })
                     .await
                     .unwrap();
@@ -105,10 +106,7 @@ async fn request_overlap(enclosing: bool) -> OverlapRun {
                     .clone()
             } else {
                 requests
-                    .send(Request::SavedWorkspace(
-                        original.clone(),
-                        SavedWorkspaceAction::Open,
-                    ))
+                    .send(Request::OpenSaved(original.clone()))
                     .await
                     .unwrap();
                 snapshots
@@ -184,7 +182,7 @@ fn message(refusal: &Snapshot) -> String {
 }
 
 #[tokio::test]
-async fn an_inner_workspace_explains_the_active_parent_and_stays_listed_when_switching_back() {
+async fn an_inner_workspace_explains_the_active_parent_and_is_not_listed_when_switching_back() {
     let run = request_overlap(false).await;
     assert!(
         run.same_runtime,
@@ -197,9 +195,9 @@ async fn an_inner_workspace_explains_the_active_parent_and_stays_listed_when_swi
     assert!(
         run.opened_from_active
             && message(&run.refusal).contains(&expected)
-            && run.refusal.history.listed.contains(&run.blocked)
-            && run.after_action.history.listed.contains(&run.blocked),
-        "expected the inner entry to remain listed with {expected:?}; opened from active={}, notice={:?}, rows before={:?}, rows after={:?}",
+            && !run.refusal.history.listed.contains(&run.blocked)
+            && !run.after_action.history.listed.contains(&run.blocked),
+        "expected the inner folder to be refused and unlisted with {expected:?}; opened from active={}, notice={:?}, rows before={:?}, rows after={:?}",
         run.opened_from_active,
         message(&run.refusal),
         run.refusal.history.listed,
@@ -221,9 +219,9 @@ async fn an_enclosing_workspace_can_be_closed_without_removing_the_active_child(
     assert!(
         run.opened_from_active
             && message(&run.refusal).contains(&expected)
-            && run.refusal.history.listed.contains(&run.blocked)
+            && !run.refusal.history.listed.contains(&run.blocked)
             && run.after_action.notice.is_none(),
-        "expected a listed enclosing entry and a successful close; opened from active={}, notice={:?}, rows before={:?}, close notice={:?}",
+        "expected an unlisted enclosing folder and a successful close; opened from active={}, notice={:?}, rows before={:?}, close notice={:?}",
         run.opened_from_active,
         message(&run.refusal),
         run.refusal.history.listed,

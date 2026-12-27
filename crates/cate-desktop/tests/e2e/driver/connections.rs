@@ -1,7 +1,7 @@
 //! A workspace whose connection breaks, and how it comes back.
 
 use super::{
-    App, DriverRequest, MouseButton, TOOL, artifact,
+    App, DriverRequest, MouseButton, TOOL, artifact, computer_list,
     engines::{self, Engines},
     sidebar::signal,
     start_desktop, start_engine,
@@ -11,7 +11,6 @@ use cate_protocol::VersionInfo;
 use cate_transport::{LocalListener, NegotiatedConnection};
 use std::{
     fs,
-    os::unix::ffi::OsStrExt,
     os::unix::fs::PermissionsExt,
     path::Path,
     process::Command,
@@ -100,21 +99,9 @@ fn a_launch_connects_again_to_a_listed_workspace_that_runs() {
     let mut app = App::launch_prepared("launch-connects", &[], None, &[], true, |root, _| {
         let root = root.canonicalize().unwrap();
         fs::create_dir(root.join("other")).unwrap();
-        let folder = |name: &str| format!("{:?}", root.join(name).as_os_str().as_bytes());
-        let both = format!("{},{}", folder("project"), folder("other"));
-        let history = root.join("device/local-workspace-history.json");
-        fs::write(&history, listed(&both)).unwrap();
-        fs::set_permissions(&history, fs::Permissions::from_mode(0o600)).unwrap();
+        let other = root.join("other");
+        fs::write(root.join("listed-folders"), other.to_str().unwrap()).unwrap();
     });
-    // The computer's engine, serving no folder of its own yet.
-    let project = app.project();
-    let mut serve = Command::new(app.serve.get_program());
-    serve.env_clear().current_dir(app.fixture.root()).args(
-        app.serve
-            .get_args()
-            .filter(|arg| *arg != project.as_os_str()),
-    );
-    let mut daemon = start_engine(&mut serve);
     let row = app.wait_for("the other workspace", |app| {
         let rows = app.elements();
         rows.into_iter()
@@ -132,25 +119,14 @@ fn a_launch_connects_again_to_a_listed_workspace_that_runs() {
     app.wait_element("AXButton", "Settings");
     // Only a connected workspace lists what is in it.
     app.wait_element("AXButton", "Reveal sleep");
-    daemon.kill().unwrap();
-}
-
-/// The device's list with only this workspace in it.
-fn listed(workspace: &str) -> String {
-    format!(r#"{{"format":3,"history":{{"recent":[{workspace}],"sidebar":[{workspace}]}}}}"#)
 }
 
 /// An SSH machine that cannot be reached: the workspace keeps its place and
 /// says why. The card is used with the keyboard.
 #[test]
 fn a_failed_ssh_open_says_why_and_tries_again_from_the_keyboard() {
-    let list = listed(r#"{"target":{"kind":"ssh","command":"ssh box"},"folder":"/srv/shop"}"#);
-    let mut app = App::start_with(
-        "ssh-open-fails",
-        &[],
-        None,
-        &[("local-workspace-history.json", &list)],
-    );
+    let list = computer_list(r#"{"kind":"ssh","command":"ssh box"}"#, "/srv/shop");
+    let mut app = App::start_with("ssh-open-fails", &[], None, &[("computers.json", &list)]);
     let ssh = app.fixture.root().join("tools/ssh");
     let calls = app.fixture.root().join("ssh-calls");
     let script = format!(
@@ -177,25 +153,27 @@ fn a_failed_ssh_open_says_why_and_tries_again_from_the_keyboard() {
     app.key("enter");
     app.wait_for("another try", |_| (asked() > before).then_some(()));
     app.wait_element("AXGroup", "Could not start");
-    // The second row closes the workspace, so it leaves the list.
+    // The second row closes the workspace; its computer still lists it.
     app.key("2");
-    app.wait_for("the workspace to be closed", |app| {
-        let gone =
-            |e: &super::Element| !e.label.contains("/srv/shop") && e.label != "Could not start";
-        app.elements().iter().all(gone).then_some(())
+    app.wait_gone("AXGroup", "Could not start");
+    app.wait_for("the row to stay", |app| {
+        app.elements()
+            .iter()
+            .any(|e| e.label.contains("/srv/shop"))
+            .then_some(())
     });
     fs::write(&ssh, TOOL).unwrap();
 }
 
 #[test]
 fn a_paired_workspace_that_lost_its_pairing_asks_for_a_new_code() {
-    let list = listed(&format!(r#"{{"scope":{:?}}}"#, [7u8; 32]));
-    let mut app = App::start_with(
-        "not-paired",
-        &[],
-        None,
-        &[("local-workspace-history.json", &list)],
+    let paired = format!(
+        r#"{{"kind":"paired","scope":{:?},"runtime_key":{:?},"direct":"127.0.0.1:1234"}}"#,
+        [7u8; 32],
+        vec![1u8; 44]
     );
+    let list = computer_list(&paired, "/srv/theirs");
+    let mut app = App::start_with("not-paired", &[], None, &[("computers.json", &list)]);
     let row = app.wait_for("the paired workspace", |app| {
         let rows = app.elements();
         rows.into_iter()
@@ -276,13 +254,12 @@ fn a_newer_runtime_asks_for_a_cate_update() {
 
 #[test]
 fn a_folder_that_is_gone_offers_to_close_it() {
-    let list = listed(&format!("{:?}", b"/gone/bakery"));
-    let mut app = App::start_with(
-        "folder-gone",
-        &[],
-        None,
-        &[("local-workspace-history.json", &list)],
-    );
+    let mut app = App::start("folder-gone", &[], None);
+    // Listed on the computer, then moved away.
+    let gone = app.fixture.root().join("bakery");
+    fs::create_dir(&gone).unwrap();
+    app.list_folder(&gone);
+    fs::remove_dir(&gone).unwrap();
     let row = app.wait_for("the listed workspace", |app| {
         let rows = app.elements();
         rows.into_iter()
@@ -292,11 +269,7 @@ fn a_folder_that_is_gone_offers_to_close_it() {
     app.wait_element("AXGroup", "Folder not found");
     // Closing is the first answer here.
     app.key("enter");
-    app.wait_for("the workspace to be closed", |app| {
-        let gone =
-            |e: &super::Element| !e.label.contains("bakery") && e.label != "Folder not found";
-        app.elements().iter().all(gone).then_some(())
-    });
+    app.wait_gone("AXGroup", "Folder not found");
 }
 
 /// The project runs and shows; a folder inside it is listed too. Its card is
@@ -306,10 +279,8 @@ fn refused_inner_folder(name: &'static str) -> App {
         engines::install(root);
         let inner = root.join("project/packages/bakery");
         fs::create_dir_all(&inner).unwrap();
-        let list = root.join("device/local-workspace-history.json");
-        let path = inner.as_os_str().as_encoded_bytes();
-        fs::write(&list, listed(&format!("{path:?}"))).unwrap();
-        fs::set_permissions(&list, fs::Permissions::from_mode(0o600)).unwrap();
+        let inner = inner.canonicalize().unwrap();
+        fs::write(root.join("listed-folders"), inner.to_str().unwrap()).unwrap();
     });
     open_inner(&mut app);
     app.wait_element("AXGroup", "project is open");
@@ -350,7 +321,6 @@ fn a_folder_inside_a_running_workspace_opens_that_one_or_stops_it() {
             .find(|e| e.role == "AXButton" && e.label.ends_with("/project"))
     });
     app.press_at(MouseButton::Left, row.center());
-    app.click("AXButton", "Open Workspace");
     app.wait_element("AXGroup", "bakery is open");
     app.wait_element(
         "AXStaticText",
@@ -410,27 +380,31 @@ fn a_busy_older_runtime_is_updated_after_a_question() {
     app.click("AXButton", "Focus terminal");
     let started = app.fixture.root().join("home/started");
     app.wait_for("the program to run", |app| {
-        app.text(": > \"$HOME/started\"; exec sleep 600\n");
+        app.text(": > \"$HOME/started\"; sleep 600\n");
         std::thread::sleep(Duration::from_millis(300));
         started.exists().then_some(())
     });
+    // A computer kept awake goes on with its program once the app is gone.
+    app.key("alt-cmd-k");
+    app.wait_awake();
     // The app comes back with a newer engine.
     app.desktop.kill().unwrap();
     app.desktop.wait().unwrap();
     let engines = installed.unwrap();
     engines.install(&artifact("CATE_E2E_ENGINE"), |_| {});
     (app.driver, app.desktop) = start_desktop(&app.program, app.fixture.root(), true);
-    app.wait_element("AXGroup", "Update Cate");
+    app.wait_for("the update card", update_card);
     let ours = VersionInfo::default().product;
     app.wait_element("AXStaticText", &format!("0.0.0 \u{2192} {ours}"));
     app.wait_element(
         "AXStaticText",
-        "This stops the workspace\u{2019}s terminals and running agents for everyone.",
+        "This stops the terminals and running agents of every workspace on it, for everyone.",
     );
+    app.wait_element("AXStaticText", "project: sleep");
     // It ends work, so Enter alone does nothing.
     app.key("enter");
     std::thread::sleep(Duration::from_millis(300));
-    app.wait_element("AXGroup", "Update Cate");
+    app.wait_for("the update card", update_card);
     app.key("down");
     app.key("enter");
     app.wait_for("the update", |app| {
@@ -440,26 +414,55 @@ fn a_busy_older_runtime_is_updated_after_a_question() {
                 .iter()
                 .any(|e| e.role == "AXGroup" && e.label == label)
         };
-        (shown("Updating the workspace") || shown("Reopening the workspace")).then_some(())
+        (shown("Updating Cate") || shown("Restarting Cate there")).then_some(())
     });
     // Checking the new engine reads all of it, slowly in a test build.
     wait_long(&mut app, "the workspace on the new engine", |app| {
         let elements = app.elements();
-        !elements.iter().any(|e| e.label.ends_with(" the workspace"))
+        !(elements.iter().any(|e| e.label.contains("Cate")))
             && elements.iter().any(|e| e.label == "Focus terminal")
     });
+}
+
+/// Nothing runs in the older runtime, so nobody is asked: the app replaces it
+/// and the workspace comes back on its own.
+#[test]
+fn an_idle_older_runtime_is_replaced_without_a_question() {
+    let mut app =
+        App::launch_prepared("idle-older-runtime", &[], None, &[], true, |root, serve| {
+            older_runtime(root, serve).install(&artifact("CATE_E2E_ENGINE"), |_| {});
+        });
+    let root = app.fixture.root().to_owned();
+    let older = artifact("CATE_E2E_OLDER_ENGINE");
+    wait_long(&mut app, "the older runtime to be gone", |_| {
+        let ps = Command::new("/bin/ps")
+            .args(["-axo", "command"])
+            .output()
+            .unwrap();
+        let ps = String::from_utf8_lossy(&ps.stdout);
+        let served = format!("{} serve --data-root {}", older.display(), root.display());
+        !ps.contains(&served)
+    });
+    app.wait_element("AXButton", "Terminal");
+    assert!(update_card(&mut app).is_none());
+    app.click("AXButton", "Terminal");
+    app.wait_element("AXButton", "Focus terminal");
+}
+
+/// The card that asks before the computer's Cate is updated; its title names
+/// the computer.
+fn update_card(app: &mut App) -> Option<()> {
+    let mut elements = app.elements().into_iter();
+    elements
+        .any(|e| e.role == "AXGroup" && e.label.starts_with("Update Cate on "))
+        .then_some(())
 }
 
 /// Like Electron: Enter in the password field answers `ssh`.
 #[test]
 fn enter_sends_the_ssh_password() {
-    let list = listed(r#"{"target":{"kind":"ssh","command":"ssh box"},"folder":"/srv/shop"}"#);
-    let mut app = App::start_with(
-        "ssh-password",
-        &[],
-        None,
-        &[("local-workspace-history.json", &list)],
-    );
+    let list = computer_list(r#"{"kind":"ssh","command":"ssh box"}"#, "/srv/shop");
+    let mut app = App::start_with("ssh-password", &[], None, &[("computers.json", &list)]);
     let root = app.fixture.root().to_owned();
     let ssh = root.join("tools/ssh");
     let script = format!(
@@ -567,4 +570,32 @@ fn a_connected_workspace_that_loads_shows_its_name() {
     assert!(app.find("AXGroup", "Opening workspace").is_none());
     signal(&app.engine, "-CONT");
     app.wait_workspace();
+}
+
+#[test]
+fn a_forgotten_computer_leaves_the_sidebar_after_a_question() {
+    let list = computer_list(r#"{"kind":"ssh","command":"ssh box"}"#, "/srv/shop");
+    let mut app = App::start_with("forget-computer", &[], None, &[("computers.json", &list)]);
+    let question = "Forget box?";
+    let forget = |app: &mut App| {
+        let heading = app.wait_element("AXButton", "box");
+        app.press_at(MouseButton::Right, heading.center());
+        app.click("AXMenuItem", "Forget\u{2026}");
+        app.wait_element("AXWindow", question);
+    };
+    forget(&mut app);
+    app.click("AXButton", "Cancel");
+    app.wait_gone("AXWindow", question);
+    app.wait_element("AXButton", "box");
+    forget(&mut app);
+    app.click("AXButton", "Forget");
+    app.wait_for("its workspaces to go", |app| {
+        app.elements()
+            .iter()
+            .all(|e| !e.label.contains("/srv/shop") && e.label != "box")
+            .then_some(())
+    });
+    app.restart_desktop();
+    app.wait_element("AXButton", "Settings");
+    assert!(app.find("AXButton", "box").is_none());
 }

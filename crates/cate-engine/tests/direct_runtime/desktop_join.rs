@@ -54,6 +54,7 @@ async fn desktop_join_selects_reopens_and_forgets_a_paired_workspace() {
         let invite = access.invite_portable(None).unwrap();
         let location = DesktopWorkspace::Direct {
             scope: invite.workspace,
+            workspace: None,
         };
         let window = NonZeroU64::MIN;
         let mut navigation = workspaces.navigation().await.unwrap();
@@ -76,7 +77,6 @@ async fn desktop_join_selects_reopens_and_forgets_a_paired_workspace() {
             workspaces.history().list().await.unwrap().sidebar,
             std::slice::from_ref(&location)
         );
-        assert!(!workspaces.forget_closed(&location).await.unwrap());
         let grant = fs::read(&grant_path).unwrap();
         drop(connection);
         navigation.close_window(window);
@@ -98,8 +98,10 @@ async fn desktop_join_selects_reopens_and_forgets_a_paired_workspace() {
             b"native join fixture"
         );
         drop(reopened);
-        assert!(workspaces.history().close(&location).await.unwrap());
-        assert!(workspaces.forget_closed(&location).await.unwrap());
+        workspaces
+            .forget_computer(&location.computer_key())
+            .await
+            .unwrap();
         let history = workspaces.history().list().await.unwrap();
         assert!(history.sidebar.is_empty() && history.recent.is_empty());
         assert_eq!(fs::read(grant_path).unwrap(), grant);
@@ -830,7 +832,10 @@ async fn paired_desktop_reopens_after_bonjour_address_changes() {
             .join("direct-pairings")
             .join(sha256_hex_digest(scope))
             .join("pairing.json");
-        let location = DesktopWorkspace::Direct { scope };
+        let location = DesktopWorkspace::Direct {
+            scope,
+            workspace: None,
+        };
         let window = NonZeroU64::MIN;
         let mut navigation = workspaces.navigation().await.unwrap();
         navigation.open_window(window, None).unwrap();
@@ -965,7 +970,10 @@ async fn forgetting_a_pending_direct_reopen_withdraws_the_existing_trust_prompt(
         let device = workspaces.identity();
         let invite = access.invite_portable(None).unwrap();
         let scope = invite.workspace;
-        let location = DesktopWorkspace::Direct { scope };
+        let location = DesktopWorkspace::Direct {
+            scope,
+            workspace: None,
+        };
         let pairing = data
             .device
             .join("direct-pairings")
@@ -1003,7 +1011,7 @@ async fn forgetting_a_pending_direct_reopen_withdraws_the_existing_trust_prompt(
             .args([
                 "--ignored",
                 "--exact",
-                "desktop_join::forget_closed_direct_in_second_process",
+                "desktop_join::forget_computer_in_second_process",
             ])
             .env_clear()
             .env("CATE_TEST_DIRECT_FORGET_ROOT", scratch.root())
@@ -1065,20 +1073,22 @@ async fn forgetting_a_pending_direct_reopen_withdraws_the_existing_trust_prompt(
 
 #[tokio::test]
 #[ignore = "spawned by the pending Direct reopen fixture"]
-async fn forget_closed_direct_in_second_process() {
+async fn forget_computer_in_second_process() {
     let root = PathBuf::from(std::env::var_os("CATE_TEST_DIRECT_FORGET_ROOT").unwrap());
     let scope =
         serde_json::from_str(&std::env::var("CATE_TEST_DIRECT_FORGET_SCOPE").unwrap()).unwrap();
     let mut desktop = DesktopDevice::open(desktop_config(&root, *identity().public_key()))
         .await
         .unwrap();
-    assert!(
-        desktop
-            .workspaces()
-            .forget_closed(&DesktopWorkspace::Direct { scope })
-            .await
-            .unwrap()
-    );
+    let workspace = DesktopWorkspace::Direct {
+        scope,
+        workspace: None,
+    };
+    desktop
+        .workspaces()
+        .forget_computer(&workspace.computer_key())
+        .await
+        .unwrap();
     desktop.finish_exit().await.unwrap();
 }
 

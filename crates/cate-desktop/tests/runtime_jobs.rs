@@ -190,7 +190,7 @@ fn cancelled_startup_and_repeatedly_cancelled_reaper_waits_retain_the_actual_chi
 fn capacity_endpoint_scope_and_shutdown_admission_fail_before_work_starts() {
     run(async {
         let (fixture, paths) = fixture();
-        let mut jobs = Jobs(LocalRuntimeJobs::new());
+        let jobs = Jobs(LocalRuntimeJobs::new());
         let slots: Vec<_> = (0..MAX_LOCAL_RUNTIME_JOBS)
             .map(|_| jobs.0.reserve(&paths).unwrap())
             .collect();
@@ -227,7 +227,7 @@ fn capacity_endpoint_scope_and_shutdown_admission_fail_before_work_starts() {
 fn final_handoff_transfers_live_child_ownership_without_stopping_it() {
     run(async {
         let (_fixture, paths) = fixture();
-        let mut jobs = Jobs(LocalRuntimeJobs::new());
+        let jobs = Jobs(LocalRuntimeJobs::new());
         let mut slot = jobs.0.reserve(&paths).unwrap();
         let mut command = Command::new("/bin/sleep");
         command

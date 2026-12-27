@@ -15,7 +15,7 @@ use super::{
         ui_px,
     },
     status_card::{Status, StatusAction},
-    worker::{Request, SavedWorkspaceAction, Screen},
+    worker::{Request, Screen},
     workspace_label,
 };
 use cate_desktop::{ConnectionProblem, DesktopWorkspace};
@@ -172,15 +172,7 @@ impl WorkspacesView {
                         StatusAction::new(
                             "retry-workspace-open",
                             "Try again",
-                            move |view, _, cx| {
-                                view.request(
-                                    Request::SavedWorkspace(
-                                        reopen.clone(),
-                                        SavedWorkspaceAction::Open,
-                                    ),
-                                    cx,
-                                )
-                            },
+                            move |view, _, cx| view.request(Request::OpenSaved(reopen.clone()), cx),
                         ),
                         self.close_workspace_action(folder),
                     ],

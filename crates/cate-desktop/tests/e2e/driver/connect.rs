@@ -60,30 +60,17 @@ impl Service {
     }
 }
 
-/// Opens a trusted workspace whose daemon and app know the service. The
-/// daemon is this computer's, not a folder's own runtime, so `cate serve` and
-/// the app serve the same workspace.
+/// Opens a trusted workspace whose daemon and app know the service, so
+/// `cate serve` and the app serve the same workspace.
 fn start(name: &'static str) -> (App, Service) {
     let mut service = None;
     let app = App::start_prepared(name, None, |root, serve| {
         let started = Service::start(root);
         fs::write(root.join("connect-service"), &started.address).unwrap();
-        let mut daemon = Command::new(artifact("CATE_E2E_ENGINE"));
-        daemon
-            .env_clear()
-            .current_dir(root)
-            .args(["serve", "--data-root"])
-            .arg(root)
-            .args(["--shell", "/bin/sh", "--shell-home"])
-            .arg(root.join("home"))
-            .arg(format!(
-                "--shell-env=PATH={0}/tools:/usr/bin:/bin:{0}/bin",
-                root.display()
-            ))
+        serve
             .env("CATE_CONNECT_SERVICE", &started.address)
             // Nobody answers at the second address: no direct path leads here.
             .env("CATE_ENGINE_CONNECT_ADDRESSES", "127.0.0.1,127.0.0.2");
-        *serve = daemon;
         service = Some(started);
     });
     (app, service.unwrap())
@@ -179,7 +166,7 @@ fn another_computer_joins_works_and_is_removed_through_the_service() {
     save(&mut guest, &notes, "again");
 
     // The host sees the device and removes it.
-    host.click("AXButton", "Also here: Cate Desktop");
+    host.click("AXButton", "Shared from anywhere. Connected: Cate Desktop");
     let remove = host.wait_for("the paired device", |app| {
         let elements = app.elements();
         let device = elements.windows(2).find(|pair| {
@@ -198,12 +185,12 @@ fn another_computer_joins_works_and_is_removed_through_the_service() {
 #[test]
 fn a_workspace_is_shared_with_anywhere_in_the_share_dialog() {
     let (mut app, mut service) = start("connect-share");
-    app.click("AXButton", "Share this workspace");
+    app.click("AXButton", "Share this computer");
     app.click("AXButton", "Anywhere");
     app.key("escape");
-    app.wait_element("AXButton", "Shared: paired devices can join from anywhere");
+    app.wait_element("AXButton", "Shared from anywhere");
 
-    app.click("AXButton", "Shared: paired devices can join from anywhere");
+    app.click("AXButton", "Shared from anywhere");
     service.stop();
     let unreachable = "Cate Connect is unreachable. Check your internet connection.";
     app.wait_text_within(Duration::from_secs(45), unreachable);
@@ -219,5 +206,5 @@ fn a_workspace_is_shared_with_anywhere_in_the_share_dialog() {
     app.click("AXButton", "Host computer only");
     app.click("AXButton", "Continue");
     app.key("escape");
-    app.wait_element("AXButton", "Share this workspace");
+    app.wait_element("AXButton", "Share this computer");
 }

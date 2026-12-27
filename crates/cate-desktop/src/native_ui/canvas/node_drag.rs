@@ -792,7 +792,10 @@ mod tests {
             panic!("first move preview");
         };
         assert_eq!(first, rect(110.0, 110.0));
-        let folder = cate_desktop::DesktopWorkspace::Direct { scope: [1; 32] };
+        let folder = cate_desktop::DesktopWorkspace::Direct {
+            scope: [1; 32],
+            workspace: None,
+        };
         let preview = drag.target(point(px(240.0), px(260.0)), false).unwrap();
         let Request::EditCanvasGeometry {
             folder: actual,

@@ -3,7 +3,7 @@ use crate::direct_pairing::{DirectPairingPin, forget_direct_pairing};
 use cate_client::{MAX_WORKSPACE_HISTORY, WorkspaceHistory};
 use cate_foundation::retry_file_lock;
 use cate_foundation::{FileLockMode, JsonStore, PrivateFileLock};
-use cate_protocol::{machine_folders::canonical_machine_path, runtime_rpc::valid_machine_name};
+use cate_protocol::machine_folders::canonical_machine_path;
 use cate_transport::machine::MachineTarget;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -41,8 +41,12 @@ pub enum DesktopWorkspace {
         target: MachineTarget,
         folder: String,
     },
+    /// A workspace of a paired computer; `scope` names the computer and
+    /// `workspace` is the id it gave the folder (none for a folder's own
+    /// runtime).
     Direct {
         scope: [u8; 32],
+        workspace: Option<String>,
     },
 }
 
@@ -96,6 +100,8 @@ struct RemoteLocation {
 #[serde(deny_unknown_fields)]
 struct DirectLocation {
     scope: [u8; 32],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    workspace: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -110,9 +116,10 @@ impl Location {
     fn encode(workspace: &DesktopWorkspace) -> io::Result<Self> {
         match workspace {
             DesktopWorkspace::Local(path) => Ok(Self::Local(NativePath::new(path)?)),
-            DesktopWorkspace::Direct { scope } => {
-                Ok(Self::Direct(DirectLocation { scope: *scope }))
-            }
+            DesktopWorkspace::Direct { scope, workspace } => Ok(Self::Direct(DirectLocation {
+                scope: *scope,
+                workspace: workspace.clone(),
+            })),
             DesktopWorkspace::Remote { target, folder } => {
                 target.validate()?;
                 check_remote_folder(folder)?;
@@ -141,6 +148,7 @@ impl Location {
             Self::Remote(remote) => remote.decode(),
             Self::Direct(direct) => Ok(DesktopWorkspace::Direct {
                 scope: direct.scope,
+                workspace: direct.workspace.clone(),
             }),
         }
     }
@@ -229,38 +237,6 @@ struct Stored {
     history: WorkspaceHistory<Location>,
 }
 
-/// Names a person gave workspaces (legacy `WorkspaceRow` rename), kept
-/// beside the history so a renamed row keeps its name across launches.
-#[derive(Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct StoredNames {
-    names: Vec<(Location, String)>,
-}
-
-/// The longest workspace name, in characters.
-pub const MAX_WORKSPACE_NAME: usize = 128;
-const MAX_NAMES_BYTES: usize = 256 * 1024;
-
-const NAMES_FILE: &str = "workspace-names.json";
-/// The computers paired workspaces run on, as their runtimes last said.
-const COMPUTERS_FILE: &str = "workspace-computers.json";
-
-fn names_store(directory: &Path, file: &str) -> io::Result<JsonStore<StoredNames>> {
-    JsonStore::new(
-        &directory.join(file),
-        MAX_NAMES_BYTES,
-        |state: &StoredNames| {
-            state.names.len() <= MAX_WORKSPACE_HISTORY
-                && state.names.iter().all(|(location, name)| {
-                    location.decode().is_ok()
-                        && !name.trim().is_empty()
-                        && name.chars().count() <= MAX_WORKSPACE_NAME
-                })
-        },
-    )
-    .map_err(io::Error::other)
-}
-
 /// Snapshot for the Unix desktop picker and workspace list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkspaceHistorySnapshot {
@@ -301,97 +277,6 @@ impl DeviceWorkspaceHistory {
             let recent = decode_valid(state.history.recent());
             publisher.publish(sidebar.clone())?;
             Ok(WorkspaceHistorySnapshot { recent, sidebar })
-        })
-        .await
-    }
-
-    /// The names given to workspaces, by workspace.
-    pub async fn names(&self) -> io::Result<Vec<(DesktopWorkspace, String)>> {
-        self.stored_names(NAMES_FILE).await
-    }
-
-    /// The computers paired workspaces run on, by workspace.
-    pub async fn computers(&self) -> io::Result<Vec<(DesktopWorkspace, String)>> {
-        let mut computers = self.stored_names(COMPUTERS_FILE).await?;
-        computers.retain(|(_, name)| valid_machine_name(name));
-        Ok(computers)
-    }
-
-    /// Keeps the name a listed paired workspace's runtime gave its computer.
-    /// True when it was not known yet.
-    pub async fn remember_computer(
-        &self,
-        workspace: &DesktopWorkspace,
-        name: &str,
-    ) -> io::Result<bool> {
-        let location = Location::encode(workspace)?;
-        if !matches!(location, Location::Direct(_)) || !valid_machine_name(name) {
-            return Err(invalid("not a paired workspace's computer"));
-        }
-        let entry = (location, name.to_owned());
-        let directory = self.directory.clone();
-        self.run(move |_, state| {
-            let recent = state.history.recent();
-            let mut store = names_store(&directory, COMPUTERS_FILE)?;
-            let mut stored = store
-                .load_strict()
-                .map_err(io::Error::other)?
-                .unwrap_or_default();
-            if stored.names.contains(&entry) || !recent.contains(&entry.0) {
-                return Ok(false);
-            }
-            // Forgotten workspaces leave with the next change.
-            stored
-                .names
-                .retain(|(known, _)| *known != entry.0 && recent.contains(known));
-            stored.names.push(entry);
-            store.save(&stored).map_err(io::Error::other)?;
-            Ok(true)
-        })
-        .await
-    }
-
-    async fn stored_names(
-        &self,
-        file: &'static str,
-    ) -> io::Result<Vec<(DesktopWorkspace, String)>> {
-        let directory = self.directory.clone();
-        self.run(move |_, _| {
-            let names = names_store(&directory, file)?
-                .load_strict()
-                .map_err(io::Error::other)?
-                .unwrap_or_default();
-            names
-                .names
-                .iter()
-                .map(|(location, name)| Ok((location.decode()?, name.clone())))
-                .collect()
-        })
-        .await
-    }
-
-    /// Gives `workspace` a name; a blank name restores its folder name.
-    pub async fn rename(&self, workspace: &DesktopWorkspace, name: &str) -> io::Result<()> {
-        let location = Location::encode(workspace)?;
-        let name = name.trim().to_owned();
-        if name.chars().count() > MAX_WORKSPACE_NAME {
-            return Err(invalid("workspace name exceeds its limit"));
-        }
-        let directory = self.directory.clone();
-        self.run(move |_, _| {
-            let mut store = names_store(&directory, NAMES_FILE)?;
-            let mut names = store
-                .load_strict()
-                .map_err(io::Error::other)?
-                .unwrap_or_default();
-            names.names.retain(|(named, _)| *named != location);
-            if !name.is_empty() {
-                names.names.push((location, name));
-            }
-            if names.names.len() > MAX_WORKSPACE_HISTORY {
-                return Err(invalid("too many workspace names"));
-            }
-            store.save(&names).map_err(io::Error::other)
         })
         .await
     }
@@ -437,36 +322,6 @@ impl DeviceWorkspaceHistory {
         self.edit(move |history| Ok(history.forget(&path))).await
     }
 
-    pub async fn forget_closed(&self, workspace: &DesktopWorkspace) -> io::Result<bool> {
-        let path = Location::encode(workspace)?;
-        require_history_only(&path)?;
-        self.edit(move |history| {
-            if history.sidebar().contains(&path) {
-                return Ok(false);
-            }
-            Ok(history.forget(&path))
-        })
-        .await
-    }
-
-    pub(super) async fn forget_closed_direct(
-        &self,
-        scope: [u8; 32],
-        pairing: PathBuf,
-        device: [u8; 44],
-    ) -> io::Result<bool> {
-        let location = Location::Direct(DirectLocation { scope });
-        self.edit(move |history| {
-            if history.sidebar().contains(&location) {
-                return Ok(false);
-            }
-            // A failed history write leaves an inert recent that can be forgotten again.
-            let removed_pin = forget_direct_pairing(&pairing, scope, &device)?;
-            Ok(history.forget(&location) || removed_pin)
-        })
-        .await
-    }
-
     pub async fn reorder(&self, sidebar: &[DesktopWorkspace]) -> io::Result<bool> {
         if sidebar.len() > MAX_WORKSPACE_HISTORY {
             return Err(io::Error::new(
@@ -486,24 +341,43 @@ impl DeviceWorkspaceHistory {
         .await
     }
 
+    /// Drops every entry of the computer `key`, and the pairing with it when
+    /// `pairing` names one.
+    pub(super) async fn forget_computer(
+        &self,
+        key: String,
+        pairing: Option<(PathBuf, [u8; 32], [u8; 44])>,
+    ) -> io::Result<()> {
+        self.edit(move |history| {
+            // A failed history write leaves inert entries; forgetting again
+            // finds no pairing and drops them.
+            if let Some((directory, scope, device)) = &pairing {
+                forget_direct_pairing(directory, *scope, device)?;
+            }
+            let of_computer: Vec<_> = history
+                .recent()
+                .iter()
+                .filter(|entry| {
+                    entry
+                        .decode()
+                        .is_ok_and(|workspace| workspace.computer_key() == key)
+                })
+                .cloned()
+                .collect();
+            for entry in &of_computer {
+                history.forget(entry);
+            }
+            Ok(!of_computer.is_empty())
+        })
+        .await
+        .map(|_| ())
+    }
+
     pub(super) async fn remember_open(&self, workspace: DesktopWorkspace) -> io::Result<bool> {
         let path = Location::encode(&workspace)?;
         require_history_only(&path)?;
         self.edit(move |history| history.remember_open(path).map_err(io::Error::other))
             .await
-    }
-
-    /// Lists a local folder whose open was refused because it overlaps a
-    /// running workspace (legacy: an opened folder is listed before it
-    /// connects), so its connection card stays until it is closed.
-    pub async fn remember_refused(&self, workspace: DesktopWorkspace) -> io::Result<bool> {
-        if !matches!(workspace, DesktopWorkspace::Local(_)) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "only a local folder can be refused for overlap",
-            ));
-        }
-        self.remember_open(workspace).await
     }
 
     pub(super) async fn remember_saved_open(
@@ -528,11 +402,12 @@ impl DeviceWorkspaceHistory {
     pub(super) async fn remember_direct(
         &self,
         scope: [u8; 32],
+        workspace: Option<String>,
         pin: DirectPairingPin,
         opened: bool,
     ) -> io::Result<bool> {
         self.edit_pairing(Some(pin), move |history| {
-            let location = Location::Direct(DirectLocation { scope });
+            let location = Location::Direct(DirectLocation { scope, workspace });
             if !opened && history.recent().contains(&location) {
                 return Ok(false);
             }
@@ -788,8 +663,16 @@ mod tests {
             .unwrap();
         drop(lease);
         let pin = DirectPairingPin::capture(&directory).unwrap();
-        assert!(history.remember_direct(scope, pin, true).await.unwrap());
-        DesktopWorkspace::Direct { scope }
+        assert!(
+            history
+                .remember_direct(scope, None, pin, true)
+                .await
+                .unwrap()
+        );
+        DesktopWorkspace::Direct {
+            scope,
+            workspace: None,
+        }
     }
 
     #[tokio::test]
@@ -1069,22 +952,27 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn forgetting_a_recent_path_cannot_remove_a_reopened_workspace() {
+    async fn forgetting_a_computer_drops_its_entries_and_keeps_the_others() {
         let fixture = TestRun::new().unwrap();
         let history = DeviceWorkspaceHistory::new(fixture.root().to_owned());
-        let reopened = DeviceWorkspaceHistory::new(fixture.root().to_owned());
-        let workspace = DesktopWorkspace::Local(fixture.root().join("workspace"));
-        assert!(history.remember_open(workspace.clone()).await.unwrap());
-        assert!(history.close(&workspace).await.unwrap());
-        assert!(reopened.restore(&workspace).await.unwrap());
-        assert!(!history.forget_closed(&workspace).await.unwrap());
-        assert_eq!(
-            history.list().await.unwrap().sidebar.as_slice(),
-            std::slice::from_ref(&workspace)
-        );
-        assert!(reopened.close(&workspace).await.unwrap());
-        assert!(history.forget_closed(&workspace).await.unwrap());
-        assert!(reopened.list().await.unwrap().recent.is_empty());
+        let here = DesktopWorkspace::Local(fixture.root().join("here"));
+        let ssh = |folder: &str| DesktopWorkspace::Remote {
+            target: MachineTarget::Ssh("ssh box".parse().unwrap()),
+            folder: folder.into(),
+        };
+        for workspace in [&here, &ssh("/a"), &ssh("/b")] {
+            history.remember_open(workspace.clone()).await.unwrap();
+        }
+        assert!(history.close(&ssh("/b")).await.unwrap());
+
+        history
+            .forget_computer(ssh("/a").computer_key(), None)
+            .await
+            .unwrap();
+
+        let snapshot = history.list().await.unwrap();
+        assert_eq!(snapshot.recent, std::slice::from_ref(&here));
+        assert_eq!(snapshot.sidebar, [here]);
     }
 
     #[tokio::test]
@@ -1097,19 +985,17 @@ mod tests {
         let path = fixture.root().join(LOCK_FILE);
         let lock = PrivateFileLock::try_acquire(&path, FileLockMode::Exclusive).unwrap();
 
-        let stale_order = [workspace.clone()];
-        let reorder = history.reorder(&stale_order);
-        tokio::pin!(reorder);
+        let reopen = history.remember_saved_open(workspace.clone());
+        tokio::pin!(reopen);
         tokio::select! {
             biased;
-            result = &mut reorder => panic!("history returned before the lock was released: {result:?}"),
+            result = &mut reopen => panic!("history returned before the lock was released: {result:?}"),
             () = tokio::time::sleep(Duration::from_millis(40)) => {}
         }
         drop(lock);
-        assert_eq!(
-            reorder.await.unwrap_err().kind(),
-            io::ErrorKind::InvalidInput
-        );
+        assert!(reopen.await.unwrap());
+        assert!(history.close(&workspace).await.unwrap());
+
         let snapshot = history.list().await.unwrap();
         assert!(snapshot.sidebar.is_empty());
         assert_eq!(snapshot.recent, [workspace]);
@@ -1125,70 +1011,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_renamed_workspace_keeps_its_name_until_cleared() {
-        let fixture = TestRun::new().unwrap();
-        let history = DeviceWorkspaceHistory::new(fixture.root().to_owned());
-        let a = DesktopWorkspace::Local(fixture.root().join("a"));
-        let b = DesktopWorkspace::Local(fixture.root().join("b"));
-        assert!(history.names().await.unwrap().is_empty());
-        history.rename(&a, "  Client app ").await.unwrap();
-        history.rename(&b, "Docs").await.unwrap();
-        history.rename(&a, "Client").await.unwrap();
-        let reopened = DeviceWorkspaceHistory::new(fixture.root().to_owned());
-        assert_eq!(
-            reopened.names().await.unwrap(),
-            [
-                (b.clone(), "Docs".to_owned()),
-                (a.clone(), "Client".to_owned())
-            ]
-        );
-        reopened.rename(&b, "   ").await.unwrap();
-        assert_eq!(
-            reopened.names().await.unwrap(),
-            [(a.clone(), "Client".to_owned())]
-        );
-        let long = "x".repeat(MAX_WORKSPACE_NAME + 1);
-        assert!(reopened.rename(&a, &long).await.is_err());
-        assert_eq!(reopened.names().await.unwrap(), [(a, "Client".to_owned())]);
-    }
-
-    #[tokio::test]
-    async fn a_paired_workspace_keeps_the_name_of_its_computer_until_it_changes() {
-        let fixture = TestRun::new().unwrap();
-        let history = DeviceWorkspaceHistory::new(fixture.root().to_owned());
-        let (runtime, _) = cate_foundation::SigningKey::generate().unwrap();
-        let (device, _) = cate_foundation::SigningKey::generate().unwrap();
-        let shared = remember_open_pairing(
-            &history,
-            fixture.root(),
-            1,
-            runtime.public_key(),
-            device.public_key(),
-        )
-        .await;
-        assert!(history.computers().await.unwrap().is_empty());
-        assert!(history.remember_computer(&shared, "studio").await.unwrap());
-        assert!(!history.remember_computer(&shared, "studio").await.unwrap());
-        assert!(history.remember_computer(&shared, "attic").await.unwrap());
-
-        // A peer's text is not kept when it cannot be shown, nor for a
-        // workspace this device does not list or names itself.
-        assert!(history.remember_computer(&shared, "a\nb").await.is_err());
-        let unlisted = DesktopWorkspace::Direct { scope: [9; 32] };
-        assert!(!history.remember_computer(&unlisted, "x").await.unwrap());
-        let local = DesktopWorkspace::Local(fixture.root().join("a"));
-        assert!(history.remember_computer(&local, "x").await.is_err());
-
-        let reopened = DeviceWorkspaceHistory::new(fixture.root().to_owned());
-        assert_eq!(
-            reopened.computers().await.unwrap(),
-            [(shared, "attic".to_owned())]
-        );
-        assert!(reopened.names().await.unwrap().is_empty());
-    }
-
-    #[tokio::test]
-    async fn direct_recent_only_joins_sidebar_after_open_and_forget_checks_membership() {
+    async fn direct_recent_only_joins_sidebar_after_open_and_leaves_with_its_computer() {
         let fixture = TestRun::new().unwrap();
         let history = DeviceWorkspaceHistory::new(fixture.root().to_owned());
         let local = DesktopWorkspace::Local(fixture.root().join("local"));
@@ -1221,7 +1044,10 @@ mod tests {
         };
         history.remember_open(machine.clone()).await.unwrap();
         let scope = [41; 32];
-        let direct = DesktopWorkspace::Direct { scope };
+        let direct = DesktopWorkspace::Direct {
+            scope,
+            workspace: None,
+        };
         let pairing = fixture.root().join("pairing");
         cate_foundation::prepare_private_directory(&pairing).unwrap();
         let _lease =
@@ -1247,7 +1073,7 @@ mod tests {
 
         assert!(
             history
-                .remember_direct(scope, pin.clone(), false)
+                .remember_direct(scope, None, pin.clone(), false)
                 .await
                 .unwrap()
         );
@@ -1261,28 +1087,21 @@ mod tests {
         );
         assert!(
             reopened
-                .remember_direct(scope, pin.clone(), true)
+                .remember_direct(scope, None, pin.clone(), true)
                 .await
                 .unwrap()
         );
-        assert!(
-            !history
-                .forget_closed_direct(scope, pairing.clone(), device)
-                .await
-                .unwrap()
-        );
-        assert!(record.is_file());
-        assert!(history.close(&direct).await.unwrap());
-        assert!(
-            reopened
-                .forget_closed_direct(scope, pairing.clone(), device)
-                .await
-                .unwrap()
-        );
+        history
+            .forget_computer(
+                direct.computer_key(),
+                Some((pairing.clone(), scope, device)),
+            )
+            .await
+            .unwrap();
         assert!(!record.exists());
         assert_eq!(
             history
-                .remember_direct(scope, pin, true)
+                .remember_direct(scope, None, pin, true)
                 .await
                 .unwrap_err()
                 .kind(),

@@ -199,7 +199,7 @@ impl LocalRuntimeJobs {
     /// Return remaining candidate ownership explicitly for another reaper or
     /// immediate application process exit; this is not runtime stop. Call `reap`
     /// first to observe exits; returned handles can also contain unobserved exits.
-    pub fn handoff(&mut self) -> io::Result<Vec<Child>> {
+    pub fn handoff(&self) -> io::Result<Vec<Child>> {
         self.close()?;
         let mut state = self.shared.lock()?;
         if state.entries.values().any(|entry| entry.active) {

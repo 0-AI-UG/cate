@@ -10,6 +10,7 @@ use cate_foundation::{
     JsonStore, WorkspaceOverlap, inspect_workspace_overlap,
     paths::{DataPaths, WorkspacePaths},
 };
+use cate_protocol::runtime_rpc::DirectNetworkMode;
 use cate_protocol::{
     runtime_rpc::RuntimeStopped,
     workspaces_rpc::{
@@ -256,6 +257,9 @@ impl Workspaces {
         WorkspaceList {
             revision,
             workspaces,
+            // The daemon knows its clients and network, not the list.
+            devices: Vec::new(),
+            network: DirectNetworkMode::Off,
         }
     }
 

@@ -11,7 +11,7 @@ fn an_admission_after_candidate_verification_fences_the_idle_runtime_update() {
         let previous = install_update_source(&root);
         let requested = install_fixture(&root, &executable());
         let idle = Duration::from_secs(2);
-        let mut host = Jobs(LocalWorkspaceHost::new());
+        let host = Jobs(LocalWorkspaceHost::new());
         let mut initial = host.0.reserve(&paths).unwrap();
         let mut client = Box::new(
             Box::pin(initial.open(
@@ -171,7 +171,7 @@ fn a_live_runtime_refuses_malformed_mismatched_and_older_replacement_releases() 
             manifest.version = "2.1.0-beta.1".into();
         });
         let idle = Duration::from_secs(2);
-        let mut host = Jobs(LocalWorkspaceHost::new());
+        let host = Jobs(LocalWorkspaceHost::new());
         let mut initial = host.0.reserve(&paths).unwrap();
         let mut client = Box::new(
             Box::pin(initial.open(
@@ -289,7 +289,7 @@ fn overlapping_requests_for_one_runtime_share_only_the_exact_release_update() {
         assert_ne!(&alternative.release().manifest().build, requested_build);
 
         let idle = Duration::from_secs(2);
-        let mut host = Jobs(LocalWorkspaceHost::new());
+        let host = Jobs(LocalWorkspaceHost::new());
         let declaration = |id| ClientDeclaration {
             kind: Default::default(),
             public_key: vec![id],

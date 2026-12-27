@@ -252,7 +252,7 @@ impl DesktopDevice {
             declaration,
             release_key: config.release_key,
             idle_grace: config.idle_grace,
-            host,
+            host: Arc::new(host),
             browsers: Arc::new(BrowserHosts::default()),
             browser_host,
             ways: Ways {
@@ -377,7 +377,7 @@ pub struct DesktopWorkspaces {
     declaration: ClientDeclaration,
     release_key: [u8; 44],
     idle_grace: Duration,
-    host: LocalWorkspaceHost,
+    host: Arc<LocalWorkspaceHost>,
     browsers: Arc<BrowserHosts>,
     browser_host: Option<DesktopBrowserHostConfig>,
     ways: Ways,
@@ -698,20 +698,25 @@ impl DesktopWorkspaces {
         &self.history
     }
 
-    /// Forget a closed recent. Direct recent entries also own local pairing pins.
-    pub async fn forget_closed(&self, workspace: &DesktopWorkspace) -> io::Result<bool> {
+    /// Leaves the computer `key` and drops everything kept about it here: its
+    /// list, how to reach it and its pairing. Its workspaces stay on it.
+    pub async fn forget_computer(&self, key: &str) -> io::Result<()> {
         self.ensure_open()?;
-        if let DesktopWorkspace::Direct { scope } = workspace {
-            return self
-                .history
-                .forget_closed_direct(
-                    *scope,
-                    self.direct_pairing_directory(*scope),
-                    *self.identity.public_key(),
-                )
-                .await;
+        let target = self.computers.read(|list| list.target(key).cloned());
+        let pairing = cate_client::paired_scope(key).map(|scope| {
+            (
+                self.direct_pairing_directory(scope),
+                scope,
+                *self.identity.public_key(),
+            )
+        });
+        if let Some(cate_client::ComputerTarget::Ssh { command }) = &target {
+            self.ssh_machines().await?.forget(&command.parse()?).await?;
         }
-        self.history.forget_closed(workspace).await
+        self.history
+            .forget_computer(key.to_owned(), pairing)
+            .await?;
+        self.computers.forget(key).await.map(|_| ())
     }
 
     pub async fn navigation(&self) -> io::Result<DesktopNavigation> {
@@ -853,12 +858,15 @@ impl DesktopWorkspaces {
         deadline: Instant,
     ) -> Result<DesktopWorkspace, DocumentTransportError> {
         let scope = invitation.workspace;
-        timeout_at(deadline, self.pair_direct_endpoint(invitation, deadline))
+        let (endpoint, _) = timeout_at(deadline, self.pair_direct_endpoint(invitation, deadline))
             .await
             .map_err(|_| {
                 io::Error::new(io::ErrorKind::TimedOut, "Direct workspace join deadline")
             })??;
-        Ok(DesktopWorkspace::Direct { scope })
+        Ok(DesktopWorkspace::Direct {
+            scope,
+            workspace: endpoint.named().map(str::to_owned),
+        })
     }
 
     async fn pair_direct_endpoint(
@@ -880,7 +888,12 @@ impl DesktopWorkspaces {
         )
         .await?;
         self.history
-            .remember_direct(scope, pin.clone(), false)
+            .remember_direct(
+                scope,
+                endpoint.named().map(str::to_owned),
+                pin.clone(),
+                false,
+            )
             .await?;
         let key = self
             .computers
@@ -894,13 +907,30 @@ impl DesktopWorkspaces {
         Ok((endpoint, pin))
     }
 
+    /// The update of this computer's daemon with no workspace of it open.
+    fn update_this(&self) -> crate::computers::ComputerUpdate {
+        let host = Arc::clone(&self.host);
+        let data = self.data.clone();
+        let declaration = self.declaration.clone();
+        let release_key = self.release_key;
+        let selection = self.local_selection(None);
+        Arc::new(move || {
+            let (host, data, declaration) = (host.clone(), data.clone(), declaration.clone());
+            let selected = selection();
+            Box::pin(async move {
+                let installed = selected.await?.selected_installation(release_key).await?;
+                host.update_computer(&data, &installed, declaration).await
+            })
+        })
+    }
+
     /// Follows this computer and the ones this device paired with. A computer
     /// it runs commands on may ask for a password: it is dialled when a
     /// workspace of it is opened.
     async fn start_computers(&self) -> io::Result<()> {
         self.computers.follow(
             cate_client::THIS_COMPUTER,
-            crate::ComputerRoute::local(self.data.machine_socket()),
+            crate::ComputerRoute::local(self.data.machine_socket()).updated_by(self.update_this()),
         );
         let paired = self.computers.read(|list| {
             list.file()
@@ -927,16 +957,10 @@ impl DesktopWorkspaces {
         target: &cate_transport::machine::MachineTarget,
         route: crate::machine_workspace::MachineWorkspaceEndpoint,
     ) -> io::Result<()> {
-        use cate_transport::machine::MachineTarget;
-        let target = match target {
-            MachineTarget::Ssh(target) => cate_client::ComputerTarget::Ssh {
-                command: target.format_command()?,
-            },
-            MachineTarget::Wsl { distribution } => cate_client::ComputerTarget::Wsl {
-                distribution: distribution.clone(),
-            },
-        };
-        let key = self.computers.add(target).await;
+        let key = self
+            .computers
+            .add(crate::computers::machine_computer(target)?)
+            .await;
         if self.computers.followed(&key) {
             self.computers.wake(&key);
         } else {
@@ -996,6 +1020,8 @@ impl DesktopWorkspaces {
         pin: DirectPairingPin,
     ) -> Result<DesktopWorkspaceConnection, DocumentTransportError> {
         let storage = direct_storage(scope, endpoint.named());
+        let workspace = endpoint.named().map(str::to_owned);
+        let opened = workspace.clone();
         let mut client =
             LocalReconnectSession::network(document, endpoint, self.declaration.clone());
         client.enable_trust()?;
@@ -1003,11 +1029,12 @@ impl DesktopWorkspaces {
         Ok(DesktopWorkspaceConnection::Direct(Box::new(
             DirectSelectedWorkspace {
                 scope,
+                workspace,
                 storage,
                 client,
                 pairing_pin: Some(pin.clone()),
                 history: Some(Box::pin(async move {
-                    history.remember_direct(scope, pin, true).await
+                    history.remember_direct(scope, opened, pin, true).await
                 })),
             },
         )))
@@ -1079,7 +1106,7 @@ impl DesktopWorkspaces {
                     workspace.track_history(publish);
                     Ok(DesktopWorkspaceConnection::Machine(Box::new(workspace)))
                 }
-                DesktopWorkspace::Direct { scope } => {
+                DesktopWorkspace::Direct { scope, workspace } => {
                     if resume.is_some() {
                         return Err(io::Error::new(
                             io::ErrorKind::Unsupported,
@@ -1101,6 +1128,10 @@ impl DesktopWorkspaces {
                             "saved workspace pairing is missing",
                         )
                     })?;
+                    let endpoint = match workspace {
+                        Some(id) => endpoint.naming(Some(id.clone())),
+                        None => endpoint,
+                    };
                     let document = self.open_direct_document(*scope, &endpoint).await?;
                     self.select_direct(*scope, document, endpoint, pin)
                 }
@@ -1108,6 +1139,47 @@ impl DesktopWorkspaces {
         })
         .await
         .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "saved workspace startup deadline"))?
+    }
+
+    /// Takes a workspace a computer lists, asked for by its row, into what
+    /// this device opens. Nothing happens for one it has or no computer
+    /// lists.
+    pub async fn remember_listed(&self, entry: &DesktopWorkspace) -> io::Result<()> {
+        if self.history.contains(entry).await? {
+            return Ok(());
+        }
+        let listed = self.computers.sidebar("").iter().any(|one| {
+            one.workspaces
+                .iter()
+                .any(|(workspace, _)| workspace == entry)
+        });
+        if !listed {
+            return Ok(());
+        }
+        match entry {
+            DesktopWorkspace::Direct { scope, workspace } => {
+                let directory = self.direct_pairing_directory(*scope);
+                // A listed computer can have lost its pairing, which only a
+                // new code repairs.
+                let pin = DirectPairingPin::capture(&directory).map_err(|error| {
+                    if error.kind() == io::ErrorKind::NotFound {
+                        io::Error::new(
+                            io::ErrorKind::PermissionDenied,
+                            "saved workspace pairing is missing",
+                        )
+                    } else {
+                        error
+                    }
+                })?;
+                self.history
+                    .remember_direct(*scope, workspace.clone(), pin, true)
+                    .await?;
+            }
+            _ => {
+                self.history.remember_open(entry.clone()).await?;
+            }
+        }
+        Ok(())
     }
 
     fn ensure_open(&self) -> io::Result<()> {
@@ -1222,22 +1294,24 @@ impl DesktopWorkspaces {
             })
     }
 
-    async fn open_local_paths(
+    /// The engine this device starts runtimes with; `paths` is the folder it
+    /// is for, if any.
+    fn local_selection(
         &self,
-        paths: WorkspacePaths,
-        open: LocalOpen,
-    ) -> Result<LocalSelectedWorkspace, DocumentTransportError> {
-        let recovery = self.data.device.join("documents").join(paths.runtime_id());
-        let place = LocalPlace::serving(paths.clone()).await?;
+        paths: Option<WorkspacePaths>,
+    ) -> impl Fn() -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = io::Result<DeviceEnginePins>> + Send>,
+    > + Send
+    + Sync
+    + 'static {
         let pins = self.pins.clone();
         let bundled = self.bundled_engine.clone();
         let release_key = self.release_key;
-        let startup_paths = paths.clone();
-        let selection = move || {
+        move || {
             let pins = pins.clone();
             let bundled = bundled.clone();
-            let paths = startup_paths.clone();
-            async move {
+            let paths = paths.clone();
+            Box::pin(async move {
                 if let Some(bundled) = bundled {
                     let deadline =
                         Instant::now().checked_add(bundled.timeout).ok_or_else(|| {
@@ -1256,7 +1330,23 @@ impl DesktopWorkspaces {
                     .await?;
                 }
                 Ok(pins)
-            }
+            })
+        }
+    }
+
+    async fn open_local_paths(
+        &self,
+        paths: WorkspacePaths,
+        open: LocalOpen,
+    ) -> Result<LocalSelectedWorkspace, DocumentTransportError> {
+        let recovery = self.data.device.join("documents").join(paths.runtime_id());
+        let place = LocalPlace::serving(paths.clone()).await?;
+        let selection = self.local_selection(Some(paths.clone()));
+        let release_key = self.release_key;
+        // An update of the computer under way finishes first.
+        let held = match place.on_machine() {
+            true => Some(self.computers.hold(cate_client::THIS_COMPUTER).await),
+            false => None,
         };
         let mut workspace = match open {
             LocalOpen::Start(resume) => {
@@ -1299,6 +1389,7 @@ impl DesktopWorkspaces {
                 .await?
             }
         };
+        workspace.hold_computer(held);
         workspace.track_feed(self.feed_updates.clone());
         // The daemon runs now: the list connects to it without waiting.
         self.computers.wake(cate_client::THIS_COMPUTER);
@@ -1331,6 +1422,7 @@ type HistoryWrite = Pin<Box<dyn Future<Output = io::Result<bool>> + Send>>;
 /// A paired workspace driven by its existing runtime endpoint.
 pub struct DirectSelectedWorkspace {
     scope: [u8; 32],
+    workspace: Option<String>,
     /// Names what this device keeps of it, see `direct_storage`.
     storage: String,
     client: LocalReconnectSession,
@@ -1460,6 +1552,7 @@ impl DesktopWorkspaceConnection {
             }
             Self::Direct(workspace) => DesktopWorkspace::Direct {
                 scope: workspace.scope,
+                workspace: workspace.workspace.clone(),
             },
         }
     }
@@ -1472,8 +1565,8 @@ impl DesktopWorkspaceConnection {
             (Self::Machine(workspace), DesktopWorkspace::Remote { target, folder }) => {
                 workspace.workspace_location() == (target, folder.as_str())
             }
-            (Self::Direct(workspace), DesktopWorkspace::Direct { scope }) => {
-                workspace.scope == *scope
+            (Self::Direct(selected), DesktopWorkspace::Direct { scope, workspace }) => {
+                selected.scope == *scope && selected.workspace == *workspace
             }
             _ => false,
         }

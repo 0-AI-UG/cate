@@ -421,13 +421,10 @@ pub(super) async fn observe_machine_install_upload(
         let actions = async {
             harness
                 .requests
-                .send(Request::SavedWorkspace(
-                    DesktopWorkspace::Remote {
-                        target,
-                        folder: "/fixture-project".into(),
-                    },
-                    SavedWorkspaceAction::Open,
-                ))
+                .send(Request::OpenSaved(DesktopWorkspace::Remote {
+                    target,
+                    folder: "/fixture-project".into(),
+                }))
                 .await
                 .unwrap();
             let receipt = loop {

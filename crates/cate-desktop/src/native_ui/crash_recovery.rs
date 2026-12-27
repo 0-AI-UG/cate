@@ -8,7 +8,7 @@
 
 use super::{
     unresponsive::{self, OpenWindows},
-    worker::{Request, SavedWorkspaceAction, Screen, Snapshot},
+    worker::{Request, Screen, Snapshot},
 };
 use cate_desktop::{DesktopWorkspace, OpenConnection};
 use gpui_kit::{App, Global};
@@ -104,7 +104,7 @@ pub(super) async fn reopen<T: Future>(
         if index > 0 && requests.send(Request::Back).await.is_err() {
             return;
         }
-        let open = Request::SavedWorkspace(workspace.clone(), SavedWorkspaceAction::Open);
+        let open = Request::OpenSaved(workspace.clone());
         if requests.send(open).await.is_err() {
             return;
         }
