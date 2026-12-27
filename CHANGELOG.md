@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [2.2.0-beta.10] - 2026-12-27
 
-This beta is mostly about using agents and terminals from the phone. Connection compatibility version is now 5; Cate Mobile 0.1.6 (build 31) matches it.
+This beta is mostly about using agents and terminals from the phone. Connection compatibility version is now 5; Cate Mobile 0.1.7 (build 31) matches it.
 
 ### Before you update
 
@@ -28,7 +28,7 @@ This beta is mostly about using agents and terminals from the phone. Connection 
 
 - **Interrupting opencode** is now always noticed. (#909)
 
-## [iOS 0.1.6 (31)] - 2026-12-27
+## [iOS 0.1.7 (31)] - 2026-12-27
 
 ### Added
 
