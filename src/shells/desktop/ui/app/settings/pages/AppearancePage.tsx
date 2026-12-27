@@ -4,7 +4,7 @@
 
 import { useState, type ReactNode } from 'react'
 import { Check, Trash, Upload, Download as DownloadSimple, Sparkles as Sparkle } from 'lucide-react'
-import { InlineNotice, SearchableBlock, NumberInput, SecondaryButton, Select, SettingRow, TextInput, Tooltip, IconButton } from '../../../kernel/interaction'
+import { InlineNotice, SearchableBlock, SecondaryButton, Select, SettingRow, Tooltip, IconButton } from '../../../kernel/interaction'
 import { clientUi, errorMessage } from '@kernel/interaction'
 import {
   BUILT_IN_THEMES,
@@ -40,8 +40,6 @@ export function AppearancePage(): JSX.Element {
   const systemLightThemeId = useClientSetting('systemLightThemeId')
   const systemDarkThemeId = useClientSetting('systemDarkThemeId')
   const uiScale = useClientSetting('uiScale')
-  const fontSize = useClientSetting('editorFontSize')
-  const fontFamily = useClientSetting('editorFontFamily')
   const gridStyle = useClientSetting('canvasGridStyle')
   const isSystem = activeThemeId === 'system'
   const [importError, setImportError] = useState<string | null>(null)
@@ -176,12 +174,6 @@ export function AppearancePage(): JSX.Element {
 
       <SettingRow label="UI scale" description="Zooms Cate's interface; doesn't affect browser-panel pages">
         <Select value={String(uiScale)} onChange={(v) => setClientSetting('uiScale', parseFloat(v))} options={UI_SCALE_OPTIONS} />
-      </SettingRow>
-      <SettingRow label="Font" description="In terminals and editors. Blank uses Menlo or Monaco." keywords="family monospace code terminal editor">
-        <TextInput value={fontFamily} onChange={(v) => setClientSetting('editorFontFamily', v)} placeholder="e.g., JetBrains Mono" />
-      </SettingRow>
-      <SettingRow label="Font size" keywords="code terminal editor">
-        <NumberInput value={fontSize} onChange={(v) => setClientSetting('editorFontSize', v)} min={8} max={32} step={1} />
       </SettingRow>
       <WallpaperSetting />
       <SettingRow label="Canvas grid">

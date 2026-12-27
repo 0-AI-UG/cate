@@ -1,10 +1,11 @@
 // The actions ui/app owns: the palette, settings, the sidebar, overlays,
 // workspace switching, undo, opening workspaces, connecting computers and devices, the tour, a panel's close,
-// rename, move into the dock or a new window (the focused one, or the one a panel menu names) and
+// rename, copied reference, move into the dock or a new window (the focused one, or the one a panel menu names) and
 // claimed keys, and creating panels of every type (from the definitions, through client/host's panel
 // actions).
 
 import { defineActions, storedShortcut, type ActionId } from '@kernel/interaction/contract'
+import { clientUi } from '@kernel/interaction'
 import { documentStoreFor } from '@client/document'
 import { machineOf, THIS_MACHINE } from '@client/machines'
 import {
@@ -15,6 +16,7 @@ import {
   focusedLeafPanelId,
   newPanelNear,
   panelDefinition,
+  panelRowLabel,
   registerActions,
   moveIntoDock,
   registerPanelActions,
@@ -58,6 +60,7 @@ export const BUILTIN_ACTIONS = defineActions({
   saveFile: { title: 'Save', key: key('s', { command: true }), menu: { bar: 'file', group: 'save' } },
   // A focused browser claims Cmd+R (reload).
   renamePanel: { title: 'Rename Panel', key: key('r', { command: true }), menu: { bar: 'file', group: 'close' }, contextMenus: ['panel'] },
+  copyPanelReference: { title: 'Copy Panel Reference', icon: 'copy', menu: { bar: 'file', group: 'close' }, contextMenus: ['panel'] },
   closePanel: { title: 'Close Panel', key: key('w', { command: true }), menu: { bar: 'file', group: 'close' }, contextMenus: ['panel'], keys: { noRepeat: true, fromGuests: true } },
   moveIntoDock: { title: 'Move Panel into Dock', menu: { bar: 'window', group: 'dock' }, contextMenus: ['panel'] },
   moveIntoNewWindow: { title: 'Move Panel into New Window', menu: { bar: 'window', group: 'dock' }, contextMenus: ['panel'] },
@@ -174,6 +177,13 @@ export function registerBuiltinActions(): () => void {
       whatsNew: overlay('whatsNew'),
       saveFile: focusedPanelClaim('saveFile'),
       renamePanel: onPanel((workspaceId, panelId) => requestPanelRename(workspaceId, panelId)),
+      copyPanelReference: {
+        ...onPanel(async (workspaceId, panelId) => {
+          const record = documentStoreFor(workspaceId)?.getSnapshot().panels[panelId]
+          if (record) await clientUi().writeClipboard?.(`"${panelRowLabel(record)}" (panel ${record.id})`)
+        }),
+        requires: ['clipboard'],
+      },
       closePanel: onPanel(async (workspaceId, panelId) => { await closePanel(workspaceId, panelId) }),
       moveIntoDock: onPanel((workspaceId, panelId) => { moveIntoDock(workspaceId, panelId) }, canMoveIntoDock),
       moveIntoNewWindow: {

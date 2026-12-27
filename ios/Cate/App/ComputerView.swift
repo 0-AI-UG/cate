@@ -47,6 +47,7 @@ struct ComputerView: View {
         }
         .scrollContentBackground(.hidden)
         .background(palette.background)
+        .headerFade(palette.background)
         .navigationTitle(computer?.name ?? "Computer")
         .navigationBarTitleDisplayMode(.inline)
         .alert(
@@ -84,6 +85,7 @@ private struct FolderPicker: View {
     let path: String
     let cancel: () -> Void
     let added: (String) -> Void
+    @Environment(\.palette) private var palette
     @State private var listing: FolderListing?
     @State private var error: String?
     @State private var busy = false
@@ -113,6 +115,7 @@ private struct FolderPicker: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .scrollContentBackground(.hidden)
         .background(.theme(\.background))
+        .headerFade(palette.background)
         .navigationTitle(listing.map { ($0.path as NSString).lastPathComponent } ?? "Folder")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

@@ -11,11 +11,15 @@
 //   has a new message.
 // - A step stays in the group it first showed in; a message read late does
 //   not move steps already on screen.
+// - The agents it started show in the turn they started in, before the first
+//   message dated after them, together when none lies between.
 // - A turn is open while a prompt is being sent and while the agent works.
+//   While it is, the activity is what the agent does; between turns, how the
+//   last one ended. A prompt on its way hides the last one's ending.
 // A new agent's first prompt (passed at launch) shows as being sent until
 // the conversation has a prompt of the person's.
 
-import { ATTACHMENTS_ONLY_PROMPT, agentStepGroups, type AgentConversation, type AgentPrompt, type AgentStep } from '@services/agents/contract'
+import { ATTACHMENTS_ONLY_PROMPT, agentStepGroups, type AgentActivity, type AgentConversation, type AgentConversationMessage, type AgentPrompt, type AgentStep, type AgentSubagent } from '@services/agents/contract'
 import { PROMPT_NOT_TAKEN } from '@services/agents/contract'
 import type { MobileChat, MobileChatItem } from '../contract'
 
@@ -26,9 +30,32 @@ export interface ChatTimeline {
 
 const stepKey = (step: AgentStep): string => `${step.at}\0${step.tool}\0${step.subject ?? ''}`
 
+/** What an agent does while a turn is open; the other kinds are how one ended. */
+const DOING: ReadonlySet<AgentActivity['kind']> = new Set(['tool', 'compacting'])
+
 /** A prompt of only attachments reads as the runtime types it. */
 const promptText = ({ text, attachments }: AgentPrompt): string =>
   text.trim() || attachments.length === 0 ? text : ATTACHMENTS_ONLY_PROMPT
+
+const LOCAL_IMAGE = /!\[[^\]]*\]\(<?(?![a-z][a-z0-9+.-]+:)[^)>\s]+>?(?:\s+"[^"]*")?\)/gi
+
+/** A reply's words: the images it shows are previewed under it. */
+const replyText = ({ text, files }: AgentConversationMessage): string =>
+  files?.length ? text.replace(LOCAL_IMAGE, '').trim() : text
+
+/** Where each subagent shows: before the message at this index. */
+function subagentsByPlace(messages: readonly AgentConversationMessage[], offset: number, subagents: readonly AgentSubagent[]): Map<number, AgentSubagent[]> {
+  const places = new Map<number, AgentSubagent[]>()
+  for (const subagent of subagents) {
+    const started = Date.parse(subagent.startedAt)
+    const next = messages.findIndex(({ createdAt }) => createdAt !== undefined && Date.parse(createdAt) > started)
+    const place = offset + (next < 0 ? messages.length : next)
+    const at = places.get(place)
+    if (at) at.push(subagent)
+    else places.set(place, [subagent])
+  }
+  return places
+}
 
 /** `first`: a new agent's first prompt, on its way with the agent. */
 export function createChatTimeline(first: string | null = null): ChatTimeline {
@@ -50,15 +77,19 @@ export function createChatTimeline(first: string | null = null): ChatTimeline {
         generation = conversation.generation
       }
       const messages = conversation?.messages ?? []
+      // Earlier messages the runtime left out: ids and places count them.
+      const offset = conversation?.start ?? 0
+      const count = offset + messages.length
+      start = Math.max(start, offset)
       const prompts = conversation?.prompts ?? []
       const status = conversation?.status ?? null
       const running = status === 'running'
 
-      if (first !== null && messages.some((message) => message.role === 'user')) first = null
+      if (first !== null && (offset > 0 || messages.some((message) => message.role === 'user'))) first = null
       const sending = prompts.find((prompt) => prompt.state === 'sending')
       if (sending) {
-        if (held?.id !== sending.id) held = { id: sending.id, text: promptText(sending), from: messages.length }
-      } else if (held && (prompts.some((prompt) => prompt.id === held!.id) || messages.length !== held.from || held.text.trimStart().startsWith('/'))) {
+        if (held?.id !== sending.id) held = { id: sending.id, text: promptText(sending), from: count }
+      } else if (held && (prompts.some((prompt) => prompt.id === held!.id) || count !== held.from || held.text.trimStart().startsWith('/'))) {
         // Not taken (failed, or waiting again), or shown in the conversation.
         // A clear drops history; slash commands can finish without a message.
         held = null
@@ -69,7 +100,6 @@ export function createChatTimeline(first: string | null = null): ChatTimeline {
       const next = new Map<string, number>()
       const byAnchor = new Map<number, AgentStep[]>()
       const ghosts = new Set<number>()
-      let lastStep: { step: AgentStep; before: number } | null = null
       for (const group of groups) {
         if (group.ghost) {
           if (group.before >= start) ghosts.add(group.before)
@@ -77,37 +107,42 @@ export function createChatTimeline(first: string | null = null): ChatTimeline {
         }
         for (const step of group.steps) {
           const key = stepKey(step)
-          const before = Math.min(anchors.get(key) ?? group.before, messages.length)
+          const before = Math.min(anchors.get(key) ?? group.before, count)
           next.set(key, before)
           if (before >= start) {
             const at = byAnchor.get(before)
             if (at) at.push(step)
             else byAnchor.set(before, [step])
           }
-          lastStep = { step, before }
         }
       }
       anchors = next
 
       const items: MobileChatItem[] = []
+      const subagents = subagentsByPlace(messages, offset, conversation?.subagents ?? [])
       const stepsAt = (before: number) => {
         const steps = byAnchor.get(before)
         if (steps) items.push({ kind: 'steps', id: `s${before}`, steps, ghost: false })
         else if (ghosts.has(before)) items.push({ kind: 'steps', id: `s${before}`, steps: [], ghost: true })
+        const started = subagents.get(before)
+        if (started) items.push({ kind: 'subagents', id: `a${before}`, subagents: started })
       }
-      for (let index = start; index < messages.length; index++) {
-        const message = messages[index]
+      for (let index = start; index < count; index++) {
+        const message = messages[index - offset]
         stepsAt(index)
+        const files = message.files?.length ? { files: message.files } : {}
         items.push(message.role === 'user'
-          ? { kind: 'prompt', id: `m${index}`, text: message.text, sent: true }
-          : { kind: 'reply', id: `m${index}`, text: message.text, ...(message.createdAt ? { createdAt: message.createdAt } : {}) })
+          ? { kind: 'prompt', id: `m${index}`, text: message.text, sent: true, ...files }
+          : { kind: 'reply', id: `m${index}`, text: replyText(message), ...files, ...(message.createdAt ? { createdAt: message.createdAt } : {}) })
       }
-      stepsAt(messages.length)
+      stepsAt(count)
       const outgoing = held?.text ?? first
-      if (outgoing !== null) items.push({ kind: 'prompt', id: `m${messages.length}`, text: outgoing, sent: false })
+      if (outgoing !== null) items.push({ kind: 'prompt', id: `m${count}`, text: outgoing, sent: false })
 
       const open = outgoing !== null || running
-      const step = running && lastStep && lastStep.before === messages.length ? lastStep.step : null
+      const state = running ? 'working' : status === null || status === 'notRunning' ? 'starting' : 'sending'
+      const activity = conversation?.activity ?? null
+      const shown = activity && DOING.has(activity.kind) === running && (running || !open) ? activity : null
       return {
         generation: conversation?.generation ?? 0,
         loaded: conversation !== null,
@@ -116,7 +151,8 @@ export function createChatTimeline(first: string | null = null): ChatTimeline {
         queued: prompts.filter((prompt) => prompt.state === 'queued').map((prompt) => ({ id: prompt.id, text: promptText(prompt) })),
         failed: prompts.filter((prompt) => prompt.state === 'failed')
           .map((prompt) => ({ id: prompt.id, text: promptText(prompt), message: PROMPT_NOT_TAKEN })),
-        turn: open ? { step } : null,
+        turn: open ? { state } : null,
+        activity: shown,
         items,
       }
     },

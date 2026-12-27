@@ -16,6 +16,8 @@ struct CateApp: App {
             #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("--chat-scroll-fixture") {
                 ChatScrollFixture().environment(delegate.core)
+            } else if ProcessInfo.processInfo.arguments.contains("--terminal-fixture") {
+                TerminalFixture().environment(delegate.core)
             } else {
                 appRoot
             }
@@ -54,6 +56,7 @@ struct RootView: View {
                         .navigationTransition(.zoom(sourceID: route.panel.panelId, in: route.zoom))
                 }
                 .navigationDestination(for: AgentRoute.self) { AgentChatView(workspaceId: $0.workspaceId, panelId: $0.panelId) }
+                .navigationDestination(for: SubagentRoute.self) { SubagentChatView(route: $0) }
                 .navigationDestination(for: NewAgentRoute.self) { AgentChatView(workspaceId: $0.workspaceId, panelId: nil, placement: $0.placement) }
         }
         .environment(\.navigate) { path.append($0) }
@@ -118,12 +121,16 @@ private struct CorePrompts: ViewModifier {
             } message: {
                 Text("\(core.trustPrompt?.label ?? "This workspace") runs terminals, agents and git only once it is trusted. Trusting it applies for everyone who opens it.")
             }
-            .confirmationDialog("Open link", isPresented: Binding(get: { core.linkPrompt != nil }, set: { _ in }), titleVisibility: .visible, presenting: core.linkPrompt) { _ in
+            .alert("Open link", isPresented: Binding(get: { core.linkPrompt != nil }, set: { _ in }), presenting: core.linkPrompt) { _ in
                 Button("In Cate") { core.answerLinkPrompt("cate") }
                 Button("In Safari") { core.answerLinkPrompt("external") }
                 Button("Cancel", role: .cancel) { core.answerLinkPrompt("cancel") }
             } message: { prompt in
                 Text("\(prompt.url)\n\nYou can change this later in Settings.")
+            }
+            // Swiped away, it opens nothing.
+            .sheet(item: Binding(get: { core.spotRequest }, set: { next in if next == nil, let id = core.spotRequest?.id { core.answerSpot(id, nil) } })) { request in
+                SpotRequestSheet(request: request).id(request.id)
             }
             .alert("Not sent", isPresented: Binding(get: { notifier.failure != nil }, set: { if !$0 { notifier.failure = nil } })) {
                 Button("OK", role: .cancel) {}

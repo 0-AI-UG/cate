@@ -13,6 +13,18 @@ export const ATTACHMENTS_ONLY_PROMPT = 'See the attached files.'
 /** At most this many attachments go with one prompt. */
 export const MAX_PROMPT_ATTACHMENTS = 20
 
+/** The media types of the files a chat previews, by extension. */
+const PREVIEW_TYPES: Readonly<Record<string, string>> = {
+  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', heic: 'image/heic', bmp: 'image/bmp',
+  md: 'text/markdown', markdown: 'text/markdown', mdx: 'text/markdown', html: 'text/html', htm: 'text/html',
+}
+
+/** The media type of a file a chat previews (an image, Markdown, HTML) by
+ *  its name; null for any other file. */
+export function previewTypeOf(path: string): string | null {
+  return PREVIEW_TYPES[/\.([a-z]+)$/i.exec(path)?.[1].toLowerCase() ?? ''] ?? null
+}
+
 /** A valid attachment list: absolute paths, one line each. */
 export function isPromptAttachments(value: unknown): value is string[] {
   return Array.isArray(value) && value.length <= MAX_PROMPT_ATTACHMENTS

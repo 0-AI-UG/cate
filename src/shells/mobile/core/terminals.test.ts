@@ -23,6 +23,7 @@ const tick = () => new Promise((r) => setTimeout(r, 0))
 function fakeAttach() {
   const views: unknown[] = []
   const fits: unknown[] = []
+  const shows: unknown[] = []
   const attaches: Array<{
     params: { id: string; visible?: boolean }
     emit(event: unknown): void
@@ -55,12 +56,13 @@ function fakeAttach() {
     },
     view: async (params: unknown) => { views.push(params) },
     fit: async (params: unknown) => { fits.push(params) },
+    show: async (params: unknown) => { shows.push(params) },
   }
-  return { process, attaches, views, fits }
+  return { process, attaches, views, fits, shows }
 }
 
 function setup() {
-  const { process, attaches, views, fits } = fakeAttach()
+  const { process, attaches, views, fits, shows } = fakeAttach()
   let snapshot: TerminalSnapshot | null = null
   const sessionListeners = new Set<() => void>()
   const session = {
@@ -87,7 +89,7 @@ function setup() {
   const terminals = createMobileTerminals(bridge)
   // Each test's terminal stops following before the next test's connections.
   detach.unshift(() => terminals.get('v')?.close())
-  return { terminals, attaches, views, fits, events, session, setSnapshot }
+  return { terminals, attaches, views, fits, shows, events, session, setSnapshot }
 }
 
 const output = (events: MobileTerminalEvent[]) => events
@@ -101,7 +103,7 @@ describe('mobile terminals', () => {
     t.terminals.open({ terminalId: 'v', workspaceId: 'ws1', panelId: 'p1' })
     expect(t.attaches.map((a) => a.params.id)).toEqual(['pty-1'])
 
-    t.attaches[0].emit({ kind: 'screen', viewer: 'v1', data: 'prompt$ ', cols: 40, rows: 20 })
+    t.attaches[0].emit({ kind: 'screen', viewer: 'v1', data: 'prompt$ ', cols: 40, rows: 20, holder: null, mine: false })
     t.attaches[0].bytes(new TextEncoder().encode('ls\r\n'))
     await tick()
     expect(output(t.events)).toBe('<reset>prompt$ ls\r\n')
@@ -116,21 +118,38 @@ describe('mobile terminals', () => {
     const t = setup()
     t.setSnapshot({ ptyId: 'pty-1' })
     t.terminals.open({ terminalId: 'v', workspaceId: 'ws1', panelId: 'p1' })
-    t.attaches[0].emit({ kind: 'screen', viewer: 'v1', data: 'x', cols: 120, rows: 40 })
-    t.attaches[0].emit({ kind: 'size', cols: 45, rows: 30 })
+    t.attaches[0].emit({ kind: 'screen', viewer: 'v1', data: 'x', cols: 120, rows: 40, holder: null, mine: false })
+    t.attaches[0].emit({ kind: 'size', cols: 45, rows: 30, holder: null, mine: false })
     await tick()
     expect(t.events.filter((e) => e.kind !== 'state').map((e) => e.kind === 'size' ? [e.cols, e.rows] : e.kind))
       .toEqual([[120, 40], 'reset', 'output', [45, 30]])
   })
 
-  it('fits the PTY to the grid it holds only when asked', async () => {
+  it('asks for the grid that fits it, and while another screen holds the PTY says so and types nothing', async () => {
     const t = setup()
     t.setSnapshot({ ptyId: 'pty-1' })
     t.terminals.open({ terminalId: 'v', workspaceId: 'ws1', panelId: 'p1' })
-    t.attaches[0].emit({ kind: 'screen', viewer: 'v1', data: '', cols: 120, rows: 40 })
+    const view = t.terminals.get('v')!
+    view.fit(45, 70)
+    t.attaches[0].emit({ kind: 'screen', viewer: 'v1', data: '', cols: 120, rows: 40, holder: { name: 'Laptop', kind: 'computer' }, mine: false })
+    await tick()
     expect(t.fits).toEqual([])
-    t.terminals.get('v')!.fit(45, 70)
-    expect(t.fits).toEqual([{ id: 'pty-1', cols: 45, rows: 70 }])
+    expect(t.events).toContainEqual({ terminalId: 'v', kind: 'held', by: { name: 'Laptop', kind: 'computer' } })
+    view.input('x')
+    view.take()
+    expect(t.fits).toEqual([{ id: 'pty-1', viewer: 'v1', cols: 45, rows: 70, take: true }])
+    t.attaches[0].emit({ kind: 'size', cols: 45, rows: 70, holder: null, mine: true })
+    await tick()
+    expect(t.events.filter((e) => e.kind === 'held').at(-1)).toEqual({ terminalId: 'v', kind: 'held', by: null })
+  })
+
+  it('tells the PTY when the person stops looking', async () => {
+    const t = setup()
+    t.setSnapshot({ ptyId: 'pty-1' })
+    t.terminals.open({ terminalId: 'v', workspaceId: 'ws1', panelId: 'p1' })
+    t.attaches[0].emit({ kind: 'screen', viewer: 'v1', data: '', cols: 120, rows: 40, holder: null, mine: false })
+    t.terminals.get('v')!.show(false)
+    expect(t.shows).toEqual([{ id: 'pty-1', viewer: 'v1', shown: false }])
   })
 
   it('follows the panel to a new PTY and reports its state', async () => {

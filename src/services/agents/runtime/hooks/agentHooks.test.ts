@@ -386,7 +386,7 @@ describe('agentHooks capability', () => {
     expect((await post(url, tokenFor('rpty-other'), { agentId: 'claude-code', terminalId: 'rpty-9', payload: claudeStart })).status).toBe(401)
     // Unknown agent / untracked payload / missing terminal id → accepted, dropped.
     await post(url, tokenFor('rpty-9'), { agentId: 'nope', terminalId: 'rpty-9', payload: claudeStart })
-    await post(url, tokenFor('rpty-9'), { agentId: 'claude-code', terminalId: 'rpty-9', payload: { hook_event_name: 'PreCompact' } })
+    await post(url, tokenFor('rpty-9'), { agentId: 'claude-code', terminalId: 'rpty-9', payload: { hook_event_name: 'Unknown' } })
     await post(url, tokenFor(''), { agentId: 'claude-code', terminalId: '', payload: claudeStart })
     await new Promise((r) => setTimeout(r, 100))
     expect(events.length).toBe(1)
@@ -446,7 +446,7 @@ describe('agentHooks capability', () => {
     await waitFor(() => events.length === 1)
 
     // A payload that normalizes to null still proves the agent is alive.
-    await post(url, tokenFor('rpty-p'), { agentId: 'claude-code', terminalId: 'rpty-p', pid: 4242, payload: { hook_event_name: 'PreCompact' } })
+    await post(url, tokenFor('rpty-p'), { agentId: 'claude-code', terminalId: 'rpty-p', pid: 4242, payload: { hook_event_name: 'Unknown' } })
     await waitFor(() => calls.length === 2)
     expect(events.length).toBe(1) // still no normalized event
 
@@ -889,7 +889,7 @@ describe('agentHooks interrupt recovery', () => {
   }
 
   test('claude: a transcript interrupt marker synthesizes turn-end', async () => {
-    const cap = makeCap({ interruptPollMs: 20 })
+    const cap = makeCap({ endPollMs: 20 })
     const events = collect(cap)
     const { url, tokenFor } = await cap.endpoint()
     const transcript = transcriptFile('{"type":"summary"}\n') // a non-empty baseline
@@ -919,7 +919,7 @@ describe('agentHooks interrupt recovery', () => {
   })
 
   test('a real hook turn-end disarms the watch — no synthetic double', async () => {
-    const cap = makeCap({ interruptPollMs: 20 })
+    const cap = makeCap({ endPollMs: 20 })
     const events = collect(cap)
     const { url, tokenFor } = await cap.endpoint()
     const transcript = transcriptFile('')
@@ -946,7 +946,7 @@ describe('agentHooks interrupt recovery', () => {
   })
 
   test('the baseline ignores an interrupt marker from an earlier turn', async () => {
-    const cap = makeCap({ interruptPollMs: 20 })
+    const cap = makeCap({ endPollMs: 20 })
     const events = collect(cap)
     const { url, tokenFor } = await cap.endpoint()
     // The transcript already carries a PRIOR turn's interrupt marker.
@@ -963,24 +963,73 @@ describe('agentHooks interrupt recovery', () => {
     await sleep(120)
     expect(synthEnds(events)).toHaveLength(0)
   })
+})
 
-  test('a self-healing agent (codex) arms no watch', async () => {
-    const cap = makeCap({ interruptPollMs: 20 })
+// Codex ends a failed turn with no hook: a turn-start arms a tail-watch on its
+// rollout, and the error appended there synthesizes the turn-end. (That the
+// real rollout carries it is checked live, agentStates.itest.ts.)
+describe('agentHooks turn failure recovery', () => {
+  const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+  const failed = (turn: string): string =>
+    `${JSON.stringify({ type: 'event_msg', payload: { type: 'task_complete', turn_id: turn, error: { message: 'PROBE no' } } })}\n`
+  const failures = (events: AgentHookEvent[]): AgentHookEvent[] => events.filter((e) => e.kind === 'turn-end' && e.error)
+
+  async function start(agentId: 'codex' | 'claude-code', hook: string, seed = '') {
+    const cap = makeCap({ endPollMs: 20 })
     const events = collect(cap)
     const { url, tokenFor } = await cap.endpoint()
-    const transcript = transcriptFile('')
-
-    await post(url, tokenFor('t-cdx'), {
-      agentId: 'codex',
-      terminalId: 't-cdx',
-      payload: { hook_event_name: 'UserPromptSubmit', session_id: 'x', cwd: '/w', transcript_path: transcript },
+    const transcript = path.join(tmpDir('transcript'), 'rollout.jsonl')
+    writeFileSync(transcript, seed)
+    const send = (name: string) => post(url, tokenFor('t'), {
+      agentId,
+      terminalId: 't',
+      payload: { hook_event_name: name, session_id: 's', turn_id: 'turn-2', cwd: '/w', transcript_path: transcript },
     })
-    await waitFor(() => events.some((e) => e.kind === 'turn-start'))
-    // codex self-heals via a real Interrupt hook, so its transcript is never
-    // watched — even a marker in it does nothing.
-    appendFileSync(transcript, CLAUDE_INTERRUPT)
+    await send(hook)
+    await waitFor(() => events.length > 0)
+    return { events, transcript, send }
+  }
+
+  test('an error appended for the running turn ends it, once', async () => {
+    const { events, transcript } = await start('codex', 'UserPromptSubmit', failed('turn-2'))
+    // What was there before the turn is not its failure.
     await sleep(120)
-    expect(synthEnds(events)).toHaveLength(0)
+    expect(failures(events)).toHaveLength(0)
+    appendFileSync(transcript, failed('turn-2'))
+    await waitFor(() => failures(events).length > 0)
+    expect(failures(events)[0]).toMatchObject({ agentId: 'codex', sessionId: 's', turnId: 'turn-2', error: 'PROBE no' })
+    appendFileSync(transcript, failed('turn-2'))
+    await sleep(120)
+    expect(failures(events)).toHaveLength(1)
+  })
+
+  test('a failed compaction is read the same way', async () => {
+    const { events, transcript } = await start('codex', 'PreCompact')
+    appendFileSync(transcript, failed('turn-2'))
+    await waitFor(() => failures(events).length > 0)
+  })
+
+  test('a Stop disarms the watch, and a CLI that pushes its failures has none', async () => {
+    const codex = await start('codex', 'UserPromptSubmit')
+    await codex.send('Stop')
+    await waitFor(() => codex.events.some((e) => e.kind === 'turn-end'))
+    const claude = await start('claude-code', 'UserPromptSubmit')
+    appendFileSync(codex.transcript, failed('turn-2'))
+    appendFileSync(claude.transcript, failed('turn-2'))
+    await sleep(120)
+    expect(failures(codex.events)).toHaveLength(0)
+    expect(failures(claude.events)).toHaveLength(0)
+  })
+
+  test('Esc typed into an agent is reported, other keys and escape sequences are not', async () => {
+    const cap = makeCap()
+    const events = collect(cap)
+    const { url, tokenFor } = await cap.endpoint()
+    await post(url, tokenFor('t'), { agentId: 'claude-code', terminalId: 't', payload: { hook_event_name: 'PreCompact', session_id: 's' } })
+    await waitFor(() => events.length > 0)
+    for (const data of ['a', '\x1b[A', '\x1b']) cap.noteInput('t', data)
+    await waitFor(() => events.some((e) => e.kind === 'input-cancel'))
+    expect(events.filter((e) => e.kind === 'input-cancel')).toHaveLength(1)
   })
 })
 

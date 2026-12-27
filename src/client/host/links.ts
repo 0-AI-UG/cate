@@ -101,18 +101,18 @@ function createFrom(workspaceId: string, type: string, createOptions: Record<str
 
 /** A link the person clicked or tapped: a web URL opens where the
  *  `linkOpenTarget` setting says (asking the first time and remembering);
- *  `external` forces the system browser (Cmd/Ctrl+Shift+click). False when
- *  nothing opened. */
-export async function openClickedLink(workspaceId: string, target: LinkTarget, options: OpenLinkOptions = {}): Promise<boolean> {
+ *  `external` forces the system browser (Cmd/Ctrl+Shift+click). Answers
+ *  where it opened. */
+export async function openClickedLink(workspaceId: string, target: LinkTarget, options: OpenLinkOptions = {}): Promise<OpenedLink> {
   if (target.kind === 'url' && !options.external && !isLoopbackUrl(target.url)) {
     let where = linkSettings?.get('linkOpenTarget') ?? 'ask'
     if (where === 'ask') {
       const choice = await clientUi().promptLinkOpen(target.url)
-      if (choice === 'cancel') return false
+      if (choice === 'cancel') return null
       linkSettings?.set('linkOpenTarget', choice)
       where = choice
     }
-    return (await openLink(workspaceId, target, { ...options, external: where === 'external' })) !== null
+    return openLink(workspaceId, target, { ...options, external: where === 'external' })
   }
-  return (await openLink(workspaceId, target, options)) !== null
+  return openLink(workspaceId, target, options)
 }

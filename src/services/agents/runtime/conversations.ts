@@ -11,17 +11,21 @@
 // together. The steps (tool calls the hooks
 // report) are kept for every panel that hosts an agent, watched or not, in
 // memory only, and go out as they come, and so do the prompts on their way
-// to the agent (prompts.ts).
+// to the agent (prompts.ts). The agents it started are looked at with it, at
+// most once a second; the chat of one of them is a watch of its own, read from
+// its session until it finished.
 
-import { diffAgentConversation, type AgentConversation, type AgentConversationChange, type AgentStep } from '../contract'
+import path from 'node:path'
+import { diffAgentConversation, type AgentConversation, type AgentConversationChange, type AgentFilePreview, type AgentStep, type AgentSubagent } from '../contract'
 import type { AgentTerminals } from './core'
+import { createSentFiles, readPreview, withReplyFiles, type SentFiles } from './files'
 import type { AgentPanels } from './panels'
 import type { AgentPrompts } from './prompts'
 import { createConversationLog, type ConversationLog } from './sessions/conversationLog'
 
 export interface AgentConversationsDeps {
   panels: Pick<AgentPanels, 'state' | 'subscribe'>
-  terminals: Pick<AgentTerminals, 'conversation' | 'conversationStamp' | 'onStep' | 'onConversationReset'>
+  terminals: Pick<AgentTerminals, 'conversation' | 'conversationStamp' | 'subagents' | 'image' | 'onStep' | 'onConversationReset'>
   prompts: Pick<AgentPrompts, 'of' | 'onChange'>
   /** Tests: the look cadence while working and otherwise, the looks after a
    *  state change, and how long a turn's end waits for its reply. */
@@ -36,7 +40,9 @@ export type AgentConversationListener = (conversation: AgentConversation, change
 export interface AgentConversations {
   /** Follows a panel's conversation: the listener gets it once read (change
    *  null), then each change. */
-  watch(panelId: string, listener: AgentConversationListener): () => void
+  watch(panelId: string, listener: AgentConversationListener, subagentId?: string): () => void
+  /** A file a watched conversation shows; null for any other. */
+  preview(panelId: string, id: string, subagentId?: string): Promise<AgentFilePreview | null>
   dispose(): void
 }
 
@@ -56,11 +62,22 @@ interface Watch {
   settles: Array<ReturnType<typeof setTimeout>>
   /** When the agent's turn ended while its reply was not read yet. */
   ending: number | null
+  /** When the agents it started were last looked at. */
+  subagentsAt: number
+}
+
+interface SubagentWatch {
+  listeners: Set<AgentConversationListener>
+  /** Null until it was read. */
+  current: AgentConversation | null
+  tick: ReturnType<typeof setTimeout> | null
 }
 
 const WORKING_MS = 250
 const PRESENT_MS = 3_000
 const SETTLE_MS = [400, 1_500] as const
+/** How often the agents an agent started, and a chat of one, are looked at. */
+const SUBAGENTS_MS = 1_000
 /** How long a turn's end waits for its reply to show in the store. */
 const END_MS = 1_500
 /** The steps kept per panel, the latest; past it the oldest go
@@ -78,6 +95,11 @@ function replied({ messages, steps }: AgentConversation): boolean {
   return Number.isNaN(at) || !step || !(Date.parse(step.at) > at)
 }
 
+/** A turn that failed or was interrupted, and a compaction, end with no reply
+ *  to wait for. */
+const mayReply = (before: AgentConversation, after: AgentConversation): boolean =>
+  before.activity?.kind !== 'compacting' && after.activity?.kind !== 'failed' && after.activity?.kind !== 'interrupted'
+
 export function createAgentConversations(deps: AgentConversationsDeps): AgentConversations {
   const { panels, terminals, prompts } = deps
   const workingMs = deps.workingMs ?? WORKING_MS
@@ -87,6 +109,8 @@ export function createAgentConversations(deps: AgentConversationsDeps): AgentCon
   const watches = new Map<string, Watch>()
   const steps = new Map<string, AgentStep[]>()
   const generations = new Map<string, number>()
+  const sentFiles = new Map<string, SentFiles>()
+  const subagentWatches = new Map<string, SubagentWatch>()
   const stepsSince = new Date().toISOString()
   const stepsOf = (panelId: string): AgentStep[] => steps.get(panelId) ?? []
 
@@ -108,7 +132,10 @@ export function createAgentConversations(deps: AgentConversationsDeps): AgentCon
     if (watch.tick) clearTimeout(watch.tick)
     watch.tick = null
     const state = panels.state(panelId)
-    const delay = state?.status === 'running' || watch.ending !== null ? workingMs : state?.present ? presentMs : null
+    const delay = state?.status === 'running' || watch.ending !== null ? workingMs
+      : !state?.present ? null
+      // They may work on while the agent waits for them.
+      : watch.current.subagents?.some((subagent) => !subagent.finished) ? Math.min(SUBAGENTS_MS, presentMs) : presentMs
     if (delay === null || watches.get(panelId) !== watch) return
     watch.tick = setTimeout(() => { void look(panelId, watch, false) }, delay)
     watch.tick.unref?.()
@@ -123,22 +150,30 @@ export function createAgentConversations(deps: AgentConversationsDeps): AgentCon
       if (forced || stamp === null || stamp !== watch.stamp) {
         const conversation = await terminals.conversation(panelId, log).catch(() => null)
         if (conversation && generation === watch.generation) {
-          messages = conversation.messages
+          messages = withReplyFiles(sentFiles.get(panelId)?.attach(conversation.messages) ?? conversation.messages, state.session.cwd)
           watch.stamp = stamp
         }
       }
     }
-    const next = {
+    let { subagents } = watch.current
+    if (state?.session && (forced || Date.now() - watch.subagentsAt >= SUBAGENTS_MS)) {
+      watch.subagentsAt = Date.now()
+      const found = await terminals.subagents(panelId).catch((): AgentSubagent[] => [])
+      if (generation === watch.generation) subagents = found.length ? found : undefined
+    }
+    const next: AgentConversation = {
       generation: watch.generation,
       status: state?.status ?? null,
+      ...(state?.activity ? { activity: state.activity } : {}),
       canReceivePrompt: state?.canReceivePrompt ?? false,
       messages,
       steps: stepsOf(panelId),
       stepsSince,
       prompts: prompts.of(panelId),
+      ...(subagents ? { subagents } : {}),
     }
     // The turn ended and its reply is not read yet: it still runs.
-    if (!watch.resetting && watch.current.status === 'running' && next.status !== 'running' && !replied(next)) {
+    if (!watch.resetting && watch.current.status === 'running' && next.status !== 'running' && mayReply(watch.current, next) && !replied(next)) {
       watch.ending ??= Date.now()
       if (Date.now() - watch.ending < endMs) return { ...next, status: 'running', canReceivePrompt: false }
     }
@@ -179,7 +214,10 @@ export function createAgentConversations(deps: AgentConversationsDeps): AgentCon
   const offPanels = panels.subscribe((change) => {
     for (const panelId of Object.keys(change)) {
       // Closed, or no agent any more: its steps go.
-      if (!panels.state(panelId)) steps.delete(panelId)
+      if (!panels.state(panelId)) {
+        steps.delete(panelId)
+        sentFiles.delete(panelId)
+      }
       const watch = watches.get(panelId)
       if (!watch) continue
       void look(panelId, watch, true)
@@ -202,7 +240,8 @@ export function createAgentConversations(deps: AgentConversationsDeps): AgentCon
     watch.resetting = true
     watch.stamp = undefined
     watch.ending = null
-    const cleared = { ...watch.current, generation: watch.generation, messages: [], steps: [] }
+    const cleared: AgentConversation = { ...watch.current, generation: watch.generation, messages: [], steps: [], subagents: undefined }
+    watch.subagentsAt = 0
     if (watch.ready) publish(watch, cleared)
     else watch.current = cleared
     // Hook handling finishes updating the session locator before the read.
@@ -217,6 +256,9 @@ export function createAgentConversations(deps: AgentConversationsDeps): AgentCon
   })
 
   const offPrompts = prompts.onChange((panelId) => {
+    let sent = sentFiles.get(panelId)
+    if (!sent) sentFiles.set(panelId, sent = createSentFiles())
+    sent.note(prompts.of(panelId))
     const watch = watches.get(panelId)
     if (watch?.ready) publish(watch, { ...watch.current, prompts: prompts.of(panelId) })
   })
@@ -227,8 +269,69 @@ export function createAgentConversations(deps: AgentConversationsDeps): AgentCon
     if (watches.get(panelId) === watch) watches.delete(panelId)
   }
 
+  const subagentKey = (panelId: string, subagentId: string): string => `${panelId}\0${subagentId}`
+
+  /** The chat of an agent the panel's agent started: its messages alone, and
+   *  whether it still works. */
+  const watchSubagent = (panelId: string, subagentId: string, listener: AgentConversationListener): (() => void) => {
+    const key = subagentKey(panelId, subagentId)
+    let watch = subagentWatches.get(key)
+    if (watch) {
+      if (watch.current) listener(watch.current, null)
+    } else {
+      const own: SubagentWatch = watch = { listeners: new Set(), current: null, tick: null }
+      const log = createConversationLog()
+      let stamp: string | null | undefined
+      const lookAt = async (): Promise<void> => {
+        const present = panels.state(panelId)?.present === true
+        const finished = (await terminals.subagents(panelId).catch(() => [])).find(({ id }) => id === subagentId)?.finished ?? true
+        const now = await terminals.conversationStamp(panelId, subagentId).catch(() => null)
+        let messages = own.current?.messages ?? []
+        if (now === null || now !== stamp) {
+          const read = await terminals.conversation(panelId, log, subagentId).catch(() => null)
+          if (read) {
+            messages = withReplyFiles(read.messages, read.session.cwd)
+            stamp = now
+          }
+        }
+        if (subagentWatches.get(key) !== own) return
+        const working = present && !finished
+        const before = own.current
+        // Its steps are the panel's; `stepsSince` 0: none of its own are missing.
+        const next = own.current = {
+          generation: 0, status: working ? 'running' : 'finished', canReceivePrompt: false,
+          messages, steps: [], stepsSince: new Date(0).toISOString(), prompts: [],
+        }
+        const change = before && diffAgentConversation(before, next)
+        if (!before || change) {
+          for (const each of [...own.listeners]) {
+            try { each(next, change) } catch { /* a subscriber must not break the others */ }
+          }
+        }
+        own.tick = setTimeout(() => { void lookAt() }, working ? SUBAGENTS_MS : presentMs)
+        own.tick.unref?.()
+      }
+      subagentWatches.set(key, own)
+      void lookAt()
+    }
+    const own = watch
+    own.listeners.add(listener)
+    return () => {
+      own.listeners.delete(listener)
+      if (own.listeners.size > 0 || subagentWatches.get(key) !== own) return
+      if (own.tick) clearTimeout(own.tick)
+      subagentWatches.delete(key)
+    }
+  }
+
   return {
-    watch(panelId, listener) {
+    async preview(panelId, id, subagentId) {
+      const shown = subagentId === undefined ? watches.get(panelId)?.current : subagentWatches.get(subagentKey(panelId, subagentId))?.current
+      if (!shown?.messages.some((message) => message.files?.includes(id)) && !shown?.steps.some((step) => step.file === id)) return null
+      return path.isAbsolute(id) ? readPreview(id) : terminals.image(panelId, id, subagentId)
+    },
+    watch(panelId, listener, subagentId) {
+      if (subagentId !== undefined) return watchSubagent(panelId, subagentId, listener)
       let watch = watches.get(panelId)
       if (!watch) {
         watch = {
@@ -245,6 +348,7 @@ export function createAgentConversations(deps: AgentConversationsDeps): AgentCon
           tick: null,
           settles: [],
           ending: null,
+          subagentsAt: 0,
         }
         watches.set(panelId, watch)
         void look(panelId, watch, true)
@@ -264,6 +368,8 @@ export function createAgentConversations(deps: AgentConversationsDeps): AgentCon
       offSteps()
       offPrompts()
       for (const [panelId, watch] of [...watches]) stop(panelId, watch)
+      for (const { tick } of subagentWatches.values()) if (tick) clearTimeout(tick)
+      subagentWatches.clear()
     },
   }
 }

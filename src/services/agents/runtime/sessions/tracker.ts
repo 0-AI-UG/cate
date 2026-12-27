@@ -133,7 +133,7 @@ export function createAgentTitleTracker(options: AgentTitleTrackerOptions): Agen
 
   return {
     note(event) {
-      if (disposed || event.kind === 'session-title' || event.kind === 'input-submit') return
+      if (disposed || event.kind === 'session-title' || event.kind === 'activity' || event.kind === 'input-submit' || event.kind === 'input-cancel') return
       if (event.kind === 'session-end') {
         forget(event.terminalId)
         return

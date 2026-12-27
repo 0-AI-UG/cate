@@ -1,4 +1,4 @@
-// "Fit Terminal to Panel" and "Reset Terminal Rendering": actions on a
+// "Reset Terminal Rendering": an action on a
 // terminal this client shows (the one a panel menu names, else the focused
 // one), run by its mounted view.
 
@@ -6,7 +6,6 @@ import { defineActions } from '@kernel/interaction/contract'
 import { actionPanel, registerActions, type ActionBinding, type ActionContext } from '@client/host'
 
 export interface MountedTerminal {
-  fit(): void
   resetRendering(): void
 }
 
@@ -20,7 +19,6 @@ export function registerTerminalView(workspaceId: string, panelId: string, view:
 }
 
 export const TERMINAL_VIEW_ACTIONS = defineActions({
-  fitTerminal: { title: 'Fit Terminal to Panel', contextMenus: ['panel'] },
   resetTerminalRendering: { title: 'Reset Terminal Rendering', contextMenus: ['panel'] },
 })
 
@@ -41,7 +39,6 @@ function onView(run: (view: MountedTerminal) => void): ActionBinding {
 
 export function registerTerminalViewActions(): () => void {
   return registerActions(TERMINAL_VIEW_ACTIONS, {
-    fitTerminal: onView((view) => view.fit()),
     resetTerminalRendering: onView((view) => view.resetRendering()),
   })
 }

@@ -10,6 +10,7 @@
 
 import type { AgentId } from './registry'
 import type { AgentApprovalDetection, AgentApprovalMode } from './approvalModes'
+import { toolRequest } from './tools'
 
 // ---------------------------------------------------------------------------
 // Env contract — planted on every PTY by the daemon; echoed back by hooks
@@ -43,6 +44,11 @@ export type AgentHookEventKind =
    *  Claude/Codex do not hook the actual approval reply, so
    *  runtime PTY input supplies that earlier resume edge. */
   | 'turn-resume'
+  /** What the agent is doing changed (`tool`, `compacting`, `error`), with no edge of the turn itself. */
+  | 'activity'
+  /** Runtime-observed Esc or Ctrl-C: cancels what no hook reports the end of
+   *  (Claude's compaction). */
+  | 'input-cancel'
   /** Runtime-observed PTY Enter, ordered with hooks rather than guessed in
    *  the status machine. Carries no typed text. */
   | 'input-submit'
@@ -76,12 +82,31 @@ export interface AgentHookEvent {
   approvalMode?: AgentApprovalMode
   /** permission-check / permission-wait only: what the agent asks to do, when the CLI says. */
   permission?: string
-  /** turn-end only: a user interrupt, reported by the CLI or recovered by
-   *  the runtime (see AgentHookSpec.interrupt). Completion is silent. */
+  /** turn-end only: a user interrupt. Completion is silent. */
   interrupted?: true
+  /** turn-end only: neither a completion nor an interrupt (a dialog of the
+   *  CLI's own closed). Silent. */
+  silent?: true
+  /** A tool call that started, or with `done` ended. */
+  tool?: AgentHookTool
+  /** Compaction of the context started, or ended. */
+  compacting?: boolean
+  /** A compaction failed, with the CLI's words; nothing for an agent that is
+   *  not compacting. */
+  compactionError?: string
+  /** The turn failed, in the CLI's words. */
+  error?: string
   /** The raw payload as posted by the bridge, for consumers that need
    *  per-CLI detail (e.g. codex's turn_id / tool_input on permission-wait). */
   raw: Record<string, unknown>
+}
+
+export interface AgentHookTool {
+  /** The CLI's id for the call. */
+  id: string
+  name: string
+  input?: unknown
+  done?: true
 }
 
 /** One tool call, as a hook payload reports it starting or having run: the
@@ -103,7 +128,8 @@ export interface AgentToolCall {
 }
 
 export type NormalizedHookFields = Pick<AgentHookEvent, 'kind' | 'sessionId'> &
-  Partial<Pick<AgentHookEvent, 'cwd' | 'transcriptPath' | 'leafId' | 'permission' | 'interrupted' | 'conversationReset'>>
+  Partial<Pick<AgentHookEvent, 'cwd' | 'transcriptPath' | 'leafId' | 'permission' | 'interrupted' | 'silent' | 'conversationReset'
+    | 'tool' | 'compacting' | 'compactionError' | 'error'>>
 
 // ---------------------------------------------------------------------------
 // Injection declarations
@@ -141,17 +167,11 @@ export interface AgentHookAgentState {
 }
 
 export interface AgentHookSpec {
-  /**
-   * How a USER INTERRUPT (Esc / Ctrl+C) ends the running turn, the one turn
-   * boundary that is not a normal completion. Each was verified live against
-   * the real CLI.
-   *  - hook: the CLI pushes an event normalize() maps to turn-end (codex's
-   *    Interrupt, opencode's idle status, pi's agent_settled).
-   *  - transcript: no hook fires, but the CLI appends `marker` to its
-   *    transcript; the runtime tails it during a turn and emits the turn-end.
-   * Recovered turn-ends carry `interrupted: true`.
-   */
-  interrupt: { via: 'hook' } | { via: 'transcript'; marker: RegExp }
+  /** The end of a turn some version of the CLI pushes no hook for, read from
+   *  what it appended to its transcript since the turn (or compaction)
+   *  `turnId` started. A hook that does report it comes first or changes
+   *  nothing. */
+  unreportedEnd?(appended: string, turnId: string | undefined): { error: string } | { interrupted: true } | null
   /** The CLI's hooks report it at its prompt as it opens. One that sends none
    *  until its first prompt counts as at its prompt once booted (the status
    *  machine's AGENT_BOOT_MS). */
@@ -198,6 +218,10 @@ export interface AgentHookSpec {
   /** The tool call this payload says is about to run, or null. Change
    *  capture gives a CLI that announces none its whole turn as one span. */
   toolStart?(payload: Record<string, unknown>): AgentToolCall | null
+  /** What a tool call still running has done so far, for a CLI that keeps
+   *  the agents it starts inside a tool call; its store reads it
+   *  (`AgentSessionContext.toolProgress`). Null for any other payload. */
+  toolProgress?(payload: Record<string, unknown>): { sessionId: string; callId: string; details: unknown } | null
   /** The CLI re-announces turn-start while a turn is already running (so a
    *  repeated turn-start without a turn id is the same turn, not a new one). */
   repeatsTurnStart?: boolean
@@ -221,6 +245,25 @@ function permission(detail: unknown): Pick<AgentHookEvent, 'permission'> {
 /** The turn id a payload carries, in any CLI's spelling. */
 function payloadTurnId(p: Record<string, unknown>): string | undefined {
   return str(p.turn_id) ?? str(p.turnId) ?? str(p.promptId) ?? undefined
+}
+
+/** `text` on one line a chat can show. */
+const words = (value: unknown): string | undefined => {
+  const text = str(value)?.trim()
+  return text ? text.slice(0, 300) : undefined
+}
+
+/** The question a question tool asks first, in any CLI's spelling. */
+function question(input: unknown): string {
+  const first = Array.isArray(obj(input).questions) ? obj((obj(input).questions as unknown[])[0]) : {}
+  return str(first.question) ?? 'The agent asks you a question.'
+}
+
+/** The tool of a snake_case payload (claude, codex). */
+const hookTool = (p: Record<string, unknown>, done?: true): Pick<AgentHookEvent, 'tool'> => {
+  const name = str(p.tool_name)
+  const id = str(p.tool_use_id) ?? name
+  return name && id ? { tool: { id, name, ...(done ? { done } : { input: p.tool_input }) } } : {}
 }
 
 /** A reported tool call, `failed` when the CLI marked it so. The CLIs all
@@ -374,7 +417,8 @@ function stripSharedHooksFile(existing: string, events: readonly string[]): Agen
 
 const CLAUDE_EVENTS = [
   'SessionStart', 'UserPromptSubmit', 'PermissionRequest', 'Notification',
-  'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionDenied', 'Stop', 'StopFailure', 'SessionEnd',
+  'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionDenied', 'Stop', 'StopFailure', 'Interrupt',
+  'PreCompact', 'PostCompact', 'SessionEnd',
 ]
 
 /** Claude and Codex subagents inherit the parent's terminal env and post with
@@ -384,11 +428,21 @@ const isChildAgentPayload = (p: Record<string, unknown>): boolean =>
   typeof p.agent_id === 'string' && p.agent_id !== ''
 
 const claudeSpec: AgentHookSpec = {
-  // No hook fires on a user interrupt, but claude appends a user-role message
-  // "[Request interrupted by user]" (also the "…for tool use" variant) to its
-  // transcript when a turn is aborted. Verified live against the CLI.
-  interrupt: { via: 'transcript', marker: /\[Request interrupted by user/ },
   reportsAtLaunch: true,
+  // Claude Code before 2.1.335 has no Interrupt hook: an aborted turn is only
+  // a message of the user's in the transcript ("... for tool use" too).
+  unreportedEnd: (appended) => {
+    for (const line of appended.split('\n')) {
+      if (!line.includes('[Request interrupted by user')) continue
+      let entry: Record<string, unknown>
+      try { entry = obj(JSON.parse(line)) } catch { continue }
+      if (entry.type !== 'user' || entry.isSidechain === true) continue
+      const { content } = obj(entry.message)
+      const said = Array.isArray(content) ? content.map((block) => obj(block).type === 'text' ? str(obj(block).text) : undefined) : [str(content)]
+      if (said.some((text) => text?.startsWith('[Request interrupted by user'))) return { interrupted: true }
+    }
+    return null
+  },
   projectFiles: [
     {
       relPath: '.claude/settings.local.json',
@@ -402,29 +456,43 @@ const claudeSpec: AgentHookSpec = {
     },
   ],
   normalize: (p) => {
-    if (isChildAgentPayload(p)) return null
     const base = {
       sessionId: str(p.session_id),
       cwd: str(p.cwd) ?? undefined,
       transcriptPath: str(p.transcript_path) ?? undefined,
     }
+    // Claude compacts in an agent of its own, whose failure is the only word
+    // of a compaction that failed.
+    if (isChildAgentPayload(p)) {
+      return p.hook_event_name === 'StopFailure'
+        ? { kind: 'activity', ...base, compactionError: words(p.last_assistant_message) ?? words(p.error) ?? 'Compaction failed.' }
+        : null
+    }
     switch (p.hook_event_name) {
       case 'SessionStart': return { kind: 'session-start', ...base }
       case 'UserPromptSubmit': return { kind: 'turn-start', ...base }
-      // PreToolUse is activity, not evidence that approval was granted.
-      case 'PreToolUse': return { kind: 'turn-resume', ...base }
+      // PreToolUse is activity, not evidence that approval was granted. The
+      // two tools that are a question to the person wait from here: their
+      // Notification comes seconds later.
+      case 'PreToolUse':
+        if (p.tool_name === 'AskUserQuestion') return { kind: 'permission-wait', ...base, ...hookTool(p), permission: question(p.tool_input) }
+        if (p.tool_name === 'ExitPlanMode') return { kind: 'permission-wait', ...base, ...hookTool(p), permission: 'The plan is ready for your approval.' }
+        return { kind: 'turn-resume', ...base, ...hookTool(p) }
       // Fires after EVERY executed tool call. This confirms the turn is still
       // active and remains a fallback resume edge for older Claude versions.
       case 'PostToolUse':
       case 'PostToolUseFailure':
-      case 'PermissionDenied': return { kind: 'turn-resume', ...base }
+      case 'PermissionDenied': return { kind: 'turn-resume', ...base, ...hookTool(p, true) }
       case 'Stop': return { kind: 'turn-end', ...base }
-      case 'StopFailure': return { kind: 'turn-end', ...base }
+      case 'StopFailure': return { kind: 'turn-end', ...base, error: words(p.last_assistant_message) ?? words(p.error) ?? 'The request failed.' }
+      case 'Interrupt': return { kind: 'turn-end', ...base, interrupted: true }
+      case 'PreCompact': return { kind: 'activity', ...base, compacting: true }
+      case 'PostCompact': return { kind: 'activity', ...base, compacting: false }
       case 'SessionEnd': return { kind: 'session-end', ...base, ...(p.reason === 'clear' ? { conversationReset: true as const } : {}) }
       // Other hooks may resolve a PermissionRequest automatically.
-      case 'PermissionRequest': return { kind: 'permission-check', ...base, ...permission(p.message) }
-      // This notification confirms a human prompt. Claude applies its own
-      // delay (about six seconds).
+      case 'PermissionRequest': return { kind: 'permission-check', ...base, ...permission(toolRequest(str(p.tool_name), p.tool_input)) }
+      // This notification confirms a human prompt; the request before it said
+      // what for. Claude applies its own delay (about six seconds).
       case 'Notification':
         return p.notification_type === 'permission_prompt'
           ? { kind: 'permission-wait', ...base, ...permission(p.message) }
@@ -458,16 +526,30 @@ const claudeSpec: AgentHookSpec = {
  *  snake_case labels of these same events — a codex quirk the live suite's
  *  trust harness mirrors. */
 const CODEX_EVENTS = [
-  'SessionStart', 'UserPromptSubmit', 'PermissionRequest', 'PreToolUse', 'PostToolUse', 'Stop', 'Interrupt',
+  'SessionStart', 'UserPromptSubmit', 'PermissionRequest', 'PreToolUse', 'PostToolUse', 'PreCompact', 'PostCompact', 'Stop', 'Interrupt',
 ]
 
 const CODEX_HOOK_TIMEOUT = 60
 
 const codexSpec: AgentHookSpec = {
   readsMainCheckout: true,
-  // Current Codex emits Interrupt with the interrupted turn_id. Hook-native on
-  // purpose: its transcript format is explicitly not a stable hook interface.
-  interrupt: { via: 'hook' },
+  // A request that failed ends the turn with no hook (verified live): only the
+  // rollout's `task_complete` carries the error.
+  unreportedEnd: (appended, turnId) => {
+    for (const line of appended.split('\n')) {
+      if (!line.includes('"task_complete"') || !line.includes('"error"')) continue
+      let payload: Record<string, unknown>
+      try { payload = obj(obj(JSON.parse(line)).payload) } catch { continue }
+      if (payload.type !== 'task_complete' || (turnId && payload.turn_id !== turnId)) continue
+      const error = str(obj(payload.error).message)
+      if (!error) continue
+      // The provider's own JSON, as far as it reads as one.
+      let said: unknown
+      try { said = obj(obj(JSON.parse(error)).error).message } catch { /* words as they are */ }
+      return { error: words(said) ?? words(error) ?? 'The request failed.' }
+    }
+    return null
+  },
   reportsAtLaunch: false,
   projectFiles: [
     {
@@ -501,20 +583,25 @@ const codexSpec: AgentHookSpec = {
       case 'SessionStart': return { kind: 'session-start', ...base }
       case 'UserPromptSubmit': return { kind: 'turn-start', ...base }
       case 'Stop': return { kind: 'turn-end', ...base }
-      case 'Interrupt': return { kind: 'turn-end', ...base }
+      case 'Interrupt': return { kind: 'turn-end', ...base, interrupted: true }
+      case 'PreCompact': return { kind: 'activity', ...base, compacting: true }
+      case 'PostCompact': return { kind: 'activity', ...base, compacting: false }
       // Runs BEFORE Codex chooses hooks, automatic review, or the user. The
       // hook's permission_mode describes policy, not the selected reviewer,
       // and Codex exposes no hook for the later human-prompt boundary: the
       // runtime reads its resolved approval config instead.
       case 'PermissionRequest':
-        return { kind: 'permission-check', ...base, ...permission(obj(p.tool_input).command ?? p.tool_name) }
+        return { kind: 'permission-check', ...base, ...permission(toolRequest(str(p.tool_name), p.tool_input)) }
       // Fires after an approval is resolved and immediately before the tool
       // starts. This clears permission-wait while a long-running command is
       // executing instead of leaving the UI blocked until PostToolUse.
-      case 'PreToolUse': return { kind: 'turn-resume', ...base }
+      case 'PreToolUse':
+        return p.tool_name === 'request_user_input'
+          ? { kind: 'permission-wait', ...base, ...hookTool(p), permission: question(p.tool_input) }
+          : { kind: 'turn-resume', ...base, ...hookTool(p) }
       // Fires after EVERY executed tool call. This confirms the turn is still
       // active and remains a fallback resume edge for older Codex versions.
-      case 'PostToolUse': return { kind: 'turn-resume', ...base }
+      case 'PostToolUse': return { kind: 'turn-resume', ...base, ...hookTool(p, true) }
       // SessionEnd never fires (pinned live) — no mapping on purpose.
       default: return null
     }
@@ -546,8 +633,9 @@ const OPENCODE_PLUGIN_SOURCE = `// cate-hook — generated by Cate (agent hook i
 // Inert outside Cate terminals: it no-ops unless the CATE_HOOK_* env vars are set.
 const ENDPOINT = process.env.${CATE_HOOK_ENDPOINT_ENV}
 const TOKEN = process.env.${CATE_HOOK_TOKEN_ENV}
-const TRACKED = new Set(["session.created", "session.status", "permission.asked", "permission.replied", "message.part.updated"])
-const SUBAGENT_SESSIONS = new Set()
+const TRACKED = new Set(["session.created", "session.status", "session.error", "session.compacted", "permission.asked", "permission.replied", "question.asked", "question.replied", "question.rejected", "message.part.updated", "message.updated"])
+/** An agent's sessions started for it, by the one they work for. */
+const SUBAGENT_SESSIONS = new Map()
 async function promptContext(sessionId) {
   try {
     const response = await fetch(ENDPOINT + "/prompt-context", {
@@ -560,6 +648,9 @@ async function promptContext(sessionId) {
 }
 export const CateHookBridge = async () => {
   if (!ENDPOINT || !TOKEN) return {}
+  // One after another: a tool's end must not arrive before its start.
+  let delivery = Promise.resolve()
+  const running = new Set()
   return {
     "experimental.chat.system.transform": async (input, output) => {
       if (SUBAGENT_SESSIONS.has(input.sessionID)) return
@@ -569,41 +660,56 @@ export const CateHookBridge = async () => {
     event: async ({ event }) => {
       if (!event || !TRACKED.has(event.type)) return
       const props = event.properties ?? {}
-      const sessionID = props.sessionID ?? props.part?.sessionID ?? props.info?.id ?? null
+      // Of a message's updates only an abort says something.
+      const aborted = event.type === "message.updated" ? props.info?.error : null
+      if (event.type === "message.updated" && aborted?.name !== "MessageAbortedError") return
+      let sessionID = props.sessionID ?? props.part?.sessionID ?? (aborted ? props.info.sessionID : props.info?.id) ?? null
       if (sessionID && event.type === "session.created" && props.info?.parentID) {
-        SUBAGENT_SESSIONS.add(sessionID)
+        SUBAGENT_SESSIONS.set(sessionID, props.info.parentID)
       }
-      // A tool call that ran. An errored part is also a refused one, so only
-      // completed parts count (a failing command still completes).
-      const toolDone = event.type === "message.part.updated" && props.part?.type === "tool" && props.part.state?.status === "completed"
-      if (event.type === "message.part.updated" && !toolDone) return
-      if (SUBAGENT_SESSIONS.has(sessionID) && !toolDone) return
-      fetch(ENDPOINT + "/hook", {
+      // A tool call that runs (once) or ran, and a compaction that starts. An
+      // errored part is also a refused one.
+      const part = event.type === "message.part.updated" ? props.part : null
+      const status = part?.type === "tool" ? part.state?.status : null
+      const toolDone = status === "completed"
+      const toolEnded = toolDone || status === "error"
+      const toolStarted = status === "running" && !running.has(part.callID)
+      if (toolStarted) running.add(part.callID)
+      if (toolEnded) running.delete(part.callID)
+      if (part && !toolStarted && !toolEnded && part.type !== "compaction") return
+      if (SUBAGENT_SESSIONS.has(sessionID) && !toolDone) {
+        // What it asks the person is the terminal's to answer.
+        if (!/^(permission|question)\\./.test(event.type)) return
+        while (SUBAGENT_SESSIONS.has(sessionID)) sessionID = SUBAGENT_SESSIONS.get(sessionID)
+      }
+      const body = JSON.stringify({
+        agentId: "opencode",
+        terminalId: process.env.${CATE_TERMINAL_ID_ENV} ?? null,
+        pid: process.pid, // in-process: this IS the agent, for presence tracking
+        payload: {
+          type: event.type,
+          sessionID,
+          status: props.status ?? null,
+          directory: props.info?.directory ?? null,
+          permission: props.permission ?? null,
+          metadata: props.metadata ?? null,
+          questions: props.questions ?? null,
+          error: aborted ?? props.error ?? null,
+          ...(part ? { part } : {}),
+        },
+      })
+      delivery = delivery.then(() => fetch(ENDPOINT + "/hook", {
         method: "POST",
         headers: { "content-type": "application/json", authorization: "Bearer " + TOKEN },
-        body: JSON.stringify({
-          agentId: "opencode",
-          terminalId: process.env.${CATE_TERMINAL_ID_ENV} ?? null,
-          pid: process.pid, // in-process: this IS the agent, for presence tracking
-          payload: {
-            type: event.type,
-            sessionID,
-            status: props.status ?? null,
-            directory: props.info?.directory ?? null,
-            permission: props.permission ?? null,
-            metadata: props.metadata ?? null,
-            ...(toolDone ? { part: props.part } : {}),
-          },
-        }),
-      }).catch(() => {})
+        signal: AbortSignal.timeout(3000),
+        body,
+      })).catch(() => {})
     },
   }
 }
 `
 
 const opencodeSpec: AgentHookSpec = {
-  // Interrupt (Ctrl+C) returns session.status to idle → turn-end.
-  interrupt: { via: 'hook' },
   reportsAtLaunch: false,
   projectFiles: [
     {
@@ -623,9 +729,32 @@ const opencodeSpec: AgentHookSpec = {
       case 'session.created': return { kind: 'session-start', ...base }
       case 'session.status':
         // session.status is OpenCode's canonical busy/idle lifecycle event.
-        if ((p.status as { type?: unknown } | null)?.type === 'busy') return { kind: 'turn-start', ...base }
-        return (p.status as { type?: unknown } | null)?.type === 'idle' ? { kind: 'turn-end', ...base } : null
-      case 'permission.asked': return { kind: 'permission-wait', ...base, ...permission(obj(p.metadata).command) }
+        if (obj(p.status).type === 'busy') return { kind: 'turn-start', ...base }
+        // Its retries (`retry`) are part of the turn: the other CLIs report none.
+        return obj(p.status).type === 'idle' ? { kind: 'turn-end', ...base } : null
+      // Said before the session goes idle. An abort is the person's interrupt.
+      // Not every abort brings one: its message always says it.
+      case 'message.updated':
+        return obj(p.error).name === 'MessageAbortedError' ? { kind: 'activity', ...base, interrupted: true } : null
+      case 'session.error': {
+        const error = obj(p.error)
+        return error.name === 'MessageAbortedError'
+          ? { kind: 'activity', ...base, interrupted: true }
+          : { kind: 'activity', ...base, error: words(obj(error.data).message) ?? words(error.name) ?? 'The request failed.' }
+      }
+      case 'session.compacted': return { kind: 'activity', ...base, compacting: false }
+      case 'message.part.updated': {
+        const part = obj(p.part)
+        // The session goes busy only after this part: the turn starts with it.
+        if (part.type === 'compaction') return { kind: 'turn-start', ...base, compacting: true }
+        const id = str(part.callID), name = str(part.tool), state = obj(part.state)
+        if (part.type !== 'tool' || !id || !name) return null
+        return { kind: 'activity', ...base, tool: { id, name, ...(state.status === 'running' ? { input: state.input } : { done: true as const }) } }
+      }
+      case 'question.asked': return { kind: 'permission-wait', ...base, permission: question(p) }
+      case 'question.replied':
+      case 'question.rejected': return { kind: 'turn-resume', ...base }
+      case 'permission.asked': return { kind: 'permission-wait', ...base, ...permission(toolRequest(str(p.permission), p.metadata)) }
       // The user answered the permission prompt. Even a "reject" reply keeps
       // the turn in flight (the model receives the denial, produces text, and
       // idles), so every reply maps to turn-resume — the later turn-end
@@ -663,11 +792,18 @@ export default function (pi) {
   const token = process.env.CATE_HOOK_TOKEN
   const terminalId = process.env.CATE_TERMINAL_ID
   if (!endpoint || !token || !terminalId) return
+  // An agent this one started runs as a Pi of its own under it: it reports
+  // the tools it ran, and never takes the terminal's session.
+  const root = process.env.CATE_PI_ROOT
+  const started = root !== undefined && root !== String(process.pid)
+  if (!started) process.env.CATE_PI_ROOT = String(process.pid)
   const headers = { "content-type": "application/json", authorization: "Bearer " + token }
   let delivery = Promise.resolve()
   let turnId
   let running = false
   const calls = new Map()
+  const progress = new Map()
+  let failure
   function post(event, ctx, extra = {}) {
     const payload = { type: event.type, sessionId: ctx.sessionManager.getSessionId(), cwd: ctx.cwd,
       transcriptPath: ctx.sessionManager.getSessionFile(), leafId: running ? undefined : ctx.sessionManager.getLeafId(), turnId, reason: event.reason, ...extra }
@@ -675,6 +811,39 @@ export default function (pi) {
       signal: AbortSignal.timeout(3000), body: JSON.stringify({ agentId: "pi", terminalId, pid: process.pid, payload }) })).catch(() => {})
     return delivery
   }
+  pi.on("tool_execution_start", (event, ctx) => {
+    calls.set(event.toolCallId, event.args)
+    return post(event, ctx, { toolName: event.toolName, toolCallId: event.toolCallId, input: event.args })
+  })
+  pi.on("tool_execution_end", (event, ctx) => {
+    const input = calls.get(event.toolCallId)
+    calls.delete(event.toolCallId)
+    clearTimeout(progress.get(event.toolCallId)?.timer)
+    progress.delete(event.toolCallId)
+    return post(event, ctx, { toolName: event.toolName, toolCallId: event.toolCallId, input,
+      result: event.result, isError: event.isError, executed: typeof event.durationMs === "number" })
+  })
+  if (started) return
+  // The agents a subagent call runs, at most once a second and their words
+  // alone: Pi writes them to the session only when the call ends.
+  pi.on("tool_execution_update", (event, ctx) => {
+    if (event.toolName !== "subagent") return
+    const results = event.partialResult?.details?.results
+    if (!Array.isArray(results)) return
+    const own = progress.get(event.toolCallId) ?? {}
+    progress.set(event.toolCallId, own)
+    own.results = results
+    own.timer ??= setTimeout(() => {
+      own.timer = undefined
+      const words = (content) => (Array.isArray(content) ? content : []).filter((block) => block?.type === "text")
+      post({ type: "tool_execution_update" }, ctx, { toolCallId: event.toolCallId, details: { results: own.results.map((result) => ({
+        agent: result.agent, task: result.task, exitCode: result.exitCode, stopReason: result.stopReason,
+        messages: (result.messages ?? []).filter((message) => message.role === "assistant")
+          .map((message) => ({ role: message.role, timestamp: message.timestamp, content: words(message.content) }))
+          .filter((message) => message.content.length > 0),
+      })) } })
+    }, 1000)
+  })
   pi.on("session_start", (event, ctx) => post(event, ctx))
   pi.on("session_shutdown", (event, ctx) => post(event, ctx))
   pi.on("session_tree", (event, ctx) => post(event, ctx))
@@ -690,9 +859,14 @@ export default function (pi) {
       if (context) return { message: { customType: "cate-context", content: context, display: false } }
     } catch {}
   })
+  pi.on("agent_end", (event) => {
+    const last = event.messages.findLast((message) => message.role === "assistant")
+    failure = last?.stopReason === "error" ? last.errorMessage || "The request failed." : undefined
+  })
   pi.on("agent_settled", async (event, ctx) => {
     running = false
-    await post(event, ctx, { aborted: event.aborted })
+    await post(event, ctx, { aborted: event.aborted, error: failure })
+    failure = undefined
     turnId = undefined
   })
   pi.on("session_before_compact", async (event, ctx) => {
@@ -701,25 +875,17 @@ export default function (pi) {
   })
   const compactFinished = async (event, ctx) => {
     if (event.reason === "manual") running = false
-    await post(event, ctx)
+    await post(event, ctx, { aborted: event.aborted, error: event.aborted ? undefined : event.errorMessage })
     if (event.reason === "manual") turnId = undefined
   }
   pi.on("session_compact", compactFinished)
   pi.on("session_compact_failed", compactFinished)
   pi.on("ui_prompt_start", (event, ctx) => post(event, ctx, { title: event.title }))
   pi.on("ui_prompt_end", (event, ctx) => post(event, ctx, { idle: ctx.isIdle() }))
-  pi.on("tool_execution_start", (event) => { calls.set(event.toolCallId, event.args) })
-  pi.on("tool_execution_end", (event, ctx) => {
-    const input = calls.get(event.toolCallId)
-    calls.delete(event.toolCallId)
-    return post(event, ctx, { toolName: event.toolName, toolCallId: event.toolCallId, input,
-      result: event.result, isError: event.isError, executed: typeof event.durationMs === "number" })
-  })
 }
 `
 
 const piSpec: AgentHookSpec = {
-  interrupt: { via: 'hook' },
   reportsAtLaunch: true,
   projectFiles: [{
     relPath: '.pi/extensions/cate-hook.ts',
@@ -735,13 +901,18 @@ const piSpec: AgentHookSpec = {
       case 'session_start': case 'session_info_changed': return { ...base, kind: 'session-start' }
       // Reload replaces the extension runtime, not the persisted conversation.
       case 'session_shutdown': return p.reason === 'reload' ? null : { ...base, kind: 'session-end' }
-      case 'before_agent_start': case 'session_before_compact': return { ...base, kind: 'turn-start' }
-      case 'agent_settled': return { ...base, kind: 'turn-end', ...(p.aborted === true ? { interrupted: true as const } : {}) }
+      case 'before_agent_start': return { ...base, kind: 'turn-start' }
+      case 'session_before_compact': return { ...base, kind: 'turn-start', compacting: true }
+      case 'agent_settled': return { ...base, kind: 'turn-end', ...(p.aborted === true ? { interrupted: true as const } : words(p.error) ? { error: words(p.error) } : {}) }
       case 'session_compact': case 'session_compact_failed': return p.reason === 'manual'
-        ? { ...base, kind: 'turn-end', interrupted: true } : { ...base, kind: 'turn-resume' }
-      case 'ui_prompt_start': return { ...base, kind: 'permission-wait', permission: str(p.title) ?? 'Pi is waiting for your response.' }
-      case 'ui_prompt_end': return p.idle === true ? { ...base, kind: 'turn-end', interrupted: true } : { ...base, kind: 'turn-resume' }
-      case 'tool_execution_end': return { ...base, kind: 'turn-resume' }
+        ? { ...base, kind: 'turn-end', compacting: false, ...(p.aborted === true ? { interrupted: true as const } : words(p.error) ? { error: words(p.error) } : {}) }
+        : { ...base, kind: 'turn-resume', compacting: false }
+      case 'ui_prompt_start': return { ...base, kind: 'permission-wait', permission: str(p.title) ?? 'The agent asks you a question.' }
+      case 'ui_prompt_end': return p.idle === true ? { ...base, kind: 'turn-end', silent: true } : { ...base, kind: 'turn-resume' }
+      case 'tool_execution_start': return str(p.toolCallId) && str(p.toolName)
+        ? { ...base, kind: 'activity', tool: { id: str(p.toolCallId)!, name: str(p.toolName)!, input: p.input } } : null
+      case 'tool_execution_end': return { ...base, kind: 'turn-resume', ...(str(p.toolCallId) && str(p.toolName)
+        ? { tool: { id: str(p.toolCallId)!, name: str(p.toolName)!, done: true as const } } : {}) }
       default: return null
     }
   },
@@ -750,6 +921,10 @@ const piSpec: AgentHookSpec = {
     callId: str(p.toolCallId) ?? undefined, cwd: str(p.cwd) ?? undefined,
     ...(p.isError === true ? { failed: true as const } : {}),
   } : null,
+  toolProgress: (p) => {
+    const sessionId = str(p.sessionId), callId = str(p.toolCallId)
+    return p.type === 'tool_execution_update' && sessionId && callId ? { sessionId, callId, details: p.details } : null
+  },
 }
 
 export const AGENT_HOOK_SPECS: Record<AgentId, AgentHookSpec> = {

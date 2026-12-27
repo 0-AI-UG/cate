@@ -15,6 +15,7 @@ import type { MobileCanvas, MobileConnection, MobileConnectionAction, MobileCore
 import type { MobileClient } from './boot'
 import type { MobileAgents } from './agents'
 import type { MobileLinks } from './links'
+import type { MobileSpots } from './spotRequest'
 import { CONTEXT_MODES, relationFieldsOf, relationsOf } from './relations'
 import type { MobileComputers } from './computers'
 import type { MobileThreads } from './threads'
@@ -111,12 +112,13 @@ export interface StateParts {
   agents: MobileAgents
   computers: MobileComputers
   links: MobileLinks
+  spots: MobileSpots
   threads: MobileThreads
   appearance: MobileAppearance
 }
 
 export function snapshotOf(client: MobileClient, parts: StateParts): MobileCoreState {
-  const { agents, computers, links, threads, appearance } = parts
+  const { agents, computers, links, spots, threads, appearance } = parts
   const theme = appearance.theme()
   const { machines, entries } = client.machines.getSnapshot()
   const workspaces: MobileWorkspace[] = entries
@@ -151,6 +153,7 @@ export function snapshotOf(client: MobileClient, parts: StateParts): MobileCoreS
     trustPrompt: trustStore.current(),
     linkOpenTarget: client.settings.get('linkOpenTarget'),
     linkPrompt: links.prompt(),
+    spotRequest: spots.request(),
     theme: mobileThemeOf(theme),
     contextModes: CONTEXT_MODES,
   }
@@ -200,6 +203,7 @@ export function watchState(client: MobileClient, parts: StateParts, onChange: ()
     parts.agents.subscribe(schedule),
     parts.computers.subscribe(schedule),
     parts.links.subscribe(schedule),
+    parts.spots.subscribe(schedule),
     parts.threads.subscribe(schedule),
     parts.appearance.subscribe(schedule),
     client.settings.subscribe(schedule),

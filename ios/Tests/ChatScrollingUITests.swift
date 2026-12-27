@@ -29,6 +29,27 @@ final class ChatScrollingUITests: XCTestCase {
     }
 
     @MainActor
+    func testOpeningStepsLeavesTheirRowInPlaceAndClosingComesBack() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--chat-scroll-fixture", "--chat-media-fixture"]
+        app.launch()
+        let steps = app.buttons.matching(NSPredicate(format: "label CONTAINS '12 steps'")).firstMatch
+        XCTAssertTrue(steps.waitForExistence(timeout: 15))
+        let reply = app.staticTexts["The header overlaps the list."]
+        XCTAssertTrue(reply.waitForExistence(timeout: 5))
+        let row = steps.frame.minY
+        let below = reply.frame.minY
+        steps.tap()
+        XCTAssertTrue(app.staticTexts["npm run check-1"].waitForExistence(timeout: 5))
+        XCTAssertEqual(steps.frame.minY, row, accuracy: 1, "Opening the steps moved their row")
+        steps.tap()
+        expectation(for: NSPredicate { _, _ in abs(reply.frame.minY - below) <= 1 }, evaluatedWith: nil)
+        waitForExpectations(timeout: 5)
+        XCTAssertEqual(steps.frame.minY, row, accuracy: 1, "Closing the steps moved their row")
+    }
+
+    @MainActor
     func testKeyboardKeepsNewestMessageVisible() {
         continueAfterFailure = false
         let app = XCUIApplication()

@@ -7,6 +7,19 @@ import type { createHookMockProvider } from './hookMockProvider'
 // Read once: a test may replace the environment before it sets up the CLI.
 const OPENCODE_DEPENDENCIES = process.env.CATE_OPENCODE_HOOK_DEPS
 
+/** Where this fixture's CLI keeps the sessions Cate reads (it moves them off
+ *  the real home through each CLI's own env): the path under a home the
+ *  production store reader looks at, and where they are; null where the CLI
+ *  keeps the real home's. */
+export function relocatedStore(agentId: AgentId, env: Record<string, string>): [string, string] | null {
+  switch (agentId) {
+    case 'claude-code': return ['.claude/projects', path.join(env.CLAUDE_CONFIG_DIR, 'projects')]
+    case 'codex': return ['.codex/sessions', path.join(env.CODEX_HOME, 'sessions')]
+    case 'pi': return ['.pi/agent/sessions', path.join(env.PI_CODING_AGENT_DIR, 'sessions')]
+    case 'opencode': return ['.local/share/opencode', path.join(env.XDG_DATA_HOME, 'opencode')]
+  }
+}
+
 export const HOOK_SMOKE_PROMPT = 'Reply with only the number 41872 plus one. Do not use any tools.'
 
 export function cleanHookEnv(): Record<string, string> {

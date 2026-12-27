@@ -3,7 +3,8 @@
 // reads the agent's session store, which a CLI writes a message at a time),
 // so the chat paces what it shows:
 // - One slot at the end of the chat says what the agent does: thinking, the
-//   step it last completed, or that it is stopping. The slot always takes its
+//   tool it runs, that it compacts, or that it is stopping; after a
+//   turn, how it ended when it did not just finish. The slot always takes its
 //   room, so nothing moves when it shows or goes; what it says crossfades.
 //   Once shown it stays a moment (no flash), a step shows long enough to be
 //   read, and a newer one skips those in between.
@@ -16,9 +17,10 @@ import SwiftUI
 
 /// What the chat's last slot says.
 enum TailContent: Hashable {
-    /// Starting, sending, working without a step yet.
-    case waiting
-    /// The step the agent last completed.
+    /// Thinking, or what else it does without a tool: starting, sending,
+    /// compacting.
+    case waiting(String = "Thinking")
+    /// The tool the agent runs.
     case step(String)
     /// Stopping the agent's turn.
     case stopping
@@ -85,8 +87,8 @@ private struct TailLine: View {
 
     var body: some View {
         switch content {
-        case .waiting:
-            ShimmerText(text: "Thinking").font(.subheadline)
+        case .waiting(let text):
+            ShimmerText(text: text).font(.subheadline).lineLimit(2)
         case .step(let step):
             ShimmerText(text: step).font(.subheadline).lineLimit(1)
         case .stopping:

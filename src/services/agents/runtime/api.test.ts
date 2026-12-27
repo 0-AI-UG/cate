@@ -25,7 +25,7 @@ function fakeTerminals() {
       const session = states.get(panelId)?.session
       return session ? { session, messages: [{ role: 'user' as const, text: 'hello' }] } : null
     }),
-    conversationStamp: async () => null,
+    conversationStamp: async () => null, subagents: async () => [], image: async () => null,
     onStep: () => () => {},
     onConversationReset: () => () => {},
     notePromptsPending: () => {},

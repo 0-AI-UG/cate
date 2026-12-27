@@ -1,3 +1,4 @@
+import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   agentStep,
@@ -8,9 +9,11 @@ import {
   type AgentConversationMessage,
   type AgentStatus,
   type AgentStep,
+  type AgentSubagent,
   type PanelAgentState,
 } from '../contract'
 import { createAgentConversations } from './conversations'
+import { withReplyFiles } from './files'
 import type { AgentTerminals } from './core'
 import { createAgentPanels } from './panels'
 import { createAgentPrompts } from './prompts'
@@ -25,6 +28,7 @@ function setup() {
   const stepListeners = new Set<(panelId: string, step: AgentStep) => void>()
   let messages: AgentConversationMessage[] = []
   let stamp = 'a'
+  let subagents: AgentSubagent[] = []
   const conversation = vi.fn(async (): Promise<{ session: typeof session; messages: AgentConversationMessage[] } | null> => ({ session, messages: [...messages] }))
   const terminals: AgentTerminals = {
     state: (panelId) => states.get(panelId) ?? null,
@@ -33,6 +37,8 @@ function setup() {
     interrupt: async () => ({ ok: true }),
     conversation,
     conversationStamp: async () => stamp,
+    subagents: async () => subagents,
+    image: async (_panelId, id) => ({ type: 'image/png', data: id }),
     onChange: (listener) => { listeners.add(listener); return () => { listeners.delete(listener) } },
     onStep: (listener) => { stepListeners.add(listener); return () => { stepListeners.delete(listener) } },
     onConversationReset: (listener) => { resetListeners.add(listener); return () => { resetListeners.delete(listener) } },
@@ -58,7 +64,8 @@ function setup() {
     states.delete('p1')
     for (const listener of listeners) listener('p1')
   }
-  return { panels, terminals, prompts, conversation, setStatus, write, step, remove, reset }
+  const start = (next: AgentSubagent[]) => { subagents = next }
+  return { panels, terminals, prompts, conversation, setStatus, write, step, remove, reset, start }
 }
 
 describe('agent conversations', () => {
@@ -268,6 +275,54 @@ describe('agent conversations', () => {
     expect(seen.at(-1)?.steps).toEqual([])
     conversations.dispose()
   })
+
+  it('shows an attached image on the message its prompt became, and serves only images it shows', async () => {
+    const { panels, terminals, prompts, setStatus, write } = setup()
+    vi.spyOn(terminals, 'send').mockImplementation(() => new Promise(() => {}))
+    setStatus('waitingForInput')
+    const conversations = createAgentConversations({ panels, terminals, prompts, presentMs: 100, settleMs: [] })
+    const seen: AgentConversation[] = []
+    conversations.watch('p1', (next) => seen.push(next))
+    await vi.advanceTimersByTimeAsync(0)
+    const createdAt = new Date().toISOString()
+    prompts.send('p1', 'look', ['/data/shot.png', '/data/notes.txt'])
+    write([{ role: 'user', text: 'look', createdAt }, { role: 'user', text: 'pasted', createdAt, files: ['uuid#0'] }])
+    await vi.advanceTimersByTimeAsync(100)
+    expect(seen.at(-1)?.messages.map((message) => message.files)).toEqual([['/data/shot.png'], ['uuid#0']])
+
+    expect(await conversations.preview('p1', 'uuid#0')).toEqual({ type: 'image/png', data: 'uuid#0' })
+    expect(await conversations.preview('p1', 'other#0')).toBeNull()
+    expect(await conversations.preview('p1', '/etc/secret.png')).toBeNull()
+    conversations.dispose()
+  })
+
+  it('previews the files a reply shows or links, relative to the checkout, and leaves web ones and code', () => {
+    const [message] = withReplyFiles([{ role: 'assistant', text: 'See ![a](out/a%20b.png) ![b](/tmp/b.jpg) ![c](https://x.test/c.png) [d](docs/notes.md#top) [e](src/main.ts) [f](https://x.test/i.html)' }], '/repo')
+    expect(message.files).toEqual([path.resolve('/repo/out/a b.png'), '/tmp/b.jpg', path.resolve('/repo/docs/notes.md')])
+  })
+
+  it('follows the agents an agent started while it waits, and the chat of one until it finished', async () => {
+    const { panels, terminals, prompts, conversation, setStatus, start } = setup()
+    const child: AgentSubagent = { id: 'c1', title: 'Look around', startedAt: '2026-01-01T00:00:00.000Z', finished: false }
+    start([child])
+    setStatus('waitingForInput')
+    conversation.mockResolvedValue({ session, messages: [{ role: 'user', text: 'task' }] })
+    const conversations = createAgentConversations({ panels, terminals, prompts, settleMs: [] })
+    const seen: AgentConversation[] = []
+    const chat: AgentConversation[] = []
+    conversations.watch('p1', (next) => seen.push(next))
+    conversations.watch('p1', (next) => chat.push(next), 'c1')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(seen.at(-1)?.subagents).toEqual([child])
+    expect(conversation).toHaveBeenCalledWith('p1', expect.anything(), 'c1')
+    expect(chat.at(-1)).toMatchObject({ status: 'running', messages: [{ role: 'user', text: 'task' }] })
+
+    start([{ ...child, finished: true }])
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(seen.at(-1)?.subagents?.[0].finished).toBe(true)
+    expect(chat.at(-1)?.status).toBe('finished')
+    conversations.dispose()
+  })
 })
 
 describe('conversation changes', () => {
@@ -290,6 +345,15 @@ describe('conversation changes', () => {
     expect(applyAgentConversationChange(base, change)).toEqual(next)
   })
 
+  it('carries images and subagents', () => {
+    const next: AgentConversation = {
+      ...base,
+      messages: [{ role: 'user', text: 'a', files: ['/a.png'] }, base.messages[1]],
+      subagents: [{ id: 'c', title: 'Look', startedAt: 't', finished: false }],
+    }
+    expect(applyAgentConversationChange(base, diffAgentConversation(base, next)!)).toEqual(next)
+  })
+
   it('is null for the same conversation, and truncates a shorter one', () => {
     expect(diffAgentConversation(base, { ...base, messages: [...base.messages] })).toBeNull()
     expect(diffAgentConversation(base, { ...base, messages: base.messages.slice(0, 1) })).toEqual({ from: 1, messages: [] })
@@ -306,8 +370,8 @@ describe('conversation changes', () => {
 describe('agent steps', () => {
   it('reads what a tool call worked on from any CLI\'s input the same way', () => {
     expect(agentStep({ name: 'Bash', input: { command: 'npm test\nmore' } }, 't')).toEqual({ tool: 'Bash', subject: 'npm test', at: 't' })
-    expect(agentStep({ name: 'shell', input: { command: ['git', 'status'] } }, 't')).toEqual({ tool: 'shell', subject: 'git status', at: 't' })
-    expect(agentStep({ name: 'read_file', input: { filePath: '/repo/a.ts' } }, 't')).toEqual({ tool: 'read_file', subject: '/repo/a.ts', at: 't' })
+    expect(agentStep({ name: 'shell', input: { command: ['git', 'status'] } }, 't')).toEqual({ tool: 'Bash', subject: 'git status', at: 't' })
+    expect(agentStep({ name: 'read_file', input: { filePath: '/repo/a.ts' } }, 't')).toEqual({ tool: 'Read', subject: '/repo/a.ts', at: 't' })
     expect(agentStep({ name: ' ', input: 42 }, 't')).toEqual({ tool: 'Tool', at: 't' })
     expect(agentStep({ name: 'Grep', input: { pattern: 'x'.repeat(300) } }, 't').subject).toHaveLength(160)
   })

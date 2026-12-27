@@ -21,7 +21,7 @@ import { useBufferText, useTextContent } from './bufferText'
 import { CodeEditor, revealLine } from './CodeEditor'
 import { ConflictBanner, type ConflictAction } from './ConflictBanner'
 import { confirmUnsaved, save, saveAs } from './editorActions'
-import { useEditorFont } from './editorSettings'
+import { CODE_FONT } from '../../kernel/codeFont'
 import { MarkdownPreview } from './MarkdownPreview'
 import { MergeView } from './MergeView'
 import { NavigationSidebar } from './NavigationSidebar'
@@ -34,7 +34,7 @@ type Reveal = { line: number; column?: number | null }
 
 export default function EditorView({ workspaceId, panelId, record, send: sendOp, snapshot, visible, focused }: PanelViewProps<EditorSnapshot, EditorOp>) {
   const send = sendOp as (op: EditorOp) => Promise<unknown>
-  const font = useEditorFont()
+  const font = CODE_FONT
   const fileViews = useFileViewsHost()
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null)
   const pendingReveal = useRef<Reveal | null>(null)

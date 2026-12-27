@@ -172,7 +172,7 @@ export function createPromptContext(deps: PromptContextDeps): PromptContext {
       return messages?.length
         ? {
             heading: `From ${agent.name} in ${reference}, its conversation:`,
-            parts: messages.map(({ role, text }) => `${role === 'user' ? 'User' : agent.name}: ${text}`),
+            parts: messages.filter(({ text }) => text).map(({ role, text }) => `${role === 'user' ? 'User' : agent.name}: ${text}`),
             keep: 'end',
             rest: `cate agent read ${panel.id}`,
           }

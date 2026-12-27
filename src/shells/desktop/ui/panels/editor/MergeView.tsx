@@ -8,13 +8,13 @@ import { errorMessage } from '@kernel/interaction'
 import { fsClient } from '@workspace/files/client'
 import { useTextContent } from './bufferText'
 import { CATE_MONACO_THEME, detectLanguage, monaco } from './monacoSetup'
-import type { EditorFont } from './editorSettings'
+import type { CodeFont } from '../../kernel/codeFont'
 
 export function MergeView({ workspaceId, filePath, text, font }: {
   workspaceId: string
   filePath: string
   text: Y.Text | null
-  font: EditorFont
+  font: CodeFont
 }) {
   const containerRef = useRef<HTMLDivElement>(null)
   const modelsRef = useRef<{ original: monaco.editor.ITextModel; modified: monaco.editor.ITextModel } | null>(null)

@@ -1,7 +1,40 @@
 import { createReadStream } from 'node:fs'
-import { readdir, stat } from 'node:fs/promises'
+import { open, readdir, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
+import type { AgentFilePreview } from '../../contract'
+
+/** A `data:` URL's image. */
+export function dataUrlImage(url: unknown): AgentFilePreview | null {
+  const match = typeof url === 'string' ? /^data:(image\/[\w.+-]+);base64,/.exec(url) : null
+  return match ? { type: match[1], data: (url as string).slice(match[0].length) } : null
+}
+
+/** The last complete JSON records of a JSONL file, newest last, from at most
+ *  `bytes` of its end: enough to tell how a session ended. */
+export async function lastJsonlRecords(file: string, bytes = 64 * 1024): Promise<Record<string, unknown>[]> {
+  const handle = await open(file, 'r').catch(() => null)
+  if (!handle) return []
+  try {
+    const { size } = await handle.stat()
+    const start = Math.max(0, size - bytes)
+    const buffer = Buffer.alloc(size - start)
+    await handle.read(buffer, 0, buffer.length, start)
+    const lines = buffer.toString('utf8').split('\n')
+    // Cut into: not a whole record.
+    if (start > 0) lines.shift()
+    return lines.flatMap((line): Record<string, unknown>[] => {
+      try {
+        const record = object(JSON.parse(line))
+        return record ? [record] : []
+      } catch { return [] }
+    })
+  } catch {
+    return []
+  } finally {
+    await handle.close().catch(() => undefined)
+  }
+}
 
 /** A session id safe to use as a path segment. */
 export const SAFE_SESSION_ID = /^[A-Za-z0-9_-]+$/

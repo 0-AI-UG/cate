@@ -1175,6 +1175,7 @@ describe('terminal agentTerminals over the terminal service', () => {
     const exits: Array<(e: { exitCode: number }) => void> = []
     const pty: PtyProcess = {
       pid: 4242,
+      process: 'sh',
       onData: () => {},
       onExit: (listener) => { exits.push(listener) },
       write: () => {},

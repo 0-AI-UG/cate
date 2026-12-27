@@ -12,11 +12,12 @@
 import type { PowerState, KeepAwakeDuration } from '@runtime/power/contract'
 import type { PushStatus } from '@runtime/push/contract'
 import type { FolderListing } from '@runtime/workspaces/contract'
-import type { AgentHooksIssue, AgentId, AgentPhase, AgentStatus, AgentStep, AgentTypeInfo, ChangedLines } from '@services/agents/contract'
+import type { AgentActivity, AgentFilePreview, AgentHooksIssue, AgentId, AgentPhase, AgentStatus, AgentStep, AgentSubagent, AgentTypeInfo, ChangedLines } from '@services/agents/contract'
 import type { BrowserCredentialSuggestion, BrowserCredentialFill, BrowserCredentialSaveInput, BrowserCredentialSaveDisposition, BrowserCredentialSaveResult, LinkOpenTarget } from '@services/browser/contract'
-import type { Point } from '@workspace/canvas/contract'
-import type { RelationEnd } from '@workspace/document/contract'
+import type { Point, RegionGrowth } from '@workspace/canvas/contract'
+import type { PlacementSubject, RelationEnd } from '@workspace/document/contract'
 import type { RelationContextMode } from '@workspace/relations/contract'
+import type { TerminalHolder } from '@services/terminal/contract'
 
 export interface MobileAppInfo {
   /** The device's name, sent in `hello` and shown in pairing lists. */
@@ -110,9 +111,11 @@ export type MobileStreamEvent =
 /** What a terminal view is told: `size` is the PTY's grid, which the view
  *  draws (before the screen, and on every change); `reset` clears the screen; `output` is bytes (base64; UTF-8 may
  *  split between chunks); `state` is the panel's PTY state as the view shows
- *  it. */
+ *  it; `held` is the device whose size the PTY has while it is not this
+ *  view's, or null. */
 export type MobileTerminalEvent =
   | { terminalId: string; kind: 'size'; cols: number; rows: number }
+  | { terminalId: string; kind: 'held'; by: TerminalHolder | null }
   | { terminalId: string; kind: 'reset' }
   | { terminalId: string; kind: 'output'; data: string }
   | { terminalId: string; kind: 'state'; status: 'starting' | 'running' | 'exited' | 'failed'; text: string | null }
@@ -287,6 +290,22 @@ export interface MobileCanvasSkill {
   rect: MobileCanvasRect
 }
 
+/** The skills a workspace has, to pick from. */
+export interface MobileSkills {
+  /** Skills need a trusted workspace. */
+  trusted: boolean
+  skills: MobileSkill[]
+}
+
+export interface MobileSkill {
+  /** What it is placed and given by. */
+  name: string
+  title: string
+  description: string
+  /** The asked for agent is given it. */
+  given: boolean
+}
+
 /** An agent a panel hosts, as the agents home and the session show it. */
 export interface MobileAgent {
   panelId: string
@@ -451,6 +470,10 @@ export interface MobileCoreState {
   /** A tapped web link waiting for the person to say where it opens; the
    *  app asks and answers `links.answer`. Null when nothing asks. */
   linkPrompt: { url: string } | null
+  /** A panel another one opens, waiting for the person to pick its spot; the
+   *  app shows the canvas's map and answers `canvas.answerSpot`. Null when
+   *  nothing asks. */
+  spotRequest: MobileSpotRequest | null
   /** Live: follows the theme settings and the app's appearance
    *  (`app.setAppearance`). */
   theme: MobileTheme
@@ -493,8 +516,12 @@ export interface MobileChat {
    *  withdrawn. */
   failed: MobileOutgoingPrompt[]
   /** The turn in progress, from the prompt going out until the agent ended
-   *  it, with the step it last completed; null between turns. */
-  turn: { step: AgentStep | null } | null
+   *  it; null between turns. `starting`: the agent is not up yet; `sending`:
+   *  it has not taken the prompt yet; `working`: it is at it. */
+  turn: { state: 'starting' | 'sending' | 'working' } | null
+  /** In a turn, what the agent does beyond thinking (a tool it runs, a
+   *  compaction, a retry); after one, how it ended when not just done. */
+  activity: AgentActivity | null
   items: MobileChatItem[]
 }
 
@@ -503,11 +530,13 @@ export interface MobileChat {
 export type MobileChatItem =
   /** The person's prompt; `sent` false while it is on its way (the
    *  runtime is sending it) and the conversation does not show it yet. */
-  | { kind: 'prompt'; id: string; text: string; sent: boolean }
-  | { kind: 'reply'; id: string; text: string; createdAt?: string }
+  | { kind: 'prompt'; id: string; text: string; sent: boolean; files?: string[] }
+  | { kind: 'reply'; id: string; text: string; createdAt?: string; files?: string[] }
   /** Steps the agent took; a ghost stands for steps from before the runtime
    *  kept them. */
   | { kind: 'steps'; id: string; steps: AgentStep[]; ghost: boolean }
+  /** Agents the agent started; the chat of each is watched with its id. */
+  | { kind: 'subagents'; id: string; subagents: AgentSubagent[] }
 
 /** A file a search found (`search.files`). */
 export interface MobileFileMatch {
@@ -523,19 +552,42 @@ export interface MobileFileMatch {
  *  (`cate.agent.types`). */
 export type MobileAgentChoice = AgentTypeInfo
 
-/** Where a new panel goes: on the canvas a canvas panel shows, exactly at
- *  `spot` (a planned one, `canvas.plan`), else centred near `point` (canvas
+/** Where a new panel goes: on the canvas a canvas panel shows, at the `spot`
+ *  the person picked (`canvas.plan`), else centred near `point` (canvas
  *  coordinates) at its type's default size, else where there is room. A
  *  create without a placement goes to the dock. */
 export interface MobilePlacement {
   canvasPanelId: string
   point?: { x: number; y: number }
-  spot?: MobileCanvasRect
+  spot?: MobileSpot
+  /** The person took the area suggested around the spot. */
+  takeArea?: boolean
 }
 
-/** How a new panel gets its spot (`planPlacement`): straight to `place`, or
+/** A new panel that asks for its spot (`spotRequest`). */
+export interface MobileSpotRequest {
+  id: string
+  workspaceId: string
+  canvasPanelId: string
+  panelType: string
+  label: string
+  icon: string
+  /** The panel opening it, which it goes beside. */
+  sourcePanelId?: string
+}
+
+/** A spot something new can take, as the app draws it and hands it back. */
+export interface MobileSpot {
+  rect: MobileCanvasRect
+  /** How full areas grow to hold it. */
+  grows?: RegionGrowth
+  /** The area suggested around it. */
+  area?: MobileCanvasRect
+}
+
+/** How something new gets its spot (`planPlacement`): straight to `place`, or
  *  the person picks one of `pick`, best first. */
-export type MobilePlacementPlan = { place: MobileCanvasRect } | { pick: MobileCanvasRect[] }
+export type MobilePlacementPlan = { place: MobileSpot } | { pick: MobileSpot[] }
 
 /** A rect in canvas coordinates: its top-left and size. */
 export interface MobileCanvasRect {
@@ -611,9 +663,14 @@ export interface MobileCoreMethods {
   'terminal.open': { params: { terminalId: string; workspaceId: string; panelId: string }; result: null }
   /** Keystrokes, exactly as typed. */
   'terminal.input': { params: { terminalId: string; data: string }; result: null }
-  /** Sizes the PTY to `cols` x `rows`, the grid the view holds, so it shows
-   *  it whole. The PTY's size changes only through a fit (from any client). */
+  /** The grid that fits the view: the PTY takes it while no other screen
+   *  holds it. */
   'terminal.fit': { params: { terminalId: string; cols: number; rows: number }; result: null }
+  /** Whether the person is looking at the view. One they are not holds no
+   *  PTY's size. */
+  'terminal.show': { params: { terminalId: string; shown: boolean }; result: null }
+  /** The person uses the terminal here: the PTY takes the view's grid. */
+  'terminal.take': { params: { terminalId: string }; result: null }
   'terminal.close': { params: { terminalId: string }; result: null }
   /** A link the person tapped in the terminal (an OSC 8 hyperlink's URI): a
    *  file opens in Cate, a web URL where `linkOpenTarget` says (asking with
@@ -622,9 +679,10 @@ export interface MobileCoreMethods {
   /** A link the person tapped in rendered markdown (a file's preview, an
    *  agent's reply), opened like a terminal's from `panelId` (a new panel is
    *  placed from it); a relative
-   *  `href` names a file relative to the markdown file `filePath`. False
-   *  when it opens nothing (an anchor, another scheme, a cancelled question). */
-  'links.open': { params: { workspaceId: string; panelId?: string; href: string; filePath?: string }; result: boolean }
+   *  `href` names a file relative to the markdown file `filePath`. Answers
+   *  with the panel it opened in; null when it opens in none (the system
+   *  browser, an anchor, another scheme, a cancelled question). */
+  'links.open': { params: { workspaceId: string; panelId?: string; href: string; filePath?: string }; result: string | null }
   /** The answer to `linkPrompt`: where the link opens, remembered as
    *  `linkOpenTarget`. */
   'links.answer': { params: { choice: 'cate' | 'external' | 'cancel' }; result: null }
@@ -696,7 +754,13 @@ export interface MobileCoreMethods {
   /** Follows a panel's agent conversation as `chat` events for `viewId`
    *  until `agents.unwatch`; `pending` is a new agent's first prompt, on its
    *  way with the agent. */
-  'agents.watch': { params: { viewId: string; workspaceId: string; panelId: string; pending?: string }; result: null }
+  'agents.watch': { params: { viewId: string; workspaceId: string; panelId: string; subagentId?: string; pending?: string }; result: null }
+  /** A file an item of a watched chat carries (`files`, a step's `file`), to
+   *  preview; null when it cannot be shown. */
+  'agents.preview': { params: { workspaceId: string; panelId: string; subagentId?: string; id: string }; result: AgentFilePreview | null }
+  /** Opens such a file where files open, reusing a panel showing it; answers
+   *  with the panel, or null. */
+  'agents.openFile': { params: { workspaceId: string; panelId: string; subagentId?: string; id: string }; result: string | null }
   'agents.unwatch': { params: { viewId: string }; result: null }
   /** Adds earlier items to the chat `viewId` shows: a `chat` event from 0. */
   'agents.more': { params: { viewId: string }; result: null }
@@ -751,17 +815,24 @@ export interface MobileCoreMethods {
   /** Moves a canvas node to `origin` (canvas coordinates), keeping its
    *  size; false when the op failed. */
   'canvas.moveNode': { params: { workspaceId: string; canvasId: string; nodeId: string; origin: { x: number; y: number } }; result: boolean }
-  /** Where a new panel of `type` goes on the canvas a canvas panel shows,
-   *  planned as on every client (`planPlacement`) for the part of it on
-   *  screen (`visible`, empty when nothing is drawn). Null without that
-   *  canvas. */
+  /** Where a new `subject` (a panel, a note, an area) goes on the canvas a
+   *  canvas panel shows, planned as on every client for the part of it on
+   *  screen (`visible`, empty when nothing is drawn), beside
+   *  `sourcePanelId` when a panel opens it. Null without that canvas. */
   'canvas.plan': {
-    params: { workspaceId: string; canvasPanelId: string; type: string; visible: MobileCanvasRect }
+    params: { workspaceId: string; canvasPanelId: string; subject: PlacementSubject; visible: MobileCanvasRect; sourcePanelId?: string }
     result: MobilePlacementPlan | null
   }
-  /** Adds a note centred on `center`, written by this device's person; its
-   *  id, or null. */
-  'canvas.addNote': { params: { workspaceId: string; canvasId: string; center: Point; text: string }; result: string | null }
+  /** The spot at `point`, for placing anywhere instead. */
+  'canvas.freeSpot': {
+    params: { workspaceId: string; canvasPanelId: string; subject: PlacementSubject; point: Point; sourcePanelId?: string }
+    result: MobileSpot | null
+  }
+  /** The answer to `spotRequest`; null opens nothing. */
+  'canvas.answerSpot': { params: { id: string; spot: MobileSpot | null }; result: null }
+  /** Adds a note at the picked `placement`, written by this device's person;
+   *  its id, or null. */
+  'canvas.addNote': { params: { workspaceId: string; placement: MobilePlacement; text: string }; result: string | null }
   /** Changes a note: its text, its color (null clears it) or, with
    *  `origin`, where it sits. False when the op failed. */
   'canvas.updateNote': { params: { workspaceId: string; canvasId: string; noteId: string; text?: string; origin?: Point }; result: boolean }
@@ -771,19 +842,28 @@ export interface MobileCoreMethods {
   /** Changes a skill on a canvas: its color (null clears it) or, with
    *  `origin`, where it sits. False when the op failed. */
   'canvas.updateSkill': { params: { workspaceId: string; canvasId: string; skillId: string; origin?: Point }; result: boolean }
+  /** Puts one of the workspace's skills on a canvas, centred on `center`. */
+  'canvas.addSkill': { params: { workspaceId: string; canvasId: string; name: string; center: Point }; result: boolean }
   /** Takes a skill, or a list of them, off the canvas; they stay installed. */
   'canvas.removeSkill': { params: { workspaceId: string; canvasId: string; skillId: string }; result: boolean }
-  /** Adds an area centred on `center`, or around the nodes `around`; its
-   *  id, or null. */
-  'canvas.addArea': { params: { workspaceId: string; canvasId: string; center: Point; around?: string[] }; result: string | null }
-  /** Renames, recolors (null clears) or binds (null unbinds) an area. */
-  'canvas.updateArea': { params: { workspaceId: string; canvasId: string; areaId: string; title?: string; worktreeId?: string | null }; result: boolean }
+  /** Adds an area at the picked `placement`; its id, or null. */
+  'canvas.addArea': { params: { workspaceId: string; placement: MobilePlacement }; result: string | null }
+  /** Renames, resizes, recolors (null clears) or binds (null unbinds) an
+   *  area. What it holds stays where it is. */
+  'canvas.updateArea': { params: { workspaceId: string; canvasId: string; areaId: string; title?: string; worktreeId?: string | null; rect?: MobileCanvasRect }; result: boolean }
   /** Moves an area to `origin` with what it holds, as one undo step. */
   'canvas.moveArea': { params: { workspaceId: string; canvasId: string; areaId: string; origin: Point }; result: boolean }
   /** Removes an area, with `contents` what is in it too (`holds`): its panels
    *  close as `panel.remove` does, so the core may ask (`app.confirm`). False
    *  when a panel stays, and with it everything. */
   'canvas.removeArea': { params: { workspaceId: string; canvasId: string; areaId: string; contents: boolean }; result: boolean }
+  /** The workspace's skills by name; with `panelId`, which of them that agent
+   *  is given. Null when the computer does not answer. */
+  'skills.list': { params: { workspaceId: string; panelId?: string }; result: MobileSkills | null }
+  /** Gives an agent a skill, as a skill dropped on it on the desktop: beside
+   *  it on its canvas, connected. True when it has it already; false when it
+   *  could not, as for an agent on no canvas. */
+  'agents.addSkill': { params: { workspaceId: string; panelId: string; name: string }; result: boolean }
   /** Opens the area's recorded edits in a new review (`openAreaChanges`);
    *  its panel id, or null. */
   'canvas.reviewArea': { params: { workspaceId: string; areaId: string }; result: string | null }

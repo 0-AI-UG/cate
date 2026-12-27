@@ -11,7 +11,11 @@ export interface DeviceInfo {
    *  device (`cate serve`). Checked against the handshake on network
    *  transports; the local socket's door is the machine's user. */
   publicKey: string
+  /** What the person holds, so others can draw it. Absent: a computer. */
+  kind?: DeviceKind
 }
+
+export type DeviceKind = 'computer' | 'phone'
 
 /** Hello payload of a client. Fixed for the channel. */
 export interface ClientHello {

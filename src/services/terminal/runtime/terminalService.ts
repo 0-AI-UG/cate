@@ -1,7 +1,8 @@
 // The terminal service: PTYs in the runtime, each with a headless screen that
 // any number of viewers attach to. Output fans out to every viewer as a flow
 // controlled byte stream; input from any viewer goes to the same PTY; the PTY
-// takes the grid the last `fit` asked for, and every viewer is told its size. Activity
+// takes the grid of the viewer that holds it (see `fit`), and every viewer is told
+// its size. Activity
 // and cwd are scanned here and published as statuses. Everything that
 // runs a process asks `trust.requireTrusted()` first.
 
@@ -12,7 +13,7 @@ import type { Logger } from '@kernel/log/contract'
 import type { SliceValues } from '@kernel/settings/contract'
 import type {
   AttachEnd,
-  AttachParams,
+  AttachParams, TerminalHolder,
   AttachEvent,
   FitParams,
   LaunchIntent,
@@ -59,6 +60,8 @@ export const TERMINAL_LINK_ENV: Readonly<Record<string, string>> = { FORCE_HYPER
 
 export interface PtyProcess {
   readonly pid: number
+  /** The name of the program in the PTY's foreground. */
+  readonly process: string
   onData(listener: (data: string) => void): unknown
   onExit(listener: (e: { exitCode: number; signal?: number }) => void): unknown
   write(data: string): void
@@ -132,8 +135,8 @@ export interface TerminalService {
   fit(params: FitParams): void
   /** A viewer went off screen or came back; only one on screen counts as watching. */
   show(id: string, viewer: string, shown: boolean): void
-  /** Returns the detach function. */
-  attach(params: AttachParams, sink: ViewerSink): () => void
+  /** Returns the detach function. `screen` is the device, for the others. */
+  attach(params: AttachParams, sink: ViewerSink, screen?: TerminalHolder): () => void
   kill(id: string): void
   close(id: string): void
   cwd(id: string): Promise<string | null>
@@ -178,6 +181,7 @@ const SHELL_SCREEN_RESET = '\x1b[?1049l\x1b[!p\x1b>\x1b[?1000l\x1b[?1002l\x1b[?1
 interface Viewer {
   id: string
   sink: ViewerSink
+  screen: TerminalHolder
   /** The last `size` event sent, so each change is sent once. */
   told: string
   /** On screen at its client, not kept ready behind another workspace or tab. */
@@ -197,6 +201,8 @@ interface Term {
   screen: HeadlessScreen
   log: TerminalLog | null
   viewers: Map<string, Viewer>
+  /** The viewer the PTY is sized for, while it is on screen. */
+  holder: Viewer | null
   activity: TerminalActivity
   cwd: string | null
   pauses: Set<string>
@@ -319,19 +325,36 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
     } catch { /* pty gone */ }
   }
 
-  /** Tells every viewer the PTY's size, each change once. */
+  /** The PTY's size and who holds it, as `viewer` is told. */
+  const sizeFor = (term: Term, viewer: Viewer) => ({
+    cols: term.screen.cols,
+    rows: term.screen.rows,
+    holder: term.holder && term.holder !== viewer ? term.holder.screen : null,
+    mine: term.holder === viewer,
+  })
+
+  /** Tells every viewer the PTY's size and holder, each change once. */
   const tellSize = (term: Term): void => {
-    const told = `${term.screen.cols}x${term.screen.rows}`
     for (const v of term.viewers.values()) {
+      const size = sizeFor(term, v)
+      const told = JSON.stringify(size)
       if (v.told === told) continue
       v.told = told
-      v.sink.emit({ kind: 'size', cols: term.screen.cols, rows: term.screen.rows })
+      v.sink.emit({ kind: 'size', ...size })
     }
+  }
+
+  /** A viewer that left or went off screen holds nothing. */
+  const release = (term: Term, viewer: Viewer): void => {
+    if (term.holder !== viewer) return
+    term.holder = null
+    tellSize(term)
   }
 
   const dropViewer = (term: Term, viewer: Viewer): void => {
     if (term.viewers.get(viewer.id) !== viewer) return
     term.viewers.delete(viewer.id)
+    release(term, viewer)
     if (viewer.lagTimer) clearTimeout(viewer.lagTimer)
     setPaused(term, `viewer:${viewer.id}`, false)
     syncTimers()
@@ -588,6 +611,7 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
         screen: new HeadlessScreen(params.cols, params.rows, TERMINAL_SCROLLBACK),
         log: null,
         viewers: new Map(),
+        holder: null,
         activity: { type: 'idle' },
         cwd,
         pauses: new Set(),
@@ -635,7 +659,12 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
     fit(params) {
       const term = get(params.id)
       if (!validSize(params.cols) || !validSize(params.rows)) throw new RpcError('rejected', 'Invalid terminal size')
-      if (!term.alive) return
+      const viewer = term.viewers.get(params.viewer)
+      if (!term.alive || !viewer) return
+      // Unless the person asks for it, a screen gets the size only while no
+      // other screen holds it.
+      if (!params.take && (!viewer.shown || (term.holder && term.holder !== viewer))) return
+      term.holder = viewer
       if (params.cols !== term.screen.cols || params.rows !== term.screen.rows) {
         term.screen.resize(params.cols, params.rows)
         try { term.pty.resize(params.cols, params.rows) } catch { /* pty gone */ }
@@ -644,15 +673,19 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
     },
 
     show(id, viewerId, shown) {
-      const viewer = terms.get(id)?.viewers.get(viewerId)
-      if (viewer) viewer.shown = shown === true
+      const term = terms.get(id)
+      const viewer = term?.viewers.get(viewerId)
+      if (!term || !viewer) return
+      viewer.shown = shown === true
+      if (!viewer.shown) release(term, viewer)
     },
 
-    attach(params, sink) {
+    attach(params, sink, screen = { name: 'another screen', kind: 'computer' }) {
       const term = get(params.id)
       const viewer: Viewer = {
         id: `v${++viewerSeq}`,
         sink,
+        screen,
         told: '',
         shown: true,
         decoder: new TextDecoder(),
@@ -668,7 +701,8 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
       // all synchronous, so nothing falls between.
       const scrollback = Number.isInteger(params.scrollback) && params.scrollback! >= 0 ? params.scrollback : undefined
       const capture = term.screen.capture(scrollback)
-      sink.emit({ kind: 'screen', viewer: viewer.id, data: capture.screen, cols: capture.cols, rows: capture.rows })
+      const { holder, mine } = sizeFor(term, viewer)
+      sink.emit({ kind: 'screen', viewer: viewer.id, data: capture.screen, cols: capture.cols, rows: capture.rows, holder, mine })
       for (const chunk of capture.pending) sink.bytes(encoder.encode(chunk))
       if (!term.alive) {
         sink.emit({ kind: 'exit', code: term.exitCode ?? 0 })

@@ -13,7 +13,7 @@ describe('agentStepOf', () => {
   it('names a step by the checkout files an edit touched, relative to it', () => {
     dir = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), 'cate-steps-')))
     const patch = `*** Begin Patch\n*** Update File: ${path.join(dir, 'a.ts')}\n@@\n-a\n+b\n*** Add File: b.ts\n+c\n*** End Patch`
-    expect(agentStepOf(call('apply_patch', { command: patch }), dir, 't')).toEqual({ tool: 'apply_patch', subject: 'a.ts, b.ts', at: 't' })
+    expect(agentStepOf(call('apply_patch', { command: patch }), dir, 't')).toEqual({ tool: 'Edit', subject: 'a.ts, b.ts', at: 't' })
   })
 
   it('puts a path in the checkout relative to it, and leaves one outside as it is', () => {
@@ -22,5 +22,14 @@ describe('agentStepOf', () => {
     expect(agentStepOf(call('Read', { file_path: '/etc/hosts' }), dir, 't').subject).toBe('/etc/hosts')
     expect(agentStepOf(call('Bash', { command: 'ls -la' }), dir, 't').subject).toBe('ls -la')
     expect(agentStepOf(call('Read', { file_path: path.join(dir, 'a.ts') }), null, 't').subject).toBe(path.join(dir, 'a.ts'))
+  })
+
+  it('carries what a chat previews: an image it read, a page or text it edited, none it only read', () => {
+    dir = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), 'cate-steps-')))
+    expect(agentStepOf(call('Read', { file_path: 'out/shot.png' }), dir, 't')).toMatchObject({ subject: 'out/shot.png', file: path.join(dir, 'out', 'shot.png') })
+    expect(agentStepOf(call('Read', { file_path: 'a.ts' }), dir, 't')).not.toHaveProperty('file')
+    expect(agentStepOf(call('Read', { file_path: 'plan.md' }), dir, 't')).not.toHaveProperty('file')
+    const patch = '*** Begin Patch\n*** Add File: a.ts\n+a\n*** Add File: docs/plan.md\n+b\n*** End Patch'
+    expect(agentStepOf(call('apply_patch', { command: patch }), dir, 't').file).toBe(path.join(dir, 'docs', 'plan.md'))
   })
 })

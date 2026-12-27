@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { AGENT_HOOK_SPECS, normalizeAgentHookPayload } from '../contract'
 import { createAgentStatusMachine } from './status'
 
@@ -44,4 +44,47 @@ test('closing an extension dialog opened while idle returns Pi to its normal pro
   expect(status.canReceivePrompt('pty')).toBe(true)
   expect(status.status('pty')).toBe('waitingForInput')
   expect(AGENT_HOOK_SPECS.pi.toolCall({ type: 'tool_execution_end', toolName: 'bash', executed: false })).toBeNull()
+})
+
+type Handler = (event: Record<string, unknown>, ctx: unknown) => unknown
+
+/** Runs Cate's Pi extension as Pi loads it; answers with its handlers. */
+async function loadExtension(): Promise<Map<string, Handler>> {
+  const source = AGENT_HOOK_SPECS.pi.projectFiles![0].build(null, {} as never)!
+  const module = await import(`data:text/javascript,${encodeURIComponent(`${source}\n// ${Math.random()}`)}`) as { default(pi: unknown): void }
+  const handlers = new Map<string, Handler>()
+  module.default({ on: (type: string, handler: Handler) => handlers.set(type, handler) })
+  return handlers
+}
+const ctx = { cwd: '/repo', sessionManager: { getSessionId: () => 's', getSessionFile: () => '/s.jsonl', getLeafId: () => 'l' } }
+
+beforeEach(() => {
+  for (const [name, value] of [['CATE_HOOK_ENDPOINT', 'http://x'], ['CATE_HOOK_TOKEN', 't'], ['CATE_TERMINAL_ID', 'pty']]) vi.stubEnv(name, value)
+})
+afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.useRealTimers(); delete process.env.CATE_PI_ROOT })
+
+test('a Pi started by another reports its tools but never takes the terminal, and a reload of the first one still does', async () => {
+  expect([...(await loadExtension()).keys()]).toContain('session_start')
+  expect([...(await loadExtension()).keys()]).toContain('session_start')
+  vi.stubEnv('CATE_PI_ROOT', '1')
+  expect([...(await loadExtension()).keys()].sort()).toEqual(['tool_execution_end', 'tool_execution_start'])
+})
+
+test('reports what running subagents said at most once a second, their words alone', async () => {
+  vi.useFakeTimers()
+  const posted: Record<string, unknown>[] = []
+  vi.stubGlobal('fetch', async (_url: string, { body }: { body: string }) => { posted.push(JSON.parse(body).payload); return { ok: true } })
+  const update = (await loadExtension()).get('tool_execution_update')!
+  const result = (text: string) => ({ agent: 'a', task: 'One', exitCode: -1, messages: [
+    { role: 'toolResult', content: [{ type: 'text', text: 'long output' }] },
+    { role: 'assistant', content: [{ type: 'thinking', thinking: 'hm' }, { type: 'text', text }] },
+  ] })
+  for (const text of ['Ha', 'Half']) update({ toolName: 'subagent', toolCallId: 'c', partialResult: { details: { results: [result(text)] } } }, ctx)
+  update({ toolName: 'bash', toolCallId: 'b', partialResult: {} }, ctx)
+  await vi.advanceTimersByTimeAsync(1_000)
+  expect(posted).toHaveLength(1)
+  expect(AGENT_HOOK_SPECS.pi.toolProgress!(posted[0])).toEqual({ sessionId: 's', callId: 'c', details: { results: [
+    { agent: 'a', task: 'One', exitCode: -1, messages: [{ role: 'assistant', content: [{ type: 'text', text: 'Half' }] }] },
+  ] } })
+  expect(normalizeAgentHookPayload('pi', 'pty', posted[0])).toBeNull()
 })

@@ -41,6 +41,20 @@ enum MarkdownMathTests {
         precondition(!MarkdownMath.isDisplayBlock("```tex\nx^2\n```"))
         precondition(!MarkdownMath.isDisplayBlock("Before $$x^2$$"))
         precondition(!MarkdownMath.isDisplayBlock("$$x$$ and $$y$$"))
-        print("Passed \(cases.count) normalization cases, 5 block-splitting cases and display-block checks")
+        let prose = ["Plain text.", "Two\nlines", "**Bold** first, `code` and [a link](https://a.b)", "*Slanted* start", "-5 degrees", "2024 was fine", "3.5 is a number", "[a link](x) first", "`code` first"]
+        for text in prose { precondition(MarkdownBlocks.isProse(text), "prose: \(text.debugDescription)") }
+        let other = ["# Title", "- item", "* item", "+ item", "1. item", "2) item", "Before:\n- item", "> quote", "| a | b |", "```\ncode\n```", "~~~\ncode\n~~~",
+                     "Title\n===", "Title\n---", "***", "---", "-", "$x$ is math", "![image](a.png)", "a <br> b", "hard  \nbreak", "hard\\\nbreak", "[a]: https://a.b", "text\n    indented"]
+        for text in other { precondition(!MarkdownBlocks.isProse(text), "not prose: \(text.debugDescription)") }
+        let fences: [(String, String?, String?)] = [
+            ("```swift\nlet a = 1\n\nlet b\n```", "swift", "let a = 1\n\nlet b"), ("```\nplain\n```", "", "plain"), ("```js\nstill com", "js", "still com"),
+            ("````md\n```\ninner\n```\n````", "md", "```\ninner\n```"), ("```", "", ""),
+            ("```js\na\n```\nText after", nil, nil), ("`code` in text", nil, nil), ("Text", nil, nil),
+        ]
+        for (block, language, text) in fences {
+            let code = MarkdownBlocks.code(block)
+            precondition(code?.language == language && code?.text == text, "code: \(block.debugDescription)")
+        }
+        print("Passed \(cases.count) normalization cases, \(prose.count + other.count) prose cases, 5 block-splitting cases and display-block checks")
     }
 }

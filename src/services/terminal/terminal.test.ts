@@ -6,12 +6,12 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Terminal } from '@xterm/headless'
-import { createMemoryPortPair, isRpcError, RpcError, type ChannelEvent } from '@kernel/rpc/contract'
+import { createMemoryPortPair, isRpcError, RpcError, type ChannelEvent, type DeviceInfo } from '@kernel/rpc/contract'
 import { RpcServer } from '@kernel/rpc/runtime'
 import { RpcClient, createCapabilityProxy } from '@kernel/rpc/client'
 import { createLogger } from '@kernel/log/contract'
 import { createLifecycleBus } from '@kernel/lifecycle/contract'
-import { processCapability, applyStatusChange, type TerminalStatuses, type TerminalStatusChange } from './contract'
+import { processCapability, applyStatusChange, type TerminalHolder, type TerminalStatuses, type TerminalStatusChange } from './contract'
 import {
   createCateCliRuntime,
   createTerminalService,
@@ -27,6 +27,7 @@ import { bindTerminal, type TerminalBinding } from './client'
 class FakePty implements PtyProcess {
   static nextPid = 1000
   readonly pid = FakePty.nextPid++
+  readonly process = 'zsh'
   written: string[] = []
   sizes: Array<[number, number]> = []
   paused = false
@@ -90,10 +91,10 @@ function setup(overrides: Partial<TerminalServiceDeps> = {}) {
   const server = new RpcServer({ version: '1.0.0', lifecycle: createLifecycleBus() })
   server.register(processCapability, processCapabilityImpl(service))
   let clients = 0
-  const connect = async () => {
+  const connect = async (device: DeviceInfo = { name: 'test', publicKey: 'fp' }) => {
     const client = new RpcClient({
       version: '1.0.0',
-      identity: { client: { clientId: `c${++clients}`, device: { name: 'test', publicKey: 'fp' }, features: [] } },
+      identity: { client: { clientId: `c${++clients}`, device, features: [] } },
     })
     const [serverPort, clientPort] = createMemoryPortPair()
     server.serve(serverPort)
@@ -125,7 +126,8 @@ describe('terminal service', () => {
     const { service, ptys } = setup()
     const first = await service.spawn({ cols: 80, rows: 24, panelId: 'p1', launch: { kind: 'command', params: { executable: 'agent', args: ['task'] } } })
     expect(first.command).toBe(true)
-    service.fit({ id: first.id, cols: 100, rows: 30 })
+    const unbind = service.attach({ id: first.id }, { emit: (event) => { if (event.kind === 'screen') service.fit({ id: first.id, viewer: event.viewer, cols: 100, rows: 30 }) }, bytes: () => true, drain: async () => {}, onInput: () => {}, end: () => {} })
+    unbind()
     ptys[0].emit('agent failed\r\n\x1b[?1049h\x1b[?1000h\x1b[?2004hTUI')
     ptys[0].exit(1)
     const second = await service.spawn({ cols: 80, rows: 24, panelId: 'p1', continueFrom: first.id })
@@ -236,35 +238,114 @@ describe('terminal service', () => {
     vb.binding.dispose()
   })
 
-  it('sizes the PTY only on a fit, and tells every viewer', async () => {
-    const { ptys, connect } = setup()
-    const a = await connect()
-    const b = await connect()
-    const { id } = await a.spawn({ cols: 80, rows: 24 })
-    const va = await viewer(a, id, 100, 30)
-    let size = { cols: 0, rows: 0 }
-    const termB = new Terminal({ cols: 120, rows: 20, allowProposedApi: true })
-    const vb = bindTerminal({ terminal: termB, process: b, id, onSize: (next) => { size = next } })
-    // Attaching keeps the PTY's grid, whatever the viewer's.
-    await until(() => size.cols === 80)
-    expect(size).toEqual({ cols: 80, rows: 24 })
-    expect(ptys[0].sizes).toEqual([])
-    // A fit from any viewer gives the PTY its grid, whole.
-    va.binding.fit({ cols: 100, rows: 30 })
-    await until(() => size.cols === 100)
-    expect(ptys[0].sizes.at(-1)).toEqual([100, 30])
-    expect(size).toEqual({ cols: 100, rows: 30 })
-    vb.fit({ cols: 60, rows: 20 })
-    await until(() => ptys[0].sizes.at(-1)?.[0] === 60)
-    expect(ptys[0].sizes.at(-1)).toEqual([60, 20])
-    // Leaving resizes nothing.
-    const fits = ptys[0].sizes.length
-    vb.dispose()
-    va.binding.fit({ cols: 90, rows: 25 })
-    await until(() => ptys[0].sizes.at(-1)?.[0] === 90)
-    expect(ptys[0].sizes.length).toBe(fits + 1)
-    await expect(a.fit({ id, cols: 0, rows: 25 })).rejects.toThrow()
-    va.binding.dispose()
+  describe('one size for several screens', () => {
+    /** Two screens of different sizes on one PTY, as the views see it. */
+    async function screens() {
+      const context = setup()
+      const id = (await (await context.connect()).spawn({ cols: 80, rows: 24 })).id
+      const open = async (device?: DeviceInfo) => {
+        const state = { size: '', heldBy: null as TerminalHolder | null }
+        const term = new Terminal({ cols: 80, rows: 24, allowProposedApi: true })
+        const binding = bindTerminal({
+          terminal: term, process: await context.connect(device), id,
+          onSize: ({ cols, rows }) => { state.size = `${cols}x${rows}` },
+          onHeld: (holder) => { state.heldBy = holder },
+        })
+        await until(() => binding.viewer !== null)
+        const want = (cols: number, rows: number) => binding.want({ cols, rows })
+        return { state, binding, want }
+      }
+      const sizes = () => context.ptys[0].sizes.map(([cols, rows]) => `${cols}x${rows}`)
+      /** Everything sent before this has been served: one connection keeps its order. */
+      const probe = await context.connect()
+      const settle = async () => { for (let i = 0; i < 3; i++) await probe.read({ id }) }
+      return { ...context, id, open, sizes, settle }
+    }
+
+    it('names the holding device and says whether it is a phone', async () => {
+      const { open } = await screens()
+      const phone = await open({ name: 'Pocket', publicKey: 'fp2', kind: 'phone' })
+      phone.want(46, 70)
+      await until(() => phone.state.size === '46x70')
+      const desk = await open({ name: 'Desk', publicKey: 'fp3' })
+      desk.want(100, 30)
+      await until(() => desk.state.heldBy !== null)
+      expect(desk.state.heldBy).toEqual({ name: 'Pocket', kind: 'phone' })
+    })
+
+    it('gives a screen alone on it the size it wants', async () => {
+      const { open, sizes, settle } = await screens()
+      const desk = await open()
+      desk.want(100, 30)
+      await until(() => desk.state.size === '100x30')
+      expect(sizes()).toEqual(['100x30'])
+    })
+
+    it('leaves it with the screen that holds it, and tells the other who has it', async () => {
+      const { open, sizes, settle } = await screens()
+      const desk = await open()
+      desk.want(100, 30)
+      await until(() => desk.state.size === '100x30')
+      const phone = await open()
+      phone.want(46, 70)
+      await until(() => phone.state.heldBy !== null)
+      await settle()
+      expect(sizes()).toEqual(['100x30'])
+      expect(desk.state.heldBy).toBeNull()
+    })
+
+    it('moves it only when the person takes it, and the screen left behind does not take it back', async () => {
+      const { open, sizes, settle } = await screens()
+      const desk = await open()
+      desk.want(100, 30)
+      await until(() => desk.state.size === '100x30')
+      const phone = await open()
+      phone.want(46, 70)
+      await until(() => phone.state.heldBy !== null)
+      phone.binding.take()
+      await until(() => desk.state.heldBy !== null && phone.state.heldBy === null)
+      await settle()
+      expect(sizes()).toEqual(['100x30', '46x70'])
+    })
+
+    it('never gets in the way of two screens of the same size', async () => {
+      const { open, sizes, settle } = await screens()
+      const desk = await open()
+      desk.want(100, 30)
+      const other = await open()
+      other.want(100, 30)
+      await until(() => other.state.size === '100x30')
+      await settle()
+      expect([desk.state.heldBy, other.state.heldBy]).toEqual([null, null])
+      // Their shared panel resized: both want the new grid and one gives it.
+      desk.want(120, 40)
+      other.want(120, 40)
+      await until(() => desk.state.size === '120x40' && other.state.size === '120x40')
+      await until(() => desk.state.heldBy === null && other.state.heldBy === null)
+      expect(sizes()).toEqual(['100x30', '120x40'])
+    })
+
+    it('goes back to the screen still looking once the holder leaves or hides', async () => {
+      const { open, sizes, settle } = await screens()
+      const desk = await open()
+      desk.want(100, 30)
+      await until(() => desk.state.size === '100x30')
+      const phone = await open()
+      phone.want(46, 70)
+      await until(() => phone.state.heldBy !== null)
+      desk.binding.show(false)
+      await until(() => phone.state.size === '46x70' && phone.state.heldBy === null)
+      desk.binding.show(true)
+      await until(() => desk.state.heldBy !== null)
+      phone.binding.dispose()
+      await until(() => desk.state.size === '100x30' && desk.state.heldBy === null)
+      expect(sizes()).toEqual(['100x30', '46x70', '100x30'])
+    })
+
+    it('rejects a size no terminal has', async () => {
+      const { service, id } = await screens()
+      expect(() => service.fit({ id, viewer: 'v0', cols: 0, rows: 25 })).toThrow()
+    })
   })
 
   it('applies env contributors at spawn, including the cate CLI', async () => {

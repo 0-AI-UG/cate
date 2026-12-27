@@ -46,6 +46,22 @@ describe('chat timeline', () => {
     expect(timeline.update(chat('waitingForInput', []))).toMatchObject({ items: [], turn: null })
   })
 
+  it('shows subagents in the turn they started in, and images under a reply instead of their Markdown', () => {
+    const subagent = (id: string, second: number) => ({ id, title: id, startedAt: at(second), finished: true })
+    const items = createChatTimeline().update(chat('waitingForInput', [
+      user('go', 1),
+      { ...reply('Done.\n\n![shot](out/a.png)', 5), files: ['/repo/out/a.png'] },
+      reply('See ![web](https://x.test/a.png)', 6),
+    ], { subagents: [subagent('one', 2), subagent('two', 3), subagent('late', 9)] })).items
+    expect(items).toEqual([
+      { kind: 'prompt', id: 'm0', text: 'go', sent: true },
+      { kind: 'subagents', id: 'a1', subagents: [subagent('one', 2), subagent('two', 3)] },
+      { kind: 'reply', id: 'm1', text: 'Done.', createdAt: at(5), files: ['/repo/out/a.png'] },
+      { kind: 'reply', id: 'm2', text: 'See ![web](https://x.test/a.png)', createdAt: at(6) },
+      { kind: 'subagents', id: 'a3', subagents: [subagent('late', 9)] },
+    ])
+  })
+
   it('keeps reply timestamps so delayed history is not animated as new output', () => {
     const timeline = createChatTimeline()
     timeline.update(chat('notRunning', []))
@@ -57,7 +73,7 @@ describe('chat timeline', () => {
     expect(createChatTimeline().update(null)).toMatchObject({ loaded: false, turn: null, items: [], queued: [], failed: [] })
     const timeline = createChatTimeline('go')
     expect(timeline.update(null)).toMatchObject({
-      loaded: false, turn: { step: null }, items: [{ kind: 'prompt', id: 'm0', text: 'go', sent: false }],
+      loaded: false, turn: { state: 'starting' }, items: [{ kind: 'prompt', id: 'm0', text: 'go', sent: false }],
     })
     // Until the conversation has a prompt of the person's, whatever its text.
     expect(timeline.update(chat('running', [])).items).toEqual([{ kind: 'prompt', id: 'm0', text: 'go', sent: false }])
@@ -70,7 +86,7 @@ describe('chat timeline', () => {
     timeline.update(chat('waitingForInput', history))
     const sending = timeline.update(chat('waitingForInput', history, { prompts: [prompt('a', 'fix it', 'sending')] }))
     expect(sending.items.at(-1)).toEqual({ kind: 'prompt', id: 'm2', text: 'fix it', sent: false })
-    expect(sending.turn).toEqual({ step: null })
+    expect(sending.turn).toEqual({ state: 'sending' })
 
     // Taken: the runtime let go of it before the store shows it; it stays.
     expect(timeline.update(chat('running', history)).items.at(-1)).toEqual({ kind: 'prompt', id: 'm2', text: 'fix it', sent: false })
@@ -78,7 +94,7 @@ describe('chat timeline', () => {
     // The store shows it, as the agent wrote it: the same item, sent.
     const shown = timeline.update(chat('running', [...history, user('[Image #1] fix it', 3)]))
     expect(shown.items.at(-1)).toEqual({ kind: 'prompt', id: 'm2', text: '[Image #1] fix it', sent: true })
-    expect(shown.turn).toEqual({ step: null })
+    expect(shown.turn).toEqual({ state: 'working' })
 
     const done = timeline.update(chat('waitingForInput', [...history, user('fix it', 3), reply('Fixed.', 9)]))
     expect(done.turn).toBeNull()
@@ -106,17 +122,23 @@ describe('chat timeline', () => {
     expect(failed.queued).toEqual([{ id: 'b', text: 'See the attached files.' }, { id: 'c', text: 'then' }])
   })
 
-  it('shows the running turn\'s last step at its end as what the agent does', () => {
+  it('shows the running turn\'s steps at its end, and the running tool as what the agent does', () => {
     const timeline = createChatTimeline()
     const view = timeline.update(chat('running', [user('go', 1)], { steps: [step('Read', 2), step('Bash', 3)] }))
     expect(view.items).toEqual([
       { kind: 'prompt', id: 'm0', text: 'go', sent: true },
       { kind: 'steps', id: 's1', steps: [step('Read', 2), step('Bash', 3)], ghost: false },
     ])
-    expect(view.turn).toEqual({ step: step('Bash', 3) })
-    // A reply after it: working on, no step to show.
-    expect(timeline.update(chat('running', [user('go', 1), reply('Done?', 4)], { steps: [step('Read', 2), step('Bash', 3)] })).turn)
-      .toEqual({ step: null })
+    // Steps are what it did: what it does now is the runtime's to say.
+    expect(view).toMatchObject({ turn: { state: 'working' }, activity: null })
+    const activity = { kind: 'tool' as const, tool: 'Bash', subject: 'npm test' }
+    expect(timeline.update(chat('running', [user('go', 1)], { activity })).activity).toEqual(activity)
+    // How a turn ended shows between turns only, and not once a prompt is on its way.
+    const interrupted = { kind: 'interrupted' as const }
+    expect(timeline.update(chat('running', [user('go', 1)], { activity: interrupted })).activity).toBeNull()
+    expect(timeline.update(chat('waitingForInput', [user('go', 1)], { activity: interrupted })).activity).toEqual(interrupted)
+    expect(timeline.update(chat('waitingForInput', [user('go', 1)], { activity: interrupted, prompts: [prompt('b', 'on', 'sending')] })))
+      .toMatchObject({ turn: { state: 'sending' }, activity: null })
   })
 
   it('leaves steps on screen where they are when a message dated before them is read late', () => {

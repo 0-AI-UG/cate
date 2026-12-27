@@ -20,12 +20,8 @@ import {
   newNodeRect,
   findNodeInDirection,
   grownRegions,
-  nudgeToFree,
-  originCentredOn,
-  planPlacement,
   sameRect,
   type Box,
-  snapToGrid,
   stackRects,
   tidyGridRects,
   viewToCanvas as viewToCanvasPoint,
@@ -36,7 +32,6 @@ import {
   type PlacementPlan,
   type Point,
   type Rect,
-  type RegionGrowth,
   type Size,
 } from '@workspace/canvas/contract'
 import type { CanvasItemRef, CanvasModel, CanvasThings } from '@workspace/document/contract'
@@ -44,12 +39,8 @@ import {
   canvasItems,
   canvasSpace,
   dockPanels,
-  growthChanges,
-  isRegionKind,
   itemsOf,
-  ITEM_SIZE,
   moveChanges,
-  placementContext,
   withoutHoldings,
   type DocBatch,
   type DocChange,
@@ -70,9 +61,7 @@ import { canMoveNode } from './rules'
 import { releaseCanvasFocus } from './focus'
 import type { Emphasis, LayeredEmphasis } from './emphasis'
 import { cameraOf, cameraSettled, shotOf, stepCamera, STILL, type Camera, type CameraMotion, type Shot } from './parts/camera'
-import { createAreaAt, dockLeaf, removeFromCanvas } from '@client/host'
-import { suggestArea } from '@workspace/relations/contract'
-import { relationRoleOf } from '../../../workspace/relations'
+import { areaAround, createAreaAt, dockLeaf, freeSpot, makeRoom, planSpots, removeFromCanvas, spotContext, subjectSize } from '@client/host'
 
 // --- State ---------------------------------------------------------------------
 
@@ -680,42 +669,25 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
     let known: { of: readonly unknown[]; context: PlacementContext } | null = null
     const contextOf = (target: PlacementTarget): PlacementContext => {
       const doc = document.getSnapshot()
-      const canvas = doc.canvases[canvasId]
-      if (!canvas) return { space: { nodes: liveBoxes(), solids: [], regions: [] }, hints: {} }
+      if (!doc.canvases[canvasId]) return { space: { nodes: liveBoxes(), solids: [], regions: [] }, hints: {} }
       const of = [doc, get().nodes, get().selection, get().selectedItems, target.subject, target.from]
-      if (!known || of.some((value, i) => value !== known!.of[i])) known = { of, context: placementContext(doc, canvas, target.subject, originsOf(target), liveBoxes()) }
+      if (!known || of.some((value, i) => value !== known!.of[i])) known = { of, context: spotContext(doc, canvasId, target.subject, originsOf(target), liveBoxes())! }
       return known.context
     }
     /** The area to suggest around it at `spot`. Only what is created here gets
      *  one (`place`). */
     const areaAt = ({ subject, from, place }: Pick<PlacementRequest, 'subject' | 'from' | 'place'>, spot: PlacementCandidate | undefined): Rect | null => {
-      const doc = document.getSnapshot()
-      const canvas = doc.canvases[canvasId]
-      if (!spot || !place || !canvas || subject.kind === 'area') return null
-      return suggestArea(doc, canvas, relationRoleOf, { origin: spot.point, size: spot.size }, originsOf({ from }))
+      return spot && place ? areaAround(document.getSnapshot(), canvasId, subject, spot, originsOf({ from })) : null
     }
-    /** Makes the room a spot needs in its area; returns how to take it back. */
-    const growArea = (growth: RegionGrowth | undefined): (() => void) => {
-      const canvas = document.getSnapshot().canvases[canvasId]
-      const changes = canvas ? growthChanges(canvas, growth) : []
-      if (changes.length === 0) return () => {}
-      const undo = changes.flatMap((change) => change.kind === 'updateArea' ? [{ ...change, patch: { rect: canvas.areas[change.id].rect } }] : [])
-      document.propose({ kind: 'batch', changes })
-      return () => { document.propose({ kind: 'batch', changes: undo }) }
-    }
-    /** Where `size` goes when the person points at `point`. */
-    const freeSpot = ({ subject, size }: PendingPlacement, point: Point): Point => {
-      const desired = originCentredOn(point, size)
-      return subject.kind !== 'panel' && isRegionKind(subject.kind) ? snapToGrid(desired) : nudgeToFree(space(), size, desired)
-    }
+    /** Where the pending thing goes when the person points at `point`. */
+    const pointedAt = ({ subject, size }: PendingPlacement, point: Point): Point => freeSpot(space(), subject, size, point)
     const planFor = (target: PlacementTarget, size: Size): PlacementPlan => {
       const { subject } = target
       const s = get()
       // Where the person will be looking: a move under way counts as done.
       const camera = cameraOf(heading(), s.containerSize)
       const viewport = { offset: camera.offset, zoom: camera.zoom, containerSize: s.containerSize }
-      const { space, hints } = contextOf(target)
-      return planPlacement(space, size, viewport, { focusedNodeId: focusedNodeId(s), anchor: pointer, fixedSize: subject.kind !== 'panel', ...hints })
+      return planSpots(contextOf(target), subject, size, viewport, { focusedNodeId: focusedNodeId(s), anchor: pointer })
     }
     const existingRects = (pending: PendingPlacement): Rect[] => {
       const { nodes } = get()
@@ -747,7 +719,7 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
     // heads straight to where the creator (or the caller's reveal) centres it.
     const finishNewTarget = (pending: PendingPlacement, { point, size, grows }: PlacementCandidate): string | null => {
       endTarget(pending, { origin: point, size })
-      const shrink = growArea(grows)
+      const shrink = makeRoom(workspaceId, canvasId, grows)
       if (pending.place) {
         const id = pending.place(point, size)
         if (id === null) shrink()
@@ -1242,7 +1214,7 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
       updatePlacementCursor(point) {
         const pending = get().pendingPlacement
         if (!pending || pending.availability === 'existing') return
-        const placed = freeSpot(pending, point)
+        const placed = pointedAt(pending, point)
         const current = pending.freeGhost
         if (current && current.point.x === placed.x && current.point.y === placed.y) return
         const freeGhost = { point: placed, size: pending.size }
@@ -1252,7 +1224,7 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
       commitFreePlacement(point) {
         const pending = get().pendingPlacement
         if (!pending || pending.availability === 'existing') return null
-        return finishAt(pending, { point: freeSpot(pending, point), size: pending.size })
+        return finishAt(pending, { point: pointedAt(pending, point), size: pending.size })
       },
 
       setPlacementHover(index) {
@@ -1273,12 +1245,12 @@ export function createCanvasView(options: CanvasViewOptions): CanvasViewStore {
           if (!request.panelId || previous.panelId !== request.panelId) previous.onCancelled()
         }
         const { subject } = request
-        const size = request.size ?? (subject.kind === 'panel' ? panelDefaultSize(subject.type) : ITEM_SIZE[subject.kind])
+        const size = request.size ?? subjectSize(subject)
         const plan = request.availability === 'existing' ? null : planFor(request, size)
         const existing = existingHere(request)
         // Nothing to choose between (an empty canvas).
         if (plan?.kind === 'place' && existing.length === 0) {
-          const shrink = growArea(plan.grows)
+          const shrink = makeRoom(workspaceId, canvasId, plan.grows)
           if (request.place) {
             const placed = request.place(plan.point, size) !== null
             if (!placed) shrink()

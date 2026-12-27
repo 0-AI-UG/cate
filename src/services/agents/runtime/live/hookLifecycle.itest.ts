@@ -9,7 +9,8 @@ import { mkdir, mkdtemp, realpath, rm, readFile, symlink, writeFile } from 'node
 import os, { tmpdir } from 'node:os'
 import path from 'node:path'
 import { describe, expect, test } from 'vitest'
-import { AGENT_DEFS, AGENT_HOOK_SPECS, AGENT_INTERRUPT_INPUT, agentStepGroups, type AgentConversationMessage, type AgentHookEvent, type AgentId, type AgentStep } from '../../contract'
+import { AGENT_DEFS, AGENT_INTERRUPT_INPUT, agentStepGroups, type AgentConversationMessage, type AgentHookEvent, type AgentId, type AgentStep } from '../../contract'
+import { toolName } from '../../contract/tools'
 import { AGENT_SESSION_STORES } from '../sessions'
 import { createConversationResets } from '../conversationResets'
 import { agentStepOf } from '../steps'
@@ -18,25 +19,12 @@ import { createGitHost } from '@workspace/repository/runtime'
 import { createAgentChangesStore } from '../changes/store'
 import { createAgentStatusMachine } from '../status'
 import { runLiveCli, runLiveTui } from '../changes/liveHarness'
-import { cleanHookEnv, configureHookCli } from './hookCliFixture'
+import { cleanHookEnv, configureHookCli, relocatedStore } from './hookCliFixture'
 import { createHookMockProvider } from './hookMockProvider'
 import { HOOK_LIFECYCLE_CASES, NATIVE_HOOK_KINDS, CONVERSATION_RESET_COMMANDS, selectHookLifecycleCases } from './hookLifecycle.config'
 import { redactHookSmokeOutput, selectHookSmokeAgents } from './hookSmoke.config'
 
 const selected = selectHookSmokeAgents(process.env.CATE_HOOK_SMOKE_AGENTS)
-
-/** Where this fixture's CLI keeps the sessions Cate reads (it moves them off
- *  the real home through each CLI's own env): the path under a home the
- *  production store reader looks at, and where they are; null where the CLI
- *  keeps the real home's. */
-function relocatedStore(agentId: AgentId, env: Record<string, string>): [string, string] | null {
-  switch (agentId) {
-    case 'claude-code': return ['.claude/projects', path.join(env.CLAUDE_CONFIG_DIR, 'projects')]
-    case 'codex': return ['.codex/sessions', path.join(env.CODEX_HOME, 'sessions')]
-    case 'pi': return ['.pi/agent/sessions', path.join(env.PI_CODING_AGENT_DIR, 'sessions')]
-    case 'opencode': return ['.local/share/opencode', path.join(env.XDG_DATA_HOME, 'opencode')]
-  }
-}
 
 /** The CLI's own record of the session, read by Cate's production store
  *  reader as the runtime does (no transcript path), from a home that holds
@@ -303,8 +291,8 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent full 
           if (scenario === 'interrupt') {
             expect(events.some((event) => event.kind === 'turn-end'), 'native cancellation or runtime interrupt recovery').toBe(true)
             expect(events.filter((event) => event.kind === 'turn-start').length).toBeGreaterThanOrEqual(2)
-            // Transcript- and input-recovered interrupts are marked by the runtime.
-            if (AGENT_HOOK_SPECS[agentId].interrupt.via !== 'hook') expect(events.some((event) => event.kind === 'turn-end' && event.interrupted)).toBe(true)
+            // OpenCode says it in `session.error`, ahead of its idle turn-end.
+            expect(events.some((event) => event.interrupted)).toBe(true)
           }
           if (scenario === 'resume') {
             const session = events.find((event) => event.sessionId)?.sessionId
@@ -410,7 +398,7 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent full 
           if (scenario === 'edit') {
             // The edit is one step, named by the file it wrote, for every CLI.
             expect(steps.map((step) => step.subject), 'the edit\'s step names the file').toEqual(['created.txt'])
-            expect(steps[0].tool).toBe(edit.name)
+            expect(steps[0].tool).toBe(toolName(edit.name))
           }
           if (scenario === 'edit') {
             // The CLI's own record dates the prompt, so the step lands in its

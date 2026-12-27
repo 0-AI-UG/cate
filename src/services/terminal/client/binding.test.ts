@@ -19,7 +19,7 @@ function transport() {
     fit: async () => {},
     show: async () => {},
   }
-  return { proc, ack, screen: (data: string) => event({ kind: 'screen', viewer: 'v1', data, cols: 80, rows: 24 }), live: (data: Uint8Array) => bytes(data) }
+  return { proc, ack, screen: (data: string) => event({ kind: 'screen', viewer: 'v1', data, cols: 80, rows: 24, holder: null, mine: false }), live: (data: Uint8Array) => bytes(data) }
 }
 
 const flushed = (term: Terminal) => new Promise<void>(resolve => term.write('', resolve))

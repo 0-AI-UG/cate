@@ -34,6 +34,8 @@ struct DeviceSettingsView: View {
         }
         .scrollContentBackground(.hidden)
         .background(palette.background)
+        .headerFade(palette.background)
         .navigationTitle("Settings")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

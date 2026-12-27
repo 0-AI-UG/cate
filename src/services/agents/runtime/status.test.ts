@@ -56,9 +56,10 @@ function setUpCoordinator(): void {
 const state = (): string => machine.status(PTY)
 const noteAgentPresence = (terminalId: string, present: boolean, processOnly = false): void =>
   machine.notePresence(terminalId, present, processOnly, null)
-const noteAgentHookEvent = (event: AgentHookEvent): void => machine.noteHookEvent(event)
-const noteAgentInputSubmitted = (terminalId: string): void =>
+const noteAgentHookEvent = (event: AgentHookEvent): void => { machine.noteHookEvent(event) }
+const noteAgentInputSubmitted = (terminalId: string): void => {
   machine.noteHookEvent({ terminalId, agentId: machine.agentId(terminalId) ?? 'codex', kind: 'input-submit', sessionId: 'session-1', raw: {} })
+}
 const canAgentReceivePrompt = (terminalId: string): boolean => machine.canReceivePrompt(terminalId)
 const forgetAgentTracker = (terminalId: string): void => machine.forget(terminalId)
 

@@ -162,7 +162,7 @@ const CLIS = {
         appendTo(transcript, { type: 'assistant', sessionId, timestamp: now(), message: { id: randomUUID(), role: 'assistant', content: [{ type: 'text', text: answer }] } })
         await hook('Stop')
       },
-      // Claude reports an interrupt through no hook, only in its transcript.
+      // As Claude Code before 2.1.335: no Interrupt hook, only its transcript.
       interrupted: async () => user([{ type: 'text', text: '[Request interrupted by user]' }]),
     }
   },

@@ -42,7 +42,7 @@ export async function bootMobileClient(bridge: MobileBridge): Promise<MobileClie
   // The core is built from this checkout's sources, like the runtime it
   // talks to, so it carries the same version.
   const { connections, machines, runtimeUpdates } = await startClientCore({
-    device: { name: info.device, publicKey: encodePublicKey(deviceKeys.publicKey) },
+    device: { name: info.device, publicKey: encodePublicKey(deviceKeys.publicKey), kind: 'phone' },
     features: knownFeatures(info.features),
     deviceStore: device,
     transports,

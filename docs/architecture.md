@@ -28,8 +28,7 @@ browsers and reviews on a shared canvas. Three ideas shape everything:
   permissions. Connecting a device trusts it with every workspace there.
 - Every network connection is mutually authenticated and encrypted with
   pinned keys, and only known devices connect.
-- Clients share one core, not a UI: the desktop draws it in React, iOS in
-  SwiftUI.
+- Clients share one core, not a UI: desktop draws in React, iOS in SwiftUI.
 - In a browser panel, `localhost` is the runtime's machine on every client.
 - Agents run as their own CLIs in terminals. Cate never writes user-global
   agent files, and observes agents through hooks, processes and their own
@@ -267,6 +266,7 @@ client cannot show stays in the document and keeps running.
 - A panel's context is compiled when its prompt goes, from what flows to it
   through relations. A relation carries context and nothing else. Nothing
   flows on by itself, and position connects nothing.
+- Every agent CLI behaves the same, no exceptions: differences stay in adapters.
 - What an agent edited comes from snapshots of the checkout during its tool
   calls. What Cate cannot know is marked as such, never guessed.
 

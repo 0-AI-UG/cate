@@ -8,8 +8,8 @@
 // The xterm and its stream outlive the view for a while (parts/liveTerminal), so
 // coming back to a workspace shows them as they are now.
 //
-// The xterm has the PTY's grid (parts/grid); a Fit button fits the PTY to
-// this view when it fits another.
+// The xterm has the PTY's grid (parts/grid); while another screen holds it at
+// another size, a cover takes the panel and the xterm shows small inside it.
 
 import { ArrowDown, ArrowUp, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
@@ -18,7 +18,9 @@ import { Button, ESCAPE_KEY, getActiveTheme, isMacKeyboard, panelMayTakeFocus, S
 import { clientUi } from '@kernel/interaction'
 import { storedShortcut } from '@kernel/interaction/contract'
 import type { TerminalBinding } from '@services/terminal/client'
-import { clientStateFor } from '@client/document'
+import type { TerminalHolder } from '@services/terminal/contract'
+import { clientStateFor, documentStoreFor } from '@client/document'
+import { canvasGridOf } from '@panels/terminal/contract/grid'
 import { useClientState, useDocument } from '../../client/document'
 import { registerPanelPaste } from '../../client/host'
 import { type PanelViewProps } from '../../client/host/views'
@@ -37,6 +39,7 @@ import { parkTerminal, takeTerminal, type LiveTerminal } from './parts/liveTermi
 import { createTerminalXterm, type TerminalXterm } from './parts/xterm'
 import { registerTerminalView } from './viewActions'
 import { AgentStatusLine } from './AgentStatusLine'
+import { HeldCover, PREVIEW_SCALE, type PreviewSlot } from './HeldCover'
 
 // The find bar's own keys, in its field.
 const NEXT_MATCH_KEY = storedShortcut('\r')
@@ -60,8 +63,11 @@ export default function TerminalView({
   const xtermRef = useRef<TerminalXterm | null>(null)
   const liveRef = useRef<LiveTerminal | null>(null)
   const bindingRef = useRef<TerminalBinding | null>(null)
-  /** Sizes the PTY to the panel (the grid, below). */
-  const fitRef = useRef<() => void>(() => {})
+  /** Says which grid this view would show (the grid, below). */
+  const wantRef = useRef<() => void>(() => {})
+  /** The device whose size the PTY has, while it is not this view's. */
+  const [holder, setHolder] = useState<TerminalHolder | null>(null)
+  const [slot, setSlot] = useState<PreviewSlot | null>(null)
   const snapshotRef = useRef(snapshot)
   snapshotRef.current = snapshot
   const [ready, setReady] = useState(false)
@@ -103,7 +109,6 @@ export default function TerminalView({
     liveRef.current = live
     xtermRef.current = xterm
     const unregister = registerTerminalView(workspaceId, panelId, {
-      fit: () => fitRef.current(),
       resetRendering: () => xterm.resetRendering(),
     })
     const unregisterPaste = registerPanelPaste(workspaceId, panelId, (text) => {
@@ -134,11 +139,11 @@ export default function TerminalView({
     const live = liveRef.current
     if (!ready || !live) return
     const { onSize } = grid.bindingOptions(live.xterm)
-    const binding = live.bind(ptyId && processProxy ? { ptyId, process: processProxy } : null, onSize)
+    setHolder(null)
+    const binding = live.bind(ptyId && processProxy ? { ptyId, process: processProxy } : null, onSize, setHolder)
     if (!binding) return
     bindingRef.current = binding
-    // A new PTY, or this view laid out again: it takes the panel's grid.
-    fitRef.current()
+    wantRef.current()
     return () => {
       if (bindingRef.current === binding) bindingRef.current = null
     }
@@ -226,8 +231,8 @@ export default function TerminalView({
   }, [zoom])
 
   // ---- The grid ----------------------------------------------------------------
-  // The xterm has the PTY's grid; the panel fits the PTY to its own grid
-  // (parts/grid). Another view's grid is scaled or letterboxed into the panel.
+  // The xterm has the PTY's grid; the view says which it would show
+  // (parts/grid). Another screen's grid is scaled or letterboxed into the panel.
 
   const grid = useTerminalGrid({
     ready,
@@ -235,13 +240,65 @@ export default function TerminalView({
     fitArea: fitAreaRef,
     xterm: xtermRef,
     binding: bindingRef,
+    canvas: () => {
+      const doc = documentStoreFor(workspaceId)?.getSnapshot()
+      return doc ? canvasGridOf(doc, panelId) : null
+    },
     cellScale,
     busy: interacting,
     font: options,
   })
-  fitRef.current = grid.fit
+  wantRef.current = grid.want
+  // Nothing typed here reaches a program laid out for another screen.
+  useEffect(() => {
+    const terminal = xtermRef.current?.terminal
+    if (terminal) terminal.options.disableStdin = holder !== null
+  }, [holder, ready])
+  const useHere = () => {
+    bindingRef.current?.take()
+    xtermRef.current?.terminal.focus()
+  }
   const scaleX = (grid.layout?.scaleX ?? 1) / cellScale.w
   const scaleY = (grid.layout?.scaleY ?? 1) / cellScale.h
+  // Held, the render box has the PTY's grid and sits in the cover's slot.
+  const heldBox = holder ? xtermRef.current?.gridBox() ?? null : null
+  const preview = heldBox && slot
+  const box = heldBox ?? grid.layout
+  // The last row with something on it, which a cut-off preview keeps in view.
+  const [lastRow, setLastRow] = useState(0)
+  useEffect(() => {
+    const terminal = xtermRef.current?.terminal
+    if (!holder || !terminal) return
+    const find = () => {
+      const buffer = terminal.buffer.active
+      let row = terminal.rows - 1
+      while (row > buffer.cursorY && !buffer.getLine(buffer.viewportY + row)?.translateToString(true)) row--
+      setLastRow(row)
+    }
+    find()
+    const render = terminal.onRender(find)
+    return () => render.dispose()
+  }, [holder, ready])
+  /** The held render box in the slot: scaled, moved up to the last row and
+   *  clipped to the slot. */
+  const small = () => {
+    const x = PREVIEW_SCALE / cellScale.w
+    const y = PREVIEW_SCALE / cellScale.h
+    const height = heldBox!.height * y
+    const rows = xtermRef.current!.terminal.rows
+    const up = Math.max(0, Math.min((lastRow + 1) / rows * height, height) - slot!.height)
+    const right = Math.max(0, heldBox!.width - slot!.width / x)
+    const bottom = Math.max(0, heldBox!.height - (up + slot!.height) / y)
+    return {
+      top: slot!.top - up,
+      left: slot!.left,
+      transform: `scale(${x}, ${y})`,
+      clipPath: `inset(${up / y}px ${right}px ${bottom}px 0)`,
+      // Above the cover, which else hides it.
+      zIndex: 41,
+      pointerEvents: 'none' as const,
+    }
+  }
 
   // ---- Pointer coordinates ------------------------------------------------------
   // xterm hit-tests in DOM space but reads offsets from a rect the canvas zoom
@@ -370,14 +427,26 @@ export default function TerminalView({
               position: 'absolute',
               top: 0,
               left: 0,
-              width: grid.layout ? `${grid.layout.width}px` : `${100 * cellScale.w}%`,
-              height: grid.layout ? `${grid.layout.height}px` : `${100 * cellScale.h}%`,
+              width: box ? `${box.width}px` : `${100 * cellScale.w}%`,
+              height: box ? `${box.height}px` : `${100 * cellScale.h}%`,
               // Per axis: width and height round independently.
               transform: `scale(${scaleX}, ${scaleY})`,
               transformOrigin: '0 0',
               ['--cell-scale' as string]: String(cellScale.w),
+              ...(preview ? small() : {}),
             }}
           />
+          {holder !== null && (
+            <HeldCover
+              workspaceId={workspaceId}
+              panelId={panelId}
+              holder={holder}
+              natural={heldBox && { width: heldBox.width / cellScale.w, height: heldBox.height / cellScale.h }}
+              background={theme.terminal.background ?? 'var(--surface-0)'}
+              onSlot={setSlot}
+              onUse={useHere}
+            />
+          )}
           {snapshot?.status === 'starting' && (
             <div role="status" className="absolute inset-0 flex items-center justify-center gap-2 text-xs text-secondary">
               <Spinner size={14} />

@@ -7,19 +7,22 @@ import { agentHostType } from '@client/host'
 import { runtimeFor } from '@kernel/rpc/client'
 import { errorMessage } from '@kernel/interaction'
 import { openAgentChanges } from '@panels/review/client'
+import type { Point } from '@workspace/canvas/contract'
+import type { PlaceTarget } from '@workspace/document/contract'
 import { fsClient } from '@workspace/files/client'
 import { base64ToBytes } from '@workspace/files/contract'
-import type { MobileActionResult, MobileCoreMethods } from '../contract'
+import type { MobileCoreMethods } from '../contract'
 import { attempt } from './attempt'
 import type { MobileConversations } from './conversations'
-import { placementOptions } from './placement'
+import { openFilePanel } from './links'
+import { atSpot, placementOptions } from './placement'
 
 type Handlers<M extends keyof MobileCoreMethods> = {
   [K in M]: (params: MobileCoreMethods[K]['params']) => Promise<MobileCoreMethods[K]['result']>
 }
 
 export type ActionMethod =
-  | 'agents.watch' | 'agents.unwatch' | 'agents.more' | 'agents.send' | 'agents.withdraw' | 'agents.attach' | 'agents.interrupt'
+  | 'agents.watch' | 'agents.preview' | 'agents.openFile' | 'agents.unwatch' | 'agents.more' | 'agents.send' | 'agents.withdraw' | 'agents.attach' | 'agents.interrupt'
   | 'agents.choices' | 'agents.start' | 'agents.review'
 
 /** A worktree name for a new agent: its prompt's first words, and a suffix
@@ -30,10 +33,30 @@ export function agentWorktreeName(prompt: string, suffix = Math.random().toStrin
 }
 
 export function createActionHandlers(conversations: MobileConversations): Handlers<ActionMethod> {
+  /** Images opened from a chat, by the file they were stored in. */
+  const pasted = new Map<string, string>()
+  const preview: Handlers<'agents.preview'>['agents.preview'] = ({ workspaceId, panelId, subagentId, id }) =>
+    runtimeFor(workspaceId).agents.preview({ panelId, id, ...(subagentId !== undefined ? { subagentId } : {}) }).catch(() => null)
   return {
     async 'agents.watch'(params) {
       conversations.watch(params)
       return null
+    },
+    'agents.preview': preview,
+    async 'agents.openFile'(params) {
+      const { workspaceId, panelId, subagentId, id } = params
+      if (id.startsWith('/')) return openFilePanel(workspaceId, id, panelId)
+      // Pasted into the CLI: a file of its own from the first time it opens.
+      const key = [workspaceId, panelId, subagentId ?? '', id].join('\0')
+      let path = pasted.get(key)
+      if (!path) {
+        const image = await preview(params)
+        if (!image) return null
+        const name = `pasted.${image.type.replace(/^image\//, '').replace('jpeg', 'jpg')}`
+        path = (await fsClient(workspaceId).storeScreenshot(name, base64ToBytes(image.data))).path
+        pasted.set(key, path)
+      }
+      return openFilePanel(workspaceId, path, panelId)
     },
     async 'agents.unwatch'({ viewId }) {
       conversations.unwatch(viewId)
@@ -70,15 +93,21 @@ export function createActionHandlers(conversations: MobileConversations): Handle
     },
     async 'agents.start'({ workspaceId, prompt, attachments, agentId, worktree, placement }) {
       const { near, position } = placementOptions(agentHostType() ?? '', placement)
-      try {
-        const started = await runtimeFor(workspaceId).agents.start({
+      const newWorktree = worktree ? agentWorktreeName(prompt) : undefined
+      const start = (where: { canvasPanelId?: string; position?: Point; at?: PlaceTarget }) =>
+        runtimeFor(workspaceId).agents.start({
           prompt,
           ...(attachments?.length ? { attachments } : {}),
           agentId,
-          ...(worktree ? { newWorktree: agentWorktreeName(prompt) } : {}),
-          ...(near ? { canvasPanelId: near } : {}),
-          ...(position ? { position } : {}),
+          ...(newWorktree ? { newWorktree } : {}),
+          ...where,
         })
+      try {
+        const spot = placement?.spot
+        const picked = spot
+          ? atSpot(workspaceId, { ...placement, spot }, (at) => start({ at }))
+          : null
+        const started = await (picked ?? start({ ...(near ? { canvasPanelId: near } : {}), ...(position ? { position } : {}) }))
         return { ok: true, panelId: started.panelId }
       } catch (error) {
         return { ok: false, message: errorMessage(error) }

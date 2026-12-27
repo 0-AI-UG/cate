@@ -1,4 +1,4 @@
-import { channelStream, defineCapability, method, stream } from '@kernel/rpc/contract'
+import { channelStream, defineCapability, method, stream, type DeviceKind } from '@kernel/rpc/contract'
 import type { TerminalLink, TerminalLinksParams } from './links'
 
 export type TerminalActivity =
@@ -67,13 +67,20 @@ export interface AttachParams {
   scrollback?: number
 }
 
+/** The device of the viewer a PTY is sized for. */
+export interface TerminalHolder {
+  name: string
+  kind: DeviceKind
+}
+
 /** An attach starts with `size` (a live PTY only) and the serialized screen;
  *  live output follows as binary chunks (UTF-8) with nothing lost or repeated
  *  between. `size` comes again on every change of the PTY's grid (the output
- *  after it is at that grid): the grid the last `fit` asked for. */
+ *  after it is at that grid) or of its holder, the viewer it is sized for:
+ *  `holder` is another viewer's device, `mine` says it is this one. */
 export type AttachEvent =
-  | { kind: 'screen'; viewer: string; data: string; cols: number; rows: number }
-  | { kind: 'size'; cols: number; rows: number }
+  | { kind: 'screen'; viewer: string; data: string; cols: number; rows: number; holder: TerminalHolder | null; mine: boolean }
+  | { kind: 'size'; cols: number; rows: number; holder: TerminalHolder | null; mine: boolean }
   | { kind: 'exit'; code: number }
 
 /** Why an attach ended. `lagged`: the viewer fell too far behind and was
@@ -83,9 +90,12 @@ export interface AttachEnd {
   exitCode?: number
 }
 
-/** Sizes the PTY to a viewer's grid, so that viewer shows it whole. */
+/** Sizes the PTY to a viewer's grid and makes that viewer its holder. Ignored
+ *  while another viewer on screen holds it, unless `take`. */
 export interface FitParams {
   id: string
+  viewer: string
+  take?: boolean
   cols: number
   rows: number
 }

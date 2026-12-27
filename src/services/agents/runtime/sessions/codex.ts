@@ -1,9 +1,9 @@
 import { open, readFile, readdir } from 'node:fs/promises'
 import path from 'node:path'
-import type { AgentConversationMessage, UsageAgentLimits, UsageLimitWindow } from '../../contract'
+import type { AgentConversationMessage, AgentFilePreview, AgentSessionLocator, AgentSubagent, UsageAgentLimits, UsageLimitWindow } from '../../contract'
 import { isoInstant, parseJsonLine, tokenCount, totalTokens, totalsFromInclusiveInput } from '../usage/records'
 import { MONTH_WINDOW_MINS, SESSION_WINDOW_MINS, WEEK_WINDOW_MINS, clampPercent, probeJsonLines, sortLimitWindows } from '../usage/probe'
-import { SAFE_SESSION_ID, exists, isoTimestamp, object, withReadOnlySqlite } from './storeFiles'
+import { SAFE_SESSION_ID, dataUrlImage, exists, forEachJsonlRecord, isoTimestamp, lastJsonlRecords, object, withReadOnlySqlite } from './storeFiles'
 import { conversationParser, createConversationLog } from './conversationLog'
 import type { AgentSessionContext, AgentSessionStore, AgentUsage, AgentUsageLineParser, AgentUsageRecord } from './types'
 
@@ -123,6 +123,17 @@ function itemText(content: unknown): string {
   }).join('\n\n').trim()
 }
 
+/** The images of a UI user message, in order: the files (`local_image`) and
+ *  `data:` URLs (`image`) of an item's content, or a legacy message's
+ *  `local_images` and `images`. */
+function userImages(payload: Record<string, unknown> | undefined): string[] {
+  const content = object(payload?.item)?.content
+  const images = Array.isArray(content)
+    ? content.map((part) => { const block = object(part); return block?.type === 'local_image' ? block.path : block?.type === 'image' ? block.image_url : undefined })
+    : [payload?.local_images, payload?.images].flatMap((list) => Array.isArray(list) ? list as unknown[] : [])
+  return images.filter((image): image is string => typeof image === 'string' && image !== '')
+}
+
 /**
  * Codex 0.157 rollouts are `{timestamp, type, payload}` lines carrying two
  * parallel channels. The UI channel (`event_msg`) holds exactly what the user
@@ -149,7 +160,10 @@ const parseConversation = conversationParser({}, (record, _state, edits) => {
     role = payload.type === 'user_message' ? 'user' : 'assistant'
     text = typeof payload.message === 'string' ? payload.message.trim() : ''
   }
-  if (role && text) edits.push({ role, text, createdAt })
+  // A file is its own id; one inside the rollout is `<timestamp>#<index>`.
+  const images = role === 'user' ? userImages(payload).flatMap((image, index) =>
+    path.isAbsolute(image) ? [image] : dataUrlImage(image) ? [`${String(record.timestamp)}#${index}`] : []) : []
+  if (role && (text || images.length)) edits.push({ role, text, createdAt, ...(images.length ? { files: images } : {}) })
 })
 
 async function conversation(context: AgentSessionContext): Promise<AgentConversationMessage[] | null> {
@@ -160,6 +174,47 @@ async function conversation(context: AgentSessionContext): Promise<AgentConversa
 const files = async (context: AgentSessionContext): Promise<string[]> => {
   const file = await locateRollout(context)
   return file ? [file] : []
+}
+
+async function image(context: AgentSessionContext, id: string): Promise<AgentFilePreview | null> {
+  const [timestamp, index] = id.split('#')
+  const file = await locateRollout(context)
+  if (!file) return null
+  let found: AgentFilePreview | null = null
+  await forEachJsonlRecord(file, (record) => {
+    if (!found && record.type === 'event_msg' && record.timestamp === timestamp) found = dataUrlImage(userImages(object(record.payload))[Number(index)])
+  })
+  return found
+}
+
+/** Codex keeps a subagent as a thread of its own, tied to its parent in the
+ *  thread index (`thread_spawn_edges`). The edge's status does not say when it
+ *  ended; its rollout's last turn event does. */
+async function subagents({ session, homeDir }: AgentSessionContext): Promise<AgentSubagent[]> {
+  const rows = await withReadOnlySqlite(path.join(homeDir, '.codex', 'state_5.sqlite'), (database) => database.prepare(
+    `SELECT t.id, t.rollout_path, t.created_at, t.title, t.agent_nickname, t.agent_role FROM thread_spawn_edges e
+     JOIN threads t ON t.id = e.child_thread_id WHERE e.parent_thread_id = ? ORDER BY t.created_at, t.id`,
+  ).all(session.sessionId) as unknown as { id: string; rollout_path: string; created_at: number; title: string; agent_nickname: string | null; agent_role: string | null }[])
+  const found = await Promise.all((rows ?? []).map(async (row): Promise<AgentSubagent | null> => {
+    // Its rollout was deleted: nothing says what it did.
+    if (!await exists(row.rollout_path)) return null
+    const turn = (await lastJsonlRecords(row.rollout_path)).map((record) => record.type === 'event_msg' ? object(record.payload)?.type : undefined)
+      .filter((type) => type === 'task_started' || type === 'task_complete' || type === 'turn_aborted').at(-1)
+    return {
+      id: row.id,
+      title: row.title.trim().split('\n')[0] || row.agent_nickname || 'Agent',
+      ...(row.agent_role ? { kind: row.agent_role } : {}),
+      startedAt: isoTimestamp(row.created_at) ?? new Date(0).toISOString(),
+      finished: turn === 'task_complete' || turn === 'turn_aborted',
+    }
+  }))
+  return found.filter((subagent) => subagent !== null)
+}
+
+async function subagentSession({ homeDir }: AgentSessionContext, id: string): Promise<AgentSessionLocator | null> {
+  const session: AgentSessionLocator = { agentId: 'codex', sessionId: id }
+  const transcriptPath = await locateRollout({ session, homeDir })
+  return transcriptPath ? { ...session, transcriptPath } : null
 }
 
 // --- Usage ---------------------------------------------------------------------------
@@ -336,4 +391,4 @@ const codexUsage: AgentUsage = {
   },
 }
 
-export const codexSessionStore: AgentSessionStore = { title, conversation, files, processSession, usage: codexUsage }
+export const codexSessionStore: AgentSessionStore = { title, conversation, files, subagents, subagentSession, image, processSession, usage: codexUsage }

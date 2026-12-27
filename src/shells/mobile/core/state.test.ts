@@ -60,6 +60,7 @@ it('carries every workspace, open or not, and each panel and worktree in the col
     agents: { agents: () => [] },
     computers: { facts: () => ({ power: null, push: null }) },
     links: { prompt: () => null },
+    spots: { request: () => null },
     threads: { snapshot: () => ({ threads: [], unreportedAgents: null, search: { query: '', workspaceIds: [] } }) },
     appearance: { theme: () => theme },
   } as unknown as StateParts

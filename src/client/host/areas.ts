@@ -12,10 +12,13 @@ import {
   newAreaRect,
   newNoteRect,
   addSkillNames,
+  growthChanges,
   mergeSkills as mergeSkillsChanges,
   newSkillRect,
   removeItemChange,
   dockPanels,
+  SKILL_SIZE,
+  spotFor,
   takeSkillOut,
   type AreaId,
   type AreaPatch,
@@ -95,6 +98,16 @@ export function placeSkill(
     if (at.to) changes.push({ kind: 'addRelation', relation: { id: newId(), from: { kind: 'skill', id }, to: at.to } })
   }
   return changes.length === 0 || propose(workspaceId, { kind: 'batch', changes })
+}
+
+/** Gives a skill to an agent or a port: beside it on the canvas, clear of
+ *  what is there, and connected to it. `from` is the item it is taken out of. */
+export function giveSkill(workspaceId: string, canvasId: CanvasId, name: string, to: RelationEnd, from?: CanvasSkillId): boolean {
+  const doc = documentStoreFor(workspaceId)?.getSnapshot()
+  const canvas = doc?.canvases[canvasId]
+  if (!doc || !canvas) return false
+  const spot = spotFor(doc, canvas, { kind: 'skill' }, SKILL_SIZE, [to])
+  return placeSkill(workspaceId, canvasId, name, { point: spot.point, to, room: growthChanges(canvas, spot.grows) }, from)
 }
 
 /** Joins a skill item into another: one list, one undo step. */

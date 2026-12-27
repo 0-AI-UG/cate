@@ -75,7 +75,8 @@ describe('canvas areas and notes for the app', () => {
   })
 
   it('adds, edits, moves and removes notes', async () => {
-    const id = (await api['canvas.addNote']({ ...base, center: { x: 120, y: 80 }, text: 'hi' }))!
+    const spot = { rect: { x: 0, y: 0, width: 240, height: 160 } }
+    const id = (await api['canvas.addNote']({ workspaceId: 'ws', placement: { canvasPanelId: 'cv', spot }, text: 'hi' }))!
     expect(h.doc.canvases[C].notes[id]).toMatchObject({ text: 'hi', author: 'iPhone', rect: { origin: { x: 0, y: 0 } } })
     expect(await api['canvas.updateNote']({ ...base, noteId: id, text: 'bye', origin: { x: 500, y: 20 } })).toBe(true)
     expect(h.doc.canvases[C].notes[id]).toMatchObject({ text: 'bye', rect: { origin: { x: 500, y: 20 } } })
@@ -97,12 +98,15 @@ describe('canvas areas and notes for the app', () => {
     expect(await api['canvas.updateSkill']({ ...base, skillId: 's', origin: { x: 0, y: 0 } })).toBe(false)
   })
 
-  it('adds areas around nodes, binds, moves with contents and removes them', async () => {
-    const id = (await api['canvas.addArea']({ ...base, center: { x: 0, y: 0 }, around: ['n1'] }))!
+  it('adds areas at the picked spot, binds, moves with contents and removes them', async () => {
+    const spot = { rect: { x: 60, y: 60, width: 180, height: 180 } }
+    const id = (await api['canvas.addArea']({ workspaceId: 'ws', placement: { canvasPanelId: 'cv', spot } }))!
     expect(h.doc.canvases[C].areas[id].rect).toEqual(rect(60, 60, 180, 180))
     expect(await api['canvas.updateArea']({ ...base, areaId: id, title: 'API', worktreeId: 'w' })).toBe(true)
     expect(h.doc.canvases[C].areas[id]).toMatchObject({ title: 'API', worktreeId: 'w' })
     expect(await api['canvas.moveArea']({ ...base, areaId: id, origin: { x: 160, y: 60 } })).toBe(true)
+    expect(await api['canvas.updateArea']({ ...base, areaId: id, rect: { x: 120, y: 60, width: 300, height: 240 } })).toBe(true)
+    expect(h.doc.canvases[C].areas[id]).toMatchObject({ title: 'API', rect: rect(120, 60, 300, 240) })
     expect(h.doc.canvases[C].nodes.n1.rect.origin).toEqual({ x: 200, y: 100 })
     expect(await api['canvas.removeArea']({ ...base, areaId: id, contents: false })).toBe(true)
     expect(h.doc.canvases[C].nodes.n1).toBeDefined()

@@ -18,6 +18,18 @@ export interface AgentSession {
   worktreeId?: string
 }
 
+/** What a panel's agent does beyond its status. Only what every CLI reports is
+ *  a kind here, so a chat reads the same whichever runs in it. None while an
+ *  agent runs: it thinks. None while it waits: for the person's answer when
+ *  blocked, else for a prompt.
+ *  `tool`: the call it has running. `failed`, `interrupted`: how its last turn
+ *  or compaction ended. */
+export type AgentActivity =
+  | { kind: 'tool'; tool: string; subject?: string }
+  | { kind: 'compacting' }
+  | { kind: 'failed'; message: string }
+  | { kind: 'interrupted' }
+
 /** What one terminal panel hosts: its agent and status. A panel hosting an
  *  agent has one even before a session exists (a CLI before its first hook). */
 export interface PanelAgentState {
@@ -29,6 +41,7 @@ export interface PanelAgentState {
    *  runs (a terminal whose CLI exited). */
   label: string | null
   status: AgentStatus
+  activity?: AgentActivity
   /** An agent is observable in the panel right now. */
   present: boolean
   /** At its normal prompt: not busy, not parked on an approval or question. */

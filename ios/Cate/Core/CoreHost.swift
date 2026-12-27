@@ -26,6 +26,7 @@ final class CoreHost {
     private(set) var linkOpenTarget = "ask"
     /// A tapped web link waiting for where it opens.
     private(set) var linkPrompt: LinkPrompt?
+    private(set) var spotRequest: SpotRequest?
     /// The threads of every connected workspace that match `search`.
     private(set) var threads: [AgentThread] = []
     /// One warning for every agent that reports no status; nil when none.
@@ -141,6 +142,7 @@ final class CoreHost {
         if trustPrompt != state.trustPrompt { trustPrompt = state.trustPrompt }
         if linkOpenTarget != state.linkOpenTarget { linkOpenTarget = state.linkOpenTarget }
         if linkPrompt != state.linkPrompt { linkPrompt = state.linkPrompt }
+        if spotRequest != state.spotRequest { spotRequest = state.spotRequest }
         if computers != state.machines { computers = state.machines }
         if threads != state.threads { threads = state.threads }
         if unreportedAgents != state.unreportedAgents { unreportedAgents = state.unreportedAgents }
@@ -292,9 +294,6 @@ final class CoreHost {
     }
 
     /// Sizes the PTY to `cols` x `rows`, the grid the view holds.
-    func fitTerminal(_ terminalId: String, cols: Int, rows: Int) {
-        Task { await call("terminal.fit", ["terminalId": terminalId, "cols": cols, "rows": rows]) }
-    }
 
     func terminalInput(_ terminalId: String, _ data: String) {
         input = Task { [previous = input] in
@@ -304,22 +303,42 @@ final class CoreHost {
     }
 
     /// A link tapped in the terminal: the core opens it where it belongs.
+    func fitTerminal(_ terminalId: String, cols: Int, rows: Int) {
+        Task { await call("terminal.fit", ["terminalId": terminalId, "cols": cols, "rows": rows]) }
+    }
+
+    func showTerminal(_ terminalId: String, shown: Bool) {
+        Task { await call("terminal.show", ["terminalId": terminalId, "shown": shown]) }
+    }
+
+    func takeTerminal(_ terminalId: String) {
+        Task { await call("terminal.take", ["terminalId": terminalId]) }
+    }
+
     func openTerminalLink(_ terminalId: String, uri: String) {
         Task { await call("terminal.openLink", ["terminalId": terminalId, "uri": uri]) }
     }
 
     /// A link tapped in rendered markdown, opened from `panelId`; a relative
     /// one names a file relative to the markdown file `filePath`.
-    func openMarkdownLink(_ href: String, workspaceId: String, panelId: String?, filePath: String? = nil) {
+    func openMarkdownLink(_ href: String, workspaceId: String, panelId: String?, filePath: String? = nil, show: @escaping (PanelRoute) -> Void) {
         var params: [String: Any] = ["workspaceId": workspaceId, "href": href]
         if let panelId { params["panelId"] = panelId }
         if let filePath { params["filePath"] = filePath }
-        Task { await call("links.open", params) }
+        Task {
+            if case let opened?? = try? await call("links.open", params, as: String?.self) { show(PanelRoute(workspaceId: workspaceId, panelId: opened)) }
+        }
     }
 
     /// The answer to `linkPrompt`: `cate`, `external` or `cancel`.
     func answerLinkPrompt(_ choice: String) {
         Task { await call("links.answer", ["choice": choice]) }
+    }
+
+    /// The answer to `spotRequest`: a spot, or nil to open nothing.
+    func answerSpot(_ id: String, _ spot: Spot?) {
+        let object = spot.flatMap { try? JSONSerialization.jsonObject(with: JSONEncoder().encode($0)) }
+        Task { await call("canvas.answerSpot", ["id": id, "spot": object ?? NSNull()]) }
     }
 
     func setLinkOpenTarget(_ target: String) {
@@ -381,9 +400,10 @@ extension CoreHost {
     /// Follows a panel's agent conversation: `events` gets its
     /// `conversation` events until `unwatchAgent`. `pending` is a first
     /// prompt on its way.
-    func watchAgent(_ viewId: String, workspaceId: String, panelId: String, pending: String?, events: @escaping (Data) -> Void) {
+    func watchAgent(_ viewId: String, workspaceId: String, panelId: String, subagentId: String? = nil, pending: String?, events: @escaping (Data) -> Void) {
         views[viewId] = events
         var params: [String: Any] = ["viewId": viewId, "workspaceId": workspaceId, "panelId": panelId]
+        if let subagentId { params["subagentId"] = subagentId }
         if let pending { params["pending"] = pending }
         Task { await call("agents.watch", params) }
     }

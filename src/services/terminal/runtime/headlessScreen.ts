@@ -10,6 +10,10 @@ import { SerializeAddon } from '@xterm/addon-serialize'
 import type { ReadResult, TerminalLink, TerminalLinksParams } from '../contract'
 import { rowLinks } from './links'
 
+// The serializer says that a program takes the mouse, not how it wants it
+// told; a view that attaches would report in a form the program cannot read.
+const MOUSE_ENCODINGS: Record<string, string> = { SGR: '\x1b[?1006h', SGR_PIXELS: '\x1b[?1016h' }
+
 // A serialized xterm screen carries mouse modes but omits any incomplete
 // escape sequence. Keep a trailing private-mode prefix in the replay until
 // its final byte arrives. Limit the scan and carry to a short output suffix.
@@ -81,11 +85,25 @@ export class HeadlessScreen {
   /** The screen with at most `scrollback` lines above it (all by default). */
   capture(scrollback?: number): ScreenCapture {
     return {
-      screen: this.disposed ? '' : this.serializer.serialize(scrollback === undefined ? undefined : { scrollback }),
+      screen: this.disposed ? '' : this.serializer.serialize(scrollback === undefined ? undefined : { scrollback }) + this.mouseEncoding() + this.cursorPlace(),
       pending: this.modeTail ? [...this.queue, this.modeTail] : [...this.queue],
       cols: this.term.cols,
       rows: this.term.rows,
     }
+  }
+
+  /** The serializer moves the cursor back from the end of what it wrote, one
+   *  column too far after a row that is full, and does not say it is hidden. */
+  private cursorPlace(): string {
+    const { cursorX, cursorY } = this.term.buffer.active
+    // Past the last column (the next character wraps) no sequence puts it.
+    const place = cursorX < this.term.cols ? `\x1b[${cursorY + 1};${cursorX + 1}H` : ''
+    return this.cursor ? place : `${place}\x1b[?25l`
+  }
+
+  private mouseEncoding(): string {
+    const core = (this.term as unknown as { _core: { coreMouseService: { activeEncoding: string } } })._core
+    return MOUSE_ENCODINGS[core.coreMouseService.activeEncoding] ?? ''
   }
 
   resize(cols: number, rows: number): void {

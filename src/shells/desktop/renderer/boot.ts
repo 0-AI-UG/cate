@@ -43,7 +43,6 @@ import {
 } from '../ui/app'
 import { createUiStateStore, installUiState, TELEMETRY_NOTICE_VERSION } from '../ui/kernel/state'
 import { joinRunning, stoppingWorkspaces, THIS_MACHINE, type MachineList } from '@client/machines'
-import { installEditorSettings } from '../ui/panels/editor'
 import { installTerminalViewSettings } from '../ui/panels/terminal'
 import { MAIN_WINDOW } from '@workspace/document/contract'
 import { RUNTIME_BUILD } from '@runtime/daemon/contract'
@@ -197,7 +196,6 @@ export async function bootDesktopClient(api: DesktopApi, options: BootOptions = 
   // Panels, their views and settings, and everything registered into slots.
   stops.push(registerDesktopRenderer(api))
   installTerminalViewSettings(settings)
-  installEditorSettings(settings)
 
   // Canvas.
   installCanvasSettings({ client: settings })

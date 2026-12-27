@@ -1,4 +1,4 @@
-import type { AgentConversationMessage, AgentSessionLocator, UsageAgentLimits, UsageTokenTotals } from '../../contract'
+import type { AgentConversationMessage, AgentFilePreview, AgentSessionLocator, AgentSubagent, UsageAgentLimits, UsageTokenTotals } from '../../contract'
 import type { AgentId } from '../../contract'
 import type { ConversationLog } from './conversationLog'
 import type { TranscriptPosition } from '../transcripts'
@@ -15,6 +15,9 @@ export interface AgentSessionContext {
   /** Where the last title lookup stopped reading each file, so the next one
    *  reads only what was appended since. Owned by the caller. */
   titlePositions?: Map<string, TranscriptPosition>
+  /** What the session's tool calls have done so far, by call, for a CLI
+   *  whose hooks report it (`AgentHookSpec.toolProgress`). */
+  toolProgress?: ReadonlyMap<string, unknown>
 }
 
 /** One agent CLI's own session persistence, read-only but for `relocate`. Both
@@ -27,6 +30,13 @@ export interface AgentSessionStore {
   /** The files the conversation is read from, so a watcher can tell when it
    *  changed; empty while the session has none yet. */
   files?(context: AgentSessionContext): Promise<string[]>
+  /** The agents the session started, oldest first. */
+  subagents(context: AgentSessionContext): Promise<AgentSubagent[]>
+  /** Where a subagent's own conversation is, read as any other. */
+  subagentSession(context: AgentSessionContext, id: string): Promise<AgentSessionLocator | null>
+  /** An image a message carries inside the store, by the id `conversation`
+   *  gave it. */
+  image(context: AgentSessionContext, id: string): Promise<AgentFilePreview | null>
   /** Identify a session from files held open by this exact CLI process. Never
    *  choose a session by cwd, recency, or a directory scan. */
   processSession?(files: string[], homeDir: string): Promise<AgentSessionLocator | null>

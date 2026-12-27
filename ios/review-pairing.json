@@ -1,5 +1,6 @@
 [
   { "chapter": "Connect a computer", "wait": "Connect a computer", "hold": 4 },
+  { "tap": "Enter code instead", "wait": "Enter code", "hold": 2 },
   { "chapter": "Enter the single-use pairing code", "pairingCode": true, "hold": 3 },
   { "chapter": "Connect to the computer and its workspaces", "tap": "Connect", "wait": "cate-review-demo", "hold": 4 },
   { "chapter": "Open a workspace", "tap": "cate-review-demo", "wait": "Canvas", "hold": 4 },

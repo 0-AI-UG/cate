@@ -1,8 +1,8 @@
-// The terminal view's grid. The xterm always has the PTY's grid: the grid the
-// last fit asked for, from any client (services/terminal). The view fits the
-// PTY to its panel whenever the panel's grid changes, on each new PTY and on
-// request (the tab menu); when another client fitted it since, the render box
-// takes the PTY's grid, scaled down to the panel while it is bigger.
+// The terminal view's grid. The xterm always has the PTY's grid. The view says
+// which grid it would show as its own: the one that follows from its canvas
+// panel's size, or else what its area holds. The PTY takes it while no other
+// screen holds it (services/terminal); where the PTY has another, the render
+// box takes that one, scaled down while it is bigger.
 
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import type { BindTerminalOptions, TerminalBinding } from '@services/terminal/client'
@@ -16,6 +16,8 @@ type Box = { width: number; height: number }
 export type GridLayout = Box & { scaleX: number; scaleY: number }
 
 const REPORT_DEBOUNCE_MS = 32
+/** How far a canvas panel's grid is stretched to meet its edges. */
+const MAX_STRETCH = 0.15
 
 export const sameGrid = (a: Grid | null, b: Grid | null) => a?.cols === b?.cols && a?.rows === b?.rows
 
@@ -39,10 +41,12 @@ export interface TerminalGridDeps {
   ready: boolean
   /** The panel area the render box sits in. */
   container: RefObject<HTMLElement | null>
-  /** The area used to fit the PTY, including the agent status line. */
+  /** The area the grid is measured in, the agent status line included. */
   fitArea: RefObject<HTMLElement | null>
   xterm: RefObject<TerminalXterm | null>
   binding: RefObject<TerminalBinding | null>
+  /** The grid that follows from the canvas panel's size, or null outside one. */
+  canvas(): Grid | null
   /** The render box's counter-scale on a zoomed canvas (its coordinates are
    *  the panel's times this). */
   cellScale: { w: number; h: number }
@@ -55,8 +59,8 @@ export interface TerminalGridDeps {
 export interface TerminalGrid {
   /** What `bindTerminal` needs: the PTY's grid. */
   bindingOptions(xterm: TerminalXterm): Required<Pick<BindTerminalOptions, 'onSize'>>
-  /** Sizes the PTY to the panel. */
-  fit(): void
+  /** Says again which grid this view would show (a new binding). */
+  want(): void
   /** Null while the render box fills the panel. */
   layout: GridLayout | null
 }
@@ -70,21 +74,27 @@ export function useTerminalGrid(deps: TerminalGridDeps): TerminalGrid {
   cellScaleRef.current = cellScale
   const busyRef = useRef(busy)
   busyRef.current = busy
+  const canvasRef = useRef(deps.canvas)
+  canvasRef.current = deps.canvas
 
-  /** The grid the panel holds, in render box coordinates. */
+  /** The grid this view would show as its own. */
   const measure = (): Grid | null => {
+    const fromPanel = canvasRef.current()
+    if (fromPanel) return fromPanel
     const box = fitArea.current
     const scale = cellScaleRef.current
     if (!box || !xterm.current) return null
     return xterm.current.gridFor({ width: box.clientWidth * scale.w, height: box.clientHeight * scale.h })
   }
 
-  const fit = (): void => {
+  const want = (): void => {
     const next = measure()
-    if (next) binding.current?.fit(next)
+    if (!next) return
+    fittedGrid.current = next
+    binding.current?.want(next)
   }
 
-  // Fit the PTY to the panel's grid when it changes.
+  // Say which grid the panel holds whenever it changes.
   const scheduleRef = useRef<() => void>(() => {})
   useEffect(() => {
     const box = container.current
@@ -100,9 +110,9 @@ export function useTerminalGrid(deps: TerminalGridDeps): TerminalGrid {
       const { clientWidth: width, clientHeight: height } = box
       setViewport((previous) => previous?.width === width && previous.height === height ? previous : { width, height })
       const next = measure()
-      if (!next || sameGrid(next, fittedGrid.current)) return
+      if (!next) return
       fittedGrid.current = next
-      binding.current?.fit(next)
+      binding.current?.want(next)
     }
     const schedule = () => {
       if (timer) clearTimeout(timer)
@@ -137,6 +147,14 @@ export function useTerminalGrid(deps: TerminalGridDeps): TerminalGrid {
       return
     }
     const box = { width: viewport.width * cellScale.w, height: viewport.height * cellScale.h }
+    if (canvasRef.current()) {
+      const scaleX = box.width / gridBox.width
+      const scaleY = box.height / gridBox.height
+      if (Math.abs(scaleX - 1) <= MAX_STRETCH && Math.abs(scaleY - 1) <= MAX_STRETCH) {
+        setLayout({ ...gridBox, scaleX, scaleY })
+        return
+      }
+    }
     setLayout(sameGrid(pty, term.gridFor(box)) ? null : gridLayoutFor(gridBox, box, sameGrid(pty, fittedGrid.current)))
     // `gridBox` follows `pty` and `font`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -150,7 +168,7 @@ export function useTerminalGrid(deps: TerminalGridDeps): TerminalGrid {
         setPty(next)
       },
     }),
-    fit,
+    want,
     layout,
   }
 }

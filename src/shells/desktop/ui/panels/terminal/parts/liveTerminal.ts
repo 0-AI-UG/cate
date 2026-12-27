@@ -7,7 +7,7 @@
 
 import { documentStoreFor } from '@client/document'
 import { bindTerminal, type BindTerminalOptions, type ProcessProxy, type TerminalBinding } from '@services/terminal/client'
-import { TERMINAL_SCROLLBACK, type TerminalLink, TerminalLinksParams } from '@services/terminal/contract'
+import { TERMINAL_SCROLLBACK, type TerminalHolder, type TerminalLink, TerminalLinksParams } from '@services/terminal/contract'
 import type { Grid } from './grid'
 import type { TerminalXterm } from './xterm'
 
@@ -27,7 +27,7 @@ export interface LiveTerminal {
   readonly xterm: TerminalXterm
   /** Streams `source` into the xterm for the view that shows it, keeping the
    *  stream it has when it is the same one; null for none. */
-  bind(source: TerminalSource | null, onSize: NonNullable<BindTerminalOptions['onSize']>): TerminalBinding | null
+  bind(source: TerminalSource | null, onSize: NonNullable<BindTerminalOptions['onSize']>, onHeld: NonNullable<BindTerminalOptions['onHeld']>): TerminalBinding | null
 }
 
 class Live implements LiveTerminal {
@@ -38,17 +38,21 @@ class Live implements LiveTerminal {
   private onSize: ((size: Grid) => void) | null = null
   /** The stream is over; a later view starts a new one. */
   ended = false
+  private held: TerminalHolder | null = null
+  private onHeld: ((holder: TerminalHolder | null) => void) | null = null
   onEnd: (() => void) | null = null
 
   constructor(build: (bound: () => TerminalSource | null) => TerminalXterm) {
     this.xterm = build(() => this.source)
   }
 
-  bind(source: TerminalSource | null, onSize: (size: Grid) => void): TerminalBinding | null {
+  bind(source: TerminalSource | null, onSize: (size: Grid) => void, onHeld: (holder: TerminalHolder | null) => void): TerminalBinding | null {
     const now = this.source
     this.onSize = onSize
+    this.onHeld = onHeld
     if (this.binding && now && source && now.ptyId === source.ptyId && now.process === source.process) {
       if (this.size) onSize(this.size)
+      onHeld(this.held)
       this.binding.show(true)
       return this.binding
     }
@@ -66,6 +70,10 @@ class Live implements LiveTerminal {
         if (this.onSize) this.onSize(size)
         else this.xterm.terminal.resize(size.cols, size.rows)
       },
+      onHeld: (holder) => {
+        this.held = holder
+        this.onHeld?.(holder)
+      },
       onEnd: () => {
         this.ended = true
         this.onEnd?.()
@@ -77,6 +85,7 @@ class Live implements LiveTerminal {
   /** Off the page, still written to. */
   detach(): void {
     this.onSize = null
+    this.onHeld = null
     this.xterm.detach()
     this.binding?.show(false)
   }
@@ -94,6 +103,7 @@ class Live implements LiveTerminal {
     this.binding = null
     this.source = null
     this.size = null
+    this.held = null
   }
 }
 

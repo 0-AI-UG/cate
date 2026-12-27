@@ -66,6 +66,27 @@ describe('HeadlessScreen.capture', () => {
     }
   })
 
+  it('tells an attaching view how the program wants the mouse reported', async () => {
+    const screen = new HeadlessScreen(80, 5, 100)
+    const reports = async (): Promise<string> => {
+      await screen.settled()
+      const viewer = new Terminal({ cols: 80, rows: 5, allowProposedApi: true })
+      let encoding = ''
+      viewer.parser.registerCsiHandler({ prefix: '?', final: 'h' }, (params) => {
+        if (params.includes(1006)) encoding = 'sgr'
+        return false
+      })
+      await new Promise<void>(resolve => viewer.write(screen.capture().screen, resolve))
+      viewer.dispose()
+      return encoding
+    }
+    screen.write('\x1b[?1002h\x1b[?1006h')
+    expect(await reports()).toBe('sgr')
+    screen.write('\x1bc\x1b[?1002h')
+    expect(await reports()).toBe('')
+    screen.dispose()
+  })
+
   it('carries at most the scrollback asked for above the screen', async () => {
     const screen = new HeadlessScreen(10, 2, 100)
     screen.write(Array.from({ length: 20 }, (_, i) => `line${i}`).join('\r\n'))

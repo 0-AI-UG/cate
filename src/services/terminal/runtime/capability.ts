@@ -15,7 +15,10 @@ export function processCapabilityImpl(service: TerminalService): CapabilityImpl<
     snapshot: ({ id }) => service.snapshot(id),
     links: (params) => service.links(params),
     list: () => service.list(),
-    attach: (params, sink) => service.attach(params, sink),
+    attach: (params, sink, ctx) => {
+      const device = ctx.connection.client?.device
+      return service.attach(params, sink, device && { name: device.name, kind: device.kind === 'phone' ? 'phone' : 'computer' })
+    },
     statuses: (_params, sink) => {
       let rev = 0
       sink.emit({ kind: 'snapshot', rev, snapshot: service.statuses() })

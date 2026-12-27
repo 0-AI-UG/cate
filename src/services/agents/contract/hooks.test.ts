@@ -35,7 +35,7 @@ describe('claude spec', () => {
     expect(Object.keys(parsed.hooks).sort()).toEqual(
       [
         'PermissionRequest', 'Notification', 'PermissionDenied', 'PostToolUseFailure', 'PostToolUse', 'PreToolUse', 'SessionEnd',
-        'SessionStart', 'Stop', 'StopFailure', 'UserPromptSubmit',
+        'SessionStart', 'Stop', 'StopFailure', 'UserPromptSubmit', 'Interrupt', 'PreCompact', 'PostCompact',
       ].sort(),
     )
     for (const groups of Object.values(parsed.hooks)) {
@@ -142,7 +142,7 @@ describe('codex spec', () => {
       hooks: Record<string, Array<{ hooks: Array<{ type: string; command: string; timeout: number }> }>>
     }
     expect(Object.keys(parsed.hooks).sort()).toEqual(
-      ['Interrupt', 'PermissionRequest', 'PostToolUse', 'PreToolUse', 'SessionStart', 'Stop', 'UserPromptSubmit'].sort(),
+      ['Interrupt', 'PermissionRequest', 'PostCompact', 'PostToolUse', 'PreCompact', 'PreToolUse', 'SessionStart', 'Stop', 'UserPromptSubmit'].sort(),
     )
     expect(parsed.hooks.Interrupt).toEqual([
       { hooks: [{ type: 'command', command: ctx.bridgeCommand, timeout: 3 }] },
@@ -229,8 +229,8 @@ describe('codex spec', () => {
     expect(norm('codex', { hook_event_name: 'Interrupt', turn_id: 'turn-1', ...base })).toMatchObject({
       kind: 'turn-end',
       turnId: 'turn-1',
+      interrupted: true,
     })
-    expect(spec.interrupt).toEqual({ via: 'hook' })
   })
 })
 
@@ -293,8 +293,8 @@ describe('normalizeAgentHookPayload', () => {
 // careless flip is caught in the normal suite.
 describe('permission detail', () => {
   test('each CLI names what it asks permission for on permission-wait', () => {
-    expect(normalizeAgentHookPayload('claude-code', 't', { hook_event_name: 'PermissionRequest', session_id: 's', message: 'Claude needs your permission' })?.permission)
-      .toBe('Claude needs your permission')
+    expect(normalizeAgentHookPayload('claude-code', 't', { hook_event_name: 'PermissionRequest', session_id: 's', tool_name: 'Bash', tool_input: { command: 'touch x' } })?.permission)
+      .toBe('touch x')
     expect(normalizeAgentHookPayload('codex', 't', { hook_event_name: 'PermissionRequest', session_id: 's', tool_name: 'Bash', tool_input: { command: ' touch x ' } })?.permission)
       .toBe('touch x')
     expect(normalizeAgentHookPayload('codex', 't', { hook_event_name: 'PermissionRequest', session_id: 's', tool_name: 'Bash' })?.permission).toBe('Bash')
@@ -305,20 +305,83 @@ describe('permission detail', () => {
 })
 
 describe('interrupt', () => {
-  test('every agent declares its verified interrupt behavior', () => {
-    const table = Object.fromEntries(
-      (Object.keys(AGENT_HOOK_SPECS) as Array<keyof typeof AGENT_HOOK_SPECS>).map((id) => [
-        id,
-        AGENT_HOOK_SPECS[id].interrupt.via,
-      ]),
-    )
-    expect(table).toEqual({
-      // Claude pushes nothing on interrupt; its transcript marker recovers it.
-      'claude-code': 'transcript',
-      // Push a mapped native turn-end on interrupt.
-      codex: 'hook',
-      opencode: 'hook',
-      pi: 'hook',
-    })
+  test('every agent pushes a hook for it, so none is read off a transcript', () => {
+    const hook = (agent: Parameters<typeof normalizeAgentHookPayload>[0], payload: Record<string, unknown>) => normalizeAgentHookPayload(agent, 't', payload)
+    expect(hook('claude-code', { hook_event_name: 'Interrupt', session_id: 's' })).toMatchObject({ kind: 'turn-end', interrupted: true })
+    expect(hook('codex', { hook_event_name: 'Interrupt', session_id: 's' })).toMatchObject({ kind: 'turn-end', interrupted: true })
+    expect(hook('opencode', { type: 'session.error', sessionID: 's', error: { name: 'MessageAbortedError' } })).toMatchObject({ kind: 'activity', interrupted: true })
+    expect(hook('opencode', { type: 'message.updated', sessionID: 's', error: { name: 'MessageAbortedError' } })).toMatchObject({ kind: 'activity', interrupted: true })
+    expect(hook('pi', { type: 'agent_settled', sessionId: 's', aborted: true })).toMatchObject({ kind: 'turn-end', interrupted: true })
+  })
+})
+
+describe('what an agent does beyond running', () => {
+  const read = (agent: Parameters<typeof normalizeAgentHookPayload>[0], payload: object) =>
+    normalizeAgentHookPayload(agent, 't', { session_id: 's', sessionID: 's', sessionId: 's', ...payload })
+
+  test('a tool that starts and ends, in every CLI', () => {
+    const tool = { id: 'c1', name: 'Bash', input: { command: 'ls' } }
+    const done = { id: 'c1', name: 'Bash', done: true }
+    for (const agent of ['claude-code', 'codex'] as const) {
+      const payload = { tool_use_id: 'c1', tool_name: 'Bash', tool_input: { command: 'ls' } }
+      expect(read(agent, { hook_event_name: 'PreToolUse', ...payload })?.tool).toEqual(tool)
+      expect(read(agent, { hook_event_name: 'PostToolUse', ...payload })?.tool).toEqual(done)
+    }
+    const part = (status: string) => ({ type: 'message.part.updated', part: { type: 'tool', tool: 'Bash', callID: 'c1', state: { status, input: { command: 'ls' } } } })
+    expect(read('opencode', part('running'))?.tool).toEqual(tool)
+    expect(read('opencode', part('error'))?.tool).toEqual(done)
+    expect(read('pi', { type: 'tool_execution_start', toolCallId: 'c1', toolName: 'Bash', input: { command: 'ls' } })?.tool).toEqual(tool)
+    expect(read('pi', { type: 'tool_execution_end', toolCallId: 'c1', toolName: 'Bash' })?.tool).toEqual(done)
+  })
+
+  test('a question to the person waits, with the question', () => {
+    const input = { questions: [{ question: 'Which color?' }] }
+    expect(read('claude-code', { hook_event_name: 'PreToolUse', tool_name: 'AskUserQuestion', tool_input: input }))
+      .toMatchObject({ kind: 'permission-wait', permission: 'Which color?' })
+    expect(read('claude-code', { hook_event_name: 'PreToolUse', tool_name: 'ExitPlanMode', tool_input: {} })?.kind).toBe('permission-wait')
+    expect(read('codex', { hook_event_name: 'PreToolUse', tool_name: 'request_user_input', tool_input: input }))
+      .toMatchObject({ kind: 'permission-wait', permission: 'Which color?' })
+    expect(read('opencode', { type: 'question.asked', ...input })).toMatchObject({ kind: 'permission-wait', permission: 'Which color?' })
+    expect(read('opencode', { type: 'question.replied' })?.kind).toBe('turn-resume')
+  })
+
+  test('failures and compaction, and nothing only one CLI reports', () => {
+    expect(read('claude-code', { hook_event_name: 'StopFailure', error: 'rate_limit', last_assistant_message: 'API Error: 429' }))
+      .toMatchObject({ kind: 'turn-end', error: 'API Error: 429' })
+    expect(read('claude-code', { hook_event_name: 'StopFailure', agent_id: 'a', last_assistant_message: 'API Error: 400' }))
+      .toMatchObject({ kind: 'activity', compactionError: 'API Error: 400' })
+    for (const agent of ['claude-code', 'codex'] as const) {
+      expect(read(agent, { hook_event_name: 'PreCompact' })?.compacting).toBe(true)
+      expect(read(agent, { hook_event_name: 'PostCompact' })?.compacting).toBe(false)
+    }
+    expect(read('opencode', { type: 'message.part.updated', part: { type: 'compaction' } })?.compacting).toBe(true)
+    expect(read('opencode', { type: 'session.compacted' })?.compacting).toBe(false)
+    expect(read('opencode', { type: 'session.status', status: { type: 'retry', message: 'overloaded' } })).toBeNull()
+    expect(read('opencode', { type: 'session.error', error: { name: 'APIError', data: { message: 'no' } } })).toMatchObject({ kind: 'activity', error: 'no' })
+    expect(read('pi', { type: 'session_before_compact' })).toMatchObject({ kind: 'turn-start', compacting: true })
+    expect(read('pi', { type: 'session_compact_failed', reason: 'manual', error: 'too small' }))
+      .toMatchObject({ kind: 'turn-end', compacting: false, error: 'too small' })
+    expect(read('pi', { type: 'session_compact_failed', reason: 'manual', aborted: true })).toMatchObject({ kind: 'turn-end', interrupted: true })
+    expect(read('pi', { type: 'agent_settled', aborted: false, error: '401' })).toMatchObject({ kind: 'turn-end', error: '401' })
+  })
+
+  test('claude reads an interrupt off its transcript, and not words about one', () => {
+    const end = AGENT_HOOK_SPECS['claude-code'].unreportedEnd!
+    const line = (type: string, content: unknown, extra = {}) => JSON.stringify({ type, message: { role: type, content }, ...extra })
+    const marker = '[Request interrupted by user for tool use]'
+    expect(end(line('user', [{ type: 'text', text: marker }]), undefined)).toEqual({ interrupted: true })
+    expect(end(line('user', [{ type: 'text', text: marker }], { isSidechain: true }), undefined)).toBeNull()
+    expect(end(line('assistant', [{ type: 'text', text: marker }]), undefined)).toBeNull()
+    expect(end(line('user', [{ type: 'tool_result', content: marker }]), undefined)).toBeNull()
+    expect(end(line('user', [{ type: 'text', text: `What does ${marker} mean?` }]), undefined)).toBeNull()
+  })
+
+  test('codex reads a failed turn off its rollout, and only that turn', () => {
+    const failure = AGENT_HOOK_SPECS.codex.unreportedEnd!
+    const line = (turn: string, error: object | null) => JSON.stringify({ type: 'event_msg', payload: { type: 'task_complete', turn_id: turn, error } })
+    expect(failure(line('t1', { message: '{"error":{"message":"PROBE no"}}' }), 't1')).toEqual({ error: 'PROBE no' })
+    expect(failure(line('t1', { message: 'unexpected status 529' }), 't1')).toEqual({ error: 'unexpected status 529' })
+    expect(failure(line('t0', { message: 'old' }), 't1')).toBeNull()
+    expect(failure(line('t1', null), 't1')).toBeNull()
   })
 })

@@ -6,6 +6,7 @@ import type { AgentSessionLocator } from './types'
 import { codexSessionStore, codexUsageLimits, codexUsageParser } from './codex'
 
 let homeDir = ''
+const sqlite = await import('node:sqlite').then(() => true, () => false)
 
 beforeEach(async () => {
   homeDir = await mkdtemp(path.join(os.tmpdir(), 'cate-codex-title-'))
@@ -100,9 +101,43 @@ describe('Codex session conversation', () => {
       ])
   })
 
+  it('keeps the images of a prompt: files by path, others by an id their bytes are read with', async () => {
+    const file = await writeRollout('sessions/2026/09/28', 'images-1', [
+      line('2026-09-28T10:00:00.000Z', 'event_msg', { type: 'item_completed', item: { type: 'UserMessage', content: [
+        { type: 'text', text: 'Look' }, { type: 'local_image', path: '/tmp/a.png' }, { type: 'image', image_url: 'data:image/png;base64,AAAA' },
+      ] } }),
+    ])
+    const context = { session: { agentId: 'codex' as const, sessionId: 'images-1', transcriptPath: file }, homeDir }
+    const id = '2026-09-28T10:00:00.000Z#1'
+    await expect(codexSessionStore.conversation(context)).resolves.toMatchObject([{ text: 'Look', files: ['/tmp/a.png', id] }])
+    await expect(codexSessionStore.image(context, id)).resolves.toEqual({ type: 'image/png', data: 'AAAA' })
+  })
+
+  it.runIf(sqlite)('lists the threads a session spawned, finished by their last turn event, without deleted ones', async () => {
+    const event = (type: string) => line('2026-09-28T10:00:00.000Z', 'event_msg', { type })
+    const done = await writeRollout('sessions/2026/09/28', 'child-done', [event('task_started'), event('task_complete')])
+    const busy = await writeRollout('sessions/2026/09/28', 'child-busy', [event('task_complete'), event('task_started')])
+    const { DatabaseSync } = await import('node:sqlite')
+    const db = new DatabaseSync(path.join(homeDir, '.codex', 'state_5.sqlite'))
+    db.exec(`CREATE TABLE threads (id TEXT, rollout_path TEXT, created_at INTEGER, title TEXT, agent_nickname TEXT, agent_role TEXT);
+      CREATE TABLE thread_spawn_edges (parent_thread_id TEXT, child_thread_id TEXT, status TEXT);`)
+    const thread = db.prepare('INSERT INTO threads VALUES (?, ?, ?, ?, ?, ?)')
+    thread.run('child-done', done, 1790000000, 'Find the bug\nin detail', 'Ada', 'explorer')
+    thread.run('child-gone', '/missing/rollout.jsonl', 1790000002, 'Deleted', null, null)
+    thread.run('child-busy', busy, 1790000001, '', 'Bo', null)
+    db.exec(`INSERT INTO thread_spawn_edges VALUES ('root', 'child-done', 'open'), ('root', 'child-busy', 'open'), ('root', 'child-gone', 'open'), ('other', 'x', 'open')`)
+    db.close()
+    const context = { session: session('root'), homeDir }
+    await expect(codexSessionStore.subagents!(context)).resolves.toEqual([
+      { id: 'child-done', title: 'Find the bug', kind: 'explorer', startedAt: new Date(1790000000_000).toISOString(), finished: true },
+      { id: 'child-busy', title: 'Bo', startedAt: new Date(1790000001_000).toISOString(), finished: false },
+    ])
+    await expect(codexSessionStore.subagentSession!(context, 'child-done')).resolves.toMatchObject({ sessionId: 'child-done', transcriptPath: done })
+  })
+
   it('reads legacy user_message / agent_message rollouts found by session id', async () => {
     await writeRollout('sessions/2026/08/01', 'legacy-1', [
-      line('2026-08-01T10:00:00.000Z', 'event_msg', { type: 'user_message', message: 'Old prompt', images: [] }),
+      line('2026-08-01T10:00:00.000Z', 'event_msg', { type: 'user_message', message: 'Old prompt', files: [] }),
       line('2026-08-01T10:00:05.000Z', 'event_msg', { type: 'agent_reasoning', text: 'thinking' }),
       line('2026-08-01T10:00:09.000Z', 'event_msg', { type: 'agent_message', message: 'Old answer', phase: 'final_answer' }),
     ])
