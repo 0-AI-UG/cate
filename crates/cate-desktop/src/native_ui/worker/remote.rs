@@ -491,8 +491,14 @@ impl Owner {
                     async {
                         let listing = browse(workspaces, machine.as_deref(), &key, path).await?;
                         let computers = workspaces.computers();
-                        let added = computers.add_folder(&key, &listing.path).await?;
-                        // One reached from here opens what is in hand.
+                        connected(computers, &key).await;
+                        let added = match computers.add_folder(&key, &listing.path).await {
+                            Ok(added) => added,
+                            // One reached from here opens what is in hand,
+                            // and the opening says what is in the way.
+                            Err(_) if machine.is_some() => Ok(String::new()),
+                            Err(error) => return Err(error),
+                        };
                         if let (None, Ok(id)) = (&machine, &added) {
                             listed(computers, &key, id, &listing.path).await;
                         }
@@ -663,6 +669,19 @@ async fn create_listed(
     });
     made.await
         .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))?
+}
+
+/// Waits a moment for the list to reach a computer it has just been given.
+async fn connected(computers: &ComputerList, key: &str) {
+    let mut changes = computers.subscribe();
+    let _ = timeout(Duration::from_secs(10), async {
+        while !computers.read(|list| list.computer(key).is_some_and(|one| one.live)) {
+            if changes.changed().await.is_err() {
+                return;
+            }
+        }
+    })
+    .await;
 }
 
 /// Waits a moment for the computer's list to say the workspace it added.
