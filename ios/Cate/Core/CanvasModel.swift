@@ -21,7 +21,7 @@ struct CanvasModel: Decodable, Equatable, Hashable {
 
         let id: String
         let title: String
-        let rect: CanvasRect
+        var rect: CanvasRect
         /// Its worktree's color in the active theme, `#rrggbbaa`; nil while
         /// unbound draws the plain outline.
         let color: String?
@@ -41,6 +41,9 @@ struct CanvasModel: Decodable, Equatable, Hashable {
             var isEmpty: Bool { nodes.isEmpty && notes.isEmpty && skills.isEmpty && areas.isEmpty }
         }
     }
+
+    /// A lower corner of an area, which a finger drags to size it.
+    enum AreaCorner: CaseIterable { case left, right }
 
     /// A short text on the canvas (`MobileCanvasNote`).
     struct Note: Decodable, Equatable, Hashable, Identifiable {
@@ -87,4 +90,14 @@ struct CanvasRect: Codable, Hashable {
     }
 
     var rect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
+
+    /// The smallest an area gets, as on the desktop (`AREA_MIN`).
+    static let minArea = CGSize(width: 240, height: 160)
+
+    /// With a lower corner dragged `by` canvas units; the other sides stay.
+    func dragging(_ corner: CanvasModel.AreaCorner, by: CGSize) -> CanvasRect {
+        let height = max(Self.minArea.height, self.height + by.height).rounded()
+        let width = max(Self.minArea.width, corner == .left ? self.width - by.width : self.width + by.width).rounded()
+        return CanvasRect(CGRect(x: corner == .left ? x + self.width - width : x, y: y, width: width, height: height))
+    }
 }

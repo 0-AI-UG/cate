@@ -122,6 +122,10 @@ private struct CorePrompts: ViewModifier {
             } message: { prompt in
                 Text("\(prompt.url)\n\nYou can change this later in Settings.")
             }
+            // Swiped away, it opens nothing.
+            .sheet(item: Binding(get: { core.spotRequest }, set: { next in if next == nil, let id = core.spotRequest?.id { core.answerSpot(id, nil) } })) { request in
+                SpotRequestSheet(request: request).id(request.id)
+            }
             .alert("Not sent", isPresented: Binding(get: { notifier.failure != nil }, set: { if !$0 { notifier.failure = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: {

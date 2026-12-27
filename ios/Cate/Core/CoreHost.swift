@@ -25,6 +25,7 @@ final class CoreHost {
     private(set) var linkOpenTarget = "ask"
     /// A tapped web link waiting for where it opens.
     private(set) var linkPrompt: LinkPrompt?
+    private(set) var spotRequest: SpotRequest?
     /// The threads of every connected workspace that match `search`.
     private(set) var threads: [AgentThread] = []
     /// One warning for every agent that reports no status; nil when none.
@@ -134,6 +135,7 @@ final class CoreHost {
         if trustPrompt != state.trustPrompt { trustPrompt = state.trustPrompt }
         if linkOpenTarget != state.linkOpenTarget { linkOpenTarget = state.linkOpenTarget }
         if linkPrompt != state.linkPrompt { linkPrompt = state.linkPrompt }
+        if spotRequest != state.spotRequest { spotRequest = state.spotRequest }
         if computers != state.machines { computers = state.machines }
         if threads != state.threads { threads = state.threads }
         if unreportedAgents != state.unreportedAgents { unreportedAgents = state.unreportedAgents }
@@ -308,6 +310,12 @@ final class CoreHost {
     /// The answer to `linkPrompt`: `cate`, `external` or `cancel`.
     func answerLinkPrompt(_ choice: String) {
         Task { await call("links.answer", ["choice": choice]) }
+    }
+
+    /// The answer to `spotRequest`: a spot, or nil to open nothing.
+    func answerSpot(_ id: String, _ spot: Spot?) {
+        let object = spot.flatMap { try? JSONSerialization.jsonObject(with: JSONEncoder().encode($0)) }
+        Task { await call("canvas.answerSpot", ["id": id, "spot": object ?? NSNull()]) }
     }
 
     func setLinkOpenTarget(_ target: String) {
