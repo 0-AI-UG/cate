@@ -166,6 +166,11 @@ impl MachineDaemon {
         })
         .await
         .map_err(io::Error::other)??;
+        let rates = self.computer.model_rates;
+        let mut agents = ComputerAgentsOwner::new(epoch.clone(), self.computer);
+        if rates {
+            agents = agents.with_model_rates(&directory);
+        }
         // The machine's lock makes this daemon their only writer.
         let devices = LocalDeviceRegistry::open(directory, Box::new(()))
             .await
@@ -176,7 +181,6 @@ impl MachineDaemon {
             Some(address) => Some(listeners.configure_manual(address, None).await?),
             None => None,
         };
-        let agents = ComputerAgentsOwner::new(epoch.clone(), self.computer);
         let link = MachineLink {
             computer: agents.clone(),
             socket: self.socket.data.machine_socket(),

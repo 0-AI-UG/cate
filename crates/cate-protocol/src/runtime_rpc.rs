@@ -16,6 +16,21 @@ pub struct ComputerAgents {
     pub agents: Option<Vec<crate::terminal_rpc::AgentSetup>>,
 }
 
+/// An answer at most a minute old, or with `refresh` a new one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ComputerLimitsQuery {
+    pub refresh: bool,
+}
+
+/// The subscription limits of the accounts on the computer, under its epoch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ComputerLimits {
+    pub epoch: EpochId,
+    pub limits: Vec<crate::terminal_rpc::AgentLimits>,
+}
+
 /// Where a watcher of one of the computer's answers is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -57,6 +72,7 @@ crate::rpc::methods! {
     PollMachineSettings, POLL_MACHINE_SETTINGS, "runtime.pollMachineSettings", MachineSettingsCursor => MachineSettingsFeed, Workspace, 30000;
     ComputerAgentsState, COMPUTER_AGENTS, "runtime.computerAgents", ComputerAgentsQuery => ComputerAgents, Workspace, 30000;
     PollComputerAgents, POLL_COMPUTER_AGENTS, "runtime.pollComputerAgents", ComputerCursor => ComputerAgents, Workspace, 30000;
+    ComputerLimitsProbe, COMPUTER_LIMITS, "runtime.computerLimits", ComputerLimitsQuery => ComputerLimits, Workspace, 45000;
     PowerStatus, POWER_STATUS, "runtime.powerStatus", () => PowerSnapshot, Workspace, 1000;
     PollPowerStatus, POLL_POWER_STATUS, "runtime.pollPowerStatus", PowerCursor => PowerSnapshot, Workspace, 30000;
     SetKeepAwake, SET_KEEP_AWAKE, "runtime.setKeepAwake", PowerChange => PowerSnapshot, Workspace, 3000;

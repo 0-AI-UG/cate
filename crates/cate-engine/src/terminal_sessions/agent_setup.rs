@@ -1,13 +1,13 @@
 //! Install and sign-in probes for the agent CLIs (legacy setup adapters):
 //! each found CLI's `--version`, and its own account status command where it
 //! has one. Probes run the CLI with the environment it would launch with, a
-//! short deadline and bounded output, and report the plan and sign-in method
-//! only, never identities, raw output or tokens.
+//! short deadline and bounded output, and report the account's name, plan and
+//! sign-in method, never raw output or tokens.
 
 use super::AgentLaunchProfile;
 use cate_model::AgentProvider;
 use cate_protocol::terminal_rpc::{
-    AgentInstallation, AgentSetup, AgentSignIn, MAX_SETUP_TEXT_CHARS, valid_setup_text,
+    AccountName, AgentInstallation, AgentSetup, AgentSignIn, MAX_SETUP_TEXT_CHARS, valid_setup_text,
 };
 use serde_json::Value;
 use std::{process::Stdio, time::Duration};
@@ -70,20 +70,30 @@ pub(crate) fn home(profile: &AgentLaunchProfile) -> &str {
 /// The plan and sign-in method the account reply of `codex app-server` adds
 /// to what its login status said.
 pub(crate) fn enriched(status: AgentSignIn, account: &Value) -> AgentSignIn {
-    let AgentSignIn::SignedIn { plan, method } = status else {
+    let AgentSignIn::SignedIn {
+        plan,
+        method,
+        account: known,
+    } = status
+    else {
         return status;
     };
     let reply = Output {
         text: serde_json::json!({ "account": account }).to_string(),
         success: true,
     };
-    let (new_plan, new_method) = match sign_in(AgentProvider::Codex, &reply) {
-        AgentSignIn::SignedIn { plan, method } => (plan, method),
-        _ => (None, None),
+    let (new_plan, new_method, account) = match sign_in(AgentProvider::Codex, &reply) {
+        AgentSignIn::SignedIn {
+            plan,
+            method,
+            account,
+        } => (plan, method, account),
+        _ => (None, None, None),
     };
     AgentSignIn::SignedIn {
         plan: new_plan.or(plan),
         method: new_method.or(method),
+        account: account.or(known),
     }
 }
 
@@ -176,6 +186,12 @@ fn sign_in(provider: AgentProvider, output: &Output) -> AgentSignIn {
                 .find_map(|object| object[*name].as_str().and_then(short))
         })
     };
+    // Not cut to a first line: a name that is not one line names nobody.
+    let account = ["email", "name"].into_iter().find_map(|name| {
+        [&parsed, &parsed["account"], &parsed["user"]]
+            .into_iter()
+            .find_map(|object| object[name].as_str().and_then(AccountName::new))
+    });
     let email = field(&["email"]);
     let name = field(&["name"]);
     let plan = field(&["subscriptionType", "planType", "plan"]);
@@ -220,7 +236,11 @@ fn sign_in(provider: AgentProvider, output: &Output) -> AgentSignIn {
         _ => {}
     }
     match signed_in {
-        Some(true) => AgentSignIn::SignedIn { plan, method },
+        Some(true) => AgentSignIn::SignedIn {
+            plan,
+            method,
+            account,
+        },
         Some(false) => AgentSignIn::SignedOut,
         None => AgentSignIn::Unknown,
     }
@@ -279,6 +299,7 @@ mod tests {
             AgentSignIn::SignedIn {
                 plan: Some("max".into()),
                 method: None,
+                account: AccountName::new("dev@example.test"),
             }
         );
         assert_eq!(
@@ -300,6 +321,7 @@ mod tests {
             AgentSignIn::SignedIn {
                 plan: None,
                 method: Some("api_key".into()),
+                account: None,
             }
         );
         assert_eq!(
@@ -374,17 +396,17 @@ mod tests {
     }
 
     #[test]
-    fn setup_status_serializes_only_plan_and_sign_in_method() {
+    fn setup_status_serializes_the_account_plan_and_method_and_no_token() {
         for (provider, text, expected) in [
             (
                 AgentProvider::Codex,
                 r#"{"account":{"email":"user@example.test","name":"Fixture User","planType":"plus","accessToken":"fixture-only"},"refreshToken":"fixture-refresh"}"#,
-                serde_json::json!({"status":"signedIn","plan":"plus"}),
+                serde_json::json!({"status":"signedIn","plan":"plus","account":"user@example.test"}),
             ),
             (
                 AgentProvider::ClaudeCode,
                 r#"{"loggedIn":true,"email":"invalid\nidentity","name":"Fixture User","authMethod":"oauth","accessToken":"fixture-only"}"#,
-                serde_json::json!({"status":"signedIn","method":"oauth"}),
+                serde_json::json!({"status":"signedIn","method":"oauth","account":"Fixture User"}),
             ),
             (
                 AgentProvider::Codex,
@@ -488,10 +510,10 @@ mod tests {
                 installation: AgentInstallation::Installed {
                     version: "2.1.3 (Claude Code)".into()
                 },
-                // An identity in the reply proves sign-in but is not sent on.
                 sign_in: AgentSignIn::SignedIn {
                     plan: None,
                     method: None,
+                    account: AccountName::new("dev@example.test"),
                 },
             }
         );

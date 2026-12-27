@@ -4,6 +4,7 @@
 //! in memory and reaches no log, error or reply.
 use crate::{
     AgentLaunchProfile, TerminalShellProfile,
+    agent_usage::ModelRates,
     terminal_sessions::{
         agent_discovery, agent_limits, agent_setup,
         login::{invocation, parse},
@@ -14,15 +15,15 @@ use crate::{
 use cate_model::{AgentProvider, EpochId};
 use cate_protocol::{
     Reply, RpcError, RpcErrorCode, RpcMethod,
-    runtime_rpc::{self as runtime, ComputerAgents, ComputerCursor},
-    terminal_rpc::{AgentInstallation, AgentSetup, AgentSignIn},
+    runtime_rpc::{self as runtime, ComputerAgents, ComputerCursor, ComputerLimits},
+    terminal_rpc::{AgentInstallation, AgentLimits, AgentSetup, AgentSignIn, LIMIT_PROVIDERS},
 };
 use cate_transport::RpcRequest;
 use std::{
     collections::BTreeMap,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Stdio,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
     time::Duration,
 };
 use tokio::{io::AsyncReadExt, sync::watch, time::Instant};
@@ -31,6 +32,8 @@ use tokio::{io::AsyncReadExt, sync::watch, time::Instant};
 const FRESH: Duration = Duration::from_secs(15);
 /// Answer an unchanged state before the caller's deadline ends.
 const POLL: Duration = Duration::from_secs(25);
+/// How long read limits count.
+const LIMITS_FRESH: Duration = Duration::from_secs(60);
 
 /// What the host gives the computer's owner.
 #[derive(Clone, Default)]
@@ -41,6 +44,8 @@ pub struct ComputerConfig {
     pub login: Option<PathBuf>,
     /// The CLIs, instead of those found on the PATH.
     pub profiles: Option<BTreeMap<AgentProvider, AgentLaunchProfile>>,
+    /// Price usage with public model rates, downloaded once a day.
+    pub model_rates: bool,
 }
 
 /// What the login shell adds to the shell's own environment.
@@ -70,6 +75,10 @@ struct Inner {
     captured: Mutex<Option<watch::Receiver<Option<Captured>>>>,
     inspection: Mutex<Inspection>,
     mark: watch::Sender<Mark>,
+    /// The last read of the limits and when it started.
+    limits: tokio::sync::Mutex<Option<(Instant, Vec<AgentLimits>)>>,
+    /// The computer's one table of model rates.
+    rates: OnceLock<Arc<ModelRates>>,
 }
 
 /// The computer's agent CLIs and their login environment.
@@ -80,7 +89,7 @@ pub(crate) struct ComputerAgentsOwner(Arc<Inner>);
 pub(crate) fn serves(method: &str) -> bool {
     matches!(
         method,
-        runtime::COMPUTER_AGENTS | runtime::POLL_COMPUTER_AGENTS
+        runtime::COMPUTER_AGENTS | runtime::POLL_COMPUTER_AGENTS | runtime::COMPUTER_LIMITS
     )
 }
 
@@ -117,7 +126,51 @@ impl ComputerAgentsOwner {
             captured: Mutex::new(None),
             inspection: Mutex::default(),
             mark: watch::channel(Mark::default()).0,
+            limits: Default::default(),
+            rates: OnceLock::new(),
         }))
+    }
+
+    /// Prices usage with public model rates, kept in `directory`.
+    pub(crate) fn with_model_rates(self, directory: &Path) -> Self {
+        let _ = self.0.rates.set(ModelRates::new(directory));
+        self
+    }
+
+    pub(crate) fn model_rates(&self) -> Option<Arc<ModelRates>> {
+        self.0.rates.get().cloned()
+    }
+
+    /// What the accounts have left, at most a minute old. Callers share one
+    /// read; `refresh` wants one that started after they asked.
+    async fn limits(&self, refresh: bool) -> ComputerLimits {
+        let asked = Instant::now();
+        let mut read = self.0.limits.lock().await;
+        let usable = read.as_ref().is_some_and(|(started, _)| {
+            *started >= asked || (!refresh && started.elapsed() < LIMITS_FRESH)
+        });
+        if !usable {
+            let started = Instant::now();
+            let mut profiles = self.profiles().await;
+            let mut probes = tokio::task::JoinSet::new();
+            for (index, provider) in LIMIT_PROVIDERS.into_iter().enumerate() {
+                let profile = profiles.remove(&provider);
+                probes.spawn(async move { (index, agent_limits::probe(provider, profile).await) });
+            }
+            let mut limits = Vec::new();
+            while let Some(probe) = probes.join_next().await {
+                limits.extend(probe.ok());
+            }
+            limits.sort_by_key(|(index, _)| *index);
+            let limits = limits.into_iter().filter_map(|(_, one)| one).collect();
+            *read = Some((started, limits));
+        }
+        ComputerLimits {
+            epoch: self.0.epoch.clone(),
+            limits: read
+                .as_ref()
+                .map_or_else(Vec::new, |(_, limits)| limits.clone()),
+        }
     }
 
     /// The login environment, captured once for the computer. None without
@@ -248,6 +301,9 @@ impl ComputerAgentsOwner {
             }
             Ok(runtime::Call::PollComputerAgents(cursor)) => {
                 reply::<runtime::PollComputerAgents>(&self.poll(&cursor).await)
+            }
+            Ok(runtime::Call::ComputerLimitsProbe(query)) => {
+                reply::<runtime::ComputerLimitsProbe>(&self.limits(query.refresh).await)
             }
             Ok(_) => Reply::Error(RpcError {
                 code: RpcErrorCode::MethodNotFound,
@@ -392,6 +448,7 @@ fn keep_account(previous: Option<&[AgentSetup]>, mut agents: Vec<AgentSetup>) ->
             == (AgentSignIn::SignedIn {
                 plan: None,
                 method: None,
+                account: None,
             })
             && matches!(old.sign_in, AgentSignIn::SignedIn { .. })
         {

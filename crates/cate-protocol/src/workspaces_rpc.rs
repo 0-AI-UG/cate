@@ -40,6 +40,7 @@ pub const MACHINE_METHODS: &[MethodSpec] = &{
         <runtime::SetMachineSetting as RpcMethod>::SPEC,
         <runtime::ComputerAgentsState as RpcMethod>::SPEC,
         <runtime::PollComputerAgents as RpcMethod>::SPEC,
+        <runtime::ComputerLimitsProbe as RpcMethod>::SPEC,
         <runtime::PowerStatus as RpcMethod>::SPEC,
         <runtime::PollPowerStatus as RpcMethod>::SPEC,
         <runtime::SetKeepAwake as RpcMethod>::SPEC,

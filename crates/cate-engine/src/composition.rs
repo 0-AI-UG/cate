@@ -106,6 +106,7 @@ impl Composition {
             shell: self.profile.clone(),
             login: self.login.clone(),
             profiles: self.agents.clone(),
+            model_rates: true,
         }
     }
 
@@ -157,7 +158,6 @@ impl Composition {
             runtime.enable_agent_discovery(bridge)?;
         }
         runtime.continue_terminals();
-        runtime.enable_model_rates();
         runtime.use_computer(self.computer());
         Ok(runtime)
     }

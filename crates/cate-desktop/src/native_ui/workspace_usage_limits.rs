@@ -570,6 +570,7 @@ mod tests {
             .unwrap()
             .as_millisecond();
         let mut account = AgentLimits {
+            account: None,
             provider: AgentProvider::Codex,
             plan: Some("Plus".into()),
             windows: Vec::new(),
@@ -602,6 +603,7 @@ mod tests {
     #[test]
     fn accounts_without_windows_become_notices_or_drop_out() {
         let entry = |provider, windows: Vec<LimitWindow>, unavailable| AgentLimits {
+            account: None,
             provider,
             plan: None,
             windows,
@@ -643,6 +645,7 @@ mod tests {
     fn native_limit_report_projects_session_and_weekly_pace_and_only_the_failed_probe() {
         let now = 1_000 * DAY_MS;
         let claude = AgentLimits {
+            account: None,
             provider: AgentProvider::ClaudeCode,
             plan: Some("Claude fixture".into()),
             windows: vec![
@@ -660,6 +663,7 @@ mod tests {
             unavailable: None,
         };
         let codex = AgentLimits {
+            account: None,
             provider: AgentProvider::Codex,
             plan: None,
             windows: vec![],
@@ -686,6 +690,7 @@ mod tests {
         let unsupported = [
             claude,
             AgentLimits {
+                account: None,
                 unavailable: Some(LimitsUnavailable::Unsupported),
                 ..codex
             },

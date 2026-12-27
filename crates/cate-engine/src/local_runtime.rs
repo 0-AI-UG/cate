@@ -286,14 +286,22 @@ impl LocalRuntime {
     /// failure also stops serving; a live socket must not mask a dead owner.
     /// The computer this runtime is on: its login environment and agent CLIs.
     pub fn use_computer(&mut self, config: crate::ComputerConfig) {
-        self.workspace.computer = crate::computer_agents::ComputerAgentsOwner::new(
+        let rates = config.model_rates;
+        let mut computer = crate::computer_agents::ComputerAgentsOwner::new(
             self.endpoint().epoch().clone(),
             config,
         );
+        if rates {
+            computer = computer.with_model_rates(self.endpoint().paths().directory());
+        }
+        self.workspace.computer = computer;
         self.workspace.computer_hosted = true;
     }
 
     fn join_computer(&self) {
+        if let Some(rates) = self.workspace.computer.model_rates() {
+            self.trust().share_model_rates(rates);
+        }
         if let Some(terminals) = self
             .workspace
             .terminals

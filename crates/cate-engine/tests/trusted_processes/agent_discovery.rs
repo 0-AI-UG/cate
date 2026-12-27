@@ -912,6 +912,7 @@ while [ ! -f "$root/release-$name" ]; do /bin/sleep 0.02; done
                 terminal::AgentSignIn::SignedIn {
                     plan: Some("fixture-plan".into()),
                     method: Some("fixture-method".into()),
+                    account: None,
                 }
             } else {
                 terminal::AgentSignIn::Unknown

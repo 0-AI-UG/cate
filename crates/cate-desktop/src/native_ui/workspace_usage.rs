@@ -1293,6 +1293,7 @@ mod tests {
         assert!(usage.screen().limits_shown);
         usage.screen.limits = limits_state(
             Ok(vec![cate_protocol::terminal_rpc::AgentLimits {
+                account: None,
                 provider: AgentProvider::Codex,
                 plan: None,
                 windows: Vec::new(),

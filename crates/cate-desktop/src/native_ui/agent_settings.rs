@@ -46,7 +46,16 @@ pub(super) fn setup_line(setup: &AgentSetup) -> Option<String> {
         AgentInstallation::Installed { version } => version,
     };
     let account = match &setup.sign_in {
-        AgentSignIn::SignedIn { plan, method } => {
+        // Electron names the account by its email or name, then the plan.
+        AgentSignIn::SignedIn {
+            plan,
+            account: Some(account),
+            ..
+        } => match plan {
+            Some(plan) => format!("{} · {plan}", account.as_str()),
+            None => account.as_str().to_owned(),
+        },
+        AgentSignIn::SignedIn { plan, method, .. } => {
             let detail = plan.as_deref().or(method.as_deref());
             detail.map_or_else(
                 || "Signed in".to_owned(),
@@ -441,7 +450,8 @@ mod tests {
                 installed(),
                 AgentSignIn::SignedIn {
                     plan: Some("max".into()),
-                    method: None
+                    method: None,
+                    account: None
                 }
             ))
             .unwrap(),
@@ -511,7 +521,8 @@ mod tests {
                     installed(),
                     AgentSignIn::SignedIn {
                         plan: None,
-                        method: None
+                        method: None,
+                        account: None
                     }
                 ))
             ),

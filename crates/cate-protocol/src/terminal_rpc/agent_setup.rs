@@ -52,8 +52,30 @@ impl AgentApproval {
     }
 }
 
-/// The account its status command reported. Only the plan and sign-in method
-/// cross the wire, never identities, raw CLI output or tokens.
+/// The email or name of a signed-in account, shown to the people of the
+/// computer. It reaches no log, error or notification: `Debug` hides it.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct AccountName(String);
+
+impl AccountName {
+    pub fn new(text: &str) -> Option<Self> {
+        valid_setup_text(text).then(|| Self(text.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for AccountName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("AccountName")
+    }
+}
+
+/// The account its status command reported: its name, plan and sign-in
+/// method, never raw CLI output or tokens.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "camelCase", deny_unknown_fields)]
 pub enum AgentSignIn {
@@ -62,6 +84,8 @@ pub enum AgentSignIn {
         plan: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         method: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account: Option<AccountName>,
     },
     SignedOut,
     /// The CLI has no readable status, or it is not installed.
@@ -93,7 +117,17 @@ impl AgentSetup {
             }
         };
         let sign_in = match &self.sign_in {
-            AgentSignIn::SignedIn { plan, method } => [plan, method]
+            AgentSignIn::SignedIn {
+                plan,
+                method,
+                account,
+            } if account
+                .as_ref()
+                .is_some_and(|name| !valid_setup_text(name.as_str())) =>
+            {
+                false
+            }
+            AgentSignIn::SignedIn { plan, method, .. } => [plan, method]
                 .into_iter()
                 .flatten()
                 .all(|text| valid_setup_text(text)),
@@ -133,6 +167,7 @@ mod tests {
         setups[0].sign_in = AgentSignIn::SignedIn {
             plan: Some("max".into()),
             method: None,
+            account: None,
         };
         assert!(valid_agent_setups(&setups));
         let json = serde_json::to_value(&setups[0]).unwrap();

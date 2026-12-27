@@ -388,6 +388,7 @@ mod tests {
         let id = sent_id(lane.take_request());
         assert_eq!(lane.take_request(), None);
         let limits = vec![AgentLimits {
+            account: None,
             provider: AgentProvider::Codex,
             plan: None,
             windows: Vec::new(),
@@ -399,6 +400,7 @@ mod tests {
         // Codex before Claude Code is out of order.
         let mut unordered = limits.clone();
         unordered.push(AgentLimits {
+            account: None,
             provider: AgentProvider::ClaudeCode,
             ..limits[0].clone()
         });

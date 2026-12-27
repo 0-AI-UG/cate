@@ -60,6 +60,7 @@ fn computer(root: &Path) -> cate_engine::ComputerConfig {
         }),
         login: Some("/usr/bin/env".into()),
         profiles: None,
+        model_rates: false,
     }
 }
 
@@ -103,7 +104,13 @@ fn every_workspace_gets_the_computers_agent_clis() {
         ));
         assert_eq!(agents[2].installation, AgentInstallation::Missing);
         assert!(!format!("{first:?}").contains(SECRET));
+        // The computer's clients get the account; Debug output never does.
         assert!(!format!("{first:?}").contains("a@b.invalid"));
+        assert!(
+            serde_json::to_string(&first)
+                .unwrap()
+                .contains("a@b.invalid")
+        );
         // The account of Codex follows its login status.
         let mut enriched = first.clone();
         while codex_plan(&enriched) != Some("pro") {
@@ -135,6 +142,18 @@ fn every_workspace_gets_the_computers_agent_clis() {
         assert!(lines(root.join("probes")).len() > probes.len());
         assert_eq!(lines(root.join("logins")).len(), 1);
 
+        // The limits are the computer's too: one read, then the same answer.
+        let ask = runtime::ComputerLimitsQuery { refresh: false };
+        let limits = control.call::<runtime::ComputerLimitsProbe>(&ask).await;
+        assert_eq!(limits.epoch, first.epoch);
+        assert_eq!(limits.limits.len(), 2);
+        let read = lines(root.join("probes")).len();
+        assert_eq!(
+            control.call::<runtime::ComputerLimitsProbe>(&ask).await,
+            limits
+        );
+        assert_eq!(lines(root.join("probes")).len(), read);
+
         // Watched, the computer looks again by itself and tells what changed.
         let watched = control.call::<runtime::ComputerAgentsState>(&ASK).await;
         std::fs::remove_file(root.join("bin/claude")).unwrap();
@@ -161,6 +180,13 @@ fn every_workspace_gets_the_computers_agent_clis() {
         .unwrap();
         let mut undeclared = Peer::new(undeclared);
         let refused = undeclared.send::<runtime::ComputerAgentsState>(&ASK).await;
+        assert!(
+            matches!(refused, Ok(Reply::Error(_)) | Err(_)),
+            "{refused:?}"
+        );
+        let refused = undeclared
+            .send::<runtime::ComputerLimitsProbe>(&runtime::ComputerLimitsQuery { refresh: false })
+            .await;
         assert!(
             matches!(refused, Ok(Reply::Error(_)) | Err(_)),
             "{refused:?}"
