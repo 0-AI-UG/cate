@@ -38,7 +38,7 @@ impl OpeningWindow {
     }
 }
 
-async fn stop_fixture(mut runtime: FixtureProcess) {
+async fn stop_fixture(mut runtime: cate_test_support::ListedRuntime) {
     let pid = Pid::from_raw(runtime.id().try_into().unwrap()).unwrap();
     kill_process(pid, Signal::TERM).unwrap();
     assert!(runtime.wait().await.unwrap().success());

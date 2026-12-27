@@ -106,15 +106,6 @@ fn a_launch_connects_again_to_a_listed_workspace_that_runs() {
         fs::write(&history, listed(&both)).unwrap();
         fs::set_permissions(&history, fs::Permissions::from_mode(0o600)).unwrap();
     });
-    // The computer's engine, serving no folder of its own yet.
-    let project = app.project();
-    let mut serve = Command::new(app.serve.get_program());
-    serve.env_clear().current_dir(app.fixture.root()).args(
-        app.serve
-            .get_args()
-            .filter(|arg| *arg != project.as_os_str()),
-    );
-    let mut daemon = start_engine(&mut serve);
     let row = app.wait_for("the other workspace", |app| {
         let rows = app.elements();
         rows.into_iter()
@@ -132,7 +123,6 @@ fn a_launch_connects_again_to_a_listed_workspace_that_runs() {
     app.wait_element("AXButton", "Settings");
     // Only a connected workspace lists what is in it.
     app.wait_element("AXButton", "Reveal sleep");
-    daemon.kill().unwrap();
 }
 
 /// The device's list with only this workspace in it.

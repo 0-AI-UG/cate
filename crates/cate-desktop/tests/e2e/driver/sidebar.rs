@@ -21,18 +21,32 @@ impl App {
     pub(super) fn serve_beside_with(&self, name: &str, more: &[&OsStr]) -> Beside {
         let folder = self.fixture.root().join(name);
         fs::create_dir(&folder).unwrap();
-        let project = self.project();
-        let mut serve = Command::new(self.serve.get_program());
-        serve.env_clear().current_dir(self.fixture.root());
-        serve.args(self.serve.get_args().map(|argument| {
-            if Path::new(argument) == project {
-                folder.as_os_str()
-            } else {
-                argument
-            }
-        }));
+        self.list_folder(&folder);
+        let mut serve = self.folder_runtime(&folder);
         serve.args(more);
         let engine = start_engine(&mut serve);
+        Beside { folder, engine }
+    }
+
+    /// Another computer: its own daemon and data root, with this folder.
+    pub(super) fn serve_computer(&self, name: &str, more: &[&OsStr]) -> Beside {
+        let folder = self.fixture.root().join(name);
+        fs::create_dir(&folder).unwrap();
+        let data = self.fixture.root().join(format!("{name}-data"));
+        cate_foundation::prepare_private_directory(&data).unwrap();
+        let mut serve = Command::new(self.serve.get_program());
+        serve.env_clear().current_dir(self.fixture.root());
+        let root = self.fixture.root();
+        for argument in self.serve.get_args() {
+            if argument == root.as_os_str() {
+                serve.arg(&data);
+            } else {
+                serve.arg(argument);
+            }
+        }
+        serve.args(more);
+        let engine = start_engine(&mut serve);
+        super::list_folder(&data, &folder);
         Beside { folder, engine }
     }
 

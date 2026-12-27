@@ -30,7 +30,7 @@ impl App {
             OsStr::new("--direct-invitation-dir"),
             invite.as_os_str(),
         ];
-        let shared = self.serve_beside_with("shared", &direct);
+        let shared = self.serve_computer("shared", &direct);
         let code = fs::read_to_string(invite.join("invitation.txt")).unwrap();
         (shared, code.trim().to_owned())
     }

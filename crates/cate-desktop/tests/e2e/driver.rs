@@ -73,6 +73,7 @@ use cate_foundation::paths::{DataPaths, WorkspacePaths};
 use cate_model::{Batch, ClientId, Document, Operation};
 use cate_protocol::ClientDeclaration;
 use cate_test_support::{FixtureProcess, TestRun};
+use cate_transport::LocalAddress;
 use std::{
     fs, io,
     os::unix::{fs::DirBuilderExt, fs::PermissionsExt, process::CommandExt},
@@ -206,11 +207,11 @@ impl App {
         fs::write(root.join("engine-release.spki"), key.public_key()).unwrap();
 
         let mut serve = Command::new(artifact("CATE_E2E_ENGINE"));
+        // The computer's one daemon; the app puts the project on its list.
         serve
             .env_clear()
             .current_dir(root)
             .arg("serve")
-            .arg(&project)
             .arg("--data-root")
             .arg(root)
             .args(["--shell", "/bin/sh", "--shell-home"])
@@ -296,15 +297,40 @@ impl App {
         self.fixture.root().join("project")
     }
 
+    /// Where the computer's daemon serves the project.
+    fn address(&self) -> LocalAddress {
+        let root = self.fixture.root();
+        let paths = WorkspacePaths::new(&self.project(), &DataPaths::new(root).unwrap()).unwrap();
+        LocalAddress::workspace_of_machine(
+            cate_foundation::prepare_machine_socket(root).unwrap(),
+            paths.runtime_id().to_owned(),
+        )
+    }
+
+    /// An engine command for a runtime of one folder alone, beside the daemon.
+    fn folder_runtime(&self, folder: &Path) -> Command {
+        let mut serve = Command::new(self.serve.get_program());
+        serve.env_clear().current_dir(self.fixture.root());
+        for argument in self.serve.get_args() {
+            serve.arg(argument);
+            if argument == "serve" {
+                serve.arg(folder);
+            }
+        }
+        serve
+    }
+
+    /// Puts `folder` on the daemon's list.
+    fn list_folder(&self, folder: &Path) {
+        list_folder(self.fixture.root(), folder);
+    }
+
     /// Lets another client of the workspace do this.
     fn as_client<T>(&self, run: impl AsyncFnOnce(&mut LocalReconnectSession) -> T) -> T {
-        let root = self.fixture.root().to_path_buf();
         let work = async {
-            let paths =
-                WorkspacePaths::new(&self.project(), &DataPaths::new(&root).unwrap()).unwrap();
             let mut client = LocalReconnectSession::new(
                 LocalDocumentSession::new(ClientId::new("another").unwrap()),
-                paths.socket(),
+                self.address(),
                 ClientDeclaration {
                     public_key: vec![8],
                     name: "Another device".into(),
@@ -615,6 +641,17 @@ fn start_desktop(program: &Path, root: &Path, trusted: bool) -> (DriverClient, C
         }
     };
     (driver, desktop)
+}
+
+/// Puts `folder` on the list of the daemon of this data root.
+fn list_folder(data_root: &Path, folder: &Path) {
+    let socket = cate_foundation::prepare_machine_socket(data_root).unwrap();
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(cate_test_support::add_to_daemon(&socket, folder))
+        .unwrap();
 }
 
 fn start_engine(serve: &mut Command) -> FixtureProcess {
