@@ -21,8 +21,9 @@ use std::{
 /// workspace, which its agents outlive.
 #[derive(Default)]
 struct Memory {
-    /// What each panel's agent last asked for, until it works again.
-    attention: BTreeMap<PanelId, String>,
+    /// The panels whose agent wanted the person since it last worked, with
+    /// what it asks permission for, if it does.
+    attention: BTreeMap<PanelId, Option<String>>,
     /// When each agent's phase last changed, in epoch milliseconds.
     since: BTreeMap<PanelId, (AgentPhase, u64)>,
     /// What lasts as long as the connection.
@@ -158,10 +159,14 @@ impl Agents {
                 })
                 .unwrap_or_default();
             for event in news {
-                if let NotificationEvent::AgentNeedsInput { panel, body, .. }
-                | NotificationEvent::AgentNeedsPermission { panel, body, .. } = event
-                {
-                    memory.attention.insert(panel, body);
+                match event {
+                    NotificationEvent::AgentNeedsPermission { panel, body, .. } => {
+                        memory.attention.insert(panel, Some(body));
+                    }
+                    NotificationEvent::AgentNeedsInput { panel, .. } => {
+                        memory.attention.insert(panel, None);
+                    }
+                    _ => {}
                 }
             }
             for entry in &read.activity.entries {
@@ -284,7 +289,6 @@ fn row(
     let provider: AgentProvider = entry.provider;
     let name = provider.definition().display_name;
     let present = entry.status != AgentStatus::Exited;
-    let waits = matches!(phase, AgentPhase::Attention | AgentPhase::Blocked);
     Some(Agent {
         panel_id: id.as_str().to_owned(),
         title: agent_title(&panel.title, present.then_some(provider)).to_owned(),
@@ -292,7 +296,16 @@ fn row(
         logo: present.then_some(provider.as_str()),
         phase: phase_name(phase),
         present,
-        attention: waits.then(|| memory.attention.get(id).cloned()).flatten(),
+        // Only an agent that asks something says what; one that is just done
+        // is in the list for that.
+        attention: (phase == AgentPhase::Blocked).then(|| {
+            memory
+                .attention
+                .get(id)
+                .cloned()
+                .flatten()
+                .unwrap_or_else(|| format!("{name} is waiting for your answer."))
+        }),
         since: memory.since.get(id).map_or_else(now_ms, |(_, at)| *at),
         checkout: panel
             .worktree
