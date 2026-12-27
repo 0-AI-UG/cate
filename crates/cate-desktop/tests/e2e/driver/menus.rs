@@ -383,10 +383,11 @@ fn deleting_in_a_panel_title_closes_no_selected_workspace() {
     });
     app.key("enter");
     app.wait_element("AXButton", "Reveal Buil");
-    // The row was selected: outside the field the key closes it.
+    // The row was selected: outside the field the key removes it.
     app.command_click((workspace.0 - 150.0, workspace.1));
     app.command_click((workspace.0 - 150.0, workspace.1));
     app.key("backspace");
+    app.click("AXButton", "Remove");
     app.wait_gone("AXButton", "Reveal Buil");
 }
 

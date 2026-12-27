@@ -137,12 +137,12 @@ fn a_joined_workspace_has_its_computers_name_and_keeps_its_own() {
     let mut app = App::launch("workspaces-join", &[], None, &[], false);
     app.show_welcome();
     let (_shared, code) = app.serve_shared();
-    let row = app.join(&code);
+    let label = app.join(&code);
     // The form went with the picker.
     assert!(app.find("AXTextField", "Pairing code").is_none());
     assert!(app.find("AXList", "Open a workspace").is_none());
 
-    let row = app.wait_element("AXButton", &row);
+    let row = app.wait_element("AXButton", &label);
     // Its name, before the computer it runs on.
     app.press_at(MouseButton::Left, (row.x + 50.0, row.center().1));
     app.wait_active("AXTextField", "Workspace name");
@@ -153,12 +153,19 @@ fn a_joined_workspace_has_its_computers_name_and_keeps_its_own() {
     });
     app.restart_desktop();
     app.show_welcome();
-    // Under its computer's heading, not this one's.
-    let theirs = app.wait_element("AXButton", "Remote computer");
-    let row = app.wait_element("AXButton", "Theirs");
-    assert!(theirs.y < row.y);
-    app.press_at(MouseButton::Right, row.center());
-    app.click("AXMenuItem", "Remove Workspace\u{2026}");
+    // Under its computer's heading in the sidebar.
+    let heading = app.wait_element("AXButton", "Remote computer");
+    let row = app.wait_element("AXButton", &label);
+    assert!(heading.y < row.y);
+    // And under its name in the picker.
+    app.wait_element("AXStaticText", "Shared with you");
+    app.wait_element("AXButton", "Theirs");
+    app.click("AXButton", "Remove Theirs");
+    app.wait_element(
+        "AXWindow",
+        "Remove \"Theirs\" from recents and forget its access? \
+         Joining again will need a new invite.",
+    );
     app.click("AXButton", "Cancel");
 }
 
