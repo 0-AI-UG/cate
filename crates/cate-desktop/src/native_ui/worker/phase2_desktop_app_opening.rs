@@ -5,7 +5,7 @@ use cate_foundation::{
     paths::{DataPaths, WorkspacePaths},
     prepare_private_directory,
 };
-use cate_test_support::{FixtureProcess, TestRun};
+use cate_test_support::{ListedRuntime, TestRun};
 use rustix::process::{Pid, Signal, kill_process};
 use std::{fs, path::Path, process::Command, time::Duration};
 
@@ -18,7 +18,7 @@ pub(super) async fn start_fixture_runtime(
     root: &Path,
     project: &Path,
     data: &Path,
-) -> FixtureProcess {
+) -> ListedRuntime {
     start_fixture_runtime_with(root, project, data, &[]).await
 }
 
@@ -27,20 +27,21 @@ pub(super) async fn start_fixture_runtime_with(
     project: &Path,
     data: &Path,
     options: &[&std::ffi::OsStr],
-) -> FixtureProcess {
+) -> ListedRuntime {
     let paths = WorkspacePaths::new(project, &DataPaths::new(data).unwrap()).unwrap();
     let engine = std::env::var_os("CATE_TEST_ENGINE").expect("inject a fixture engine");
-    let mut runtime = FixtureProcess::spawn(
-        Command::new(engine)
-            .arg("serve")
-            .arg(paths.workspace())
-            .arg("--data-root")
-            .arg(paths.data_root())
-            .args(options)
-            .env("HOME", root.join("home"))
-            .current_dir(root),
-    )
-    .unwrap();
+    let mut command = Command::new(engine);
+    command
+        .arg("serve")
+        .arg(paths.workspace())
+        .arg("--data-root")
+        .arg(paths.data_root())
+        .args(options)
+        .env("HOME", root.join("home"))
+        .current_dir(root);
+    let mut runtime = ListedRuntime::start(paths.data_root(), paths.workspace(), &mut command)
+        .await
+        .unwrap();
     let ready = runtime.read_json("").await.unwrap();
     assert_eq!(ready["runtime_id"], paths.runtime_id());
     runtime
@@ -65,7 +66,6 @@ pub(in crate::native_ui::worker) async fn open_after_trust(
             unreachable!();
         };
         assert_eq!(folder, &workspace);
-        assert!(!prompt.history.listed.contains(&workspace));
         *request
     };
     if let Some(previous) = previous_prompt {
@@ -94,18 +94,19 @@ pub(in crate::native_ui::worker) async fn open_after_trust(
             .await
             .unwrap();
         assert!(matches!(declined.screen, Screen::Welcome));
-        assert!(!declined.history.listed.contains(&workspace));
         return request;
     }
     let ready = snapshots
+        // Its row arrives with its computer's list.
         .wait_for(|state| {
-            matches!(
-                &state.screen,
-                Screen::Workspace {
-                    document: Some(_),
-                    ..
-                }
-            )
+            state.history.listed.contains(&workspace)
+                && matches!(
+                    &state.screen,
+                    Screen::Workspace {
+                        document: Some(_),
+                        ..
+                    }
+                )
         })
         .await
         .unwrap();
@@ -121,7 +122,6 @@ pub(in crate::native_ui::worker) async fn open_after_trust(
     assert_eq!(folder, &workspace);
     assert_eq!(*status, TRUSTED_STATUS);
     assert!(connection_problem.is_none());
-    assert!(ready.history.listed.contains(&workspace));
     request
 }
 

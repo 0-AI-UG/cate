@@ -156,10 +156,8 @@ async fn recent_picker_history_keeps_the_ssh_target_and_forgets_only_the_selecte
     assert_eq!(restored.recent, initial.recent);
     assert_eq!(restored.sidebar, [local.clone(), remote.clone()]);
 
-    assert!(!history.forget_closed(&remote).await.unwrap());
-    assert_eq!(history.list().await.unwrap(), restored);
     assert!(history.close(&remote).await.unwrap());
-    assert!(history.forget_closed(&remote).await.unwrap());
+    assert!(history.forget(&remote).await.unwrap());
     let removed = history.list().await.unwrap();
     assert_eq!(removed.recent, std::slice::from_ref(&local));
     assert_eq!(removed.sidebar, [local]);

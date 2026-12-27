@@ -6,7 +6,7 @@ use cate_model::{
     WindowId,
 };
 use cate_protocol::{ClientDeclaration, external_api::TerminalResource, file_rpc::FilePath};
-use cate_test_support::FixtureProcess;
+use cate_test_support::ListedRuntime;
 use rustix::process::{Pid, Signal, kill_process};
 use std::time::Instant;
 
@@ -16,7 +16,7 @@ struct WarmWorkspace {
     marker: &'static str,
     terminals: Vec<PanelId>,
     document: cate_model::Document,
-    engine: FixtureProcess,
+    engine: ListedRuntime,
 }
 
 async fn seed_mixed_workspace(
@@ -41,19 +41,20 @@ async fn seed_mixed_workspace(
     let paths = WorkspacePaths::new(&path, &DataPaths::new(data).unwrap()).unwrap();
     let engine = std::env::var_os("CATE_TEST_ENGINE").expect("inject a compatible fixture engine");
     let shell = format!("--shell-arg=printf '%s\\n' '{marker}'; IFS= read -r line");
-    let mut engine = FixtureProcess::spawn(
-        Command::new(engine)
-            .env_clear()
-            .arg("serve")
-            .arg(paths.workspace())
-            .arg("--data-root")
-            .arg(paths.data_root())
-            .args(["--shell", "/bin/sh", "--shell-home"])
-            .arg(fixture.root())
-            .args(["--shell-arg=-c", &shell])
-            .current_dir(fixture.root()),
-    )
-    .unwrap();
+    let mut command = Command::new(engine);
+    command
+        .env_clear()
+        .arg("serve")
+        .arg(paths.workspace())
+        .arg("--data-root")
+        .arg(paths.data_root())
+        .args(["--shell", "/bin/sh", "--shell-home"])
+        .arg(fixture.root())
+        .args(["--shell-arg=-c", &shell])
+        .current_dir(fixture.root());
+    let mut engine = ListedRuntime::start(paths.data_root(), paths.workspace(), &mut command)
+        .await
+        .unwrap();
     let ready = engine.read_json("").await.unwrap();
     assert_eq!(ready["runtime_id"], paths.runtime_id());
 
@@ -305,7 +306,7 @@ async fn warm_switches_of_two_mixed_workspaces_preserve_all_sixteen_native_ptys(
                 demand(workspace);
                 // The sidebar sends Back, then opens the selected saved workspace.
                 requests.send(Request::Back).await.unwrap();
-                requests.send(Request::SavedWorkspace(workspace.folder.clone(), SavedWorkspaceAction::Open))
+                requests.send(Request::OpenSaved(workspace.folder.clone()))
                     .await.unwrap();
                 let observed = tokio::time::timeout(Duration::from_secs(15),
                     observe_warm_workspace(&mut snapshots, workspace)).await

@@ -74,6 +74,7 @@ use cate_foundation::paths::{DataPaths, WorkspacePaths};
 use cate_model::{Batch, ClientId, Document, Operation};
 use cate_protocol::ClientDeclaration;
 use cate_test_support::{FixtureProcess, TestRun};
+use cate_transport::LocalAddress;
 use std::{
     fs, io,
     os::unix::{fs::DirBuilderExt, fs::PermissionsExt, process::CommandExt},
@@ -207,11 +208,11 @@ impl App {
         fs::write(root.join("engine-release.spki"), key.public_key()).unwrap();
 
         let mut serve = Command::new(artifact("CATE_E2E_ENGINE"));
+        // The computer's one daemon; the app puts the project on its list.
         serve
             .env_clear()
             .current_dir(root)
             .arg("serve")
-            .arg(&project)
             .arg("--data-root")
             .arg(root)
             .args(["--shell", "/bin/sh", "--shell-home"])
@@ -225,6 +226,12 @@ impl App {
         }
         prepare(root, &mut serve);
         let engine = start_engine(&mut serve);
+        // Folders the scenario wants listed before the app starts.
+        if let Ok(folders) = fs::read_to_string(root.join("listed-folders")) {
+            for folder in folders.lines() {
+                list_folder(root, Path::new(folder));
+            }
+        }
 
         let (driver, desktop) = start_desktop(&program, root, trusted);
         Self {
@@ -295,6 +302,29 @@ impl App {
 
     fn project(&self) -> PathBuf {
         self.fixture.root().join("project")
+    }
+
+    /// Where the computer's daemon serves the project.
+    fn address(&self) -> LocalAddress {
+        project_address(self.fixture.root())
+    }
+
+    /// An engine command for a runtime of one folder alone, beside the daemon.
+    fn folder_runtime(&self, folder: &Path) -> Command {
+        let mut serve = Command::new(self.serve.get_program());
+        serve.env_clear().current_dir(self.fixture.root());
+        for argument in self.serve.get_args() {
+            serve.arg(argument);
+            if argument == "serve" {
+                serve.arg(folder);
+            }
+        }
+        serve
+    }
+
+    /// Puts `folder` on the daemon's list.
+    fn list_folder(&self, folder: &Path) {
+        list_folder(self.fixture.root(), folder);
     }
 
     /// Lets another client of the workspace do this.
@@ -592,6 +622,26 @@ fn start_desktop(program: &Path, root: &Path, trusted: bool) -> (DriverClient, C
     (driver, desktop)
 }
 
+/// The device's computer list with one computer this device cannot take the
+/// list from, holding one workspace at `root`.
+fn computer_list(target: &str, root: &str) -> String {
+    format!(
+        r#"{{"computers":[{{"target":{target},"workspaces":[{{"id":"{:032x}","root":"{root}","name":"shop","lastOpenedAt":1}}]}}],"order":[]}}"#,
+        1
+    )
+}
+
+/// Puts `folder` on the list of the daemon of this data root.
+fn list_folder(data_root: &Path, folder: &Path) {
+    let socket = cate_foundation::prepare_machine_socket(data_root).unwrap();
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(cate_test_support::add_to_daemon(&socket, folder))
+        .unwrap();
+}
+
 fn start_engine(serve: &mut Command) -> FixtureProcess {
     let mut engine = FixtureProcess::spawn(serve).expect("launch the fixture engine");
     tokio::runtime::Builder::new_current_thread()
@@ -604,13 +654,20 @@ fn start_engine(serve: &mut Command) -> FixtureProcess {
 }
 
 /// `as_client` of the app whose fixture is at `root`, for a second thread.
+/// Where the daemon of `root` serves the test's project.
+fn project_address(root: &Path) -> LocalAddress {
+    let paths = WorkspacePaths::new(&root.join("project"), &DataPaths::new(root).unwrap()).unwrap();
+    LocalAddress::workspace_of_machine(
+        cate_foundation::prepare_machine_socket(root).unwrap(),
+        paths.runtime_id().to_owned(),
+    )
+}
+
 fn as_client_of<T>(root: &Path, run: impl AsyncFnOnce(&mut LocalReconnectSession) -> T) -> T {
     let work = async {
-        let paths =
-            WorkspacePaths::new(&root.join("project"), &DataPaths::new(root).unwrap()).unwrap();
         let mut client = LocalReconnectSession::new(
             LocalDocumentSession::new(ClientId::new("another").unwrap()),
-            paths.socket(),
+            project_address(root),
             ClientDeclaration {
                 kind: Default::default(),
                 public_key: vec![8],

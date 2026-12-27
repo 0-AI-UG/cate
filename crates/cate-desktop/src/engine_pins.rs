@@ -314,7 +314,7 @@ impl DeviceEnginePins {
 
     pub(crate) async fn seed_bundled_archive(
         &self,
-        paths: WorkspacePaths,
+        paths: Option<WorkspacePaths>,
         assets: PathBuf,
         legacy_catalog: Option<PathBuf>,
         key: [u8; 44],
@@ -335,7 +335,9 @@ impl DeviceEnginePins {
                     return Ok(());
                 }
                 archive_selection_time(deadline)?;
-                paths.external_data_directory(&owner.root)?;
+                if let Some(paths) = &paths {
+                    paths.external_data_directory(&owner.root)?;
+                }
                 let expected = VersionInfo::default();
                 let build = expected
                     .build

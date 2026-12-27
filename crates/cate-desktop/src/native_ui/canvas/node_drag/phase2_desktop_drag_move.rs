@@ -26,7 +26,10 @@ fn assert_move(zoom: f64, screen: (f32, f32), world: (f64, f64)) {
             ..expected
         }
     );
-    let folder = cate_desktop::DesktopWorkspace::Direct { scope: [1; 32] };
+    let folder = cate_desktop::DesktopWorkspace::Direct {
+        scope: [1; 32],
+        workspace: None,
+    };
     let Request::EditCanvasGeometry { change, .. } = drag.request(folder, preview) else {
         panic!("one terminal move should publish one geometry change");
     };
@@ -162,7 +165,10 @@ fn a_native_group_drag_commits_both_selected_nodes_in_one_arrangement() {
     drag.viewport = CanvasViewport::new(Point { x: 0.0, y: 0.0 }, 1.0, 1040.0, 900.0).unwrap();
     let cursor = drag.start + point(px(20.0), px(40.0));
     let preview = drag.target(cursor, false).unwrap();
-    let folder = cate_desktop::DesktopWorkspace::Direct { scope: [23; 32] };
+    let folder = cate_desktop::DesktopWorkspace::Direct {
+        scope: [23; 32],
+        workspace: None,
+    };
     let Request::ArrangeCanvas {
         folder: observed,
         request,
@@ -241,7 +247,10 @@ fn a_node_drop_repositions_its_existing_node_with_canvas_zoom_and_offset() {
             ..original
         }
     );
-    let folder = cate_desktop::DesktopWorkspace::Direct { scope: [12; 32] };
+    let folder = cate_desktop::DesktopWorkspace::Direct {
+        scope: [12; 32],
+        workspace: None,
+    };
     let Request::EditCanvasGeometry { change, .. } = drag.request(folder, preview) else {
         panic!("the preview must commit one existing-node geometry edit");
     };
@@ -261,7 +270,10 @@ fn the_node_drag_previews_the_same_grid_cell_it_commits() {
         height: 100.0,
     };
     let cursor = point(px(137.0), px(93.0));
-    let folder = cate_desktop::DesktopWorkspace::Direct { scope: [12; 32] };
+    let folder = cate_desktop::DesktopWorkspace::Direct {
+        scope: [12; 32],
+        workspace: None,
+    };
     for (snap, x, y) in [(false, 127.0, 83.0), (true, 120.0, 80.0)] {
         let mut drag = single_node_drag();
         drag.expected = origin;

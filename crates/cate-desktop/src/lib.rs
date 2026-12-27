@@ -65,7 +65,7 @@ pub use app::{ShortcutPreferences, StoredShortcut};
 #[cfg(unix)]
 mod computers;
 #[cfg(unix)]
-pub use computers::{ComputerList, ComputerRoute};
+pub use computers::{ComputerList, ComputerRoute, SidebarComputer};
 #[cfg(unix)]
 mod device_identity;
 #[cfg(unix)]

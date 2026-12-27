@@ -39,7 +39,7 @@ fn device_settings_are_still_available_after_leaving_a_workspace() {
         &Checkouts::default()
     )));
     assert!(
-        settings(welcome_sections(&[], &[workspace])),
+        settings(welcome_sections(&[workspace])),
         "Welcome should retain the Settings command"
     );
     assert!(!listed("", false).is_empty());

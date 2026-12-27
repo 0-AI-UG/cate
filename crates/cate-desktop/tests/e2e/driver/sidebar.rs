@@ -21,18 +21,32 @@ impl App {
     pub(super) fn serve_beside_with(&self, name: &str, more: &[&OsStr]) -> Beside {
         let folder = self.fixture.root().join(name);
         fs::create_dir(&folder).unwrap();
-        let project = self.project();
-        let mut serve = Command::new(self.serve.get_program());
-        serve.env_clear().current_dir(self.fixture.root());
-        serve.args(self.serve.get_args().map(|argument| {
-            if Path::new(argument) == project {
-                folder.as_os_str()
-            } else {
-                argument
-            }
-        }));
+        self.list_folder(&folder);
+        let mut serve = self.folder_runtime(&folder);
         serve.args(more);
         let engine = start_engine(&mut serve);
+        Beside { folder, engine }
+    }
+
+    /// Another computer: its own daemon and data root, with this folder.
+    pub(super) fn serve_computer(&self, name: &str, more: &[&OsStr]) -> Beside {
+        let folder = self.fixture.root().join(name);
+        fs::create_dir(&folder).unwrap();
+        let data = self.fixture.root().join(format!("{name}-data"));
+        cate_foundation::prepare_private_directory(&data).unwrap();
+        let mut serve = Command::new(self.serve.get_program());
+        serve.env_clear().current_dir(self.fixture.root());
+        let root = self.fixture.root();
+        for argument in self.serve.get_args() {
+            if argument == root.as_os_str() {
+                serve.arg(&data);
+            } else {
+                serve.arg(argument);
+            }
+        }
+        serve.args(more);
+        let engine = start_engine(&mut serve);
+        super::list_folder(&data, &folder);
         Beside { folder, engine }
     }
 
@@ -239,7 +253,7 @@ fn a_folded_workspace_shows_its_panels_as_icons() {
 }
 
 #[test]
-fn a_row_shares_its_workspace_and_says_that_it_lost_its_runtime() {
+fn the_footer_shares_this_computer_and_a_row_says_that_it_lost_its_runtime() {
     let mut app = App::launch("sidebar-share", &[], None, &[], false);
     app.click("AXButton", "Trust and open");
     let project = app.project();
@@ -248,10 +262,10 @@ fn a_row_shares_its_workspace_and_says_that_it_lost_its_runtime() {
     app.trust_folder(&beside.folder);
     app.wait_kept(&project);
 
-    let share = app.wait_for("the Share button of the other row", |app| {
-        app.find_in(&App::row(&project), "AXButton", "Share this workspace")
-    });
-    app.press_at(MouseButton::Left, share.center());
+    app.click_row(&project);
+    app.wait_open(&project);
+    assert!(app.find("AXButton", "Share this workspace").is_none());
+    app.click("AXButton", "Share this computer");
     app.wait_open(&project);
     app.wait_element("AXWindow", "Share \"project\"");
     app.key("escape");

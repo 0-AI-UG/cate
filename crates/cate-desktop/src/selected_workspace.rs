@@ -201,6 +201,8 @@ pub struct LocalSelectedWorkspace {
     busy: Option<PendingBusyUpdate>,
     recover: Option<Box<EngineRecoveryPrompt>>,
     skipped_release: Option<VersionInfo>,
+    /// While it is open this workspace updates its computer's daemon.
+    _held: Option<tokio::sync::OwnedRwLockReadGuard<()>>,
 }
 
 impl LocalWorkspaceHost {
@@ -311,7 +313,12 @@ impl LocalSelectedWorkspace {
             busy: None,
             recover: None,
             skipped_release: None,
+            _held: None,
         }
+    }
+
+    pub(crate) fn hold_computer(&mut self, held: Option<tokio::sync::OwnedRwLockReadGuard<()>>) {
+        self._held = held;
     }
 
     /// Connects to the runtime already serving `paths` and starts none.

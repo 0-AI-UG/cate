@@ -78,6 +78,19 @@ pub fn paired_key(scope: &[u8; 32]) -> String {
     key
 }
 
+/// The scope `key` names, when it is a paired computer's.
+pub fn paired_scope(key: &str) -> Option<[u8; 32]> {
+    let hex = key.strip_prefix("paired:")?;
+    let mut scope = [0; 32];
+    if hex.len() != 64 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    for (byte, pair) in scope.iter_mut().zip(hex.as_bytes().chunks(2)) {
+        *byte = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()?;
+    }
+    Some(scope)
+}
+
 /// A workspace's id on this device: its computer's key and its id there, so
 /// the same folder on two computers is two workspaces.
 pub fn workspace_id_on(computer: &str, id: &str) -> String {
@@ -99,6 +112,13 @@ pub fn id_on_computer(workspace: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_paired_key_names_its_scope_again() {
+        assert_eq!(paired_scope(&paired_key(&[0xa5; 32])), Some([0xa5; 32]));
+        assert_eq!(paired_scope("paired:a5"), None);
+        assert_eq!(paired_scope(THIS_COMPUTER), None);
+    }
 
     #[test]
     fn a_workspace_id_names_its_computer_even_when_the_way_there_has_a_slash() {

@@ -214,8 +214,7 @@ impl ShellCommand {
             Self::OpenPullRequests => Glyph::GitPullRequest,
             Self::ReconnectWorkspace => Glyph::RotateCw,
             Self::ToggleKeepAwake => Glyph::Power,
-            Self::Workspace(WorkspaceCommand::Settings) => Glyph::Settings,
-            Self::Workspace(WorkspaceCommand::Close | WorkspaceCommand::CloseAllPanels) => {
+            Self::Workspace(WorkspaceCommand::Remove | WorkspaceCommand::CloseAllPanels) => {
                 Glyph::Close
             }
             Self::Workspace(_) => Glyph::FolderOpen,
@@ -254,6 +253,9 @@ pub(super) struct Views {
     pub claims: &'static [PanelClaim],
     /// The window shows a canvas, which the tour points at.
     pub canvas_shown: bool,
+    /// The shown workspace's computer is not connected, so it cannot be
+    /// renamed or removed there.
+    pub unchangeable: bool,
 }
 
 /// One palette row and what confirming it does.
@@ -587,7 +589,7 @@ pub(super) fn sections(
     commands.extend(
         WorkspaceCommand::ALL
             .into_iter()
-            .filter(|command| command.available(current, panels_open))
+            .filter(|command| command.available(current, panels_open, !views.unchangeable))
             .map(ShellCommand::Workspace),
     );
     let mut listed: Vec<&DesktopWorkspace> = vec![current];
@@ -664,10 +666,7 @@ pub(super) fn sections(
 
 /// The palette on the welcome screen: its ways in, then the open and
 /// recent workspaces (no workspace is current).
-pub(super) fn welcome_sections(
-    listed: &[DesktopWorkspace],
-    recent: &[DesktopWorkspace],
-) -> Vec<(&'static str, Vec<Entry>)> {
+pub(super) fn welcome_sections(listed: &[DesktopWorkspace]) -> Vec<(&'static str, Vec<Entry>)> {
     // Ways in, then the device settings, which need no workspace.
     let commands = [
         ShellCommand::OpenFolder,
@@ -676,11 +675,6 @@ pub(super) fn welcome_sections(
     ];
     let workspaces: Vec<_> = listed
         .iter()
-        .chain(
-            recent
-                .iter()
-                .filter(|workspace| !listed.contains(workspace)),
-        )
         .map(|workspace| Entry::Workspace {
             workspace: workspace.clone(),
             current: false,
@@ -718,7 +712,7 @@ pub(super) fn command_action(command: ShellCommand) -> Box<dyn gpui_kit::Action>
 fn item(
     entry: &Entry,
     query: Option<&str>,
-    history: &super::worker::WorkspaceHistory,
+    history: &super::workspace_list::WorkspaceHistory,
     cx: &App,
 ) -> CommandItem {
     let muted = cx.cate().app.text_muted;
@@ -1207,7 +1201,7 @@ mod tests {
 
     #[test]
     fn the_welcome_palette_lists_ways_in_then_open_and_recent_workspaces() {
-        let sections = welcome_sections(&[local("/w/a")], &[local("/w/a"), local("/w/b")]);
+        let sections = welcome_sections(&[local("/w/a"), local("/w/b")]);
         assert_eq!(
             sections[0].1,
             [
@@ -1229,7 +1223,7 @@ mod tests {
                 },
             ]
         );
-        assert_eq!(welcome_sections(&[], &[]).len(), 1);
+        assert_eq!(welcome_sections(&[]).len(), 1);
     }
 
     fn file(path: &str) -> FilePath {
@@ -1325,7 +1319,7 @@ mod tests {
 
     #[test]
     fn canvas_commands_only_appear_when_a_workspace_is_selected() {
-        let welcome = welcome_sections(&[local("/w/a")], &[]);
+        let welcome = welcome_sections(&[local("/w/a")]);
         let expected = Entry::Command(ShellCommand::Canvas(CanvasCommand::NewTerminal));
         assert!(
             welcome
@@ -1398,6 +1392,7 @@ mod tests {
             worktree: None,
         };
         let views = Views {
+            unchangeable: false,
             repository: true,
             panel: [true; PANEL_ACTION_COUNT],
             claims: cate_model::EDITOR_DEFINITION.claims,

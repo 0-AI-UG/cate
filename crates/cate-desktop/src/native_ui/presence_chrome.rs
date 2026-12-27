@@ -3,13 +3,10 @@ use super::{app_menu::RunCommand, palette::ShellCommand, worker::PresenceInput};
 use cate_client::PresenceView;
 use cate_model::PanelId;
 use cate_protocol::{
-    presence_rpc::{Attention, MAX_VIEWED_PANELS, PresenceEntry},
+    presence_rpc::{Attention, MAX_VIEWED_PANELS},
     runtime_rpc::DirectNetworkMode,
 };
-use gpui_kit::{
-    AnyElement, App, ClickEvent, FontWeight, IntoElement, Role, SharedString, Window, div,
-    prelude::*,
-};
+use gpui_kit::{AnyElement, App, FontWeight, IntoElement, Role, SharedString, div, prelude::*};
 use std::collections::BTreeSet;
 use tokio::sync::watch;
 
@@ -123,74 +120,60 @@ fn initials(name: &str) -> String {
     }
 }
 
-/// A workspace row's one sharing spot (legacy `ShareSlot`), which opens Share.
-/// It shows who else is here as one small avatar each, dimmed while away; else
-/// that others can join; else a Share button.
-pub(super) fn share_slot(
-    index: usize,
-    others: &[PresenceEntry],
+/// The sidebar footer's button for this computer (Electron `ShareComputer`):
+/// its icon says who can reach it, beside it who is connected.
+pub(super) fn share_computer(
     network: Option<DirectNetworkMode>,
-    share: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    connected: &[(String, bool)],
     cx: &App,
 ) -> AnyElement {
     let theme = cx.cate().app.clone();
-    let slot = div()
-        .id(("workspace-share-slot", index))
+    let (glyph, mode, off) = match network {
+        Some(DirectNetworkMode::Connect) => (Glyph::Globe, "Shared from anywhere", false),
+        Some(DirectNetworkMode::Direct { .. }) => (Glyph::Wifi, "Shared on this network", false),
+        Some(DirectNetworkMode::Off) | None => (Glyph::Share, "Share this computer", true),
+    };
+    let label = if connected.is_empty() {
+        mode.to_owned()
+    } else {
+        let names: Vec<_> = connected.iter().map(|(name, _)| name.as_str()).collect();
+        format!("{mode}. Connected: {}", names.join(", "))
+    };
+    let label = SharedString::from(label);
+    let action = Box::new(RunCommand(ShellCommand::ShareWorkspace));
+    div()
+        .id("share-computer")
         .role(Role::Button)
+        .aria_label(label.clone())
+        .tip(Tip::new(label).action(action))
         .flex_none()
+        .h(ui_px(24.0))
+        .min_w(ui_px(24.0))
         .flex()
         .items_center()
+        .justify_center()
+        .gap(ui_px(6.0))
+        .px_1()
+        .rounded(ui_px(6.0))
         .cursor_pointer()
-        .on_click(move |event, window, cx| {
-            cx.stop_propagation();
-            share(event, window, cx)
-        });
-    if others.is_empty() {
-        let shared = match network {
-            Some(DirectNetworkMode::Connect) => Some((
-                Glyph::Globe,
-                "Shared: paired devices can join from anywhere",
-            )),
-            Some(DirectNetworkMode::Direct { .. }) => Some((
-                Glyph::Wifi,
-                "Shared: paired devices can join on this network",
-            )),
-            Some(DirectNetworkMode::Off) | None => None,
-        };
-        return if let Some((glyph, label)) = shared {
-            slot.aria_label(label)
-                .tip(label)
-                .size(ui_px(20.0))
-                .justify_center()
-                .text_color(theme.text_primary)
-                .opacity(0.9)
-                .hover(|slot| slot.opacity(1.0))
-                .child(design::icon(glyph).size(ui_px(13.0)))
+        .text_color(if off {
+            theme.text_muted
         } else {
-            let label = "Share this workspace";
-            slot.aria_label(label)
-                .tip(Tip::new(label).action(Box::new(RunCommand(ShellCommand::ShareWorkspace))))
-                .h(ui_px(20.0))
-                .gap(ui_px(4.0))
-                .px(ui_px(4.0))
-                .rounded(ui_px(4.0))
-                .text_size(ui_px(11.0))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(theme.text_secondary)
-                .hover(|slot| slot.bg(theme.hover).text_color(theme.text_primary))
-                .child(design::icon(Glyph::Share).size(ui_px(12.0)))
-                .child("Share")
-        }
-        .into_any_element();
-    }
-    let label = format!(
-        "Also here: {}",
-        others
-            .iter()
-            .map(|entry| entry.name.as_str())
-            .collect::<Vec<_>>()
-            .join(", ")
-    );
+            theme.text_primary
+        })
+        .hover(|button| button.bg(theme.hover).text_color(theme.text_primary))
+        .on_click(|_, window, cx| {
+            cx.stop_propagation();
+            window.dispatch_action(Box::new(RunCommand(ShellCommand::ShareWorkspace)), cx);
+        })
+        .child(design::icon(glyph).size(ui_px(16.0)))
+        .children((!connected.is_empty()).then(|| div().flex().children(avatars(connected, cx))))
+        .into_any_element()
+}
+
+/// One small avatar per device with its initials, the inattentive ones dimmed.
+fn avatars(devices: &[(String, bool)], cx: &App) -> Vec<AnyElement> {
+    let theme = cx.cate().app.clone();
     let avatar = |text: String| {
         div()
             .size(ui_px(16.0))
@@ -206,30 +189,48 @@ pub(super) fn share_slot(
             .font_weight(FontWeight::SEMIBOLD)
             .child(text)
     };
-    let extra = others.len().saturating_sub(MAX_SHOWN);
-    slot.aria_label(SharedString::from(label.clone()))
-        .tip(label)
-        .children(
-            others
-                .iter()
-                .take(MAX_SHOWN)
-                .enumerate()
-                .map(|(index, entry)| {
-                    avatar(initials(&entry.name))
-                        .when(index > 0, |avatar| avatar.ml(ui_px(-4.0)))
-                        .text_color(theme.text_secondary)
-                        .when(entry.attention != Attention::Active, |avatar| {
-                            avatar.opacity(0.6)
-                        })
-                }),
-        )
-        .when(extra > 0, |slot| {
-            slot.child(
-                avatar(format!("+{extra}"))
-                    .ml(ui_px(-4.0))
-                    .text_color(theme.text_muted),
-            )
+    let extra = devices.len().saturating_sub(MAX_SHOWN);
+    let mut shown: Vec<AnyElement> = devices
+        .iter()
+        .take(MAX_SHOWN)
+        .enumerate()
+        .map(|(index, (name, attentive))| {
+            avatar(initials(name))
+                .when(index > 0, |avatar| avatar.ml(ui_px(-4.0)))
+                .text_color(theme.text_secondary)
+                .when(!attentive, |avatar| avatar.opacity(0.6))
+                .into_any_element()
         })
+        .collect();
+    if extra > 0 {
+        shown.push(
+            avatar(format!("+{extra}"))
+                .ml(ui_px(-4.0))
+                .text_color(theme.text_muted)
+                .into_any_element(),
+        );
+    }
+    shown
+}
+
+/// Devices that are somewhere, as avatars that say who under `words`.
+pub(super) fn visitors(
+    id: SharedString,
+    words: &str,
+    devices: &[(String, bool)],
+    cx: &App,
+) -> AnyElement {
+    let names: Vec<_> = devices.iter().map(|(name, _)| name.as_str()).collect();
+    let label = SharedString::from(format!("{words}: {}", names.join(", ")));
+    div()
+        .id(id)
+        .role(Role::Image)
+        .aria_label(label.clone())
+        .flex_none()
+        .flex()
+        .items_center()
+        .tip(label)
+        .children(avatars(devices, cx))
         .into_any_element()
 }
 

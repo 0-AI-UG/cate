@@ -5,7 +5,6 @@ use std::{
     fs,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    process::Command,
 };
 
 impl App {
@@ -620,14 +619,7 @@ fn an_outside_checkout_asks_for_trust_before_its_file_opens() {
     let indexes = [".git/index", ".git/worktrees/topic/index"].map(|index| project.join(index));
     let before = indexes.clone().map(|index| fs::read(index).unwrap());
     // The runtime of the other folder, which this test starts itself.
-    let mut serve = Command::new(app.serve.get_program());
-    serve.env_clear().args(app.serve.get_args().map(|argument| {
-        if argument == project.as_os_str() {
-            linked.as_os_str()
-        } else {
-            argument
-        }
-    }));
+    let mut serve = app.folder_runtime(&linked);
     let _engine = start_engine(&mut serve);
     app.click("AXButton", "Open a.txt");
     app.wait_element("AXButton", "Trust and open");

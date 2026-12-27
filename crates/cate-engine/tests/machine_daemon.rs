@@ -338,6 +338,49 @@ fn a_connection_on_the_machine_lists_and_creates_its_folders() {
 }
 
 #[test]
+fn the_list_says_who_is_on_the_machine_as_they_come_and_go() {
+    run(async {
+        let mut machine = Machine::new();
+        machine.start();
+        let mut control = machine.control().await;
+        let names = |list: &rpc::WorkspaceList| -> Vec<String> {
+            let mut names: Vec<_> = list.devices.iter().map(|one| one.name.clone()).collect();
+            names.sort();
+            names
+        };
+        let first = control.call::<rpc::List>(&()).await;
+        assert_eq!(names(&first), ["device-1"]);
+        assert_eq!(
+            first.network,
+            cate_protocol::runtime_rpc::DirectNetworkMode::Off
+        );
+        let visitor = NegotiatedConnection::connect_client(
+            connect_local(&machine.socket()).await.unwrap(),
+            VersionInfo::default(),
+            device(2),
+            deadline(),
+        )
+        .await
+        .unwrap();
+        let mut seen = first;
+        while names(&seen) != ["device-1", "device-2"] {
+            let revision = seen.revision;
+            seen = control
+                .call::<rpc::Poll>(&rpc::WorkspaceListCursor { revision })
+                .await;
+        }
+        drop(visitor);
+        while names(&seen) != ["device-1"] {
+            let revision = seen.revision;
+            seen = control
+                .call::<rpc::Poll>(&rpc::WorkspaceListCursor { revision })
+                .await;
+        }
+        machine.stop().await;
+    });
+}
+
+#[test]
 fn the_machine_lists_the_workspaces_people_add_rename_and_remove() {
     run(async {
         let mut machine = Machine::new();

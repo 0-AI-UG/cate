@@ -2,7 +2,7 @@
 #[cfg(unix)]
 mod daemon;
 #[cfg(unix)]
-pub use daemon::{FixtureDaemon, daemon_with_folder};
+pub use daemon::{FixtureDaemon, ListedRuntime, add_to_daemon, daemon_with_folder};
 #[cfg(unix)]
 mod git;
 #[cfg(unix)]

@@ -82,6 +82,8 @@ mod tests {
             name: "Studio".into(),
             state,
             live,
+            devices: Vec::new(),
+            network: None,
         }
     }
 

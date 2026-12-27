@@ -190,6 +190,7 @@ fn desktop_scrollback_setting_is_shared_through_the_workspace_settings_service()
             LocalDocumentSession::new(ClientId::new(name).unwrap()),
             paths.socket(),
             ClientDeclaration {
+                kind: Default::default(),
                 public_key: vec![key],
                 ..declaration()
             },
@@ -899,6 +900,7 @@ fn real_workspace_editor_observers_converge_and_disconnect_independently() {
             .connect(
                 &endpoint,
                 ClientDeclaration {
+                    kind: Default::default(),
                     public_key: vec![4],
                     ..declaration()
                 },

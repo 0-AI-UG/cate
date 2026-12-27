@@ -41,7 +41,10 @@ async fn declining_the_first_paired_workspace_leaves_its_pin_and_membership_but_
         let workspaces = desktop.workspaces();
         let invite = access.invite_portable(None).unwrap();
         let scope = invite.workspace;
-        let location = DesktopWorkspace::Direct { scope };
+        let location = DesktopWorkspace::Direct {
+            scope,
+            workspace: None,
+        };
         let pin_path = data
             .device
             .join("direct-pairings")

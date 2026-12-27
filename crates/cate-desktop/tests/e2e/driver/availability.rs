@@ -5,7 +5,7 @@ use super::{App, Command, MouseButton, MousePhase};
 impl App {
     /// Until the engine holds the Mac awake, through its `caffeinate`. A
     /// window in use holds it too, so only the button says what was asked.
-    fn wait_awake(&mut self) {
+    pub(super) fn wait_awake(&mut self) {
         let engine = self.engine.id().to_string();
         self.wait_for("the engine to hold the Mac awake", |_| {
             let found = Command::new("/usr/bin/pgrep")

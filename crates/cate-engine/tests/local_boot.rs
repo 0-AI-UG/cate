@@ -1507,6 +1507,7 @@ fn executable_restores_browser_tabs_and_rejects_stale_navigation_intents() {
                 ));
 
                 let peer = ClientDeclaration {
+                    kind: Default::default(),
                     public_key: vec![78],
                     name: "browser peer".into(),
                     ..declaration()
