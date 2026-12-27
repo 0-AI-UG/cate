@@ -16,6 +16,7 @@ pub use engine_metadata::{
     EngineMetadataError, MACHINE_ENGINE_MISSING_EXIT, MACHINE_RUNTIME_MISSING_EXIT,
     MachineInstallStatus, cli_metadata_matches, verify_engine_metadata,
 };
+pub mod agent_notices;
 pub mod agent_rpc;
 pub mod cli_rpc;
 mod document;

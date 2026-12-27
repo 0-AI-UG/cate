@@ -5,6 +5,7 @@
 // preview (markdown, HTML, CSV) shows it first; Edit switches to its source.
 
 import SwiftUI
+import Textual
 import UIKit
 import WebKit
 
@@ -413,6 +414,8 @@ private struct BufferEditor: View {
     let workspaceId: String
     let panelId: String
     let path: String
+    /// Where the file is served, for the images its markdown names.
+    @State private var imageBase: URL?
     let preview: TextPreview?
     let readOnly: Bool
     let reveal: EditorSnapshot.Reveal?
@@ -426,7 +429,17 @@ private struct BufferEditor: View {
                 switch preview {
                 case .markdown:
                     ScrollView {
-                        MarkdownText(text: text).padding()
+                        MarkdownText(text: text)
+                            .textual.imageAttachmentLoader(.image(relativeTo: imageBase))
+                            .id(imageBase)
+                            .padding()
+                    }
+                    // Relative images come from the computer, through loopback.
+                    .task(id: path) {
+                        guard let url = try? await core.call("files.url", ["workspaceId": workspaceId, "path": path], as: String.self),
+                              let base = URL(string: url) else { return }
+                        await core.routeLoopback(workspaceId, base)
+                        imageBase = base
                     }
                     // A link opens where the core says: a relative one is a
                     // file next to this one.

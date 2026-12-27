@@ -3,9 +3,7 @@ use cate_protocol::notification_rpc::WorkspaceWarning;
 use std::{mem::discriminant, time::Duration};
 
 const DEBOUNCE: Duration = Duration::from_millis(300);
-/// How long an agent must wait on the person before its thread and its
-/// notification show (Electron `AGENT_WAIT_SETTLE_MS`).
-pub const AGENT_WAIT_SETTLE: Duration = Duration::from_millis(1_500);
+pub use cate_protocol::agent_notices::AGENT_WAIT_SETTLE;
 /// In Electron the runtime lets the wait settle and the client then debounces.
 const AGENT_DELAY: Duration = AGENT_WAIT_SETTLE.saturating_add(DEBOUNCE);
 
