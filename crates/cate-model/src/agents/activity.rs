@@ -360,7 +360,15 @@ impl AgentActivity {
             Hook::PermissionCheck => {
                 self.adopt_turn(event.turn_id);
                 self.permission_check = true;
-                if self.status != Status::AwaitingApproval {
+                // A question already asked in its own words stays.
+                let asked = self.status == Status::AwaitingApproval
+                    && event.request.is_some_and(|(tool, _)| {
+                        matches!(
+                            tool,
+                            "AskUserQuestion" | "ExitPlanMode" | "request_user_input"
+                        )
+                    });
+                if !asked {
                     self.note_permission(event);
                 }
                 if self.status != Status::AwaitingApproval {

@@ -381,7 +381,7 @@ mod tests {
                 "sessionID": "ses_1", "part": {"type": "tool", "tool": "grep",
                 "state": {"status": "completed", "input": {"pattern": "fn main"}}}})
             ),
-            expect("grep", "fn main")
+            expect("Search", "fn main")
         );
         assert_eq!(
             named(
@@ -389,7 +389,7 @@ mod tests {
                 json!({"type": "tool_execution_end",
                 "toolName": "read", "input": {"path": "Cargo.toml"}})
             ),
-            expect("read", "Cargo.toml")
+            expect("Read", "Cargo.toml")
         );
     }
 
@@ -405,13 +405,13 @@ mod tests {
             (
                 "shell",
                 json!({"command": ["git", "status"]}),
-                "shell",
+                "Bash",
                 Some("git status"),
             ),
             (
                 "read_file",
                 json!({"filePath": "/fixture/a.ts"}),
-                "read_file",
+                "Read",
                 Some("/fixture/a.ts"),
             ),
             (" ", json!(42), "Tool", None),

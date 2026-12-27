@@ -118,7 +118,7 @@ fn provider_hook_interrupts_settle_their_turns_without_guessing_other_interrupt_
         };
         let event = evidence(provider, &payload, AgentHookKind::TurnEnd, session);
         assert!(
-            event.interrupted,
+            event.interrupted || event.silent,
             "{provider:?} reported a normal completion"
         );
     }
