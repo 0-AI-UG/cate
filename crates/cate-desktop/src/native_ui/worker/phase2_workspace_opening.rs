@@ -364,24 +364,20 @@ async fn welcome_keeps_listed_workspaces_without_selecting_one() {
         let mut device = open_fixture_device(data, engines).await;
         let listed = DesktopWorkspace::Local(folder.clone());
 
-        drive_opening_window(
-            &device,
-            fixture.root(),
-            folder,
-            None,
-            |mut window| async move {
-                let snapshot = window
-                    .snapshots
-                    .wait_for(|snapshot| {
-                        matches!(snapshot.screen, Screen::Welcome)
-                            && !snapshot.history.listed.is_empty()
-                    })
-                    .await
-                    .unwrap();
-                assert_eq!(snapshot.history.listed, [listed]);
-                assert!(snapshot.notice.is_none());
-            },
-        )
+        drive_opening_window(&device, fixture.root(), folder, None, |window| async move {
+            // All of it: without its requests the window counts as closed.
+            let mut window = window;
+            let snapshot = window
+                .snapshots
+                .wait_for(|snapshot| {
+                    matches!(snapshot.screen, Screen::Welcome)
+                        && !snapshot.history.listed.is_empty()
+                })
+                .await
+                .unwrap();
+            assert_eq!(snapshot.history.listed, [listed]);
+            assert!(snapshot.notice.is_none());
+        })
         .await;
         assert!(device.finish_exit().await.unwrap().is_empty());
     })
