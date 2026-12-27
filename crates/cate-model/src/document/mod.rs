@@ -1,6 +1,8 @@
 mod areas;
+mod checkouts;
 mod dock;
 mod items;
+mod new_panels;
 mod operations;
 mod placement;
 mod relation;
@@ -9,6 +11,8 @@ mod skills;
 mod suggest;
 mod validation;
 pub use areas::CanvasThings;
+pub use checkouts::is_workspace_folder;
+pub use new_panels::NewPanelIds;
 pub use operations::{
     Batch, Change, Discard, Operation, PlacementTarget, SplitLayout, WindowPlace, discards,
 };
@@ -123,9 +127,7 @@ impl Panel {
         self.kind == PanelKind::Terminal
             && match self.fields.get(crate::panels::TERMINAL_TITLE_OVERRIDE) {
                 Some(value) => value.as_bool() == Some(false),
-                None => {
-                    self.title.is_empty() || self.title == crate::TERMINAL_DEFINITION.default_title
-                }
+                None => crate::panels::is_default_terminal_title(&self.title),
             }
     }
 

@@ -4,9 +4,8 @@ use super::{
 };
 use cate_client::WindowDocks;
 use cate_model::{
-    Batch, CanvasId, DockId, Document, NodeId, Operation, Panel, PanelDefinition, PanelId,
-    PanelKind, Placement, PlacementTarget, Point, Rect, WindowId, WindowPlace, WorktreeId,
-    WorktreeStatus,
+    Batch, CanvasId, DockId, Document, NewPanelIds, Operation, Panel, PanelDefinition, PanelId,
+    PanelKind, PlacementTarget, Point, Rect, WindowPlace, WorktreeId, WorktreeStatus,
     canvas::{PlacementPlan, RegionGrowth},
 };
 use gpui_kit::{Context, Window};
@@ -150,21 +149,18 @@ impl WorkspaceCanvas {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let role = super::surface_picker::id_role(definition);
-        let mut nonce = [0; 16];
-        if cate_foundation::fill_random(&mut nonce).is_err() {
+        let Some(nonce) = super::surface_picker::nonce() else {
             return false;
-        }
-        let suffix = u128::from_le_bytes(nonce);
-        let id = PanelId::new(format!("{role}-{suffix:032x}")).expect("valid panel id");
-        let stack = DockId::new(format!("{role}-stack-{suffix:032x}")).expect("valid dock id");
+        };
+        let ids = NewPanelIds::new(definition, nonce);
+        let (id, stack) = (ids.panel, ids.stack);
         let mut focus = None;
         let mut grows = Vec::new();
         let dock_editor = definition.kind == PanelKind::Editor && spot.is_none();
         let target = if let Some(canvas_id) = self.canvas.clone()
             && let Some(spot) = spot
         {
-            let node = NodeId::new(format!("{role}-node-{suffix:032x}")).expect("valid node id");
+            let node = ids.node;
             let size = definition.default_size;
             let (rect, centered) = match spot {
                 Spot::Dropped(center) => (
@@ -193,10 +189,10 @@ impl WorkspaceCanvas {
             }
         } else {
             let near = match dock_editor.then_some(self.canvas.as_ref()).flatten() {
-                Some(canvas) => canvas_panel(&self.document, canvas).cloned(),
+                Some(canvas) => self.document.canvas_panel(canvas).cloned(),
                 None => self.focused_panel(),
             };
-            window_target(&self.document, near.as_ref())
+            self.document.window_target(near.as_ref())
         };
         // A page or file the person opened in the main window is shown.
         let opens_shown = dock_editor || definition.kind == PanelKind::Browser && focus.is_none();
@@ -228,6 +224,10 @@ impl WorkspaceCanvas {
             }
         }
         let worktree = worktree.landed(&document, at);
+        let title = match definition.kind {
+            PanelKind::Terminal => document.terminal_title(),
+            _ => definition.default_title.into(),
+        };
         if !room.is_empty() && !self.submit_items(room) {
             return false;
         }
@@ -238,7 +238,7 @@ impl WorkspaceCanvas {
                 id: id.clone(),
                 panel: Panel {
                     kind: definition.kind,
-                    title: definition.default_title.into(),
+                    title,
                     canvas: None,
                     worktree,
                     fields,
@@ -287,14 +287,7 @@ impl WorkspaceCanvas {
     /// The ready worktree of the bound area the node of `panel` lies in.
     pub(super) fn area_worktree_of(&self, panel: &PanelId) -> Option<WorktreeId> {
         let (canvas, _, node) = self.document.canvas_node_of(panel)?;
-        self.ready_area_worktree(canvas, node.rect)
-    }
-
-    /// The ready worktree of the bound area a node at `rect` lands in.
-    pub(super) fn ready_area_worktree(&self, canvas: &CanvasId, rect: Rect) -> Option<WorktreeId> {
-        let id = self.document.area_worktree_at(canvas, rect)?;
-        let ready = self.document.worktrees.get(id)?.status == WorktreeStatus::Ready;
-        ready.then(|| id.clone())
+        self.document.ready_area_worktree(canvas, node.rect)
     }
 
     /// The checkout `panel` works in, while that checkout is ready.
@@ -302,32 +295,6 @@ impl WorkspaceCanvas {
         let id = self.document.panels.get(panel)?.worktree.as_ref()?;
         (self.document.worktrees.get(id)?.status == WorktreeStatus::Ready).then(|| id.clone())
     }
-}
-
-/// Where a panel that goes into a window opens: right after `near`, or after
-/// the canvas panel showing the canvas `near` is on, else last in the main
-/// window.
-fn window_target(document: &Document, near: Option<&PanelId>) -> PlacementTarget {
-    let beside = near.and_then(|near| {
-        let placements = document.placements().ok()?;
-        let near = match placements.get(near)? {
-            Placement::Window { .. } => near,
-            Placement::Canvas { canvas, .. } => canvas_panel(document, canvas)?,
-        };
-        match placements.get(near)? {
-            Placement::Window { window, .. } => {
-                Some(PlacementTarget::after(window.clone(), near.clone()))
-            }
-            Placement::Canvas { .. } => None,
-        }
-    });
-    beside.unwrap_or_else(|| PlacementTarget::window(WindowId::main()))
-}
-
-/// The panel showing `canvas`.
-fn canvas_panel<'a>(document: &'a Document, canvas: &CanvasId) -> Option<&'a PanelId> {
-    let mut panels = document.panels.iter();
-    panels.find_map(|(id, record)| (record.canvas.as_ref() == Some(canvas)).then_some(id))
 }
 
 /// The stack of this client a new panel joins at a window `target`.
@@ -352,6 +319,7 @@ fn stack_joined(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cate_model::{NodeId, Placement, WindowId};
 
     /// P1-C13: a picked checkout, then the one of the bound area, then the one
     /// of the panel it came from.
@@ -451,7 +419,7 @@ mod tests {
     fn a_new_panel_opens_after_the_focused_one_else_last_in_the_main_window() {
         let mut document = Document::default();
         let add = |document: &mut Document, id, near: Option<&PanelId>| {
-            let target = window_target(document, near);
+            let target = document.window_target(near);
             add_panel(document, id, PanelKind::Terminal, None, target)
         };
         let first = add(&mut document, "first", None);
@@ -474,7 +442,7 @@ mod tests {
         };
         let windows = WindowDocks::from([(WindowId::main(), split)]);
         for (near, joined) in [(Some(&first), "left"), (None, "right")] {
-            let target = window_target(&document, near);
+            let target = document.window_target(near);
             let stack = stack_joined(&document, &windows, &target);
             assert_eq!(stack.unwrap().as_str(), joined);
         }
@@ -501,7 +469,7 @@ mod tests {
 
         let address = "https://dock-link.example.test/target";
         let browser = PanelId::new("linked-browser").unwrap();
-        let target = window_target(&document, Some(&terminal));
+        let target = document.window_target(Some(&terminal));
         document
             .apply_batch(
                 &Batch {
@@ -541,7 +509,7 @@ mod tests {
     #[test]
     fn legacy_panel_that_cannot_live_on_canvas_opens_immediately_after_its_owner() {
         let mut document = Document::default();
-        let first = window_target(&document, None);
+        let first = document.window_target(None);
         let canvas = CanvasId::new("shown").unwrap();
         let host = add_panel(
             &mut document,
@@ -567,7 +535,7 @@ mod tests {
                 },
             },
         );
-        let trailing = window_target(&document, None);
+        let trailing = document.window_target(None);
         add_panel(
             &mut document,
             "trailing-tab",
@@ -576,7 +544,7 @@ mod tests {
             trailing,
         );
 
-        let new_canvas = window_target(&document, Some(&selected));
+        let new_canvas = document.window_target(Some(&selected));
         assert_eq!(
             new_canvas,
             PlacementTarget::after(WindowId::main(), host),

@@ -266,7 +266,7 @@ fn a_new_terminal_beside_another_takes_the_keys_until_search_does() {
     app.wait_received("first.typed", "a");
 
     // Its tab does not take them away.
-    let tab = app.standing_still("AXRadioButton", "Terminal");
+    let tab = app.standing_still("AXRadioButton", "Terminal 1");
     app.press_at(MouseButton::Left, tab);
     app.text("b");
     app.wait_received("first.typed", "ab");

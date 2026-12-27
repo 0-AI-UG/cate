@@ -124,13 +124,13 @@ fn a_window_closes_every_panel_in_it_and_the_question_counts_them() {
     let left = removal(&document, &target, &Moves::new()).unwrap();
     assert_eq!(left.removed, ids(&["logs", "side", "watch"]));
     assert_eq!(
-        close_message(&document, &target, &left),
+        close_heading(&document, &target, &left),
         ("Close this window and its 3 panels?".into(), true)
     );
     apply(&mut document, Operation::RemovePanel { id: id("side") });
     let left = removal(&document, &target, &Moves::new()).unwrap();
     assert_eq!(
-        close_message(&document, &target, &left),
+        close_heading(&document, &target, &left),
         ("Close this window and its 1 panel?".into(), true)
     );
     apply(&mut document, Operation::RemovePanel { id: id("logs") });
@@ -143,7 +143,7 @@ fn a_close_counts_what_is_on_its_canvases_and_not_what_is_gone() {
     let message = |document: &Document, names: &[&str], moves: &Moves| {
         let target = Target::Panels(ids(names));
         let left = removal(document, &target, moves).unwrap();
-        close_message(document, &target, &left)
+        close_heading(document, &target, &left)
     };
     let none = Moves::new();
     assert_eq!(

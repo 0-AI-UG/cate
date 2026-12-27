@@ -7,7 +7,7 @@
 use super::{
     WorkspaceCanvas,
     relations::{directed, new_relation_id},
-    surface_picker::{fresh_panel, nonce},
+    surface_picker::nonce,
 };
 use crate::native_ui::{
     design::{ActiveCateTheme, in_window},
@@ -251,17 +251,21 @@ impl WorkspaceCanvas {
         let rect = node_at_connection_end(end, SURFACE_DEFINITION.default_size, to_side);
         let source = drag.source.panel();
         let worktree = self
+            .document
             .ready_area_worktree(&drag.canvas, rect)
             .or_else(|| source.and_then(|panel| self.ready_worktree(panel)));
-        let (Ok(surface), Ok(node), Ok(stack), Some(relation), Some(record)) = (
+        let (Ok(surface), Ok(node), Ok(stack), Ok(canvas), Some(relation)) = (
             PanelId::new(format!("surface-{suffix:032x}")),
             NodeId::new(format!("surface-node-{suffix:032x}")),
             DockId::new(format!("surface-stack-{suffix:032x}")),
+            CanvasId::new(format!("canvas-{suffix:032x}")),
             new_relation_id(),
-            fresh_panel(&SURFACE_DEFINITION, worktree),
         ) else {
             return;
         };
+        let record = self
+            .document
+            .new_panel(&SURFACE_DEFINITION, worktree, canvas);
         let create = Operation::CreatePanel {
             id: surface.clone(),
             panel: record,

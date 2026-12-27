@@ -4,10 +4,7 @@
 //! Client-only; a click on empty canvas clears it.
 
 use super::{
-    WorkspaceCanvas,
-    node_dock::NodeEmphasis,
-    worktree_menu::RowKey,
-    worktree_tint::{checkout_rows, panel_checkout},
+    WorkspaceCanvas, node_dock::NodeEmphasis, worktree_menu::RowKey, worktree_tint::checkout_rows,
 };
 use cate_model::PanelId;
 use gpui_kit::{App, Context};
@@ -105,7 +102,7 @@ impl WorkspaceCanvas {
         cx: &App,
     ) -> (Option<NodeEmphasis>, bool) {
         let checkout =
-            panel.and_then(|panel| panel_checkout(&self.document, panel, self.workspace_root()));
+            panel.and_then(|panel| self.document.panel_checkout(panel, self.workspace_root()));
         let effect = lens.effect(checkout.as_ref());
         let outline = checkout
             .filter(|_| effect.outlined)

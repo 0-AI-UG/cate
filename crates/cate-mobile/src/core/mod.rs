@@ -3,9 +3,12 @@
 
 mod actions;
 mod agents;
+mod ask;
 mod bridge;
 mod computers;
 mod device;
+mod panel_ops;
+mod panels;
 mod session;
 mod state;
 mod theme;
@@ -19,6 +22,7 @@ use cate_client::{computer_of, id_on_computer, remove_warning, workspace_id_on};
 use cate_protocol::runtime_rpc::KeepAwake;
 use cate_protocol::{ClientDeclaration, rendezvous::ConnectService};
 use computers::{Dialer, Machines, Update};
+use panel_ops::PanelAction;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use state::State;
@@ -315,6 +319,48 @@ impl App {
                 };
                 (computer, action)
             }
+            "panel.create" => {
+                let create: CreatePanel = parse(method, params)?;
+                // A type nobody knows makes nothing.
+                let Ok(kind) = serde_json::from_value(create.kind.into()) else {
+                    return Ok(false);
+                };
+                let action = PanelAction::Create {
+                    kind,
+                    placement: create.placement,
+                };
+                self.change_panels(call.id, &create.workspace_id, action);
+                return Ok(true);
+            }
+            "panel.remove" => {
+                let one: Panel = parse(method, params)?;
+                let action = PanelAction::Remove {
+                    panel: one.panel_id,
+                };
+                self.change_panels(call.id, &one.workspace_id, action);
+                return Ok(true);
+            }
+            "panel.setWorktree" => {
+                let set: SetWorktree = parse(method, params)?;
+                let action = PanelAction::SetWorktree {
+                    panel: set.panel_id,
+                    worktree: set.worktree_id,
+                };
+                self.change_panels(call.id, &set.workspace_id, action);
+                return Ok(true);
+            }
+            "surface.pick" => {
+                let pick: PickSurface = parse(method, params)?;
+                let Ok(kind) = serde_json::from_value(pick.kind.into()) else {
+                    return Ok(false);
+                };
+                let action = PanelAction::PickSurface {
+                    panel: pick.panel_id,
+                    kind,
+                };
+                self.change_panels(call.id, &pick.workspace_id, action);
+                return Ok(true);
+            }
             "workspaces.answerTrust" => {
                 let answer: Trust = parse(method, params)?;
                 return Ok(self.workspaces.answer_trust(call.id, answer.trusted));
@@ -352,6 +398,30 @@ impl App {
             }
         }
         Ok(true)
+    }
+
+    /// Runs it in a task, which answers the call: it may ask the person.
+    fn change_panels(&mut self, call: u64, workspace: &str, action: PanelAction) {
+        let open = self.workspaces.ask(workspace).and_then(|connection| {
+            Some(panel_ops::Open {
+                document: self.workspaces.contents(workspace)?.document.clone()?,
+                root: self.machines.list().get(workspace)?.root,
+                bridge: self.bridge.clone(),
+                workspace: connection,
+            })
+        });
+        let updates = self.machines.updates();
+        tokio::spawn(async move {
+            let result = match open {
+                Some(open) => panel_ops::run(open, action).await,
+                None => Err(ask::CLOSED.to_owned()),
+            };
+            let _ = updates.send(Update::Answer {
+                call,
+                result,
+                closes: None,
+            });
+        });
     }
 
     fn forget_warning(&mut self, call: u64, computer: &str) {
@@ -445,6 +515,7 @@ impl App {
             "app.setActive" => {
                 let active = parse::<Active>(method, params)?.active;
                 self.agents.attentive = active;
+                self.workspaces.set_active(active);
                 if active {
                     self.machines.wake_all();
                     self.workspaces.wake(&self.machines, None);
@@ -456,6 +527,24 @@ impl App {
                 self.state.set_dark(dark);
                 Ok(Value::Null)
             }
+            "panel.creatable" => Ok(json!(panels::choices(false))),
+            "surface.choices" => {
+                let one: Panel = parse(method, params)?;
+                let document = self
+                    .workspaces
+                    .contents(&one.workspace_id)
+                    .and_then(|contents| contents.document.as_deref());
+                let choices = document
+                    .and_then(|document| {
+                        let id = cate_model::PanelId::new(one.panel_id).ok()?;
+                        Some(panels::choices(document.canvas_node_of(&id).is_some()))
+                    })
+                    .unwrap_or_default();
+                Ok(json!(choices))
+            }
+            // Answered already: a type nobody knows.
+            "panel.create" => Ok(Value::Null),
+            "surface.pick" => Ok(json!(false)),
             "search.set" => {
                 let search: Search = parse(method, params)?;
                 self.state.set_query(&search.query);
@@ -553,6 +642,39 @@ fn text(value: &Value) -> Result<String, String> {
 
 fn parse<T: serde::de::DeserializeOwned>(method: &str, params: &str) -> Result<T, String> {
     serde_json::from_str(params).map_err(|error| format!("{method}: {error}"))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CreatePanel {
+    workspace_id: String,
+    #[serde(rename = "type")]
+    kind: String,
+    placement: Option<panel_ops::Placement>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Panel {
+    workspace_id: String,
+    panel_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SetWorktree {
+    workspace_id: String,
+    panel_id: String,
+    worktree_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PickSurface {
+    workspace_id: String,
+    panel_id: String,
+    #[serde(rename = "type")]
+    kind: String,
 }
 
 #[derive(Deserialize)]

@@ -115,7 +115,7 @@ private struct CorePrompts: ViewModifier {
             } message: {
                 Text("\(core.trustPrompt?.label ?? "This workspace") runs terminals, agents and git only once it is trusted. Trusting it applies for everyone who opens it.")
             }
-            .confirmationDialog("Open link", isPresented: Binding(get: { core.linkPrompt != nil }, set: { _ in }), titleVisibility: .visible, presenting: core.linkPrompt) { _ in
+            .alert("Open link", isPresented: Binding(get: { core.linkPrompt != nil }, set: { _ in }), presenting: core.linkPrompt) { _ in
                 Button("In Cate") { core.answerLinkPrompt("cate") }
                 Button("In Safari") { core.answerLinkPrompt("external") }
                 Button("Cancel", role: .cancel) { core.answerLinkPrompt("cancel") }

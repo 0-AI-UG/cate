@@ -85,6 +85,7 @@ fn contents(revision: u64, status: AgentStatus, issue: Option<AgentHooksIssue>) 
             .into(),
         ),
         lines: Vec::new(),
+        ..Contents::default()
     }
 }
 

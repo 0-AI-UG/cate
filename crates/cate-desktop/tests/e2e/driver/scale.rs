@@ -25,7 +25,7 @@ fn tab_bars_and_minimap_follow_the_interface_size() {
             .expect("the tab bar of the terminal");
         assert_eq!((bar.height, bar.width), (26.0 * scale, body.width));
         assert_eq!(bar.y + bar.height, body.y);
-        let tab = app.wait_element("AXRadioButton", "Terminal");
+        let tab = app.wait_element("AXRadioButton", "Terminal 1");
         assert!(tab.y >= bar.y && tab.y + tab.height <= body.y);
 
         app.click("AXButton", "Show minimap");

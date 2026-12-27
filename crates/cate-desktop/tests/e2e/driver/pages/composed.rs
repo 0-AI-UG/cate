@@ -308,7 +308,7 @@ fn nodes_over_a_page_cover_it_also_where_they_overlap() {
     lay_over(&mut pages.app, 2, (300.0, 160.0, 500.0, 240.0));
     // Showing each raises it above the Browser.
     pages.app.click("AXButton", "Reveal Untitled");
-    pages.app.click("AXButton", "Reveal Terminal");
+    pages.app.click("AXButton", "Reveal Terminal 1");
     pages.app.standing_still(PAGE.0, PAGE.1);
     let (page, _) = pages.picture();
     // Only the files, both of them, and neither. What dims a Browser that is
@@ -374,7 +374,7 @@ fn a_connection_menu_over_a_page_takes_the_press() {
     pages.app.move_to((port.0, port.1 + 1.0));
     pages.app.wait_port_shown("on the Browser");
     pages.app.press_at(MouseButton::Left, port);
-    let item = pages.app.wait_element("AXMenuItem", "Terminal").center();
+    let item = pages.app.wait_element("AXMenuItem", "Terminal 1").center();
     let (page, _) = pages.picture();
     assert!(
         item.0 > page.x && item.0 < page.x + page.width && item.1 < page.y + page.height,

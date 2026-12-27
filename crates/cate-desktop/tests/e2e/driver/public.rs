@@ -126,7 +126,7 @@ impl Public {
     fn open_reader(&mut self) {
         // The shell starts once its terminal is drawn.
         self.app.key("cmd-t");
-        self.app.click("AXRadioButton", "Terminal");
+        self.app.click("AXRadioButton", "Terminal 1");
         let reads = self.app.fixture.root().join("home/reads");
         self.app
             .wait_for("the terminal's shell", |_| reads.exists().then_some(()));

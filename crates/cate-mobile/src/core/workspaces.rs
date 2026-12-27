@@ -5,15 +5,18 @@
 //! only in the workspace the person opened last, and joins the others again
 //! when they still run.
 
+use super::ask;
 use super::computers::{Machines, Update};
 use super::session;
 use cate_client::{
     AgentNotificationSnapshot, ComputerState, Redial, computer_of, id_on_computer, lost,
 };
 use cate_foundation::WorkspaceStopped;
+use cate_model::Batch;
 use cate_model::Document;
 use cate_protocol::{
-    ClientDeclaration, Compatibility, agent_rpc::SourceLines, runtime_rpc, trust_rpc as trust,
+    ClientDeclaration, Compatibility, Message, Reply, agent_rpc::SourceLines,
+    presence_rpc::PresenceEntry, repository_rpc::Checkouts, runtime_rpc, trust_rpc as trust,
     workspaces_rpc::WorkspaceRefusal,
 };
 use cate_transport::{NetworkSession, NetworkWorkspaceEndpoint, call_method};
@@ -23,11 +26,23 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 
 pub(super) enum Command {
     /// The person trusts it; answers this call.
     Trust(u64),
+    /// Asks the computer; the connection numbers the request.
+    Call {
+        message: Message,
+        done: oneshot::Sender<Reply>,
+    },
+    /// Changes the document; true once this client took the change.
+    Submit {
+        batch: Batch,
+        done: oneshot::Sender<bool>,
+    },
+    /// The app came to the front or left it.
+    Active(bool),
 }
 
 pub(super) enum News {
@@ -45,6 +60,9 @@ pub(super) enum Seen {
     Document(Arc<Document>),
     Activity(Arc<AgentNotificationSnapshot>),
     Lines(Vec<SourceLines>),
+    Checkouts(Arc<Checkouts>),
+    /// Everyone else in it.
+    Others(Vec<PresenceEntry>),
 }
 
 /// The last of each, from the current connection.
@@ -53,6 +71,8 @@ pub(super) struct Contents {
     pub(super) document: Option<Arc<Document>>,
     pub(super) activity: Option<Arc<AgentNotificationSnapshot>>,
     pub(super) lines: Vec<SourceLines>,
+    pub(super) checkouts: Option<Arc<Checkouts>>,
+    pub(super) others: Vec<PresenceEntry>,
 }
 
 struct Open {
@@ -79,6 +99,8 @@ pub(super) struct Workspaces {
     /// What connected computers said is open.
     running: BTreeSet<String>,
     next: u64,
+    /// The app is not in front.
+    away: bool,
 }
 
 impl Workspaces {
@@ -166,6 +188,9 @@ impl Workspaces {
             after,
             received,
         ));
+        if self.away {
+            let _ = commands.send(Command::Active(false));
+        }
         open.connection = Some(commands);
     }
 
@@ -212,6 +237,23 @@ impl Workspaces {
             .collect();
         for id in waiting {
             self.retry(machines, &id);
+        }
+    }
+
+    /// What asks the connected workspace `id`.
+    pub(super) fn ask(&self, id: &str) -> Option<ask::Workspace> {
+        let open = self.opened.get(id)?;
+        (open.state == ComputerState::Connected)
+            .then(|| open.connection.clone().map(ask::Workspace))?
+    }
+
+    pub(super) fn set_active(&mut self, active: bool) {
+        self.away = !active;
+        for open in self.opened.values() {
+            if let Some(commands) = &open.connection {
+                // One that is gone says so itself.
+                let _ = commands.send(Command::Active(active));
+            }
         }
     }
 
@@ -265,6 +307,8 @@ impl Workspaces {
                 Seen::Document(document) => open.contents.document = Some(document),
                 Seen::Activity(activity) => open.contents.activity = Some(activity),
                 Seen::Lines(lines) => open.contents.lines = lines,
+                Seen::Checkouts(checkouts) => open.contents.checkouts = Some(checkouts),
+                Seen::Others(others) => open.contents.others = others,
             },
             News::Ended(state) => {
                 let again = matches!(state, ComputerState::Offline { .. });
@@ -369,9 +413,17 @@ async fn connect(
         endpoint.naming(Some(workspace)).dial(declaration).await
     };
     // Nothing is told before it connects, so this ends only when it is left.
-    let dialed = tokio::select! {
-        dialed = dialed => dialed,
-        _ = commands.recv() => return,
+    let mut active = true;
+    tokio::pin!(dialed);
+    let dialed = loop {
+        tokio::select! {
+            dialed = &mut dialed => break dialed,
+            command = commands.recv() => match command {
+                Some(Command::Active(now)) => active = now,
+                Some(_) => {}
+                None => return,
+            },
+        }
     };
     let run = async {
         let mut session = dialed?;
@@ -383,7 +435,7 @@ async fn connect(
         if let Some(address) = session.pending_address.take() {
             address.confirm()?;
         }
-        hold(&tell, &mut session, declared, &mut commands).await
+        hold(&tell, &mut session, declared, active, &mut commands).await
     };
     let ended = match run.await {
         Ok(state) => state,
@@ -419,6 +471,7 @@ async fn hold(
     tell: &Tell,
     session: &mut NetworkSession,
     declaration: ClientDeclaration,
+    mut active: bool,
     commands: &mut mpsc::UnboundedReceiver<Command>,
 ) -> io::Result<ComputerState> {
     let missing = || io::Error::new(io::ErrorKind::Unsupported, "no trust there");
@@ -430,8 +483,15 @@ async fn hold(
     if !snapshot.trusted {
         tell.tell(News::Untrusted);
         while !snapshot.trusted {
-            let Some(Command::Trust(call)) = commands.recv().await else {
-                return leave(read, write, id + 1).await;
+            let call = match commands.recv().await {
+                Some(Command::Trust(call)) => call,
+                Some(Command::Active(now)) => {
+                    active = now;
+                    continue;
+                }
+                // Nothing else is asked of one that may not run.
+                Some(_) => continue,
+                None => return leave(read, write, id + 1).await,
             };
             id += 1;
             let change = trust::TrustChange {
@@ -451,7 +511,7 @@ async fn hold(
         }
     }
     tell.tell(News::Connected);
-    session::follow(tell, session, declaration, snapshot, id, commands).await?;
+    session::follow(tell, session, declaration, snapshot, id, active, commands).await?;
     Ok(ComputerState::Closed)
 }
 

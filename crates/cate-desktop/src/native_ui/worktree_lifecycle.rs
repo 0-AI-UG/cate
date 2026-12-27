@@ -11,10 +11,11 @@
 //! the confirmation and the last error.
 
 use super::{
-    background::Background, canvas::Losses, checkout_names::folder_name,
-    repository::attached_branch, terminal_file_link::worktree_selection, worker::admitted_epoch,
+    background::Background, canvas::Losses, repository::attached_branch,
+    terminal_file_link::worktree_selection, worker::admitted_epoch,
 };
 use cate_client::DocumentConnectionIssue;
+use cate_client::folder_name;
 use cate_desktop::{DocumentTransportError, LocalReconnectSession, RepositoryRequests};
 use cate_model::{Document, EpochId, PanelId, WorktreeId};
 use cate_protocol::{
