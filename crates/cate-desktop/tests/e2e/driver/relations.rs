@@ -39,11 +39,16 @@ impl App {
 
     /// Another client puts the newest panel above the first one.
     fn put_newest_above(&mut self) {
-        let document = self.document();
+        // The window shows its new panel before the other client hears of it.
+        let document = self.wait_for("two panels", |app| {
+            let document = app.document();
+            let board = document.canvases.values().next()?;
+            (board.nodes.len() > 1).then_some(document)
+        });
         let (canvas, board) = document.canvases.iter().next().expect("a canvas");
         let nodes = board.nodes_by_creation();
         let [(_, first), .., (newest, moved)] = nodes.as_slice() else {
-            panic!("two panels");
+            unreachable!("waited for two panels");
         };
         self.edit_document(vec![Operation::SetNodeRect {
             canvas: canvas.clone(),
