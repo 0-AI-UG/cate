@@ -41732,7 +41732,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_sidebar.rs",
-          "test": "a_sidebar_drag_moves_the_paired_workspace_past_both_local_rows"
+          "test": "a_sidebar_drag_stays_within_the_computer_of_its_row"
         },
         {
           "source": {
@@ -41756,7 +41756,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs",
-          "test": "reordering_a_paired_sidebar_row_keeps_the_local_workspace_active"
+          "test": "reordering_sidebar_rows_keeps_the_shown_workspace_active"
         }
       ],
       "targets": [

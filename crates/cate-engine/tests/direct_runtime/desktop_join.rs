@@ -54,6 +54,7 @@ async fn desktop_join_selects_reopens_and_forgets_a_paired_workspace() {
         let invite = access.invite_portable(None).unwrap();
         let location = DesktopWorkspace::Direct {
             scope: invite.workspace,
+            workspace: None,
         };
         let window = NonZeroU64::MIN;
         let mut navigation = workspaces.navigation().await.unwrap();
@@ -830,7 +831,10 @@ async fn paired_desktop_reopens_after_bonjour_address_changes() {
             .join("direct-pairings")
             .join(sha256_hex_digest(scope))
             .join("pairing.json");
-        let location = DesktopWorkspace::Direct { scope };
+        let location = DesktopWorkspace::Direct {
+            scope,
+            workspace: None,
+        };
         let window = NonZeroU64::MIN;
         let mut navigation = workspaces.navigation().await.unwrap();
         navigation.open_window(window, None).unwrap();
@@ -965,7 +969,10 @@ async fn forgetting_a_pending_direct_reopen_withdraws_the_existing_trust_prompt(
         let device = workspaces.identity();
         let invite = access.invite_portable(None).unwrap();
         let scope = invite.workspace;
-        let location = DesktopWorkspace::Direct { scope };
+        let location = DesktopWorkspace::Direct {
+            scope,
+            workspace: None,
+        };
         let pairing = data
             .device
             .join("direct-pairings")
@@ -1075,7 +1082,10 @@ async fn forget_closed_direct_in_second_process() {
     assert!(
         desktop
             .workspaces()
-            .forget_closed(&DesktopWorkspace::Direct { scope })
+            .forget_closed(&DesktopWorkspace::Direct {
+                scope,
+                workspace: None
+            })
             .await
             .unwrap()
     );

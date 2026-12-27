@@ -368,12 +368,10 @@ pub(super) fn computer_actions(computer: &ListedComputer) -> Vec<ComputerAction>
 impl WorkspacesView {
     pub(super) fn section_collapsed(&self, section: &Section) -> bool {
         let key = section.key();
-        self.snapshot.ui_state.as_ref().is_some_and(|state| {
-            state
-                .sidebar_tree_collapsed
-                .iter()
-                .any(|collapsed| *collapsed == key)
-        })
+        self.snapshot
+            .ui_state
+            .as_ref()
+            .is_some_and(|state| state.sidebar_tree_collapsed.contains(&key))
     }
 
     /// A group with its header; `rows` is empty while it is collapsed.

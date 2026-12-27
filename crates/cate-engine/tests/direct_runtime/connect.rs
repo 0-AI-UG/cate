@@ -503,6 +503,7 @@ async fn a_desktop_joins_from_another_network_and_comes_back_through_the_relay()
         let invitation = invite(&mut owner, &network).await;
         let location = DesktopWorkspace::Direct {
             scope: invitation.workspace,
+            workspace: None,
         };
 
         // Without a service the code only works on the same network.
