@@ -2875,6 +2875,76 @@ fn local_driver(connection: &mut DesktopWorkspaceConnection) -> &mut LocalSelect
     workspace
 }
 
+/// After an app update that changed the protocol, the daemon of the version
+/// before still serves this computer. Nothing runs there, so nobody is asked.
+#[test]
+fn an_idle_older_daemon_of_this_computer_that_speaks_another_protocol_is_replaced() {
+    run(Box::pin(async {
+        let (fixture, paths) = fixture();
+        let root = fixture.root().join("engines");
+        let source = PathBuf::from(
+            std::env::var_os("CATE_TEST_REPAIR_SOURCE_ENGINE").expect("use cargo xtask test"),
+        );
+        let mut older = cate_test_support::FixtureProcess::spawn(
+            std::process::Command::new(&source)
+                .arg("serve")
+                .arg("--data-root")
+                .arg(paths.data_root())
+                .env_clear(),
+        )
+        .unwrap();
+        older.read_json("").await.unwrap();
+        let (installed, key) = install_declared_and_key(&root, &executable(), |_| {});
+        let mut desktop = DesktopDevice::open(DesktopDeviceConfig {
+            data_root: paths.data_root().to_owned(),
+            engine_root: root.clone(),
+            release_key: key,
+            client_name: "updated app".into(),
+            client_features: vec![],
+            idle_grace: Duration::from_secs(3),
+            feed: None,
+            bundled_engine: None,
+        })
+        .await
+        .unwrap();
+        let workspaces = desktop.workspaces();
+        workspaces
+            .engine_pins()
+            .select_current(&InstalledEngineVerifier::new(), &installed)
+            .await
+            .unwrap();
+        let mut workspace = Box::pin(workspaces.open(paths.workspace())).await.unwrap();
+        timeout(Duration::from_secs(60), async {
+            loop {
+                if let Some(client) = workspace.client()
+                    && matches!(client.state(), ReconnectState::Live { .. })
+                {
+                    break;
+                }
+                if let Some(client) = workspace.client_mut() {
+                    decline_fixture_trust(client);
+                }
+                match Box::pin(workspace.step(workspaces.host())).await.unwrap() {
+                    SelectedWorkspaceProgress::UpdateFinished(result) => {
+                        assert_eq!(result.unwrap(), Some(IdleUpdateResult::Updated));
+                    }
+                    SelectedWorkspaceProgress::HistoryRecorded(result) => {
+                        result.unwrap();
+                    }
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .expect("the workspace did not come back on the new daemon");
+        assert!(workspace.busy_update_prompt().is_none());
+        drop(older);
+        drop(workspace);
+        app_leaves(workspaces);
+        desktop.finish_exit().await.unwrap();
+    }));
+}
+
 #[test]
 fn selected_workspace_repairs_an_incompatible_engine_after_its_client_leaves() {
     run_incompatible_repair(false);

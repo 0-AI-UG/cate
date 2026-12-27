@@ -380,27 +380,31 @@ fn a_busy_older_runtime_is_updated_after_a_question() {
     app.click("AXButton", "Focus terminal");
     let started = app.fixture.root().join("home/started");
     app.wait_for("the program to run", |app| {
-        app.text(": > \"$HOME/started\"; exec sleep 600\n");
+        app.text(": > \"$HOME/started\"; sleep 600\n");
         std::thread::sleep(Duration::from_millis(300));
         started.exists().then_some(())
     });
+    // A computer kept awake goes on with its program once the app is gone.
+    app.key("alt-cmd-k");
+    app.wait_awake();
     // The app comes back with a newer engine.
     app.desktop.kill().unwrap();
     app.desktop.wait().unwrap();
     let engines = installed.unwrap();
     engines.install(&artifact("CATE_E2E_ENGINE"), |_| {});
     (app.driver, app.desktop) = start_desktop(&app.program, app.fixture.root(), true);
-    app.wait_element("AXGroup", "Update Cate");
+    app.wait_for("the update card", update_card);
     let ours = VersionInfo::default().product;
     app.wait_element("AXStaticText", &format!("0.0.0 \u{2192} {ours}"));
     app.wait_element(
         "AXStaticText",
-        "This stops the workspace\u{2019}s terminals and running agents for everyone.",
+        "This stops the terminals and running agents of every workspace on it, for everyone.",
     );
+    app.wait_element("AXStaticText", "project: sleep");
     // It ends work, so Enter alone does nothing.
     app.key("enter");
     std::thread::sleep(Duration::from_millis(300));
-    app.wait_element("AXGroup", "Update Cate");
+    app.wait_for("the update card", update_card);
     app.key("down");
     app.key("enter");
     app.wait_for("the update", |app| {
@@ -410,14 +414,48 @@ fn a_busy_older_runtime_is_updated_after_a_question() {
                 .iter()
                 .any(|e| e.role == "AXGroup" && e.label == label)
         };
-        (shown("Updating the workspace") || shown("Reopening the workspace")).then_some(())
+        (shown("Updating Cate") || shown("Restarting Cate there")).then_some(())
     });
     // Checking the new engine reads all of it, slowly in a test build.
     wait_long(&mut app, "the workspace on the new engine", |app| {
         let elements = app.elements();
-        !elements.iter().any(|e| e.label.ends_with(" the workspace"))
+        !(elements.iter().any(|e| e.label.contains("Cate")))
             && elements.iter().any(|e| e.label == "Focus terminal")
     });
+}
+
+/// Nothing runs in the older runtime, so nobody is asked: the app replaces it
+/// and the workspace comes back on its own.
+#[test]
+fn an_idle_older_runtime_is_replaced_without_a_question() {
+    let mut app =
+        App::launch_prepared("idle-older-runtime", &[], None, &[], true, |root, serve| {
+            older_runtime(root, serve).install(&artifact("CATE_E2E_ENGINE"), |_| {});
+        });
+    let root = app.fixture.root().to_owned();
+    let older = artifact("CATE_E2E_OLDER_ENGINE");
+    wait_long(&mut app, "the older runtime to be gone", |_| {
+        let ps = Command::new("/bin/ps")
+            .args(["-axo", "command"])
+            .output()
+            .unwrap();
+        let ps = String::from_utf8_lossy(&ps.stdout);
+        let served = format!("{} serve --data-root {}", older.display(), root.display());
+        !ps.contains(&served)
+    });
+    app.wait_element("AXButton", "Terminal");
+    assert!(update_card(&mut app).is_none());
+    app.click("AXButton", "Terminal");
+    app.wait_element("AXButton", "Focus terminal");
+}
+
+/// The card that asks before the computer's Cate is updated; its title names
+/// the computer.
+fn update_card(app: &mut App) -> Option<()> {
+    let mut elements = app.elements().into_iter();
+    elements
+        .any(|e| e.role == "AXGroup" && e.label.starts_with("Update Cate on "))
+        .then_some(())
 }
 
 /// Like Electron: Enter in the password field answers `ssh`.
