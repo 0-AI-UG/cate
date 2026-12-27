@@ -192,6 +192,7 @@ fn refusal(error: io::Error) -> WorkspaceRefusal {
 
 fn device(key: u8) -> ClientDeclaration {
     ClientDeclaration {
+        kind: Default::default(),
         public_key: vec![key],
         name: format!("device-{key}"),
         features: vec![],

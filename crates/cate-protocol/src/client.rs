@@ -64,6 +64,15 @@ pub enum ClientFeature {
     Camera,
 }
 
+/// What the person holds, so others can draw it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DeviceKind {
+    #[default]
+    Computer,
+    Phone,
+}
+
 /// Untrusted declaration until transport/runtime admission succeeds. Public-key
 /// bytes are opaque here; this does not verify a key format or possession.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -72,6 +81,8 @@ pub struct ClientDeclaration {
     pub public_key: Vec<u8>,
     pub name: String,
     pub features: Vec<String>,
+    #[serde(default)]
+    pub kind: DeviceKind,
 }
 impl ClientDeclaration {
     pub fn valid(&self) -> bool {

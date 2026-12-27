@@ -64,6 +64,7 @@ impl FixtureDaemon {
             connect_local(&self.socket).await?,
             VersionInfo::default(),
             ClientDeclaration {
+                kind: Default::default(),
                 public_key: vec![0xfd; 44],
                 name: "a fixture".into(),
                 features: Vec::new(),

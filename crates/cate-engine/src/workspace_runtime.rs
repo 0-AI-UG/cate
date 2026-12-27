@@ -254,6 +254,7 @@ impl Workspace {
         let pull_requests = crate::repository::github::PullRequestList::default();
         let factory = move |client: Option<LocalClient>, scope: Option<BulkSession>| {
             let scope = scope.map(Arc::new);
+            let viewer_connection = service_trust.holders().connect();
             let browser_data = service_browser_data.service(scope.clone(), client.as_ref());
             let document = match &scope {
                 Some(scope) => {
@@ -284,12 +285,17 @@ impl Workspace {
                 },
                 settings: settings.clone(),
                 power: service_power.clone(),
-                screens: screens.service(scope.clone()),
+                screens: screens.service(
+                    scope.clone(),
+                    viewer_connection,
+                    client.as_ref().map(crate::LocalClient::holder),
+                ),
                 terminals: crate::terminal_rpc::TerminalService::with_sessions(
                     service_trust.clone(),
                     client.is_some(),
                     service_sessions.clone(),
                     scope.clone(),
+                    viewer_connection,
                 ),
                 trust: crate::trust_rpc::TrustService::new(
                     service_trust.clone(),

@@ -63,7 +63,7 @@ impl LiveTerminal {
                             ClientId::new("ime-probe").map_err(io::Error::other)?,
                         ),
                         paths.socket(),
-                        ClientDeclaration {
+                        ClientDeclaration { kind: Default::default(),
                             public_key: vec![22],
                             name: "desktop IME fixture".into(),
                             features: vec![],

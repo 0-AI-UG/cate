@@ -10,6 +10,7 @@ mod geometry;
 mod minimap;
 mod model;
 mod placement;
+mod terminal_grid;
 
 pub use areas::{area_at, area_chain, area_of_rect, is_within_area, largest_first, parent_area};
 pub use curve::{ConnectionCurve, PAIR_BEND, area_port, beside, normal, opposite};
@@ -29,6 +30,7 @@ pub use placement::{
     RegionGrowth, Spot, best_spot, find_free_position, new_node_spot, nudge_to_free,
     plan_placement, recommend_placements,
 };
+pub use terminal_grid::canvas_grid;
 
 /// Distance between canvas grid lines, in canvas units.
 pub const CANVAS_GRID_SIZE: f64 = 20.0;

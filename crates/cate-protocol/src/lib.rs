@@ -49,7 +49,7 @@ pub use document_rpc::{
 mod json;
 pub use json::decode_json;
 mod rpc;
-pub use client::{ClientDeclaration, ClientFeature, HelloInfo};
+pub use client::{ClientDeclaration, ClientFeature, DeviceKind, HelloInfo};
 pub use document::{
     DocumentAck, DocumentCommandError, DocumentEvent, DocumentMutation, DocumentSnapshot,
     DocumentWarning, EditorRevealPosition, EditorRevealRequest, OperationKey, PersistenceProblem,
@@ -57,7 +57,7 @@ pub use document::{
 pub use rpc::{Message, MethodScope, MethodSpec, Reply, RpcError, RpcErrorCode, RpcMethod};
 
 /// Compatibility for the native protocol. This is independent of product releases.
-pub const COMPATIBILITY_VERSION: u32 = 342;
+pub const COMPATIBILITY_VERSION: u32 = 370;
 /// The native protocol is separate from the TypeScript application's wire format.
 pub const PROTOCOL_NAME: &str = "cate-native";
 /// Identity marker in the engine executable's path-free metadata response.

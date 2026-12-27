@@ -42,6 +42,8 @@ mod legacy_api_router;
 mod legacy_terminal_session;
 #[path = "trusted_processes/phase2_agent_api.rs"]
 mod phase2_agent_api;
+#[path = "trusted_processes/terminal_holder.rs"]
+mod terminal_holder;
 #[path = "trusted_processes/terminal_panel_contract.rs"]
 mod terminal_panel_contract;
 #[path = "trusted_processes/terminal_scrollback.rs"]
@@ -1048,6 +1050,7 @@ fn admitted_rpc_revocation_joins_the_same_children_as_in_process_starts() {
             connect_local(&config.runtime.socket()).await.unwrap(),
             VersionInfo::default(),
             ClientDeclaration {
+                kind: Default::default(),
                 public_key: vec![17],
                 name: "process revoke fixture".into(),
                 features: vec![],
@@ -2013,6 +2016,7 @@ fn local_repair_checks_its_scope_and_revalidates_idleness_at_commit() {
 
 fn screen_declaration(key: u8) -> cate_protocol::ClientDeclaration {
     cate_protocol::ClientDeclaration {
+        kind: Default::default(),
         public_key: vec![key],
         name: format!("screen-fixture-{key}"),
         features: vec![],
@@ -2031,15 +2035,22 @@ impl ScreenPeer {
         key: Option<u8>,
         version: cate_protocol::VersionInfo,
     ) -> Self {
+        Self::open_as(config, key.map(screen_declaration), version).await
+    }
+    async fn open_as(
+        config: &EngineConfig,
+        declaration: Option<cate_protocol::ClientDeclaration>,
+        version: cate_protocol::VersionInfo,
+    ) -> Self {
         let stream = cate_transport::connect_local(&config.runtime.socket())
             .await
             .unwrap();
         let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
-        let connection = if let Some(key) = key {
+        let connection = if let Some(declaration) = declaration {
             cate_transport::NegotiatedConnection::connect_client(
                 stream,
                 version,
-                screen_declaration(key),
+                declaration,
                 deadline,
             )
             .await
@@ -2199,6 +2210,8 @@ fn admitted_screen_feeds_retry_immutably_share_live_changes_and_revoke_on_discon
             sleep(Duration::from_millis(5)).await;
         };
         let request = rpc::ScreenNext {
+            viewer: 1,
+            told: Default::default(),
             history_offset: 0,
             measured_at: None,
             view: 1,
@@ -2262,7 +2275,13 @@ fn admitted_screen_feeds_retry_immutably_share_live_changes_and_revoke_on_discon
         assert_eq!(second_cursor, next_cursor);
         assert!(screen_download(&config, 32, second_frame).await.is_ok());
         // A view number on another control connection cannot close this viewer.
-        let Reply::Ok(value) = b.call::<rpc::Close>(&rpc::ScreenClose { view: 1 }).await else {
+        let Reply::Ok(value) = b
+            .call::<rpc::Close>(&rpc::ScreenClose {
+                leaves: None,
+                view: 1,
+            })
+            .await
+        else {
             panic!("close failed")
         };
         assert!(rpc::Close::decode_output(value).unwrap());
@@ -2338,6 +2357,8 @@ fn screen_close_fences_unknown_ids_wakes_waiters_and_delivers_final_joined_exit(
         };
         let mut peer = ScreenPeer::open(&config, Some(34), false).await;
         let request = rpc::ScreenNext {
+            viewer: 1,
+            told: Default::default(),
             history_offset: 0,
             measured_at: None,
             view: 1,
@@ -2354,7 +2375,12 @@ fn screen_close_fences_unknown_ids_wakes_waiters_and_delivers_final_joined_exit(
             .await;
         sleep(Duration::from_millis(50)).await;
         assert_eq!(monitor.usage().scratch_jobs, 0);
-        let close = peer.send::<rpc::Close>(&rpc::ScreenClose { view: 1 }).await;
+        let close = peer
+            .send::<rpc::Close>(&rpc::ScreenClose {
+                leaves: None,
+                view: 1,
+            })
+            .await;
         let mut replies = BTreeMap::new();
         for _ in 0..2 {
             let Some(cate_transport::Frame::Control(cate_protocol::Message::Response {
@@ -2371,8 +2397,11 @@ fn screen_close_fences_unknown_ids_wakes_waiters_and_delivers_final_joined_exit(
         );
         assert!(matches!(replies.remove(&close).unwrap(), Reply::Ok(_)));
         screen_counts(&monitor, 0).await;
-        peer.call::<rpc::Close>(&rpc::ScreenClose { view: 10 })
-            .await;
+        peer.call::<rpc::Close>(&rpc::ScreenClose {
+            leaves: None,
+            view: 10,
+        })
+        .await;
         assert!(
             matches!(peer.call::<rpc::Next>(&rpc::ScreenNext{view:9,..request.clone()}).await,Reply::Error(e)if e.code==RpcErrorCode::Conflict)
         );
@@ -2446,6 +2475,8 @@ fn screen_payloads_obey_shared_document_file_bulk_quotas_and_viewer_caps() {
         };
         let mut peer = ScreenPeer::open(&config, Some(35), false).await;
         let first = rpc::ScreenNext {
+            viewer: 1,
+            told: Default::default(),
             history_offset: 0,
             measured_at: None,
             view: 1,
@@ -2537,6 +2568,8 @@ fn global_viewer_capacity_and_cancelled_open_cleanup_are_actual_scope_bounds() {
             let mut peer = ScreenPeer::open(&config, Some(key), false).await;
             for view in 1..=rpc::MAX_VIEWS as u64 {
                 peer.send::<rpc::Next>(&rpc::ScreenNext {
+                    viewer: view,
+                    told: Default::default(),
                     history_offset: 0,
                     measured_at: None,
                     view,
@@ -2552,11 +2585,13 @@ fn global_viewer_capacity_and_cancelled_open_cleanup_are_actual_scope_bounds() {
         assert!(monitor.usage().retained_bytes <= cate_engine::MAX_SCREEN_RETAINED_BYTES);
         let mut extra = ScreenPeer::open(&config, Some(48), false).await;
         assert!(
-            matches!(extra.call::<rpc::Next>(&rpc::ScreenNext{measured_at:None,history_offset: 0, view:1,terminal,after:None,hidden:false}).await,Reply::Error(e)if e.code==RpcErrorCode::ResourceExhausted)
+            matches!(extra.call::<rpc::Next>(&rpc::ScreenNext{measured_at:None,history_offset: 0, view:1,viewer:1,told:Default::default(),terminal,after:None,hidden:false}).await,Reply::Error(e)if e.code==RpcErrorCode::ResourceExhausted)
         );
         drop(peers);
         screen_counts(&monitor, 0).await;
         let input = rpc::ScreenNext {
+            viewer: 100,
+            told: Default::default(),
             history_offset: 0,
             measured_at: None,
             view: 100,
@@ -2573,7 +2608,10 @@ fn global_viewer_capacity_and_cancelled_open_cleanup_are_actual_scope_bounds() {
             .unwrap();
         extra.write.flush().await.unwrap();
         let close = extra
-            .send::<rpc::Close>(&rpc::ScreenClose { view: 100 })
+            .send::<rpc::Close>(&rpc::ScreenClose {
+                leaves: None,
+                view: 100,
+            })
             .await;
         assert!(matches!(extra.receive(close).await, Reply::Ok(_)));
         screen_counts(&monitor, 0).await;
@@ -2618,6 +2656,8 @@ fn native_idle_screen_poll_uses_no_capture_worker_and_does_not_block_document_rp
         };
         let mut peer = ScreenPeer::open(&config, Some(50), false).await;
         let request = rpc::ScreenNext {
+            viewer: 1,
+            told: Default::default(),
             history_offset: 0,
             measured_at: None,
             view: 1,
@@ -2652,6 +2692,7 @@ fn native_idle_screen_poll_uses_no_capture_worker_and_does_not_block_document_rp
                     break;
                 }
                 rpc::ScreenReply::Update { cursor: next, .. } => cursor = next,
+                rpc::ScreenReply::Held { .. } => panic!("nobody holds this terminal"),
             }
         }
         assert_eq!(monitor.usage().scratch_jobs, 0);
@@ -2993,6 +3034,8 @@ fn admitted_terminal_discovery_and_control_retry_without_duplicate_input_or_impl
         assert_eq!(listed.terminals[0].size.pixel_width, 800);
         let _view = b
             .update(&cate_protocol::screen_rpc::ScreenNext {
+                viewer: 1,
+                told: Default::default(),
                 history_offset: 0,
                 measured_at: None,
                 view: 1,
@@ -3641,6 +3684,8 @@ fn recoverable_terminal_close_restores_working_screen_without_running_a_new_proc
         }
         let mut viewer = ScreenPeer::open(&config, Some(95), false).await;
         let old = screen::ScreenNext {
+            viewer: 1,
+            told: Default::default(),
             view: 1,
             terminal,
             history_offset: 0,
@@ -4143,6 +4188,8 @@ fn exited_terminal_panels_close_without_discard_and_release_the_final_screen_lea
         };
         let mut viewer = ScreenPeer::open(&config, Some(88), false).await;
         let view = screen::ScreenNext {
+            viewer: 1,
+            told: Default::default(),
             view: 1,
             terminal,
             history_offset: 0,
@@ -9190,6 +9237,8 @@ fn admitted_session_launch_and_stop_are_retry_safe_across_disconnect_and_preserv
         assert_eq!(*handle.process_activity().borrow(), 0);
         let update = peer
             .update(&cate_protocol::screen_rpc::ScreenNext {
+                viewer: 1,
+                told: Default::default(),
                 history_offset: 0,
                 measured_at: None,
                 view: 1,
@@ -13289,6 +13338,8 @@ fn shared_scrollback_changes_one_of_eight_views_and_reopens_joined_exit_history(
         assert_eq!(client.screens().frame(views[1]), Some(&live));
         let (cursor, bulk, _) = screen_offer(
             ui.update(&cate_protocol::screen_rpc::ScreenNext {
+                viewer: 1,
+                told: Default::default(),
                 view: 1,
                 terminal,
                 history_offset: 0,
@@ -13313,6 +13364,7 @@ fn shared_scrollback_changes_one_of_eight_views_and_reopens_joined_exit_history(
         );
         assert!(matches!(
             ui.call::<cate_protocol::screen_rpc::Close>(&cate_protocol::screen_rpc::ScreenClose {
+                leaves: None,
                 view: 1
             })
             .await,
@@ -13440,6 +13492,8 @@ fn native_history_feed_binds_offset_and_retries_one_bounded_snapshot() {
         };
         let mut peer = ScreenPeer::open(&config, Some(126), false).await;
         let mut request = rpc::ScreenNext {
+            viewer: 1,
+            told: Default::default(),
             view: 1,
             terminal: live.cursor.terminal,
             history_offset: 10_001,
@@ -14145,6 +14199,8 @@ async fn continuation_frame(
     };
     let (_, content, _) = screen_offer(
         peer.update(&rpc::ScreenNext {
+            viewer: view,
+            told: Default::default(),
             view,
             terminal,
             history_offset: 4096,
@@ -14159,7 +14215,8 @@ async fn continuation_frame(
     else {
         panic!("initial snapshot");
     };
-    peer.call::<rpc::Close>(&rpc::ScreenClose { view }).await;
+    peer.call::<rpc::Close>(&rpc::ScreenClose { leaves: None, view })
+        .await;
     Frame::from_snapshot(snapshot).unwrap()
 }
 async fn continuation_exited(
@@ -14278,6 +14335,8 @@ fn restored_terminal_can_continue_once_with_fresh_receipts_and_retired_source_vi
         assert!(caller_identity(&trust, &previous_token).await.is_err());
 
         let view = screen::ScreenNext {
+            viewer: 1,
+            told: Default::default(),
             view: 1,
             terminal: restored.terminal.unwrap(),
             history_offset: 4096,
@@ -14337,6 +14396,8 @@ fn restored_terminal_can_continue_once_with_fresh_receipts_and_retired_source_vi
         };
         assert!(text(&retained).contains("command-00 e\u{301} 界"));
         let mut live = screen::ScreenNext {
+            viewer: 3,
+            told: Default::default(),
             view: 3,
             terminal,
             history_offset: 0,
@@ -14358,8 +14419,11 @@ fn restored_terminal_can_continue_once_with_fresh_receipts_and_retired_source_vi
                 break;
             }
             // A new view requests a fresh snapshot rather than a delta.
-            peer.call::<screen::Close>(&screen::ScreenClose { view: live.view })
-                .await;
+            peer.call::<screen::Close>(&screen::ScreenClose {
+                leaves: None,
+                view: live.view,
+            })
+            .await;
             live.view += 1;
             assert_eq!(cursor.terminal, terminal);
             sleep(Duration::from_millis(5)).await;

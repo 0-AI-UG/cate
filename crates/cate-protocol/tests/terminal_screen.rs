@@ -411,6 +411,8 @@ fn history_offsets_bind_format_four_frames_and_cannot_cross_delta_baselines() {
         moved
     );
     let mut request = cate_protocol::screen_rpc::ScreenNext {
+        viewer: 1,
+        told: Default::default(),
         view: 1,
         terminal: 1,
         history_offset: MAX_HISTORY_OFFSET,

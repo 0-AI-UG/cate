@@ -3,6 +3,7 @@ use cate_protocol::{ClientDeclaration, ClientFeature, Message, VersionInfo};
 #[test]
 fn declarations_preserve_identity_and_filter_unknown_features_without_platform_inference() {
     let declaration = ClientDeclaration {
+        kind: Default::default(),
         public_key: vec![1, 2, 3],
         name: "Fixture client".into(),
         features: vec![
@@ -46,6 +47,7 @@ fn declarations_preserve_identity_and_filter_unknown_features_without_platform_i
 #[test]
 fn declaration_limits_bound_untrusted_identity_names_and_feature_lists() {
     let valid = ClientDeclaration {
+        kind: Default::default(),
         public_key: vec![1],
         name: "client".into(),
         features: vec![],
@@ -68,10 +70,12 @@ fn declaration_limits_bound_untrusted_identity_names_and_feature_lists() {
             ..valid.clone()
         },
         ClientDeclaration {
+            kind: Default::default(),
             features: vec!["canvas".into(); 65],
             ..valid.clone()
         },
         ClientDeclaration {
+            kind: Default::default(),
             features: vec!["a".repeat(65)],
             ..valid.clone()
         },
@@ -91,6 +95,7 @@ fn declared_hello_keeps_the_legacy_version_recovery_envelope_readable() {
         version: cate_protocol::HelloInfo {
             version: VersionInfo::default(),
             client: Some(ClientDeclaration {
+                kind: Default::default(),
                 public_key: vec![1],
                 name: "fixture".into(),
                 features: vec![],

@@ -332,6 +332,7 @@ async fn open_source_control_fixture(
         LocalDocumentSession::new(ClientId::new("source-control-pending").unwrap()),
         paths.socket(),
         ClientDeclaration {
+            kind: Default::default(),
             public_key: vec![18],
             name: "Repository Response Fixture".into(),
             features: vec![],

@@ -5,7 +5,7 @@ use std::{fs, time::Duration};
 
 /// Writes `rows columns` at the start and after every resize, under a full
 /// screen it paints once.
-const SIZES: &str = concat!(
+pub(super) const SIZES: &str = concat!(
     "size() { /bin/stty size >> \"$HOME/sizes\"; }; trap size WINCH; ",
     "printf 'first line of the program\\r\\n'; size; ",
     "while :; do /bin/sleep 0.02; done",
@@ -13,7 +13,7 @@ const SIZES: &str = concat!(
 /// Longer than the panel waits for a stable size and its terminal to answer.
 const SETTLED: Duration = Duration::from_millis(400);
 
-fn sizes(app: &App) -> Vec<(u16, u16)> {
+pub(super) fn sizes(app: &App) -> Vec<(u16, u16)> {
     let text = fs::read_to_string(app.fixture.root().join("home/sizes")).unwrap_or_default();
     text.lines()
         .filter_map(|line| {
@@ -24,7 +24,7 @@ fn sizes(app: &App) -> Vec<(u16, u16)> {
 }
 
 /// The sizes the program saw, once no more arrive.
-fn settled(app: &mut App, at_least: usize) -> Vec<(u16, u16)> {
+pub(super) fn settled(app: &mut App, at_least: usize) -> Vec<(u16, u16)> {
     let mut seen = app.wait_for("the program to see its size", |app| {
         Some(sizes(app)).filter(|sizes| sizes.len() >= at_least)
     });
@@ -77,17 +77,16 @@ fn a_terminal_in_the_window_takes_the_size_of_its_panel() {
     let closed = settled(&mut app, searching.len() + 1);
     assert_eq!(closed.last(), wider.last());
 
-    // A larger font leaves fewer cells.
+    // A larger interface draws a larger font, which leaves fewer cells.
     app.key("cmd-b");
     let narrow = settled(&mut app, closed.len() + 1);
     app.open_settings("Appearance");
-    app.click("AXButton", "Font size");
-    // The list shows only its first sizes; the keyboard scrolls to this one.
-    app.wait_active("AXMenuItem", "12");
-    for _ in 13..=20 {
+    app.click("AXButton", "Interface size");
+    app.wait_active("AXMenuItem", "100%");
+    for _ in 0..3 {
         app.key("down");
     }
-    app.wait_active("AXMenuItem", "20");
+    app.wait_active("AXMenuItem", "150%");
     app.key("enter");
     let larger = settled(&mut app, narrow.len() + 1);
     let (last, before) = (larger.last().unwrap(), narrow.last().unwrap());
@@ -133,10 +132,10 @@ fn a_terminal_on_the_canvas_follows_its_panel_but_not_the_zoom() {
     assert!(resized[2].1 > fitted[1].1);
 }
 
-/// The grid follows the window by itself. Fit is for a terminal whose size
-/// something else changed, here a command in it.
+/// The grid follows the window by itself. A command in the terminal frees it
+/// of its holder, so the panel on screen takes it back.
 #[test]
-fn a_terminal_follows_its_window_and_fit_undoes_another_size() {
+fn a_terminal_follows_its_window_and_takes_it_back_after_a_command() {
     let cli = artifact("CATE_E2E_CLI");
     let script = SIZES.replace(
         "while :; do",
@@ -146,7 +145,7 @@ fn a_terminal_follows_its_window_and_fit_undoes_another_size() {
             cli.display()
         ),
     );
-    let mut app = App::start("terminal-fit-menu", &[], Some(&script));
+    let mut app = App::start("terminal-fit-command", &[], Some(&script));
     app.click("AXButton", "Terminal");
     let first = settled(&mut app, 2);
     let (rows, columns) = first[1];
@@ -163,16 +162,15 @@ fn a_terminal_follows_its_window_and_fit_undoes_another_size() {
     assert!(narrow[2].0 == rows && narrow[2].1 < columns, "{narrow:?}");
 
     fs::write(app.fixture.root().join("home/shrink"), "").unwrap();
-    let small = settled(&mut app, 4);
-    assert_eq!(small[3..], [(9, 40)]);
+    // The program may see only the last of two sizes it got at once.
+    let back = settled(&mut app, 4);
+    assert_eq!(back.last(), narrow.last(), "{back:?}");
     let tab = app.wait_element("AXRadioButton", "Terminal 1").center();
     app.press_at(MouseButton::Right, tab);
-    app.click("AXMenuItem", "Fit Terminal to Panel");
-    let fitted = settled(&mut app, 5);
-    assert_eq!(fitted[4..], [narrow[2]]);
+    app.wait_gone("AXMenuItem", "Fit Terminal to Panel");
+    app.wait_element("AXMenuItem", "Copy Panel Reference");
 
     // The same menu renames the tab in place.
-    app.press_at(MouseButton::Right, tab);
     app.click("AXMenuItem", "Rename Panel");
     app.wait_active("AXTextField", "Panel title");
     app.key("cmd-a");
@@ -180,5 +178,5 @@ fn a_terminal_follows_its_window_and_fit_undoes_another_size() {
     app.key("enter");
     app.wait_gone("AXTextField", "Panel title");
     app.wait_element("AXRadioButton", "Build output");
-    assert_eq!(settled(&mut app, 5), fitted);
+    assert_eq!(settled(&mut app, 4), back);
 }

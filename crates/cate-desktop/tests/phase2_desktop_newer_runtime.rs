@@ -44,6 +44,7 @@ async fn a_compatible_newer_runtime_stays_editable_and_is_ineligible_for_a_downg
             LocalDocumentSession::new(ClientId::new("newer-runtime-fixture").unwrap()),
             paths.socket(),
             ClientDeclaration {
+                kind: Default::default(),
                 public_key: vec![181],
                 name: "Compatible runtime fixture".into(),
                 features: vec![],

@@ -35,6 +35,7 @@ async fn connect(
         endpoint,
         release,
         ClientDeclaration {
+            kind: Default::default(),
             public_key: device.public_key().to_vec(),
             name: "Mobile state fixture".into(),
             features: Vec::new(),

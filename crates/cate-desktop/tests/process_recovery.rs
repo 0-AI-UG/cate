@@ -45,6 +45,7 @@ fn run(test: impl Future<Output = ()>) {
 }
 fn observer_declaration() -> ClientDeclaration {
     ClientDeclaration {
+        kind: Default::default(),
         public_key: vec![91],
         name: "isolated process recovery".into(),
         features: vec![],

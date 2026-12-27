@@ -105,6 +105,7 @@ async fn peers_behind_nat_exchange_workspace_traffic_the_service_cannot_read() {
         seen: seen.clone(),
     };
     let declaration = ClientDeclaration {
+        kind: Default::default(),
         public_key: device.public_key().to_vec(),
         name: "plaintext-marker-name".into(),
         features: vec![],
@@ -170,6 +171,7 @@ async fn a_service_that_takes_the_route_itself_cannot_pass_as_the_runtime() {
     let (device, runtime, service) = (identity(), identity(), identity());
     let (near, far) = tokio::io::duplex(64 * 1024);
     let declaration = ClientDeclaration {
+        kind: Default::default(),
         public_key: device.public_key().to_vec(),
         name: "Device".into(),
         features: vec![],

@@ -36,6 +36,7 @@ async fn browser_panel_star_history_tab_and_bookmarks_follow_the_runtime() {
             LocalDocumentSession::new(ClientId::new("browser-data").unwrap()),
             paths.socket(),
             ClientDeclaration {
+                kind: Default::default(),
                 public_key: vec![8],
                 name: "Browser data fixture".into(),
                 features: vec![],

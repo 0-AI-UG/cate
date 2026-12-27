@@ -519,25 +519,6 @@ impl DesktopWorkspaces {
         .map_err(io::Error::other)?
     }
 
-    pub async fn editor_preferences(&self) -> io::Result<super::EditorPreferences> {
-        let directory = self.data.device.clone();
-        tokio::task::spawn_blocking(move || super::editor_preferences::load(&directory))
-            .await
-            .map_err(io::Error::other)?
-    }
-
-    pub async fn save_editor_preferences(
-        &self,
-        preferences: super::EditorPreferences,
-    ) -> io::Result<()> {
-        let directory = self.data.device.clone();
-        tokio::task::spawn_blocking(move || {
-            super::editor_preferences::save(&directory, &preferences)
-        })
-        .await
-        .map_err(io::Error::other)?
-    }
-
     /// This device's shortcut overrides (legacy `customShortcuts`).
     pub async fn shortcut_preferences(&self) -> io::Result<super::ShortcutPreferences> {
         let directory = self.data.device.clone();

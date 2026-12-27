@@ -85,6 +85,7 @@ async fn review_commit_request(paths: &WorkspacePaths, panel: &PanelId) -> Reply
         socket,
         VersionInfo::default(),
         ClientDeclaration {
+            kind: Default::default(),
             public_key: vec![95],
             name: "private-review-dispatch-probe".into(),
             features: vec![],

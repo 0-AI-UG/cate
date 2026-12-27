@@ -68,6 +68,7 @@ fn executable() -> PathBuf {
 }
 fn declaration() -> ClientDeclaration {
     ClientDeclaration {
+        kind: Default::default(),
         public_key: vec![1],
         name: "job fixture".into(),
         features: vec![],

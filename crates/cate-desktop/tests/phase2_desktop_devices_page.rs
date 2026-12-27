@@ -216,6 +216,7 @@ async fn direct_network(paths: &WorkspacePaths) -> runtime_rpc::DirectNetworkSna
         LocalDocumentSession::new(ClientId::new("share-network-observer").unwrap()),
         paths.socket(),
         ClientDeclaration {
+            kind: Default::default(),
             public_key: vec![111],
             name: "private Share network observer".into(),
             features: vec![],

@@ -160,6 +160,7 @@ async fn start_usage_fixture() -> (TestRun, FixtureProcess, LocalReconnectSessio
         LocalDocumentSession::new(ClientId::new("native-usage-overview").unwrap()),
         paths.socket(),
         ClientDeclaration {
+            kind: Default::default(),
             public_key: vec![121],
             name: "private Usage test".into(),
             features: vec![],

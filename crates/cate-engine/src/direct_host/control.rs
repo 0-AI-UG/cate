@@ -68,6 +68,7 @@ pub(crate) fn run_control(
             let deadline = Instant::now() + Duration::from_secs(10);
             let result: Result<(), Box<dyn Error>> = timeout_at(deadline, async {
                 let peer = ClientDeclaration {
+                    kind: Default::default(),
                     public_key: public_key.to_vec(),
                     name: "Direct host administration".into(),
                     features: Vec::new(),

@@ -26,6 +26,7 @@ fn identity() -> DirectIdentity {
 
 fn declaration(identity: &DirectIdentity) -> ClientDeclaration {
     ClientDeclaration {
+        kind: Default::default(),
         public_key: identity.public_key().to_vec(),
         name: "Network fixture".into(),
         features: vec![],

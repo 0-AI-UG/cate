@@ -29,6 +29,7 @@ async fn arrange_fixture(paths: &WorkspacePaths, mode: &str) -> usize {
         LocalDocumentSession::new(ClientId::new("realm-native-idle-fixture").unwrap()),
         paths.socket(),
         ClientDeclaration {
+            kind: Default::default(),
             public_key: vec![93; 32],
             name: "Signed idle fixture setup".into(),
             features: vec!["canvas".into()],

@@ -38,6 +38,7 @@ async fn stalled_shutdown(require_deadline: bool) {
     let (stop, stopping) = oneshot::channel();
     let mut serving = tokio::spawn(runtime.serve(async { stopping.await.unwrap() }));
     let declaration = ClientDeclaration {
+        kind: Default::default(),
         public_key: vec![93],
         name: "private shutdown fixture".into(),
         features: vec![],

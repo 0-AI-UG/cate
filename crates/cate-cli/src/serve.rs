@@ -369,6 +369,7 @@ impl Runtime {
         stream.set_nonblocking(true)?;
         let stream = UnixStream::from_std(stream)?;
         let declaration = ClientDeclaration {
+            kind: Default::default(),
             public_key: key.public_key().to_vec(),
             name: String::from("cate serve"),
             features: Vec::new(),

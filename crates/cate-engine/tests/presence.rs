@@ -44,6 +44,7 @@ fn fixture_config() -> (TestRun, EngineConfig) {
 }
 fn declaration(key: u8, name: &str, features: &[&str]) -> ClientDeclaration {
     ClientDeclaration {
+        kind: Default::default(),
         public_key: vec![key],
         name: name.into(),
         features: features.iter().map(|value| (*value).into()).collect(),

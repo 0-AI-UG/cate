@@ -86,6 +86,7 @@ impl Fixture {
             stream,
             VersionInfo::default(),
             ClientDeclaration {
+                kind: Default::default(),
                 public_key: vec![key],
                 name: format!("fixture-{key}"),
                 features: vec![],

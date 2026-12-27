@@ -43,6 +43,7 @@ mod fixture {
                 stream,
                 VersionInfo::default(),
                 ClientDeclaration {
+                    kind: Default::default(),
                     public_key: vec![93, u8::from(drives_pages)],
                     name: "private Browser credential fixture".into(),
                     features,

@@ -99,6 +99,7 @@ impl Repository {
             LocalDocumentSession::new(ClientId::new("parallel-work-fixture").unwrap()),
             config.runtime.socket(),
             ClientDeclaration {
+                kind: Default::default(),
                 public_key: vec![93; 32],
                 name: "Parallel Work fixture".into(),
                 features: vec![],

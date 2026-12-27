@@ -209,6 +209,7 @@ async fn ssh_folder_picker_lists_and_creates_paths_under_the_remote_home() {
         data_root: fixture.root().join("data").to_str().unwrap().into(),
         install_root: None,
         declaration: cate_protocol::ClientDeclaration {
+            kind: Default::default(),
             public_key: vec![5],
             name: "folder picker".into(),
             features: vec![],

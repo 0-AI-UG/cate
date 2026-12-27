@@ -73,6 +73,7 @@ impl Peer {
                     stream,
                     version,
                     ClientDeclaration {
+                        kind: Default::default(),
                         public_key: vec![key],
                         name: format!("trust-fixture-{key}"),
                         features: vec![],
@@ -221,6 +222,7 @@ fn a_foreground_workspace_announces_identity_and_observes_trust_on_its_admitted_
             LocalDocumentSession::new(ClientId::new("workspace-lifecycle-observer").unwrap()),
             config.runtime.socket(),
             ClientDeclaration {
+                kind: Default::default(),
                 public_key: vec![2],
                 name: "workspace-lifecycle-observer".into(),
                 features: vec![],

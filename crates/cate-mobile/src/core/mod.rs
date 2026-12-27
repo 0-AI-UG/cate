@@ -222,6 +222,7 @@ impl App {
         let identity = device::identity(&bridge).await?;
         let settings = device::settings(&bridge).await?;
         let declaration = ClientDeclaration {
+            kind: cate_protocol::DeviceKind::Phone,
             public_key: identity.tls.public_key().to_vec(),
             name: info.device.clone(),
             features: info.features,

@@ -102,6 +102,7 @@ impl Workspace {
             LocalDocumentSession::new(ClientId::new(client_id).unwrap()),
             self.paths.socket(),
             ClientDeclaration {
+                kind: Default::default(),
                 public_key: vec![1],
                 name: "Desktop workspace Files port".into(),
                 features: vec![],

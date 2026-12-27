@@ -37,6 +37,7 @@ fn edit_the_signed_detached_panel_from_the_fixture_peer() {
                 peer.connect(
                     &socket,
                     ClientDeclaration {
+                        kind: Default::default(),
                         public_key: vec![3],
                         name: "Detached panel fixture peer".into(),
                         features: vec![],

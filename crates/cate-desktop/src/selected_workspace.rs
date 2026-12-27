@@ -1214,6 +1214,7 @@ mod tests {
             LocalDocumentSession::new(ClientId::new("repair-policy").unwrap()),
             path,
             ClientDeclaration {
+                kind: Default::default(),
                 public_key: vec![1],
                 name: "repair policy fixture".into(),
                 features: vec![],

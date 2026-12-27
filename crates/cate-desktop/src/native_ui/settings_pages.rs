@@ -298,12 +298,7 @@ impl WorkspacesView {
     }
 
     /// The Appearance page: the theme catalog and the System mapping.
-    pub(super) fn appearance_page(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let font = Self::font_rows(&mut self.editor_settings_inputs, window, cx);
+    pub(super) fn appearance_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.cate().app.clone();
         let choice = design::selected(cx);
         let system = choice.active == design::SYSTEM;
@@ -400,7 +395,6 @@ impl WorkspacesView {
                     cx,
                 ))
             })
-            .child(font)
             .child(self.wallpaper_setting(cx))
             .child(design::setting_row(
                 "Canvas grid",

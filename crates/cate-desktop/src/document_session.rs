@@ -1060,6 +1060,43 @@ impl LocalDocumentSession {
         }
         Ok(changed)
     }
+    /// The grid the view would show as its own; its terminal takes it while
+    /// no other screen holds it.
+    pub fn want_screen(&mut self, view: ScreenViewId, size: cate_protocol::terminal_screen::Size) {
+        self.screens.want(view, Some(size));
+    }
+    /// Whether the view is on screen; off screen it holds no terminal.
+    pub fn set_screen_visible(&mut self, view: ScreenViewId, visible: bool) {
+        self.screens.set_visible(view, visible);
+    }
+    /// The person uses the terminal in this view.
+    pub fn take_screen(
+        &mut self,
+        view: ScreenViewId,
+    ) -> Result<Option<TerminalIntentId>, TerminalConnectionIssue> {
+        if self.core.state() != cate_client::DocumentConnectionState::Live {
+            return Err(TerminalConnectionIssue::NotReady);
+        }
+        match self.screens.take(view) {
+            Some(fit) => self.terminals.fit(fit).map(Some),
+            None => Ok(None),
+        }
+    }
+    /// Views ask for their grids of terminals that take commands.
+    fn send_screen_fits(&mut self) {
+        let catalog = self.terminals.catalog();
+        let fits = self.screens.take_fits(|terminal| {
+            catalog.is_some_and(|catalog| {
+                catalog.terminals.iter().any(|entry| {
+                    entry.cursor.terminal == terminal && !entry.blocked && entry.exit.is_none()
+                })
+            })
+        });
+        for fit in fits {
+            // A full queue asks again with the next change.
+            let _ = self.terminals.fit(fit);
+        }
+    }
     pub fn close_screen(&mut self, view: ScreenViewId) -> bool {
         let closed = self.screens.close(view);
         if self
@@ -3038,6 +3075,7 @@ impl LocalDocumentSession {
                 }
                 self.queue_control(RequestOwner::Files, effect.message)?;
             }
+            self.send_screen_fits();
             for effect in self.terminals.take_requests()? {
                 if Some(effect.connection) != self.terminal_generation {
                     return Err(io::Error::other("terminal generation mismatch").into());

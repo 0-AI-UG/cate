@@ -64,6 +64,7 @@ async fn fresh_with(script: Option<&str>) -> Fresh {
         cate_desktop::LocalDocumentSession::new(ClientId::new("fresh-terminal").unwrap()),
         paths.socket(),
         ClientDeclaration {
+            kind: Default::default(),
             public_key: vec![22],
             name: "desktop fresh terminal fixture".into(),
             features: vec![],
@@ -658,6 +659,7 @@ async fn a_new_terminal_attachment_cannot_close_a_busy_process_before_observing_
             cate_desktop::LocalDocumentSession::new(ClientId::new("closing-terminal").unwrap()),
             paths.socket(),
             ClientDeclaration {
+                kind: Default::default(),
                 public_key: vec![23],
                 name: "Desktop close observer fixture".into(),
                 features: vec![],

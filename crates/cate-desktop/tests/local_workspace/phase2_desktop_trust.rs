@@ -342,6 +342,7 @@ fn a_refused_trust_write_keeps_the_native_question_available_for_another_answer(
             .connect(
                 &paths.socket(),
                 ClientDeclaration {
+                    kind: Default::default(),
                     public_key: vec![93],
                     name: "private trust storage observer".into(),
                     features: vec![],

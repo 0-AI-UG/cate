@@ -1150,18 +1150,13 @@ impl EditorPane {
                 input.basis.clone_from(&self.snapshot.draft_basis);
             }
         }
-        // This device's editor font (Settings › Editor).
-        let font = super::editor_settings::current(cx);
         Editor::new(&input.state)
             .aria_label("File contents")
             .bordered(false)
             .readonly(!self.can_edit())
             .size_full()
-            .text_size(px(f32::from(font.font_size)))
-            .when_some(
-                super::editor_settings::font_family(&font),
-                |editor, family| editor.font_family(family),
-            )
+            .text_size(px(super::terminal_settings::CODE_FONT_SIZE))
+            .font_family(super::terminal_settings::CODE_FONT_FAMILY)
             .into_any_element()
     }
     /// Like legacy Mermaid blocks, a previewed diagram renders on its own:

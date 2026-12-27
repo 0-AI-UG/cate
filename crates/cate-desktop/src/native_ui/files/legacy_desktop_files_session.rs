@@ -12,6 +12,7 @@ fn clearing_search_returns_to_the_same_directory_and_retires_its_result() {
         LocalDocumentSession::new(ClientId::new("files-search-fixture").unwrap()),
         run.root().join("runtime.sock"),
         ClientDeclaration {
+            kind: Default::default(),
             public_key: vec![1],
             name: "Files search fixture".into(),
             features: vec![],

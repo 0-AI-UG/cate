@@ -46,6 +46,7 @@ async fn local_only_publication_filters_hints_and_withdraws_when_the_owner_drops
 
     let dialer = DirectDialer::bind(loopback, &device, *runtime.public_key()).unwrap();
     let declaration = ClientDeclaration {
+        kind: Default::default(),
         public_key: device.public_key().to_vec(),
         name: "Bonjour fixture".into(),
         features: vec!["canvas".into()],

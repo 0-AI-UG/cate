@@ -78,6 +78,7 @@ fn desktop(name: &str, key: u8, path: PathBuf) -> LocalReconnectSession {
         LocalDocumentSession::new(ClientId::new(name).unwrap()),
         path,
         ClientDeclaration {
+            kind: Default::default(),
             public_key: vec![key],
             name: name.into(),
             features: vec!["canvas".into()],

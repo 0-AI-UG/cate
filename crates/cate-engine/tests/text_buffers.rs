@@ -312,6 +312,7 @@ fn ending_the_last_remote_text_watch_releases_its_clean_buffer() {
             .connect(
                 &config.runtime.socket(),
                 ClientDeclaration {
+                    kind: Default::default(),
                     public_key: vec![73],
                     name: "Fixture observer".into(),
                     features: vec![],
@@ -658,6 +659,7 @@ fn admitted_editors_reconcile_after_the_watched_parent_is_recreated() {
             .connect(
                 &config.runtime.socket(),
                 ClientDeclaration {
+                    kind: Default::default(),
                     public_key: vec![key],
                     name,
                     features: vec![],

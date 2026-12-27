@@ -137,6 +137,7 @@ fn an_agent_that_waits_is_a_thread_with_what_it_asked_and_a_notification() {
         "OpenCode is waiting for your response."
     );
     assert_eq!(agent(&phone)["phase"], "attention");
+    assert_eq!(agent(&phone)["attention"], Value::Null);
     phone.until("its thread", |phone| phone.state["threads"][0].is_object());
     step(&folder, "retire");
 }

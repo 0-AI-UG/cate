@@ -241,6 +241,7 @@ async fn markdown_preview_reads_the_runtime_image_and_retires_its_attachment_cac
             &engine,
             run.root().join("recovery"),
             ClientDeclaration {
+                kind: Default::default(),
                 public_key: vec![93],
                 name: "private Markdown preview".into(),
                 features: vec![],

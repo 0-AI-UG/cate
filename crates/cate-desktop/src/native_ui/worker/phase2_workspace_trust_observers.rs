@@ -124,6 +124,7 @@ async fn unreadable_trust_blocks_execution_but_still_offers_an_explicit_decline(
             .connect(
                 &window.first.socket(),
                 ClientDeclaration {
+                    kind: Default::default(),
                     public_key: vec![93],
                     name: "private trust-read observer".into(),
                     features: vec![],

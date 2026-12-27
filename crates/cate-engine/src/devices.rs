@@ -29,6 +29,7 @@ pub struct LocalClient {
     device_id: String,
     name: String,
     features: BTreeSet<ClientFeature>,
+    kind: cate_protocol::DeviceKind,
     endpoint: Weak<RuntimeEndpoint>,
     host_local: bool,
     /// How often this device had been removed when it was admitted.
@@ -43,6 +44,7 @@ impl LocalClient {
             device_id: device_id(&declaration.public_key),
             name: declaration.name.clone(),
             features: declaration.supported_features(),
+            kind: declaration.kind,
             endpoint: Arc::downgrade(endpoint),
             host_local: false,
             removals: 0,
@@ -61,6 +63,13 @@ impl LocalClient {
     }
     pub fn features(&self) -> &BTreeSet<ClientFeature> {
         &self.features
+    }
+    /// How other viewers are told who holds a terminal.
+    pub(crate) fn holder(&self) -> cate_protocol::screen_rpc::Holder {
+        cate_protocol::screen_rpc::Holder {
+            name: self.name.clone(),
+            kind: self.kind,
+        }
     }
     pub(crate) fn host_local(&self) -> bool {
         self.host_local
@@ -92,6 +101,7 @@ impl Stored {
                 let unnamed = device.paired && device.name.is_empty();
                 id == &device_id(&device.public_key)
                     && ClientDeclaration {
+                        kind: Default::default(),
                         public_key: device.public_key.clone(),
                         name: if unnamed {
                             "-".into()
@@ -485,12 +495,12 @@ mod tests {
                 let mut tasks = Vec::new();
                 for key in 0..8 {
                     let registry = registry.clone();
-                    tasks.push(tokio::spawn(async move { registry.admit(ClientDeclaration {public_key:vec![key], name:format!("fixture-{key}"), features:vec![]}).await }));
+                    tasks.push(tokio::spawn(async move { registry.admit(ClientDeclaration { kind: Default::default(),public_key:vec![key], name:format!("fixture-{key}"), features:vec![]}).await }));
                 }
                 while registry.workers.available_permits() != 0 { tokio::task::yield_now().await; }
                 for task in tasks { task.abort(); assert!(task.await.unwrap_err().is_cancelled()); }
                 assert_eq!(registry.workers.available_permits(), 0);
-                assert!(matches!(registry.admit(ClientDeclaration {public_key:vec![99], name:"excess".into(), features:vec![]}).await,
+                assert!(matches!(registry.admit(ClientDeclaration { kind: Default::default(),public_key:vec![99], name:"excess".into(), features:vec![]}).await,
                     Err(StoreError::Io(error)) if error.kind() == io::ErrorKind::WouldBlock));
                 let draining = registry.clone();
                 let shutdown = tokio::spawn(async move {draining.shutdown().await});
@@ -498,7 +508,7 @@ mod tests {
                 assert!(!shutdown.is_finished(), "native work is still pending");
                 release.send(()).unwrap(); holder.join().unwrap();
                 shutdown.await.unwrap().unwrap();
-                assert!(matches!(registry.admit(ClientDeclaration {public_key:vec![99], name:"stopped".into(), features:vec![]}).await,
+                assert!(matches!(registry.admit(ClientDeclaration { kind: Default::default(),public_key:vec![99], name:"stopped".into(), features:vec![]}).await,
                     Err(StoreError::Io(error)) if error.kind() == io::ErrorKind::BrokenPipe));
                 let state = registry.state.lock().unwrap();
                 assert_eq!(state.stored.as_ref().unwrap().devices.len(), 8);
@@ -518,6 +528,7 @@ mod tests {
             0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 3, 33, 0,
         ]);
         let declaration = ClientDeclaration {
+            kind: Default::default(),
             public_key: key.to_vec(),
             name: "Laptop".into(),
             features: vec![],

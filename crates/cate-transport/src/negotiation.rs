@@ -467,6 +467,7 @@ mod tests {
 
     fn device(key: u8) -> ClientDeclaration {
         ClientDeclaration {
+            kind: Default::default(),
             public_key: vec![key],
             name: "tunnel fixture".into(),
             features: vec![],

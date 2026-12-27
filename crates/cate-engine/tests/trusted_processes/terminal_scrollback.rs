@@ -89,6 +89,8 @@ async fn oldest_rows(
     initial: Option<&Frame>,
 ) -> Frame {
     let mut request = screen::ScreenNext {
+        viewer: view,
+        told: Default::default(),
         view,
         terminal,
         history_offset: MAX_HISTORY_OFFSET,
@@ -176,7 +178,10 @@ fn a_live_pty_keeps_two_thousand_lines_whatever_the_launch_asked() {
         let spawns = fs::read_to_string(&marker).unwrap();
         assert_eq!(spawns.lines().count(), 1);
         let Reply::Ok(value) = peer
-            .call::<screen::Close>(&screen::ScreenClose { view: 1 })
+            .call::<screen::Close>(&screen::ScreenClose {
+                leaves: None,
+                view: 1,
+            })
             .await
         else {
             panic!("scrollback view close failed");
@@ -290,6 +295,8 @@ fn scrolled_back_views_keep_their_lines_during_output_and_after_the_lines_are_dr
         // The child's first 120 rows have scrolled 117 lines away; the view
         // starts ten above the live screen, at row 107.
         let mut live = screen::ScreenNext {
+            viewer: 1,
+            told: Default::default(),
             view: 1,
             terminal,
             history_offset: 0,
@@ -362,8 +369,11 @@ fn scrolled_back_views_keep_their_lines_during_output_and_after_the_lines_are_dr
 
         // One connection holds two unread frames at most.
         assert!(matches!(
-            peer.call::<screen::Close>(&screen::ScreenClose { view: 1 })
-                .await,
+            peer.call::<screen::Close>(&screen::ScreenClose {
+                leaves: None,
+                view: 1
+            })
+            .await,
             Reply::Ok(_)
         ));
         // They arrive between the frame a person scrolled on and the feed.

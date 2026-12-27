@@ -139,6 +139,7 @@ async fn connect(socket: &Path) -> NegotiatedConnection<LocalClientStream> {
         connect_local(socket).await.unwrap(),
         VersionInfo::default(),
         ClientDeclaration {
+            kind: Default::default(),
             public_key: vec![1],
             name: "Native relation flow fixture".into(),
             features: vec!["canvas".into()],

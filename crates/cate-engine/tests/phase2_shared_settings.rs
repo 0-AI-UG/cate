@@ -97,6 +97,7 @@ async fn connect(config: &EngineConfig, name: &str, key: u8) -> LocalReconnectSe
         LocalDocumentSession::new(ClientId::new(name).unwrap()),
         config.runtime.socket(),
         ClientDeclaration {
+            kind: Default::default(),
             public_key: vec![key],
             name: name.into(),
             features: vec![],

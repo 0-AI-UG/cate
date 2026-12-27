@@ -107,6 +107,7 @@ async fn cancelling_a_parked_relay_leg_leaves_a_concurrent_direct_acceptance_liv
     fixture.register([2; 32], &client, &runtime);
 
     let declaration = ClientDeclaration {
+        kind: Default::default(),
         public_key: client.public_key().to_vec(),
         name: "Transport isolation fixture".into(),
         features: vec![],
@@ -138,6 +139,7 @@ async fn admitted_relay_session_releases_one_route_slot_and_an_unmatched_peer_ho
     let until = Instant::now() + WAIT;
     let approved = [*client.public_key()];
     let declaration = ClientDeclaration {
+        kind: Default::default(),
         public_key: client.public_key().to_vec(),
         name: "Transport isolation fixture".into(),
         features: vec![],
@@ -287,6 +289,7 @@ async fn outer_tls_pairs_only_authorized_keys_and_preserves_inner_mux() {
     second.await.unwrap().unwrap();
 
     let declaration = ClientDeclaration {
+        kind: Default::default(),
         public_key: client.public_key().to_vec(),
         name: "Route fixture".into(),
         features: vec![],

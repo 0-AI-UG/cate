@@ -33,6 +33,7 @@ fn run(test: impl Future<Output = ()>) {
 }
 fn declaration() -> ClientDeclaration {
     ClientDeclaration {
+        kind: Default::default(),
         public_key: vec![1],
         name: "reconnect fixture".into(),
         features: vec![],

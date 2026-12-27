@@ -129,6 +129,7 @@ impl DeviceIdentity {
         features: Vec<String>,
     ) -> Result<ClientDeclaration, DeviceIdentityError> {
         let declaration = ClientDeclaration {
+            kind: Default::default(),
             public_key: self.public_key().to_vec(),
             name,
             features,

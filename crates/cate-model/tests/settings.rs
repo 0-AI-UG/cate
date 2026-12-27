@@ -148,9 +148,9 @@ fn hand_edited_values_keep_valid_keys_beside_unknown_and_invalid_ones() {
     assert!(!values.contains_key("junk"));
 
     let device = SettingsTable::device();
-    let preferences = device.normalize(&json!({"uiScale": 1.2, "editorFontSize": 99}));
-    assert_eq!(preferences["uiScale"], json!(1.2));
-    assert_eq!(preferences["editorFontSize"], json!(12));
+    let preferences = device.normalize(&json!({"snapToGrid": true, "uiScale": 99}));
+    assert_eq!(preferences["snapToGrid"], json!(true));
+    assert_eq!(preferences["uiScale"], json!(1.0));
 
     let canvas = device.normalize_slice(
         &["snapToGrid", "warnBeforeQuit"],
