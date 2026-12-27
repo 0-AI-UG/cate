@@ -24,6 +24,39 @@ function transport() {
 
 const flushed = (term: Terminal) => new Promise<void>(resolve => term.write('', resolve))
 
+describe('a terminal whose size is still asked for', () => {
+  const setup = () => {
+    const t = transport()
+    let answer!: { resolve: () => void; reject: (error: Error) => void }
+    const fit = vi.fn(() => new Promise<void>((resolve, reject) => { answer = { resolve, reject } }))
+    const onSettled = vi.fn()
+    const terminal: XtermLike = { write: () => {}, reset: () => {}, onData: () => ({ dispose() {} }) }
+    const binding = bindTerminal({ terminal, process: { ...t.proc, fit }, id: 'p', onSettled })
+    return { ...t, binding, fit, onSettled, answer: () => answer }
+  }
+
+  it.each(['resolve', 'reject'] as const)('settles once the PTY answered (%s), not before', async (how) => {
+    const t = setup()
+    t.screen('')
+    expect(t.onSettled).not.toHaveBeenCalled()
+    t.binding.want({ cols: 120, rows: 40 })
+    await Promise.resolve()
+    expect(t.fit).toHaveBeenCalledOnce()
+    expect(t.onSettled).not.toHaveBeenCalled()
+    t.answer()[how](new Error('gone'))
+    await vi.waitFor(() => expect(t.onSettled).toHaveBeenCalled())
+    t.binding.dispose()
+  })
+
+  it('settles with its first screen when the PTY has the size already', () => {
+    const t = setup()
+    t.binding.want({ cols: 80, rows: 24 })
+    t.screen('')
+    expect(t.onSettled).toHaveBeenCalled()
+    t.binding.dispose()
+  })
+})
+
 describe('terminal binding parser chunks', () => {
   it('preserves Unicode, attributes and modes across string and UTF-8 boundaries', async () => {
     const t = transport()

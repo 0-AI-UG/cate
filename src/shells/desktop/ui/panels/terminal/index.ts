@@ -7,7 +7,11 @@ import { registerPanelView } from '../../client/host/views'
 import { terminalWork } from '@panels/terminal/client'
 import { registerTerminalViewActions } from './viewActions'
 
-registerPanelView('terminal', () => import('./TerminalView'))
+registerPanelView('terminal', async () => {
+  const [view, { loadWebgl }] = await Promise.all([import('./TerminalView'), import('./parts/xterm')])
+  await loadWebgl()
+  return view
+})
 registerPanelClose('terminal', { work: terminalWork })
 registerTerminalViewActions()
 

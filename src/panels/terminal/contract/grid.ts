@@ -17,6 +17,7 @@ export function canvasGridOf(doc: WorkspaceDocument, panelId: PanelId): { cols: 
   if (placement?.kind !== 'node') return null
   const node = doc.canvases[placement.dock.canvasId]?.nodes[placement.dock.nodeId]
   if (node?.dock.kind !== 'stack') return null
-  const cells = (length: number, cell: number) => Math.max(1, Math.floor(length / cell + 1e-6))
+  // No PTY is larger than 2000 cells either way.
+  const cells = (length: number, cell: number) => Math.min(2000, Math.max(1, Math.floor(length / cell + 1e-6)))
   return { cols: cells(node.rect.size.width - CHROME.width, CELL.width), rows: cells(node.rect.size.height - CHROME.height, CELL.height) }
 }
