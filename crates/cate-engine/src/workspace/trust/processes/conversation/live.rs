@@ -9,7 +9,12 @@ use tokio::time::{Duration, Instant, sleep, sleep_until};
 
 const HEARTBEAT: Duration = Duration::from_secs(25);
 
-type Steps = (Arc<Vec<cate_model::AgentStep>>, String);
+/// The steps, since when they are kept, and what the agent does now.
+type Steps = (
+    Arc<Vec<cate_model::AgentStep>>,
+    String,
+    Option<cate_model::AgentWork>,
+);
 const FILE_CHECK: Duration = Duration::from_millis(400);
 /// Legacy `END_MS`: how long a turn's end waits for its reply to show.
 const TURN_END_GRACE: Duration = Duration::from_millis(1500);
@@ -115,6 +120,7 @@ struct ObservationPlan {
 struct Observation {
     plan: ObservationPlan,
     state: AgentStatus,
+    activity: Option<cate_model::AgentWork>,
     content: ObservedContent,
     steps: Arc<Vec<cate_model::AgentStep>>,
     steps_since: String,
@@ -141,6 +147,7 @@ impl Observation {
             provider: self.plan.provider,
             generation: self.plan.generation,
             state: self.state,
+            activity: self.activity.clone(),
             provider_title: self.content.provider_title.clone(),
             page: self
                 .content
@@ -155,6 +162,7 @@ impl Observation {
     fn same_content(&self, other: &Self) -> bool {
         self.plan == other.plan
             && self.state == other.state
+            && self.activity == other.activity
             && self.steps == other.steps
             && self.steps_since == other.steps_since
             && self.content.provider_title == other.content.provider_title
@@ -200,6 +208,7 @@ impl Observation {
             terminal: self.plan.terminal.clone(),
             generation: self.plan.generation,
             state: self.state,
+            activity: self.activity.clone(),
             drop_front: drop_front as u16,
             retain: retain as u16,
             append: new.page.messages[retain..].to_vec(),
@@ -215,8 +224,14 @@ impl ConversationFeed {
     /// the ready state arrive together.
     fn hold_turn_end(&mut self, next: &mut Observation) {
         let ended = self.current.as_ref().is_some_and(|current| {
-            current.plan == next.plan && current.state == AgentStatus::Running
-        }) && next.state == AgentStatus::Idle;
+            current.plan == next.plan
+                && current.state == AgentStatus::Running
+                && current.activity != Some(cate_model::AgentWork::Compacting)
+        }) && next.state == AgentStatus::Idle
+            && !matches!(
+                next.activity,
+                Some(cate_model::AgentWork::Failed { .. } | cate_model::AgentWork::Interrupted)
+            );
         let last = next
             .content
             .file
@@ -334,6 +349,13 @@ impl TrustHandle {
                 .or(transcript.open_rollout.as_ref())
                 .map(|_| shown_plan(entry, terminal.clone()).map(|(read, _)| read))
                 .transpose()?;
+            let checkouts: Vec<&str> = [
+                entry.launch_root.to_str(),
+                inner._endpoint.paths().workspace().to_str(),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
             Ok((
                 ObservationPlan {
                     terminal,
@@ -345,6 +367,7 @@ impl TrustHandle {
                 (
                     Arc::new(agent.steps.iter().cloned().collect()),
                     agent.steps_since.clone(),
+                    agent.activity.work(&checkouts),
                 ),
             ))
         })
@@ -395,7 +418,7 @@ impl TrustHandle {
         previous: Option<&Observation>,
     ) -> Result<Observation, RpcError> {
         self.look_for_open_rollout(&terminal).await?;
-        let (expected, state, (steps, steps_since)) =
+        let (expected, state, (steps, steps_since, activity)) =
             self.observation_plan(terminal.clone()).await?;
         let Some(read) = expected.read.clone() else {
             return Ok(Observation {
@@ -404,6 +427,7 @@ impl TrustHandle {
                 content: ObservedContent::default(),
                 steps,
                 steps_since,
+                activity,
             });
         };
         let cached = previous
@@ -427,7 +451,8 @@ impl TrustHandle {
         })
         .await
         .map_err(|_| error(Code::Internal, "transcript read failed"))??;
-        let (current, state, (steps, steps_since)) = self.observation_plan(terminal).await?;
+        let (current, state, (steps, steps_since, activity)) =
+            self.observation_plan(terminal).await?;
         if current != expected {
             return Err(error(
                 Code::Conflict,
@@ -445,6 +470,7 @@ impl TrustHandle {
             content,
             steps,
             steps_since,
+            activity,
         })
     }
 }

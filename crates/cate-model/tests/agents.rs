@@ -147,7 +147,7 @@ fn lifecycle_adapters_distinguish_approval_evidence_resets_and_unrelated_events(
 fn opencode_projected_activity_has_an_exact_session_and_no_success_claim() {
     use AgentHookKind::{TurnEnd, TurnStart};
     let provider = AgentProvider::OpenCode;
-    for (status, kind, interrupted) in [("running", TurnStart, false), ("idle", TurnEnd, true)] {
+    for (status, kind, silent) in [("running", TurnStart, false), ("idle", TurnEnd, true)] {
         let payload = json!({
             "type": "session.v2.activity", "sessionID": "ses_fixture7", "status": status,
             "turnId": "unattributed",
@@ -156,7 +156,7 @@ fn opencode_projected_activity_has_an_exact_session_and_no_success_claim() {
         assert_eq!(event.kind, kind);
         assert_eq!(event.session_id, Some("ses_fixture7"));
         assert_eq!(event.turn_id, None);
-        assert_eq!(event.interrupted, interrupted);
+        assert_eq!(event.silent, silent);
     }
     for payload in [
         json!({"type":"session.v2.activity","status":"running"}),

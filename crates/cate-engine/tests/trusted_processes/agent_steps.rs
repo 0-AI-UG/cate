@@ -175,7 +175,7 @@ fn codex_tool_hooks_become_conversation_steps() {
         "sessions",
     );
     assert_eq!(steps.len(), 1);
-    assert_eq!(steps[0].tool, "shell");
+    assert_eq!(steps[0].tool, "Bash");
     assert_eq!(steps[0].subject.as_deref(), Some("cargo test"));
     assert!(steps[0].at.ends_with('Z'));
 }

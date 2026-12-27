@@ -1,4 +1,4 @@
-use super::{Entry, TrustHandle, TrustedProcessError, prompts};
+use super::{Entry, TrustHandle, TrustedProcessError, conversation::Unreported, prompts};
 use crate::terminal_sessions::CallerTerminalBinding;
 use cate_protocol::{CallerToken, RpcError, RpcErrorCode as Code, external_api as api};
 use std::{
@@ -95,6 +95,11 @@ impl Entry {
         if written.contains(&b'\r') {
             agent.activity.input_submitted();
         }
+        // Esc and Ctrl-C alone, as a terminal or the kitty keyboard protocol
+        // sends them.
+        if matches!(written, b"\x1b" | b"\x03" | b"\x1b[27u" | b"\x1b[99;5u") {
+            agent.activity.input_cancelled();
+        }
     }
 
     /// Transcript work for the process driver: a pending Claude Code resume
@@ -116,25 +121,24 @@ impl Entry {
             transcript.stop_interrupt_watch();
             return proven;
         }
-        if !transcript.interrupted() {
+        let Some(end) = transcript.unreported_end() else {
             return proven;
-        }
+        };
         transcript.stop_interrupt_watch();
         let provider = agent.activity.provider();
         let session = agent.activity.session_id().map(str::to_owned);
-        let ended = agent.activity.observe_hook(
-            cate_model::AgentHookEvent {
-                provider,
-                kind: cate_model::AgentHookKind::TurnEnd,
-                session_id: session.as_deref(),
-                turn_id: None,
-                conversation_reset: false,
-                reopens_cleared_session: false,
-                interrupted: true,
-                permission: None,
-            },
-            cate_model::AgentApprovalMode::Unknown,
+        let mut ending = cate_model::AgentHookEvent::bare(
+            provider,
+            cate_model::AgentHookKind::TurnEnd,
+            session.as_deref(),
         );
+        match &end {
+            Unreported::Interrupted => ending.interrupted = true,
+            Unreported::Failed(message) => ending.error = Some(message),
+        }
+        let ended = agent
+            .activity
+            .observe_hook(ending, cate_model::AgentApprovalMode::Unknown);
         if ended.is_none() || agent.activity.in_turn() {
             return proven;
         }

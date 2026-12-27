@@ -104,7 +104,7 @@ async fn generated_opencode_plugin_links_a_completed_child_edit_to_the_parent_pa
         feed.apply(peer.call::<agent::PollConversation>(&feed.request()).await).unwrap();
         let steps = &feed.snapshot().unwrap().steps;
         assert!(steps.iter().any(|step| step.subject.as_deref() == Some("parent.txt")));
-        assert!(steps.iter().all(|step| step.tool != "bash"));
+        assert!(steps.iter().all(|step| step.tool != "Bash"));
         drop(trust);
         drop(peer);
         shutdown.send(()).unwrap();

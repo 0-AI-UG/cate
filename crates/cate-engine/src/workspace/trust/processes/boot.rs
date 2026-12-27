@@ -256,16 +256,7 @@ mod tests {
     }
 
     fn observe(activity: &mut AgentActivity, provider: AgentProvider, kind: AgentHookKind) {
-        let event = AgentHookEvent {
-            provider,
-            kind,
-            session_id: Some("session"),
-            turn_id: None,
-            conversation_reset: false,
-            reopens_cleared_session: false,
-            interrupted: false,
-            permission: None,
-        };
+        let event = AgentHookEvent::bare(provider, kind, Some("session"));
         assert!(activity.observe_hook(event, Default::default()).is_some());
     }
 

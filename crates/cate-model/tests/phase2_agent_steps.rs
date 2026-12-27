@@ -23,7 +23,7 @@ fn a_patch_step_describes_each_touched_path_relative_to_the_checkout() {
     assert_eq!(
         observed,
         AgentStep {
-            tool: "apply_patch".into(),
+            tool: "Edit".into(),
             subject: Some("a.ts, b.ts".into()),
             at: RECEIVED_AT.into(),
             failed: false,

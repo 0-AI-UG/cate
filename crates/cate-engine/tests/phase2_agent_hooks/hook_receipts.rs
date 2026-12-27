@@ -33,7 +33,7 @@ async fn owned_hook_receipt_fixture() {
         };
         for (marker, event, reported_pid) in [
             ("start", "SessionStart", json!(pid)),
-            ("unknown", "PreCompact", json!(pid)),
+            ("unknown", "TeammateIdle", json!(pid)),
             ("submit", "UserPromptSubmit", json!("nope")),
             ("stop", "Stop", json!(pid)),
         ] {
