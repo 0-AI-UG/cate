@@ -1,8 +1,13 @@
 // A terminal panel, live: SwiftTerm draws the screen the core streams
 // (`terminal.*` in the core API) and sends keystrokes back. As every view, it
-// draws the PTY's grid, whichever client last fitted it: whole, with the font
-// fitted to the screen, and pinching zooms in. Fit sizes the PTY to the grid
-// the screen holds at a readable font. Its background matches other panels
+// draws the PTY's grid whole, with the font fitted to the screen, and pinching
+// zooms in. It says which grid fits this screen; while another screen holds the
+// PTY at another, a cover takes the panel, shows its screen small and takes it
+// here. What the program wrote last
+// rests above the keys (TerminalInputBar), which float on the terminal's own
+// background: text on its way past them, or up under the header, fades out
+// first (TerminalFades).
+// TerminalTouch handles touches. Its background matches other panels
 // and its text, cursor and ANSI colors come from the theme's terminal palette.
 
 import SwiftTerm
@@ -10,43 +15,203 @@ import SwiftUI
 import UIKit
 
 struct TerminalPanelView: View {
-    @Environment(\.panelOnScreen) private var onScreen
     let workspaceId: String
     let panel: Panel
+    @Environment(CoreHost.self) private var core
     @State private var controller = TerminalController()
 
     var body: some View {
-        TerminalScreen(workspaceId: workspaceId, panelId: panel.id, controller: controller)
-            .overlay(alignment: .top) {
-                if let message = controller.message {
-                    HStack(spacing: 8) {
-                        if controller.starting { ProgressView() }
-                        Text(message)
-                    }
-                    .font(.callout)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(.regularMaterial, in: Capsule())
-                    .padding(.top, 8)
-                }
-            }
+        TerminalSurface(workspaceId: workspaceId, panelId: panel.id, controller: controller)
+            .overlay { if let holder = controller.heldBy { TerminalHeld(holder: holder, doing: doing, controller: controller) } }
             .panelTitle(panel.title)
-            .toolbar {
-                if onScreen {
-                    ToolbarItem(placement: .primaryAction) {
-                        Button("Fit to screen", systemImage: "arrow.up.left.and.arrow.down.right", action: controller.fit)
-                    }
-                    ToolbarItem(placement: .primaryAction) {
-                        Button(
-                            controller.typing ? "Hide keyboard" : "Show keyboard",
-                            systemImage: controller.typing ? "keyboard.chevron.compact.down" : "keyboard",
-                            action: controller.toggleKeyboard
-                        )
-                    }
-                }
-            }
+    }
+
+    /// What the panel's agent is doing, while one runs.
+    private var doing: String? {
+        guard let agent = core.workspace(workspaceId)?.agents.first(where: { $0.panelId == panel.id }), agent.present else { return nil }
+        let state: String? = switch agent.phase {
+        case "running": "is working"
+        case "blocked": "is waiting for your answer"
+        case "attention": "finished its turn"
+        case "finished": "finished"
+        case "unknown": "is running"
+        default: nil
+        }
+        return state.map { "\(agent.agentName ?? "The agent") \($0)" }
     }
 }
+
+/// Over a terminal another screen holds at its own size: a solid cover with
+/// who has it, what its agent is doing, and taking it here. The terminal keeps
+/// running and its screen shows small, as it is there.
+private struct TerminalHeld: View {
+    @Environment(\.palette) private var palette
+    let holder: TerminalHolder
+    let doing: String?
+    let controller: TerminalController
+
+    var body: some View {
+        VStack(spacing: 24) {
+            screen.layoutPriority(-1)
+            VStack(spacing: 6) {
+                Label("In use on \(holder.name)", systemImage: holder.isPhone ? "iphone" : "laptopcomputer")
+                    .font(.headline)
+                if let doing { Text(doing).font(.subheadline).foregroundStyle(.secondary) }
+            }
+            .multilineTextAlignment(.center)
+            Button(action: controller.take) {
+                Text("Use here")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(palette.canvas)
+                    .padding(.horizontal, 28)
+                    .frame(height: 48)
+                    .background(palette.textPrimary, in: Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(32)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(palette.surface.ignoresSafeArea())
+    }
+
+    private var screen: some View {
+        TerminalPreview(controller: controller)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 18)
+            .background(palette.canvas, in: RoundedRectangle(cornerRadius: 20))
+            .overlay(RoundedRectangle(cornerRadius: 20).stroke(palette.border))
+            .shadow(color: .black.opacity(0.35), radius: 20, y: 12)
+    }
+}
+
+/// The live terminal, lent by its viewport while the cover is up.
+private struct TerminalPreview: UIViewRepresentable {
+    let controller: TerminalController
+
+    func makeUIView(context: Context) -> TerminalMiniature {
+        let miniature = TerminalMiniature()
+        controller.viewport?.lend(to: miniature)
+        return miniature
+    }
+
+    func updateUIView(_ miniature: TerminalMiniature, context: Context) {}
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: TerminalMiniature, context: Context) -> CGSize? {
+        uiView.size(fitting: proposal.replacingUnspecifiedDimensions())
+    }
+
+    static func dismantleUIView(_ miniature: TerminalMiniature, coordinator: ()) {
+        miniature.giveBack()
+    }
+}
+
+/// Holds a viewport's terminal, scaled down whole.
+final class TerminalMiniature: UIView {
+    fileprivate weak var viewport: TerminalViewport?
+    fileprivate var terminal: CateTerminalView? { viewport?.terminal }
+
+    func size(fitting space: CGSize) -> CGSize {
+        guard let size = terminal?.bounds.size, size.width > 0, size.height > 0 else { return .zero }
+        let scale = min(1, space.width / size.width, space.height / size.height)
+        return CGSize(width: size.width * scale, height: size.height * scale)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let terminal, terminal.superview === self, terminal.bounds.width > 0, terminal.bounds.height > 0 else { return }
+        let scale = min(bounds.width / terminal.bounds.width, bounds.height / terminal.bounds.height)
+        terminal.transform = CGAffineTransform(scaleX: scale, y: scale)
+        terminal.center = CGPoint(x: bounds.midX, y: bounds.midY)
+    }
+
+    func giveBack() { viewport?.reclaim(from: self) }
+}
+
+/// The terminal and its input bar.
+struct TerminalSurface: View {
+    let workspaceId: String
+    let panelId: String
+    let controller: TerminalController
+    /// Where the PTY is; the core unless given.
+    var host: (any TerminalHost)?
+    @Environment(\.panelOnScreen) private var onScreen
+    @Environment(\.scenePhase) private var scene
+
+    var body: some View {
+        GeometryReader { proxy in
+            // The terminal reaches behind the header, the keys and the
+            // keyboard, and keeps its size as they come and go.
+            TerminalScreen(workspaceId: workspaceId, panelId: panelId, controller: controller, host: host, onScreen: onScreen && scene == .active, header: proxy.safeAreaInsets.top, covered: proxy.safeAreaInsets.bottom + TerminalFades.gap)
+                .overlay { TerminalFades(header: proxy.safeAreaInsets.top, keys: proxy.safeAreaInsets.bottom, more: controller.more) }
+                .ignoresSafeArea(edges: .vertical)
+        }
+        .overlay(alignment: .top) {
+            if let message = controller.message {
+                HStack(spacing: 8) {
+                    if controller.starting { ProgressView() }
+                    Text(message)
+                }
+                .font(.callout)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(.regularMaterial, in: Capsule())
+                .padding(.top, 8)
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) { TerminalInputBar(controller: controller) }
+    }
+}
+
+/// Ends the text softly under the header and above the keys. Where there is
+/// nothing more, lines at rest stop short of it.
+private struct TerminalFades: View {
+    @Environment(\.palette) private var palette
+    /// How far above the keys' own margin the text rests.
+    static let gap: CGFloat = 12
+    /// It ends inside that margin, before the first key.
+    private static let margin: CGFloat = 8
+    /// How far it reaches over the text where there is more.
+    private static let reach: CGFloat = 32
+    let header: CGFloat
+    let keys: CGFloat
+    let more: TerminalMore
+
+    var body: some View {
+        VStack(spacing: 0) {
+            VStack(spacing: 0) {
+                palette.canvas.frame(height: max(0, header - Self.margin))
+                fade(from: .bottom, to: .top).frame(height: Self.margin + (more.above ? Self.reach : 0))
+            }
+            .animation(.easeOut(duration: 0.2), value: more.above)
+            Spacer(minLength: 0)
+            VStack(spacing: 0) {
+                fade(from: .top, to: .bottom).frame(height: Self.margin + Self.gap + (more.below ? Self.reach : 0))
+                palette.canvas.frame(height: max(0, keys - Self.margin))
+            }
+            .animation(.easeOut(duration: 0.2), value: more.below)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func fade(from clear: UnitPoint, to solid: UnitPoint) -> LinearGradient {
+        LinearGradient(colors: [palette.canvas.opacity(0), palette.canvas], startPoint: clear, endPoint: solid)
+    }
+}
+
+/// The core's side of a terminal view.
+@MainActor
+protocol TerminalHost: AnyObject {
+    func openTerminal(_ terminalId: String, workspaceId: String, panelId: String, events: @escaping (TerminalEvent) -> Void)
+    func terminalInput(_ terminalId: String, _ data: String)
+    func fitTerminal(_ terminalId: String, cols: Int, rows: Int)
+    func takeTerminal(_ terminalId: String)
+    func showTerminal(_ terminalId: String, shown: Bool)
+    func openTerminalLink(_ terminalId: String, uri: String)
+    func closeTerminal(_ terminalId: String)
+}
+
+extension CoreHost: TerminalHost {}
 
 /// What the SwiftUI page shows of the terminal and asks of it.
 @MainActor
@@ -58,10 +223,63 @@ final class TerminalController {
     fileprivate(set) var starting = false
     /// The keyboard is up.
     fileprivate(set) var typing = false
+    /// The device whose size the PTY has, while it is not this screen's.
+    fileprivate(set) var heldBy: TerminalHolder?
+    @ObservationIgnored fileprivate var onTake: (() -> Void)?
+    func take() { onTake?() }
+    /// Where text goes on past what shows.
+    fileprivate(set) var more = TerminalMore()
+    /// Ctrl and alt armed on the bar.
+    private(set) var modifiers = StickyModifiers()
+    @ObservationIgnored private let haptic = UIImpactFeedbackGenerator(style: .light)
     @ObservationIgnored fileprivate weak var viewport: TerminalViewport?
-    @ObservationIgnored fileprivate var onFit: (() -> Void)?
 
-    func fit() { onFit?() }
+    #if DEBUG
+    /// The keyboard still holds typed text it could rewrite.
+    var keyboardRemembers: Bool { viewport?.terminal.hasText == true }
+    #endif
+
+    /// A key of the bar.
+    func press(_ key: TerminalKey) {
+        guard let terminal = viewport?.terminal else { return }
+        haptic.impactOccurred()
+        let held = takeModifiers()
+        terminal.forgetTypedText()
+        terminal.send(key.bytes(applicationCursor: terminal.getTerminal().applicationCursor, ctrl: held.ctrl, alt: held.alt))
+    }
+
+    func toggle(_ path: WritableKeyPath<StickyModifiers, Bool>) {
+        haptic.impactOccurred()
+        modifiers[keyPath: path].toggle()
+        arm()
+    }
+
+    func paste(_ text: String) {
+        guard let terminal = viewport?.terminal else { return }
+        haptic.impactOccurred()
+        terminal.forgetTypedText()
+        let bracketed = terminal.getTerminal().bracketedPasteMode
+        terminal.send(txt: bracketed ? "\u{1b}[200~\(text)\u{1b}[201~" : text)
+    }
+
+    fileprivate func takeModifiers() -> (ctrl: Bool, alt: Bool) {
+        let held = modifiers.take()
+        arm()
+        return held
+    }
+
+    /// Typed keys take the modifiers in SwiftTerm, which says when it did.
+    private func arm() {
+        let armed = modifiers
+        viewport?.terminal.controlModifier = armed.ctrl
+        viewport?.terminal.metaModifier = armed.alt
+    }
+
+    fileprivate func released() {
+        guard let terminal = viewport?.terminal else { return }
+        if !terminal.controlModifier { modifiers.ctrl = false }
+        if !terminal.metaModifier { modifiers.alt = false }
+    }
 
     func toggleKeyboard() {
         guard let terminal = viewport?.terminal else { return }
@@ -79,24 +297,42 @@ private struct TerminalScreen: UIViewRepresentable {
     let workspaceId: String
     let panelId: String
     let controller: TerminalController
+    let host: (any TerminalHost)?
+    let onScreen: Bool
+    /// How much of its upper edge the header covers.
+    let header: CGFloat
+    /// How much of its lower edge is not for text to rest in: the keys, the
+    /// keyboard, and the gap above them.
+    let covered: CGFloat
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> TerminalViewport {
         let viewport = TerminalViewport()
         let coordinator = context.coordinator
-        coordinator.connect(viewport, core: core, controller: controller, workspaceId: workspaceId, panelId: panelId)
+        coordinator.connect(viewport, core: host ?? core, controller: controller, workspaceId: workspaceId, panelId: panelId)
         controller.viewport = viewport
-        controller.onFit = { [weak coordinator] in coordinator?.fit() }
         viewport.terminal.terminalDelegate = coordinator
         viewport.terminal.onFirstResponder = { [controller] in controller.typing = $0 }
-        viewport.onHeldGrid = { [weak coordinator] in coordinator?.held($0) }
+        viewport.onMore = { [controller] in controller.more = $0 }
+        viewport.touch?.takeModifiers = { [weak controller] in controller?.takeModifiers() ?? (false, false) }
+        coordinator.observeModifiers(of: viewport.terminal)
         viewport.apply(palette)
+        viewport.cover(covered, header: header)
+        viewport.onScreen = onScreen
         return viewport
     }
 
     func updateUIView(_ viewport: TerminalViewport, context: Context) {
         viewport.apply(palette)
+        viewport.onScreen = onScreen
+        guard covered != viewport.covered || header != viewport.header else { return }
+        // With the keys, which move with the keyboard.
+        if context.transaction.animation != nil {
+            context.animate { viewport.cover(covered, header: header) }
+        } else {
+            viewport.cover(covered, header: header)
+        }
     }
 
     static func dismantleUIView(_ viewport: TerminalViewport, coordinator: Coordinator) {
@@ -106,47 +342,51 @@ private struct TerminalScreen: UIViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, @preconcurrency TerminalViewDelegate {
         let terminalId = UUID().uuidString
-        private var core: CoreHost?
+        private var core: (any TerminalHost)?
         private weak var viewport: TerminalViewport?
         private weak var controller: TerminalController?
-        private var heldGrid: Grid?
         /// The person typed: bring the cursor into view with the echo.
         private var followCursor = false
 
-        func connect(_ viewport: TerminalViewport, core: CoreHost, controller: TerminalController, workspaceId: String, panelId: String) {
+        func connect(_ viewport: TerminalViewport, core: any TerminalHost, controller: TerminalController, workspaceId: String, panelId: String) {
             self.viewport = viewport
             self.core = core
             self.controller = controller
             core.openTerminal(terminalId, workspaceId: workspaceId, panelId: panelId) { [weak self] in
                 self?.handle($0)
             }
+            viewport.onScreenGrid = { [weak core, terminalId] grid in
+                core?.fitTerminal(terminalId, cols: grid.cols, rows: grid.rows)
+            }
+            viewport.onLooking = { [weak core, terminalId] looking in
+                core?.showTerminal(terminalId, shown: looking)
+            }
+            controller.onTake = { [weak core, terminalId] in core?.takeTerminal(terminalId) }
         }
 
-        /// The grid the screen holds, once laid out and on every change.
-        func held(_ grid: Grid) {
-            heldGrid = grid
+        func observeModifiers(of terminal: CateTerminalView) {
+            NotificationCenter.default.addObserver(self, selector: #selector(modifierReleased), name: .terminalViewControlModifierReset, object: terminal)
+            NotificationCenter.default.addObserver(self, selector: #selector(modifierReleased), name: .terminalViewMetaModifierReset, object: terminal)
         }
 
-        /// Sizes the PTY to the grid the screen holds.
-        func fit() {
-            guard let core, let heldGrid else { return }
-            core.fitTerminal(terminalId, cols: heldGrid.cols, rows: heldGrid.rows)
-        }
+        @objc private func modifierReleased() { controller?.released() }
 
         private func handle(_ event: TerminalEvent) {
             guard let viewport else { return }
             switch event {
             case .size(let cols, let rows):
                 viewport.setGrid(Grid(cols: cols, rows: rows))
+            case .held(let by):
+                controller?.heldBy = by
+                // Nothing to type while another screen's size is shown.
+                if by != nil { _ = viewport.terminal.resignFirstResponder() }
             case .reset:
                 // RIS, as xterm's reset: the serialized screen follows.
                 viewport.terminal.feed(text: "\u{1b}c")
             case .output(let data):
                 viewport.terminal.feed(byteArray: ArraySlice([UInt8](data)))
-                if followCursor {
-                    followCursor = false
-                    viewport.scrollToCursor()
-                }
+                viewport.rest(typed: followCursor)
+                followCursor = false
             case .state(let status, let text):
                 controller?.message = text
                 controller?.starting = status == "starting"
@@ -188,50 +428,70 @@ private struct TerminalScreen: UIViewRepresentable {
 /// fingers pan the grid. While zoomed, one finger pans the enlarged grid.
 final class TerminalViewport: UIScrollView, UIScrollViewDelegate {
     let terminal = CateTerminalView(frame: .zero, font: TerminalViewport.font(ofSize: 12))
-    /// The grid the screen holds at a readable font: once laid out, and on
-    /// every change.
-    var onHeldGrid: ((Grid) -> Void)?
 
-    private var touchScroll: TerminalTouchScroll?
+    private(set) var touch: TerminalTouch?
+    /// How much of the lower edge text does not rest in (`cover`).
+    private(set) var covered: CGFloat = 0
+    /// How much of the upper edge the header covers.
+    private(set) var header: CGFloat = 0
+    /// Between the two, where text rests.
+    private var open: CGFloat { bounds.height - header - covered }
+    var onMore: ((TerminalMore) -> Void)?
+    private var more = TerminalMore()
     private var grid: Grid?
-    private var heldGrid: Grid?
-    /// The space the font is fitted to: the width, and the tallest height
-    /// seen at that width, so the keyboard coming up does not shrink it.
+    /// Where the terminal is while a cover shows it small.
+    private weak var miniature: TerminalMiniature?
+    /// Its place follows the program, until the person pans away.
+    private var following = true
+    /// The space the font is fitted to: the width, and the tallest uncovered
+    /// height seen at that width, so the keyboard coming up does not shrink it.
     private var basis = CGSize.zero
     private var fittedTo: CGSize?
-    /// The height last laid out, to see the keyboard come up.
-    private var laidOutHeight: CGFloat = 0
     private static let largestFont: CGFloat = 18
-    /// The cell of the font the grid this view holds is measured in, as
-    /// SwiftTerm measures it. Fixed, so refitting the font never moves it.
-    private static let readableCell: CGSize = {
-        let font = TerminalViewport.font(ofSize: 12)
-        return CGSize(
-            width: "W".size(withAttributes: [.font: font]).width,
-            height: ceil(font.ascender - font.descender + font.leading)
-        )
-    }()
-
+    /// The font size a terminal resized for this screen is read at.
+    private static let readingFont: CGFloat = 12
+    /// Takes the grid that fits this screen.
+    var onScreenGrid: ((Grid) -> Void)?
+    /// The person looks at the terminal, or no longer does.
+    var onLooking: ((Bool) -> Void)?
+    /// Only a terminal the person looks at takes this screen.
+    var onScreen = false {
+        didSet {
+            guard onScreen != oldValue else { return }
+            onLooking?(onScreen)
+            askedWidth = 0
+            if onScreen { setNeedsLayout() }
+        }
+    }
+    /// The width this screen's grid was last asked for; the keyboard coming
+    /// and going asks for nothing.
+    private var askedWidth: CGFloat = 0
+    private var asking: DispatchWorkItem?
     init() {
         super.init(frame: .zero)
         delegate = self
         backgroundColor = .black
-        contentInsetAdjustmentBehavior = .never
+        for view in [self, terminal] as [UIScrollView] {
+            view.contentInsetAdjustmentBehavior = .never
+            view.topEdgeEffect.isHidden = true
+            view.bottomEdgeEffect.isHidden = true
+        }
         keyboardDismissMode = .interactive
         minimumZoomScale = 1
         maximumZoomScale = 1
         terminal.nativeBackgroundColor = .black
         terminal.nativeForegroundColor = .white
         terminal.keyboardDismissMode = .interactive
-        // The system keyboard, with the keys it lacks in a bar above it.
-        terminal.inputAccessoryView = TerminalKeyBar(terminal: terminal)
+        // The system keyboard alone: the keys it lacks are in TerminalInputBar.
+        terminal.inputAccessoryView = nil
         terminal.inputView = nil
+        terminal.accessibilityIdentifier = "terminal"
         addSubview(terminal)
-        let touchScroll = TerminalTouchScroll(terminal: terminal)
-        self.touchScroll = touchScroll
-        terminal.addGestureRecognizer(touchScroll.pan)
-        terminal.panGestureRecognizer.require(toFail: touchScroll.pan)
-        panGestureRecognizer.require(toFail: touchScroll.pan)
+        terminal.onScroll = { [weak self] in self?.reportMore() }
+        let touch = TerminalTouch(viewport: self, terminal: terminal)
+        self.touch = touch
+        terminal.panGestureRecognizer.require(toFail: touch.pan)
+        panGestureRecognizer.require(toFail: touch.pan)
     }
 
     @available(*, unavailable)
@@ -274,30 +534,82 @@ final class TerminalViewport: UIScrollView, UIScrollViewDelegate {
     override func layoutSubviews() {
         super.layoutSubviews()
         if bounds.width != basis.width {
-            basis = bounds.size
-        } else if bounds.height > basis.height {
-            basis.height = bounds.height
+            basis = CGSize(width: bounds.width, height: open)
+        } else if open > basis.height {
+            basis.height = open
         }
         if fittedTo != basis { fit() }
         arrange()
-        reportHeldGrid()
-        // The keyboard came up over the grid: keep the cursor in view.
-        let shrank = bounds.height < laidOutHeight - 0.5
-        laidOutHeight = bounds.height
-        if shrank && terminal.isFirstResponder { scrollToCursor() }
+        askForScreenGrid()
     }
 
-    private func reportHeldGrid() {
-        guard basis.width > 0, basis.height > 0 else { return }
-        let next = Grid(cols: max(1, Int(basis.width / Self.readableCell.width)), rows: max(1, Int(basis.height / Self.readableCell.height)))
-        guard next != heldGrid else { return }
-        heldGrid = next
-        onHeldGrid?(next)
+    /// Once the screen has settled after opening or turning.
+    private func askForScreenGrid() {
+        guard onScreen, bounds.width > 0, bounds.width != askedWidth else { return }
+        asking?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, onScreen, basis.height > 0 else { return }
+            let cell = terminal.cellSize
+            let scale = Self.readingFont / terminal.font.pointSize
+            guard cell.width > 0, cell.height > 0 else { return }
+            askedWidth = bounds.width
+            onScreenGrid?(Grid(
+                cols: max(1, Int(basis.width / (cell.width * scale))),
+                rows: max(1, Int(basis.height / (cell.height * scale)))
+            ))
+        }
+        asking = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
+    }
+
+    /// The header covers `header` of the upper edge, and the keys or the
+    /// keyboard now `height` of the lower edge: what the program wrote last
+    /// stays in view above them, and the grid comes back down with them.
+    func cover(_ height: CGFloat, header: CGFloat) {
+        guard height != covered || header != self.header else { return }
+        let fromTop = contentOffset.y + self.header
+        covered = height
+        self.header = header
+        verticalScrollIndicatorInsets = UIEdgeInsets(top: header, left: 0, bottom: height, right: 0)
+        contentOffset.y = fromTop - header
+        arrange()
+        rest()
+        let end = max(0, contentSize.height - open) - header
+        if contentOffset.y > end { contentOffset.y = end }
+        layoutIfNeeded()
+    }
+
+    func lend(to miniature: TerminalMiniature) {
+        zoomScale = 1
+        self.miniature = miniature
+        miniature.viewport = self
+        terminal.isUserInteractionEnabled = false
+        miniature.addSubview(terminal)
+        fit()
+    }
+
+    func reclaim(from miniature: TerminalMiniature) {
+        guard self.miniature === miniature else { return }
+        self.miniature = nil
+        terminal.transform = .identity
+        terminal.isUserInteractionEnabled = true
+        addSubview(terminal)
+        terminal.frame.origin = .zero
+        fittedTo = nil
+        fit()
     }
 
     /// The largest font (in quarter points) at which the grid fits `basis`.
     private func fit() {
         guard let grid else { return }
+        if let miniature {
+            // Small: read at one size, the miniature scales it.
+            terminal.transform = .identity
+            terminal.setGrid(cols: grid.cols, rows: grid.rows, font: Self.font(ofSize: Self.readingFont))
+            miniature.invalidateIntrinsicContentSize()
+            miniature.setNeedsLayout()
+            return
+        }
         guard basis.width > 0, basis.height > 0 else {
             // Not laid out yet: take the grid now, fit the font on layout.
             terminal.setGrid(cols: grid.cols, rows: grid.rows, font: terminal.font)
@@ -329,10 +641,11 @@ final class TerminalViewport: UIScrollView, UIScrollViewDelegate {
     /// At the fitted scale, reserve one-finger swipes for terminal scrolling.
     private func arrange() {
         let left = max(0, (bounds.width - contentSize.width) / 2)
-        if contentInset.left != left { contentInset = UIEdgeInsets(top: 0, left: left, bottom: 0, right: 0) }
+        let inset = UIEdgeInsets(top: header, left: left, bottom: covered, right: 0)
+        if contentInset != inset { contentInset = inset }
         let scrollsTerminal = zoomScale <= minimumZoomScale + 0.001
         terminal.isScrollEnabled = scrollsTerminal
-        touchScroll?.gridFits = scrollsTerminal
+        touch?.gridFits = scrollsTerminal
         panGestureRecognizer.minimumNumberOfTouches = scrollsTerminal ? 2 : 1
     }
 
@@ -342,7 +655,39 @@ final class TerminalViewport: UIScrollView, UIScrollViewDelegate {
         terminal.setNeedsDisplay()
     }
 
-    func scrollToCursor() {
+    /// Puts the last line the program wrote (an agent's status line lies below
+    /// its cursor) right above the keys, with the cursor in view. Typing
+    /// brings back what was panned away from; zoomed in, only the cursor.
+    func rest(typed: Bool = false) {
+        if typed { following = true }
+        guard following, grid != nil, basis.height > 0 else { return }
+        guard zoomScale <= minimumZoomScale + 0.001 else {
+            if typed { scrollToCursor() }
+            return
+        }
+        let screen = terminal.getTerminal()
+        let cursor = screen.getCursorLocation().y
+        let last = (0..<screen.rows).last { (screen.getLine(row: $0)?.getTrimmedLength() ?? 0) > 0 } ?? 0
+        let cell = terminal.cellSize.height
+        let below = CGFloat(max(last, cursor) + 1) * cell - open
+        let y = min(max(0, below), max(0, CGFloat(cursor - 1) * cell)) - header
+        if abs(contentOffset.y - y) > 0.5 { contentOffset.y = y }
+    }
+
+    /// Text goes on above or below: the grid's own rows, or the scrollback,
+    /// which moves inside the grid.
+    private func reportMore() {
+        let past = contentOffset.y + header
+        let next = TerminalMore(
+            above: past > 1 || terminal.contentOffset.y > 1,
+            below: contentSize.height - past - open > 1 || terminal.contentSize.height - terminal.bounds.height - terminal.contentOffset.y > 1
+        )
+        guard next != more else { return }
+        more = next
+        onMore?(next)
+    }
+
+    private func scrollToCursor() {
         let cell = terminal.cellSize
         let cursor = terminal.getTerminal().getCursorLocation()
         let rect = CGRect(
@@ -358,6 +703,10 @@ final class TerminalViewport: UIScrollView, UIScrollViewDelegate {
 
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { terminal }
 
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { following = false }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) { reportMore() }
+
     func scrollViewDidZoom(_ scrollView: UIScrollView) { arrange() }
 
     func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
@@ -365,44 +714,9 @@ final class TerminalViewport: UIScrollView, UIScrollViewDelegate {
     }
 }
 
-/// Touch input is a view concern: wheel reports go through SwiftTerm's
-/// negotiated mouse protocol and the existing terminal byte stream.
-private final class TerminalTouchScroll: NSObject, UIGestureRecognizerDelegate {
-    private weak var terminal: CateTerminalView?
-    var gridFits = true
-    lazy var pan = UIPanGestureRecognizer(target: self, action: #selector(scroll(_:)))
-
-    init(terminal: CateTerminalView) {
-        self.terminal = terminal
-        super.init()
-        pan.delegate = self
-        pan.maximumNumberOfTouches = 1
-    }
-
-    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        guard let terminal else { return false }
-        let translation = pan.translation(in: terminal)
-        return gridFits && terminal.getTerminal().mouseMode != .off
-            && !terminal.selection.active && abs(translation.y) > abs(translation.x)
-    }
-
-    @objc private func scroll(_ gesture: UIPanGestureRecognizer) {
-        guard let view = terminal else { return }
-        let cell = view.cellSize
-        guard cell.height > 0 else { return }
-        let translation = gesture.translation(in: view)
-        let lines = Int(translation.y / cell.height)
-        guard lines != 0 else { return }
-        let terminal = view.getTerminal()
-        let point = gesture.location(in: view)
-        let x = min(terminal.cols - 1, max(0, Int(point.x / cell.width)))
-        let y = min(terminal.rows - 1, max(0, Int((point.y - view.contentOffset.y) / cell.height)))
-        let flags = terminal.encodeButton(button: lines > 0 ? 4 : 5, release: false, shift: false, meta: false, control: false)
-        for _ in 0..<min(abs(lines), 64) {
-            terminal.sendEvent(buttonFlags: flags, x: x, y: y, pixelX: Int(point.x), pixelY: Int(point.y - view.contentOffset.y))
-        }
-        gesture.setTranslation(CGPoint(x: 0, y: translation.y - CGFloat(lines) * cell.height), in: view)
-    }
+struct TerminalMore: Equatable {
+    var above = false
+    var below = false
 }
 
 struct Grid: Equatable {
@@ -413,11 +727,20 @@ struct Grid: Equatable {
 /// SwiftTerm's view, sized to an exact grid and reporting the keyboard.
 final class CateTerminalView: TerminalView {
     var onFirstResponder: ((Bool) -> Void)?
+    var onScroll: (() -> Void)?
+
+    override var contentOffset: CGPoint {
+        didSet { onScroll?() }
+    }
 
     // SwiftTerm maps a mouse-mode pan to button dragging. On a phone a
-    // one-finger swipe scrolls instead; TerminalTouchScroll sends wheel events.
-    // Taps and explicit text selection keep SwiftTerm's own handling.
+    // one-finger swipe scrolls instead; TerminalTouch sends wheel events.
+    // Text selection by long press keeps SwiftTerm's own handling.
     override func mouseModeChanged(source: Terminal) {}
+
+    // Predictions and rewrites would edit text the program already has.
+    @objc var inlinePredictionType = UITextInlinePredictionType.no
+    @objc var writingToolsBehavior = UIWritingToolsBehavior.none
 
     var cellSize: CGSize {
         let frame = getOptimalFrameSize()
@@ -446,197 +769,4 @@ final class CateTerminalView: TerminalView {
         if resigned { onFirstResponder?(false) }
         return resigned
     }
-}
-
-/// The keys the system keyboard lacks, in a row of glass buttons over the
-/// terminal, above the keyboard: esc, tab, the arrows (repeating while held),
-/// the page keys and the shell's symbols. A key fires when lifted, so a drag
-/// across the row scrolls it instead. Ctrl and alt are sticky: the next key
-/// typed takes them, then they let go.
-final class TerminalKeyBar: UIView {
-    private weak var terminal: CateTerminalView?
-    private var ctrl: UIButton!
-    private var alt: UIButton!
-    private var repeatTimer: Timer?
-    /// The held key has started repeating: its lift sends nothing more.
-    private var repeated = false
-    private static let height: CGFloat = 52
-
-    private enum Key {
-        case bytes([UInt8])
-        case text(String)
-        case arrow(app: [UInt8], normal: [UInt8])
-    }
-
-    init(terminal: CateTerminalView) {
-        self.terminal = terminal
-        super.init(frame: CGRect(x: 0, y: 0, width: 0, height: Self.height))
-        backgroundColor = .clear
-
-        let stack = UIStackView()
-        stack.axis = .horizontal
-        stack.spacing = 8
-        stack.translatesAutoresizingMaskIntoConstraints = false
-
-        stack.addArrangedSubview(key(title: "esc", .bytes(EscapeSequences.cmdEsc)))
-        ctrl = modifier(title: "ctrl", #selector(toggleCtrl))
-        stack.addArrangedSubview(ctrl)
-        alt = modifier(title: "alt", #selector(toggleAlt))
-        stack.addArrangedSubview(alt)
-        stack.addArrangedSubview(key(symbol: "arrow.right.to.line", label: "Tab", .bytes(EscapeSequences.cmdTab)))
-        stack.addArrangedSubview(key(symbol: "arrow.left", label: "Left", .arrow(app: EscapeSequences.moveLeftApp, normal: EscapeSequences.moveLeftNormal), repeats: true))
-        stack.addArrangedSubview(key(symbol: "arrow.down", label: "Down", .arrow(app: EscapeSequences.moveDownApp, normal: EscapeSequences.moveDownNormal), repeats: true))
-        stack.addArrangedSubview(key(symbol: "arrow.up", label: "Up", .arrow(app: EscapeSequences.moveUpApp, normal: EscapeSequences.moveUpNormal), repeats: true))
-        stack.addArrangedSubview(key(symbol: "arrow.right", label: "Right", .arrow(app: EscapeSequences.moveRightApp, normal: EscapeSequences.moveRightNormal), repeats: true))
-        for symbol in ["|", "~", "/", "\\", "-", "_", "`", "$", "*", "{", "}", "[", "]", "<", ">"] {
-            stack.addArrangedSubview(key(title: symbol, .text(symbol)))
-        }
-        stack.addArrangedSubview(key(title: "home", .arrow(app: EscapeSequences.moveHomeApp, normal: EscapeSequences.moveHomeNormal)))
-        stack.addArrangedSubview(key(title: "end", .arrow(app: EscapeSequences.moveEndApp, normal: EscapeSequences.moveEndNormal)))
-        stack.addArrangedSubview(key(title: "pgup", .bytes(EscapeSequences.cmdPageUp), repeats: true))
-        stack.addArrangedSubview(key(title: "pgdn", .bytes(EscapeSequences.cmdPageDown), repeats: true))
-
-        let scroll = KeyScrollView()
-        scroll.showsHorizontalScrollIndicator = false
-        scroll.alwaysBounceHorizontal = true
-        scroll.delaysContentTouches = false
-        scroll.translatesAutoresizingMaskIntoConstraints = false
-        scroll.addSubview(stack)
-        addSubview(scroll)
-        NSLayoutConstraint.activate([
-            scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
-            scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
-            scroll.topAnchor.constraint(equalTo: topAnchor),
-            scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
-            stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 10),
-            stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -10),
-            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 6),
-            stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -6),
-            stack.heightAnchor.constraint(equalTo: scroll.frameLayoutGuide.heightAnchor, constant: -12),
-        ])
-
-        // SwiftTerm lets go of a modifier once a typed key takes it.
-        NotificationCenter.default.addObserver(self, selector: #selector(syncModifiers), name: .terminalViewControlModifierReset, object: terminal)
-        NotificationCenter.default.addObserver(self, selector: #selector(syncModifiers), name: .terminalViewMetaModifierReset, object: terminal)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
-
-    override var intrinsicContentSize: CGSize { CGSize(width: UIView.noIntrinsicMetric, height: Self.height) }
-
-    private func key(title: String? = nil, symbol: String? = nil, label: String? = nil, _ key: Key, repeats: Bool = false) -> UIButton {
-        let button = UIButton(configuration: style(selected: false))
-        if let title { button.configuration?.title = title }
-        if let symbol { button.configuration?.image = UIImage(systemName: symbol) }
-        button.accessibilityLabel = label ?? title
-        button.widthAnchor.constraint(greaterThanOrEqualToConstant: 40).isActive = true
-        button.addAction(UIAction { [weak self] _ in
-            guard let self else { return }
-            if !self.repeated { self.tap(key) }
-            self.stopRepeat()
-        }, for: .touchUpInside)
-        if repeats {
-            button.addAction(UIAction { [weak self] _ in self?.startRepeat(key) }, for: .touchDown)
-            // A scroll cancels the touch, and a drag off the key lets go of it.
-            for event: UIControl.Event in [.touchUpOutside, .touchCancel, .touchDragExit] {
-                button.addAction(UIAction { [weak self] _ in self?.stopRepeat() }, for: event)
-            }
-        }
-        return button
-    }
-
-    private func modifier(title: String, _ action: Selector) -> UIButton {
-        let button = UIButton(configuration: style(selected: false))
-        button.configuration?.title = title
-        button.addTarget(self, action: action, for: .touchUpInside)
-        return button
-    }
-
-    private func style(selected: Bool) -> UIButton.Configuration {
-        var config = selected ? UIButton.Configuration.prominentGlass() : UIButton.Configuration.glass()
-        config.cornerStyle = .capsule
-        config.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12)
-        config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 14, weight: .medium)
-        config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
-            var attributes = attributes
-            attributes.font = UIFont.monospacedSystemFont(ofSize: 15, weight: .medium)
-            return attributes
-        }
-        return config
-    }
-
-    private func tap(_ key: Key) {
-        UIDevice.current.playInputClick()
-        press(key)
-    }
-
-    private func press(_ key: Key) {
-        guard let terminal else { return }
-        switch key {
-        case .text(let text):
-            // As typed, so a held ctrl or alt applies.
-            terminal.insertText(text)
-            return
-        case .bytes(let bytes):
-            terminal.send(bytes)
-        case .arrow(let app, let normal):
-            terminal.send(terminal.getTerminal().applicationCursor ? app : normal)
-        }
-        terminal.controlModifier = false
-        terminal.metaModifier = false
-        syncModifiers()
-    }
-
-    /// Held past a beat, the key repeats; lifted before, it is a tap.
-    private func startRepeat(_ key: Key) {
-        stopRepeat()
-        repeatTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.repeated = true
-                self.tap(key)
-                self.repeatTimer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.press(key) }
-                }
-            }
-        }
-    }
-
-    private func stopRepeat() {
-        repeatTimer?.invalidate()
-        repeatTimer = nil
-        repeated = false
-    }
-
-    @objc private func toggleCtrl() {
-        UIDevice.current.playInputClick()
-        terminal?.controlModifier.toggle()
-        syncModifiers()
-    }
-
-    @objc private func toggleAlt() {
-        UIDevice.current.playInputClick()
-        terminal?.metaModifier.toggle()
-        syncModifiers()
-    }
-
-    @objc private func syncModifiers() {
-        for (button, on) in [(ctrl, terminal?.controlModifier ?? false), (alt, terminal?.metaModifier ?? false)] {
-            guard let button else { continue }
-            let title = button.configuration?.title
-            button.configuration = style(selected: on)
-            button.configuration?.title = title
-        }
-    }
-}
-
-extension TerminalKeyBar: UIInputViewAudioFeedback {
-    var enableInputClicksWhenVisible: Bool { true }
-}
-
-/// Scrolls even when the drag starts on a key: UIScrollView otherwise leaves
-/// a touch that began on a control to the control.
-private final class KeyScrollView: UIScrollView {
-    override func touchesShouldCancel(in view: UIView) -> Bool { true }
 }

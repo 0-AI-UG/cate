@@ -687,11 +687,19 @@ struct AddFolderResult: Decodable {
     }
 }
 
+/// The device whose size a PTY has (`TerminalHolder`).
+struct TerminalHolder: Equatable {
+    let name: String
+    let isPhone: Bool
+}
+
 /// What a terminal view is told (`MobileTerminalEvent`).
 enum TerminalEvent {
     /// The PTY's grid, which the view draws: before the screen and on every
     /// change.
     case size(cols: Int, rows: Int)
+    /// The device whose size the PTY has while it is not this view's, or nil.
+    case held(by: TerminalHolder?)
     /// Clear the screen; the serialized screen follows as output.
     case reset
     /// Bytes for the terminal; UTF-8 may split between chunks.
