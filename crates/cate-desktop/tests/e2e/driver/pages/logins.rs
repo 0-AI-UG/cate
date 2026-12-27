@@ -4,10 +4,7 @@
 
 use super::{PAGE, Pages, Site};
 use crate::driver::{App, artifact, public::READER};
-use cate_foundation::{
-    paths::{DataPaths, WorkspacePaths},
-    prepare_private_directory,
-};
+use cate_foundation::{paths::DataPaths, prepare_private_directory};
 use std::{fs, os::unix::fs::PermissionsExt, path::Path};
 
 impl Pages {
@@ -348,10 +345,11 @@ fn logins_are_added_changed_removed_and_imported_in_the_passwords_tab() {
 }
 
 /// Lets agents use saved passwords, which the person has to switch on.
+/// The right is a setting of the computer, one file for all its workspaces.
 fn passwords_for_agents(root: &Path) {
-    let paths = WorkspacePaths::new(&root.join("project"), &DataPaths::new(root).unwrap()).unwrap();
-    prepare_private_directory(paths.directory()).unwrap();
-    let settings = paths.directory().join("settings.json");
+    let directory = DataPaths::new(root).unwrap().machine;
+    prepare_private_directory(&directory).unwrap();
+    let settings = directory.join("settings.json");
     fs::write(&settings, r#"{"cliBrowserPasswordsEnabled":true}"#).unwrap();
     fs::set_permissions(&settings, fs::Permissions::from_mode(0o600)).unwrap();
 }
