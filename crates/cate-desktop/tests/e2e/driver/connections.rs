@@ -251,7 +251,7 @@ fn a_newer_runtime_asks_for_a_cate_update() {
 }
 
 #[test]
-fn a_folder_that_is_gone_offers_to_close_it() {
+fn a_folder_that_is_gone_offers_to_remove_it() {
     let mut app = App::start("folder-gone", &[], None);
     // Listed on the computer, then moved away.
     let gone = app.fixture.root().join("bakery");
@@ -265,8 +265,8 @@ fn a_folder_that_is_gone_offers_to_close_it() {
     });
     app.press_at(MouseButton::Left, row.center());
     app.wait_element("AXGroup", "Folder not found");
-    // Closing is the first answer here.
-    app.key("enter");
+    app.click("AXButton", "Remove Workspace\u{2026}");
+    app.click("AXButton", "Remove");
     app.wait_gone("AXGroup", "Folder not found");
 }
 
