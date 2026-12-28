@@ -34,8 +34,6 @@ pub use app::BrowserPreferences;
 #[cfg(all(target_os = "macos", feature = "native-ui"))]
 pub use app::DesktopBrowserPageSource;
 #[cfg(unix)]
-pub use app::DesktopUiState;
-#[cfg(unix)]
 #[cfg(unix)]
 pub use app::{
     AppearancePreferences, CanvasGridStyle, CanvasWallpaper, DesktopBrowserHostConfig,
@@ -48,6 +46,8 @@ pub use app::{
     NotificationPreferenceChange, PreparedWorkspace, RunningAt, RunningHere,
     WorkspaceHistorySnapshot, is_pdf_path,
 };
+#[cfg(unix)]
+pub use app::{CanvasCameras, DesktopUiState};
 #[cfg(unix)]
 pub use app::{ConnectionHints, DeviceLook};
 #[cfg(target_os = "macos")]

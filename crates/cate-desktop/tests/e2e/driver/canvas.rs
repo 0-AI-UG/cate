@@ -577,3 +577,17 @@ fn a_stored_canvas_opens_with_its_panels() {
         app.wait_element("AXRadioButton", tab);
     }
 }
+
+#[test]
+fn the_canvas_is_where_it_was_left_after_a_restart() {
+    let mut app = App::start("canvas-camera", &[], None);
+    app.key("c");
+    app.click("AXButton", "Zoom Out");
+    app.click("AXButton", "Zoom Out");
+    zoomed_to(&mut app, "80%");
+    // Saved once the camera rests.
+    std::thread::sleep(Duration::from_secs(1));
+    app.restart_desktop();
+    app.key("c");
+    zoomed_to(&mut app, "80%");
+}
