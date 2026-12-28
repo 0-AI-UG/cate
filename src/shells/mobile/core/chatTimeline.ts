@@ -8,7 +8,7 @@
 //   under the id it will have, so it stays where it is once it shows. The
 //   runtime lets go of a prompt when its turn starts, which may be a moment
 //   before the store shows it: it stays on screen until the conversation
-//   has a new prompt. A new reply may be the one before it, read late.
+//   has it. A new message may be one from before it, read late.
 // - A step stays in the group it first showed in; a message read late does
 //   not move steps already on screen.
 // - The agents it started show in the turn they started in, before the first
@@ -90,17 +90,20 @@ function subagentsByPlace(messages: readonly AgentConversationMessage[], offset:
 export function createChatTimeline(first: string | null = null): ChatTimeline {
   /** Where each step shows: before the message at this index. */
   let anchors = new Map<string, number>()
-  /** The prompt being sent (or just taken): its text, the message count when
-   *  it was seen first, and how many prompts taken before it were still to show
-   *  in the conversation then. */
-  let held: { id: string; text: string; from: number; before: number } | null = null
+  /** The prompts being sent or taken that the conversation does not show yet,
+   *  oldest first: a quick turn may be over before the store has its prompt. */
+  let held: Array<{ id: string; text: string }> = []
+  /** The last prompt the conversation showed: it may still count as being sent. */
+  let recorded: string | null = null
+  /** The message count they were last compared with. */
+  let seen = 0
   let generation: number | null = null
 
   return {
     update(conversation, start = 0) {
       if (conversation) {
         if (generation !== null && generation !== conversation.generation) {
-          held = null
+          held = []
           first = null
           anchors.clear()
         }
@@ -116,24 +119,21 @@ export function createChatTimeline(first: string | null = null): ChatTimeline {
       const running = status === 'running'
 
       if (first !== null && (offset > 0 || messages.some((message) => message.role === 'user'))) first = null
-      type Held = NonNullable<typeof held>
-      const shownSince = ({ from }: Held) => messages.slice(Math.max(0, from - offset)).filter(({ role }) => role === 'user')
-      // Not taken (failed, or waiting again), or shown in the conversation (or
-      // before what the runtime still gives of it). A prompt taken before it may
-      // show only now: that one is not it, unless it says the same.
-      // A clear drops history; slash commands can finish without a message.
-      const isSettled = (prompt: Held): boolean => {
-        if (prompts.some(({ id }) => id === prompt.id) || count < prompt.from || offset > prompt.from || prompt.text.trimStart().startsWith('/')) return true
-        const shown = shownSince(prompt)
-        return shown.length > prompt.before || shown.some(({ text }) => text.trim() === prompt.text.trim())
+      // Shown in the conversation: in its own words with those before it, which
+      // were never recorded; in other words, all of them. Or dropped from it.
+      if (count < seen || offset > seen) held = []
+      for (const message of messages.slice(Math.max(0, seen - offset))) {
+        if (message.role !== 'user') continue
+        const shown = held.findIndex(({ text }) => text.trim() === message.text.trim()) + 1 || held.length
+        recorded = held[shown - 1]?.id ?? recorded
+        held = held.slice(shown)
       }
+      seen = count
+      // Not taken (failed, or waiting again). A clear drops history; slash
+      // commands can finish without a message.
       const sending = prompts.find((prompt) => prompt.state === 'sending')
-      if (sending) {
-        if (held?.id !== sending.id) {
-          const late = held && !isSettled(held) ? Math.max(0, held.before + 1 - shownSince(held).length) : 0
-          held = { id: sending.id, text: promptText(sending), from: count, before: late }
-        }
-      } else if (held && isSettled(held)) held = null
+      held = held.filter(({ id, text }) => id === sending?.id || !(text.trimStart().startsWith('/') || prompts.some((prompt) => prompt.id === id)))
+      if (sending && sending.id !== recorded && !held.some(({ id }) => id === sending.id)) held.push({ id: sending.id, text: promptText(sending) })
 
       // Steps, each where it first showed.
       const groups = conversation ? agentStepGroups(conversation) : []
@@ -179,10 +179,10 @@ export function createChatTimeline(first: string | null = null): ChatTimeline {
           : { kind: 'reply', id: `m${index}`, text: replyText(message), ...files, ...(message.createdAt ? { createdAt: message.createdAt } : {}) })
       }
       stepsAt(count)
-      const outgoing = held?.text ?? first
-      if (outgoing !== null) items.push({ kind: 'prompt', id: `m${count}`, text: outgoing, sent: false })
+      const outgoing = held.length ? held.map(({ text }) => text) : first !== null ? [first] : []
+      outgoing.forEach((text, index) => items.push({ kind: 'prompt', id: `m${count + index}`, text, sent: false }))
 
-      const open = outgoing !== null || running
+      const open = outgoing.length > 0 || sending !== undefined || running
       const state = running ? 'working' : status === null || status === 'notRunning' ? 'starting' : 'sending'
       return {
         generation: conversation?.generation ?? 0,
