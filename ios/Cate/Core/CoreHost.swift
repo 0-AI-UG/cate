@@ -387,9 +387,10 @@ extension CoreHost {
     /// Follows a panel's agent conversation: `events` gets its
     /// `conversation` events until `unwatchAgent`. `pending` is a first
     /// prompt on its way.
-    func watchAgent(_ viewId: String, workspaceId: String, panelId: String, pending: String?, events: @escaping (Data) -> Void) {
+    func watchAgent(_ viewId: String, workspaceId: String, panelId: String, subagentId: String? = nil, pending: String?, events: @escaping (Data) -> Void) {
         views[viewId] = events
         var params: [String: Any] = ["viewId": viewId, "workspaceId": workspaceId, "panelId": panelId]
+        if let subagentId { params["subagentId"] = subagentId }
         if let pending { params["pending"] = pending }
         Task { await call("agents.watch", params) }
     }
