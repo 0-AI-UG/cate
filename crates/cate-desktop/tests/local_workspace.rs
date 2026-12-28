@@ -2842,7 +2842,7 @@ fn raw_edit(
     insert: &str,
 ) -> cate_protocol::file_rpc::text::Edit {
     cate_protocol::file_rpc::text::Edit {
-        buffer: open.buffer.clone(),
+        buffer: open.buffer,
         edit: cate_model::TextEdit {
             expected: open.version.clone(),
             start,
@@ -2920,7 +2920,7 @@ async fn edit_draft(
             let head = call!(
                 file_rpc::TextHead,
                 &file_rpc::text::Buffer {
-                    buffer: held.buffer.clone()
+                    buffer: held.buffer
                 }
             );
             assert!(head.dirty);

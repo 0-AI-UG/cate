@@ -3,7 +3,8 @@
 
 mod common;
 
-use common::{Computer, Phone, Service, paired};
+use cate_protocol::file_rpc::{FilePath, OpenText, text as wire};
+use common::{Computer, Desk, Phone, Service, paired};
 use serde_json::{Value, json};
 use std::fs;
 
@@ -32,7 +33,7 @@ fn told(phone: &Phone) -> bool {
 fn typing_survives_the_computer_going_away_and_a_save_never_covers_a_change_on_disk() {
     let service = Service::start();
     let mut computer = Computer::start(&service, "cate-test.local");
-    computer.add("app");
+    let added = computer.add("app");
     let file = computer.root().join("app/notes.txt");
     fs::write(&file, "one\n").unwrap();
     let mut phone = paired(&computer);
@@ -87,7 +88,22 @@ fn typing_survives_the_computer_going_away_and_a_save_never_covers_a_change_on_d
     assert_eq!(op(&mut phone, json!({ "kind": "save" }))["ok"], true);
     assert_eq!(fs::read_to_string(&file).unwrap(), "one\ntwo\nthree\n");
 
+    // A change on disk meets a draft only once the typing is at the computer:
+    // before that it is merged in.
+    let socket = computer.socket();
+    let arrived = || {
+        let mut desk = Desk::join(socket.clone(), &added);
+        let open = wire::Open {
+            path: FilePath::Utf8("notes.txt".into()),
+        };
+        let begun = std::time::Instant::now();
+        while !desk.call::<OpenText>(&open).dirty {
+            assert!(begun.elapsed().as_secs() < 30, "the draft never arrived");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    };
     typed(&mut phone, 0, "mine\n");
+    arrived();
     fs::write(&file, "theirs\n").unwrap();
     let reply = op(&mut phone, json!({ "kind": "save" }));
     assert_eq!(reply["ok"], false);
@@ -119,6 +135,7 @@ fn typing_survives_the_computer_going_away_and_a_save_never_covers_a_change_on_d
     );
 
     typed(&mut phone, 0, "lost\n");
+    arrived();
     fs::write(&file, "newer\n").unwrap();
     phone.until("the next conflict", |phone| {
         shown(phone)["conflict"] == "changed"
