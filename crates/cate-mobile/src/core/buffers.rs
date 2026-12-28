@@ -588,8 +588,10 @@ mod tests {
     use cate_model::{TextBufferId, TextVersion};
     use cate_protocol::{Message, Reply, RpcError};
 
+    type Heard = Arc<Mutex<Vec<(String, Value)>>>;
+
     /// A computer that answers `replies` in turn, and what it was asked.
-    fn computer(replies: Vec<Reply>) -> (Workspace, Arc<Mutex<Vec<(String, Value)>>>) {
+    fn computer(replies: Vec<Reply>) -> (Workspace, Heard) {
         let (sender, mut asked) = mpsc::unbounded_channel();
         let heard = Arc::new(Mutex::new(Vec::new()));
         let kept = Arc::clone(&heard);
