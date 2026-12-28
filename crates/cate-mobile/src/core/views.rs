@@ -1109,16 +1109,12 @@ async fn destination(workspace: &Workspace, root: &str, input: &str) -> Result<S
     let Some(path) = browser::typed_path(input) else {
         return browser::address(workspace, input).await;
     };
-    let root = root.trim_end_matches('/');
-    if path
-        .strip_prefix(root)
-        .is_none_or(|inside| !inside.starts_with('/'))
-    {
-        return Err("Not a workspace file".into());
-    }
-    let served = url(workspace, root, Some(path)).await?;
-    served
-        .as_str()
-        .map(str::to_owned)
-        .ok_or_else(|| "The file cannot be shown.".into())
+    // The file's own folder is all the tab's address opens: only a
+    // Markdown document's images need more.
+    let inside = path
+        .strip_prefix(root.trim_end_matches('/'))
+        .and_then(|inside| inside.strip_prefix('/'))
+        .ok_or("Not a workspace file")?;
+    let served = workspace.call::<rpc::ServeUrl>(&file_path(inside)).await?;
+    Ok(served)
 }
