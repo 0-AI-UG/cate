@@ -52,13 +52,13 @@ impl EngineConfig {
             crate::PanelDocumentGuard::with_workspace_panels(sessions.clone(), editors.clone())
                 .map_err(io::Error::other)?;
         let registry = guard.definitions().clone();
-        let mut runtime = self
-            .start_local_for(
-                Arc::new(guard),
-                crate::TextBufferOptions::default(),
-                resume_stop,
-            )
-            .await?;
+        // On the heap: its state is too large for the stack of a small thread.
+        let mut runtime = Box::pin(self.start_local_for(
+            Arc::new(guard),
+            crate::TextBufferOptions::default(),
+            resume_stop,
+        ))
+        .await?;
         let snapshot = match runtime.workspace.document.handle.snapshot().await {
             Ok(snapshot) => snapshot,
             Err(error) => {
@@ -99,7 +99,7 @@ impl EngineConfig {
         guard: Arc<dyn DocumentGuard>,
         text: crate::TextBufferOptions,
     ) -> io::Result<LocalRuntime> {
-        self.start_local_for(guard, text, None).await
+        Box::pin(self.start_local_for(guard, text, None)).await
     }
 
     async fn start_local_for(
