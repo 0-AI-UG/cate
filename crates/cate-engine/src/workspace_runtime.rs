@@ -77,6 +77,12 @@ pub(crate) struct Closed {
 }
 
 impl Workspace {
+    /// Skills are read with the GitHub sign-in of this computer too.
+    pub(crate) fn set_computer(&mut self, computer: crate::computer_agents::ComputerAgentsOwner) {
+        self.skills.use_account(computer.clone());
+        self.computer = computer;
+    }
+
     /// Restore the document and security records behind an acquired endpoint.
     pub(crate) async fn open(
         endpoint: RuntimeEndpoint,

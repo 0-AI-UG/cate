@@ -289,6 +289,11 @@ impl Skills {
         }))
     }
 
+    /// Reads GitHub as the account `computer` is signed in to.
+    pub(crate) fn use_account(&self, computer: crate::computer_agents::ComputerAgentsOwner) {
+        self.registry.github().use_account(computer);
+    }
+
     fn trusted(&self) -> bool {
         let trust = self.trust.current();
         trust.trusted && trust.decided && trust.health == TrustHealth::Ready

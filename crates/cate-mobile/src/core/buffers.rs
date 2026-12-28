@@ -4,13 +4,16 @@
 //! typed here is not in the runtime.
 
 use super::{
-    ask::{CLOSED, Workspace},
+    ask::{CLOSED, Failed, Workspace},
     bridge::Bridge,
     computers::Update,
 };
 use cate_client::verify_text_capture;
 use cate_model::{TextEdit, TextMirror, text_splice};
-use cate_protocol::file_rpc::{self as rpc, FilePath, text as wire};
+use cate_protocol::{
+    RpcErrorCode, RpcMethod,
+    file_rpc::{self as rpc, FilePath, text as wire},
+};
 use serde_json::{Value, json};
 use std::{
     future::Future,
@@ -22,6 +25,29 @@ use tokio::sync::{mpsc, oneshot};
 /// Refusals in a row after which an edit waits for the next keystroke.
 const PATIENCE: u32 = 3;
 const NOT_OPEN: &str = "The file is not open yet.";
+const BUSY_TRIES: u32 = 5;
+
+/// As [`Workspace::call`]. The runtime's file worker is taken for a moment now
+/// and then and says so before it does anything, so that answer alone is asked
+/// again with nothing changed. A lost answer never is.
+async fn ask<M: RpcMethod>(link: &Workspace, params: &M::Params) -> Result<M::Output, String> {
+    let mut tries = 0;
+    loop {
+        match link.change::<M>(params).await {
+            Ok(answer) => return Ok(answer),
+            Err(Failed::Refused(error))
+                if tries < BUSY_TRIES
+                    && error.code == RpcErrorCode::Conflict
+                    && error.message == "text owner busy" =>
+            {
+                tries += 1;
+                tokio::time::sleep(std::time::Duration::from_millis(30) * tries).await;
+            }
+            Err(Failed::Refused(error)) => return Err(error.message),
+            Err(Failed::Lost) => return Err(CLOSED.into()),
+        }
+    }
+}
 
 pub(super) type Done = oneshot::Sender<Result<(), String>>;
 
@@ -352,7 +378,7 @@ impl Task {
             let open = wire::Open {
                 path: self.path.clone(),
             };
-            let opened = match link.call::<rpc::OpenText>(&open).await {
+            let opened = match ask::<rpc::OpenText>(&link, &open).await {
                 Ok(head) => self.capture(&link, head).await,
                 Err(message) => Err(message),
             };
@@ -459,11 +485,9 @@ impl Task {
                 buffer,
                 operation: pending.operation,
             };
-            link.call::<rpc::ReconcileTextSave>(&settle).await?;
+            ask::<rpc::ReconcileTextSave>(link, &settle).await?;
         }
-        let capture = link
-            .call::<rpc::CaptureText>(&wire::Buffer { buffer })
-            .await?;
+        let capture = ask::<rpc::CaptureText>(link, &wire::Buffer { buffer }).await?;
         let bytes = link.download(capture.content.clone()).await;
         let _ = link.call::<rpc::Release>(&capture.content).await;
         let bytes = bytes.ok_or(CLOSED)?;
@@ -503,7 +527,7 @@ impl Task {
             external,
             resolution,
         };
-        let head = link.call::<rpc::ResolveText>(&resolve).await?;
+        let head = ask::<rpc::ResolveText>(link, &resolve).await?;
         self.capture(link, head).await
     }
 
@@ -534,12 +558,12 @@ impl Task {
             baseline: head.baseline,
         };
         self.stale = true;
-        link.call::<rpc::PrepareTextSave>(&prepare).await?;
+        ask::<rpc::PrepareTextSave>(link, &prepare).await?;
         let save = wire::Save {
             buffer: head.buffer,
             operation,
         };
-        let saved = link.call::<rpc::SaveText>(&save).await?;
+        let saved = ask::<rpc::SaveText>(link, &save).await?;
         if saved.info.status != wire::SaveStatus::Saved {
             return Err("The file changed while it was saved.".into());
         }
@@ -547,7 +571,7 @@ impl Task {
         let buffer = wire::Buffer {
             buffer: head.buffer,
         };
-        let head = link.call::<rpc::TextHead>(&buffer).await?;
+        let head = ask::<rpc::TextHead>(link, &buffer).await?;
         self.capture(link, head).await
     }
 }
@@ -555,4 +579,117 @@ impl Task {
 fn answer(done: Done, result: Result<(), String>) {
     // Its asker may be gone.
     let _ = done.send(result);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::workspaces::Command;
+    use cate_model::{TextBufferId, TextVersion};
+    use cate_protocol::{Message, Reply, RpcError};
+
+    type Heard = Arc<Mutex<Vec<(String, Value)>>>;
+
+    /// A computer that answers `replies` in turn, and what it was asked.
+    fn computer(replies: Vec<Reply>) -> (Workspace, Heard) {
+        let (sender, mut asked) = mpsc::unbounded_channel();
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let kept = Arc::clone(&heard);
+        tokio::spawn(async move {
+            let mut replies = replies.into_iter();
+            while let Some(command) = asked.recv().await {
+                let Command::Call { message, done } = command else {
+                    continue;
+                };
+                let Message::Request { method, params, .. } = message else {
+                    continue;
+                };
+                kept.lock().unwrap().push((method, params));
+                let _ = done.send(replies.next().expect("one call too many"));
+            }
+        });
+        (Workspace(sender), heard)
+    }
+
+    fn refusal(code: RpcErrorCode, message: &str) -> Reply {
+        Reply::Error(RpcError {
+            code,
+            message: message.into(),
+        })
+    }
+
+    #[tokio::test]
+    async fn a_save_the_busy_runtime_refused_is_saved_once_and_a_lost_one_is_not_asked_again() {
+        let disk = wire::DiskVersion {
+            bytes: 0,
+            sha256: [0; 32],
+        };
+        let version = TextVersion {
+            heads: vec![[1; 32]],
+        };
+        let head = wire::Head {
+            buffer: TextBufferId::new([1; 16]).unwrap(),
+            version: version.clone(),
+            bytes: 1,
+            baseline: disk,
+            disk_observation: wire::DiskObservation::Present,
+            external: None,
+            dirty: true,
+            read_only: false,
+            persistence_blocked: false,
+            save_counter: 0,
+            pending_save: None,
+        };
+        let info = wire::SaveInfo {
+            recreate: false,
+            create_parents: false,
+            destination: None,
+            overwrite: None,
+            operation: 1,
+            version,
+            baseline: disk,
+            target: disk,
+            status: wire::SaveStatus::Saved,
+        };
+        let prepared = || rpc::PrepareTextSave::reply(&info).unwrap();
+        let saved = rpc::SaveText::reply(&wire::Saved {
+            info: info.clone(),
+            head: head.clone(),
+        })
+        .unwrap();
+        let busy = || refusal(RpcErrorCode::Conflict, "text owner busy");
+        // What the file looks like afterwards is not this test's matter.
+        let after = refusal(RpcErrorCode::Gone, "enough");
+        let (link, heard) = computer(vec![busy(), prepared(), busy(), saved, after]);
+        let (updates, _updated) = mpsc::unbounded_channel();
+        let mut task = Task {
+            bridge: Bridge::new(|_| {}),
+            path: FilePath::Utf8("a".into()),
+            doc: Shared::default(),
+            updates,
+            link: None,
+            opened: None,
+            stale: false,
+            refused: 0,
+            saving: Vec::new(),
+            flushing: Vec::new(),
+            resolving: Vec::new(),
+        };
+        assert_eq!(task.save(&link, &head).await.unwrap_err(), "enough");
+        let asked = heard.lock().unwrap().clone();
+        let methods: Vec<_> = asked.iter().map(|(method, _)| method.as_str()).collect();
+        let (prepare, save) = (rpc::PrepareTextSave::SPEC.name, rpc::SaveText::SPEC.name);
+        assert_eq!(
+            methods,
+            [prepare, prepare, save, save, rpc::TextHead::SPEC.name]
+        );
+        // The same operation both times.
+        assert_eq!(asked[0].1, asked[1].1);
+        assert_eq!(asked[2].1, asked[3].1);
+
+        let lost = refusal(RpcErrorCode::DeadlineExceeded, "late");
+        let (link, heard) = computer(vec![prepared(), lost]);
+        assert_eq!(task.save(&link, &head).await.unwrap_err(), CLOSED);
+        assert_eq!(heard.lock().unwrap().len(), 2);
+    }
 }

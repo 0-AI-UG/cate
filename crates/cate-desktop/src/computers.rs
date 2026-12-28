@@ -842,6 +842,61 @@ mod tests {
         assert_eq!(count(), 2);
     }
 
+    #[tokio::test]
+    async fn an_older_daemon_is_replaced_from_the_list_only_once_the_person_agreed() {
+        let engine = std::env::var_os("CATE_TEST_ENGINE").map_or_else(
+            || {
+                let tests = std::env::current_exe().unwrap();
+                tests.parent().unwrap().with_file_name("cate-engine")
+            },
+            PathBuf::from,
+        );
+        let run = TestRun::new_in("/tmp".as_ref()).unwrap();
+        let data = cate_foundation::paths::DataPaths::new(&run.root().join("data")).unwrap();
+        let _daemon = cate_test_support::FixtureProcess::spawn(
+            std::process::Command::new(engine)
+                .args(["serve", "--data-root"])
+                .arg(run.root().join("data"))
+                .env_clear()
+                .env("HOME", run.root()),
+        )
+        .unwrap();
+        let identity = crate::DeviceIdentity::open(run.root().join("device"))
+            .await
+            .unwrap();
+        let declaration = identity.declaration("test".into(), Vec::new()).unwrap();
+        let list = ComputerList::open(run.root().join("device"), declaration)
+            .await
+            .unwrap();
+        let key = cate_client::THIS_COMPUTER;
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let heard = Arc::clone(&asked);
+        // It holds work: replacing it unasked waits.
+        let update: ComputerUpdate = Arc::new(move |confirmed, _| {
+            heard.lock().unwrap().push(confirmed);
+            Box::pin(async move {
+                Ok(if confirmed {
+                    Updated::Replaced
+                } else {
+                    Updated::Waiting
+                })
+            })
+        });
+        list.follow(
+            key,
+            ComputerRoute::local(data.machine_socket()).updated_by(update),
+        );
+        let update = || list.read(|list| list.computer(key).and_then(|one| one.update.clone()));
+        until(|| matches!(update(), Some(UpdateState::Waiting { .. }))).await;
+        until(|| list.read(|list| list.computer(key).unwrap().live)).await;
+        list.wake(key);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(*asked.lock().unwrap(), [false]);
+        list.update_confirmed(key);
+        until(|| update().is_none()).await;
+        assert_eq!(*asked.lock().unwrap(), [false, true]);
+    }
+
     #[test]
     fn only_a_paired_computer_is_said_to_have_unpaired() {
         let error = io::Error::new(io::ErrorKind::PermissionDenied, "no");

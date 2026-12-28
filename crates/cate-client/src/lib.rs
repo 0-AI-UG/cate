@@ -43,7 +43,7 @@ mod control_requests;
 pub use bookmark_connection::{
     BookmarkChange, BookmarkConnection, BookmarkFailure, BrowserDataFailure,
 };
-pub use browser_address::{search_url, typed_address, web_url};
+pub use browser_address::{search_url, typed_address, typed_path, web_url};
 pub use control_requests::{ControlRequests, MAX_PENDING_REQUESTS, RequestOrigin};
 mod download_connection;
 pub use download_connection::{

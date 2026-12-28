@@ -5076,7 +5076,11 @@ fn owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn() {
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
-        let read: agent::ConversationPage = serde_json::from_slice(&output.stdout).unwrap();
+        // The CLI adds the waiting prompts to the page.
+        let mut read: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let prompts = read.as_object_mut().unwrap().remove("prompts");
+        assert_eq!(prompts, Some(serde_json::json!([])));
+        let read: agent::ConversationPage = serde_json::from_value(read).unwrap();
         assert_eq!(read.messages.last().unwrap().text, "visible final reply");
         assert!(
             read.messages
@@ -10323,6 +10327,15 @@ fn caller_api_is_policy_gated_scoped_paginated_and_rechecks_open_connections() {
         );
         assert!(
             matches!(caller.call::<cate_protocol::terminal_rpc::Sessions>(&()).await, Reply::Error(e) if e.code == RpcErrorCode::MethodNotFound)
+        );
+        // An agent's connection cannot touch the computer's network access.
+        let change = cate_protocol::runtime_rpc::DirectNetworkChange {
+            epoch: epoch.clone(),
+            expected_revision: 0,
+            mode: cate_protocol::runtime_rpc::DirectNetworkMode::Connect,
+        };
+        assert!(
+            matches!(caller.call::<cate_protocol::runtime_rpc::SetDirectNetwork>(&change).await, Reply::Error(e) if e.code == RpcErrorCode::MethodNotFound)
         );
         assert_eq!(
             fs::read(config.runtime.directory().join("devices.json")).unwrap(),

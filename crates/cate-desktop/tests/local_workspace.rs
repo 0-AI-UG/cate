@@ -1879,6 +1879,68 @@ fn desktop_device_reuses_identity_and_composes_feed_updates_and_offline_startup(
 }
 
 #[test]
+fn an_updated_desktop_starts_its_own_engine_instead_of_the_one_an_older_app_installed() {
+    let (fixture, paths) = fixture();
+    let (signer, _) = SigningKey::generate().unwrap();
+    let (stranger, _) = SigningKey::generate().unwrap();
+    let expected = cate_protocol::VersionInfo::default();
+    let (_, entry, bundled) = cached_native_archive(&fixture, &signer, &expected, true);
+    let source = executable();
+    let earlier = cate_protocol::COMPATIBILITY_VERSION - 1;
+    run(Box::pin(async {
+        for (name, key, compatibility) in [
+            ("other-key", &stranger, expected.compatibility),
+            ("older-app", &signer, earlier),
+        ] {
+            let root = fixture.root().join(name).join("engines");
+            fs::create_dir(root.parent().unwrap()).unwrap();
+            let old = install_with_signer(&root, &source, key, |manifest| {
+                manifest.build = name.into();
+                manifest.compatibility = compatibility;
+            });
+            let data = root.with_file_name("data");
+            let config = || DesktopDeviceConfig {
+                data_root: data.clone(),
+                engine_root: root.clone(),
+                release_key: *signer.public_key(),
+                client_name: "updated app".into(),
+                client_features: vec![],
+                idle_grace: Duration::from_secs(1),
+                feed: None,
+                bundled_engine: Some(bundled.clone()),
+            };
+            let mut before = DesktopDevice::open(config()).await.unwrap();
+            assert!(before.finish_exit().await.unwrap().is_empty());
+            drop(before);
+            let pins = data.join("device/engine-pins.json");
+            let mut state: serde_json::Value =
+                serde_json::from_slice(&fs::read(&pins).unwrap()).unwrap();
+            state["current"] = name.into();
+            fs::write(&pins, serde_json::to_vec(&state).unwrap()).unwrap();
+
+            let mut desktop = DesktopDevice::open(config()).await.unwrap();
+            let local = desktop.local();
+            let mut workspace = Box::pin(local.open(paths.workspace())).await.unwrap();
+            let client = workspace.client_mut().unwrap();
+            live(client).await;
+            assert_eq!(client.session().peer_version(), Some(&expected));
+            client.leave().await;
+            client.persist().await.unwrap();
+            drop(workspace);
+            assert_eq!(
+                local.engine_pins().current().await.unwrap().as_deref(),
+                Some(entry.build.as_str())
+            );
+            // A runtime of the older app may still run from it.
+            assert!(old.verified_executable().is_ok());
+            app_leaves(local);
+            wait_for_runtime_reaping(local.host()).await;
+            assert!(desktop.finish_exit().await.unwrap().is_empty());
+        }
+    }));
+}
+
+#[test]
 fn fresh_desktop_cold_starts_from_its_bundled_archive_and_keeps_the_saved_release() {
     let (fixture, paths) = fixture();
     let root = fixture.root().join("engines");
@@ -2658,6 +2720,12 @@ fn approved_busy_update_restarts_the_selected_build_and_decline_keeps_running() 
         let client = workspace.client_mut().unwrap();
         client.decide_trust(true).unwrap();
         live(client).await;
+        // An edit that only this runtime of the folder holds.
+        let draft_path = paths.workspace().join("kept.txt");
+        std::fs::write(&draft_path, b"base").unwrap();
+        let folder = cate_transport::LocalAddress::from(paths.socket());
+        let draft = edit_draft(&folder, None, |buffer| raw_edit(buffer, 4, 0, " draft")).await;
+        assert!(draft.dirty);
         let panel = PanelId::new("active-terminal-at-update").unwrap();
         client
             .submit(cate_model::Batch {
@@ -2786,6 +2854,20 @@ fn approved_busy_update_restarts_the_selected_build_and_decline_keeps_running() 
         let snapshot = client.session().core().projection().unwrap().confirmed();
         assert_ne!(snapshot.epoch, epoch);
         assert!(snapshot.document.panels.contains_key(&panel));
+        // The daemon took the folder over, with the edit and not the file.
+        assert!(
+            cate_transport::connect_local(&paths.socket())
+                .await
+                .is_err()
+        );
+        let daemon = cate_transport::LocalAddress::workspace_of_machine(
+            cate_foundation::prepare_machine_socket(paths.data_root()).unwrap(),
+            paths.runtime_id().to_owned(),
+        );
+        assert_eq!(std::fs::read(&draft_path).unwrap(), b"base");
+        // Taken back, so that only the programs below keep it busy.
+        let kept = edit_draft(&daemon, Some(&draft), |buffer| raw_edit(buffer, 4, 6, "")).await;
+        assert!(!kept.dirty);
         // Work that starts between the click and the stop is not ended unasked.
         let idle = Box::pin(workspace.request_runtime_stop(&mut navigation, window))
             .await
@@ -2813,6 +2895,120 @@ fn approved_busy_update_restarts_the_selected_build_and_decline_keeps_running() 
         wait_for_runtime_reaping(&initial.0).await;
         assert!(desktop.finish_exit().await.unwrap().is_empty());
     }));
+}
+
+fn raw_edit(
+    open: &cate_protocol::file_rpc::text::Head,
+    start: u32,
+    delete_bytes: u32,
+    insert: &str,
+) -> cate_protocol::file_rpc::text::Edit {
+    cate_protocol::file_rpc::text::Edit {
+        buffer: open.buffer,
+        edit: cate_model::TextEdit {
+            expected: open.version.clone(),
+            start,
+            delete_bytes,
+            insert: insert.into(),
+        },
+    }
+}
+
+/// Edits a text draft as another device of the workspace would, then leaves:
+/// a new one of `kept.txt`, or the one `held`, which must still be as it was.
+async fn edit_draft(
+    address: &cate_transport::LocalAddress,
+    held: Option<&cate_protocol::file_rpc::text::Head>,
+    edit: impl FnOnce(&cate_protocol::file_rpc::text::Head) -> cate_protocol::file_rpc::text::Edit,
+) -> cate_protocol::file_rpc::text::Head {
+    use cate_protocol::{Message, Reply, RpcMethod, VersionInfo, file_rpc, runtime_rpc as rpc};
+    use cate_transport::{Frame, NegotiatedConnection};
+
+    let stream = cate_transport::connect_local(address.socket())
+        .await
+        .unwrap();
+    let declaration = ClientDeclaration {
+        kind: Default::default(),
+        public_key: vec![161],
+        name: "drafting device".into(),
+        features: vec![],
+    };
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    let version = VersionInfo::default();
+    let peer = match address.workspace() {
+        Some(workspace) => {
+            let workspace = workspace.to_owned();
+            NegotiatedConnection::connect_workspace(
+                stream,
+                version,
+                declaration,
+                workspace,
+                deadline,
+            )
+            .await
+        }
+        None => NegotiatedConnection::connect_client(stream, version, declaration, deadline).await,
+    }
+    .unwrap();
+    let (mut read, mut write) = peer.into_parts();
+    // A connection's requests are numbered anew each.
+    let mut last = 0;
+    macro_rules! call {
+        ($method:ty, $input:expr) => {{
+            last += 1;
+            write
+                .enqueue(&Frame::Control(<$method>::request(last, $input).unwrap()))
+                .unwrap();
+            write.flush().await.unwrap();
+            loop {
+                let frame = timeout(Duration::from_secs(20), read.next_frame())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap_or_else(|| panic!("hung up at {}", <$method>::SPEC.name));
+                if let Frame::Control(Message::Response { id, reply }) = frame
+                    && id == last
+                {
+                    let Reply::Ok(value) = reply else {
+                        panic!("refused: {reply:?}");
+                    };
+                    break <$method>::decode_output(value).unwrap();
+                }
+            }
+        }};
+    }
+    let head = match held {
+        Some(held) => {
+            let head = call!(
+                file_rpc::TextHead,
+                &file_rpc::text::Buffer {
+                    buffer: held.buffer
+                }
+            );
+            assert!(head.dirty);
+            assert_eq!(head.version, held.version);
+            head
+        }
+        None => call!(
+            file_rpc::OpenText,
+            &file_rpc::text::Open {
+                path: file_rpc::FilePath::Utf8("kept.txt".into())
+            }
+        ),
+    };
+    let edited = call!(file_rpc::EditText, &edit(&head));
+    // Said, so that this device is not counted on; the runtime may hang up
+    // without an answer.
+    write
+        .enqueue(&Frame::Control(rpc::Leave::request(last + 1, &()).unwrap()))
+        .unwrap();
+    write.flush().await.unwrap();
+    while let Ok(Ok(Some(frame))) = timeout(Duration::from_secs(5), read.next_frame()).await {
+        if matches!(frame, Frame::Control(Message::Response { id, .. }) if id == last + 1) {
+            break;
+        }
+    }
+    edited
 }
 
 async fn launch_busy_terminal(client: &mut LocalReconnectSession) -> cate_model::EpochId {

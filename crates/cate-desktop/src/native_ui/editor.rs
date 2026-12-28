@@ -1048,12 +1048,10 @@ impl EditorPane {
     fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(text) = &self.snapshot.text else {
             self.input = None;
-            let message = if self.snapshot.error.is_some() {
-                "File unavailable"
-            } else {
-                "Opening file…"
-            };
-            return div().p_4().child(message).into_any_element();
+            if self.snapshot.error.is_some() {
+                return div().p_4().child("File unavailable").into_any_element();
+            }
+            return super::workspace_usage::loading("editor-opening", "Opening file…", cx);
         };
         let opened = self.input.is_none();
         if opened {

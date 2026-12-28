@@ -146,3 +146,39 @@ fn byte_at(text: &str, units: usize) -> usize {
     }
     text.len()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_edit_whose_answer_was_lost_is_neither_doubled_nor_dropped() {
+        let typed = || {
+            let mut mirror = TextMirror::new("one\n".into());
+            mirror.edit_utf16(4, 0, "two\n");
+            mirror.next_edit(usize::MAX).unwrap();
+            mirror
+        };
+        // It arrived, alone or before another's change.
+        for theirs in ["one\ntwo\n", "zero\none\ntwo\n"] {
+            let mut mirror = typed();
+            mirror.take(theirs);
+            assert_eq!(mirror.text(), theirs);
+            assert!(!mirror.unsent(), "{theirs}");
+        }
+        // Typed on meanwhile: what arrived is not added a second time.
+        for theirs in ["one\ntwo\n", "zero\none\ntwo\n"] {
+            let mut mirror = typed();
+            mirror.edit_utf16(8, 0, "three\n");
+            mirror.take(theirs);
+            assert_eq!(mirror.text(), format!("{theirs}three\n"));
+        }
+        // It did not: it goes again, on what is there now.
+        for (theirs, text) in [("one\n", "one\ntwo\n"), ("zero\none\n", "zero\none\ntwo\n")] {
+            let mut mirror = typed();
+            mirror.take(theirs);
+            assert_eq!(mirror.text(), text);
+            assert!(mirror.next_edit(usize::MAX).is_some());
+        }
+    }
+}

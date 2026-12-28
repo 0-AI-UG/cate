@@ -432,6 +432,18 @@ mod tests {
             read("notes.md").unwrap().len(),
             MAX_AGENT_TEXT_BYTES as usize
         );
+        // An image is read whole, so one over the limit is refused.
+        for (name, length) in [("at.png", 0), ("over.png", 1)] {
+            let image = fs::File::create(checkout.join(name)).unwrap();
+            image
+                .set_len(u64::from(MAX_AGENT_IMAGE_BYTES + length))
+                .unwrap();
+        }
+        assert_eq!(
+            read("at.png").unwrap().len(),
+            MAX_AGENT_IMAGE_BYTES as usize
+        );
+        assert!(read("over.png").is_err());
         assert!(read("link.md").is_err());
         assert!(read("up/outside.md").is_err());
         assert!(read("../outside.md").is_err());

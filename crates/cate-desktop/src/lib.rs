@@ -32,8 +32,6 @@ mod app;
 #[cfg(unix)]
 pub use app::BrowserPreferences;
 #[cfg(unix)]
-pub use app::DesktopUiState;
-#[cfg(unix)]
 #[cfg(unix)]
 pub use app::{
     AppearancePreferences, CanvasGridStyle, CanvasWallpaper, DesktopBrowserHostConfig,
@@ -48,6 +46,8 @@ pub use app::{
 };
 #[cfg(all(target_os = "macos", feature = "native-ui"))]
 pub use app::{BrowserPageHosts, DesktopBrowserPageSource, PageSources};
+#[cfg(unix)]
+pub use app::{CanvasCameras, DesktopUiState};
 #[cfg(unix)]
 pub use app::{ConnectionHints, DeviceLook};
 #[cfg(target_os = "macos")]

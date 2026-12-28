@@ -589,7 +589,7 @@ pub(super) fn sections(
     commands.extend(
         WorkspaceCommand::ALL
             .into_iter()
-            .filter(|command| command.available(current, panels_open, !views.unchangeable))
+            .filter(|command| command.available(panels_open, !views.unchangeable))
             .map(ShellCommand::Workspace),
     );
     let mut listed: Vec<&DesktopWorkspace> = vec![current];

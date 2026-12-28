@@ -872,8 +872,7 @@ impl App {
         };
         let terminal = self
             .chats
-            .shown(workspace, &panel)
-            .or_else(now)
+            .answered(workspace, &panel, now)
             .ok_or("No agent is in this panel.")?;
         Ok((link, terminal))
     }

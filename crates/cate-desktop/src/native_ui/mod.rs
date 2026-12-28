@@ -10,6 +10,7 @@ mod browser_session;
 mod browser_settings;
 mod browser_tabs;
 mod browser_traversal;
+mod cameras;
 mod canvas;
 mod canvas_wallpaper;
 mod checkout_names;
@@ -606,6 +607,11 @@ struct WorkspacesView {
     empty_overlay: Option<shell::EmptyOverlay>,
     /// A workspace's canvas was not drawn yet.
     canvas_is_new: bool,
+    /// Where each canvas was looked at in this run, and what was last saved.
+    cameras: cate_desktop::CanvasCameras,
+    saved_cameras: cate_desktop::CanvasCameras,
+    camera_watch: Option<gpui_kit::Subscription>,
+    camera_save: Option<gpui_kit::Task<()>>,
     /// Workspaces whose panels the sidebar shows as icons.
     folded_workspaces: Vec<DesktopWorkspace>,
     sidebar_anchor: Option<DesktopWorkspace>,
@@ -923,6 +929,10 @@ impl WorkspacesView {
             welcome_is_new: false,
             empty_overlay: None,
             canvas_is_new: false,
+            cameras: Default::default(),
+            saved_cameras: Default::default(),
+            camera_watch: None,
+            camera_save: None,
             folded_workspaces: Vec::new(),
             sidebar_anchor: None,
             workspace_rename: None,
@@ -1388,7 +1398,8 @@ impl WorkspacesView {
                     );
                 });
             } else {
-                if let Some((_, previous)) = self.canvas.take() {
+                let left = self.canvas.take();
+                if let Some((_, previous)) = &left {
                     previous.update(cx, |view, _| view.retire_terminal_ime());
                 }
                 let return_view = self
@@ -1439,13 +1450,22 @@ impl WorkspacesView {
                     }
                     canvas
                 });
-                self.canvas = Some((folder.clone(), canvas));
+                let folder = folder.clone();
+                if let Some((left, previous)) = left {
+                    self.note_cameras(&left, &previous, cx);
+                    self.save_cameras(cx);
+                }
+                self.follow_cameras(&folder, &canvas, cx);
+                self.canvas = Some((folder, canvas));
                 self.canvas_is_new = true;
             }
         } else if !matches!(&self.snapshot.screen, Screen::Workspace { folder, .. }
             if self.canvas.as_ref().is_some_and(|(previous, _)| previous == folder))
-            && let Some((_, previous)) = self.canvas.take()
+            && let Some((left, previous)) = self.canvas.take()
         {
+            self.note_cameras(&left, &previous, cx);
+            self.save_cameras(cx);
+            self.camera_watch = None;
             previous.update(cx, |view, _| view.retire_terminal_ime());
             self.canvas_demand.send_replace(CanvasDemand::default());
         }

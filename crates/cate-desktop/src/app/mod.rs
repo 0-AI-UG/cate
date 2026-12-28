@@ -1,7 +1,7 @@
 mod appearance_preferences;
 pub use appearance_preferences::AppearancePreferences;
 mod ui_state;
-pub use ui_state::DesktopUiState;
+pub use ui_state::{CanvasCameras, DesktopUiState};
 mod canvas_preferences;
 mod canvas_wallpaper;
 pub use canvas_preferences::{CanvasGridStyle, CanvasWallpaper};

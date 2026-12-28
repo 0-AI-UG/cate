@@ -1,6 +1,8 @@
 //! GitHub through the host's `gh` login (legacy `runtime/github.ts`):
 //! connection state, the account's open pull requests and device-code
-//! sign-in. Cate never reads `gh`'s credentials; every request runs `gh`.
+//! sign-in. Every request here runs `gh`; only the skill catalog, which reads
+//! GitHub itself, asks `gh` for the account's token (legacy
+//! `githubToken`).
 
 use cate_protocol::{
     Reply, RpcErrorCode, RpcMethod,
@@ -181,6 +183,13 @@ impl GitHubCli {
             .stderr(Stdio::null())
             .kill_on_drop(true);
         command
+    }
+
+    /// The signed-in account's token, to be sent to GitHub and nowhere else.
+    pub(crate) async fn token(&self) -> Option<String> {
+        let token = self.run(&["auth", "token", HOST[0], HOST[1]]).await?;
+        let token = token.trim();
+        (!token.is_empty()).then(|| token.to_owned())
     }
 
     /// What `gh` printed; `None` when it failed, ran too long or printed too

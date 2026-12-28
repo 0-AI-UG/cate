@@ -320,3 +320,131 @@ pub(super) async fn start(
         Err(Failed::Lost) => refused(LOST_START),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::workspaces::Command;
+    use cate_model::{EpochId, PanelId};
+    use cate_protocol::{
+        Message, Reply, RpcError, RpcMethod, agent_rpc::QueuedPrompt, terminal_rpc::SessionId,
+    };
+    use std::sync::{Arc, Mutex};
+    use tokio::sync::mpsc;
+
+    fn terminal() -> TerminalResource {
+        TerminalResource {
+            session: SessionId {
+                epoch: EpochId::new("epoch").unwrap(),
+                panel: PanelId::new("p1").unwrap(),
+                generation: 1,
+            },
+            terminal: 9,
+        }
+    }
+
+    fn queue(revision: u64, prompts: &[QueuedPrompt]) -> Reply {
+        rpc::TerminalPrompts::reply(&rpc::TerminalPromptQueue {
+            terminal: terminal(),
+            revision,
+            prompts: prompts.to_vec(),
+            text_files: false,
+            attachment_checkout: None,
+        })
+        .unwrap()
+    }
+
+    fn refusal(code: RpcErrorCode) -> Reply {
+        Reply::Error(RpcError {
+            code,
+            message: "refused".into(),
+        })
+    }
+
+    /// A computer that answers `replies` in turn, and the changes it was asked.
+    fn computer(replies: Vec<Reply>) -> (Workspace, Arc<Mutex<Vec<Value>>>) {
+        let (sender, mut asked) = mpsc::unbounded_channel();
+        let changes = Arc::new(Mutex::new(Vec::new()));
+        let heard = Arc::clone(&changes);
+        tokio::spawn(async move {
+            let mut replies = replies.into_iter();
+            while let Some(command) = asked.recv().await {
+                let Command::Call { message, done } = command else {
+                    continue;
+                };
+                let Message::Request { method, params, .. } = message else {
+                    continue;
+                };
+                if method == rpc::CHANGE_TERMINAL_PROMPT {
+                    heard.lock().unwrap().push(params);
+                }
+                // Nothing more is answered than was expected.
+                let _ = done.send(replies.next().expect("one call too many"));
+            }
+        });
+        (Workspace(sender), changes)
+    }
+
+    fn prompt(state: PromptState) -> QueuedPrompt {
+        QueuedPrompt {
+            id: 4,
+            text: rpc::FILES_ONLY_PROMPT.into(),
+            state,
+            files: 1,
+            paths: vec!["/w/.cate/tmp/a.png".into()],
+            now: false,
+        }
+    }
+
+    fn asked() -> Send {
+        Send {
+            workspace_id: "w".into(),
+            panel_id: "p1".into(),
+            prompt: "go".into(),
+            attachments: Vec::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_prompt_that_met_another_change_is_sent_once_and_a_lost_one_is_not_resent() {
+        let conflict = refusal(RpcErrorCode::Conflict);
+        let (link, changes) = computer(vec![queue(5, &[]), conflict, queue(6, &[]), queue(7, &[])]);
+        assert_eq!(send(link, terminal(), asked()).await, json!({ "ok": true }));
+        let on: Vec<_> = changes
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|change| change["expected_revision"].clone())
+            .collect();
+        assert_eq!(on, [5, 6]);
+
+        let lost = refusal(RpcErrorCode::DeadlineExceeded);
+        let (link, changes) = computer(vec![queue(5, &[]), lost]);
+        assert_eq!(send(link, terminal(), asked()).await, refused(LOST_SEND));
+        assert_eq!(changes.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_withdrawn_prompt_gives_its_words_and_files_back_and_a_taken_one_nothing() {
+        let taken_back = || Withdraw {
+            workspace_id: "w".into(),
+            panel_id: "p1".into(),
+            prompt_id: "4".into(),
+        };
+        let queued = [prompt(PromptState::Queued)];
+        let (link, _) = computer(vec![queue(5, &queued), queue(6, &[])]);
+        assert_eq!(
+            withdraw(link, terminal(), taken_back()).await,
+            json!({ "prompt": "", "attachments": ["/w/.cate/tmp/a.png"] })
+        );
+
+        let (link, changes) = computer(vec![queue(5, &[prompt(PromptState::Sending)])]);
+        assert_eq!(withdraw(link, terminal(), taken_back()).await, Value::Null);
+        assert!(changes.lock().unwrap().is_empty());
+
+        // The agent took it between the look and the change.
+        let gone = refusal(RpcErrorCode::Gone);
+        let (link, _) = computer(vec![queue(5, &queued), gone]);
+        assert_eq!(withdraw(link, terminal(), taken_back()).await, Value::Null);
+    }
+}

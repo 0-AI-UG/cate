@@ -135,6 +135,30 @@ fn a_paired_device_reaches_every_workspace_it_names_and_only_what_a_device_may()
             inside.error::<runtime::InviteDirectDevice>(&invite).await,
             RpcErrorCode::Unauthorized
         );
+        // From inside a workspace too, a device may only turn Cate Connect on.
+        let seen = inside.call::<runtime::DirectNetwork>(&()).await;
+        let change = |revision, mode| DirectNetworkChange {
+            epoch: seen.epoch.clone(),
+            expected_revision: revision,
+            mode,
+        };
+        let moved = DirectNetworkMode::Direct { bind: loopback() };
+        for mode in [DirectNetworkMode::Off, moved] {
+            assert_eq!(
+                inside
+                    .error::<runtime::SetDirectNetwork>(&change(seen.revision, mode))
+                    .await,
+                RpcErrorCode::Unauthorized
+            );
+        }
+        // Turning it on passes that gate. This daemon was started on a fixed
+        // address, so it still refuses, for another reason, and reaches no
+        // service.
+        let asked = change(seen.revision + 1, DirectNetworkMode::Connect);
+        assert_ne!(
+            inside.error::<runtime::SetDirectNetwork>(&asked).await,
+            RpcErrorCode::Unauthorized
+        );
 
         // A device that never paired reaches nothing.
         let stranger = Device::new(&machine, "stranger").await;

@@ -43,7 +43,8 @@ impl CallerService {
             Ok(owner) => owner,
             Err(error) => return Reply::Error(error),
         };
-        if let Some((panel, recorded_path)) = showing(document, &path, worktree.as_ref()) {
+        let root = self.trust.workspace_root();
+        if let Some((panel, recorded_path)) = showing(root, document, &path, worktree.as_ref()) {
             return self
                 .opened_editor(panel, recorded_path, request.line, request.column, false)
                 .await;
@@ -150,16 +151,25 @@ pub(super) fn editor_panel(path: &FilePath) -> Panel {
     }
 }
 
-/// The Files panel of `worktree` already showing `path`.
+/// The Files panel of `worktree` already showing `path`, also through a link.
 fn showing(
+    root: &Path,
     document: &cate_model::Document,
     path: &FilePath,
     worktree: Option<&WorktreeId>,
 ) -> Option<(PanelId, FilePath)> {
     let path = native_path(path)?;
+    let checkout = match worktree {
+        Some(worktree) => Path::new(&document.worktrees.get(worktree)?.path),
+        None => root,
+    };
+    let real = checkout.join(&path).canonicalize().ok();
     document.panels.iter().find_map(|(id, panel)| {
         let recorded = panel.editor_file_path()?;
-        (panel.worktree.as_ref() == worktree && native_path(&recorded).as_ref() == Some(&path))
+        let written = native_path(&recorded)?;
+        (panel.worktree.as_ref() == worktree
+            && (written == path
+                || real.is_some() && checkout.join(written).canonicalize().ok() == real))
             .then(|| (id.clone(), recorded))
     })
 }

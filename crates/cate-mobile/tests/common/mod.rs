@@ -38,6 +38,8 @@ pub struct Phone {
     /// What the core asked the person, and what they will say.
     pub questions: Vec<Value>,
     pub confirms: bool,
+    /// What they will pick instead, where there is more than yes and no.
+    pub picks: Option<Value>,
     /// What the core told the app's terminals.
     pub terminals: Vec<Value>,
     /// What the core told the app's panel and text views.
@@ -72,6 +74,7 @@ impl Phone {
             withdrawn: Vec::new(),
             questions: Vec::new(),
             confirms: false,
+            picks: None,
             terminals: Vec::new(),
             views: Vec::new(),
             streams: Vec::new(),
@@ -131,7 +134,7 @@ impl Phone {
                     }
                     "app.confirm" => {
                         self.questions.push(params.clone());
-                        json!(self.confirms)
+                        self.picks.clone().unwrap_or(json!(self.confirms))
                     }
                     "terminal.event" => {
                         self.terminals.push(params.clone());

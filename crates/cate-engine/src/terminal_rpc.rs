@@ -282,6 +282,10 @@ impl RpcService for TerminalService {
                 }
                 None => error(RpcErrorCode::Gone),
             },
+            Ok(rpc::Call::Directory(panel)) => match &self.sessions {
+                Some(sessions) => session_reply::<rpc::Directory>(sessions.directory(panel).await),
+                None => error(RpcErrorCode::Gone),
+            },
             Ok(rpc::Call::ResolveLink(request)) => {
                 if !request.valid() {
                     return error(RpcErrorCode::InvalidRequest);

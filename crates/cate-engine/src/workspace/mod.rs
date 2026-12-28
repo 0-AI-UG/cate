@@ -24,6 +24,7 @@ pub(crate) use trust::ConversationFeeds;
 pub(crate) use trust::HookPeer;
 pub(crate) use trust::TerminalLaunchScope;
 pub(crate) use trust::TrustedHistoricalUsage;
+pub(crate) use trust::process_directory;
 pub(crate) use trust::{
     AgentClis, MovingAgent, ProcessLifetime, TerminalProcessLaunch, TerminalWork,
 };

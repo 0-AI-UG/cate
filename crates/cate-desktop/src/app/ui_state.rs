@@ -1,6 +1,8 @@
-use cate_foundation::{FileLockMode, JsonStore, PrivateFileLock};
+use super::DesktopWorkspace;
+use cate_foundation::{FileLockMode, JsonStore, Load, PrivateFileLock};
+use cate_model::CanvasId;
 use serde::{Deserialize, Serialize};
-use std::{io, path::Path};
+use std::{collections::BTreeMap, io, path::Path};
 
 /// This device's cosmetic shell state (legacy `ui-state.json` device
 /// document): kept apart from the settings files, which hold preferences. Keys
@@ -30,6 +32,72 @@ pub struct DesktopUiState {
     /// `sidebarTreeCollapsed`). Always written so a cleared list stays clear.
     #[serde(rename = "sidebarTreeCollapsed")]
     pub sidebar_tree_collapsed: Vec<String>,
+}
+
+/// Where this device last looked at each canvas, as `[x, y, zoom]` of the
+/// top left corner, the workspace looked at last at the end.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct CanvasCameras(Vec<(DesktopWorkspace, BTreeMap<CanvasId, [f64; 3]>)>);
+
+impl CanvasCameras {
+    pub fn of(&self, workspace: &DesktopWorkspace) -> BTreeMap<CanvasId, [f64; 3]> {
+        self.0
+            .iter()
+            .find(|(kept, _)| kept == workspace)
+            .map(|(_, canvases)| canvases.clone())
+            .unwrap_or_default()
+    }
+
+    /// Puts every workspace of these over the same one of `others`.
+    pub fn merge_into(&self, others: &mut Self) {
+        for (workspace, canvases) in &self.0 {
+            others.keep(workspace, canvases.clone());
+        }
+    }
+
+    /// Takes up `canvases` of `workspace` and answers whether that changed
+    /// anything. The workspaces looked at longest ago give way.
+    pub fn keep(
+        &mut self,
+        workspace: &DesktopWorkspace,
+        canvases: BTreeMap<CanvasId, [f64; 3]>,
+    ) -> bool {
+        if canvases.is_empty() || canvases == self.of(workspace) {
+            return false;
+        }
+        self.0.retain(|(kept, _)| kept != workspace);
+        self.0.push((workspace.clone(), canvases));
+        let excess = self.0.len().saturating_sub(MAX_CAMERA_WORKSPACES);
+        self.0.drain(..excess);
+        true
+    }
+}
+
+const MAX_CAMERA_WORKSPACES: usize = 128;
+
+fn camera_store(directory: &Path) -> io::Result<JsonStore<CanvasCameras>> {
+    JsonStore::new(
+        &directory.join("canvas-cameras.json"),
+        4 * 1024 * 1024,
+        |_| true,
+    )
+    .map_err(io::Error::other)
+}
+
+/// An unreadable file is set aside: every canvas then starts over.
+pub(super) fn load_cameras(directory: &Path) -> io::Result<CanvasCameras> {
+    match camera_store(directory)?.load().map_err(io::Error::other)? {
+        Load::Value(cameras) => Ok(cameras),
+        Load::Missing | Load::Quarantined { .. } => Ok(CanvasCameras::default()),
+    }
+}
+
+pub(super) fn save_cameras(directory: &Path, cameras: &CanvasCameras) -> io::Result<()> {
+    let _lock =
+        PrivateFileLock::try_acquire(&directory.join("ui-state.lock"), FileLockMode::Exclusive)?;
+    let mut store = camera_store(directory)?;
+    store.load().map_err(io::Error::other)?;
+    store.save(cameras).map_err(io::Error::other)
 }
 
 const MAX_VERSION: usize = 64;

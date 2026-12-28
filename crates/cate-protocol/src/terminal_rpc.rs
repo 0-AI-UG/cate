@@ -33,6 +33,7 @@ crate::rpc::methods! {
     ResumeAgent, RESUME_AGENT, "agent.resume", ResumeAgentRequest => ResumeAgentReply, Workspace, 10000;
     Stop, STOP, "terminal.stop", StopRequest => StopReply, Workspace, 5000;
     ResolveLink, RESOLVE_LINK, "terminal.resolveLink", TerminalLinkRequest => TerminalLinkReply, Workspace, 5000;
+    Directory, DIRECTORY, "terminal.directory", Option<cate_model::PanelId> => String, Workspace, 5000;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

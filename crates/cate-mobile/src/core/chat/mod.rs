@@ -117,6 +117,17 @@ impl Chats {
             })
     }
 
+    /// The agent what the person says in this panel goes to: the one its chat
+    /// shows, before the one the panel hosts `now`.
+    pub(super) fn answered(
+        &self,
+        workspace: &str,
+        panel: &PanelId,
+        now: impl FnOnce() -> Option<TerminalResource>,
+    ) -> Option<TerminalResource> {
+        self.shown(workspace, panel).or_else(now)
+    }
+
     /// The preview of a file the panel's chat shows; null when it has none.
     pub(super) fn preview(
         &self,
@@ -628,5 +639,49 @@ impl Reading {
             "view.event",
             json!({ "viewId": self.view, "json": event.to_string() }),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cate_model::EpochId;
+    use cate_protocol::terminal_rpc::SessionId;
+
+    fn terminal(generation: u64) -> TerminalResource {
+        TerminalResource {
+            session: SessionId {
+                epoch: EpochId::new("epoch").unwrap(),
+                panel: PanelId::new("p1").unwrap(),
+                generation,
+            },
+            terminal: generation,
+        }
+    }
+
+    #[tokio::test]
+    async fn an_interrupt_goes_to_the_terminal_the_chat_shows_not_a_newer_one() {
+        let panel = PanelId::new("p1").unwrap();
+        let mut chats = Chats::default();
+        let newer = || Some(terminal(2));
+        assert_eq!(chats.answered("w", &panel, newer), Some(terminal(2)));
+
+        let (input, _) = watch::channel(Input {
+            link: None,
+            target: Some(Target {
+                terminal: terminal(1),
+                status: AgentStatus::Running,
+                asking: None,
+            }),
+        });
+        let watch = Watch {
+            workspace: "w".into(),
+            panel: panel.clone(),
+            input,
+            more: mpsc::unbounded_channel().0,
+            task: tokio::spawn(async {}).abort_handle(),
+        };
+        chats.watches.insert("view".into(), watch);
+        assert_eq!(chats.answered("w", &panel, newer), Some(terminal(1)));
     }
 }
