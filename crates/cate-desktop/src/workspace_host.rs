@@ -100,6 +100,14 @@ impl LocalPlace {
         })
     }
 
+    /// Lets a client of an attached runtime go on to the daemon.
+    pub(crate) fn follow(&self, client: &mut LocalReconnectSession) -> io::Result<()> {
+        if self.attached {
+            client.succeeded_by(Self::machine(self.paths.clone())?.address);
+        }
+        Ok(())
+    }
+
     pub(crate) fn on_machine(&self) -> bool {
         self.address.workspace().is_some()
     }

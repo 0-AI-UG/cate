@@ -25,7 +25,10 @@ use std::{
     num::NonZeroU16,
     path::PathBuf,
     pin::Pin,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, SystemTime},
 };
 use tokio::time::{Instant, sleep_until, timeout_at};
@@ -284,6 +287,10 @@ pub struct LocalReconnectSession {
     session: Box<LocalDocumentSession>,
     identity: Arc<()>,
     endpoint: WorkspaceEndpoint,
+    /// Where an attached folder runtime's workspace is served once it ended.
+    successor: Option<LocalAddress>,
+    /// The dial under way reached the successor.
+    followed: Arc<AtomicBool>,
     local_paths: Option<WorkspacePaths>,
     declaration: ClientDeclaration,
     policy: ReconnectController,
@@ -348,6 +355,8 @@ impl LocalReconnectSession {
             session: Box::new(session),
             identity: Arc::new(()),
             endpoint,
+            successor: None,
+            followed: Arc::default(),
             local_paths: None,
             declaration,
             policy,
@@ -525,12 +534,18 @@ impl LocalReconnectSession {
                 .last_connected
                 .is_some_and(|at| at.elapsed().is_ok_and(|elapsed| elapsed >= after))
     }
+    /// Once nothing answers here any more, a dial that reaches `address`
+    /// stays there.
+    pub(crate) fn succeeded_by(&mut self, address: LocalAddress) {
+        self.successor = Some(address);
+    }
     /// Dials `address` from now on.
     pub(crate) fn moved_to(&mut self, address: LocalAddress) {
         self.endpoint = WorkspaceEndpoint::Local(address);
+        self.successor = None;
     }
-    pub(crate) fn is_at(&self, address: &LocalAddress) -> bool {
-        matches!(&self.endpoint, WorkspaceEndpoint::Local(here) if here == address)
+    pub(crate) fn has_successor(&self) -> bool {
+        self.successor.is_some()
     }
     pub(crate) fn dial_next_with(&mut self, dial: Dial) {
         self.next_dial = Some(dial);
@@ -2591,13 +2606,40 @@ impl LocalReconnectSession {
                         return Ok(LocalReconnectProgress::AttemptStarted);
                     }
                     let endpoint = self.endpoint.clone();
+                    let successor = self.successor.clone();
                     let local_paths = self.local_paths.clone();
                     let declaration = self.declaration.clone();
+                    let followed = Arc::clone(&self.followed);
                     self.dialing = Some((
                         attempt,
-                        Box::pin(
-                            async move { endpoint.dial(declaration, local_paths.as_ref()).await },
-                        ),
+                        Box::pin(async move {
+                            let dialed = endpoint
+                                .dial(declaration.clone(), local_paths.as_ref())
+                                .await;
+                            let (Some(successor), Err(DocumentTransportError::Io(error))) =
+                                (successor, &dialed)
+                            else {
+                                return dialed;
+                            };
+                            if !matches!(
+                                error.kind(),
+                                io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+                            ) {
+                                return dialed;
+                            }
+                            // Until someone opened it there, it is still
+                            // missing here.
+                            match WorkspaceEndpoint::Local(successor)
+                                .dial(declaration, local_paths.as_ref())
+                                .await
+                            {
+                                Ok(control) => {
+                                    followed.store(true, Ordering::Relaxed);
+                                    Ok(control)
+                                }
+                                Err(_) => dialed,
+                            }
+                        }),
                     ));
                     return Ok(LocalReconnectProgress::AttemptStarted);
                 }
@@ -2608,6 +2650,11 @@ impl LocalReconnectSession {
                 let attempt = *attempt;
                 let result = task.await;
                 self.dialing = None;
+                if self.followed.swap(false, Ordering::Relaxed)
+                    && let Some(successor) = self.successor.take()
+                {
+                    self.endpoint = WorkspaceEndpoint::Local(successor);
+                }
                 match result.and_then(|control| {
                     self.session
                         .attach_control(&self.endpoint, self.declaration.clone(), control)

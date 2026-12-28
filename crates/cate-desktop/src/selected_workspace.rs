@@ -401,6 +401,7 @@ impl LocalSelectedWorkspace {
         &mut self,
         host: &LocalWorkspaceHost,
     ) -> Result<(), DocumentTransportError> {
+        self.follow_client()?;
         // An attached runtime that ended leaves the workspace to the daemon.
         if self.place.attached && ended(self.place.address.socket()) {
             self.place = LocalPlace::machine(self.place.paths.clone())?;
@@ -484,11 +485,10 @@ impl LocalSelectedWorkspace {
 
     /// Where the client went when the daemon took over an attached runtime.
     fn follow_client(&mut self) -> io::Result<()> {
-        if self.place.attached {
-            let machine = LocalPlace::machine(self.place.paths.clone())?;
-            if (self.client.as_ref()).is_some_and(|client| client.is_at(&machine.address)) {
-                self.place = machine;
-            }
+        if self.place.attached
+            && (self.client.as_ref()).is_some_and(|client| !client.has_successor())
+        {
+            self.place = LocalPlace::machine(self.place.paths.clone())?;
         }
         Ok(())
     }
@@ -570,6 +570,9 @@ impl LocalSelectedWorkspace {
         host: &LocalWorkspaceHost,
     ) -> Result<SelectedWorkspaceProgress, ReconnectError> {
         while self.update.is_none() {
+            if let Err(error) = self.follow_client() {
+                eprintln!("cate-desktop: following the workspace to the daemon: {error}");
+            }
             if let Some(updates) = &mut self.feed_updates {
                 let latest = updates.borrow_and_update();
                 if *latest != self.seen_feed {

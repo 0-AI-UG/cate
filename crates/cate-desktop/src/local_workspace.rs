@@ -391,13 +391,15 @@ pub(crate) async fn attach_local_workspace(
         Some(stream) => negotiate(stream, &declaration).await?,
         None => dial_document(&place.address, declaration.clone(), Some(paths.workspace())).await?,
     };
-    LocalReconnectSession::adopt(
+    let mut client = LocalReconnectSession::adopt(
         session,
         WorkspaceEndpoint::Local(place.address.clone()),
         declaration,
         Control::new(connection, None),
         Some(paths.clone()),
-    )
+    )?;
+    place.follow(&mut client)?;
+    Ok(client)
 }
 
 pub(crate) async fn read_stop(paths: &WorkspacePaths) -> io::Result<Option<WorkspaceStopped>> {
@@ -487,11 +489,13 @@ fn adopt<S: LocalLaunchSlot + ?Sized>(
     connection: NegotiatedConnection<LocalClientStream>,
 ) -> Result<LocalReconnectSession, DocumentTransportError> {
     launched.check_endpoint(place.address.socket())?;
-    LocalReconnectSession::adopt(
+    let mut client = LocalReconnectSession::adopt(
         session,
         WorkspaceEndpoint::Local(place.address.clone()),
         declaration,
         Control::new(connection, None),
         Some(place.paths.clone()),
-    )
+    )?;
+    place.follow(&mut client)?;
+    Ok(client)
 }
