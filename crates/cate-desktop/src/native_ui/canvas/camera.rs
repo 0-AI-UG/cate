@@ -314,7 +314,11 @@ impl WorkspaceCanvas {
                 };
                 self.dock_state
                     .cameras
-                    .insert(canvas, Place::Camera(camera));
+                    .insert(canvas.clone(), Place::Camera(camera));
+                // The view may show this canvas already.
+                if self.canvas.as_ref() == Some(&canvas) {
+                    self.return_at_once(Place::Camera(camera));
+                }
             }
         }
     }

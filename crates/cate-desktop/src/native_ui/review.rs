@@ -17,7 +17,7 @@ use cate_protocol::agent_rpc::{EditCoverage, EditFile, RecordedEdit};
 use gpui_kit::{
     AccessibleAction, AnyElement, App, Context, Entity, FocusHandle, IntoElement, KeyBinding,
     KeyDownEvent, ListState, MouseButton, Role, actions,
-    base::{Disableable, StyledExt},
+    base::{Disableable, StyledExt, TextSelection},
     component::{
         ActiveTheme, Sizable,
         button::{Button, ButtonVariants},
@@ -357,7 +357,12 @@ pub(super) fn render(
         .min_h_0()
         .flex()
         .flex_col()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        // A press on the diff's text goes on to the window's text selection.
+        .on_mouse_down(MouseButton::Left, |event, window, cx| {
+            if !TextSelection::is_selectable_at(event.position, window, cx) {
+                cx.stop_propagation()
+            }
+        })
         .on_click(|_, _, cx| cx.stop_propagation())
         .on_action({
             let panel = panel.clone();

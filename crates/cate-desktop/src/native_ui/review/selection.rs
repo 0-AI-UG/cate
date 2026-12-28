@@ -7,10 +7,7 @@ use std::{cell::RefCell, rc::Rc};
 use gpui_kit::{
     AnyElement, App, Bounds, Element, ElementId, GlobalElementId, HitboxBehavior,
     InspectorElementId, IntoElement, LayoutId, Pixels, Point, SharedString, TextLayout, Window,
-    base::{
-        TextSelectionHandle, TextSelectionRegistration, TextSelectionRun, TextSelectionScopeId,
-        Theme,
-    },
+    base::{TextSelectionHandle, TextSelectionRegistration, TextSelectionRun, Theme},
     fill, point, size,
 };
 
@@ -25,7 +22,6 @@ pub(super) struct Line {
 #[derive(Clone)]
 pub(super) struct Side {
     handle: TextSelectionHandle,
-    scope: TextSelectionScopeId,
     /// What copying gives: the selected pieces, a line each.
     copy: Rc<RefCell<String>>,
 }
@@ -81,11 +77,7 @@ impl Element for SelectableDiff {
                                 // A drag changes the selection without a frame of
                                 // its own.
                                 handle.refresh_window_on_change(window, cx).detach();
-                                Side {
-                                    handle,
-                                    scope: TextSelectionScopeId::new(),
-                                    copy,
-                                }
+                                Side { handle, copy }
                             })
                             .collect()
                     });
@@ -113,7 +105,6 @@ impl Element for SelectableDiff {
             );
             let hitbox = window.insert_hitbox(area, HitboxBehavior::Normal);
             let registration = TextSelectionRegistration::new(hitbox, area)
-                .with_scope(side.scope)
                 .with_document_order(index as u64)
                 .with_text_bounds(vec![area])
                 .with_rendered_element(&side.handle, window, cx);
