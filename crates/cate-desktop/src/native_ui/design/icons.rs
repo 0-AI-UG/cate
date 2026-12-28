@@ -521,7 +521,7 @@ glyphs! {
     Server => "server",
     Settings => "settings",
     Settings2 => "settings-2",
-    Share => "share-2",
+    Download => "download",
     ShareOut => "share",
     SlidersHorizontal => "sliders-horizontal",
     Sparkles => "sparkles",

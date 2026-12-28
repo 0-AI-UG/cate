@@ -77,7 +77,7 @@ impl WorkspacesView {
     ) -> AnyElement {
         let card = bind_button_action(
             Button::new(id.clone())
-                .outline()
+                .map(|card| if active { card.outline() } else { card.ghost() })
                 .small()
                 .w_full()
                 .selected(active)
@@ -111,7 +111,7 @@ impl WorkspacesView {
         let export = bind_button_action(
             design::icon_button(
                 format!("export-theme-{theme}"),
-                design::Glyph::Share,
+                design::Glyph::Download,
                 "Export theme",
             )
             .xsmall(),

@@ -592,7 +592,6 @@ impl WorkspacesView {
                     .max_w(ui_px(860.0))
                     .mx_auto()
                     .mt_4()
-                    .px_1()
                     .pb_3()
                     .border_b_1()
                     .border_color(theme.border_subtle)
@@ -625,29 +624,32 @@ impl WorkspacesView {
                         .w_full()
                         .max_w(ui_px(860.0))
                         .mx_auto()
-                        .mt_5()
+                        .mt_8()
                         .flex()
                         .flex_col()
-                        .gap_2()
                         .child(
                             div()
-                                .px_1()
                                 .text_size(ui_px(TEXT_MD))
-                                .text_color(theme.text_secondary)
+                                .text_color(theme.text_primary)
+                                .font_semibold()
                                 .child(entry.title()),
                         )
-                        .child(design::card(cx).child(body.unwrap_or_else(|| {
-                            div()
-                                .py_3()
-                                .text_size(ui_px(TEXT_MD))
-                                .text_color(theme.text_muted)
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .child(gpui_kit::component::spinner::Spinner::new())
-                                .child("Loading…")
-                                .into_any_element()
-                        })))
+                        // Rows stand on the window's surface with a line
+                        // between them; the last one's line is cut off.
+                        .child(div().overflow_hidden().child(div().mb(ui_px(-1.0)).child(
+                            body.unwrap_or_else(|| {
+                                div()
+                                    .py_3()
+                                    .text_size(ui_px(TEXT_MD))
+                                    .text_color(theme.text_muted)
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(gpui_kit::component::spinner::Spinner::new())
+                                    .child("Loading…")
+                                    .into_any_element()
+                            }),
+                        )))
                         .into_any_element()
                 }
             };

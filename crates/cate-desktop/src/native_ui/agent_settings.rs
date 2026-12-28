@@ -346,8 +346,9 @@ pub(super) fn render(
             .items_center()
             .gap_3()
             .py_2()
-            .border_b_1()
-            .border_color(theme.border_subtle)
+            .when(provider != AgentProvider::ALL[0], |row| {
+                row.border_t_1().border_color(theme.border_subtle)
+            })
             .child(img(agent_logo(provider)).size(ui_px(20.0)).flex_none())
             .child(
                 div()
@@ -423,23 +424,24 @@ pub(super) fn render(
     div()
         .flex()
         .flex_col()
-        .child(design::section_label("Agents", cx))
         .child(
             div()
-                .px_2()
-                .pb_2()
+                .py_2()
                 .text_size(ui_px(metrics::TEXT_XS))
                 .text_color(theme.text_muted)
                 .child("Cate integration lets an agent report its status, changes and prompts."),
         )
         .when(screen.agents.as_ref().is_some_and(Vec::is_empty), |page| {
-            page.child(design::inline_notice(
-                "agent-settings-none",
-                "No agent CLI was found on this computer's terminal PATH.",
-                cx,
-            ))
+            page.child(
+                design::inline_notice(
+                    "agent-settings-none",
+                    "No agent CLI was found on this computer's terminal PATH.",
+                    cx,
+                )
+                .mx_0(),
+            )
         })
-        .child(design::card(cx).children(rows))
+        .children(rows)
         .when(folder.is_none() && screen.agents.is_some(), |page| {
             page.child(
                 design::read_text(
