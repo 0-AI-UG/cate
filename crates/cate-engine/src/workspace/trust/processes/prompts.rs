@@ -40,7 +40,7 @@ pub(super) enum FileRoute {
     None,
     /// Its submit hook takes them as context with the turn.
     SubmitHook,
-    /// Its plugin asks for them, once it reported that it can.
+    /// Its plugin takes them as context with the turn.
     Plugin,
     /// It has no submit hook to take them: their paths are typed after the
     /// text.
@@ -164,21 +164,13 @@ impl Queue {
         Self {
             agent_changes: Some(agent_changes),
             file_route,
-            text_files: attachment_cwd.is_some()
-                && matches!(file_route, FileRoute::SubmitHook | FileRoute::Typed),
+            text_files: attachment_cwd.is_some() && file_route != FileRoute::None,
             attachment_checkout: attachment_cwd
                 .and_then(Path::to_str)
                 .filter(|path| valid_prompt_attachment_checkout(path))
                 .map(str::to_owned),
             ..Self::default()
         }
-    }
-
-    /// Files go with its submit, or their paths are typed until its plugin
-    /// can take them.
-    fn takes_files(&self) -> bool {
-        self.text_files
-            || (self.file_route == FileRoute::Plugin && self.attachment_checkout.is_some())
     }
 
     /// The first prompt of an agent that only just opens.
@@ -294,7 +286,7 @@ impl Queue {
                 }
                 let files = match &request.action {
                     PromptAction::EnqueueWithFiles { files, .. } => {
-                        if !self.takes_files() {
+                        if !self.text_files {
                             return Err(error(Code::InvalidRequest));
                         }
                         if !valid_prompt_files(files) {
@@ -445,20 +437,13 @@ impl Queue {
         self.sent.take()
     }
 
-    pub(super) fn set_opencode_text_files(&mut self, enabled: bool) {
-        if !enabled {
-            self.opencode_admitted = false;
-        }
-        if self.text_files != enabled
-            && let Some(revision) = self.revision.checked_add(1)
-        {
-            self.text_files = enabled;
-            self.publish_revision(revision);
-        }
+    /// The conversation its plugin admitted files to is gone.
+    pub(super) fn forget_admission(&mut self) {
+        self.opencode_admitted = false;
     }
 
     pub(super) fn confirm_opencode_attachment(&mut self, prompt: &str) -> Option<String> {
-        if !self.text_files
+        if self.file_route != FileRoute::Plugin
             || self.opencode_admitted
             || !matches!(self.delivery, Some(Delivery::Submitted { .. }))
         {
@@ -473,11 +458,6 @@ impl Queue {
         // started. Message admission alone must not advance the next prompt.
         self.opencode_admitted = true;
         Some(context)
-    }
-
-    /// Whether this agent's plugin may offer to take files.
-    pub(super) fn plugin_takes_files(&self) -> bool {
-        self.file_route == FileRoute::Plugin && self.attachment_checkout.is_some()
     }
 
     fn state(&mut self, state: PromptState) {
@@ -506,8 +486,7 @@ impl Queue {
             }
             self.unprepared = None;
             let mut text = head.text.replace("\r\n", "\n");
-            if (self.file_route == FileRoute::Typed
-                || (self.file_route == FileRoute::Plugin && !self.text_files))
+            if self.file_route == FileRoute::Typed
                 && let Some(files) = self.files.get(&head.id)
             {
                 text = format!("{text}\n\n{}", files.join("\n"));
@@ -520,7 +499,7 @@ impl Queue {
                 return;
             }
             self.unbracketed = None;
-            if unsafe_lines || (!self.takes_files() && self.files.contains_key(&head.id)) {
+            if unsafe_lines || (!self.text_files && self.files.contains_key(&head.id)) {
                 self.state(PromptState::Failed);
                 self.delivery = Some(Delivery::Failed { submitted: false });
                 return;
@@ -1213,6 +1192,26 @@ mod tests {
                 files,
             },
         )
+    }
+
+    #[test]
+    fn a_plugin_gets_the_paths_with_the_first_prompt_and_nothing_types_them() {
+        let run = cate_test_support::TestRun::new().unwrap();
+        let checkout = run.root().canonicalize().unwrap();
+        fs::write(checkout.join("photo.png"), [0xff, 0x00]).unwrap();
+        let mut queue = Queue::new(
+            watch::channel(()).0,
+            Some(&checkout),
+            FileRoute::of(AgentProvider::OpenCode, true),
+        );
+        attach(&mut queue, "Look", &["photo.png"]).unwrap();
+        queue.delivery = Some(Delivery::Submitted {
+            deadline: Instant::now() + Duration::from_secs(1),
+        });
+        let context = queue.confirm_opencode_attachment("Look").unwrap();
+        assert!(context.ends_with("photo.png"));
+        assert!(queue.started_turn(AgentProvider::OpenCode, None).is_none());
+        assert!(queue.items.is_empty() && queue.files.is_empty());
     }
 
     #[test]

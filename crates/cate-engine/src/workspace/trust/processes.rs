@@ -2009,12 +2009,9 @@ impl TrustHandle {
                         relation_panel = Some(context::Request::of(agent));
                         introduce = !agent.prompts.introduced;
                         moved = agent.moved.take();
-                        if agent.prompts.plugin_takes_files() {
-                            agent.prompts.set_opencode_text_files(true);
-                            if agent.can_receive_prompt() {
-                                reply.prompt_context =
-                                    agent.prompts.confirm_opencode_attachment(prompt);
-                            }
+                        if agent.can_receive_prompt() {
+                            reply.prompt_context =
+                                agent.prompts.confirm_opencode_attachment(prompt);
                         }
                         inner.process_activity_changed(state);
                     }
@@ -2158,7 +2155,7 @@ impl TrustHandle {
                         agent.confirm_interrupt = None;
                     }
                     if reset && provider == AgentProvider::OpenCode {
-                        agent.prompts.set_opencode_text_files(false);
+                        agent.prompts.forget_admission();
                     }
                     let pi_submit = provider == AgentProvider::Pi
                         && payload["type"] == "before_agent_start"

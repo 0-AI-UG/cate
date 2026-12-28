@@ -82,21 +82,10 @@ async fn owned_providers_advertise_and_enforce_their_native_file_context_capabil
             )
             .await;
 
-            // OpenCode's plugin reports first that it can take files.
-            let supports_files = provider != AgentProvider::OpenCode;
-            let initial =
-                check_file_capability(&mut peer, &target, &workspace, supports_files).await;
-            if provider == AgentProvider::OpenCode {
-                post_opencode_submit(&provider_root, 1, "other-session").await;
-                let other = peer.call::<agent_rpc::TerminalPrompts>(&target).await;
-                assert_eq!(other.revision, initial);
-                assert!(!other.text_files);
-                assert!(other.attachment_checkout.is_none());
-
-                post_opencode_submit(&provider_root, 2, "fixture-session").await;
-                let enabled = check_file_capability(&mut peer, &target, &workspace, true).await;
-                assert!(enabled > initial);
-            }
+            // Every agent takes files from its launch, as in Electron:
+            // OpenCode's go with its plugin's submit, the others' with their
+            // submit hook.
+            check_file_capability(&mut peer, &target, &workspace).await;
         }
         drop(peer);
         shutdown.send(()).unwrap();
@@ -104,19 +93,6 @@ async fn owned_providers_advertise_and_enforce_their_native_file_context_capabil
     })
     .await
     .expect("isolated native provider file-context matrix deadline");
-}
-
-async fn post_opencode_submit(root: &Path, event: usize, session: &str) {
-    post(
-        root,
-        event,
-        &json!({
-            "type": "cate.prompt.submit",
-            "sessionID": session,
-            "prompt": "Check the file",
-        }),
-    )
-    .await;
 }
 
 async fn post(root: &Path, event: usize, payload: &Value) {
@@ -129,19 +105,11 @@ async fn post(root: &Path, event: usize, payload: &Value) {
     wait_file(&root.join(format!("accepted-{event}"))).await;
 }
 
-async fn check_file_capability(
-    peer: &mut Peer,
-    terminal: &TerminalResource,
-    workspace: &Path,
-    supported: bool,
-) -> u64 {
+async fn check_file_capability(peer: &mut Peer, terminal: &TerminalResource, workspace: &Path) {
     let queue = peer.call::<agent_rpc::TerminalPrompts>(terminal).await;
     assert_eq!(&queue.terminal, terminal);
-    assert_eq!(queue.text_files, supported, "{:?}", terminal.session.panel);
-    assert_eq!(
-        queue.attachment_checkout.as_deref(),
-        supported.then(|| workspace.to_str().unwrap())
-    );
+    assert!(queue.text_files, "{:?}", terminal.session.panel);
+    assert_eq!(queue.attachment_checkout.as_deref(), workspace.to_str());
     assert!(queue.prompts.is_empty());
     let change = agent_rpc::TerminalPromptChange {
         terminal: terminal.clone(),
@@ -151,28 +119,7 @@ async fn check_file_capability(
             files: vec!["context.txt".into()],
         },
     };
-    if supported {
-        let receipt = peer.call::<agent_rpc::ChangeTerminalPrompt>(&change).await;
-        assert_eq!(receipt.prompts.len(), 1);
-        assert_eq!(receipt.prompts[0].files, 1);
-    } else {
-        timeout(WAIT, async {
-            loop {
-                let call = peer.send::<agent_rpc::ChangeTerminalPrompt>(&change).await;
-                match peer.reply(call).await {
-                    Reply::Error(error) if error.code == RpcErrorCode::InvalidRequest => break,
-                    Reply::Error(error) if error.code == RpcErrorCode::ResourceExhausted => {
-                        sleep(Duration::from_millis(10)).await;
-                    }
-                    reply => panic!("unsupported provider admitted an attachment: {reply:?}"),
-                }
-            }
-        })
-        .await
-        .expect("native file context rejection deadline");
-        let after = peer.call::<agent_rpc::TerminalPrompts>(terminal).await;
-        assert_eq!(after.revision, queue.revision);
-        assert!(after.prompts.is_empty());
-    }
-    queue.revision
+    let receipt = peer.call::<agent_rpc::ChangeTerminalPrompt>(&change).await;
+    assert_eq!(receipt.prompts.len(), 1);
+    assert_eq!(receipt.prompts[0].files, 1);
 }
