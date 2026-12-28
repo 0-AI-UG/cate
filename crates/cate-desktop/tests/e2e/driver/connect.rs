@@ -238,7 +238,9 @@ fn a_workspace_is_shared_with_anywhere_in_the_share_dialog() {
 fn without_a_service_share_offers_only_what_works() {
     let mut app = App::start_prepared("share-nearby", None, |root, _| {
         // Nothing here is reachable from the network.
-        fs::write(root.join("nearby-bind"), "127.0.0.1:0").unwrap();
+        let free = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let bind = free.local_addr().unwrap().to_string();
+        fs::write(root.join("nearby-bind"), bind).unwrap();
     });
     app.click("AXButton", "Share this computer");
     app.wait_element("AXButton", "Nearby");
