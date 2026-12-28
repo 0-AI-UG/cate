@@ -52,6 +52,7 @@ fn snapshot(
                 generation: page.generation,
                 state,
                 activity: None,
+                subagents: Vec::new(),
                 provider_title: None,
                 page: Some(page),
                 steps,

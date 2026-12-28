@@ -174,7 +174,8 @@ impl FileService {
                 .await
             }
             CaptureRequest::AgentFile(input) => {
-                let source = self.trust.agent_file_source(input.terminal, input.id);
+                let (terminal, id) = (input.terminal, input.id);
+                let source = self.trust.agent_file_source(terminal, id, input.subagent);
                 match source.await {
                     Ok(source) => capture.publish_bytes(move || source.read()).await,
                     Err(failure) => return Reply::Error(failure),

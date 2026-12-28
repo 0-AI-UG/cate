@@ -89,7 +89,7 @@ pub(super) fn resume_leaf(window: &ConfinedAppendWindow) -> Option<Leaf> {
     Some(Leaf::Entry(entry_id(&record["id"])?.to_owned()))
 }
 
-fn visible_message(record: &Value) -> Option<rpc::ConversationMessage> {
+pub(super) fn visible_message(record: &Value) -> Option<rpc::ConversationMessage> {
     if record["type"] != "message" {
         return None;
     }

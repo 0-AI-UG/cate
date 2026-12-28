@@ -299,6 +299,7 @@ impl AgentConversationFeed {
                         .is_some_and(|title| !cate_model::valid_agent_title(title))
                     || !valid_steps(&snapshot.steps)
                     || !valid_activity(snapshot.activity.as_ref())
+                    || !valid_subagents(&snapshot.subagents)
                     || snapshot.page.as_ref().is_some_and(|page| {
                         page.terminal != snapshot.terminal
                             || page.provider != snapshot.provider
@@ -346,6 +347,10 @@ impl AgentConversationFeed {
                     || !valid_older(delta.older.as_ref(), delta.generation)
                     || !valid_activity(delta.activity.as_ref())
                     || delta
+                        .subagents
+                        .as_ref()
+                        .is_some_and(|subagents| !valid_subagents(subagents))
+                    || delta
                         .steps
                         .as_ref()
                         .is_some_and(|steps| !valid_steps(steps))
@@ -364,6 +369,9 @@ impl AgentConversationFeed {
                 page.state = delta.state;
                 snapshot.state = delta.state;
                 snapshot.activity = delta.activity;
+                if let Some(subagents) = delta.subagents {
+                    snapshot.subagents = subagents;
+                }
                 if let Some(steps) = delta.steps {
                     snapshot.steps = steps;
                 }
@@ -515,6 +523,11 @@ fn valid_activity(activity: Option<&cate_model::AgentWork>) -> bool {
     activity.is_none_or(cate_model::AgentWork::valid)
 }
 
+fn valid_subagents(subagents: &[cate_model::AgentSubagent]) -> bool {
+    subagents.len() <= cate_model::MAX_SUBAGENTS
+        && subagents.iter().all(cate_model::AgentSubagent::valid)
+}
+
 fn valid_steps(steps: &[cate_model::AgentStep]) -> bool {
     steps.len() <= rpc::MAX_CONVERSATION_STEPS && steps.iter().all(cate_model::AgentStep::valid)
 }
@@ -597,6 +610,7 @@ mod tests {
                 provider: AgentProvider::Codex,
                 state: AgentStatus::Running,
                 activity: None,
+                subagents: Vec::new(),
                 generation: 1,
                 provider_title: None,
                 page: Some(page(&["current", "reply"], Some(before))),
@@ -627,6 +641,7 @@ mod tests {
                 generation: 1,
                 state: AgentStatus::Running,
                 activity: None,
+                subagents: None,
                 drop_front: 0,
                 retain: 2,
                 append: vec![],
@@ -674,6 +689,7 @@ mod tests {
                     generation: 1,
                     state: AgentStatus::Idle,
                     activity: None,
+                    subagents: None,
                     drop_front: 0,
                     retain: 1,
                     append: vec![message("reply continued"), message("done")],
@@ -700,6 +716,7 @@ mod tests {
                     generation: 1,
                     state: AgentStatus::Idle,
                     activity: None,
+                    subagents: None,
                     drop_front: 0,
                     retain: 1,
                     append: vec![],
@@ -903,6 +920,7 @@ mod tests {
                 generation: 1,
                 state: AgentStatus::Running,
                 activity: None,
+                subagents: None,
                 drop_front,
                 retain: 1,
                 append: vec![message(appended)],

@@ -1,13 +1,13 @@
 use super::{
     Code, ConfinedAppendPin, ConfinedDirectory, HEADER_BYTES, MESSAGE_BYTES, PAGE_BYTES, ReadPlan,
     RpcError, Source, TranscriptProof, TranscriptStamp, Value, WindowPage, error, files,
-    normalize_title, rpc, sha256_hex, stream::utc_millis,
+    normalize_title, rpc, sha256_hex, stream::utc_millis, subagents,
 };
 use crate::{
     UsageScanBatch,
     agent_usage::{OpenCodeUsageScan, opencode_database as database},
 };
-use cate_model::valid_file_id;
+use cate_model::{AgentSubagent, valid_file_id};
 use cate_protocol::file_rpc::MAX_AGENT_IMAGE_BYTES;
 use rpc::{ConversationMessage, ConversationRole, ConversationTraversal as Traversal};
 use rusqlite::{Connection, OptionalExtension, PrepFlags, Row, params};
@@ -193,6 +193,57 @@ fn legacy_images(db: &Connection, session: &str, id: &str) -> rusqlite::Result<V
     Ok(images)
 }
 
+/// The sessions this one started. One ended when its last message is an
+/// answer that asks for no more tools.
+pub(super) fn subagents(
+    directory: &ConfinedDirectory,
+    plan: &ReadPlan,
+) -> Result<Vec<AgentSubagent>, RpcError> {
+    let file = &plan.source.relative;
+    let initial = database::stamp(directory, file)?;
+    let checkpointed = database::checkpointed(directory, file, initial)?;
+    let db =
+        database::connect(&plan.root.join(file), checkpointed).map_err(database::query_error)?;
+    let query = || -> rusqlite::Result<Vec<AgentSubagent>> {
+        let mut last = db.prepare_with_flags(
+            "SELECT CASE WHEN octet_length(data) <= ?2 THEN data END FROM message
+             WHERE session_id = ?1 ORDER BY id DESC LIMIT 1",
+            PrepFlags::SQLITE_PREPARE_NO_VTAB,
+        )?;
+        let mut children = db.prepare_with_flags(
+            "SELECT id, substr(title, 1, 400), substr(agent, 1, 400), time_created
+             FROM session WHERE parent_id = ?1 ORDER BY time_created DESC, id DESC LIMIT ?2",
+            PrepFlags::SQLITE_PREPARE_NO_VTAB,
+        )?;
+        let limit = subagents::MAX_SUBAGENTS as i64;
+        let mut rows = children.query(params![plan.source.session, limit])?;
+        let mut agents = Vec::new();
+        while let Some(row) = rows.next()? {
+            let id: String = row.get(0)?;
+            let message = last
+                .query_one(params![id, ROW_BYTES], |row| row_json(row, 0))
+                .optional()?
+                .flatten()
+                .unwrap_or_default();
+            let kind: Option<String> = row.get(2).unwrap_or_default();
+            agents.push(AgentSubagent {
+                title: subagents::title(
+                    &row.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                    "Agent",
+                ),
+                kind: kind.map(|kind| subagents::title(&kind, "Agent")),
+                started_at: utc_millis(row.get::<_, i64>(3)? as f64).unwrap_or_default(),
+                finished: message["role"] == "assistant"
+                    && !message["time"]["completed"].is_null()
+                    && message["finish"] != "tool-calls",
+                id,
+            });
+        }
+        Ok(agents)
+    };
+    query().map_err(database::query_error)
+}
+
 pub(super) fn read(
     directory: &ConfinedDirectory,
     plan: &ReadPlan,
@@ -216,10 +267,10 @@ pub(super) fn read(
         .ok_or_else(|| error(Code::Gone, "OpenCode workspace path is unavailable"))?;
     let bound = tx
         .prepare_with_flags(
-            "SELECT 1 FROM session WHERE id = ?1 AND directory = ?2 AND parent_id IS NULL",
+            "SELECT 1 FROM session WHERE id = ?1 AND directory = ?2 AND parent_id IS ?3",
             PrepFlags::SQLITE_PREPARE_NO_VTAB,
         )
-        .and_then(|mut stmt| stmt.exists(params![session, workspace]))
+        .and_then(|mut stmt| stmt.exists(params![session, workspace, plan.parent]))
         .map_err(database::query_error)?;
     if !bound {
         return Err(error(
@@ -525,6 +576,7 @@ mod tests {
                 root,
                 checkout: workspace.clone(),
                 workspace,
+                parent: None,
                 generation: transcript.generation,
                 source: transcript.source.unwrap(),
                 cursor_key: [0; 32],

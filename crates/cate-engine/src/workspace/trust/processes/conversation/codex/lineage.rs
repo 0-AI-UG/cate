@@ -740,6 +740,7 @@ mod tests {
                 root,
                 checkout: workspace.clone(),
                 workspace,
+                parent: None,
                 generation: 1,
                 source,
                 cursor_key: [0; 32],

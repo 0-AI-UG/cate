@@ -1,5 +1,5 @@
 use crate::external_api::TerminalResource;
-use cate_model::{AgentProvider, AgentStatus, AgentStep, AgentWork};
+use cate_model::{AgentProvider, AgentStatus, AgentStep, AgentSubagent, AgentWork};
 use serde::{Deserialize, Serialize};
 
 pub const MAX_CONVERSATION_MESSAGES: usize = 32;
@@ -36,6 +36,15 @@ pub enum ConversationTraversal {
 pub struct ConversationRequest {
     pub terminal: TerminalResource,
     pub older_than: Option<ConversationCursor>,
+}
+
+/// The chat of an agent this one started: its latest messages, without older
+/// pages.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SubagentConversationRequest {
+    pub terminal: TerminalResource,
+    pub id: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -97,6 +106,9 @@ pub struct ConversationSnapshot {
     /// When the runtime began keeping steps for this agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub steps_since: Option<String>,
+    /// The agents it started, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subagents: Vec<AgentSubagent>,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -114,6 +126,9 @@ pub struct ConversationDelta {
     /// The whole step list when it changed (compatibility 208).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub steps: Option<Vec<AgentStep>>,
+    /// The whole list of subagents when it changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subagents: Option<Vec<AgentSubagent>>,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]

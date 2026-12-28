@@ -257,10 +257,19 @@ pub struct AgentFileRequest {
     pub terminal: crate::external_api::TerminalResource,
     /// From a message's files or a step's file.
     pub id: String,
+    /// The subagent whose chat shows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subagent: Option<String>,
 }
 impl AgentFileRequest {
     pub fn valid(&self) -> bool {
-        self.read != 0 && self.terminal.valid() && cate_model::valid_file_id(&self.id)
+        self.read != 0
+            && self.terminal.valid()
+            && cate_model::valid_file_id(&self.id)
+            && self
+                .subagent
+                .as_deref()
+                .is_none_or(cate_model::valid_file_id)
     }
 }
 pub const MAX_AGENT_IMAGE_BYTES: u32 = 20 * 1024 * 1024;

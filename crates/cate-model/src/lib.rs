@@ -5,10 +5,11 @@ pub const PRODUCT_VERSION: &str = env!("CARGO_PKG_VERSION");
 mod agents;
 pub use agents::{
     AgentActivity, AgentApprovalMode, AgentHookEvent, AgentHookKind, AgentHookMode, AgentHookTool,
-    AgentProvider, AgentProviderDefinition, AgentStatus, AgentStep, AgentToolCall, AgentWork,
-    MAX_FAILURE_CHARS, MAX_FILE_ID_BYTES, MAX_STEP_SUBJECT_CHARS, PERMISSION_DETAIL_CHARS,
-    RecordedAgent, agent_step_of_hook, agent_tool_call, agents_off, normalize_agent_hook,
-    preview_type_of, tool_name, valid_file_id, with_agent_hook_mode,
+    AgentProvider, AgentProviderDefinition, AgentStatus, AgentStep, AgentSubagent, AgentToolCall,
+    AgentWork, MAX_FAILURE_CHARS, MAX_FILE_ID_BYTES, MAX_STEP_SUBJECT_CHARS,
+    MAX_SUBAGENT_TITLE_CHARS, MAX_SUBAGENTS, PERMISSION_DETAIL_CHARS, RecordedAgent,
+    agent_step_of_hook, agent_tool_call, agents_off, normalize_agent_hook, preview_type_of,
+    tool_name, valid_file_id, with_agent_hook_mode,
 };
 
 mod document;

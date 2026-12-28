@@ -2,6 +2,7 @@ mod activity;
 mod hooks;
 mod registry;
 mod steps;
+mod subagents;
 mod tool_calls;
 
 pub use activity::{
@@ -17,4 +18,5 @@ pub use steps::{
     AgentStep, MAX_FILE_ID_BYTES, MAX_STEP_SUBJECT_CHARS, agent_step_of_hook, preview_type_of,
     tool_name, valid_file_id,
 };
+pub use subagents::{AgentSubagent, MAX_SUBAGENT_TITLE_CHARS, MAX_SUBAGENTS};
 pub use tool_calls::{AgentToolCall, agent_tool_call};

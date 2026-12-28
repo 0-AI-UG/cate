@@ -21,6 +21,7 @@ crate::rpc::methods! {
     ChangeTerminalPrompt, CHANGE_TERMINAL_PROMPT, "agent.changeTerminalPrompt", TerminalPromptChange => TerminalPromptQueue, Workspace, 5000;
     Interrupt, INTERRUPT, "agent.interrupt", crate::external_api::TerminalResource => (), Workspace, 5000;
     Conversation, CONVERSATION, "agent.conversation", ConversationRequest => ConversationPage, Workspace, 5000;
+    SubagentConversation, SUBAGENT_CONVERSATION, "agent.subagentConversation", SubagentConversationRequest => ConversationPage, Workspace, 5000;
     PollConversation, POLL_CONVERSATION, "agent.pollConversation", ConversationPoll => ConversationUpdate, Workspace, 30000;
     LiveUsage, LIVE_USAGE, "agent.liveUsage", TerminalResource => LiveUsageSnapshot, Workspace, 5000;
     HistoricalUsage, HISTORICAL_USAGE, "agent.historicalUsage", HistoricalUsageRequest => HistoricalUsageReply, Workspace, 10000;

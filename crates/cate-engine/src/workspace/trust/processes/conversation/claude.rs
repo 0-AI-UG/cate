@@ -510,6 +510,63 @@ fn interrupt_record(line: &[u8], session: &str) -> bool {
             .any(|text| text.trim_start().starts_with(INTERRUPT_MARKER))
 }
 
+/// What a subagent said: its file holds only records of its own.
+pub(super) fn subagent_messages(records: &[Value], session: &str) -> Vec<ConversationMessage> {
+    let mut messages: Vec<ConversationMessage> = Vec::new();
+    let mut answering: Option<&str> = None;
+    for record in records {
+        if record["sessionId"] != session || record["isSidechain"] != true {
+            continue;
+        }
+        let Some(kind) = record["type"].as_str() else {
+            continue;
+        };
+        let Some(message) = visible_message(record, kind) else {
+            if kind == "user" {
+                answering = None;
+            }
+            continue;
+        };
+        // The text blocks of one answer come in records of their own.
+        let id = (kind == "assistant")
+            .then(|| record["message"]["id"].as_str())
+            .flatten();
+        match messages.last_mut() {
+            Some(last) if id.is_some() && id == answering => {
+                let room = MESSAGE_BYTES.saturating_sub(last.text.len() + 2);
+                let end = message.text.floor_char_boundary(room);
+                last.text.push_str("\n\n");
+                last.text.push_str(&message.text[..end]);
+                last.truncated |= message.truncated || end < message.text.len();
+            }
+            _ => messages.push(message),
+        }
+        answering = id;
+    }
+    messages
+}
+
+/// A subagent ended: its last message is a final answer, or the note of its
+/// interruption.
+pub(super) fn subagent_finished(records: &[Value]) -> bool {
+    records
+        .iter()
+        .rev()
+        .find(|record| matches!(record["type"].as_str(), Some("user" | "assistant")))
+        .is_some_and(|record| {
+            if record["type"] == "assistant" {
+                return record["message"]["stop_reason"] == "end_turn"
+                    || record["isApiErrorMessage"] == true;
+            }
+            let content = &record["message"]["content"];
+            content
+                .as_str()
+                .into_iter()
+                .chain(text_parts(content))
+                .any(|text| text.trim_start().starts_with(INTERRUPT_MARKER))
+        })
+}
+
 pub(super) fn read_window(
     window: &ConfinedAppendWindow,
     session: &str,

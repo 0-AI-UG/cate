@@ -17,6 +17,8 @@ type Steps = (
     super::SharedFiles,
 );
 const FILE_CHECK: Duration = Duration::from_millis(400);
+/// Legacy `SUBAGENTS_MS`.
+const SUBAGENT_CHECK: Duration = Duration::from_secs(1);
 /// Legacy `END_MS`: how long a turn's end waits for its reply to show.
 const TURN_END_GRACE: Duration = Duration::from_millis(1500);
 
@@ -125,6 +127,9 @@ struct Observation {
     content: ObservedContent,
     steps: Arc<Vec<cate_model::AgentStep>>,
     steps_since: String,
+    subagents: Arc<Vec<cate_model::AgentSubagent>>,
+    /// When the subagents were last looked for.
+    looked: Option<Instant>,
 }
 
 #[derive(Clone, Default)]
@@ -144,6 +149,7 @@ struct ObservedFile {
 impl Observation {
     fn snapshot(&self) -> rpc::ConversationSnapshot {
         rpc::ConversationSnapshot {
+            subagents: self.subagents.as_ref().clone(),
             terminal: self.plan.terminal.clone(),
             provider: self.plan.provider,
             generation: self.plan.generation,
@@ -206,6 +212,7 @@ impl Observation {
             return None;
         }
         Some(rpc::ConversationDelta {
+            subagents: (old.subagents != new.subagents).then(|| new.subagents.as_ref().clone()),
             terminal: self.plan.terminal.clone(),
             generation: self.plan.generation,
             state: self.state,
@@ -430,6 +437,8 @@ impl TrustHandle {
                 steps,
                 steps_since,
                 activity,
+                subagents: Arc::default(),
+                looked: None,
             });
         };
         let cached = previous
@@ -475,7 +484,28 @@ impl TrustHandle {
                 Arc::make_mut(&mut file.page).messages = messages;
             }
         }
+        let previous = previous.filter(|previous| previous.plan == current);
+        let mut subagents = previous.map(|p| p.subagents.clone()).unwrap_or_default();
+        let mut looked = previous.and_then(|p| p.looked);
+        if looked.is_none_or(|at| at.elapsed() >= SUBAGENT_CHECK)
+            && let Some(read) = current.read.clone()
+            && let Ok(permit) = self.inner.conversation_readers.clone().try_acquire_owned()
+        {
+            let found = tokio::task::spawn_blocking(move || {
+                let _permit = permit;
+                super::subagents::list(&read)
+            })
+            .await
+            .map_err(|_| error(Code::Internal, "transcript read failed"))?;
+            // A store that is being written is looked at again.
+            if let Ok(found) = found {
+                subagents = Arc::new(found);
+            }
+            looked = Some(Instant::now());
+        }
         Ok(Observation {
+            subagents,
+            looked,
             plan: current,
             state,
             content,
