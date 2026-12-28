@@ -20,10 +20,11 @@ use gpui_kit::{
     relative,
 };
 use std::{
+    collections::BTreeMap,
     fs, io,
     os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, Weak},
     time::Duration,
 };
 use tokio::{
@@ -60,6 +61,55 @@ pub(super) struct Scope {
     client: SshAskpassClient,
     stop: oneshot::Sender<()>,
     owner: JoinHandle<io::Result<()>>,
+    /// The window that reached the computer last shows its prompts.
+    window: Arc<Mutex<watch::Sender<Snapshot>>>,
+}
+
+/// One scope per computer, shared by every window and workspace that uses
+/// it, so its password is asked once. It closes with its last user.
+#[derive(Clone)]
+pub(super) struct Prompts {
+    root: PathBuf,
+    open: Arc<Mutex<BTreeMap<String, Weak<Scope>>>>,
+}
+
+impl From<PathBuf> for Prompts {
+    fn from(root: PathBuf) -> Self {
+        Self {
+            root,
+            open: Arc::default(),
+        }
+    }
+}
+
+impl Prompts {
+    pub fn scope(
+        &self,
+        helper: PathBuf,
+        launcher: PathBuf,
+        target: SshTarget,
+        updates: watch::Sender<Snapshot>,
+    ) -> io::Result<Arc<Scope>> {
+        let computer = target.format_command()?;
+        let mut open = self.open.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(scope) = open.get(&computer).and_then(Weak::upgrade) {
+            *scope.window.lock().unwrap_or_else(|p| p.into_inner()) = updates;
+            return Ok(scope);
+        }
+        let scope = Arc::new(Scope::bind(&self.root, helper, launcher, target, updates)?);
+        open.retain(|_, scope| scope.strong_count() > 0);
+        open.insert(computer, Arc::downgrade(&scope));
+        Ok(scope)
+    }
+}
+
+/// Gives up one use of a scope; the last one closes the SSH connection.
+pub(super) async fn release(scope: Arc<Scope>) {
+    if let Some(scope) = Arc::into_inner(scope)
+        && let Err(error) = scope.close().await
+    {
+        eprintln!("Closing the SSH prompt scope: {error}");
+    }
 }
 
 struct SocketDirectory(PathBuf);
@@ -93,6 +143,9 @@ impl Scope {
         let port = SshAskpass::bind(directory.0.join("prompt"), helper, target)?;
         let client = port.client();
         let (stop, mut closing) = oneshot::channel();
+        let window = Arc::new(Mutex::new(updates));
+        let shown_in = Arc::clone(&window);
+        let current = move || shown_in.lock().unwrap_or_else(|p| p.into_inner()).clone();
         let owner = tokio::spawn(async move {
             loop {
                 let mut prompt = tokio::select! {
@@ -116,6 +169,7 @@ impl Scope {
                     kind: prompt.kind(),
                     pending: Mutex::new(Some(pending)),
                 });
+                let updates = current();
                 updates.send_modify(|snapshot| snapshot.ssh_prompt = Some(displayed));
                 let response = tokio::select! {
                     biased;
@@ -130,7 +184,7 @@ impl Scope {
                         .await;
                 }
             }
-            updates.send_modify(|snapshot| snapshot.ssh_prompt = None);
+            current().send_modify(|snapshot| snapshot.ssh_prompt = None);
             let result = port
                 .close(&launcher, Instant::now() + Duration::from_secs(2))
                 .await;
@@ -141,6 +195,7 @@ impl Scope {
             client,
             stop,
             owner,
+            window,
         })
     }
 

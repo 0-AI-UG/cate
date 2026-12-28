@@ -9,12 +9,12 @@ use tokio::sync::oneshot;
 pub(super) struct KeptWorkspaces {
     open: OpenWorkspaces,
     /// The SSH prompts a kept machine workspace reconnects with.
-    scopes: Vec<(DesktopWorkspace, ssh_prompt::Scope)>,
+    scopes: Vec<(DesktopWorkspace, Arc<ssh_prompt::Scope>)>,
 }
 
 pub(super) struct KeptSelection {
     pub connection: DesktopWorkspaceConnection,
-    pub scope: Option<ssh_prompt::Scope>,
+    pub scope: Option<Arc<ssh_prompt::Scope>>,
     pub shown: oneshot::Sender<bool>,
     pub activity: Option<Arc<cate_desktop::AgentNotificationSnapshot>>,
 }
@@ -148,7 +148,7 @@ impl KeptWorkspaces {
     pub async fn keep(
         &mut self,
         connection: DesktopWorkspaceConnection,
-        scope: Option<ssh_prompt::Scope>,
+        scope: Option<Arc<ssh_prompt::Scope>>,
     ) -> io::Result<()> {
         let workspace = connection.location();
         let kept = Box::pin(self.open.keep(connection)).await;
@@ -190,9 +190,7 @@ impl KeptWorkspaces {
             .partition(|(workspace, _)| self.open.contains(workspace));
         self.scopes = used;
         for (_, scope) in unused {
-            if let Err(error) = scope.close().await {
-                eprintln!("Closing the SSH prompt scope: {error}");
-            }
+            ssh_prompt::release(scope).await;
         }
     }
 

@@ -63,7 +63,7 @@ where
                 editor_generation: 0,
                 ssh_launcher: run.root().join("unused-ssh"),
                 ssh_helper: std::env::current_exe().unwrap(),
-                ssh_prompt_root: run.root().to_owned(),
+                ssh_prompts: run.root().to_owned().into(),
                 ssh_scope: None,
                 ssh_releases: None,
                 computer: Default::default(),

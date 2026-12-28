@@ -111,7 +111,7 @@ async fn a_close_answers_for_the_last_typed_text_and_refuses_newer_text() {
             editor_generation: 0,
             ssh_launcher: PathBuf::from("/usr/bin/ssh"),
             ssh_helper: std::env::current_exe().unwrap(),
-            ssh_prompt_root: fixture.root().to_owned(),
+            ssh_prompts: fixture.root().to_owned().into(),
             ssh_scope: None,
             ssh_releases: None,
             computer: Default::default(),

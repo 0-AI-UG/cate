@@ -8,6 +8,7 @@ use super::{
     BrowserUpdate, CanvasDemand, EditorDrafts, Owner, PresenceInput, Request, Screen, Snapshot,
     settings,
 };
+use crate::native_ui::ssh_prompt;
 use crate::native_ui::{file_export::FileExports, unresponsive::OpenWindows};
 use cate_desktop::{DesktopDevice, DesktopSshReleaseConfig, DesktopWorkspaces, DeviceLook};
 use cate_protocol::terminal_rpc::LaunchPalette;
@@ -115,7 +116,7 @@ impl WindowOpener {
 pub(super) struct DriverShared {
     pub ssh_launcher: PathBuf,
     pub ssh_helper: PathBuf,
-    pub ssh_prompt_root: PathBuf,
+    pub ssh_prompts: ssh_prompt::Prompts,
     pub closing: watch::Receiver<bool>,
     pub quit_blockers: super::super::quit_blockers::QuitBlockers,
 }
@@ -130,7 +131,7 @@ impl DriverShared {
             editor_generation: 0,
             ssh_launcher: self.ssh_launcher.clone(),
             ssh_helper: self.ssh_helper.clone(),
-            ssh_prompt_root: self.ssh_prompt_root.clone(),
+            ssh_prompts: self.ssh_prompts.clone(),
             ssh_scope: None,
             ssh_releases: None,
             computer: Default::default(),
@@ -502,7 +503,7 @@ mod tests {
             let shared = DriverShared {
                 ssh_launcher: PathBuf::from("/usr/bin/ssh"),
                 ssh_helper: std::env::current_exe().unwrap(),
-                ssh_prompt_root: fixture.root().to_owned(),
+                ssh_prompts: fixture.root().to_owned().into(),
                 closing,
                 quit_blockers: Default::default(),
             };
@@ -627,7 +628,7 @@ mod tests {
             let shared = DriverShared {
                 ssh_launcher: PathBuf::from("/usr/bin/ssh"),
                 ssh_helper: std::env::current_exe().unwrap(),
-                ssh_prompt_root: fixture.root().to_owned(),
+                ssh_prompts: fixture.root().to_owned().into(),
                 closing,
                 quit_blockers: Default::default(),
             };

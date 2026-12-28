@@ -44,7 +44,7 @@ async fn closing_the_window_worker_preserves_the_frame_and_replays_its_workspace
             editor_generation: 0,
             ssh_launcher: "/usr/bin/ssh".into(),
             ssh_helper: std::env::current_exe().unwrap(),
-            ssh_prompt_root: fixture.root().to_owned(),
+            ssh_prompts: fixture.root().to_owned().into(),
             ssh_scope: None,
             ssh_releases: None,
             computer: Default::default(),

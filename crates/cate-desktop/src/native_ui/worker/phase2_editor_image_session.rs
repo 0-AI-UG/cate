@@ -50,7 +50,7 @@ async fn native_editor_buffers_markdown_and_previews_png_without_a_text_buffer()
                 editor_generation: 0,
                 ssh_launcher: "/usr/bin/ssh".into(),
                 ssh_helper: std::env::current_exe().unwrap(),
-                ssh_prompt_root: fixture.root().to_owned(),
+                ssh_prompts: fixture.root().to_owned().into(),
                 ssh_scope: None,
                 ssh_releases: None,
                 computer: Default::default(),

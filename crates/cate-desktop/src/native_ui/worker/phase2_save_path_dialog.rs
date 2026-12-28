@@ -53,7 +53,7 @@ async fn save_as_uses_the_admitted_source_and_never_writes_a_cancelled_or_escapi
             editor_generation: 0,
             ssh_launcher: fixture.root().join("unused-ssh"),
             ssh_helper: std::env::current_exe().unwrap(),
-            ssh_prompt_root: fixture.root().to_owned(),
+            ssh_prompts: fixture.root().to_owned().into(),
             ssh_scope: None,
             ssh_releases: None,
             computer: Default::default(),
