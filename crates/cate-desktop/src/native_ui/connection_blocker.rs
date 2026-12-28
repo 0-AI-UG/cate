@@ -176,22 +176,21 @@ impl WorkspacesView {
             Status {
                 title: "Could not start".into(),
                 message: Some("Cate did not start.".into()),
-                actions: vec![
-                    StatusAction::new(
-                        "workspace-restore-engine",
-                        "Try again",
-                        move |view, _, cx| {
-                            view.request(
-                                Request::RecoverEngine {
-                                    folder: restoring.clone(),
-                                    prompt: prompt.clone(),
-                                },
-                                cx,
-                            )
-                        },
-                    ),
-                    self.close_workspace_action(folder),
-                ],
+                actions: std::iter::once(StatusAction::new(
+                    "workspace-restore-engine",
+                    "Try again",
+                    move |view, _, cx| {
+                        view.request(
+                            Request::RecoverEngine {
+                                folder: restoring.clone(),
+                                prompt: prompt.clone(),
+                            },
+                            cx,
+                        )
+                    },
+                ))
+                .chain(self.close_unlisted_action(folder))
+                .collect(),
                 ..Status::default()
             }
         } else if let Some(problem) = connection_problem.as_deref() {
@@ -242,7 +241,7 @@ impl WorkspacesView {
             details: view.detail,
             busy: compact,
             compact,
-            actions: self.retry_or_close(folder),
+            actions: self.retry_only(folder),
             ..Status::default()
         })
     }
@@ -256,7 +255,7 @@ impl WorkspacesView {
         retry: StatusAction,
     ) -> Status {
         let view = connection_problem::describe(problem, folder);
-        let close = self.close_workspace_action(folder);
+        let close = self.close_unlisted_action(folder);
         let mut status = Status {
             title: view.title.into(),
             message: Some(view.message),
@@ -296,12 +295,12 @@ impl WorkspacesView {
                         move |view, _, cx| view.request(Request::OpenRunning(running.clone()), cx),
                     )
                 });
-                [Some(stop), open, Some(close)]
+                [Some(stop), open, Some(self.remove_action(folder))]
                     .into_iter()
                     .flatten()
                     .collect()
             }
-            ConnectionProblem::FolderMissing { .. } => vec![close, retry],
+            ConnectionProblem::FolderMissing { .. } => vec![self.remove_action(folder), retry],
             ConnectionProblem::Failed {
                 reason: ConnectionFailure::Denied,
                 ..
@@ -311,9 +310,9 @@ impl WorkspacesView {
                     "Pair again\u{2026}",
                     |view, _, cx| view.pair_again(cx),
                 );
-                vec![pair, close]
+                [Some(pair), close].into_iter().flatten().collect()
             }
-            _ => vec![retry, close],
+            _ => [Some(retry), close].into_iter().flatten().collect(),
         };
         status
     }
@@ -339,16 +338,17 @@ impl WorkspacesView {
         self.open_connect(request, cx);
     }
 
-    fn retry_or_close(&self, folder: &DesktopWorkspace) -> Vec<StatusAction> {
+    fn retry_only(&self, folder: &DesktopWorkspace) -> Vec<StatusAction> {
         let retry = folder.clone();
-        vec![
-            StatusAction::new(
-                "workspace-retry-connection",
-                "Try again",
-                move |view, _, cx| view.request(Request::RetryConnection(retry.clone()), cx),
-            ),
-            self.close_workspace_action(folder),
-        ]
+        let retry = StatusAction::new(
+            "workspace-retry-connection",
+            "Try again",
+            move |view, _, cx| view.request(Request::RetryConnection(retry.clone()), cx),
+        );
+        [Some(retry), self.close_unlisted_action(folder)]
+            .into_iter()
+            .flatten()
+            .collect()
     }
 
     /// Keeps the keyboard out of the covered workspace, and gives it back.
@@ -493,22 +493,26 @@ impl WorkspacesView {
         })
     }
 
-    /// Close Workspace (legacy `closeWorkspace`): a listed workspace leaves
-    /// the list, and a shown one gives way to its nearest neighbour; one
-    /// never listed just stops opening.
-    pub(super) fn close_workspace_action(&self, folder: &DesktopWorkspace) -> StatusAction {
-        let folder = folder.clone();
-        StatusAction::new(
-            "close-workspace",
-            "Close Workspace",
-            move |view, window, cx| {
-                if !view.snapshot.history.listed.contains(&folder) {
-                    view.request(Request::Back, cx);
-                    return;
-                }
-                view.close_workspaces(vec![folder.clone()], window, cx);
-            },
-        )
+    /// Only for a folder that never made it onto the list: its card is left
+    /// this way. A listed workspace stays, whatever troubles its computer.
+    pub(super) fn close_unlisted_action(&self, folder: &DesktopWorkspace) -> Option<StatusAction> {
+        (!self.snapshot.history.listed.contains(folder)).then(|| {
+            StatusAction::new("close-workspace", "Close Workspace", |view, _, cx| {
+                view.request(Request::Back, cx)
+            })
+        })
+    }
+
+    /// For a workspace whose own folder is the trouble.
+    fn remove_action(&self, folder: &DesktopWorkspace) -> StatusAction {
+        let removed = folder.clone();
+        self.close_unlisted_action(folder).unwrap_or_else(|| {
+            StatusAction::new(
+                "remove-workspace",
+                "Remove Workspace\u{2026}",
+                move |view, window, cx| view.remove_workspaces(vec![removed.clone()], window, cx),
+            )
+        })
     }
 }
 

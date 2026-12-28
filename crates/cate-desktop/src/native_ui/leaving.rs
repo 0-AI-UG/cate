@@ -90,45 +90,6 @@ impl WorkspacesView {
             _ => None,
         }
     }
-
-    /// Closes workspaces: this window leaves them, after asking when work
-    /// would end, and they go from the sidebar. When the shown one closes,
-    /// its nearest neighbour left in the list shows next.
-    pub(super) fn close_workspaces(
-        &mut self,
-        closing: Vec<DesktopWorkspace>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let (answer, stopping) = oneshot::channel();
-        self.request(
-            Request::AskLeaving {
-                workspaces: Some(closing.clone()),
-                answer,
-            },
-            cx,
-        );
-        cx.spawn_in(window, async move |view, cx| {
-            let stopping = stopping.await.unwrap_or_default();
-            if confirm(&view, &stopping, cx).await {
-                let _ = view.update(cx, |view, cx| {
-                    let next = view.shown_workspace().and_then(|shown| {
-                        next_after_close(&view.snapshot.history.listed, shown, &closing)
-                    });
-                    let remove = false;
-                    view.request(
-                        Request::CloseWorkspaces {
-                            closing,
-                            next,
-                            remove,
-                        },
-                        cx,
-                    );
-                });
-            }
-        })
-        .detach();
-    }
 }
 
 impl WorkspacesView {

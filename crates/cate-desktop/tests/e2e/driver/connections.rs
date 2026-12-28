@@ -34,7 +34,6 @@ fn a_dropped_workspace_cannot_be_used_until_it_is_back_and_says_so_in_one_line()
     app.wait_element("AXStaticText", "Last connected just now.");
     // One quiet line, with what helps.
     app.wait_element("AXButton", "Try again");
-    app.wait_element("AXButton", "Close Workspace");
 
     // Neither the keyboard nor the pointer reaches the Editor.
     app.text("lost");
@@ -182,7 +181,6 @@ fn a_paired_workspace_that_lost_its_pairing_asks_for_a_new_code() {
     app.press_at(MouseButton::Left, row.center());
     app.wait_element("AXGroup", "Not paired");
     app.wait_element("AXStaticText", "Pair again with a new code.");
-    app.wait_element("AXButton", "Close Workspace");
     app.click("AXButton", "Pair again\u{2026}");
     app.wait_element("AXTextField", "Pairing code");
 }
@@ -253,7 +251,7 @@ fn a_newer_runtime_asks_for_a_cate_update() {
 }
 
 #[test]
-fn a_folder_that_is_gone_offers_to_close_it() {
+fn a_folder_that_is_gone_offers_to_remove_it() {
     let mut app = App::start("folder-gone", &[], None);
     // Listed on the computer, then moved away.
     let gone = app.fixture.root().join("bakery");
@@ -267,8 +265,8 @@ fn a_folder_that_is_gone_offers_to_close_it() {
     });
     app.press_at(MouseButton::Left, row.center());
     app.wait_element("AXGroup", "Folder not found");
-    // Closing is the first answer here.
-    app.key("enter");
+    app.click("AXButton", "Remove Workspace\u{2026}");
+    app.click("AXButton", "Remove");
     app.wait_gone("AXGroup", "Folder not found");
 }
 
@@ -303,7 +301,7 @@ fn open_inner(app: &mut App) {
 #[test]
 fn a_folder_inside_a_running_workspace_opens_that_one_or_stops_it() {
     let mut app = refused_inner_folder("overlap-stop");
-    app.wait_element("AXButton", "Close Workspace");
+    app.wait_element("AXButton", "Remove Workspace\u{2026}");
     app.click("AXButton", "Open project");
     app.wait_workspace();
 

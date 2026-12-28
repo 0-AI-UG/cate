@@ -168,14 +168,13 @@ impl WorkspacesView {
                 Status {
                     title: "Workspace stopped".into(),
                     message: Some("It runs again when opened on its computer.".into()),
-                    actions: vec![
-                        StatusAction::new(
-                            "retry-workspace-open",
-                            "Try again",
-                            move |view, _, cx| view.request(Request::OpenSaved(reopen.clone()), cx),
-                        ),
-                        self.close_workspace_action(folder),
-                    ],
+                    actions: std::iter::once(StatusAction::new(
+                        "retry-workspace-open",
+                        "Try again",
+                        move |view, _, cx| view.request(Request::OpenSaved(reopen.clone()), cx),
+                    ))
+                    .chain(self.close_unlisted_action(folder))
+                    .collect(),
                     ..Status::default()
                 }
             }
