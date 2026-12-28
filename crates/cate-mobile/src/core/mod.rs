@@ -15,6 +15,7 @@ mod map;
 mod map_ops;
 mod panel_ops;
 mod panels;
+mod prompts;
 mod review;
 mod session;
 mod skills;
@@ -492,6 +493,75 @@ impl App {
                 self.change_panels(call.id, &pick.workspace_id, action);
                 return Ok(true);
             }
+            "agents.send" => {
+                let send: prompts::Send = parse(method, params)?;
+                let asked = self.answering(&send.workspace_id, &send.panel_id)?;
+                self.answer_later(call.id, async {
+                    prompts::send(asked.0, asked.1, send).await
+                });
+                return Ok(true);
+            }
+            "agents.withdraw" => {
+                let withdraw: prompts::Withdraw = parse(method, params)?;
+                let asked = self.answering(&withdraw.workspace_id, &withdraw.panel_id);
+                match asked {
+                    Ok(asked) => self.answer_later(call.id, async {
+                        prompts::withdraw(asked.0, asked.1, withdraw).await
+                    }),
+                    // Nothing was taken back.
+                    Err(_) => self.answer_later(call.id, async { Value::Null }),
+                }
+                return Ok(true);
+            }
+            "agents.interrupt" => {
+                let one: Panel = parse(method, params)?;
+                match self.answering(&one.workspace_id, &one.panel_id) {
+                    Ok(asked) => self.answer_later(call.id, prompts::interrupt(asked.0, asked.1)),
+                    Err(message) => self.answer_later(call.id, async move {
+                        json!({ "ok": false, "message": message })
+                    }),
+                }
+                return Ok(true);
+            }
+            "agents.attach" => {
+                let attach: prompts::Attach = parse(method, params)?;
+                let workspace = self.workspaces.ask(&attach.workspace_id);
+                let declaration = self.machines.declaration();
+                self.answer_later(call.id, async {
+                    match workspace {
+                        Some(workspace) => prompts::attach(workspace, declaration, attach).await,
+                        None => json!({ "ok": false, "message": ask::CLOSED }),
+                    }
+                });
+                return Ok(true);
+            }
+            "agents.choices" => {
+                let one: Workspace = parse(method, params)?;
+                let workspace = self.workspaces.ask(&one.workspace_id);
+                let repository = self
+                    .workspaces
+                    .contents(&one.workspace_id)
+                    .and_then(|contents| contents.checkouts.as_ref())
+                    .is_some_and(|checkouts| checkouts.primary.is_some());
+                self.answer_later(call.id, async move {
+                    match workspace {
+                        Some(workspace) => prompts::choices(workspace, repository).await,
+                        None => json!({ "choices": [], "canCreateWorktree": false }),
+                    }
+                });
+                return Ok(true);
+            }
+            "agents.start" => {
+                let start: prompts::Start = parse(method, params)?;
+                let open = self.opened(&start.workspace_id);
+                self.answer_later(call.id, async {
+                    match open {
+                        Some(open) => prompts::start(open, start, terminals::palette()).await,
+                        None => json!({ "ok": false, "message": ask::CLOSED }),
+                    }
+                });
+                return Ok(true);
+            }
             "stream.open" => {
                 let open: streams::OpenStream = parse(method, params)?;
                 let workspace = self.workspaces.ask(&open.workspace_id);
@@ -741,6 +811,38 @@ impl App {
                 closes: None,
             });
         });
+    }
+
+    fn answer_later(&self, call: u64, result: impl Future<Output = Value> + Send + 'static) {
+        let updates = self.machines.updates();
+        tokio::spawn(async move {
+            views::answer(&updates, call, Ok(result.await));
+        });
+    }
+
+    /// The agent a person answers: the one a chat of the panel shows, else
+    /// the one in it now. Never a newer one than they saw.
+    fn answering(
+        &self,
+        workspace: &str,
+        panel: &str,
+    ) -> Result<(ask::Workspace, TerminalResource), String> {
+        let link = self.workspaces.ask(workspace).ok_or(ask::CLOSED)?;
+        let panel = PanelId::new(panel).map_err(|error| error.to_string())?;
+        let now = || {
+            let read = self.workspaces.contents(workspace)?.activity.as_deref()?;
+            let entry = cate_client::panel_agent_entry(read, &panel)?;
+            Some(TerminalResource {
+                session: entry.session.clone(),
+                terminal: entry.terminal,
+            })
+        };
+        let terminal = self
+            .chats
+            .shown(workspace, &panel)
+            .or_else(now)
+            .ok_or("No agent is in this panel.")?;
+        Ok((link, terminal))
     }
 
     fn document(&self, workspace: &str) -> Option<std::sync::Arc<cate_model::Document>> {

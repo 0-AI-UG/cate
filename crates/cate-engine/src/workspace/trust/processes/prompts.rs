@@ -172,6 +172,13 @@ impl Queue {
         }
     }
 
+    /// Files go with its submit, or their paths are typed until its plugin
+    /// can take them.
+    fn takes_files(&self) -> bool {
+        self.text_files
+            || (self.file_route == FileRoute::Plugin && self.attachment_checkout.is_some())
+    }
+
     /// The first prompt of an agent that only just opens.
     pub(super) fn start_with(&mut self, text: String) {
         self.revision += 1;
@@ -180,6 +187,7 @@ impl Queue {
             text,
             state: PromptState::Queued,
             files: 0,
+            paths: Vec::new(),
         });
     }
 
@@ -284,7 +292,7 @@ impl Queue {
                 }
                 let files = match &request.action {
                     PromptAction::EnqueueWithFiles { files, .. } => {
-                        if !self.text_files {
+                        if !self.takes_files() {
                             return Err(error(Code::InvalidRequest));
                         }
                         if !valid_prompt_files(files) {
@@ -304,6 +312,7 @@ impl Queue {
                     text: text.to_owned(),
                     state: PromptState::Queued,
                     files,
+                    paths: self.files.get(&next).cloned().unwrap_or_default(),
                 });
             }
             PromptAction::Edit { id, text } => {
@@ -487,7 +496,8 @@ impl Queue {
             }
             self.unprepared = None;
             let mut text = head.text.replace("\r\n", "\n");
-            if self.file_route == FileRoute::Typed
+            if (self.file_route == FileRoute::Typed
+                || (self.file_route == FileRoute::Plugin && !self.text_files))
                 && let Some(files) = self.files.get(&head.id)
             {
                 text = format!("{text}\n\n{}", files.join("\n"));
@@ -500,7 +510,7 @@ impl Queue {
                 return;
             }
             self.unbracketed = None;
-            if unsafe_lines || (!self.text_files && self.files.contains_key(&head.id)) {
+            if unsafe_lines || (!self.takes_files() && self.files.contains_key(&head.id)) {
                 self.state(PromptState::Failed);
                 self.delivery = Some(Delivery::Failed { submitted: false });
                 return;

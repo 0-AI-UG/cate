@@ -361,6 +361,7 @@ mod tests {
             text: "go".into(),
             state,
             files: 0,
+            paths: Vec::new(),
         };
         let mut conversation = Conversation {
             status: Some(AgentStatus::Idle),

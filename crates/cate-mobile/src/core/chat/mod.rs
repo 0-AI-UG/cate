@@ -100,6 +100,17 @@ impl Chats {
         self.watches.insert(view, watch);
     }
 
+    /// The agent a chat of this panel shows: what the person answers.
+    pub(super) fn shown(&self, workspace: &str, panel: &PanelId) -> Option<TerminalResource> {
+        self.watches
+            .values()
+            .filter(|watch| watch.workspace == workspace && watch.panel == *panel)
+            .find_map(|watch| {
+                let input = watch.input.borrow();
+                Some(input.target.as_ref()?.terminal.clone())
+            })
+    }
+
     pub(super) fn unwatch(&mut self, view: &str) {
         self.watches.remove(view);
     }

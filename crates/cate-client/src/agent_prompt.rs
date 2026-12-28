@@ -304,6 +304,7 @@ mod tests {
                     text: text.into(),
                     state: PromptState::Queued,
                     files: 0,
+                    paths: Vec::new(),
                 })
                 .collect(),
         })

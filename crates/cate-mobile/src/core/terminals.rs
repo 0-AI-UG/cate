@@ -467,7 +467,7 @@ fn event(terminal: &str, mut event: Value) -> Value {
 
 /// What a shell started from here answers color queries with: the app draws
 /// its terminals light on black.
-fn palette() -> rpc::LaunchPalette {
+pub(super) fn palette() -> rpc::LaunchPalette {
     rpc::LaunchPalette {
         ansi: [
             [0, 0, 0],

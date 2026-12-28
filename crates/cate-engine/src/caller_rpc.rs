@@ -3,6 +3,7 @@ use cate_protocol::{CallerToken, Reply, RpcError, RpcErrorCode, RpcMethod, exter
 use cate_transport::{RpcRequest, RpcService};
 use std::{io, sync::Arc, time::Duration};
 mod agent_start;
+pub(crate) use agent_start::{agent_types, start_agent_for_client};
 mod agent_wait;
 mod browser_drive;
 mod browser_edit;

@@ -7,6 +7,7 @@ fn prompt(id: u64, text: &str, state: PromptState, files: u8) -> QueuedPrompt {
         text: text.into(),
         state,
         files,
+        paths: Vec::new(),
     }
 }
 

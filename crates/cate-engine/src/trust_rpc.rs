@@ -130,6 +130,13 @@ impl TrustService {
                 };
                 reply::<agent::PollActivity>(self.handle.poll_agent_activity(after).await)
             }
+            // Served by `agent_client`.
+            Ok(
+                agent::Call::Types(())
+                | agent::Call::Start(_)
+                | agent::Call::Attach(_)
+                | agent::Call::CommitAttach(_),
+            ) => failure(TrustError::Work),
             Err(error) => Reply::Error(error),
         }
     }
