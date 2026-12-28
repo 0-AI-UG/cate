@@ -87,7 +87,7 @@ class TestExecutable(unittest.TestCase):
         self.scratch = Path(temporary).resolve()
         self.fixture = self.scratch / "fixture"
         self.build = self.scratch / "build"
-        self.executable = self.build / PROBE.TARGET / "debug/deps/fixture-123.exe"
+        self.executable = self.build / PROBE.TARGET / "debug/build/fixture/1234/out/fixture-123.exe"
         self.executable.parent.mkdir(parents=True)
         self.payload = executable_bytes()
         self.executable.write_bytes(self.payload)
