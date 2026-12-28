@@ -25,7 +25,7 @@ pub enum AgentApprovalMode {
 }
 
 /// What a panel's agent does beyond its status, the same for every CLI. None
-/// while it only thinks, waits for a prompt, or waits for the person's answer.
+/// while it only thinks or waits for a prompt.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum AgentWork {
@@ -36,6 +36,10 @@ pub enum AgentWork {
         subject: Option<String>,
     },
     Compacting,
+    /// It, or an agent it started, waits for the person's answer.
+    Asking {
+        message: String,
+    },
     /// How its last turn or compaction ended.
     Failed {
         message: String,
@@ -61,6 +65,7 @@ impl AgentWork {
                         .is_none_or(|subject| line(subject, super::MAX_STEP_SUBJECT_CHARS))
             }
             Self::Failed { message } => line(message, MAX_FAILURE_CHARS),
+            Self::Asking { message } => line(message, PERMISSION_DETAIL_CHARS),
             Self::Compacting | Self::Interrupted => true,
         }
     }

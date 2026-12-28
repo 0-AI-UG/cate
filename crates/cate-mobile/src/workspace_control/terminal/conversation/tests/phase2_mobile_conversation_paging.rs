@@ -30,6 +30,7 @@ fn append_rollover(conversation: &mut MobileTerminalConversation, next: usize, a
         conversation,
         after,
         rpc::ConversationDelta {
+            background: Default::default(),
             terminal: agent_target(),
             generation: 1,
             state: AgentStatus::Idle,
@@ -121,6 +122,7 @@ fn clearing_the_same_conversation_discards_its_paginated_history() {
         &mut conversation,
         2,
         rpc::ConversationDelta {
+            background: Default::default(),
             terminal: agent_target(),
             generation: 1,
             state: AgentStatus::Idle,
@@ -148,6 +150,7 @@ fn clearing_the_same_conversation_discards_its_paginated_history() {
         &mut conversation,
         3,
         rpc::ConversationDelta {
+            background: Default::default(),
             terminal: agent_target(),
             generation: 1,
             state: AgentStatus::Idle,
@@ -207,6 +210,7 @@ fn delayed_history_after_an_empty_snapshot_exposes_only_the_latest_ten_messages(
         &mut conversation,
         1,
         rpc::ConversationDelta {
+            background: Default::default(),
             terminal: agent_target(),
             generation: 1,
             state: AgentStatus::Idle,
@@ -290,7 +294,13 @@ fn an_assistant_first_page_renders_its_tool_step_before_the_reply() {
         subject: Some("npm test".into()),
         at: "2026-01-01T00:00:00.000500Z".into(),
         file: None,
-        failed: false,
+        id: "call".into(),
+        state: cate_model::AgentStepState::Done,
+        background: false,
+        description: None,
+        detail: None,
+        output: None,
+        ended_at: None,
     };
     let (id, request) = poll(&mut conversation);
     assert_eq!(request.after, None);
@@ -299,6 +309,7 @@ fn an_assistant_first_page_renders_its_tool_step_before_the_reply() {
         reply: rpc::PollConversation::reply(&rpc::ConversationUpdate::Snapshot {
             revision: 1,
             snapshot: rpc::ConversationSnapshot {
+                background: Default::default(),
                 terminal: page.terminal.clone(),
                 provider: page.provider,
                 state: page.state,

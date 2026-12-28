@@ -259,7 +259,7 @@ async fn a_failed_claude_tool_report_remains_visible_without_recording_edits() {
                 panic!("{provider:?}: expected one failed tool step");
             };
             assert_eq!(step.subject.as_deref(), Some("failed.txt"));
-            assert!(step.failed);
+            assert_eq!(step.state, cate_model::AgentStepState::Failed);
             let history = run
                 .peer
                 .request::<agent::EditHistory>(&agent::EditHistoryRequest {
@@ -301,7 +301,7 @@ async fn the_owned_claude_conversation_feed_receives_and_names_live_tool_steps()
         };
         assert_eq!(step.tool, "Bash");
         assert_eq!(step.subject.as_deref(), Some("npm test"));
-        assert!(!step.failed);
+        assert_eq!(step.state, cate_model::AgentStepState::Done);
         run.retire().await;
     })
     .await

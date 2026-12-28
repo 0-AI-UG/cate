@@ -237,6 +237,7 @@ pub(super) fn subagents(
                     && !message["time"]["completed"].is_null()
                     && message["finish"] != "tool-calls",
                 id,
+                doing: None,
             });
         }
         Ok(agents)

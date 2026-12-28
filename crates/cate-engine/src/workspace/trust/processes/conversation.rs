@@ -1868,6 +1868,8 @@ impl TrustHandle {
             generation: current.generation,
             messages,
             older,
+            steps: Vec::new(),
+            activity: None,
         })
     }
 }
