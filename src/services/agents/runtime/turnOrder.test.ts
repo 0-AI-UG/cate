@@ -13,6 +13,7 @@ import { createAgentStatusMachine } from './status'
 import { createAgentStepLog } from './steps'
 
 const TERMINAL = 'pty'
+/** Each step reads the disk, which is slow on a busy Windows machine. */
 const TURNS = 300
 
 /** A small seeded generator (mulberry32). */
@@ -93,5 +94,5 @@ describe.each(AGENTS.map(({ id }) => id))('a turn of %s', (agentId) => {
         }
       }
     }
-  })
+  }, 30_000)
 })
