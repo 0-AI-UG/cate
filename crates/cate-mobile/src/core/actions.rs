@@ -7,10 +7,14 @@ use cate_client::{
 };
 use cate_protocol::{
     machine_folders::FolderReply,
+    push::PushRegistration,
     runtime_rpc::{self, KeepAwake, RunningWork},
     workspaces_rpc::{self as rpc, AddOutcome, WorkspaceRefusal},
 };
 use serde_json::{Value, json};
+use tokio::sync::watch;
+
+const RECHECKS: u8 = 5;
 
 pub(super) const NOT_CONNECTED: &str = "The computer is not connected.";
 
@@ -35,6 +39,8 @@ pub(super) enum Action {
         work: Vec<(String, Vec<RunningWork>)>,
     },
     KeepAwake(KeepAwake),
+    /// Then the push registrations are made anew.
+    UseCateConnect(watch::Sender<Option<PushRegistration>>),
 }
 
 /// Runs it and answers `call`. A workspace it ends is closed here too.
@@ -91,6 +97,11 @@ pub(super) async fn run(call: u64, remote: Result<Remote, String>, action: Actio
             })
         }
         Action::KeepAwake(mode) => Ok(done(keep_awake(&remote, mode).await)),
+        Action::UseCateConnect(push) => {
+            let changed = use_cate_connect(&remote).await;
+            push.send_modify(|_| {});
+            Ok(done(changed))
+        }
     };
     let _ = updates.send(Update::Answer {
         call,
@@ -147,6 +158,30 @@ async fn keep_awake(remote: &Remote, mode: KeepAwake) -> Result<(), String> {
     };
     remote.ask::<runtime_rpc::SetKeepAwake>(&change).await?;
     Ok(())
+}
+
+async fn use_cate_connect(remote: &Remote) -> Result<(), String> {
+    let now = remote.ask::<runtime_rpc::DirectNetwork>(&()).await?;
+    let change = runtime_rpc::DirectNetworkChange {
+        epoch: now.epoch,
+        expected_revision: now.revision,
+        mode: runtime_rpc::DirectNetworkMode::Connect,
+    };
+    let Err(failed) = remote.ask::<runtime_rpc::SetDirectNetwork>(&change).await else {
+        return Ok(());
+    };
+    // The way this phone came in may end with the change, before the reply.
+    for _ in 0..RECHECKS {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        if let Ok(now) = remote.ask::<runtime_rpc::DirectNetwork>(&()).await {
+            return if now.mode == change.mode {
+                Ok(())
+            } else {
+                Err(failed)
+            };
+        }
+    }
+    Err(failed)
 }
 
 /// The question before this phone forgets a computer, with the work that ends

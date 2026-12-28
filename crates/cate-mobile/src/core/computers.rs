@@ -313,6 +313,11 @@ impl Machines {
         self.push_device.send_replace(Some(device));
     }
 
+    /// For what changes whether a computer can push.
+    pub(super) fn push_refresh(&self) -> watch::Sender<Option<PushRegistration>> {
+        self.push_device.clone()
+    }
+
     /// A computer that is being forgotten sends nothing more.
     pub(super) fn unregister_push(&self, key: &str) {
         if let Ok(remote) = self.remote(key) {

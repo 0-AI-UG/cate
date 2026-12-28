@@ -31,13 +31,23 @@ impl DirectAccessService {
                     .expect("Direct network snapshot serializes"))
             }
             rpc::Call::SetDirectNetwork(request) => {
-                if !self.host_local {
+                // A paired device may turn Cate Connect on, and nothing else
+                // (Electron `push.useCateConnect`).
+                let turns_connect_on =
+                    self.device.is_some() && request.mode == rpc::DirectNetworkMode::Connect;
+                if !self.host_local && !turns_connect_on {
                     return Err(error(
                         RpcErrorCode::Unauthorized,
                         "Direct network policy requires a host session",
                     ));
                 }
                 self.require_epoch(&request.epoch)?;
+                let mut current = self.network.snapshot(self.host_local);
+                if !self.host_local && current.mode == request.mode {
+                    current.epoch = self.epoch.clone();
+                    return Ok(rpc::SetDirectNetwork::reply(&current)
+                        .expect("Direct network snapshot serializes"));
+                }
                 let mut request = request;
                 request.epoch = self.network.snapshot(self.host_local).epoch;
                 let mut snapshot = self.network.set(request).await?;
