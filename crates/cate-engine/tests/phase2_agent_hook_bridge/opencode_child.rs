@@ -104,13 +104,20 @@ async fn generated_opencode_plugin_links_a_completed_child_edit_to_the_parent_pa
         feed.apply(peer.call::<agent::PollConversation>(&feed.request()).await).unwrap();
         let steps = &feed.snapshot().unwrap().steps;
         assert!(steps.iter().any(|step| step.subject.as_deref() == Some("parent.txt")));
-        assert!(steps.iter().all(|step| step.tool != "Bash"));
+        // As Electron, the sub-agent's calls are in its own chat alone.
+        assert!(steps.iter().all(|step| step.tool != "Bash" && step.subject.as_deref() != Some("child.txt")));
+        let child = peer
+            .call::<agent::SubagentConversation>(&agent::SubagentConversationRequest {
+                terminal: target.clone(),
+                id: "ses_child123".into(),
+            })
+            .await;
         drop(trust);
         drop(peer);
         shutdown.send(()).unwrap();
         serving.await.unwrap().unwrap();
 
-        assert!(steps.iter().any(|step| step.subject.as_deref() == Some("child.txt")));
+        assert!(child.steps.iter().any(|step| step.subject.as_deref() == Some("child.txt")));
 
         // What the sub-agent writes belongs to the turn that started it, and
         // OpenCode does not tell when a tool starts.
