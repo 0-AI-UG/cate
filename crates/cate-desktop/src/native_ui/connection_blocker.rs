@@ -177,20 +177,20 @@ impl WorkspacesView {
                 title: "Could not start".into(),
                 message: Some("Cate did not start.".into()),
                 actions: std::iter::once(StatusAction::new(
-                        "workspace-restore-engine",
-                        "Try again",
-                        move |view, _, cx| {
-                            view.request(
-                                Request::RecoverEngine {
-                                    folder: restoring.clone(),
-                                    prompt: prompt.clone(),
-                                },
-                                cx,
-                            )
-                        },
-                    ))
-                    .chain(self.close_unlisted_action(folder))
-                    .collect(),
+                    "workspace-restore-engine",
+                    "Try again",
+                    move |view, _, cx| {
+                        view.request(
+                            Request::RecoverEngine {
+                                folder: restoring.clone(),
+                                prompt: prompt.clone(),
+                            },
+                            cx,
+                        )
+                    },
+                ))
+                .chain(self.close_unlisted_action(folder))
+                .collect(),
                 ..Status::default()
             }
         } else if let Some(problem) = connection_problem.as_deref() {
@@ -341,10 +341,10 @@ impl WorkspacesView {
     fn retry_only(&self, folder: &DesktopWorkspace) -> Vec<StatusAction> {
         let retry = folder.clone();
         let retry = StatusAction::new(
-                "workspace-retry-connection",
-                "Try again",
-                move |view, _, cx| view.request(Request::RetryConnection(retry.clone()), cx),
-            );
+            "workspace-retry-connection",
+            "Try again",
+            move |view, _, cx| view.request(Request::RetryConnection(retry.clone()), cx),
+        );
         [Some(retry), self.close_unlisted_action(folder)]
             .into_iter()
             .flatten()
