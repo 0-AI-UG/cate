@@ -2,7 +2,6 @@ use super::phase2_desktop_app_opening::{open_after_trust, start_fixture_runtime}
 use super::*;
 use crate::native_ui::files_session::FilesScreen;
 use cate_model::Operation;
-use rustix::process::{Pid, Signal, kill_process};
 
 fn terminal_panel(name: &str, target: cate_model::PlacementTarget) -> (PanelId, Operation) {
     let id = PanelId::new(name).unwrap();
