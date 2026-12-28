@@ -1,4 +1,4 @@
-use super::{AddressEdit, WorkspaceCanvas};
+use super::{AddressEdit, WorkspaceCanvas, browser_data::site_icon};
 use crate::native_ui::{
     browser_session::AddressSuggestion,
     design::{ActiveCateTheme, inline_notice, metrics, ui_px},
@@ -121,6 +121,7 @@ impl WorkspaceCanvas {
         let input = edit.input.clone();
         let palette = &cx.cate().app;
         let hover = palette.hover;
+        let favicons = self.browser_favicons.read(cx);
         Some(
             div()
                 .id("browser-address-suggestions")
@@ -153,6 +154,7 @@ impl WorkspaceCanvas {
                         .min_w_0()
                         .flex()
                         .items_center()
+                        .gap_2()
                         .rounded_sm()
                         .text_size(px(metrics::TEXT_XS))
                         .cursor_pointer()
@@ -171,7 +173,13 @@ impl WorkspaceCanvas {
                             }
                             cx.stop_propagation();
                         }))
-                        .child(div().truncate().child(label))
+                        .child(
+                            div()
+                                .flex_none()
+                                .opacity(0.6)
+                                .child(site_icon(favicons.site(&row.url), cx)),
+                        )
+                        .child(div().min_w_0().truncate().child(label))
                 }))
                 .into_any_element(),
         )

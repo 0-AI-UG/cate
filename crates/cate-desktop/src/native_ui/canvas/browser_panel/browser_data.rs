@@ -24,8 +24,8 @@ use cate_protocol::{
     browser_host::PageDownloadState,
 };
 use gpui_kit::{
-    AnyElement, AnyWindowHandle, Context, Div, Entity, IntoElement, MouseButton, PromptLevel, Role,
-    Window,
+    AnyElement, AnyWindowHandle, Context, Div, Entity, IntoElement, MouseButton, PromptLevel,
+    RenderImage, Role, Window,
     base::{Disableable, Selectable, StyledExt},
     component::{
         Icon, Sizable,
@@ -626,7 +626,7 @@ impl WorkspaceCanvas {
                 .py_3()
                 .border_b_1()
                 .border_color(palette.border_subtle)
-                .children(favicons.page(&entry.url).map(thumbnail))
+                .child(site_icon(favicons.site(&entry.url), cx))
                 .child(
                     div()
                         .id(("browser-history-entry", index))
@@ -774,10 +774,12 @@ impl WorkspaceCanvas {
             &["Clear History", "Cancel"],
             cx,
         );
-        cx.spawn(async move |view, cx| {
+        cx.spawn_in(window, async move |view, cx| {
             if answer.await == Ok(0) {
-                let _ = view.update(cx, |view, _| {
+                let _ = view.update_in(cx, |view, window, cx| {
                     view.browser_intent(BrowserIntent::ChangeHistory(HistoryChange::Clear));
+                    view.browser_favicons
+                        .update(cx, |favicons, cx| favicons.forget_sites(window, cx));
                 });
             }
         })
@@ -792,5 +794,20 @@ impl WorkspaceCanvas {
             &self.folder,
             cx,
         )
+    }
+}
+
+/// A site's icon in a list of addresses, with the globe until one is known.
+pub(super) fn site_icon(
+    image: Option<&Arc<RenderImage>>,
+    cx: &Context<WorkspaceCanvas>,
+) -> AnyElement {
+    match image {
+        Some(image) => thumbnail(image),
+        None => icon(Glyph::Globe)
+            .size(ui_px(13.0))
+            .flex_none()
+            .text_color(cx.cate().app.text_muted)
+            .into_any_element(),
     }
 }
