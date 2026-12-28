@@ -16,6 +16,7 @@ use super::{
         RunningIntent,
         remote::{Added, Overlap},
     },
+    workspace_picker::list_hints,
 };
 use cate_desktop::MachineInstallProgress;
 use cate_protocol::machine_folders::FolderListing;
@@ -357,6 +358,7 @@ impl WorkspacesView {
             |view, cx| view.request(Request::CloseMachineFolder, cx),
             cx.listener(Self::folder_key),
             body,
+            list_hints(2, false),
             cx,
         ))
     }

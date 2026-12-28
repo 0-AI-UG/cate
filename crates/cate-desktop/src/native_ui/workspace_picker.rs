@@ -15,6 +15,7 @@ use super::{
         metrics::{ROW_HEIGHT, TEXT_MD, TEXT_TITLE, TEXT_XS},
         ui_px,
     },
+    message_dialog,
     palette::ShellCommand,
     worker::Screen,
 };
@@ -357,11 +358,15 @@ impl WorkspacesView {
             |view, _| view.close_workspace_picker(),
             cx.listener(Self::picker_key),
             self.workspace_picker(height, cx),
+            list_hints(2, false),
             cx,
         ))
     }
 
-    /// A compact dialog holding a list (Electron `ListDialog`).
+    /// A compact dialog holding a list (Electron `ListDialog`): its title,
+    /// the list and the keys that work in it. Escape and a press beside it
+    /// close it.
+    #[expect(clippy::too_many_arguments, reason = "the parts of one dialog")]
     pub(super) fn list_dialog(
         id: &'static str,
         title: SharedString,
@@ -369,11 +374,11 @@ impl WorkspacesView {
         close: impl Fn(&mut Self, &mut Context<Self>) + 'static,
         keys: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
         body: AnyElement,
+        hints: Vec<(String, &'static str)>,
         cx: &Context<Self>,
     ) -> AnyElement {
         let theme = cx.cate().app.clone();
-        let close = std::rc::Rc::new(close);
-        let outside = close.clone();
+        let outside = std::rc::Rc::new(close);
         div()
             .id(id)
             .absolute()
@@ -399,10 +404,11 @@ impl WorkspacesView {
                     .aria_label(title.clone())
                     .occlude()
                     .w(ui_px(width))
+                    .max_w(relative(0.92))
+                    .max_h(relative(0.76))
                     .flex()
                     .flex_col()
-                    .gap_1()
-                    .p_2()
+                    .overflow_hidden()
                     .rounded(ui_px(design::metrics::RADIUS_DIALOG))
                     .border_1()
                     .border_color(design::dialog_border())
@@ -411,31 +417,43 @@ impl WorkspacesView {
                     .on_key_down(keys)
                     .child(
                         div()
-                            .flex()
-                            .items_center()
-                            .pl_2()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .text_size(ui_px(TEXT_TITLE))
-                                    .text_color(theme.text_primary)
-                                    .child(title),
-                            )
-                            .child(bind_button_action(
-                                design::icon_button(
-                                    SharedString::from(format!("{id}-close")),
-                                    Glyph::Close,
-                                    "Close",
-                                )
-                                .xsmall(),
-                                cx,
-                                move |view, _, cx| {
-                                    close(view, cx);
-                                    cx.notify();
-                                },
-                            )),
+                            .flex_none()
+                            .px_4()
+                            .pt_3()
+                            .pb_1()
+                            .text_size(ui_px(TEXT_TITLE))
+                            .font_weight(gpui_kit::FontWeight::MEDIUM)
+                            .text_color(theme.text_primary)
+                            .child(title),
                     )
-                    .child(body)
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("{id}-body")))
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .px_1p5()
+                            .pb_1p5()
+                            .pt_0p5()
+                            .child(body),
+                    )
+                    .when(!hints.is_empty(), |card| {
+                        card.child(
+                            div()
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .gap_3()
+                                .border_t_1()
+                                .border_color(design::dialog_border())
+                                .px_4()
+                                .py(ui_px(6.0))
+                                .text_size(ui_px(11.5))
+                                .text_color(theme.text_muted)
+                                .children(hints.into_iter().map(|(key, does)| {
+                                    message_dialog::key_hint(&key, does.into(), cx)
+                                })),
+                        )
+                    })
                     .map(|card| design::dialog(format!("{id}-card"), card)),
             )
             .into_any_element()
@@ -460,4 +478,22 @@ impl WorkspacesView {
             Pick::Folder | Pick::Computer(..) | Pick::Connect => {}
         }
     }
+}
+
+/// The keys of a list with `rows` to pick from, digits shown where its rows
+/// take them, and Escape.
+pub(super) fn list_hints(rows: usize, digits: bool) -> Vec<(String, &'static str)> {
+    let several = rows > 1;
+    let mut hints = Vec::new();
+    if several {
+        hints.push(("\u{2191}\u{2193}".to_owned(), "Navigate"));
+    }
+    if rows > 0 {
+        hints.push(("Enter".to_owned(), "Select"));
+    }
+    if several && digits {
+        hints.push((format!("1\u{2013}{}", rows.min(9)), "Pick"));
+    }
+    hints.push(("Esc".to_owned(), "Close"));
+    hints
 }

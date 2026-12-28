@@ -17,6 +17,7 @@ use super::{
     repository_session::RepositoryScreen,
     settings_window,
     worker::Request,
+    workspace_picker::list_hints,
     workspace_power::PowerIntent,
     workspace_share::{self, ShareIntent},
     workspace_usage::UsageIntent,
@@ -106,7 +107,11 @@ impl WorkspacesView {
     }
 
     /// Share of one computer, over whatever the window shows.
-    pub(super) fn share_overlay(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn share_overlay(
+        &mut self,
+        scale: f32,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let Some(screen) = self.snapshot.computer.clone() else {
             self.share_local = None;
             return None;
@@ -133,18 +138,25 @@ impl WorkspacesView {
             Some(computer) if screen.key != THIS_COMPUTER => format!("Share {}", computer.name),
             _ => "Share this computer".to_owned(),
         };
-        let mut panel = workspace_share::render(&mut self.share_local, &screen.share, &here, cx)?;
+        let mut panel =
+            workspace_share::render(&mut self.share_local, &screen.share, &here, scale, cx)?;
+        let mut hints = workspace_share::hints(&screen.share);
         // Nothing to choose or list on a computer that does not answer.
         if let Some(why) = settings_window::not_connected(computer) {
-            panel = settings_window::unanswered(&screen.key, Some(&why), cx);
+            panel = div()
+                .px_2()
+                .child(settings_window::unanswered(&screen.key, Some(&why), cx))
+                .into_any_element();
+            hints = (0, false);
         }
-        Some(self.overlay(
+        Some(Self::list_dialog(
             "share-overlay",
             title.into(),
-            "Hide Share",
+            380.0,
             |view, cx| view.close_share(cx),
-            None,
+            cx.listener(workspace_share::key),
             panel,
+            list_hints(hints.0, hints.1),
             cx,
         ))
     }
@@ -689,11 +701,12 @@ impl WorkspacesView {
     pub(super) fn device_overlay(
         &mut self,
         settings: Vec<(SettingsPage, AnyElement)>,
+        scale: f32,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if let Some(page) = self.settings_page {
             Some(self.settings_overlay(page, settings, cx))
-        } else if let Some(share) = self.share_overlay(cx) {
+        } else if let Some(share) = self.share_overlay(scale, cx) {
             Some(share)
         } else if let Some(empty) = self.empty_overlay {
             let [id, title, hide, text] = empty.parts();

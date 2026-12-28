@@ -166,6 +166,13 @@ fn another_computer_joins_works_and_is_removed_through_the_service() {
     guest.wait_for("the connection to end", |app| {
         (!app.texts("econnecting").is_empty()).then_some(())
     });
+    guest.key("cmd-shift-s");
+    guest.wait_for("the share dialog", |app| {
+        let mut shown = app.elements().into_iter();
+        shown.find(|it| it.role == "AXWindow" && it.label.starts_with("Share "))
+    });
+    guest.picture("share-not-connected.png");
+    guest.key("escape");
     service.start_again();
     save(&mut guest, &notes, "again");
 
@@ -178,7 +185,9 @@ fn another_computer_joins_works_and_is_removed_through_the_service() {
         })?;
         Some(device[1].clone())
     });
+    host.picture("share-devices.png");
     host.press_at(super::MouseButton::Left, remove.center());
+    host.picture("share-remove.png");
     host.click("AXButton", "Remove");
     guest.wait_text_within(
         Duration::from_secs(60),
@@ -190,7 +199,14 @@ fn another_computer_joins_works_and_is_removed_through_the_service() {
 fn a_workspace_is_shared_with_anywhere_in_the_share_dialog() {
     let (mut app, mut service) = start("connect-share");
     app.click("AXButton", "Share this computer");
+    app.wait_element("AXButton", "Anywhere");
+    app.picture("share-off.png");
     app.click("AXButton", "Anywhere");
+    app.wait_element("AXGroup", "Who can connect");
+    app.picture("share-anywhere.png");
+    app.click("AXButton", "Pair a device");
+    app.wait_element("AXImage", "Pairing QR code");
+    app.picture("share-code.png");
     app.key("escape");
     app.wait_element("AXButton", "Shared from anywhere");
 
@@ -198,6 +214,7 @@ fn a_workspace_is_shared_with_anywhere_in_the_share_dialog() {
     service.stop();
     let unreachable = "Cate Connect is unreachable. Check your internet connection.";
     app.wait_text_within(Duration::from_secs(45), unreachable);
+    app.picture("share-unreachable.png");
     service.start_again();
     app.wait_within(Duration::from_secs(45), "the service again", |app| {
         app.texts(unreachable).is_empty().then_some(())
@@ -206,6 +223,7 @@ fn a_workspace_is_shared_with_anywhere_in_the_share_dialog() {
     // Narrower access asks first, and says whom it cuts off.
     app.click("AXButton", "Nearby");
     app.wait_text_shown("Paired devices that are not on the same network disconnect, this one too if it reaches the computer that way. Only someone on that computer can turn network access back on. Continue?");
+    app.picture("share-narrowing.png");
     app.click("AXButton", "Cancel");
     app.click("AXButton", "Off");
     app.click("AXButton", "Continue");
