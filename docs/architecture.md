@@ -11,20 +11,19 @@ Cate is a workspace for people and coding agents: terminals, agents, editors,
 browsers and reviews on a shared canvas. Three ideas shape everything:
 
 1. **The runtime is the application.** Everything that is not rendering, input
-   or a native OS primitive runs in the runtime daemon of the workspace. A
+   or a native OS primitive runs in the runtime daemon of its machine. A
    desktop window or a phone is a client: it renders what the runtime holds
    and forwards input.
 2. **One path.** Every concern has one home and one code path. A person, an
    agent and the CLI doing the same thing run the same code. Generic code
    never branches on a panel type, a platform, or local versus remote.
 3. **Workspaces are shared.** Several people and devices work in one live
-   workspace. The application is in the runtime, so that is only another
-   client connecting.
+   workspace: the application is in the runtime, so each is just a client.
 
 **Decisions**
 
-- One daemon per workspace, on every machine. Workspaces share no state; a
-  new one starts from defaults.
+- One daemon per machine serves all its workspaces. Workspaces share no
+  state; a new one starts from defaults.
 - Every client is the same to the runtime: no roles, no per-client
   permissions. Sharing a workspace means trusting the person with it.
 - Every network connection is mutually authenticated and encrypted with
@@ -47,8 +46,8 @@ browsers and reviews on a shared canvas. Three ideas shape everything:
 
 | Term | Meaning |
 |---|---|
-| **Workspace** | A project folder with its worktrees, panels and layout, served by one runtime |
-| **Runtime**, engine, daemon | The process serving one workspace; the same program on every machine |
+| **Workspace** | A project folder with its worktrees, panels and layout, served by its machine's runtime |
+| **Runtime**, engine, daemon | The daemon serving a machine's workspaces; the same program everywhere |
 | **Client** | A running Cate app: the client core plus its shell's UI |
 | **Shell** | A platform app around the client core: desktop (GPUI) or iOS |
 | **Browser host** | The process that runs web pages and web based previews for a client |
@@ -195,7 +194,8 @@ in `workspace/trust`, so no caller can go around it.
 
 **Lifetime.** A workspace stays open while a client uses it, its agents work,
 the machine is kept awake, or a program runs on a machine that never sleeps;
-nobody stops one by hand. Leaving asks first. Workspaces never nest.
+nobody stops one by hand. Leaving asks first. Workspaces never nest. Old
+per-folder runtimes are only attached to; `serve <folder>` is for tests, to go.
 
 **The `cate` API.** Everything outside the UI drives Cate through one service.
 A command is declared once, as an `ApiCommand` with its access, target and
@@ -231,7 +231,7 @@ reports success, and a gate that is not implemented fails.
 | Module | Owns |
 |---|---|
 | `state`, `confined_directory` | Atomic state files; file access that cannot leave its root |
-| `workspace_registry` | One runtime per folder |
+| `workspace_registry` | One process per folder |
 | `signing`, `engine_install`, `engine_feed` | Verified programs and updates |
 | `text_replica` | The mergeable text behind an open file |
 | `native_pty`, `process_session` | Processes and their terminals |

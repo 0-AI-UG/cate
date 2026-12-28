@@ -525,6 +525,13 @@ impl LocalReconnectSession {
                 .last_connected
                 .is_some_and(|at| at.elapsed().is_ok_and(|elapsed| elapsed >= after))
     }
+    /// Dials `address` from now on.
+    pub(crate) fn moved_to(&mut self, address: LocalAddress) {
+        self.endpoint = WorkspaceEndpoint::Local(address);
+    }
+    pub(crate) fn is_at(&self, address: &LocalAddress) -> bool {
+        matches!(&self.endpoint, WorkspaceEndpoint::Local(here) if here == address)
+    }
     pub(crate) fn dial_next_with(&mut self, dial: Dial) {
         self.next_dial = Some(dial);
     }

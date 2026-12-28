@@ -60,39 +60,44 @@ pub enum IdleUpdateResult {
 pub(crate) struct LocalPlace {
     pub paths: WorkspacePaths,
     pub address: LocalAddress,
+    /// The folder's own runtime that an earlier version started. It is used
+    /// while it runs and never started: then the daemon takes over.
+    pub attached: bool,
 }
 
 impl LocalPlace {
     pub(crate) fn folder(paths: WorkspacePaths) -> Self {
         let address = paths.socket().into();
-        Self { paths, address }
+        Self {
+            paths,
+            address,
+            attached: false,
+        }
     }
 
     pub(crate) fn machine(paths: WorkspacePaths) -> io::Result<Self> {
         let socket = cate_foundation::prepare_machine_socket(paths.data_root())?;
         let address = LocalAddress::workspace_of_machine(socket, paths.runtime_id().to_owned());
-        Ok(Self { paths, address })
+        Ok(Self {
+            paths,
+            address,
+            attached: false,
+        })
     }
 
-    /// Where the folder is served: by a runtime of its own while one runs, or
-    /// left a record of being stopped, and else by this computer's daemon.
+    /// Where the app finds the folder: at a runtime of its own while one
+    /// answers, and else at this computer's daemon.
     pub(crate) async fn serving(paths: WorkspacePaths) -> io::Result<Self> {
-        let answers = async |socket: PathBuf| cate_transport::connect_local(&socket).await.is_ok();
-        let mut own = answers(paths.socket()).await
-            || matches!(cate_foundation::read_workspace_stop(&paths), Ok(Some(_)));
-        // A folder inside one with its own runtime is refused the same way.
-        if !own
-            && let Ok(Some(overlap)) = cate_foundation::inspect_workspace_overlap(&paths)
-            && overlap.active != paths.workspace()
+        if cate_transport::connect_local(&paths.socket())
+            .await
+            .is_err()
         {
-            let data = DataPaths::new(paths.data_root())?;
-            own = answers(WorkspacePaths::new(&overlap.active, &data)?.socket()).await;
+            return Self::machine(paths);
         }
-        if own {
-            Ok(Self::folder(paths))
-        } else {
-            Self::machine(paths)
-        }
+        Ok(Self {
+            attached: true,
+            ..Self::folder(paths)
+        })
     }
 
     pub(crate) fn on_machine(&self) -> bool {
@@ -453,6 +458,9 @@ impl LocalWorkspaceStartup {
                         io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
                     ) =>
                 {
+                    if self.place.attached {
+                        return Err(error.into());
+                    }
                     check_local_runtime_configuration(&self.place.paths, idle_grace)?;
                     if let Some(overlap) = overlap(&self.place.paths).await? {
                         return Err(DocumentTransportError::WorkspaceOverlap(overlap));
@@ -514,6 +522,7 @@ impl LocalWorkspaceStartup {
             .map_err(io::Error::other)?;
         let mut command = self.command(&lease, idle_grace)?;
         self.require_vacant_recovery_endpoint()?;
+        self.take_over(client)?;
         client.retry().map_err(io::Error::other)?;
         self.launch(client, &mut command).await?;
         client
@@ -757,6 +766,7 @@ impl LocalWorkspaceStartup {
         let endpoint = self.place.address.socket().to_owned();
         client.retry().map_err(io::Error::other)?;
         released(&endpoint, old_socket).await?;
+        self.take_over(client)?;
         progress(Progress::Launching);
         self.launch(client, command).await?;
         progress(Progress::Synchronizing);
@@ -769,10 +779,25 @@ impl LocalWorkspaceStartup {
             .await?;
         Ok(IdleUpdateResult::Updated)
     }
+    /// An attached runtime is replaced by the daemon, not by another one.
+    fn take_over(&mut self, client: &mut LocalReconnectSession) -> io::Result<()> {
+        if self.place.attached {
+            self.place = LocalPlace::machine(self.place.paths.clone())?;
+            self.job.retarget(self.place.address.socket().to_owned())?;
+            client.moved_to(self.place.address.clone());
+        }
+        Ok(())
+    }
+
+    /// Starts what serves the workspace from now on.
     fn command(&self, lease: &InstalledEngineUse, idle_grace: Duration) -> io::Result<Command> {
+        let place = match self.place.attached {
+            true => LocalPlace::machine(self.place.paths.clone())?,
+            false => self.place.clone(),
+        };
         installed_runtime_command(
             lease,
-            &self.place,
+            &place,
             idle_grace,
             self.bonjour_helper.as_deref(),
             self.browser_passwords_keychain,

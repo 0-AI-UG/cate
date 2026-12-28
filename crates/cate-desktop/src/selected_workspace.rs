@@ -401,6 +401,15 @@ impl LocalSelectedWorkspace {
         &mut self,
         host: &LocalWorkspaceHost,
     ) -> Result<(), DocumentTransportError> {
+        // An attached runtime that ended leaves the workspace to the daemon.
+        if self.place.attached && ended(self.place.address.socket()) {
+            self.place = LocalPlace::machine(self.place.paths.clone())?;
+            let address = self.place.address.clone();
+            self.client
+                .as_mut()
+                .expect("workspace connection")
+                .moved_to(address);
+        }
         let mut startup = host.reserve_at(&self.place)?;
         let selection = Arc::clone(&self.selection);
         let public_key = self.public_key;
@@ -466,9 +475,22 @@ impl LocalSelectedWorkspace {
         host.refuse_build(&failed);
         self.skipped_release = Some(displayed.failed.clone());
         self.recover = None;
-        startup
+        let reopened = startup
             .reopen_recovered(client, &previous, &displayed.epoch, self.idle_grace)
-            .await
+            .await;
+        self.follow_client()?;
+        reopened
+    }
+
+    /// Where the client went when the daemon took over an attached runtime.
+    fn follow_client(&mut self) -> io::Result<()> {
+        if self.place.attached {
+            let machine = LocalPlace::machine(self.place.paths.clone())?;
+            if (self.client.as_ref()).is_some_and(|client| client.is_at(&machine.address)) {
+                self.place = machine;
+            }
+        }
+        Ok(())
     }
 
     /// A terminal connection failure that no automatic update or pending
@@ -623,6 +645,9 @@ impl LocalSelectedWorkspace {
             update.completed.take().expect("completed workspace update");
         self.client = Some(client);
         self.update = None;
+        if let Err(error) = self.follow_client() {
+            eprintln!("cate-desktop: following the workspace to the daemon: {error}");
+        }
         match followup {
             Some(LocalUpdateFollowup::Busy(busy)) => self.busy = Some(*busy),
             Some(LocalUpdateFollowup::Recover(recover)) => {
@@ -1182,6 +1207,16 @@ impl MachineSelectedWorkspace {
             completed: None,
         });
     }
+}
+
+/// Nothing serves `socket` any more.
+fn ended(socket: &Path) -> bool {
+    std::os::unix::net::UnixStream::connect(socket).is_err_and(|error| {
+        matches!(
+            error.kind(),
+            io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+        )
+    })
 }
 
 #[cfg(test)]
