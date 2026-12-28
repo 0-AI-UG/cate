@@ -213,7 +213,6 @@ async fn following_a_peer_navigation_does_not_repeat_it_and_only_the_current_loc
         {
             peer.step().await.unwrap();
         }
-        let peer_seq = peer.core().projection().unwrap().confirmed().sequence;
         let after_peer = BrowserCanvasDemand {
             navigation: 1,
             generation: 2,
@@ -222,6 +221,17 @@ async fn following_a_peer_navigation_does_not_repeat_it_and_only_the_current_loc
         while confirmed_url(&connection, &after_peer).as_deref() != Some(peer_url) {
             connection.client_mut().unwrap().step().await.unwrap();
         }
+        // The peer's receipt can be ahead of its document, so the sequence is
+        // read where the change has arrived.
+        let peer_seq = connection
+            .client()
+            .unwrap()
+            .session()
+            .core()
+            .projection()
+            .unwrap()
+            .confirmed()
+            .sequence;
         let focus = NavigationFocus {
             attachment: 1,
             panel: Some(panel.clone()),

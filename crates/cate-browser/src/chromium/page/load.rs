@@ -79,6 +79,11 @@ impl Page {
         // Its dialog would keep the page from being left.
         self.requests.borrow_mut().clear();
         self.expect();
+        // A new page has not started its first load yet.
+        if let Some(first) = &mut self.state().first {
+            url.clone_into(first);
+            return;
+        }
         let again = same_place(&self.state().address, url);
         match self.browser() {
             None => self.create(url),
