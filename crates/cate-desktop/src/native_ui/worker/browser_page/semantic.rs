@@ -21,13 +21,28 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     io,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 const AUTOMATION: &str = include_str!("automation.js");
 /// How long an action waits for its element to appear, enable and uncover.
 const ACTION_WAIT: Duration = Duration::from_secs(5);
 mod frames;
+
+/// How long an observation waits for what its action started. A request that
+/// stays open longer than the second time is not waited for.
+const SETTLE_WAIT: Duration = Duration::from_secs(5);
+const LONG_REQUEST_MS: u64 = 2500;
+/// Resolves once the document has not changed for a tenth of a second, at the
+/// latest after one.
+const QUIET: &str = "new Promise(resolve => {
+    let quiet;
+    const done = () => { observer.disconnect(); clearTimeout(quiet); clearTimeout(cap); resolve(true); };
+    const observer = new MutationObserver(() => { clearTimeout(quiet); quiet = setTimeout(done, 100); });
+    observer.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+    quiet = setTimeout(done, 100);
+    const cap = setTimeout(done, 1000);
+})";
 
 const POLL: Duration = Duration::from_millis(100);
 /// Two rendered frames, or 50 ms where the page renders none, as Electron
@@ -41,6 +56,7 @@ pub(super) fn is_semantic(action: &PageAction) -> bool {
     matches!(
         action,
         PageAction::Snapshot { .. }
+            | PageAction::Observe { .. }
             | PageAction::Find { .. }
             | PageAction::ClickElement { .. }
             | PageAction::Fill { .. }
@@ -324,6 +340,62 @@ async fn login(
     Ok(Ok(PageOperationResult::Done {
         result: Some(PageResult::Text { text }),
     }))
+}
+
+/// Keeps what the page shows now, unless an observation of this document is
+/// kept already, so that what an action changes can be told.
+pub(super) async fn remember(
+    source: &DesktopBrowserPageSource,
+    launch: &PageLaunch,
+    frame: &FrameDemand,
+    watched: &Watched,
+) -> io::Result<()> {
+    let page = Page {
+        source,
+        launch,
+        frame,
+        watched,
+    };
+    // A page with an open dialog runs nothing.
+    if let Ok(controls) = page.controls(0).await?
+        && controls
+            .control
+            .is_none_or(|control| control.kind == "files")
+    {
+        let _ = page.call("snapshot", json!({ "remember": true })).await?;
+    }
+    Ok(())
+}
+
+/// Waits for the requests an action started and for the page to go quiet, so
+/// that what is read next shows its effect.
+async fn settle(page: &Page<'_>) -> io::Result<Result<(), PageScrollOutcome>> {
+    let deadline = Instant::now() + SETTLE_WAIT;
+    loop {
+        if let Err(outcome) = page
+            .source
+            .evaluate(page.launch, page.frame, QUIET.to_owned())
+            .await?
+        {
+            return Ok(Err(outcome));
+        }
+        let controls = match page.controls(PAGE_CONTROL_NETWORK).await? {
+            Ok(controls) => controls,
+            Err(outcome) => return Ok(Err(outcome)),
+        };
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_millis() as u64);
+        let busy = controls.network.iter().flatten().any(|request| {
+            request.duration_ms.is_none()
+                && request.error.is_none()
+                && now.saturating_sub(request.at) < LONG_REQUEST_MS
+        });
+        if !busy || Instant::now() >= deadline {
+            return Ok(Ok(()));
+        }
+        tokio::time::sleep(POLL).await;
+    }
 }
 
 async fn click_notice(page: &Page<'_>) -> Option<PageResult> {
@@ -689,6 +761,16 @@ pub(super) async fn run(
                 }
                 Err(why) => failed(why),
             }
+        }
+        PageAction::Observe { full } => {
+            reply!(settle(&page).await);
+            answered(reply!(
+                page.call(
+                    "snapshot",
+                    json!({ "after": if full { "all" } else { "changes" } })
+                )
+                .await
+            ))
         }
         PageAction::Snapshot { element, baseline } => answered(reply!(
             page.call(

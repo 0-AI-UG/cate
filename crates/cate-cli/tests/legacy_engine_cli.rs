@@ -1171,10 +1171,7 @@ mod caller {
             BrowserDrive::reply(&reply).unwrap(),
         );
         assert!(output.status.success(), "{}", stderr(&output));
-        assert_eq!(
-            stdout(&output),
-            "browser-panel\tbrowser\tExample\nt4\tnavigation 9\tthe page accepted the input\n"
-        );
+        assert_eq!(stdout(&output), "click: dispatched\n");
     }
 
     fn browser_page_output(

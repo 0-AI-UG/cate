@@ -47,7 +47,7 @@ impl Public {
 
     /// The page says this, as `cate browser wait` sees it.
     fn says(&mut self, what: &str) {
-        self.does(&format!("wait --text '{what}'"), "accepted");
+        self.does(&format!("wait --text '{what}'"), "waitFor: verified");
     }
 
     /// The id a snapshot or a match gives the first element so named.
@@ -96,39 +96,42 @@ fn each_command_of_an_agent_works_on_a_real_page() {
     public.does("network", "/data");
 
     // Acting.
-    public.does("click --role button --name 'Press me'", "accepted");
+    public.does(
+        "click --role button --name 'Press me'",
+        "- text \"pressed;\"",
+    );
     public.says("pressed");
     public.does(
         "click --role button --name 'Press me' --count 2",
-        "accepted",
+        "click: dispatched",
     );
     public.says("twice");
     public.does(
         "click --role button --name 'Press me' --button right",
-        "accepted",
+        "click: dispatched",
     );
     public.says("context");
     public.does(
         "click --role button --name 'Press me' --button middle",
-        "accepted",
+        "click: dispatched",
     );
     public.says("middle");
-    public.does("hover --role button --name 'Press me'", "accepted");
+    public.does("hover --role button --name 'Press me'", "hover: dispatched");
     public.says("hovered");
-    public.does("fill --role textbox --name Name ada", "accepted");
+    public.does("fill --role textbox --name Name ada", "setValue: verified");
     public.says("name is ada");
-    public.does("type ' l'", "accepted");
+    public.does("type ' l'", "typeText: dispatched");
     public.says("name is ada l");
-    public.does("press Escape", "accepted");
+    public.does("press Escape", "pressKey: dispatched");
     public.says("key Escape");
-    public.does("check --role checkbox --name Agree", "accepted");
+    public.does("check --role checkbox --name Agree", "setChecked: verified");
     public.says("agreed true");
     public.does("select --role combobox --name Color blue", "");
     public.says("color is blue");
     let red = public.id("--role option --name red");
-    public.does(&format!("click {red}"), "accepted");
+    public.does(&format!("click {red}"), "click: dispatched");
     public.says("color is red");
-    public.does("drag '[10,30]' '[300,30]'", "accepted");
+    public.does("drag '[10,30]' '[300,30]'", "drag: dispatched");
     public.says("dragged");
     let button = public.id("--role button --name Ask");
     public.does(&format!("select-text {button} Ask --cursor after"), "");
@@ -138,9 +141,12 @@ fn each_command_of_an_agent_works_on_a_real_page() {
     public.does(&format!("click {button}"), "dialog");
     public.does("dialog accept", "Accepted");
     public.says("answered true");
-    public.does("upload --role button --name Pick up.txt", "accepted");
+    public.does(
+        "upload --role button --name Pick up.txt",
+        "upload: verified",
+    );
     public.says("got up.txt");
-    public.does("scroll down", "accepted");
+    public.does("scroll down", "scroll: dispatched");
     public.says("scrolled");
     public.does("viewport mobile", "");
     public.does("viewport compact", "");
@@ -163,13 +169,13 @@ fn each_command_of_an_agent_works_on_a_real_page() {
 
     // Moving between pages and tabs.
     public.does("goto http://agent.example/next", "navigation");
-    public.does("wait --url '**/next'", "accepted");
-    public.does("wait --text 'The next page'", "accepted");
-    public.does("back", "accepted");
-    public.does("wait --url 'http://agent.example/'", "accepted");
-    public.does("forward", "accepted");
-    public.does("wait --url '*/next'", "accepted");
-    public.does("reload", "accepted");
+    public.does("wait --url '**/next'", "waitFor: verified");
+    public.does("wait --text 'The next page'", "waitFor: verified");
+    public.does("back", "Press me");
+    public.does("wait --url 'http://agent.example/'", "waitFor: verified");
+    public.does("forward", "The next page");
+    public.does("wait --url '*/next'", "waitFor: verified");
+    public.does("reload", "The next page");
     public.does("tab new http://agent.example/", "t2");
     public.does("tab list", "*t2");
     public.does("tab select t1", "t1");
@@ -225,9 +231,15 @@ fn an_agent_reads_and_uses_the_frame_of_another_site() {
     public.go_to("http://agent.example/");
     public.read("Inner press");
     public.does("find --role button --name 'Inner press'", "Inner press");
-    public.does("click --role button --name 'Inner press'", "accepted");
+    public.does(
+        "click --role button --name 'Inner press'",
+        "click: dispatched",
+    );
     public.says("Inner pressed");
-    public.does("fill --role textbox --name 'Inner name' ada", "accepted");
+    public.does(
+        "fill --role textbox --name 'Inner name' ada",
+        "setValue: verified",
+    );
     public.says("typed ada");
     let id = public.id("--role textbox --name 'Inner name'");
     public.does(&format!("attr {id} value"), "ada");
@@ -287,7 +299,7 @@ fn an_agent_shows_its_pointer_and_stops_when_the_person_uses_the_page() {
     public.read("Press me");
     assert!(public.app.find("AXImage", "Agent pointer").is_none());
     // Reading the page moves no pointer.
-    public.does("click --role button --name 'Press me'", "accepted");
+    public.does("click --role button --name 'Press me'", "click: dispatched");
     public.app.wait_element("AXImage", "Agent pointer");
 
     public.run(
@@ -310,7 +322,7 @@ fn an_agent_shows_its_pointer_and_stops_when_the_person_uses_the_page() {
         app.find("AXImage", "Agent pointer").is_none().then_some(())
     });
     // What the agent does next works again.
-    public.does("click --role button --name 'Press me'", "accepted");
+    public.does("click --role button --name 'Press me'", "click: dispatched");
     public.app.wait_element("AXImage", "Agent pointer");
 }
 
@@ -369,13 +381,16 @@ fn an_agent_is_refused_a_target_that_moves_or_is_covered_and_a_check_that_does_n
     );
     public.does(
         "click --role link --name 'Wrapped target' --exact",
-        "accepted",
+        "click: dispatched",
     );
     public.says("wrapped pressed");
-    public.does("click --role button --name Arm --exact", "accepted");
+    public.does(
+        "click --role button --name Arm --exact",
+        "click: dispatched",
+    );
     public.does(
         "click --role button --name 'Temporary cover target' --timeout 3000",
-        "accepted",
+        "click: dispatched",
     );
     public.says("transient pressed");
     let said = public.refused(
@@ -476,19 +491,19 @@ fn an_element_id_of_an_earlier_snapshot_still_works_and_an_unknown_one_is_refuse
     let original = public.id("--role button --name 'Durable original'");
     public.does(
         "click --role button --name 'Add sibling' --exact",
-        "accepted",
+        "click: dispatched",
     );
     public.does(
         "wait --role button --name 'New sibling' --exact",
-        "accepted",
+        "waitFor: verified",
     );
     assert_eq!(
         public.id("--role button --name 'Durable original'"),
         original
     );
     assert_ne!(public.id("--role button --name 'New sibling'"), original);
-    public.does(&format!("click {original}"), "accepted");
-    public.does("wait --text 'Durable original'", "accepted");
+    public.does(&format!("click {original}"), "click: dispatched");
+    public.does("wait --text 'Durable original'", "waitFor: verified");
     public.app.wait_element("AXButton", "Pressed original");
     public.refused(
         "click 999",
@@ -530,23 +545,23 @@ fn an_agent_uploads_by_field_drop_and_chooser_and_is_told_why_a_file_is_refused(
     public.says("Selected files: none");
     public.does(
         "upload --name Files --exact first.txt second.txt",
-        "accepted",
+        "upload: verified",
     );
     public.says("Selected files: first.txt, second.txt");
     public.does(
         "upload --role region --name 'Drop zone' --exact --drop dropped.txt",
-        "accepted",
+        "upload: dispatched",
     );
     public.says("Dropped files: dropped.txt");
     let button = "--role button --name 'Choose a picture' --exact";
-    public.does(&format!("upload {button} picture.png"), "accepted");
+    public.does(&format!("upload {button} picture.png"), "upload: verified");
     public.says("Picked files: picture.png");
     public.does(
         "click --role button --name 'Reset picture' --exact",
-        "accepted",
+        "click: dispatched",
     );
     public.says("Picked files: none");
     public.does(&format!("click {button}"), "cate browser upload chooser");
-    public.does("upload chooser picture.png", "accepted");
+    public.does("upload chooser picture.png", "upload: verified");
     public.says("Picked files: picture.png");
 }

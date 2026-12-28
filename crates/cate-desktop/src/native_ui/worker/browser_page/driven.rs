@@ -399,11 +399,16 @@ impl PageWork {
             };
             return Some((driven.demand, id, Box::pin(task)));
         }
+        // What an action changes is told against what the page showed before it.
+        let remembers = watched.acts || matches!(driven.action, PageAction::Wait { .. });
         if super::semantic::is_semantic(&driven.action) {
             let (id, action) = (driven.id, driven.action);
             let (width, height) = (driven.demand.width, driven.demand.height);
             let upload = driven.upload;
             let task = async move {
+                if remembers {
+                    super::semantic::remember(&source, &launch, &frame, &watched).await?;
+                }
                 let answer = match upload {
                     Some(upload) => match timeout_at(
                         upload.deadline,
@@ -457,6 +462,9 @@ impl PageWork {
         let navigates = step.is_some();
         let (action, clipboard) = (driven.action, driven.clipboard);
         let task = async move {
+            if remembers {
+                super::semantic::remember(&source, &launch, &frame, &watched).await?;
+            }
             let outcome = run(&source, &launch, &frame, action, &clipboard, &watched).await?;
             Ok(JobOutcome::Driven(driven.id, outcome, navigates))
         };
@@ -507,7 +515,8 @@ async fn run(
         // The runtime turns these two into its own steps.
         PageAction::Login { .. } | PageAction::Signup { .. } => Ok(PageScrollOutcome::Busy),
         // Semantic operations run through `semantic::run`.
-        PageAction::FindLogin { .. }
+        PageAction::Observe { .. }
+        | PageAction::FindLogin { .. }
         | PageAction::FillLogin { .. }
         | PageAction::FillSignup { .. }
         | PageAction::Snapshot { .. }

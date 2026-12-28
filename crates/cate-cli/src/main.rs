@@ -1,4 +1,9 @@
-use cate_protocol::{external_api as api, terminal_rpc as terminal};
+use cate_protocol::{
+    browser_data_rpc::{PageAction, PageResult},
+    external_api as api, terminal_rpc as terminal,
+};
+/// How long an action's effect is waited for before it is left out.
+const OBSERVE_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 use clap::{Arg, ArgAction, Command};
 use std::{collections::BTreeMap, process::ExitCode};
 
@@ -94,6 +99,13 @@ enum Input {
     },
 }
 enum Output {
+    /// The receipt of a command that acted on a page, and what the page showed
+    /// after it.
+    Acted {
+        receipt: Box<Output>,
+        action: Option<(&'static str, &'static str)>,
+        seen: Option<PageResult>,
+    },
     AgentHook(api::AgentHookReply),
     StoredOutput(api::StoredOutput),
     AgentStarted(api::AgentStarted),
@@ -168,6 +180,7 @@ impl Output {
                 );
             }
             Self::AgentWait(r) => return !r.timed_out,
+            Self::Acted { receipt, .. } => return receipt.success(),
             Self::BrowserDrives(replies) => {
                 return replies
                     .iter()
@@ -259,6 +272,14 @@ impl Output {
             }
             Self::BrowserTabs(r) => serde_json::to_string(r),
             Self::BrowserEdit(r) => serde_json::to_string(r),
+            Self::Acted { receipt, seen, .. } => {
+                serde_json::from_str::<serde_json::Value>(&receipt.json()).and_then(|mut value| {
+                    if let Some(PageResult::Text { text }) = seen {
+                        value["observation"] = text.clone().into();
+                    }
+                    serde_json::to_string(&value)
+                })
+            }
             Self::BrowserDrive(r) => serde_json::to_string(r),
             Self::BrowserDrives(r) => serde_json::to_string(r),
             Self::Terminal(r) => serde_json::to_string(r),
@@ -665,6 +686,29 @@ impl Output {
                 }
                 api::BrowserDriveOutcome::Rejected { rejection } => rejected(rejection),
             },
+            Self::Acted {
+                receipt,
+                action,
+                seen,
+            } => {
+                let print = |result: &PageResult| {
+                    if let Err(error) = browser_page::print_result(result, &store_output) {
+                        eprintln!("cate: {error}");
+                    }
+                };
+                match (receipt.as_ref(), action) {
+                    (Self::BrowserDrive(reply), Some((name, status))) => match &reply.outcome {
+                        api::BrowserDriveOutcome::Done { result, .. } => {
+                            println!("{name}: {status}");
+                            result.iter().for_each(print);
+                        }
+                        _ => receipt.text(),
+                    },
+                    (Self::BrowserDrive(_), None) if seen.is_some() => {}
+                    _ => receipt.text(),
+                }
+                seen.iter().for_each(print);
+            }
             Self::BrowserDrives(replies) => {
                 for reply in replies {
                     Self::BrowserDrive(reply.clone()).text();
@@ -1497,7 +1541,6 @@ fn main() -> ExitCode {
         | api::ApiArguments::BrowserForward
         | api::ApiArguments::BrowserReload
         | api::ApiArguments::BrowserType => {
-            use cate_protocol::browser_data_rpc::PageAction;
             let action = match spec.arguments {
                 api::ApiArguments::BrowserBack => PageAction::Back,
                 api::ApiArguments::BrowserForward => PageAction::Forward,
@@ -2161,6 +2204,44 @@ mod native {
             after = reply.next;
             if after.is_none() {
                 return Ok(Output::PanelList(rows));
+            }
+        }
+    }
+    /// What the page of `panel` shows once an action settled, asked again
+    /// while its tab is on the way to another page. The action has happened:
+    /// a page that cannot be read is left out, not told as a failure.
+    async fn observe(
+        read: &mut Reader,
+        write: &mut Writer,
+        next: &mut u64,
+        panel: String,
+        full: bool,
+    ) -> Option<PageResult> {
+        let request = api::BrowserDriveRequest {
+            target: Some(panel),
+            tab: None,
+            action: PageAction::Observe { full },
+        };
+        let deadline = std::time::Instant::now() + OBSERVE_WAIT;
+        loop {
+            let reply = call::<api::BrowserDrive>(read, write, next, &request)
+                .await
+                .ok()
+                .filter(|reply| reply.matches(&request))?;
+            match reply.outcome {
+                api::BrowserDriveOutcome::Done { result, .. } => return result,
+                // A key or a click can open a dialog; it says what to do.
+                api::BrowserDriveOutcome::Failed { message, .. }
+                    if message.starts_with("browser-dialog-open") =>
+                {
+                    return Some(PageResult::Text { text: message });
+                }
+                api::BrowserDriveOutcome::Refused { .. }
+                    if std::time::Instant::now() < deadline =>
+                {
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                }
+                _ => return None,
             }
         }
     }
@@ -2874,7 +2955,23 @@ mod native {
                         if !reply.matches(&request) {
                             return Err(invalid("invalid browser edit receipt"));
                         }
-                        Ok(Output::BrowserEdit(reply))
+                        let gone_to = matches!(request.action, api::BrowserEditAction::Goto { .. })
+                            .then(|| match &reply.outcome {
+                                api::BrowserEditOutcome::Applied { panel, .. } => {
+                                    Some(panel.id.as_str().to_owned())
+                                }
+                                _ => None,
+                            })
+                            .flatten();
+                        let reply = Output::BrowserEdit(reply);
+                        Ok(match gone_to {
+                            Some(panel) => Output::Acted {
+                                receipt: Box::new(reply),
+                                action: None,
+                                seen: observe(&mut read, &mut write, &mut next, panel, true).await,
+                            },
+                            None => reply,
+                        })
                     }
                     Input::BrowserDrive(request) => {
                         let reply =
@@ -2889,7 +2986,28 @@ mod native {
                         if !reply.matches(&request) {
                             return Err(invalid("invalid browser page operation receipt"));
                         }
-                        Ok(Output::BrowserDrive(reply))
+                        let action = browser_page::acted(&request.action);
+                        let moved = matches!(
+                            request.action,
+                            PageAction::Back | PageAction::Forward | PageAction::Reload
+                        );
+                        let acted_on = match &reply.outcome {
+                            api::BrowserDriveOutcome::Done { panel, .. }
+                                if action.is_some() || moved =>
+                            {
+                                Some(panel.id.as_str().to_owned())
+                            }
+                            _ => None,
+                        };
+                        let reply = Output::BrowserDrive(reply);
+                        Ok(match acted_on {
+                            Some(panel) => Output::Acted {
+                                receipt: Box::new(reply),
+                                action,
+                                seen: observe(&mut read, &mut write, &mut next, panel, moved).await,
+                            },
+                            None => reply,
+                        })
                     }
                     Input::BrowserDrives(requests) => {
                         let mut replies = Vec::new();

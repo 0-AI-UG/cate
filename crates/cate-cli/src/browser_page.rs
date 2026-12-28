@@ -776,6 +776,30 @@ fn log_limit(args: &ArgMatches) -> u16 {
         .unwrap_or(DEFAULT_LOG_LIMIT)
 }
 
+/// How an action is named where what it changed is printed, and whether the
+/// page was seen to take it.
+pub fn acted(action: &PageAction) -> Option<(&'static str, &'static str)> {
+    Some(match action {
+        PageAction::Click { .. } | PageAction::ClickElement { .. } => ("click", "dispatched"),
+        PageAction::Hover { .. } => ("hover", "dispatched"),
+        PageAction::Fill { .. } => ("setValue", "verified"),
+        PageAction::Type { .. } => ("typeText", "dispatched"),
+        PageAction::Press { .. } => ("pressKey", "dispatched"),
+        PageAction::Scroll { .. } => ("scroll", "dispatched"),
+        PageAction::Drag { .. } => ("drag", "dispatched"),
+        PageAction::SelectText { .. } => ("selectText", "verified"),
+        PageAction::Check { .. } => ("setChecked", "verified"),
+        PageAction::Select { .. } => ("selectOption", "verified"),
+        PageAction::Upload { drop: true, .. } => ("upload", "dispatched"),
+        PageAction::Upload { .. } => ("upload", "verified"),
+        PageAction::Dialog { .. } => ("dialog", "verified"),
+        PageAction::Wait { .. } => ("waitFor", "verified"),
+        PageAction::Login { .. } => ("login", "verified"),
+        PageAction::Signup { .. } => ("signup", "verified"),
+        _ => return None,
+    })
+}
+
 /// Keeps what is too big or binary to print through the runtime, and answers
 /// with its path.
 pub type Store<'a> = &'a dyn Fn(&str, &[u8]) -> Result<String, String>;
