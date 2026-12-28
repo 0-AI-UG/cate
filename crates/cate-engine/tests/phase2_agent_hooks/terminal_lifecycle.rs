@@ -85,8 +85,7 @@ async fn failed_terminal_spawn_leaves_no_live_binding_and_allows_retry() {
             session: session.clone(),
             expected_revision: 0,
             action: agent::PromptAction::Enqueue {
-                text: "hello".into(),
-            },
+                text: "hello".into(), now: false },
         };
         assert!(matches!(
             rpc_reply::<agent::ChangePrompt>(&mut peer.read, &mut peer.write, id, &prompt).await,

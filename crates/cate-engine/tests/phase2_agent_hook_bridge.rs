@@ -515,8 +515,7 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact permission_br
                     expected_revision: queue.revision,
                     action: agent::PromptAction::EnqueueWithFiles {
                         text: ATTACHED_PROMPT.into(),
-                        files: vec![ATTACHED_FILE.into()],
-                    },
+                        files: vec![ATTACHED_FILE.into()], now: false },
                 })
                 .await;
             assert_eq!(queued.prompts.len(), 1);

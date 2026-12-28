@@ -375,6 +375,9 @@ struct AgentEntry {
     /// Could take a prompt when its clients were last told.
     receivable: (bool, Option<cate_protocol::agent_rpc::AgentHooksIssue>),
     confirm_interrupt: Option<interrupt::Confirmation>,
+    /// Since when it works, for an interrupt to wait until the CLI runs the
+    /// turn.
+    running_since: Option<Instant>,
     transcript: Option<conversation::Transcript>,
     resume_binding: Option<resume::Binding>,
     /// The session the resume store names for this panel, and whether a hook
@@ -447,6 +450,21 @@ impl AgentEntry {
     fn status(&self) -> cate_model::AgentStatus {
         self.boot
             .shown_status(&self.activity, self.prompts.pending())
+    }
+
+    fn note_running(&mut self) {
+        if self.activity.status() == cate_model::AgentStatus::Running {
+            self.running_since.get_or_insert_with(Instant::now);
+        } else {
+            self.running_since = None;
+        }
+    }
+
+    /// An interrupt for a prompt sent now is still to come.
+    fn wants_interrupt(&self) -> bool {
+        !self.can_receive_prompt()
+            && self.activity.interruptible().is_some()
+            && self.prompts.wants_interrupt()
     }
 
     /// A typed CLI may run below the terminal's checkout: its session is
@@ -969,6 +987,7 @@ impl Entry {
                     agent.status() == cate_model::AgentStatus::Running
                         || agent.confirm_interrupt.is_some()
                         || agent.prompts.retains(agent.can_receive_prompt())
+                        || agent.wants_interrupt()
                 })
                 .then_some(WorkKind::Agents),
         }
@@ -1118,6 +1137,7 @@ impl Inner {
                     boot: boot::Boot::new(provider, false, None),
                     receivable: (false, None),
                     confirm_interrupt: None,
+                    running_since: None,
                     transcript: Some(transcript),
                     resume_binding: Some(binding),
                     stamped: Some(stamp.transcript.clone()),
@@ -1658,6 +1678,7 @@ fn open_typed_agent(
         boot: boot::Boot::new(provider, true, None),
         receivable: (false, None),
         confirm_interrupt: None,
+        running_since: None,
         transcript,
         resume_binding,
         stamped: None,
@@ -2009,12 +2030,9 @@ impl TrustHandle {
                         relation_panel = Some(context::Request::of(agent));
                         introduce = !agent.prompts.introduced;
                         moved = agent.moved.take();
-                        if agent.prompts.plugin_takes_files() {
-                            agent.prompts.set_opencode_text_files(true);
-                            if agent.can_receive_prompt() {
-                                reply.prompt_context =
-                                    agent.prompts.confirm_opencode_attachment(prompt);
-                            }
+                        if agent.can_receive_prompt() {
+                            reply.prompt_context =
+                                agent.prompts.confirm_opencode_attachment(prompt);
                         }
                         inner.process_activity_changed(state);
                     }
@@ -2158,7 +2176,7 @@ impl TrustHandle {
                         agent.confirm_interrupt = None;
                     }
                     if reset && provider == AgentProvider::OpenCode {
-                        agent.prompts.set_opencode_text_files(false);
+                        agent.prompts.forget_admission();
                     }
                     let pi_submit = provider == AgentProvider::Pi
                         && payload["type"] == "before_agent_start"
@@ -3179,6 +3197,7 @@ impl TrustHandle {
                                 boot: boot::Boot::new(provider, installed, codex_hooks.clone()),
                                 receivable: (false, None),
                                 confirm_interrupt: None,
+                                running_since: None,
                                 transcript: conversation::Transcript::configured(
                                     provider, &spec, cwd,
                                 )
@@ -3735,6 +3754,7 @@ impl TrustHandle {
                     entry.agent.as_ref().is_some_and(|agent| {
                         agent.confirm_interrupt.is_some()
                             || agent.prompts.retains(agent.can_receive_prompt())
+                            || agent.wants_interrupt()
                             || agent
                                 .transcript
                                 .as_ref()
@@ -3758,6 +3778,7 @@ impl TrustHandle {
                             inner.agent_changes.send_replace(());
                         }
                         entry.drive_interrupt();
+                        entry.drive_send_now();
                         entry.drive_agent_prompt();
                     }
                 }

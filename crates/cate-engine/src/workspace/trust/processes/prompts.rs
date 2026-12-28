@@ -17,6 +17,9 @@ use std::{
 };
 use tokio::sync::watch;
 
+/// An interrupt at a question can end the question alone (Pi's extensions):
+/// how long the turn may go on after it before it is interrupted again.
+const DISMISSED: Duration = Duration::from_millis(1500);
 /// How long the agent's output must rest to count as its answer to a paste.
 const ANSWER_QUIET: Duration = Duration::from_millis(100);
 /// Most a paste waits for that answer before its Enter goes anyway (a program
@@ -40,7 +43,7 @@ pub(super) enum FileRoute {
     None,
     /// Its submit hook takes them as context with the turn.
     SubmitHook,
-    /// Its plugin asks for them, once it reported that it can.
+    /// Its plugin takes them as context with the turn.
     Plugin,
     /// It has no submit hook to take them: their paths are typed after the
     /// text.
@@ -90,6 +93,10 @@ pub(super) struct Queue {
     unprepared: Option<Instant>,
     /// This conversation was given the skills every agent gets.
     pub(super) introduced: bool,
+    /// The prompt sent now the agent was last interrupted for, and after a
+    /// question when to look again. Once for each prompt: a second Ctrl-C or
+    /// Esc at a CLI's prompt quits it or opens a menu.
+    interrupted: Option<(u64, Option<Instant>)>,
 }
 
 enum Delivery {
@@ -164,21 +171,13 @@ impl Queue {
         Self {
             agent_changes: Some(agent_changes),
             file_route,
-            text_files: attachment_cwd.is_some()
-                && matches!(file_route, FileRoute::SubmitHook | FileRoute::Typed),
+            text_files: attachment_cwd.is_some() && file_route != FileRoute::None,
             attachment_checkout: attachment_cwd
                 .and_then(Path::to_str)
                 .filter(|path| valid_prompt_attachment_checkout(path))
                 .map(str::to_owned),
             ..Self::default()
         }
-    }
-
-    /// Files go with its submit, or their paths are typed until its plugin
-    /// can take them.
-    fn takes_files(&self) -> bool {
-        self.text_files
-            || (self.file_route == FileRoute::Plugin && self.attachment_checkout.is_some())
     }
 
     /// The first prompt of an agent that only just opens.
@@ -190,7 +189,71 @@ impl Queue {
             state: PromptState::Queued,
             files: 0,
             paths: Vec::new(),
+            now: false,
         });
+    }
+
+    /// The prompt sent now that goes next, while nothing is on its way and no
+    /// failed prompt may still sit in the input.
+    fn next_now(&self) -> Option<u64> {
+        let head = self.items.first()?;
+        (head.now
+            && self.delivery.is_none()
+            && self
+                .items
+                .iter()
+                .all(|item| item.state == PromptState::Queued))
+        .then_some(head.id)
+    }
+
+    /// Whether the agent is to be interrupted for the next prompt, now or once
+    /// a dismissed question had time to end the turn.
+    pub(super) fn wants_interrupt(&self) -> bool {
+        self.next_now().is_some_and(|id| match self.interrupted {
+            Some((done, again)) => done != id || again.is_some(),
+            None => true,
+        })
+    }
+
+    pub(super) fn interrupt_due(&self, now: Instant) -> bool {
+        self.wants_interrupt()
+            && !matches!(self.interrupted, Some((id, Some(again)))
+                if Some(id) == self.next_now() && now < again)
+    }
+
+    /// The agent was interrupted for the next prompt, at a `question` or in
+    /// its turn.
+    pub(super) fn interrupted(&mut self, question: bool, now: Instant) {
+        if let Some(id) = self.next_now() {
+            self.interrupted = Some((id, question.then(|| now + DISMISSED)));
+        }
+    }
+
+    /// There is nothing left to stop.
+    pub(super) fn nothing_to_interrupt(&mut self) {
+        if let Some((_, again)) = &mut self.interrupted {
+            *again = None;
+        }
+    }
+
+    /// Whether the agent was interrupted for the head of the queue.
+    fn interrupted_for_head(&self) -> bool {
+        self.items
+            .first()
+            .is_some_and(|head| self.interrupted.is_some_and(|(id, _)| id == head.id))
+    }
+
+    /// Whether `submitted` is the head of the queue. One sent after an
+    /// interrupt may follow what the CLI had put back in its input.
+    fn submits_head(&self, submitted: &str) -> bool {
+        let head = &self.items[0].text;
+        if !self.interrupted_for_head() {
+            return matches_submitted(head, submitted);
+        }
+        let head = head.replace("\r\n", "\n").replace('\r', "\n");
+        let submitted = submitted.replace("\r\n", "\n").replace('\r', "\n");
+        let (head, submitted) = (head.trim(), submitted.trim());
+        submitted == head || submitted.ends_with(&format!("\n{head}"))
     }
 
     /// Whether a prompt is on its way to the agent.
@@ -204,7 +267,8 @@ impl Queue {
     /// when `ready`: the turn it starts, or its failure, is still to come.
     pub(super) fn sending(&self, ready: bool) -> bool {
         self.items.first().is_some_and(|head| match head.state {
-            PromptState::Queued => ready,
+            // A turn is being stopped for it: its own follows.
+            PromptState::Queued => ready || self.interrupted_for_head(),
             PromptState::Sending | PromptState::AwaitingConsumption => true,
             PromptState::Failed => false,
         })
@@ -265,7 +329,10 @@ impl Queue {
         }
     }
 
-    fn change(&mut self, request: PromptChange) -> Result<PromptQueue, RpcError> {
+    /// `stops`: the agent has a turn or a question to interrupt, so a prompt
+    /// sent now goes before what waits for it. Without one nothing overtakes:
+    /// an agent that starts still gets its first prompt first.
+    fn change(&mut self, request: PromptChange, stops: bool) -> Result<PromptQueue, RpcError> {
         if let Some((previous, receipt)) = &self.last
             && previous == &request
         {
@@ -281,7 +348,9 @@ impl Queue {
             .filter(|revision| *revision <= u64::MAX - 4 * MAX_QUEUED_PROMPTS as u64)
             .ok_or_else(|| error(Code::ResourceExhausted))?;
         match &request.action {
-            PromptAction::Enqueue { text } | PromptAction::EnqueueWithFiles { text, .. } => {
+            PromptAction::Enqueue { text, now }
+            | PromptAction::EnqueueWithFiles { text, now, .. } => {
+                let now = *now;
                 let text = match &request.action {
                     PromptAction::EnqueueWithFiles { .. } => prompt_text_with_files(text),
                     _ => text,
@@ -294,7 +363,7 @@ impl Queue {
                 }
                 let files = match &request.action {
                     PromptAction::EnqueueWithFiles { files, .. } => {
-                        if !self.takes_files() {
+                        if !self.text_files {
                             return Err(error(Code::InvalidRequest));
                         }
                         if !valid_prompt_files(files) {
@@ -309,13 +378,23 @@ impl Queue {
                     }
                     _ => 0,
                 };
-                self.items.push(QueuedPrompt {
-                    id: next,
-                    text: text.to_owned(),
-                    state: PromptState::Queued,
-                    files,
-                    paths: self.files.get(&next).cloned().unwrap_or_default(),
-                });
+                let behind = self
+                    .items
+                    .iter()
+                    .position(|item| item.state == PromptState::Queued && !item.now)
+                    .filter(|_| now && stops)
+                    .unwrap_or(self.items.len());
+                self.items.insert(
+                    behind,
+                    QueuedPrompt {
+                        id: next,
+                        text: text.to_owned(),
+                        state: PromptState::Queued,
+                        files,
+                        paths: self.files.get(&next).cloned().unwrap_or_default(),
+                        now,
+                    },
+                );
             }
             PromptAction::Edit { id, text } => {
                 if !valid_prompt_text(text) {
@@ -414,7 +493,7 @@ impl Queue {
             } else if attachments.is_some()
                 || (provider == AgentProvider::Pi && head.state == PromptState::Failed)
             {
-                submitted.is_some_and(|prompt| matches_submitted(&head.text, prompt))
+                submitted.is_some_and(|prompt| self.submits_head(prompt))
             } else {
                 true
             };
@@ -445,20 +524,13 @@ impl Queue {
         self.sent.take()
     }
 
-    pub(super) fn set_opencode_text_files(&mut self, enabled: bool) {
-        if !enabled {
-            self.opencode_admitted = false;
-        }
-        if self.text_files != enabled
-            && let Some(revision) = self.revision.checked_add(1)
-        {
-            self.text_files = enabled;
-            self.publish_revision(revision);
-        }
+    /// The conversation its plugin admitted files to is gone.
+    pub(super) fn forget_admission(&mut self) {
+        self.opencode_admitted = false;
     }
 
     pub(super) fn confirm_opencode_attachment(&mut self, prompt: &str) -> Option<String> {
-        if !self.text_files
+        if self.file_route != FileRoute::Plugin
             || self.opencode_admitted
             || !matches!(self.delivery, Some(Delivery::Submitted { .. }))
         {
@@ -466,18 +538,13 @@ impl Queue {
         }
         let head = self.items.first()?;
         let context = file_context(self.files.get(&head.id)?);
-        if !matches_submitted(&head.text, prompt) {
+        if !self.submits_head(prompt) {
             return None;
         }
         // Retain the submitted head until OpenCode reports that the turn has
         // started. Message admission alone must not advance the next prompt.
         self.opencode_admitted = true;
         Some(context)
-    }
-
-    /// Whether this agent's plugin may offer to take files.
-    pub(super) fn plugin_takes_files(&self) -> bool {
-        self.file_route == FileRoute::Plugin && self.attachment_checkout.is_some()
     }
 
     fn state(&mut self, state: PromptState) {
@@ -506,8 +573,17 @@ impl Queue {
             }
             self.unprepared = None;
             let mut text = head.text.replace("\r\n", "\n");
-            if (self.file_route == FileRoute::Typed
-                || (self.file_route == FileRoute::Plugin && !self.text_files))
+            // An interrupted CLI may have put a prompt back in its input (one
+            // a person typed, or one it had not answered yet): this one goes
+            // on its own line after it. A command must stay first.
+            if bracketed
+                && self.interrupted.is_some_and(|(id, _)| id == head.id)
+                && !text.trim().is_empty()
+                && !text.trim_start().starts_with('/')
+            {
+                text.insert(0, '\n');
+            }
+            if self.file_route == FileRoute::Typed
                 && let Some(files) = self.files.get(&head.id)
             {
                 text = format!("{text}\n\n{}", files.join("\n"));
@@ -520,7 +596,7 @@ impl Queue {
                 return;
             }
             self.unbracketed = None;
-            if unsafe_lines || (!self.takes_files() && self.files.contains_key(&head.id)) {
+            if unsafe_lines || (!self.text_files && self.files.contains_key(&head.id)) {
                 self.state(PromptState::Failed);
                 self.delivery = Some(Delivery::Failed { submitted: false });
                 return;
@@ -811,22 +887,41 @@ impl TrustHandle {
         observed: api::TargetCursor,
         binding: CallerTerminalBinding,
         prompt: String,
+        now: bool,
     ) -> Result<api::AgentPromptReceipt, RpcError> {
         self.with_caller_agent_queue(
             token,
             observed,
             binding,
             api::AGENT_SEND,
-            |agent, resource| {
+            move |agent, resource| {
                 agent.takes_prompts()?;
+                let ready = agent.can_receive_prompt();
+                let stops = agent.activity.interruptible().is_some();
                 let queue = &mut agent.prompts;
-                let receipt = queue.change(PromptChange {
-                    session: resource.session.clone(),
-                    expected_revision: queue.revision,
-                    action: PromptAction::Enqueue { text: prompt },
-                })?;
+                let receipt = queue.change(
+                    PromptChange {
+                        session: resource.session.clone(),
+                        expected_revision: queue.revision,
+                        action: PromptAction::Enqueue { text: prompt, now },
+                    },
+                    stops,
+                )?;
+                let id = receipt.revision;
+                let goes = ready
+                    && receipt
+                        .prompts
+                        .first()
+                        .is_some_and(|head| head.id == id && head.state == PromptState::Queued);
                 Ok(api::AgentPromptReceipt {
-                    prompt_id: prompt_id(&resource, receipt.revision),
+                    prompt_id: prompt_id(&resource, id),
+                    state: if goes {
+                        api::PromptSent::Sent
+                    } else if now && stops {
+                        api::PromptSent::Interrupting
+                    } else {
+                        api::PromptSent::Queued
+                    },
                 })
             },
         )
@@ -884,11 +979,14 @@ impl TrustHandle {
                     .find(|prompt| prompt.id == sequence)
                     .ok_or_else(|| error(Code::Gone))?;
                 let withdrawn = prompt_entry(&resource, prompt);
-                queue.change(PromptChange {
-                    session: resource.session,
-                    expected_revision: queue.revision,
-                    action: PromptAction::Withdraw { id: sequence },
-                })?;
+                queue.change(
+                    PromptChange {
+                        session: resource.session,
+                        expected_revision: queue.revision,
+                        action: PromptAction::Withdraw { id: sequence },
+                    },
+                    false,
+                )?;
                 Ok(withdrawn)
             },
         )
@@ -1096,7 +1194,8 @@ impl TrustHandle {
             {
                 agent.takes_prompts()?;
             }
-            let result = agent.prompts.change(request);
+            let stops = agent.activity.interruptible().is_some();
+            let result = agent.prompts.change(request, stops);
             inner.process_activity_changed(state);
             result
         })
@@ -1134,15 +1233,17 @@ mod tests {
     }
 
     fn change(queue: &mut Queue, action: PromptAction) -> Result<PromptQueue, RpcError> {
-        queue.change(PromptChange {
+        let request = PromptChange {
             session: session(),
             expected_revision: queue.revision,
             action,
-        })
+        };
+        queue.change(request, true)
     }
 
     fn enqueue(queue: &mut Queue, text: &str) -> u64 {
-        change(queue, PromptAction::Enqueue { text: text.into() })
+        let text = text.into();
+        change(queue, PromptAction::Enqueue { text, now: false })
             .unwrap()
             .prompts
             .last()
@@ -1194,6 +1295,24 @@ mod tests {
     }
 
     #[test]
+    fn a_prompt_sent_now_goes_before_the_queued_ones_which_stay() {
+        let mut queue = Queue::default();
+        let later = enqueue(&mut queue, "Later");
+        let send = |queue: &mut Queue, text: &str| {
+            let text = text.into();
+            change(queue, PromptAction::Enqueue { text, now: true }).unwrap();
+        };
+        send(&mut queue, "Now");
+        send(&mut queue, "Then this");
+        let texts: Vec<_> = queue.items.iter().map(|item| item.text.as_str()).collect();
+        assert_eq!(texts, ["Now", "Then this", "Later"]);
+        assert_eq!(queue.items[2].id, later);
+        assert!(queue.wants_interrupt());
+        queue.interrupted(false, Instant::now());
+        assert!(!queue.wants_interrupt(), "once for each prompt");
+    }
+
+    #[test]
     fn only_agents_without_a_submit_hook_get_file_paths_typed() {
         use AgentProvider::*;
         for provider in [ClaudeCode, Codex, Pi] {
@@ -1211,8 +1330,29 @@ mod tests {
             PromptAction::EnqueueWithFiles {
                 text: text.into(),
                 files,
+                now: false,
             },
         )
+    }
+
+    #[test]
+    fn a_plugin_gets_the_paths_with_the_first_prompt_and_nothing_types_them() {
+        let run = cate_test_support::TestRun::new().unwrap();
+        let checkout = run.root().canonicalize().unwrap();
+        fs::write(checkout.join("photo.png"), [0xff, 0x00]).unwrap();
+        let mut queue = Queue::new(
+            watch::channel(()).0,
+            Some(&checkout),
+            FileRoute::of(AgentProvider::OpenCode, true),
+        );
+        attach(&mut queue, "Look", &["photo.png"]).unwrap();
+        queue.delivery = Some(Delivery::Submitted {
+            deadline: Instant::now() + Duration::from_secs(1),
+        });
+        let context = queue.confirm_opencode_attachment("Look").unwrap();
+        assert!(context.ends_with("photo.png"));
+        assert!(queue.started_turn(AgentProvider::OpenCode, None).is_none());
+        assert!(queue.items.is_empty() && queue.files.is_empty());
     }
 
     #[test]

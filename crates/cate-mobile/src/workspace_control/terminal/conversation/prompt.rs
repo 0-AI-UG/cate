@@ -148,7 +148,11 @@ impl MobileConversationPrompt {
         if !valid_prompt_text(&text) {
             return None;
         }
-        self.change(generation, revision, PromptAction::Enqueue { text })
+        self.change(
+            generation,
+            revision,
+            PromptAction::Enqueue { text, now: false },
+        )
     }
 
     pub(super) fn withdraw(
@@ -400,6 +404,7 @@ mod tests {
                 },
                 files: 0,
                 paths: Vec::new(),
+                now: false,
             })
             .collect();
         read_queue(&mut prompt, &queue);
@@ -458,6 +463,7 @@ mod tests {
             state,
             files: 1,
             paths: Vec::new(),
+            now: false,
         })
         .collect();
         read_queue(&mut prompt, &queue);
@@ -603,7 +609,9 @@ mod tests {
         let change = rpc::ChangeTerminalPrompt::decode_params(params).unwrap();
         assert_eq!(change.terminal, terminal);
         assert_eq!(change.expected_revision, 9);
-        assert!(matches!(change.action, PromptAction::Enqueue { text: sent } if sent == text));
+        assert!(
+            matches!(change.action, PromptAction::Enqueue { text: sent, now: false } if sent == text)
+        );
         let mut queued = empty_queue(&terminal, 10);
         queued.prompts.push(QueuedPrompt {
             id: 10,
@@ -611,6 +619,7 @@ mod tests {
             state: PromptState::Queued,
             files: 0,
             paths: Vec::new(),
+            now: false,
         });
         prompt.receive(
             Message::Response {

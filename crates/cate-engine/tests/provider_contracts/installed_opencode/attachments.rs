@@ -41,6 +41,7 @@ pub(super) async fn verify(
         PromptAction::EnqueueWithFiles {
             text: WITHDRAWN_PROMPT.into(),
             files: vec![WITHDRAWN_FILE.into()],
+            now: false,
         },
     )
     .await;
@@ -56,6 +57,7 @@ pub(super) async fn verify(
         PromptAction::EnqueueWithFiles {
             text: FOLLOW_UP.into(),
             files: vec![NAME.into()],
+            now: false,
         },
     )
     .await;

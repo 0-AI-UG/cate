@@ -75,24 +75,33 @@ impl Drop for Terminal {
 }
 
 fn change(queue: &mut Queue, action: PromptAction) -> Result<PromptQueue, RpcError> {
-    queue.change(PromptChange {
-        session: SessionId {
-            epoch: EpochId::new("queue-fixture").unwrap(),
-            panel: PanelId::new("agent").unwrap(),
-            generation: 1,
+    queue.change(
+        PromptChange {
+            session: SessionId {
+                epoch: EpochId::new("queue-fixture").unwrap(),
+                panel: PanelId::new("agent").unwrap(),
+                generation: 1,
+            },
+            expected_revision: queue.revision,
+            action,
         },
-        expected_revision: queue.revision,
-        action,
-    })
+        false,
+    )
 }
 
 fn enqueue(queue: &mut Queue, text: &str) -> u64 {
-    change(queue, PromptAction::Enqueue { text: text.into() })
-        .unwrap()
-        .prompts
-        .last()
-        .unwrap()
-        .id
+    change(
+        queue,
+        PromptAction::Enqueue {
+            text: text.into(),
+            now: false,
+        },
+    )
+    .unwrap()
+    .prompts
+    .last()
+    .unwrap()
+    .id
 }
 
 fn submit(queue: &mut Queue, terminal: &mut Terminal, text: &str) {
@@ -142,6 +151,7 @@ fn a_ready_native_terminal_takes_one_attachment_prompt_and_confirms_consumption(
         PromptAction::EnqueueWithFiles {
             text: "fix it".into(),
             files: vec!["context.txt".into()],
+            now: false,
         },
     )
     .unwrap();

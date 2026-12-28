@@ -561,6 +561,7 @@ async fn launch_for_client(
                 action: agent::PromptAction::EnqueueWithFiles {
                     text: request.prompt.trim().to_owned(),
                     files: request.files.clone(),
+                    now: false,
                 },
             })
             .await

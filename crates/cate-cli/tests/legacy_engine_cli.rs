@@ -270,7 +270,7 @@ mod caller {
             AgentPromptCounts, AgentPromptEntry, AgentPromptId, AgentPromptList,
             AgentPromptReceipt, AgentPromptSend, AgentPromptTarget, AgentRun, AgentStartRequest,
             AgentStarted, AgentWaitReply, AgentWaitRequest, ListAgentPrompts, ListAgents,
-            SendAgentPrompt, StartAgent, WaitForAgents,
+            PromptSent, SendAgentPrompt, StartAgent, WaitForAgents,
         },
     };
     use cate_transport::{Frame, LocalListener, NegotiatedConnection};
@@ -813,9 +813,11 @@ mod caller {
         let request = AgentPromptSend {
             target_panel_id: "fixture-panel".into(),
             prompt: "Add a test".into(),
+            now: false,
         };
         let receipt = AgentPromptReceipt {
             prompt_id: "fixture-epoch:1:1".parse::<AgentPromptId>().unwrap(),
+            state: PromptSent::Queued,
         };
         for args in [
             &["agent", "send", "fixture-panel", "Add", "a", "test"][..],
@@ -836,7 +838,31 @@ mod caller {
             );
             assert!(output.status.success(), "{}", stderr(&output));
             assert_eq!(stdout(&output).trim(), "fixture-epoch:1:1");
+            assert!(stderr(&output).starts_with("queued: the agent has NOT seen it"));
         }
+        let output = exchange::<SendAgentPrompt>(
+            &[
+                "agent",
+                "send",
+                "fixture-panel",
+                "--now",
+                "Add",
+                "a",
+                "test",
+            ],
+            &AgentPromptSend {
+                now: true,
+                ..request
+            },
+            SendAgentPrompt::reply(&AgentPromptReceipt {
+                state: PromptSent::Interrupting,
+                ..receipt
+            })
+            .unwrap(),
+        );
+        assert!(output.status.success(), "{}", stderr(&output));
+        assert_eq!(stdout(&output).trim(), "fixture-epoch:1:1");
+        assert!(stderr(&output).starts_with("interrupting: "));
     }
 
     #[test]
@@ -1498,6 +1524,7 @@ mod caller {
             &AgentPromptSend {
                 target_panel_id: "fixture-panel".into(),
                 prompt: "test".into(),
+                now: false,
             },
             Reply::Error(RpcError {
                 code: RpcErrorCode::Unauthorized,
