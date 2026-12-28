@@ -75,6 +75,7 @@ struct Reply {
     y: Option<f64>,
     width: Option<f64>,
     empty: Option<bool>,
+    chosen: Option<bool>,
     id: Option<u32>,
     lines: Option<Vec<String>>,
 }
@@ -633,6 +634,22 @@ pub(super) async fn run(
             }
         };
     }
+    // A page with an open dialog runs nothing until it is answered.
+    if !matches!(
+        action,
+        PageAction::Dialog { .. } | PageAction::Console { .. } | PageAction::Network { .. }
+    ) && let Ok(Controls {
+        control: Some(control),
+        ..
+    }) = page.controls(0).await?
+        && control.kind != "files"
+    {
+        return Ok(Ok(failed(format!(
+            "browser-dialog-open: the page shows a {} dialog: {:?}. Answer it first: \
+             cate browser dialog accept (or dismiss; --text for a prompt).",
+            control.kind, control.message
+        ))));
+    }
     let result = match action {
         PageAction::FindLogin { target } => {
             let at = reply!(page.point(target.as_ref()).await);
@@ -692,10 +709,14 @@ pub(super) async fn run(
             text,
             prefix,
             suffix,
+            cursor,
         } => answered(reply!(
             page.call(
                 "selectText",
-                json!({ "target": target, "text": text, "prefix": prefix, "suffix": suffix }),
+                json!({
+                    "target": target, "text": text, "prefix": prefix, "suffix": suffix,
+                    "cursor": cursor,
+                }),
             )
             .await
         )),
@@ -704,9 +725,18 @@ pub(super) async fn run(
                 .timeout_ms
                 .map_or(ACTION_WAIT, |ms| Duration::from_millis(ms.into()));
             let reply = reply!(
-                page.until("locate", json!({ "target": target }), within, false)
-                    .await
+                // An option of a select is chosen rather than clicked.
+                page.until(
+                    "locate",
+                    json!({ "target": target, "choose": true }),
+                    within,
+                    false
+                )
+                .await
             );
+            if reply.chosen == Some(true) {
+                return Ok(Ok(PageOperationResult::Done { result: None }));
+            }
             let (Some(x), Some(y), Some(inner)) = (reply.x, reply.y, reply.width) else {
                 return Ok(Ok(failed(reply.message)));
             };

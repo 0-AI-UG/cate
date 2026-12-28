@@ -5,7 +5,7 @@ use cate_protocol::{
     browser_data_rpc::{
         MAX_PAGE_LOG_ENTRIES, MAX_PAGE_WAIT_MS, MAX_SCROLL_MILLIPAGES, PageAction, PageClick,
         PageClickButton, PageConsoleLevel, PageElementState, PageImageFormat, PageLocator,
-        PagePoint, PagePress, PageResult, PageTarget, PageWait, ScrollDirection,
+        PagePoint, PagePress, PageResult, PageTarget, PageWait, ScrollDirection, SelectionCursor,
     },
     browser_password_rpc::Secret,
     external_api::{self as api, ApiArguments},
@@ -31,6 +31,7 @@ const OBSERVATION: &str = "observation-id";
 const SCREENSHOT: &str = "screenshot";
 const PREFIX: &str = "prefix";
 const SUFFIX: &str = "suffix";
+const CURSOR: &str = "cursor";
 const NO_CHECKED: &str = "no-checked";
 const DROP: &str = "drop";
 const TEXT_ANSWER: &str = "text";
@@ -258,6 +259,12 @@ pub fn arguments(command: Command, arguments: ApiArguments) -> Command {
                     .long(SUFFIX)
                     .value_name("TEXT")
                     .help("Text directly after the selection"),
+            )
+            .arg(
+                Arg::new(CURSOR)
+                    .long(CURSOR)
+                    .value_parser(["before", "after"])
+                    .help("Put the cursor there instead of selecting the text"),
             ),
         ApiArguments::BrowserHover => locator_args(command).arg(
             Arg::new(VALUES)
@@ -675,6 +682,12 @@ pub fn actions(args: &ArgMatches, arguments: ApiArguments) -> Result<Vec<PageAct
                 text: text.clone(),
                 prefix: args.get_one::<String>(PREFIX).cloned(),
                 suffix: args.get_one::<String>(SUFFIX).cloned(),
+                cursor: args
+                    .get_one::<String>(CURSOR)
+                    .map(|side| match side.as_str() {
+                        "before" => SelectionCursor::Before,
+                        _ => SelectionCursor::After,
+                    }),
             }
         }
         ApiArguments::BrowserHover => PageAction::Hover {

@@ -759,6 +759,12 @@ fn commands() -> Command {
             | api::ApiArguments::BrowserDownload
             | api::ApiArguments::BrowserDownloads) => {
                 command = browser_page::arguments(command, arguments);
+                if !matches!(
+                    arguments,
+                    api::ApiArguments::BrowserViewport | api::ApiArguments::BrowserResize
+                ) {
+                    command = command.arg(shown_tab_argument());
+                }
             }
             api::ApiArguments::AgentPrompts
             | api::ApiArguments::AgentInterrupt
@@ -920,7 +926,8 @@ fn commands() -> Command {
                             .help("Text for the focused element (use press for Enter or Tab)"),
                     ),
                     _ => command,
-                };
+                }
+                .arg(shown_tab_argument());
             }
             api::ApiArguments::BrowserTabs => {
                 command = command.arg(
@@ -1168,6 +1175,15 @@ fn commands() -> Command {
 }
 
 /// A tab as `tab list` prints it (`t2`) or its bare number.
+/// `--tab` of the commands that work on the page.
+fn shown_tab_argument() -> Arg {
+    Arg::new(BROWSER_TAB_ARG)
+        .long(BROWSER_TAB_ARG)
+        .value_name("TAB")
+        .value_parser(browser_tab_handle)
+        .help("Fail if the panel does not show this tab")
+}
+
 fn browser_tab_handle(value: &str) -> Result<u64, String> {
     value
         .strip_prefix('t')
@@ -1266,10 +1282,13 @@ fn main() -> ExitCode {
                 }
             };
             let target = args.get_one::<String>(api::TARGET_ARG).cloned();
+            // Viewport and resize declare no tab.
+            let tab = args.get_one::<u64>(BROWSER_TAB_ARG).copied();
             let mut requests: Vec<_> = actions
                 .into_iter()
                 .map(|action| api::BrowserDriveRequest {
                     target: target.clone(),
+                    tab,
                     action,
                 })
                 .collect();
@@ -1490,6 +1509,7 @@ fn main() -> ExitCode {
             };
             let request = api::BrowserDriveRequest {
                 target: args.get_one::<String>(api::TARGET_ARG).cloned(),
+                tab: args.get_one::<u64>(BROWSER_TAB_ARG).copied(),
                 action,
             };
             if !request.valid() {

@@ -139,7 +139,7 @@ impl Page<'_> {
                     _ => 0,
                 };
                 let reply = reply!(self.in_frame(number, call, &arguments).await);
-                if number == 0 || call != "locate" || !reply.ok {
+                if number == 0 || call != "locate" || !reply.ok || reply.chosen == Some(true) {
                     return Ok(Ok(reply));
                 }
                 self.placed(number, reply).await

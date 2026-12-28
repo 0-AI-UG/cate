@@ -1109,6 +1109,7 @@ mod caller {
         let output = exchange::<BrowserDrive>(
             &["browser", "click", "40", "80"],
             &BrowserDriveRequest {
+                tab: None,
                 target: None,
                 action: PageAction::Click {
                     at: PagePoint { x: 40, y: 80 },
@@ -1167,6 +1168,7 @@ mod caller {
             &[],
             None,
             &BrowserDriveRequest {
+                tab: None,
                 target: None,
                 action,
             },
@@ -1393,6 +1395,7 @@ mod caller {
         };
         let epoch = EpochId::new("cli-click-refusal").unwrap();
         let request = BrowserDriveRequest {
+            tab: None,
             target: Some("browser-panel".into()),
             action: PageAction::Click {
                 at: PagePoint { x: 1200, y: 80 },

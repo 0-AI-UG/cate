@@ -37,6 +37,7 @@ fn parking_one_workspace_retires_its_browser_route_without_borrowing_another_dri
         let mut source_caller = caller_peer(&source.config, source.token.clone(), false).await;
         let mut other_caller = caller_peer(&other.config, other.token.clone(), false).await;
         let request = api::BrowserDriveRequest {
+            tab: None,
             target: Some(PANEL.into()),
             action: PageAction::Reload,
         };

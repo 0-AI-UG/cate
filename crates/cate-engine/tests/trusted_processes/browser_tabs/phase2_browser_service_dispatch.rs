@@ -111,6 +111,7 @@ fn an_authenticated_browser_caller_cannot_invoke_retired_standalone_methods() {
             },
         ] {
             let request = api::BrowserDriveRequest {
+                tab: None,
                 target: None,
                 action,
             };
@@ -220,6 +221,7 @@ fn a_caller_can_reselect_the_web_tab_after_the_owner_opens_passwords() {
         ));
 
         let drive = api::BrowserDriveRequest {
+            tab: None,
             target: target.clone(),
             action: PageAction::Reload,
         };

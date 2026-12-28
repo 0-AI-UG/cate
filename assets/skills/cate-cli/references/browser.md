@@ -5,7 +5,7 @@ tabs, files, dialogs, signing in and signing up, console and network,
 screenshots and the panel.
 
 `cate browser` drives the page in a Cate browser panel, the same page the
-person sees. A Cate window that shows the panel must be connected. There are
+person sees; a Cate window with the workspace open must be connected. There are
 no CSS selectors and no page evaluation: name an element by its id from a
 snapshot, or by the role and name the snapshot shows.
 
@@ -51,11 +51,11 @@ cate browser hover 42              # opens hover menus and tooltips
 cate browser fill 17 "user@example.com"   # or: fill --name Email "user@example.com"
 cate browser type "more text"      # inserts at the focused field
 cate browser press Enter           # keys and shortcuts: Escape, Tab, Meta+a
-cate browser select 34 Germany     # an option's label or value
+cate browser select 34 Germany     # an option's label or value; or click an option's id
 cate browser check 5               # --no-checked to uncheck
 cate browser scroll down           # --target 12 scrolls an element
 cate browser drag '[100,100]' '[300,200]'
-cate browser select-text 17 "word"
+cate browser select-text 17 "word" # --cursor after puts the caret after it
 cate browser upload 42 report.pdf  # see "Files"
 cate browser dialog accept         # see "Dialogs"
 cate browser login                 # see "Signing in and signing up"
@@ -76,7 +76,8 @@ The tab commands are under "Tabs".
 
 A snapshot lists elements as `- role "name" [state, id=N]`, nested under
 their landmarks; states appear only when they tell you something
-(`checked`, `disabled`, `collapsed`, `focused`).
+(`checked`, `disabled`, `collapsed`, `focused`). A frame's elements are listed
+under its `Iframe` line.
 
 A snapshot covers the whole page, not only what is on screen. `offscreen`
 marks elements outside the viewport: act on them by id anyway, since every
@@ -88,7 +89,7 @@ as lazy-loaded or virtualized lists, then snapshot again. Screenshots and
 `[x,y]` points cover the viewport only: prefer ids.
 
 Choose from a native dropdown with `cate browser select <id> <label>`, never by
-clicking the combobox.
+clicking the combobox; clicking an option's id chooses it too.
 
 Sites often repeat long menus and sidebars on every page before the content.
 Once you know the id of the part you want (usually `- main [id=N]`), print
@@ -137,6 +138,9 @@ Tab commands cover the target panel only; `cate panel list` finds others. The
 person shares the panel and can switch, open and close tabs too. Close the tabs
 you opened when you are done, unless the person should keep them.
 
+`--tab t1` on a page command makes it fail with `browser-tab-changed` instead
+of acting on another tab if the panel does not show `t1`.
+
 ## Files
 
 `upload <id> <file>...` chooses files for a file input. The id can be the
@@ -155,8 +159,9 @@ folders); copy anything else into the workspace first, for example into
 ## Dialogs
 
 A page's `alert`, `confirm` or `prompt` blocks the page until it is answered.
-The click that opened it says so: answer with `cate browser dialog accept` (OK)
-or `dismiss` (Cancel), `--text` for a prompt's answer. The person sees the same
+The click that opened it says so; every other call fails with
+`browser-dialog-open` until you answer: `cate browser dialog accept` (OK) or
+`dismiss` (Cancel), `--text` for a prompt's answer. The person sees the same
 dialog and may answer it first.
 
 ## Signing in and signing up
@@ -179,14 +184,18 @@ is saved, ask the person to sign in; never ask them for a password.
 ## Console and network
 
 `cate browser console` prints the page's console messages and uncaught
-errors, `cate browser network` its requests with their status (`--failed` for
-failures and 4xx/5xx, `--filter` by URL text, `--clear` to forget what was
-printed).
+errors, `cate browser network` its requests with status and timing
+(`--failed` for failures and 4xx/5xx, `--filter` by URL text, `--clear` to
+forget what was printed). Both record from the page's start.
 
 ## Screenshots and the panel
 
-Open the printed image path with your image-viewing tool; shell output cannot
-attach pixels to the model.
+Screenshots, snapshots and actions work while the panel is off screen
+(scrolled away on the canvas, behind another tab, or in another workspace):
+Cate renders the page unseen for the call. Open the printed image path with
+your image-viewing tool; shell output cannot attach pixels to the model.
 
-Your actions never take the person's keyboard focus. `viewport` sets the page's
+Your actions never take the person's keyboard focus. When they click or type in
+the page, they take control back and your pending action is cancelled.
+`viewport` sets the page's
 size, `resize` the panel's on its canvas.

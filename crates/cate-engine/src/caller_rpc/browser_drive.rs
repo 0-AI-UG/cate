@@ -106,6 +106,13 @@ impl CallerService {
         // after a step in the history.
         let shown_by = Instant::now() + SHOWN_WAIT;
         let outcome = loop {
+            if let Some(wanted) = request.tab
+                && wanted != tab.id
+            {
+                break Ok(PageOperationResult::Failed {
+                    message: tab_changed(wanted, tab.id),
+                });
+            }
             let page = DrivenPage {
                 panel: panel.id.clone(),
                 tab: tab.id,
@@ -175,6 +182,13 @@ impl CallerService {
             }),
         )
     }
+}
+
+fn tab_changed(wanted: u64, shown: u64) -> String {
+    format!(
+        "browser-tab-changed: the panel now shows tab t{shown}, not t{wanted}. Run the command \
+         again to act on t{shown}, or switch back with cate browser tab select t{wanted}"
+    )
 }
 
 fn active(tabs: &BrowserPanelState) -> Option<BrowserTab> {

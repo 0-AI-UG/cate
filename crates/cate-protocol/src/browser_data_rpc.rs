@@ -505,6 +505,8 @@ pub enum PageAction {
         text: String,
         prefix: Option<String>,
         suffix: Option<String>,
+        /// Put the caret there instead of selecting the text.
+        cursor: Option<SelectionCursor>,
     },
     /// An image of the viewport.
     Screenshot,
@@ -635,6 +637,13 @@ impl PageLocator {
 }
 
 /// An element by its snapshot id, or by a locator that must match exactly one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SelectionCursor {
+    Before,
+    After,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     tag = "kind",
@@ -840,6 +849,7 @@ impl PageAction {
                 text,
                 prefix,
                 suffix,
+                cursor: _,
             } => {
                 let affix = |value: &Option<String>| {
                     value

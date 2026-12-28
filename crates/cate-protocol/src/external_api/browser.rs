@@ -271,6 +271,9 @@ impl BrowserEditReply {
 #[serde(deny_unknown_fields)]
 pub struct BrowserDriveRequest {
     pub target: Option<String>,
+    /// The tab meant: the command fails when the panel shows another.
+    #[serde(default)]
+    pub tab: Option<u64>,
     pub action: crate::browser_data_rpc::PageAction,
 }
 impl BrowserDriveRequest {

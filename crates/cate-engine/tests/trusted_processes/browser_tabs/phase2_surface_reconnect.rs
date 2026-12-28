@@ -33,6 +33,7 @@ async fn route(
     }));
     let action = PageAction::Type { text: text.into() };
     let request = api::BrowserDriveRequest {
+        tab: None,
         target: None,
         action: action.clone(),
     };

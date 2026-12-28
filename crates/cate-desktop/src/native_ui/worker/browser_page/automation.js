@@ -376,9 +376,19 @@ const A =
         return ok({ text: found.map(([node, kind]) => line(node, kind)).join("\n") });
       },
       // The element's center in viewport CSS pixels, scrolled into view.
-      locate({ target }) {
+      locate({ target, choose }) {
         const { element, message, retry } = resolve(target);
         if (!element) return fail(message, retry);
+        const select = choose && element.tagName === "OPTION" && element.closest("select");
+        if (select) {
+          if (element.disabled || select.disabled) return fail("element " + idOf(element) + " is disabled", true);
+          if (!element.selected) {
+            element.selected = true;
+            select.dispatchEvent(new Event("input", { bubbles: true }));
+            select.dispatchEvent(new Event("change", { bubbles: true }));
+          }
+          return ok({ chosen: true });
+        }
         if (element.disabled || element.getAttribute("aria-disabled") === "true") {
           return fail("element " + idOf(element) + " is disabled", true);
         }
@@ -514,7 +524,7 @@ const A =
         const input = control.tagName === "INPUT" && control.type === "file";
         return ok({ text: input ? "input" : "opener", id: idOf(control) });
       },
-      selectText({ target, text, prefix, suffix }) {
+      selectText({ target, text, prefix, suffix, cursor }) {
         const { element, message } = resolve(target);
         if (!element) return fail(message);
         const before = prefix || "";
@@ -526,8 +536,10 @@ const A =
         if (content.indexOf(needle, first + 1) >= 0) {
           return fail(quote(needle) + " occurs more than once; add --prefix or --suffix");
         }
-        const start = first + before.length;
-        const end = start + text.length;
+        let start = first + before.length;
+        let end = start + text.length;
+        if (cursor === "before") end = start;
+        if (cursor === "after") start = end;
         element.scrollIntoView({ block: "center", inline: "center" });
         if (field) {
           element.focus();

@@ -125,10 +125,16 @@ fn each_command_of_an_agent_works_on_a_real_page() {
     public.says("agreed true");
     public.does("select --role combobox --name Color blue", "");
     public.says("color is blue");
+    let red = public.id("--role option --name red");
+    public.does(&format!("click {red}"), "accepted");
+    public.says("color is red");
     public.does("drag '[10,30]' '[300,30]'", "accepted");
     public.says("dragged");
     let button = public.id("--role button --name Ask");
-    public.does(&format!("select-text {button} Ask"), "");
+    public.does(&format!("select-text {button} Ask --cursor after"), "");
+    public.does("snapshot --tab t1", "Press me");
+    let refused = public.cate("snapshot --tab t2");
+    assert!(refused.contains("browser-tab-changed"), "{refused}");
     public.does(&format!("click {button}"), "dialog");
     public.does("dialog accept", "Accepted");
     public.says("answered true");
