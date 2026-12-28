@@ -10,7 +10,8 @@ const QUESTION: &str = "Open link";
 
 /// Clicks the link in this row of the terminal with these keys held.
 fn follow(app: &mut App, row: f64, held: &str) {
-    app.click("AXButton", "Reveal Terminal 1");
+    // A terminal is named after the program it runs.
+    app.click("AXButton", "Reveal sleep");
     app.standing_still("AXButton", "Focus terminal");
     let screen = app.wait_element("AXButton", "Focus terminal");
     let at = (screen.x + 9.0, screen.y + 13.0 + row * 14.0);
