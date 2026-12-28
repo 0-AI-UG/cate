@@ -1,8 +1,12 @@
 use super::{
-    AgentHookEvent, AgentHookKind, AgentProvider,
-    steps::{relative_subject, tool_name, tool_request, tool_subject},
+    AgentBackgroundKind, AgentBackgroundWork, AgentHookEvent, AgentHookKind, AgentProvider,
+    MAX_BACKGROUND_WORK, MAX_SUBAGENT_TITLE_CHARS,
+    steps::{one_line, relative_subject, tool_name, tool_request, tool_subject},
+    tool_uses::ended_tasks,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -51,6 +55,8 @@ pub enum AgentWork {
 pub const MAX_FAILURE_CHARS: usize = 300;
 /// Calls of one turn kept while they run.
 const MAX_RUNNING_TOOLS: usize = 32;
+/// Sub-agents remembered as ended.
+const MAX_ENDED_AGENTS: usize = 256;
 
 impl AgentWork {
     pub fn valid(&self) -> bool {
@@ -68,6 +74,18 @@ impl AgentWork {
             Self::Asking { message } => line(message, PERMISSION_DETAIL_CHARS),
             Self::Compacting | Self::Interrupted => true,
         }
+    }
+}
+
+impl Tool {
+    /// What it is, in a few words.
+    fn title(&self) -> String {
+        let title = self.description.as_ref().or(self.subject.as_ref());
+        title
+            .unwrap_or(&self.name)
+            .chars()
+            .take(MAX_SUBAGENT_TITLE_CHARS)
+            .collect()
     }
 }
 
@@ -107,7 +125,14 @@ pub struct AgentActivity {
     permission: Option<String>,
     completed_turns: u64,
     /// The running calls, oldest first, by the CLI's id.
-    tools: Vec<(String, String, Option<String>)>,
+    tools: Vec<Tool>,
+    /// What calls left running, oldest first.
+    background: Vec<Background>,
+    /// Agents it started that ended.
+    ended_agents: BTreeSet<String>,
+    /// The agents that worked when the last turn ended, and those heard of
+    /// since; `None` while the CLI never said.
+    working_agents: Option<BTreeSet<String>>,
     /// Its context is being compacted: at work, also between turns.
     compacting: bool,
     /// The turn is a compaction the person asked for, and nothing else.
@@ -121,6 +146,23 @@ pub struct AgentActivity {
     session_fence: Option<SessionFence>,
     /// What an agent this one started asks the person.
     asked: Option<Asked>,
+}
+
+struct Tool {
+    id: String,
+    name: String,
+    subject: Option<String>,
+    description: Option<String>,
+}
+
+/// Work beside the turn: a command, or an agent it started.
+struct Background {
+    id: String,
+    /// The call that left it, when known.
+    call: Option<String>,
+    agent: bool,
+    title: String,
+    started_at: String,
 }
 
 /// A question of a sub-agent. It neither makes the turn run nor ends it.
@@ -144,6 +186,9 @@ impl AgentActivity {
             permission: None,
             completed_turns: 0,
             tools: Vec::new(),
+            background: Vec::new(),
+            ended_agents: BTreeSet::new(),
+            working_agents: None,
             compacting: false,
             only_compacts: false,
             failure: None,
@@ -175,16 +220,20 @@ impl AgentActivity {
     /// What it does, with paths as they are named inside `checkouts`.
     pub fn work(&self, checkouts: &[&str]) -> Option<AgentWork> {
         // The question is what the person sees, not what runs under it.
-        if self.permission_check || self.status() == AgentStatus::AwaitingApproval {
-            return None;
+        if self.status() == AgentStatus::AwaitingApproval {
+            let message = self.permission().unwrap_or("Waiting for your approval.");
+            return Some(AgentWork::Asking {
+                message: message.to_owned(),
+            });
         }
         if self.compacting || self.only_compacts {
             return Some(AgentWork::Compacting);
         }
         if self.turn_active() {
-            return self.tools.last().map(|(_, tool, subject)| AgentWork::Tool {
-                tool: tool.clone(),
-                subject: subject
+            return self.tools.last().map(|tool| AgentWork::Tool {
+                tool: tool.name.clone(),
+                subject: tool
+                    .subject
                     .as_deref()
                     .map(|subject| relative_subject(subject, checkouts)),
             });
@@ -195,6 +244,48 @@ impl AgentActivity {
             });
         }
         self.interrupted.then_some(AgentWork::Interrupted)
+    }
+
+    /// The commands that run on in the background, oldest first.
+    pub fn background_commands(&self) -> Vec<AgentBackgroundWork> {
+        self.background
+            .iter()
+            .filter(|work| !work.agent)
+            .map(|work| AgentBackgroundWork {
+                id: work.id.clone(),
+                kind: AgentBackgroundKind::Command,
+                title: work.title.clone(),
+                started_at: work.started_at.clone(),
+            })
+            .collect()
+    }
+
+    /// The calls that run, each with whether it does so in the background.
+    pub fn running_calls(&self) -> Vec<(String, bool)> {
+        let left = self.background.iter().filter_map(|work| work.call.clone());
+        self.tools
+            .iter()
+            .map(|tool| (tool.id.clone(), false))
+            .chain(left.map(|call| (call, true)))
+            .collect()
+    }
+
+    /// Whether an agent this one started is known to have ended. Its session
+    /// store says the rest.
+    pub fn subagent_ended(&self, id: &str) -> bool {
+        self.status == AgentStatus::Exited
+            || self.ended_agents.contains(id)
+            || self
+                .working_agents
+                .as_ref()
+                .is_some_and(|working| !working.contains(id))
+    }
+
+    /// A call the CLI's record says ended, which no hook told.
+    pub fn call_ended(&mut self, call: &str) {
+        self.tools.retain(|tool| tool.id != call);
+        self.background
+            .retain(|work| work.call.as_deref() != Some(call));
     }
 
     /// The completion sequence while the agent is waiting after that turn.
@@ -292,6 +383,7 @@ impl AgentActivity {
             self.clear_turn();
             self.clear_work();
             self.asked = None;
+            self.forget_background();
             self.status = Status::Idle;
         }
         if self.session_id.is_none() {
@@ -364,6 +456,7 @@ impl AgentActivity {
                     self.waiting_after_completion = false;
                     self.clear_work();
                     self.asked = None;
+                    self.forget_background();
                     if exact_session_end {
                         self.session_fence = Some(if event.conversation_reset {
                             SessionFence::ClaudeClear
@@ -495,6 +588,7 @@ impl AgentActivity {
         self.waiting_after_completion = false;
         self.session_fence = None;
         self.asked = None;
+        self.forget_background();
         self.status = AgentStatus::Exited;
     }
 
@@ -527,6 +621,14 @@ impl AgentActivity {
         child: super::AgentHookSubagent<'_>,
         approvals: AgentApprovalMode,
     ) {
+        if child.done {
+            self.agent_ended(child.id);
+        } else if child.started {
+            self.ended_agents.remove(child.id);
+            if let Some(working) = &mut self.working_agents {
+                working.insert(child.id.to_owned());
+            }
+        }
         if event.kind == AgentHookKind::PermissionCheck {
             // One question at a time is on the screen.
             if self.asked.is_none()
@@ -551,6 +653,117 @@ impl AgentActivity {
             // It goes on, or ended: its question was answered.
             self.asked = None;
         }
+    }
+
+    fn agent_ended(&mut self, id: &str) {
+        if self.ended_agents.len() == MAX_ENDED_AGENTS {
+            self.ended_agents.pop_first();
+        }
+        self.ended_agents.insert(id.to_owned());
+        if let Some(working) = &mut self.working_agents {
+            working.remove(id);
+        }
+        self.background.retain(|work| work.id != id);
+    }
+
+    /// The process, or its session, is gone and what it ran with it.
+    fn forget_background(&mut self) {
+        self.background.clear();
+        self.ended_agents.clear();
+        self.working_agents = None;
+    }
+
+    fn leave_running(&mut self, work: Background) {
+        self.background.retain(|other| other.id != work.id);
+        if self.background.len() == MAX_BACKGROUND_WORK {
+            self.background.remove(0);
+        }
+        self.background.push(work);
+    }
+
+    /// A tool call that started or ended, and what it left running.
+    fn note_tool(&mut self, call: super::AgentHookTool<'_>, at: &str) {
+        let index = self.tools.iter().position(|tool| tool.id == call.id);
+        let tool = Tool {
+            id: call.id.to_owned(),
+            name: tool_name(call.name),
+            subject: tool_subject(call.input),
+            description: call.input["description"]
+                .as_str()
+                .and_then(|said| one_line(said, MAX_SUBAGENT_TITLE_CHARS)),
+        };
+        if !call.done {
+            match index {
+                Some(index) => self.tools[index] = tool,
+                None => {
+                    if self.tools.len() == MAX_RUNNING_TOOLS {
+                        self.tools.remove(0);
+                    }
+                    self.tools.push(tool);
+                }
+            }
+            return;
+        }
+        let tool = index.map_or(tool, |index| self.tools.remove(index));
+        self.background
+            .retain(|work| work.call.as_deref() != Some(call.id));
+        if let Some((task, agent)) = call.background
+            && !self.ended_agents.contains(task)
+        {
+            if agent && let Some(working) = &mut self.working_agents {
+                working.insert(task.to_owned());
+            }
+            self.leave_running(Background {
+                id: task.to_owned(),
+                call: Some(tool.id.clone()),
+                agent,
+                title: tool.title(),
+                started_at: at.to_owned(),
+            });
+        }
+    }
+
+    /// All that still runs as a turn ends, as the CLI lists it.
+    fn note_background(&mut self, listed: &Value, at: &str) {
+        let Some(listed) = listed.as_array() else {
+            return;
+        };
+        let running: Vec<(&str, &Value)> = listed
+            .iter()
+            .filter(|task| task["status"].is_null() || task["status"] == "running")
+            .filter_map(|task| Some((task["id"].as_str().filter(|id| !id.is_empty())?, task)))
+            .collect();
+        self.background
+            .retain(|work| running.iter().any(|(id, _)| *id == work.id));
+        let mut agents = BTreeSet::new();
+        for (id, task) in running {
+            let agent = task["type"] == "subagent";
+            if agent {
+                agents.insert(id.to_owned());
+            }
+            if !self.background.iter().any(|work| work.id == id) {
+                let title = ["description", "command"]
+                    .into_iter()
+                    .filter_map(|field| task[field].as_str())
+                    .find_map(|said| one_line(said, MAX_SUBAGENT_TITLE_CHARS))
+                    .unwrap_or_else(|| if agent { "Agent" } else { "Bash" }.into());
+                self.leave_running(Background {
+                    id: id.to_owned(),
+                    call: None,
+                    agent,
+                    title,
+                    started_at: at.to_owned(),
+                });
+            }
+        }
+        if self
+            .asked
+            .as_ref()
+            .is_some_and(|asked| !agents.contains(&asked.by))
+        {
+            self.asked = None;
+        }
+        self.working_agents = Some(agents);
     }
 
     fn adopt_turn(&mut self, turn: Option<&str>) {
@@ -586,25 +799,39 @@ impl AgentActivity {
     fn note_work(&mut self, event: AgentHookEvent<'_>) {
         if let Some(call) = event.tool {
             self.only_compacts = false;
-            let at = self.tools.iter().position(|(id, ..)| id == call.id);
-            if call.done {
-                if let Some(at) = at {
-                    self.tools.remove(at);
-                }
-            } else {
-                let tool = (
-                    call.id.to_owned(),
-                    tool_name(call.name),
-                    tool_subject(call.input),
-                );
-                match at {
-                    Some(at) => self.tools[at] = tool,
-                    None => {
-                        if self.tools.len() == MAX_RUNNING_TOOLS {
-                            self.tools.remove(0);
-                        }
-                        self.tools.push(tool);
-                    }
+            self.note_tool(call, event.at);
+        }
+        if event.commands_run_on {
+            let commands: Vec<Background> = self
+                .tools
+                .iter()
+                .filter(|tool| tool.name == "Bash")
+                .map(|tool| Background {
+                    id: tool.id.clone(),
+                    call: Some(tool.id.clone()),
+                    agent: false,
+                    title: tool.title(),
+                    started_at: event.at.to_owned(),
+                })
+                .collect();
+            for command in commands {
+                self.tools.retain(|tool| tool.id != command.id);
+                self.leave_running(command);
+            }
+        }
+        if let Some(listed) = event.background {
+            self.note_background(listed, event.at);
+        }
+        if let Some(notification) = event.notification {
+            for (task, ..) in ended_tasks(notification) {
+                if self
+                    .working_agents
+                    .as_ref()
+                    .is_some_and(|working| working.contains(task))
+                {
+                    self.agent_ended(task);
+                } else {
+                    self.background.retain(|work| work.id != task);
                 }
             }
         }

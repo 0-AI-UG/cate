@@ -1876,6 +1876,39 @@ fn shorten_hook(payload: &mut serde_json::Map<String, serde_json::Value>) {
     {
         response.remove("originalFile");
     }
+    // A result too long to send is shown by its end.
+    if serde_json::to_vec(payload).is_ok_and(|bytes| bytes.len() > cate_protocol::MAX_CONTROL_BYTES)
+        && let Some(response) = payload.get_mut("tool_response")
+    {
+        keep_ends(response);
+    }
+}
+
+/// Cuts the long texts a result shows to their ends; other fields stay
+/// whole, so an input that is too large for another reason is still refused.
+fn keep_ends(response: &mut serde_json::Value) {
+    const MAX: usize = 4000;
+    let cut = |text: &mut String| {
+        if text.len() > MAX {
+            let mut start = text.len() - MAX;
+            while !text.is_char_boundary(start) {
+                start += 1;
+            }
+            text.drain(..start);
+        }
+    };
+    match response {
+        serde_json::Value::String(text) => cut(text),
+        serde_json::Value::Array(blocks) => blocks.iter_mut().for_each(keep_ends),
+        serde_json::Value::Object(fields) => {
+            for field in ["stdout", "stderr", "output", "content", "text"] {
+                if let Some(value) = fields.get_mut(field) {
+                    keep_ends(value);
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 fn relay_agent_hook() -> std::io::Result<()> {

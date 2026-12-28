@@ -114,15 +114,30 @@ impl Entry {
         };
         let proven = transcript.resume_pending() && transcript.retry_resume();
         agent.stamp_due |= proven;
+        let ended = transcript.ended_calls();
+        let mut changed = proven;
+        for used in &ended {
+            // A sub-agent's call was never among the turn's.
+            if used.subagent.is_none()
+                && let Some(call) = &used.call_id
+            {
+                agent.activity.call_ended(call);
+                changed = true;
+            }
+        }
+        changed |= agent.note_tools(ended, &super::step_time(), &[]);
+        let Some(transcript) = &mut agent.transcript else {
+            return changed;
+        };
         if !transcript.watches_interrupt() {
-            return proven;
+            return changed;
         }
         if !agent.activity.in_turn() {
             transcript.stop_interrupt_watch();
-            return proven;
+            return changed;
         }
         let Some(end) = transcript.unreported_end() else {
-            return proven;
+            return changed;
         };
         transcript.stop_interrupt_watch();
         let provider = agent.activity.provider();
@@ -141,9 +156,10 @@ impl Entry {
             .activity
             .observe_hook(ending, cate_model::AgentApprovalMode::Unknown);
         if ended.is_none() || agent.activity.in_turn() {
-            return proven;
+            return changed;
         }
         agent.confirm_interrupt = None;
+        agent.settle_steps();
         true
     }
 

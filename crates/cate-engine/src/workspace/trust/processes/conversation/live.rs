@@ -9,13 +9,17 @@ use tokio::time::{Duration, Instant, sleep, sleep_until};
 
 const HEARTBEAT: Duration = Duration::from_secs(25);
 
-/// The steps, since when they are kept, and what the agent does now.
-type Steps = (
-    Arc<Vec<cate_model::AgentStep>>,
-    String,
-    Option<cate_model::AgentWork>,
-    super::SharedFiles,
-);
+/// What the agent's hooks tell a chat.
+struct Steps {
+    steps: Arc<Vec<cate_model::AgentStep>>,
+    since: String,
+    activity: Option<cate_model::AgentWork>,
+    background: Arc<Vec<cate_model::AgentBackgroundWork>>,
+    /// The agents its store lists, as the hooks know them.
+    subagents: Arc<Vec<cate_model::AgentSubagent>>,
+    files: super::SharedFiles,
+    progress: super::subagents::PiProgress,
+}
 const FILE_CHECK: Duration = Duration::from_millis(400);
 /// Legacy `SUBAGENTS_MS`.
 const SUBAGENT_CHECK: Duration = Duration::from_secs(1);
@@ -107,6 +111,8 @@ pub(crate) struct ConversationFeed {
     current: Option<Observation>,
     /// When the observed turn ended without its reply in the transcript.
     ending: Option<Instant>,
+    /// When the turn that runs was first seen to.
+    working_since: Option<jiff::Timestamp>,
     /// The last message and when this feed first saw it, the reply time of
     /// a transcript record without a timestamp.
     last_seen: Option<(rpc::ConversationMessage, jiff::Timestamp)>,
@@ -124,6 +130,7 @@ struct Observation {
     plan: ObservationPlan,
     state: AgentStatus,
     activity: Option<cate_model::AgentWork>,
+    background: Arc<Vec<cate_model::AgentBackgroundWork>>,
     content: ObservedContent,
     steps: Arc<Vec<cate_model::AgentStep>>,
     steps_since: String,
@@ -150,7 +157,7 @@ impl Observation {
     fn snapshot(&self) -> rpc::ConversationSnapshot {
         rpc::ConversationSnapshot {
             subagents: self.subagents.as_ref().clone(),
-            background: Vec::new(),
+            background: self.background.as_ref().clone(),
             terminal: self.plan.terminal.clone(),
             provider: self.plan.provider,
             generation: self.plan.generation,
@@ -171,6 +178,7 @@ impl Observation {
         self.plan == other.plan
             && self.state == other.state
             && self.activity == other.activity
+            && self.background == other.background
             && self.steps == other.steps
             && self.subagents == other.subagents
             && self.steps_since == other.steps_since
@@ -220,7 +228,8 @@ impl Observation {
             generation: self.plan.generation,
             state: self.state,
             activity: self.activity.clone(),
-            background: None,
+            background: (self.background != previous.background)
+                .then(|| self.background.as_ref().clone()),
             drop_front: drop_front as u16,
             retain: retain as u16,
             append: new.page.messages[retain..].to_vec(),
@@ -253,7 +262,12 @@ impl ConversationFeed {
             self.last_seen = last.map(|message| (message.clone(), jiff::Timestamp::now()));
         }
         let seen = self.last_seen.as_ref().map(|(_, at)| *at);
-        if ended && !replied(next, seen) {
+        let working = |state: &Observation| state.state == AgentStatus::Running;
+        if working(next) && !self.current.as_ref().is_some_and(working) {
+            // The turn's start, unless the feed opened into it.
+            self.working_since = self.current.as_ref().map(|_| jiff::Timestamp::now());
+        }
+        if ended && !replied(next, seen, self.working_since) {
             let ending = *self.ending.get_or_insert_with(Instant::now);
             if ending.elapsed() < TURN_END_GRACE {
                 next.state = AgentStatus::Running;
@@ -346,10 +360,14 @@ impl TrustHandle {
     async fn observation_plan(
         &self,
         terminal: api::TerminalResource,
+        subagents: Vec<cate_model::AgentSubagent>,
     ) -> Result<(ObservationPlan, AgentStatus, Steps), RpcError> {
         self.process_work(move |inner, state| {
             let entry =
                 prompts::live_agent(inner, state, &terminal.session, Some(terminal.terminal))?;
+            if let Some(agent) = &mut entry.agent {
+                agent.settle_steps();
+            }
             let agent = entry.agent.as_ref().expect("verified agent session");
             let transcript = agent
                 .transcript
@@ -376,12 +394,36 @@ impl TrustHandle {
                     read,
                 },
                 agent.status(),
-                (
-                    Arc::new(agent.steps.iter().cloned().collect()),
-                    agent.steps_since.clone(),
-                    agent.activity.work(&checkouts),
-                    agent.files.clone(),
-                ),
+                {
+                    let subagents = agent.subagents_now(subagents);
+                    let mut background = agent.activity.background_commands();
+                    background.extend(
+                        subagents
+                            .iter()
+                            .filter(|subagent| !subagent.finished)
+                            .map(|subagent| cate_model::AgentBackgroundWork {
+                                id: subagent.id.clone(),
+                                kind: cate_model::AgentBackgroundKind::Agent,
+                                title: subagent.title.clone(),
+                                started_at: subagent.started_at.clone(),
+                            })
+                            .filter(cate_model::AgentBackgroundWork::valid),
+                    );
+                    background.sort_by_key(|work| work.started_at.parse::<jiff::Timestamp>().ok());
+                    let excess = background
+                        .len()
+                        .saturating_sub(cate_model::MAX_BACKGROUND_WORK);
+                    background.drain(..excess);
+                    Steps {
+                        steps: Arc::new(agent.steps.steps(None, rpc::MAX_CONVERSATION_STEP_BYTES)),
+                        since: agent.steps_since.clone(),
+                        activity: agent.activity.work(&checkouts),
+                        background: Arc::new(background),
+                        subagents: Arc::new(subagents),
+                        files: agent.files.clone(),
+                        progress: agent.progress.clone(),
+                    }
+                },
             ))
         })
         .await
@@ -431,16 +473,16 @@ impl TrustHandle {
         previous: Option<&Observation>,
     ) -> Result<Observation, RpcError> {
         self.look_for_open_rollout(&terminal).await?;
-        let (expected, state, (steps, steps_since, activity, _)) =
-            self.observation_plan(terminal.clone()).await?;
+        let (expected, state, told) = self.observation_plan(terminal.clone(), Vec::new()).await?;
         let Some(read) = expected.read.clone() else {
             return Ok(Observation {
                 plan: expected,
                 state,
                 content: ObservedContent::default(),
-                steps,
-                steps_since,
-                activity,
+                steps: told.steps,
+                steps_since: told.since,
+                activity: told.activity,
+                background: told.background,
                 subagents: Arc::default(),
                 looked: None,
             });
@@ -466,8 +508,29 @@ impl TrustHandle {
         })
         .await
         .map_err(|_| error(Code::Internal, "transcript read failed"))??;
-        let (current, state, (steps, steps_since, activity, files)) =
-            self.observation_plan(terminal).await?;
+        let previous_plan = previous.filter(|previous| previous.plan == expected);
+        let mut subagents = previous_plan
+            .map(|previous| previous.subagents.as_ref().clone())
+            .unwrap_or_default();
+        let mut looked = previous_plan.and_then(|previous| previous.looked);
+        if looked.is_none_or(|at| at.elapsed() >= SUBAGENT_CHECK)
+            && let Some(read) = expected.read.clone()
+            && let Ok(permit) = self.inner.conversation_readers.clone().try_acquire_owned()
+        {
+            let progress = told.progress.clone();
+            let found = tokio::task::spawn_blocking(move || {
+                let _permit = permit;
+                super::subagents::list(&read, &progress)
+            })
+            .await
+            .map_err(|_| error(Code::Internal, "transcript read failed"))?;
+            // A store that is being written is looked at again.
+            if let Ok(found) = found {
+                subagents = found;
+            }
+            looked = Some(Instant::now());
+        }
+        let (current, state, told) = self.observation_plan(terminal, subagents).await?;
         if current != expected {
             return Err(error(
                 Code::Conflict,
@@ -483,39 +546,21 @@ impl TrustHandle {
             && let Some(read) = &current.read
         {
             let mut messages = file.page.messages.clone();
-            super::lock_files(&files).show(&mut messages, &read.workspace);
+            super::lock_files(&told.files).show(&mut messages, &read.workspace);
             if messages != file.page.messages {
                 Arc::make_mut(&mut file.page).messages = messages;
             }
         }
-        let previous = previous.filter(|previous| previous.plan == current);
-        let mut subagents = previous.map(|p| p.subagents.clone()).unwrap_or_default();
-        let mut looked = previous.and_then(|p| p.looked);
-        if looked.is_none_or(|at| at.elapsed() >= SUBAGENT_CHECK)
-            && let Some(read) = current.read.clone()
-            && let Ok(permit) = self.inner.conversation_readers.clone().try_acquire_owned()
-        {
-            let found = tokio::task::spawn_blocking(move || {
-                let _permit = permit;
-                super::subagents::list(&read)
-            })
-            .await
-            .map_err(|_| error(Code::Internal, "transcript read failed"))?;
-            // A store that is being written is looked at again.
-            if let Ok(found) = found {
-                subagents = Arc::new(found);
-            }
-            looked = Some(Instant::now());
-        }
         Ok(Observation {
-            subagents,
+            subagents: told.subagents,
             looked,
             plan: current,
             state,
             content,
-            steps,
-            steps_since,
-            activity,
+            steps: told.steps,
+            steps_since: told.since,
+            activity: told.activity,
+            background: told.background,
         })
     }
 }
@@ -523,7 +568,11 @@ impl TrustHandle {
 /// Legacy `replied`: the transcript ends in an assistant message and the
 /// agent took no step after it. A record without a timestamp counts from
 /// when the feed first saw it (`seen`).
-fn replied(observation: &Observation, seen: Option<jiff::Timestamp>) -> bool {
+fn replied(
+    observation: &Observation,
+    seen: Option<jiff::Timestamp>,
+    since: Option<jiff::Timestamp>,
+) -> bool {
     let Some(last) = observation
         .content
         .file
@@ -536,6 +585,14 @@ fn replied(observation: &Observation, seen: Option<jiff::Timestamp>) -> bool {
         return false;
     }
     let time = |text: &str| text.parse::<jiff::Timestamp>().ok();
+    // The reply of the turn before, read late. A store that dates to the
+    // minute says nothing about it.
+    if let (Some(reply), Some(since)) = (last.timestamp.as_deref().and_then(time), since)
+        && reply < since
+        && (reply.as_second() % 60 != 0 || reply.subsec_nanosecond() != 0)
+    {
+        return false;
+    }
     match (
         last.timestamp.as_deref().and_then(time).or(seen),
         observation.steps.last().and_then(|step| time(&step.at)),
