@@ -401,6 +401,16 @@ impl LocalSelectedWorkspace {
         &mut self,
         host: &LocalWorkspaceHost,
     ) -> Result<(), DocumentTransportError> {
+        self.follow_client()?;
+        // An attached runtime that ended leaves the workspace to the daemon.
+        if self.place.attached && ended(self.place.address.socket()) {
+            self.place = LocalPlace::machine(self.place.paths.clone())?;
+            let address = self.place.address.clone();
+            self.client
+                .as_mut()
+                .expect("workspace connection")
+                .moved_to(address);
+        }
         let mut startup = host.reserve_at(&self.place)?;
         let selection = Arc::clone(&self.selection);
         let public_key = self.public_key;
@@ -466,9 +476,21 @@ impl LocalSelectedWorkspace {
         host.refuse_build(&failed);
         self.skipped_release = Some(displayed.failed.clone());
         self.recover = None;
-        startup
+        let reopened = startup
             .reopen_recovered(client, &previous, &displayed.epoch, self.idle_grace)
-            .await
+            .await;
+        self.follow_client()?;
+        reopened
+    }
+
+    /// Where the client went when the daemon took over an attached runtime.
+    fn follow_client(&mut self) -> io::Result<()> {
+        if self.place.attached
+            && (self.client.as_ref()).is_some_and(|client| !client.has_successor())
+        {
+            self.place = LocalPlace::machine(self.place.paths.clone())?;
+        }
+        Ok(())
     }
 
     /// A terminal connection failure that no automatic update or pending
@@ -548,6 +570,9 @@ impl LocalSelectedWorkspace {
         host: &LocalWorkspaceHost,
     ) -> Result<SelectedWorkspaceProgress, ReconnectError> {
         while self.update.is_none() {
+            if let Err(error) = self.follow_client() {
+                eprintln!("cate-desktop: following the workspace to the daemon: {error}");
+            }
             if let Some(updates) = &mut self.feed_updates {
                 let latest = updates.borrow_and_update();
                 if *latest != self.seen_feed {
@@ -623,6 +648,9 @@ impl LocalSelectedWorkspace {
             update.completed.take().expect("completed workspace update");
         self.client = Some(client);
         self.update = None;
+        if let Err(error) = self.follow_client() {
+            eprintln!("cate-desktop: following the workspace to the daemon: {error}");
+        }
         match followup {
             Some(LocalUpdateFollowup::Busy(busy)) => self.busy = Some(*busy),
             Some(LocalUpdateFollowup::Recover(recover)) => {
@@ -1182,6 +1210,16 @@ impl MachineSelectedWorkspace {
             completed: None,
         });
     }
+}
+
+/// Nothing serves `socket` any more.
+fn ended(socket: &Path) -> bool {
+    std::os::unix::net::UnixStream::connect(socket).is_err_and(|error| {
+        matches!(
+            error.kind(),
+            io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+        )
+    })
 }
 
 #[cfg(test)]

@@ -433,3 +433,49 @@ fn a_workspace_closed_by_another_client_says_so_and_stays_closed() {
         assert!(desktop.finish_exit().await.unwrap().is_empty());
     }));
 }
+
+#[test]
+fn opening_a_folder_with_no_runtime_ends_in_the_daemon_and_no_folder_socket() {
+    run(Box::pin(async {
+        let (fixture, paths) = fixture();
+        let root = fixture.root().join("engines");
+        let (installed, key) = install_declared_and_key(&root, &executable(), |_| {});
+        let mut desktop = DesktopDevice::open(DesktopDeviceConfig {
+            data_root: paths.data_root().to_owned(),
+            engine_root: root,
+            release_key: key,
+            client_name: "daemon only".into(),
+            client_features: vec![],
+            idle_grace: GRACE,
+            feed: None,
+            bundled_engine: None,
+        })
+        .await
+        .unwrap();
+        let workspaces = desktop.workspaces();
+        workspaces
+            .engine_pins()
+            .select_current(&InstalledEngineVerifier::new(), &installed)
+            .await
+            .unwrap();
+        // A folder an earlier version stopped: neither resumed nor served alone.
+        prepare_private_directory(paths.directory()).unwrap();
+        let stopped = cate_model::EpochId::new("stopped-before").unwrap();
+        cate_foundation::record_workspace_stop(&paths, &stopped).unwrap();
+
+        let opened = open(workspaces, paths.workspace()).await;
+
+        assert!(!paths.socket().exists());
+        let machine = cate_foundation::prepare_machine_socket(paths.data_root()).unwrap();
+        assert!(machine.exists());
+        workspaces
+            .running_here()
+            .stop(cate_desktop::RunningAt::Here(paths.workspace()))
+            .await
+            .unwrap();
+        drop(opened);
+        app_leaves(workspaces);
+        wait_for_runtime_reaping(workspaces.host()).await;
+        assert!(desktop.finish_exit().await.unwrap().is_empty());
+    }));
+}

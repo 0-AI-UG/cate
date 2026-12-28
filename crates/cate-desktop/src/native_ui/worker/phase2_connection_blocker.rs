@@ -2,7 +2,6 @@ use super::phase2_desktop_app_opening::{open_after_trust, start_fixture_runtime}
 use super::*;
 use crate::native_ui::files_session::FilesScreen;
 use cate_model::Operation;
-use rustix::process::{Pid, Signal, kill_process};
 
 fn terminal_panel(name: &str, target: cate_model::PlacementTarget) -> (PanelId, Operation) {
     let id = PanelId::new(name).unwrap();
@@ -34,7 +33,7 @@ async fn ask_layout(
 
 /// Kills the runtime of the shown workspace. With an installed engine this
 /// device starts it again by itself; otherwise another client does.
-async fn recovered_workspace(starts_itself: bool) {
+async fn recovered_workspace(with_draft: bool) {
     let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
     let path = fixture.root().join("p");
     let data = fixture.root().join("d");
@@ -47,7 +46,7 @@ async fn recovered_workspace(starts_itself: bool) {
     let engine_root = fixture.root().join("unused-engines");
     prepare_private_directory(&engine_root).unwrap();
     let (signer, _) = SigningKey::generate().unwrap();
-    let mut device = if starts_itself {
+    let mut device = if with_draft {
         lifecycle_test::fixture_device(fixture.root(), data.clone()).await
     } else {
         DesktopDevice::open(DesktopDeviceConfig {
@@ -92,7 +91,7 @@ async fn recovered_workspace(starts_itself: bool) {
             .await
             .unwrap();
         open_after_trust(&requests, &mut snapshots, path.clone(), None, true).await;
-        if starts_itself {
+        if with_draft {
             eprintln!("Recovery fixture: the runtime accepted workspace trust");
         }
         let epoch = {
@@ -125,7 +124,7 @@ async fn recovered_workspace(starts_itself: bool) {
             .await
             .unwrap();
 
-        let draft_panel = if starts_itself {
+        let draft_panel = if with_draft {
             const ORIGINAL: &str = "on disk\n";
             const DRAFT: &str = "not yet saved\n";
             fs::write(path.join("note.txt"), ORIGINAL).unwrap();
@@ -235,21 +234,6 @@ async fn recovered_workspace(starts_itself: bool) {
             assert!(!document.document.panels.contains_key(&outage_panel));
         }
 
-        let replacement = if starts_itself {
-            None
-        } else {
-            // Longer than this device waits before it looks for an engine.
-            tokio::time::sleep(Duration::from_millis(1500)).await;
-            assert!(matches!(
-                &snapshots.borrow().screen,
-                Screen::Workspace {
-                    connection_problem: None,
-                    ..
-                }
-            ));
-            Some(start_fixture_runtime(fixture.root(), &path, &data).await)
-        };
-
         let recovered = {
             let shown = snapshots.wait_for(|state| matches!(&state.screen,
                 Screen::Workspace { connection_problem: None, document: Some(document), .. }
@@ -292,14 +276,6 @@ async fn recovered_workspace(starts_itself: bool) {
             .await
             .unwrap();
         shutdown.send_replace(true);
-        if let Some(mut replacement) = replacement {
-            kill_process(
-                Pid::from_raw(replacement.id().try_into().unwrap()).unwrap(),
-                Signal::TERM,
-            )
-            .unwrap();
-            assert!(replacement.wait().await.unwrap().success());
-        }
     };
     let (finished, ()) = tokio::join!(Box::pin(owner.drive(device.workspaces())), actions);
     finished.unwrap();
@@ -309,7 +285,8 @@ async fn recovered_workspace(starts_itself: bool) {
         let _ = child.kill();
         let _ = child.wait();
     }
-    assert_eq!(started, usize::from(starts_itself));
+    // The computer's daemon takes over: the app starts no runtime.
+    assert_eq!(started, 0);
 }
 
 async fn wait_for_draft(snapshots: &mut watch::Receiver<Snapshot>, panel: &PanelId, text: &str) {
