@@ -166,6 +166,13 @@ mod tests {
             assert_eq!(mirror.text(), theirs);
             assert!(!mirror.unsent(), "{theirs}");
         }
+        // Typed on meanwhile: what arrived is not added a second time.
+        for theirs in ["one\ntwo\n", "zero\none\ntwo\n"] {
+            let mut mirror = typed();
+            mirror.edit_utf16(8, 0, "three\n");
+            mirror.take(theirs);
+            assert_eq!(mirror.text(), format!("{theirs}three\n"));
+        }
         // It did not: it goes again, on what is there now.
         for (theirs, text) in [("one\n", "one\ntwo\n"), ("zero\none\n", "zero\none\ntwo\n")] {
             let mut mirror = typed();
