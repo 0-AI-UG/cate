@@ -49,9 +49,11 @@ export interface BindTerminalOptions {
   /** Another screen holds the PTY at a size this one cannot show as its own:
    *  its device, or null once that is over. */
   onHeld?: (holder: TerminalHolder | null) => void
-  /** The PTY has the wanted grid, or will not get it: what is on the screen
-   *  now is laid out as it stays. May be said again. */
-  onSettled?: () => void
+  /** Whether what is on the screen is laid out as it stays: the PTY has the
+   *  wanted grid, or will not get it. False from a new screen of another
+   *  size, and from coming back on screen, until that is known; never while a view on screen resizes.
+   *  May be said again. */
+  onSettled?: (settled: boolean) => void
   /** The PTY exited; the screen stays. */
   onExit?: (code: number) => void
   /** The attach failed (the terminal is gone, the connection refused). */
@@ -85,19 +87,25 @@ export function bindTerminal(options: BindTerminalOptions): TerminalBinding {
   let pty: { cols: number; rows: number; holder: TerminalHolder | null; mine: boolean } | null = null
   let held: TerminalHolder | null = null
 
-  const settled = (): void => { if (!disposed) options.onSettled?.() }
+  let asks = 0
+  const fits = (size: { cols: number; rows: number }) => wanted?.cols === size.cols && wanted.rows === size.rows
+  const settled = (is: boolean): void => { if (!disposed) options.onSettled?.(is) }
 
   const fit = (take: boolean): void => {
-    // Answered, it has the size or will not get it (an ended PTY).
-    if (viewer && wanted) proc.fit({ id, viewer, cols: wanted.cols, rows: wanted.rows, ...(take ? { take } : {}) }).catch(() => {}).then(settled)
+    if (!viewer || !wanted) return
+    const asked = ++asks
+    proc.fit({ id, viewer, cols: wanted.cols, rows: wanted.rows, ...(take ? { take } : {}) })
+      // The answer may come before the size does, which settles it. An ended PTY
+      // ends the stream; one that cannot be asked keeps the size it has.
+      .catch(() => { if (asked === asks) settled(true) })
   }
 
   /** Claims a free PTY, and says whether another screen's size is in the way. */
   const settle = (): void => {
     if (disposed || !viewer || !pty) return
-    const same = !wanted || (wanted.cols === pty.cols && wanted.rows === pty.rows)
+    const same = !wanted || fits(pty)
     if (shown && wanted && !pty.holder && (!pty.mine || !same)) fit(false)
-    if (pty.holder || (wanted && same)) settled()
+    if (pty.holder || (wanted && same)) settled(true)
     const next = same ? null : pty.holder
     if (next?.name === held?.name && next?.kind === held?.kind) return
     held = next
@@ -113,6 +121,9 @@ export function bindTerminal(options: BindTerminalOptions): TerminalBinding {
     const current = proc.attach({ id, ...(options.scrollback !== undefined ? { scrollback: options.scrollback } : {}) }, { manualAck: true, resume: true })
     sub = current
     current.onEvent((event) => {
+      // Said before the terminal takes a size it will not keep. The size of a
+      // new attach comes ahead of its screen.
+      if ((event.kind === 'screen' || (event.kind === 'size' && !viewer)) && !event.holder && !fits(event)) settled(false)
       if (event.kind === 'screen') {
         viewer = event.viewer
         // A new attach counts as on screen.
@@ -135,10 +146,14 @@ export function bindTerminal(options: BindTerminalOptions): TerminalBinding {
       (end) => {
         if (disposed || sub !== current) return
         if (end?.reason === 'lagged') attach()
-        else options.onEnd?.()
+        else {
+          settled(true)
+          options.onEnd?.()
+        }
       },
       (error) => {
         if (disposed || sub !== current) return
+        settled(true)
         options.onError?.(error)
         options.onEnd?.()
       },
@@ -166,6 +181,7 @@ export function bindTerminal(options: BindTerminalOptions): TerminalBinding {
     show(next) {
       if (disposed || shown === next) return
       shown = next
+      if (shown) settled(false)
       tellShown()
       settle()
     },

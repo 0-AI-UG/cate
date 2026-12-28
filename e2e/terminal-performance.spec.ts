@@ -114,6 +114,14 @@ for (const zoom of [1, 1.5]) {
     // The zoom settled: the glyphs are rendered at its scale.
     await expect.poll(() => page.evaluate(() => [...document.querySelectorAll<HTMLElement>('[data-terminal-render-box]')]
       .map((box) => Number(box.style.getPropertyValue('--cell-scale')).toFixed(1)))).toEqual(terminals.map(() => zoom.toFixed(1)))
+    // Two terminals have the WebGL renderer, whose letters are narrower: the first
+    // two on the page. Created at once that can be any two, coming back always
+    // the oldest.
+    await select(page, second)
+    await expect(xterms(page)).toHaveCount(0)
+    await select(page, first)
+    await expect(xterms(page)).toHaveCount(TERMINALS)
+    await frames(page, 30)
     await record(page)
     await frames(page, 2)
     const before = await recorded(page)
@@ -135,23 +143,75 @@ for (const zoom of [1, 1.5]) {
   })
 }
 
+const tabs: string[] = []
+const openTab = async (id: string) => {
+  await page.locator(`[data-tab-panel-id="${id}"]`).click()
+  await frames(page, 30)
+}
+
 test('dock tabs show a terminal at one size, new or switched to', async () => {
   await select(page, second)
   await expect(xterms(page)).toHaveCount(0)
   await record(page)
-  const tabs: string[] = []
   for (let i = 0; i < 2; i++) {
     tabs.push((await page.evaluate(() => window.__cateE2E!.createPanel('terminal', { at: { to: 'window', windowId: 'main' } })))!)
     await expect(page.locator('[data-terminal-render-box][style*="opacity: 1"] .xterm')).toHaveCount(1)
     await expectTerminalText(page, tabs[i]!, /\S/)
     await frames(page, 30)
   }
-  for (const id of [...tabs, ...tabs]) {
-    await page.locator(`[data-tab-panel-id="${id}"]`).click()
-    await frames(page, 30)
-  }
+  for (const id of [...tabs, ...tabs]) await openTab(id)
   const drawn = await recorded(page)
   console.log('dock', JSON.stringify(drawn))
   expect(drawn.dock!.built).toBe(2)
   expect(drawn.dock!.sizes).toHaveLength(1)
+})
+
+test('restarting a terminal in the dock keeps its size', async () => {
+  await record(page)
+  // Often enough that a frame falls into every step of it.
+  for (let i = 0; i < 10; i++) {
+    await page.evaluate((id) => window.__cateE2E!.sessionOp(id, { kind: 'restart', discard: true }), tabs[1]!)
+    await expectTerminalText(page, tabs[1]!, /\S/)
+    await frames(page, 15)
+  }
+  const drawn = await recorded(page)
+  console.log('restart', JSON.stringify(drawn))
+  expect(drawn.dock!.sizes).toHaveLength(1)
+})
+
+test('a dock tab whose size changed while it was hidden comes back at its new one', async () => {
+  const width = () => page.evaluate(() => document.querySelector('[data-terminal-render-box]')!.clientWidth)
+  const before = await width()
+  await app.evaluate(({ BrowserWindow }) => {
+    const [win] = BrowserWindow.getAllWindows()
+    const [w, h] = win!.getSize()
+    win!.setSize(w! - 200, h! - 100)
+  })
+  await expect.poll(width).toBeLessThan(before)
+  await frames(page, 30)
+  await record(page)
+  await frames(page, 2)
+  await openTab(tabs[0]!)
+  const drawn = await recorded(page)
+  console.log('resized tab', JSON.stringify(drawn))
+  expect(drawn.dock!.built).toBe(2)
+  expect(drawn.dock!.sizes).toHaveLength(1)
+})
+
+test('a canvas terminal whose panel changed size while it was hidden comes back at its new one', async () => {
+  const { nodeId } = terminals[0]!
+  const resized = await page.evaluate(({ ws, nodeId }) => {
+    const { canvases } = window.__cateE2E!.document(ws)!
+    const canvas = Object.values(canvases).find((c) => c.nodes[nodeId])!
+    const { origin, size } = canvas.nodes[nodeId]!.rect
+    return window.__cateE2E!.propose({ kind: 'setNodeRects', canvasId: canvas.id, rects: [{ nodeId, rect: { origin, size: { width: size.width - 150, height: size.height - 80 } } }] }, ws).ok
+  }, { ws: first, nodeId })
+  expect(resized).toBe(true)
+  await record(page)
+  await select(page, first)
+  await expect(xterms(page)).toHaveCount(TERMINALS)
+  await frames(page, 30)
+  const drawn = await recorded(page)
+  console.log('resized node', JSON.stringify(drawn))
+  for (const { nodeId } of terminals) expect(drawn[nodeId]!.sizes).toHaveLength(1)
 })

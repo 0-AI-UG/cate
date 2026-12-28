@@ -125,6 +125,58 @@ describe('chat timeline', () => {
     expect(shown.turn).toBeNull()
   })
 
+  it('keeps showing a prompt being sent when the one before it is read late', () => {
+    const timeline = createChatTimeline()
+    const history = [user('go', 1), reply('Done.', 2)]
+    timeline.update(chat('waitingForInput', history, { prompts: [prompt('a', 'first', 'sending'), prompt('b', 'second', 'queued')] }))
+    timeline.update(chat('waitingForInput', history, { prompts: [prompt('b', 'second', 'sending')] }))
+    timeline.update(chat('waitingForInput', history))
+    const late = [...history, user('first', 3), reply('One.', 4)]
+    expect(timeline.update(chat('waitingForInput', late))).toMatchObject({
+      turn: { state: 'sending' },
+      items: [{ text: 'go' }, { text: 'Done.' }, { text: 'first', sent: true }, { text: 'One.' }, { text: 'second', sent: false }],
+    })
+    expect(timeline.update(chat('waitingForInput', [...late, user('second', 5)]))).toMatchObject({ turn: null })
+  })
+
+  it('keeps every taken prompt until its own message, when quick turns are read late', () => {
+    const timeline = createChatTimeline()
+    const sent = (text: string) => ({ kind: 'prompt', text, sent: true })
+    const waiting = (text: string) => ({ kind: 'prompt', text, sent: false })
+    const start = [user('go', 1), reply('Ok.', 2)]
+    timeline.update(chat('waitingForInput', start, { prompts: [prompt('a', 'one', 'sending'), prompt('b', 'two', 'queued')] }))
+    // The first turn is over before the store shows its prompt.
+    const both = timeline.update(chat('waitingForInput', start, { prompts: [prompt('b', 'two', 'sending')] }))
+    expect(both.items.slice(2)).toMatchObject([waiting('one'), waiting('two')])
+    expect(new Set(both.items.map((item) => item.id)).size).toBe(4)
+    const first = timeline.update(chat('waitingForInput', [...start, user('one ', 3)]))
+    expect(first.items.slice(2)).toMatchObject([sent('one '), waiting('two')])
+    expect(first.turn).not.toBeNull()
+    const done = timeline.update(chat('waitingForInput', [...start, user('one ', 3), reply('1', 4), user('two', 5), reply('2', 6)]))
+    expect(done.items.map((item) => item.kind)).toEqual(['prompt', 'reply', 'prompt', 'reply', 'prompt', 'reply'])
+    expect(done.turn).toBeNull()
+  })
+
+  it('shows a prompt once when the conversation has it before the runtime lets go of it', () => {
+    const timeline = createChatTimeline()
+    const sending = { prompts: [prompt('a', 'go', 'sending')] }
+    timeline.update(chat('waitingForInput', [], sending))
+    const during = timeline.update(chat('waitingForInput', [user('go', 1)], sending))
+    expect(during.items).toMatchObject([{ id: 'm0', text: 'go', sent: true }])
+    expect(during.turn).toEqual({ state: 'sending' })
+    expect(timeline.update(chat('waitingForInput', [user('go', 1), reply('Ok.', 2)]))).toMatchObject({ turn: null, items: [{ id: 'm0' }, { id: 'm1' }] })
+  })
+
+  it('lets go of a prompt the CLI never recorded once a later one shows', () => {
+    const timeline = createChatTimeline()
+    timeline.update(chat('waitingForInput', [], { prompts: [prompt('a', 'cancelled', 'sending')] }))
+    timeline.update(chat('waitingForInput', [], { prompts: [prompt('b', 'next', 'sending')] }))
+    expect(timeline.update(chat('running', [user('next', 3)])).items).toMatchObject([{ text: 'next', sent: true }])
+    // Recorded in other words than it was sent.
+    timeline.update(chat('waitingForInput', [user('next', 3)], { prompts: [prompt('c', 'look', 'sending')] }))
+    expect(timeline.update(chat('running', [user('next', 3), user('look [Image #1]', 4)])).items).toHaveLength(2)
+  })
+
   it('shows prompts not taken as failed, and the queued ones in order, as the runtime keeps them', () => {
     const timeline = createChatTimeline()
     timeline.update(chat('waitingForInput', [], { prompts: [prompt('a', 'go', 'sending')] }))

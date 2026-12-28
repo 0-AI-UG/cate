@@ -13,8 +13,9 @@
 
 import { ArrowDown, ArrowUp, X } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { flushSync } from 'react-dom'
 import { useRuntime } from '../../kernel/rpc'
-import { Button, ESCAPE_KEY, getActiveTheme, isMacKeyboard, panelMayTakeFocus, SearchField, Spinner, subscribeTheme, IconButton } from '../../kernel/interaction'
+import { Button, ESCAPE_KEY, getActiveTheme, isMacKeyboard, LoadingState, panelMayTakeFocus, SearchField, subscribeTheme, IconButton } from '../../kernel/interaction'
 import { clientUi } from '@kernel/interaction'
 import { storedShortcut } from '@kernel/interaction/contract'
 import type { TerminalBinding } from '@services/terminal/client'
@@ -44,6 +45,9 @@ import { HeldCover, PREVIEW_SCALE, type PreviewSlot } from './HeldCover'
 // The find bar's own keys, in its field.
 const NEXT_MATCH_KEY = storedShortcut('\r')
 const PREVIOUS_MATCH_KEY = storedShortcut('\r', { shift: true })
+
+/** How long a terminal may take before a spinner says so. */
+const SPINNER_DELAY_MS = 200
 
 const interacting = () => document.body.classList.contains('canvas-interacting')
 
@@ -145,7 +149,15 @@ export default function TerminalView({
     if (!ready || !live) return
     const { onSize } = grid.bindingOptions(live.xterm)
     setHolder(null)
-    const binding = live.bind(ptyId && processProxy ? { ptyId, process: processProxy } : null, onSize, setHolder, () => setSettled(true))
+    // Hidden at once: the terminal takes the size it will not keep right after,
+    // and a frame may come before React renders. In this effect it renders first.
+    let inEffect = true
+    const onSettled = (is: boolean) => {
+      if (is || inEffect) setSettled(is)
+      else flushSync(() => setSettled(is))
+    }
+    const binding = live.bind(ptyId && processProxy ? { ptyId, process: processProxy } : null, onSize, setHolder, onSettled)
+    inEffect = false
     if (!binding) return
     bindingRef.current = binding
     wantRef.current()
@@ -390,6 +402,22 @@ export default function TerminalView({
 
   const failed = snapshot?.status === 'failed'
 
+  // ---- Waiting for the PTY, or for its size ----------------------------------
+  // A short wait shows no spinner, which would only flash.
+
+  const starting = snapshot?.status === 'starting'
+  const waiting = starting || (!settled && !!ptyId && !failed)
+  const [slow, setSlow] = useState(false)
+  useEffect(() => {
+    if (!waiting) return
+    const timer = setTimeout(() => setSlow(true), SPINNER_DELAY_MS)
+    return () => {
+      clearTimeout(timer)
+      setSlow(false)
+    }
+  }, [waiting])
+  const spinning = waiting && slow
+
   return (
     <div className="relative w-full h-full flex flex-col" onKeyDown={onKeyDown}>
       {showSearch && (
@@ -439,7 +467,7 @@ export default function TerminalView({
               transform: `scale(${scaleX}, ${scaleY})`,
               transformOrigin: '0 0',
               // Not `visibility`: a hidden terminal cannot take focus.
-              opacity: settled ? 1 : 0,
+              opacity: settled && !spinning ? 1 : 0,
               ['--cell-scale' as string]: String(cellScale.w),
               ...(preview ? small() : {}),
             }}
@@ -455,12 +483,7 @@ export default function TerminalView({
               onUse={useHere}
             />
           )}
-          {snapshot?.status === 'starting' && (
-            <div role="status" className="absolute inset-0 flex items-center justify-center gap-2 text-xs text-secondary">
-              <Spinner size={14} />
-              <span>Starting terminal</span>
-            </div>
-          )}
+          {spinning && <LoadingState size={14} label={starting ? 'Starting terminal' : null} className="absolute inset-0 text-xs" />}
           {failed && (
             <div className="absolute inset-0 z-50 flex items-center justify-center bg-surface-1/85 backdrop-blur-sm">
               <div className="max-w-md mx-6 rounded-lg border border-subtle bg-surface-3 p-4 text-center">

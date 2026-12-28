@@ -7,11 +7,12 @@ import { bindTerminal, type ProcessProxy, type XtermLike } from './binding'
 function transport() {
   let event!: (event: AttachEvent) => void
   let bytes!: (bytes: Uint8Array) => void
+  let end!: (end: unknown) => void
   const ack = vi.fn()
   const sub = {
     onEvent: (fn: typeof event) => { event = fn },
     onBytes: (fn: typeof bytes) => { bytes = fn },
-    done: new Promise<never>(() => {}),
+    done: new Promise<unknown>((resolve) => { end = resolve }),
     ack, cancel: vi.fn(), write: vi.fn(),
   }
   const proc: ProcessProxy = {
@@ -19,7 +20,7 @@ function transport() {
     fit: async () => {},
     show: async () => {},
   }
-  return { proc, ack, screen: (data: string) => event({ kind: 'screen', viewer: 'v1', data, cols: 80, rows: 24, holder: null, mine: false }), live: (data: Uint8Array) => bytes(data) }
+  return { proc, ack, end: (value: unknown) => end(value), size: (cols: number, rows: number) => event({ kind: 'size', cols, rows, holder: null, mine: true }), screen: (data: string) => event({ kind: 'screen', viewer: 'v1', data, cols: 80, rows: 24, holder: null, mine: false }), live: (data: Uint8Array) => bytes(data) }
 }
 
 const flushed = (term: Terminal) => new Promise<void>(resolve => term.write('', resolve))
@@ -35,24 +36,75 @@ describe('a terminal whose size is still asked for', () => {
     return { ...t, binding, fit, onSettled, answer: () => answer }
   }
 
-  it.each(['resolve', 'reject'] as const)('settles once the PTY answered (%s), not before', async (how) => {
+  const passed = () => new Promise((resolve) => setImmediate(resolve))
+
+  it('settles once the PTY has the size, which may come after the answer', async () => {
     const t = setup()
     t.screen('')
-    expect(t.onSettled).not.toHaveBeenCalled()
+    expect(t.onSettled).toHaveBeenLastCalledWith(false)
     t.binding.want({ cols: 120, rows: 40 })
-    await Promise.resolve()
     expect(t.fit).toHaveBeenCalledOnce()
-    expect(t.onSettled).not.toHaveBeenCalled()
-    t.answer()[how](new Error('gone'))
-    await vi.waitFor(() => expect(t.onSettled).toHaveBeenCalled())
+    t.answer().resolve()
+    await passed()
+    expect(t.onSettled).toHaveBeenLastCalledWith(false)
+    t.size(120, 40)
+    expect(t.onSettled).toHaveBeenLastCalledWith(true)
     t.binding.dispose()
+  })
+
+  it.each(['the PTY cannot be asked', 'the stream is over'])('settles at the size it has when %s', async (why) => {
+    const t = setup()
+    t.screen('')
+    t.binding.want({ cols: 120, rows: 40 })
+    if (why === 'the stream is over') t.end({ reason: 'exit' })
+    else t.answer().reject(new Error('gone'))
+    await vi.waitFor(() => expect(t.onSettled).toHaveBeenLastCalledWith(true))
+    t.binding.dispose()
+  })
+
+  it('comes back on screen unsettled until its new size is there, and stays settled while resized on screen', () => {
+    const t = setup()
+    t.binding.want({ cols: 80, rows: 24 })
+    t.screen('')
+    t.binding.show(false)
+    t.binding.want(null)
+    t.binding.show(true)
+    t.binding.want({ cols: 60, rows: 24 })
+    expect(t.fit).toHaveBeenLastCalledWith({ id: 'p', viewer: 'v1', cols: 60, rows: 24 })
+    expect(t.onSettled).toHaveBeenLastCalledWith(false)
+    t.size(60, 24)
+    expect(t.onSettled).toHaveBeenLastCalledWith(true)
+
+    t.onSettled.mockClear()
+    t.binding.want({ cols: 50, rows: 24 })
+    t.size(50, 24)
+    expect(t.onSettled).not.toHaveBeenCalledWith(false)
+    t.binding.dispose()
+  })
+
+  it('says it is unsettled before the terminal takes a size it will not keep', () => {
+    const t = transport()
+    const said: string[] = []
+    const terminal: XtermLike = { write: () => {}, reset: () => {}, onData: () => ({ dispose() {} }) }
+    const binding = bindTerminal({
+      terminal, process: t.proc, id: 'p',
+      onSettled: (is) => said.push(is ? 'settled' : 'unsettled'),
+      onSize: ({ cols }) => said.push(`${cols} columns`),
+    })
+    binding.want({ cols: 120, rows: 40 })
+    // An attach tells the size, then the screen.
+    t.size(80, 24)
+    t.screen('')
+    t.size(120, 40)
+    expect(said).toEqual(['unsettled', '80 columns', 'unsettled', '80 columns', '120 columns', 'settled'])
+    binding.dispose()
   })
 
   it('settles with its first screen when the PTY has the size already', () => {
     const t = setup()
     t.binding.want({ cols: 80, rows: 24 })
     t.screen('')
-    expect(t.onSettled).toHaveBeenCalled()
+    expect(t.onSettled).toHaveBeenLastCalledWith(true)
     t.binding.dispose()
   })
 })

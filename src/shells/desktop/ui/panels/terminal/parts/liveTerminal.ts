@@ -27,8 +27,8 @@ export interface LiveTerminal {
   readonly xterm: TerminalXterm
   /** Streams `source` into the xterm for the view that shows it, keeping the
    *  stream it has when it is the same one; null for none. `onSettled` says
-   *  that the terminal has its size, at once when it had one before. */
-  bind(source: TerminalSource | null, onSize: NonNullable<BindTerminalOptions['onSize']>, onHeld: NonNullable<BindTerminalOptions['onHeld']>, onSettled: () => void): TerminalBinding | null
+   *  whether the terminal has its size: only then is it worth showing. */
+  bind(source: TerminalSource | null, onSize: NonNullable<BindTerminalOptions['onSize']>, onHeld: NonNullable<BindTerminalOptions['onHeld']>, onSettled: (settled: boolean) => void): TerminalBinding | null
 }
 
 class Live implements LiveTerminal {
@@ -41,21 +41,21 @@ class Live implements LiveTerminal {
   ended = false
   private held: TerminalHolder | null = null
   private onHeld: ((holder: TerminalHolder | null) => void) | null = null
-  /** It had its size once: worth showing from then on, also through a restart. */
+  /** Kept while nothing streams: a restart shows the old screen until the new one. */
   private settled = false
-  private onSettled: (() => void) | null = null
+  private onSettled: ((settled: boolean) => void) | null = null
   onEnd: (() => void) | null = null
 
   constructor(build: (bound: () => TerminalSource | null) => TerminalXterm) {
     this.xterm = build(() => this.source)
   }
 
-  bind(source: TerminalSource | null, onSize: (size: Grid) => void, onHeld: (holder: TerminalHolder | null) => void, onSettled: () => void): TerminalBinding | null {
+  bind(source: TerminalSource | null, onSize: (size: Grid) => void, onHeld: (holder: TerminalHolder | null) => void, onSettled: (settled: boolean) => void): TerminalBinding | null {
     const now = this.source
     this.onSize = onSize
     this.onHeld = onHeld
     this.onSettled = onSettled
-    if (this.settled) onSettled()
+    onSettled(this.settled)
     if (this.binding && now && source && now.ptyId === source.ptyId && now.process === source.process) {
       if (this.size) onSize(this.size)
       onHeld(this.held)
@@ -80,9 +80,13 @@ class Live implements LiveTerminal {
         this.held = holder
         this.onHeld?.(holder)
       },
-      onSettled: () => {
-        this.settled = true
-        this.onSettled?.()
+      onSettled: (settled) => {
+        const tell = () => {
+          this.settled = settled
+          this.onSettled?.(settled)
+        }
+        this.xterm.whenDrawn(settled ? tell : null)
+        if (!settled) tell()
       },
       onEnd: () => {
         this.ended = true
@@ -99,6 +103,8 @@ class Live implements LiveTerminal {
     this.onSettled = null
     this.xterm.detach()
     this.binding?.show(false)
+    // The next view says what it holds: the panel may have another size by then.
+    this.binding?.want(null)
   }
 
   get streaming(): boolean { return this.binding !== null && !this.ended }
