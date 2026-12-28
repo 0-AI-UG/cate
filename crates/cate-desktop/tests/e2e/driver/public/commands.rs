@@ -189,7 +189,9 @@ fn each_command_of_an_agent_works_on_a_real_page() {
 fn an_agent_drives_a_browser_that_was_never_drawn() {
     let mut public = Public::open("public-unshown", &["agent.example"], |request| {
         Answer::Page(match request.path.as_str() {
-            "/next" => "<title>Next</title><p>The next page</p>".into(),
+            "/next" => "<title>Next</title><p>The next page</p>\
+                <button onclick=\"this.textContent='Unshown pressed'\">Unshown press</button>"
+                .into(),
             _ => PAGE.into(),
         })
     });
@@ -204,6 +206,49 @@ fn an_agent_drives_a_browser_that_was_never_drawn() {
     public.app.open_folder(&other);
     public.does("goto http://agent.example/next", "navigation");
     public.does("snapshot", "The next page");
+    public.does(
+        "click --role button --name 'Unshown press'",
+        "click: dispatched",
+    );
+    public.does("snapshot", "Unshown pressed");
+}
+
+/// A button that moves, on a page that has replaced a clock.
+fn moving_with(clocks: &str) -> String {
+    format!(
+        "<title>Clocks</title><style>button {{ position: relative }}</style>\
+         <button id=moving onclick=\"out.append('moved pressed')\">Moving control</button>\
+         <p id=out></p><script>\
+         const every = setInterval.bind(window);\
+         every(() => moving.style.left = performance.now() * 0.7 % 300 + 'px', 4);\
+         {clocks}</script>"
+    )
+}
+
+#[test]
+fn a_page_that_replaces_its_clocks_is_not_clicked_while_its_target_moves() {
+    let mut public = Public::open("public-clocks", &["agent.example"], |request| {
+        Answer::Page(match request.path.as_str() {
+            // Two frames that pass at once.
+            "/at-once" => moving_with("window.requestAnimationFrame = then => then(0);"),
+            // A wait that never ends.
+            "/never" => moving_with("window.requestAnimationFrame = window.setTimeout = () => 0;"),
+            _ => PAGE.into(),
+        })
+    });
+    public.open_reader();
+    public.does("goto http://agent.example/at-once", "navigation");
+    public.refused(
+        "click --role button --name 'Moving control' --timeout 0",
+        "element-not-stable",
+    );
+    public.does("goto http://agent.example/never", "navigation");
+    public.refused(
+        "click --role button --name 'Moving control' --timeout 0",
+        "cate: Browser panel",
+    );
+    let page = public.cate("snapshot");
+    assert!(!page.contains("moved pressed"), "{page}");
 }
 
 #[test]

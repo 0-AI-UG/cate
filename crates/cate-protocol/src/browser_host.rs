@@ -171,6 +171,9 @@ pub const MAX_PAGE_ZOOM_MILLIS: u16 = 5000;
 pub const MIN_PAGE_SCALE_MILLIS: u16 = 100;
 pub const MAX_PAGE_SCALE_MILLIS: u16 = 10_000;
 pub const MAX_PAGE_SCRIPT_BYTES: usize = 64 * 1024;
+/// The host waits for the promise of a script that starts with this, within
+/// its own time limit. Any other script's value is taken as it is.
+pub const AWAITED_SCRIPT: &str = "new Promise";
 pub const MAX_PAGE_SCRIPT_RESULT_BYTES: usize = 1024 * 1024;
 pub const MAX_PDF_COPY_BYTES: usize = 64 * 1024;
 pub const PAGE_FAVICON_SIDE: u32 = 32;
