@@ -5076,7 +5076,11 @@ fn owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn() {
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
-        let read: agent::ConversationPage = serde_json::from_slice(&output.stdout).unwrap();
+        // The CLI adds the waiting prompts to the page.
+        let mut read: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let prompts = read.as_object_mut().unwrap().remove("prompts");
+        assert_eq!(prompts, Some(serde_json::json!([])));
+        let read: agent::ConversationPage = serde_json::from_value(read).unwrap();
         assert_eq!(read.messages.last().unwrap().text, "visible final reply");
         assert!(
             read.messages
