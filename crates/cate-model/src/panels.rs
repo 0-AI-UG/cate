@@ -385,6 +385,27 @@ impl Panel {
     }
 }
 
+/// Where an Editor's drafts lie in its checkout.
+pub const DRAFT_FOLDER: &str = ".cate/tmp";
+
+/// Whether an Editor's file is a draft of its own, `.cate/tmp/<uuid>.md`, and
+/// no other file of that folder such as a drop or a screenshot.
+pub fn is_editor_draft(path: &FilePath) -> bool {
+    let FilePath::Utf8(path) = path else {
+        return false;
+    };
+    let id = path
+        .strip_prefix(DRAFT_FOLDER)
+        .and_then(|name| name.strip_prefix('/'))
+        .and_then(|name| name.strip_suffix(".md"));
+    id.is_some_and(|id| {
+        id.len() == 36
+            && id
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
+    })
+}
+
 fn editor_file_path(fields: &BTreeMap<String, Value>) -> Result<Option<FilePath>, DocumentError> {
     if fields.is_empty() {
         return Ok(None);

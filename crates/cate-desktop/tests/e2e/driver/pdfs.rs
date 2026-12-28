@@ -109,6 +109,7 @@ fn a_pdf_shows_its_pages_and_gives_its_text_and_links() {
     );
     app.wait_workspace();
     app.click("AXButton", "Files");
+    app.wait_draft();
     app.click("AXButton", "paper.pdf");
     app.wait_for("the first page", |app| {
         (app.preview_color(0.5, 0.2)? == PAPER).then_some(())

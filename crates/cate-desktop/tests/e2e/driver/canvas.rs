@@ -89,9 +89,9 @@ fn a_pan_key_moves_the_canvas_by_one_hundred_and_twenty_points() {
     let mut app = App::start("pan-keys", &[], None);
     app.key("c");
     app.click("AXButton", "Add Files Panel");
-    app.wait_element("AXTextField", "Filter files");
+    app.wait_draft();
     // The canvas itself has the keyboard, and 120 points at any zoom.
-    app.key("escape");
+    app.press_at(MouseButton::Left, (300.0, 690.0));
     app.click("AXButton", "Zoom Out");
     zoomed_to(&mut app, "90%");
     let start = standing_still(&mut app, "Untitled");
@@ -152,6 +152,7 @@ fn address_focused(app: &mut App, focused: bool, after: &str) {
 #[test]
 fn a_press_on_bare_canvas_ends_the_placement_picker_and_one_on_a_node_keeps_it() {
     let mut app = App::start("placement-press", &[], None);
+    app.key("c");
     app.click("AXButton", "Add Browser Panel");
     app.wait_active("AXTextField", "Web address");
     let before = standing_still(&mut app, "Browser");
@@ -165,6 +166,19 @@ fn a_press_on_bare_canvas_ends_the_placement_picker_and_one_on_a_node_keeps_it()
     app.press_at(MouseButton::Left, (300.0, 690.0));
     app.wait_gone("AXButton", spot);
     assert_eq!(standing_still(&mut app, "Browser"), before);
+    assert!(app.find("AXTextField", "Filter files").is_none());
+
+    // A click on a note ends it too.
+    app.click("AXButton", "Notes, areas and skills");
+    app.click("AXMenuItem", "Note");
+    app.wait_element("AXButton", "Create new note at position 1");
+    app.key("enter");
+    app.wait_element("AXGroup", "Note");
+    app.key("escape");
+    app.click("AXButton", "Add Files Panel");
+    app.wait_element("AXButton", spot);
+    app.click("AXGroup", "Note");
+    app.wait_gone("AXButton", spot);
     assert!(app.find("AXTextField", "Filter files").is_none());
 }
 
@@ -348,7 +362,9 @@ fn dragging_a_browser_by_its_tab_moves_it_and_focuses_its_address() {
 fn one_panel(app: &mut App) -> (f64, f64) {
     app.key("c");
     app.click("AXButton", "Add Files Panel");
-    app.wait_element("AXTextField", "Filter files");
+    app.wait_draft();
+    // The canvas takes the keys, not the new draft.
+    app.press_at(MouseButton::Left, (300.0, 690.0));
     standing_still(app, "Untitled")
 }
 
@@ -439,7 +455,7 @@ fn command_backspace_keeps_a_panel_that_is_only_selected() {
     ];
     for (way, select) in ways {
         app.click("AXButton", "Add Files Panel");
-        app.wait_element("AXTextField", "Filter files");
+        app.wait_draft();
         // Empty canvas takes the keyboard and clears the selection. The panel
         // then stands to the right of the middle.
         app.press_at(MouseButton::Left, (290.0, 300.0));
@@ -462,7 +478,7 @@ fn command_backspace_keeps_a_panel_that_is_only_selected() {
         });
     }
     app.click("AXButton", "Add Files Panel");
-    app.wait_element("AXTextField", "Filter files");
+    app.wait_draft();
     let tab = standing_still(&mut app, "Untitled");
     app.press_at(MouseButton::Left, (290.0, 300.0));
     app.press_at(MouseButton::Left, tab);
@@ -512,7 +528,11 @@ fn a_gesture_ends_the_move_under_way() {
 #[test]
 fn picking_a_spot_centres_the_new_panel_at_the_zoom_from_before() {
     let mut app = App::start("camera-picker", &[], None);
-    one_panel(&mut app);
+    // It stays selected: the spots stand around it.
+    app.key("c");
+    app.click("AXButton", "Add Files Panel");
+    app.wait_draft();
+    standing_still(&mut app, "Untitled");
     app.click("AXButton", "Add Files Panel");
     app.wait_element("AXButton", "Create new files at position 1");
     // The spots do not fit at 100%.

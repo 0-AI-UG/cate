@@ -6,8 +6,8 @@ use std::fs;
 impl App {
     pub(super) fn wait_file(&mut self, text: &str) {
         self.wait_for(&format!("the Editor to show {text:?}"), |app| {
-            app.find("AXTextArea", "File contents")
-                .filter(|editor| editor.value == text)
+            let mut editors = app.elements().into_iter();
+            editors.find(|editor| editor.label == "File contents" && editor.value == text)
         });
     }
 

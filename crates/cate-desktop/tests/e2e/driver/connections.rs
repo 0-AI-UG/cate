@@ -65,7 +65,7 @@ fn a_detached_window_of_a_dropped_workspace_cannot_be_used_either() {
     let main = app.window().unwrap().id;
     app.edit_notes();
     app.key("cmd-up");
-    app.detach("Untitled");
+    app.detach("notes.txt");
     app.click("AXTextArea", "File contents");
     app.key("cmd-up");
 

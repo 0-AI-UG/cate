@@ -155,6 +155,8 @@ impl WorkspaceCanvas {
         if self.requests.try_send(request).is_err() {
             return false;
         }
+        // Where it goes was said for this open, and the answer comes later.
+        let dropped_at = self.dock_state.dropped_at.take();
         cx.spawn_in(window, async move |view, cx| {
             // Without the runtime's answer only the paths themselves count.
             let same = real.await.ok().and_then(|real| {
@@ -167,7 +169,9 @@ impl WorkspaceCanvas {
                     view.reveal_open_file(panel, recorded, line, window, cx);
                 }
                 None => {
+                    view.dock_state.dropped_at = dropped_at;
                     view.create_file_panel(path, worktree, line, window, cx);
+                    view.dock_state.dropped_at = None;
                 }
             });
         })
@@ -363,6 +367,8 @@ fn editors(
         .iter()
         .filter(|(_, panel)| panel.kind == kind && panel.worktree.as_ref() == worktree)
         .filter_map(|(id, panel)| Some((id.clone(), panel.editor_file_path()?)))
+        // A draft is no file someone opens.
+        .filter(|(_, file)| !cate_model::is_editor_draft(file))
         .collect()
 }
 

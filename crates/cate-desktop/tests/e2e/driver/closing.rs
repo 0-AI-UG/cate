@@ -201,7 +201,7 @@ fn a_save_that_fails_keeps_every_panel_and_says_why() {
     app.wait_shown("draft\n", true);
     fs::write(&file, "theirs\n").unwrap();
     app.wait_element("AXButton", "Keep mine");
-    app.tab_menu("Untitled", "Close All Tabs");
+    app.tab_menu("notes.txt", "Close All Tabs");
     app.wait_choices(
         QUESTION,
         Some("Open work: 1 editor with unsaved edits."),
@@ -219,7 +219,7 @@ fn a_save_that_fails_keeps_every_panel_and_says_why() {
 fn of_two_editors_on_one_unsaved_file_closing_one_asks_nothing_and_closing_both_asks() {
     let mut app = App::start("close-two-editors", &[("notes.txt", "first\n")], None);
     let file = app.project().join("notes.txt");
-    let tabs = |app: &mut App| app.named("AXRadioButton", "Untitled").len();
+    let tabs = |app: &mut App| app.named("AXRadioButton", "notes.txt").len();
     app.edit_notes();
     app.key("cmd-a");
     app.text("draft\n");
@@ -234,7 +234,7 @@ fn of_two_editors_on_one_unsaved_file_closing_one_asks_nothing_and_closing_both_
 
     app.edit_notes_again();
     app.wait_shown("draft\n", true);
-    let tab = app.named("AXRadioButton", "Untitled")[0].center();
+    let tab = app.named("AXRadioButton", "notes.txt")[0].center();
     app.press_at(MouseButton::Right, tab);
     app.click("AXMenuItem", "Close All Tabs");
     app.wait_choices(
@@ -300,6 +300,7 @@ fn cancelling_after_choosing_to_move_keeps_every_panel_where_it_was() {
     app.show_canvas(0);
     app.click("AXButton", "Add Files Panel");
     app.wait_element("AXButton", "New File");
+    app.wait_draft();
 
     // The first canvas and the terminal close, the second canvas stays.
     let stays = app.named("AXRadioButton", "Canvas")[1].center();

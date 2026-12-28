@@ -530,7 +530,7 @@ impl WorkspaceCanvas {
     fn keeps_draft(&self, panel: &PanelId) -> bool {
         let file = self.document.panels.get(panel);
         let file = file.and_then(Panel::editor_file_path);
-        matches!(file, Some(FilePath::Utf8(path)) if path.starts_with(".cate/tmp/"))
+        file.is_some_and(|file| cate_model::is_editor_draft(&file))
     }
 
     /// Shows `path` in Files `panel` instead of the file it shows now, after

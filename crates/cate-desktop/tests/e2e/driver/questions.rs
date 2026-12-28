@@ -92,7 +92,7 @@ fn closing_an_unsaved_editor_asks_and_undo_brings_it_back() {
     assert_eq!(fs::read_to_string(&file).unwrap(), "theirs\n");
 
     app.key("cmd-z");
-    app.wait_element("AXRadioButton", "Untitled");
+    app.wait_element("AXRadioButton", "notes.txt");
     app.wait_text("theirs\n");
 }
 

@@ -434,6 +434,8 @@ pub(super) struct EditorPane {
     replaces_file: bool,
     /// The Save As dialog's file name field while the dialog is open.
     save_as_path: Option<Entity<InputState>>,
+    /// A draft was saved, which asks where to.
+    asks_destination: bool,
     /// The field of a finished Save As, which may still have the keyboard.
     closed_save_as: Option<Entity<InputState>>,
     go_to_line: Option<Entity<InputState>>,
@@ -471,6 +473,7 @@ impl EditorPane {
             return_focus: false,
             replaces_file: false,
             save_as_path: None,
+            asks_destination: false,
             closed_save_as: None,
             go_to_line: None,
             missing_dismissed: false,
@@ -552,8 +555,18 @@ impl EditorPane {
             && self.snapshot.disk == Some(DiskObservation::Present)
     }
 
+    /// Whether the text has no file of the person's own yet: Save asks where.
+    pub(super) fn is_draft(&self) -> bool {
+        self.snapshot
+            .path
+            .as_ref()
+            .is_some_and(cate_model::is_editor_draft)
+    }
+
     pub(super) fn save(&mut self) {
-        if self.can_save()
+        if self.is_draft() {
+            self.asks_destination = true;
+        } else if self.can_save()
             && let Some(input) = &self.input
             && let Some(observed) = self
                 .snapshot
@@ -663,12 +676,15 @@ impl EditorPane {
         if !self.can_copy() {
             return;
         }
-        let name = self
-            .snapshot
-            .path
-            .as_ref()
-            .map(file_path_label)
-            .unwrap_or_default();
+        let name = if self.is_draft() {
+            match self.snapshot.title.trim() {
+                "" | "Untitled" => "Untitled.md".to_owned(),
+                title => title.to_owned(),
+            }
+        } else {
+            let path = self.snapshot.path.as_ref();
+            path.map(file_path_label).unwrap_or_default()
+        };
         let path = cx.new(|cx| InputState::new(window, cx).default_value(name));
         cx.subscribe(&path, |view, path, event, cx| {
             if view.save_as_path.as_ref() != Some(&path) {
@@ -1200,6 +1216,10 @@ impl EditorPane {
 
 impl Render for EditorPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.asks_destination && self.save_as_path.is_none() {
+            self.open_save_as(window, cx);
+            self.asks_destination = false;
+        }
         let body = self.body(window, cx);
         let theme = cx.theme();
         let (border, background, foreground, muted, danger) = (
@@ -1260,11 +1280,12 @@ impl Render for EditorPane {
         };
         let missing =
             self.snapshot.disk == Some(DiskObservation::Missing) && !self.missing_dismissed;
-        let supports_preview = self
-            .snapshot
-            .title
-            .rsplit_once('.')
-            .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("md"));
+        let supports_preview = !self.is_draft()
+            && self
+                .snapshot
+                .title
+                .rsplit_once('.')
+                .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("md"));
         if supports_preview && self.snapshot.preview_visible {
             self.render_diagrams(cx);
         }
@@ -1444,6 +1465,16 @@ impl Render for EditorPane {
                                     (view.on_action)(EditorAction::ReconcileSave(observed.clone()));
                                 }
                             },
+                        ))
+                    })
+                    .when(self.is_draft(), |bar| {
+                        bar.child(bind_button_action(
+                            Button::new("editor-save-as")
+                                .ghost()
+                                .small()
+                                .label("Save As\u{2026}"),
+                            cx,
+                            |view, window, cx| view.open_save_as(window, cx),
                         ))
                     })
                     .when(self.snapshot.web_page, |bar| {

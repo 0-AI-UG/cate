@@ -35,7 +35,7 @@ fn a_detached_window_saves_its_file_before_it_closes() {
         app.find("AXTextArea", "File contents")
             .filter(|editor| editor.value.contains("draft"))
     });
-    let window = app.detach("Untitled");
+    let window = app.detach("notes.txt");
     app.driver.send(&DriverRequest::Close { window }).unwrap();
     app.wait_question(CLOSE, window, main);
     app.click("AXButton", "Save and Close");

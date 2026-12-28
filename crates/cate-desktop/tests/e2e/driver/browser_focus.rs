@@ -76,6 +76,7 @@ fn files_and_page(name: &'static str) -> App {
     let mut app = App::start(name, &[("notes.txt", "")], None);
     app.click("AXButton", "Files");
     app.wait_element(FILTER.0, FILTER.1);
+    app.wait_draft();
     let at = app.wait_element("AXRadioButton", "Untitled").center();
     app.press_at(MouseButton::Right, at);
     app.click("AXMenuItem", "Split Right");

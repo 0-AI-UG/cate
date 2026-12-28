@@ -586,6 +586,8 @@ impl WorkspaceCanvas {
         let create = move |view: &Self, mut operation: cate_model::Operation| {
             if let cate_model::Operation::CreatePanel { panel, .. } = &mut operation {
                 panel.title = "Context.md".into();
+                // It stands alone, without the file tree (Electron).
+                panel.fields.insert("hideTree".into(), true.into());
             }
             let request = Request::PreviewContext {
                 folder: view.folder.clone(),

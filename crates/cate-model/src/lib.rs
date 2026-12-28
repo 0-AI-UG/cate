@@ -44,10 +44,10 @@ pub use browser::{
 };
 mod panels;
 pub use panels::{
-    BROWSER_DEFINITION, CANVAS_DEFINITION, EDITOR_DEFINITION, MAX_AGENT_TITLE_CHARS, PanelClaim,
-    PanelDefinition, PanelOpen, PanelRegistry, PanelSize, REVIEW_DEFINITION, SURFACE_DEFINITION,
-    TERMINAL_DEFINITION, TERMINAL_TITLE_OVERRIDE, agent_title, is_fallback_title, node_minimum,
-    valid_agent_title,
+    BROWSER_DEFINITION, CANVAS_DEFINITION, DRAFT_FOLDER, EDITOR_DEFINITION, MAX_AGENT_TITLE_CHARS,
+    PanelClaim, PanelDefinition, PanelOpen, PanelRegistry, PanelSize, REVIEW_DEFINITION,
+    SURFACE_DEFINITION, TERMINAL_DEFINITION, TERMINAL_TITLE_OVERRIDE, agent_title, is_editor_draft,
+    is_fallback_title, node_minimum, valid_agent_title,
 };
 
 /// The directional relation graph and the prompt context it makes.
