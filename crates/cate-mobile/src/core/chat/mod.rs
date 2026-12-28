@@ -493,6 +493,8 @@ impl Reading {
     fn take_own(&mut self, page: rpc::ConversationPage) {
         self.restart_on(page.generation);
         self.hold(page.messages);
+        self.conversation.steps = page.steps;
+        self.conversation.activity = page.activity;
     }
 
     /// The CLI cleared or switched its conversation.
@@ -537,6 +539,7 @@ impl Reading {
         let earlier = feed.older_request().is_some() || feed.history_limit_reached();
         let (steps, steps_since) = (snapshot.steps.clone(), snapshot.steps_since.clone());
         let (activity, subagents) = (snapshot.activity.clone(), snapshot.subagents.clone());
+        let background = snapshot.background.clone();
         self.restart_on(generation);
         self.hold(messages);
         let conversation = &mut self.conversation;
@@ -545,6 +548,7 @@ impl Reading {
         conversation.steps_since = steps_since;
         conversation.activity = activity;
         conversation.subagents = subagents;
+        conversation.background = background;
     }
 
     /// Shows an earlier page too; asks the runtime for it when not held.

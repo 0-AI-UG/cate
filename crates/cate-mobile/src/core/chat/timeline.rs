@@ -2,7 +2,10 @@
 //! `agentStepGroups`): one list of items with ids that stay while the
 //! conversation grows, whether a turn is open, and the prompts on their way.
 
-use cate_model::{AgentStatus, AgentStep, AgentStepState, AgentSubagent, AgentWork};
+use cate_model::{
+    AgentBackgroundKind, AgentBackgroundWork, AgentStatus, AgentStep, AgentStepState,
+    AgentSubagent, AgentWork,
+};
 use cate_protocol::agent_rpc::{ConversationMessage, ConversationRole, PromptState, QueuedPrompt};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -29,6 +32,8 @@ pub(super) struct Conversation {
     pub(super) steps_since: Option<String>,
     pub(super) activity: Option<AgentWork>,
     pub(super) subagents: Vec<AgentSubagent>,
+    /// What works beside its turn.
+    pub(super) background: Vec<AgentBackgroundWork>,
     pub(super) prompts: Vec<QueuedPrompt>,
 }
 
@@ -101,15 +106,12 @@ fn step_groups(conversation: &Conversation) -> Vec<Group<'_>> {
         turns.push((-1, i64::MIN, Some(i64::MAX)));
     }
     let mut steps_of: Vec<Vec<(String, &AgentStep)>> = turns.iter().map(|_| Vec::new()).collect();
-    let mut same: BTreeMap<&str, u32> = BTreeMap::new();
     for step in &conversation.steps {
-        let number = same.entry(&step.at).or_default();
-        *number += 1;
         let Some(at) = seconds(Some(&step.at)) else {
             continue;
         };
         if let Some(turn) = turns.iter().rposition(|turn| turn.1 <= at) {
-            steps_of[turn].push((format!("{}-{number}", step.at), step));
+            steps_of[turn].push((format!("{}\0{}", step.at, step.id), step));
         }
     }
     let since = seconds(conversation.steps_since.as_deref()).unwrap_or(i64::MIN);
@@ -163,27 +165,6 @@ fn step_groups(conversation: &Conversation) -> Vec<Group<'_>> {
         }
     }
     groups
-}
-
-fn step_value(key: &str, step: &AgentStep) -> Value {
-    let mut value = json!({
-        "id": key,
-        "state": match step.state {
-            AgentStepState::Running => "running",
-            AgentStepState::Done => "done",
-            AgentStepState::Failed => "failed",
-            AgentStepState::Stopped => "stopped",
-        },
-        "tool": step.tool,
-        "at": step.at,
-    });
-    if let Some(subject) = &step.subject {
-        value["subject"] = json!(subject);
-    }
-    if let Some(file) = &step.file {
-        value["file"] = json!(file);
-    }
-    value
 }
 
 /// Where each agent it started shows: before the first message dated after its
@@ -242,29 +223,90 @@ fn without_local_images(text: &str) -> String {
     out.trim().to_owned()
 }
 
-/// What the chat's last line says.
+fn counted(count: usize, word: &str) -> String {
+    format!("{count} {word}{}", if count == 1 { "" } else { "s" })
+}
+
+/// What works beside the turn, in words.
+fn background_text(work: &[AgentBackgroundWork]) -> String {
+    if let [one] = work {
+        let what = match one.kind {
+            AgentBackgroundKind::Agent => "Agent working",
+            AgentBackgroundKind::Command => "Running in background",
+        };
+        return format!("{what} · {}", one.title);
+    }
+    let agents = work
+        .iter()
+        .filter(|work| work.kind == AgentBackgroundKind::Agent)
+        .count();
+    let commands = work.len() - agents;
+    let parts: Vec<String> = [(agents, "agent"), (commands, "command")]
+        .into_iter()
+        .filter(|(count, _)| *count > 0)
+        .map(|(count, word)| counted(count, word))
+        .collect();
+    format!("{} running in background", parts.join(" and "))
+}
+
+/// What the chat's last line says (Electron's `nowOf`).
 fn now(conversation: &Conversation, turn: Option<&str>) -> Option<Value> {
     let line = |kind: &str, text: String| Some(json!({ "kind": kind, "text": text }));
+    let since = |kind: &str, text: String, since: Option<&str>| {
+        let mut now = json!({ "kind": kind, "text": text });
+        if let Some(since) = since.filter(|since| !since.is_empty()) {
+            now["since"] = json!(since);
+        }
+        Some(now)
+    };
     let activity = conversation.activity.as_ref();
+    let background = &conversation.background;
     match turn {
         Some("starting") => line("starting", "Starting".into()),
         Some("sending") => line("sending", "Sending".into()),
         Some(_) => match activity {
             Some(AgentWork::Compacting) => line("compacting", "Compacting context".into()),
-            Some(AgentWork::Tool { tool, subject }) => line(
-                "tool",
-                match subject {
-                    Some(subject) => format!("{tool} · {subject}"),
+            Some(AgentWork::Tool { tool, subject }) => {
+                let running: Vec<&AgentStep> = conversation
+                    .steps
+                    .iter()
+                    .filter(|step| step.state == AgentStepState::Running && !step.background)
+                    .collect();
+                let step = running
+                    .iter()
+                    .rfind(|step| step.tool == *tool && step.subject == *subject);
+                let about = step
+                    .and_then(|step| step.description.as_ref())
+                    .or(subject.as_ref());
+                let mut what = match about {
+                    Some(about) => format!("{tool} · {about}"),
                     None => tool.clone(),
-                },
-            ),
+                };
+                if running.len() > 1 {
+                    what = format!("{what} (+{})", running.len() - 1);
+                }
+                since("tool", what, step.map(|step| step.at.as_str()))
+            }
             _ => line("thinking", "Thinking".into()),
         },
-        None => match (&conversation.asking, activity) {
-            (Some(message), _) => line("asking", message.clone()),
-            (None, Some(AgentWork::Failed { message })) => line("failed", message.clone()),
-            (None, Some(AgentWork::Interrupted)) => line("interrupted", "Interrupted".into()),
-            _ => None,
+        None => match activity {
+            Some(AgentWork::Asking { message }) => line("asking", message.clone()),
+            // An approval the runtime knows of without saying what it does.
+            _ if conversation.asking.is_some() => line("asking", conversation.asking.clone()?),
+            Some(AgentWork::Failed { message }) => line("failed", message.clone()),
+            Some(AgentWork::Interrupted) if background.is_empty() => {
+                line("interrupted", "Interrupted".into())
+            }
+            Some(AgentWork::Interrupted) => line(
+                "interrupted",
+                format!("Interrupted. {}", background_text(background)),
+            ),
+            _ if background.is_empty() => None,
+            _ => since(
+                "background",
+                background_text(background),
+                background.first().map(|work| work.started_at.as_str()),
+            ),
         },
     }
 }
@@ -362,10 +404,7 @@ impl Timeline {
                         .any(|index| user(&messages[(index - offset) as usize]));
                 let before = if late { group.before } else { first }.min(count);
                 if before >= from {
-                    by_anchor
-                        .entry(before)
-                        .or_default()
-                        .push(step_value(&key, step));
+                    by_anchor.entry(before).or_default().push(json!(step));
                 }
                 anchors.insert(key, before);
             }
@@ -546,5 +585,57 @@ mod tests {
             .messages
             .push(message(ConversationRole::User, "two"));
         assert!(waiting(&mut timeline, &conversation).is_empty());
+    }
+
+    #[test]
+    fn the_last_line_says_what_runs_in_the_turn_and_beside_it() {
+        let step = |id: &str, description: &str| AgentStep {
+            id: id.into(),
+            state: AgentStepState::Running,
+            background: false,
+            tool: "Bash".into(),
+            subject: Some("npm test".into()),
+            description: Some(description.into()),
+            detail: None,
+            output: None,
+            file: None,
+            at: "2026-01-01T00:00:00Z".into(),
+            ended_at: None,
+        };
+        let work = |kind| AgentBackgroundWork {
+            id: "b".into(),
+            kind,
+            title: "Serve".into(),
+            started_at: "2026-01-01T00:00:01Z".into(),
+        };
+        let mut conversation = Conversation {
+            steps: vec![step("1", "Lint"), step("2", "Test")],
+            activity: Some(AgentWork::Tool {
+                tool: "Bash".into(),
+                subject: Some("npm test".into()),
+            }),
+            ..Conversation::default()
+        };
+        let line = now(&conversation, Some("working")).unwrap();
+        assert_eq!(line["text"], "Bash · Test (+1)");
+        assert_eq!(line["since"], "2026-01-01T00:00:00Z");
+
+        conversation.activity = Some(AgentWork::Interrupted);
+        conversation.background = vec![work(AgentBackgroundKind::Command)];
+        assert_eq!(
+            now(&conversation, None).unwrap()["text"],
+            "Interrupted. Running in background · Serve"
+        );
+        conversation.activity = None;
+        conversation
+            .background
+            .push(work(AgentBackgroundKind::Agent));
+        let line = now(&conversation, None).unwrap();
+        assert_eq!(line["text"], "1 agent and 1 command running in background");
+        assert_eq!(line["since"], "2026-01-01T00:00:01Z");
+        conversation.activity = Some(AgentWork::Asking {
+            message: "Run it?".into(),
+        });
+        assert_eq!(now(&conversation, None).unwrap()["kind"], "asking");
     }
 }
