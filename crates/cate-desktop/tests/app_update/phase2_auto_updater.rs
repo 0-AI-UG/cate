@@ -227,7 +227,11 @@ async fn signed_startup_discovery_retries_failed_checks_and_stops_once_staged() 
     fs::write(root.join("feed.sig"), [0; 64]).unwrap();
     assert!(updates.check_now());
     let error = updates.step().await.unwrap_err();
-    assert!(error.to_string().contains("signature"), "{error}");
+    // A feed whose signature does not match yet is one being published.
+    assert!(
+        error.to_string().contains("still being published"),
+        "{error}"
+    );
     assert_eq!(origin.requests(), ["/feed.json", "/feed.json", "/feed.sig"]);
     assert!(!records.exists());
     assert!(!staged.exists());

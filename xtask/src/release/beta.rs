@@ -27,7 +27,11 @@ use std::{
 const REPOSITORY: &str = "0-AI-UG/cate";
 /// No version, and never `v*`, which would read as a release of the Electron app.
 const TAG: &str = "rust-beta";
-const SOURCE_BRANCH: &str = "rewrite/rust";
+/// Where the tag is put: the repository's first commit, not the built one.
+/// GitHub places a release in `releases.atom` by the date of its tag's commit,
+/// and an Electron app on a stable version with beta updates takes the newest
+/// entry there. On the oldest commit ours never stands above an Electron one.
+const TAG_COMMIT: &str = "8b980b627a9256b1901773c828b0ac03edbfa2f6";
 const TARGETS: [&str; 2] = ["aarch64-apple-darwin", "x86_64-apple-darwin"];
 const APP_FILES: [&str; 3] = [".app.tar.gz", ".dmg", ".sha256"];
 const KEY_FIELD: &str = "engine_release_public_key_sha256";
@@ -319,7 +323,7 @@ pub(crate) fn publish(args: &[String]) -> Result {
     );
     println!("Release {TAG} of {REPOSITORY} ({title})");
     if plan.create {
-        println!("  create as a pre-release, never latest, on {SOURCE_BRANCH}");
+        println!("  create as a pre-release, never latest, tag on the first commit {TAG_COMMIT}");
     }
     for name in plan.uploads.iter().chain(&plan.feeds) {
         println!("  upload {name}  sha256:{}", files[name].digest);
@@ -334,7 +338,7 @@ pub(crate) fn publish(args: &[String]) -> Result {
     if plan.create {
         crate::run(
             gh(&["release", "create", TAG])
-                .args(["--prerelease", "--latest=false", "--target", SOURCE_BRANCH])
+                .args(["--prerelease", "--latest=false", "--target", TAG_COMMIT])
                 .args(["--title", &title, "--notes", &notes]),
         )?;
     }
