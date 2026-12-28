@@ -29,6 +29,8 @@ pub(crate) struct AgentClientService {
     document: DocumentHandle,
     sessions: Option<crate::TerminalSessions>,
     bulk: Option<Arc<BulkSession>>,
+    /// A device the workspace let in, as terminals require.
+    admitted: bool,
     /// The workspace's data; browser files are below `browser`.
     data: PathBuf,
     grant: Mutex<Option<Grant>>,
@@ -102,6 +104,7 @@ impl AgentClientService {
         document: DocumentHandle,
         sessions: Option<crate::TerminalSessions>,
         bulk: Option<Arc<BulkSession>>,
+        admitted: bool,
         data: PathBuf,
     ) -> Self {
         Self {
@@ -109,6 +112,7 @@ impl AgentClientService {
             document,
             sessions,
             bulk,
+            admitted,
             data,
             grant: Mutex::default(),
         }
@@ -120,6 +124,9 @@ impl AgentClientService {
     }
 
     pub(crate) async fn call(&self, method: &str, params: serde_json::Value) -> Reply {
+        if !self.admitted {
+            return Reply::Error(admission());
+        }
         match rpc::Call::decode(method, params) {
             Ok(rpc::Call::Types(())) => reply::<rpc::Types>(self.types().await),
             Ok(rpc::Call::Start(request)) => reply::<rpc::Start>(self.start(request).await),
@@ -139,6 +146,10 @@ impl AgentClientService {
     }
 
     async fn types(&self) -> Result<Vec<cate_protocol::external_api::AgentType>, RpcError> {
+        // Finding them runs the login shell.
+        if !self.trust.current().trusted {
+            return Err(error(Code::Unauthorized, "the workspace is not trusted"));
+        }
         crate::caller_rpc::agent_types(&self.trust, self.sessions()?).await
     }
 

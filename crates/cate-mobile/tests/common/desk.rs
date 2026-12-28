@@ -69,6 +69,14 @@ impl Desk {
     }
 
     pub fn call<M: RpcMethod>(&mut self, params: &M::Params) -> M::Output {
+        self.try_call::<M>(params)
+            .unwrap_or_else(|error| panic!("{}: {error:?}", M::SPEC.name))
+    }
+
+    pub fn try_call<M: RpcMethod>(
+        &mut self,
+        params: &M::Params,
+    ) -> Result<M::Output, cate_protocol::RpcError> {
         let id = self.next;
         self.next += 1;
         let request = Frame::Control(M::request(id, params).unwrap());
@@ -94,9 +102,19 @@ impl Desk {
             .unwrap()
         });
         match reply {
-            Reply::Ok(value) => M::decode_output(value).unwrap(),
-            Reply::Error(error) => panic!("{}: {error:?}", M::SPEC.name),
+            Reply::Ok(value) => Ok(M::decode_output(value).unwrap()),
+            Reply::Error(error) => Err(error),
         }
+    }
+
+    /// The document as the daemon holds it now.
+    pub fn document(&mut self) -> cate_model::Document {
+        let client = ClientId::new(format!("desk-{}", self.next)).unwrap();
+        self.next += 1;
+        self.document = DocumentConnection::new(client);
+        self.attachment = None;
+        self.follow();
+        self.document.projection().unwrap().visible().clone()
     }
 
     pub fn apply(&mut self, operations: Vec<Operation>) {

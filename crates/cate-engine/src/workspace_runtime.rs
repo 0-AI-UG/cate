@@ -333,6 +333,7 @@ impl Workspace {
                     service_document.clone(),
                     service_sessions.clone(),
                     scope.clone(),
+                    client.is_some(),
                     data_folder.clone(),
                 ),
                 project_trust: service_trust.clone(),
