@@ -591,6 +591,15 @@ impl FilesPanels {
             .filter_map(|(panel, files)| match wanted.get(panel) {
                 Some((_, binding)) if binding != &files.binding => Some(panel.clone()),
                 Some((path, _)) if path == &files.path => None,
+                // A draft that arrives late takes no shown file's place.
+                Some((Some(path), _))
+                    if files.path.is_none()
+                        && cate_model::is_editor_draft(path)
+                        && files.session.has_file_view() =>
+                {
+                    files.path = Some(path.clone());
+                    None
+                }
                 Some((path, _))
                     if files
                         .session
