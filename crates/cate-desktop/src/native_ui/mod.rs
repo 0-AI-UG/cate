@@ -128,15 +128,15 @@ use std::{
     time::{Duration, Instant},
 };
 
-struct StatefulButton(Button);
+struct StatefulButton<B = Button>(B);
 
-impl InteractiveElement for StatefulButton {
+impl<B: InteractiveElement> InteractiveElement for StatefulButton<B> {
     fn interactivity(&mut self) -> &mut Interactivity {
         self.0.interactivity()
     }
 }
 
-impl StatefulInteractiveElement for StatefulButton {}
+impl<B: InteractiveElement> StatefulInteractiveElement for StatefulButton<B> {}
 
 /// Bounces the Dock icon once (`NSInformationalRequest`), as legacy did for
 /// every system notification.
