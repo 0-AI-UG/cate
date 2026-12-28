@@ -15,6 +15,7 @@ use super::{
     palette,
     repository::RepositoryTab,
     repository_session::RepositoryScreen,
+    settings_window,
     worker::Request,
     workspace_power::PowerIntent,
     workspace_share::{self, ShareIntent},
@@ -114,6 +115,7 @@ impl WorkspacesView {
             .find(|one| one.computer.key == screen.key)
             .map(|one| &one.computer);
         let here = workspace_share::Here {
+            this_computer: screen.key == THIS_COMPUTER,
             own: screen.device.clone(),
             others: computer.map_or_else(Vec::new, |computer| {
                 computer
@@ -127,7 +129,11 @@ impl WorkspacesView {
             Some(computer) if screen.key != THIS_COMPUTER => format!("Share {}", computer.name),
             _ => "Share this computer".to_owned(),
         };
-        let panel = workspace_share::render(&mut self.share_local, &screen.share, &here, cx)?;
+        let mut panel = workspace_share::render(&mut self.share_local, &screen.share, &here, cx)?;
+        // Nothing to choose or list on a computer that does not answer.
+        if let Some(why) = settings_window::not_connected(computer) {
+            panel = settings_window::unanswered(&screen.key, Some(&why), cx);
+        }
         Some(self.overlay(
             "share-overlay",
             title.into(),

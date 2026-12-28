@@ -113,7 +113,7 @@ fn place(computers: &[ListedComputer], key: &str) -> String {
 }
 
 /// What a computer's pages show instead while it has not answered.
-fn not_connected(computer: Option<&ListedComputer>) -> Option<String> {
+pub(super) fn not_connected(computer: Option<&ListedComputer>) -> Option<String> {
     let name = computer.map_or("The computer", |computer| computer.name.as_str());
     let why = match computer.and_then(|computer| computer.state.as_ref()) {
         Some(ComputerState::Connected) => return None,
@@ -702,7 +702,7 @@ fn computer_picker(
 }
 
 /// A page of a computer that has not answered: why, and what can be done.
-fn unanswered(key: &str, why: Option<&str>, cx: &Context<WorkspacesView>) -> AnyElement {
+pub(super) fn unanswered(key: &str, why: Option<&str>, cx: &Context<WorkspacesView>) -> AnyElement {
     let Some(why) = why else {
         return div()
             .py_3()

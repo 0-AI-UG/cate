@@ -115,19 +115,19 @@ struct StartupPerformanceProbe {
         }
         let windowReady = clock.now
 
-        try press("Join Workspace…", in: app, pid: pid)
+        try press("Connect to a Computer…", in: app, pid: pid)
         do {
             try await wait(until: deadline, for: "the workspace pairing field") {
                 control("Join workspace", in: app, role: kAXButtonRole) != nil
             }
         } catch {
-            let names = ["Open Folder…", "Join Workspace…", "Join workspace", "Pairing code"]
+            let names = ["Open Folder…", "Connect to a Computer…", "Join workspace", "Pairing code"]
             let shown = names.filter { contains($0, in: app) }
             throw StartupFailure("Welcome rendered in \(milliseconds(started.duration(to: windowReady))) ms, then the Join action left visible controls \(shown)")
         }
         try press("Cancel", in: app, pid: pid)
         try await wait(until: deadline, for: "the folded pairing field") {
-            !contains("Pairing code", in: app) && contains("Join Workspace…", in: app) && onScreen(pid)
+            !contains("Pairing code", in: app) && contains("Connect to a Computer…", in: app) && onScreen(pid)
         }
         let interactive = clock.now
         guard interactive < deadline else {
@@ -163,7 +163,7 @@ struct StartupPerformanceProbe {
             throw StartupFailure("the empty device did not present a single welcome picker")
         }
 
-        try click("Join Workspace…", in: app, pid: pid)
+        try click("Connect to a Computer…", in: app, pid: pid)
         try await wait(until: deadline, for: "the mounted pairing form") {
             control("Join workspace", in: app, role: kAXButtonRole) != nil && contains("Pairing code", in: app)
         }
@@ -172,7 +172,7 @@ struct StartupPerformanceProbe {
         // Legacy `InlineJoinForm`: the field opens in place of its picker row.
         guard joinedWindows.count == 1, let joined = joinedWindows.first, CFEqual(welcome, joined),
               controls("Open Folder…", in: [joined], role: kAXButtonRole, limit: 2).count == 1,
-              !contains("Join Workspace…", in: app),
+              !contains("Connect to a Computer…", in: app),
               controls("Pairing code", in: [joined], role: kAXTextFieldRole, limit: 2).count == 1,
               controls("Join workspace", in: [joined], role: kAXButtonRole, limit: 2).count == 1,
               controls("Cancel", in: [joined], role: kAXButtonRole, limit: 2).count == 1 else {

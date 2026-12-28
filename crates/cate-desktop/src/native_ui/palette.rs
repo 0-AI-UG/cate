@@ -147,7 +147,7 @@ impl ShellCommand {
     fn title(self) -> String {
         match self {
             Self::OpenRepository => "Repository / Source Control Changes".into(),
-            Self::ShareWorkspace => "Share Workspace…".into(),
+            Self::ShareWorkspace => "Share Computer…".into(),
             Self::OpenUsage => "Usage".into(),
             Self::Settings => "Settings…".into(),
             Self::ToggleSidebar => "Toggle Sidebar".into(),

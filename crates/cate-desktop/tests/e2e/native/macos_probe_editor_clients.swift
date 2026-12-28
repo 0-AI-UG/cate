@@ -34,13 +34,13 @@ extension MacOSProbeInput {
         try Data(original.utf8).write(to: file, options: .withoutOverwriting)
 
         // The host invites without knowing the guest; the guest's key is bound
-        // when it redeems the code. Share has no sidebar button: File > Share Workspace… opens it.
+        // when it redeems the code. Share has no sidebar button: File > Share Computer… opens it.
         // Let the guest window settle first so it cannot take focus from the host's menu command.
-        _ = try await desktopControl("Join Workspace…", role: kAXButtonRole, app: guest, pid: guestPID,
+        _ = try await desktopControl("Connect to a Computer…", role: kAXButtonRole, app: guest, pid: guestPID,
                                      until: deadline, activate: true)
         _ = try await desktopControl("Open Workspace…", role: kAXButtonRole, app: host, pid: pid,
                                      until: deadline, activate: true)
-        let share: AXUIElement = try await waitFor(until: deadline, failure: "the host has no File > Share Workspace…") {
+        let share: AXUIElement = try await waitFor(until: deadline, failure: "the host has no File > Share Computer…") {
             // Menu commands go to the focused window, so the host must be frontmost.
             guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
                   focusedWindow(host, pid: pid) != nil else {
@@ -54,7 +54,7 @@ extension MacOSProbeInput {
             where attribute(top, kAXTitleAttribute) as? String == "File" {
                 for list in attribute(top, kAXChildrenAttribute) as? [AXUIElement] ?? [] {
                     for entry in attribute(list, kAXChildrenAttribute) as? [AXUIElement] ?? []
-                    where attribute(entry, kAXTitleAttribute) as? String == "Share Workspace…" {
+                    where attribute(entry, kAXTitleAttribute) as? String == "Share Computer…" {
                         return entry
                     }
                 }
@@ -62,7 +62,7 @@ extension MacOSProbeInput {
             return nil
         }
         guard AXUIElementPerformAction(share, kAXPressAction as CFString) == .success else {
-            throw ProbeError("the host did not run File > Share Workspace…")
+            throw ProbeError("the host did not run File > Share Computer…")
         }
         // Access is off: Create Invite turns on Nearby only (on `bind`, which
         // the fixture gives the host) and shows the code.
@@ -70,7 +70,7 @@ extension MacOSProbeInput {
         let invitation = try await copyPairingValue("Copy pairing code", prefix: "cate-direct-v2.",
                                                     app: host, pid: pid, until: deadline)
         try await pressDesktopControl("Hide Share", app: host, pid: pid, until: deadline)
-        try await pressDesktopControl("Join Workspace…", app: guest, pid: guestPID, until: deadline, activate: true)
+        try await pressDesktopControl("Connect to a Computer…", app: guest, pid: guestPID, until: deadline, activate: true)
         _ = try await desktopControl("Join workspace", role: kAXButtonRole, app: guest, pid: guestPID,
                                      until: deadline, activate: true)
         let input = try await desktopControl("Pairing code", role: kAXTextFieldRole,
