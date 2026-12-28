@@ -135,9 +135,11 @@ static int make_pipe(int fds[2]) {
 }
 
 static int add_profile_directory(posix_spawn_file_actions_t *actions, int profile) {
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 260000 // the GitHub runners have an older SDK
     if (@available(macOS 26.0, *)) {
         return posix_spawn_file_actions_addfchdir(actions, profile);
     }
+#endif
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
     return posix_spawn_file_actions_addfchdir_np(actions, profile);
