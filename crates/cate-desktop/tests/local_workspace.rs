@@ -1885,7 +1885,7 @@ fn an_updated_desktop_starts_its_own_engine_instead_of_the_one_an_older_app_inst
     let (stranger, _) = SigningKey::generate().unwrap();
     let expected = cate_protocol::VersionInfo::default();
     let (_, entry, bundled) = cached_native_archive(&fixture, &signer, &expected, true);
-    let source = Path::new(env!("CATE_TEST_ENGINE"));
+    let source = executable();
     let earlier = cate_protocol::COMPATIBILITY_VERSION - 1;
     run(Box::pin(async {
         for (name, key, compatibility) in [
@@ -1894,7 +1894,7 @@ fn an_updated_desktop_starts_its_own_engine_instead_of_the_one_an_older_app_inst
         ] {
             let root = fixture.root().join(name).join("engines");
             fs::create_dir(root.parent().unwrap()).unwrap();
-            let old = install_with_signer(&root, source, key, |manifest| {
+            let old = install_with_signer(&root, &source, key, |manifest| {
                 manifest.build = name.into();
                 manifest.compatibility = compatibility;
             });
