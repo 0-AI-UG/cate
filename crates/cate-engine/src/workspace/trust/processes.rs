@@ -2117,6 +2117,7 @@ impl TrustHandle {
                     let Some(reset) = agent.activity.observe_hook(event, approvals) else {
                         return Ok((reply, relation_panel, root, introduce, moved));
                     };
+                    agent.note_running();
                     if event.kind == cate_model::AgentHookKind::SessionStart
                         && !agent.activity.in_turn()
                     {
