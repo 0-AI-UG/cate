@@ -80,6 +80,11 @@ async fn connected<'a>(
             .await
             .ok()
             .filter(MachineControl::compatible);
+        // Nothing runs on this connection, so a daemon does not wait for it
+        // to come back once it is gone.
+        if let Some(machine) = lane.as_mut() {
+            let _ = machine.try_call::<rpc::Leave>(&()).await;
+        }
     }
     lane.as_mut()
 }

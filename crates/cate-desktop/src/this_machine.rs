@@ -130,12 +130,15 @@ impl MachineControl {
     /// Sends one request and returns the computer's answer, a refusal included.
     pub(crate) async fn exchange(
         &mut self,
-        message: Message,
+        mut message: Message,
         timeout_ms: u32,
     ) -> io::Result<Reply> {
-        let Message::Request { id, .. } = &message else {
+        // The connection numbers its requests itself.
+        let Message::Request { id, .. } = &mut message else {
             return Err(io::Error::from(io::ErrorKind::InvalidInput));
         };
+        *id = self.next;
+        self.next += 1;
         let id = *id;
         let answer = async {
             self.write.enqueue(&Frame::Control(message))?;
@@ -158,9 +161,7 @@ impl MachineControl {
         &mut self,
         params: &M::Params,
     ) -> io::Result<Result<M::Output, RpcError>> {
-        let id = self.next;
-        self.next += 1;
-        let message = M::request(id, params).map_err(io::Error::other)?;
+        let message = M::request(0, params).map_err(io::Error::other)?;
         match self.exchange(message, M::SPEC.timeout_ms).await? {
             Reply::Ok(value) => M::decode_output(value).map(Ok).map_err(io::Error::other),
             Reply::Error(error) => Ok(Err(error)),

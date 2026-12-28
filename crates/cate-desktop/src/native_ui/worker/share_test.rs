@@ -380,7 +380,7 @@ async fn wait_share(
 }
 
 #[tokio::test]
-async fn the_desktop_share_request_opens_private_workspace_controls_without_switching_workspace() {
+async fn the_desktop_share_request_opens_this_computers_controls_without_switching_workspace() {
     use cate_desktop::DesktopDeviceConfig;
     use cate_foundation::{
         SigningKey,
@@ -394,32 +394,14 @@ async fn the_desktop_share_request_opens_private_workspace_controls_without_swit
             let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
             let root = fixture.root().canonicalize().unwrap();
             let project = root.join("p");
-            let other = root.join("other");
             fs::create_dir(&project).unwrap();
-            fs::create_dir(&other).unwrap();
             let data = DataPaths::new(&root.join("d")).unwrap();
             let paths = WorkspacePaths::new(&project, &data).unwrap();
-            let engine =
-                std::env::var_os("CATE_TEST_ENGINE").expect("inject a private fixture engine");
-            let mut command = std::process::Command::new(engine);
-            command
-                .env_clear()
-                .arg("serve")
-                .arg(paths.workspace())
-                .arg("--data-root")
-                .arg(paths.data_root())
-                .current_dir(&root);
-            let mut runtime = cate_test_support::ListedRuntime::start(
-                &data.root,
-                paths.workspace(),
-                &mut command,
-            )
-            .await
-            .unwrap();
-            assert_eq!(
-                runtime.read_json("").await.unwrap()["runtime_id"],
-                paths.runtime_id()
-            );
+            // The computer's daemon serves the folder: Share is the daemon's.
+            let daemon = cate_test_support::FixtureDaemon::start(&data.root, |_| {})
+                .await
+                .unwrap();
+            daemon.add(paths.workspace()).await.unwrap();
             let engine_root = root.join("unused-engines");
             prepare_private_directory(&engine_root).unwrap();
             let (key, _) = SigningKey::generate().unwrap();
@@ -497,15 +479,13 @@ async fn the_desktop_share_request_opens_private_workspace_controls_without_swit
                     )
                 };
                 wait_share(&mut snapshots, |share| !share.open).await;
-                for requested in [DesktopWorkspace::Local(other), folder.clone()] {
-                    requests
-                        .send(Request::Computer(ComputerIntent::Share {
-                            key: Some(requested.computer_key()),
-                            intent: ShareIntent::Toggle,
-                        }))
-                        .await
-                        .unwrap();
-                }
+                requests
+                    .send(Request::Computer(ComputerIntent::Share {
+                        key: Some(folder.computer_key()),
+                        intent: ShareIntent::Toggle,
+                    }))
+                    .await
+                    .unwrap();
                 let shown = wait_share(&mut snapshots, |share| {
                     share.open && share.network.is_some() && share.access.is_some()
                 })
@@ -541,26 +521,7 @@ async fn the_desktop_share_request_opens_private_workspace_controls_without_swit
                     .await
                     .unwrap();
                 wait_share(&mut snapshots, |share| share.open).await;
-                requests
-                    .send(Request::CloseWorkspaces {
-                        closing: vec![folder.clone()],
-                        next: None,
-                        remove: false,
-                    })
-                    .await
-                    .unwrap();
-                snapshots
-                    .wait_for(|state| matches!(state.screen, Screen::Welcome))
-                    .await
-                    .unwrap();
-
-                requests.send(Request::Open(project)).await.unwrap();
-                let reopened = snapshots
-                    .wait_for(|state| document_attachment(&state.screen).is_some())
-                    .await
-                    .unwrap();
-                assert!(reopened.computer.as_ref().is_none_or(|it| !it.share.open));
-                assert_eq!(reopened.history.listed, [folder]);
+                assert_eq!(snapshots.borrow().history.listed, [folder]);
                 shutdown.send_replace(true);
             };
             let (served, ()) = tokio::join!(Box::pin(owner.drive(device.workspaces())), actions);
