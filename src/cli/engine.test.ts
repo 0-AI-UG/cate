@@ -336,6 +336,15 @@ describe('runCli', () => {
     const sent = deps({ call: vi.fn(async () => ({ promptId: 'prompt-1' })) })
     await runCli(['agent', 'send', 'panel-1', 'Add', 'a', 'test'], CATE_API, sent.d)
     expect(sent.out).toEqual(['prompt-1'])
+    // A queued prompt is not one that runs: it says so beside the id.
+    for (const [state, says] of [['sent', /^sent: /], ['queued', /^queued: the agent has NOT seen it.*--now/], ['interrupting', /^interrupting: /]] as const) {
+      const call = vi.fn(async () => ({ promptId: 'prompt-1', state }))
+      const { d, out, err } = deps({ call })
+      await runCli(['agent', 'send', 'panel-1', ...(state === 'interrupting' ? ['--now'] : []), 'Stop'], CATE_API, d)
+      expect(out).toEqual(['prompt-1'])
+      expect(err[0]).toMatch(says)
+      expect(call).toHaveBeenCalledWith('cate.agent.send', { targetPanelId: 'panel-1', prompt: 'Stop', ...(state === 'interrupting' ? { now: true } : {}) }, expect.any(Number))
+    }
     const prompts = [{ id: 'prompt-1abcdef', text: 'Add a test', state: 'failed', error: 'agent-prompt-not-taken' }, { id: 'prompt-2', text: 'Then docs', state: 'queued' }]
     const listed = deps({ call: async () => [{ panelId: 'panel-0123456789', title: 'Backend', state: 'waitingForInput', prompts }] })
     await runCli(['agent', 'list'], CATE_API, listed.d)

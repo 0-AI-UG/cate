@@ -54,8 +54,9 @@ export function createActionHandlers(conversations: MobileConversations): Handle
       conversations.more(viewId)
       return null
     },
+    // A person who writes to an agent at work wants it to read that now.
     'agents.send': ({ workspaceId, panelId, prompt, attachments }) =>
-      attempt(() => runtimeFor(workspaceId).agents.send({ panelId, prompt, ...(attachments?.length ? { attachments } : {}) })),
+      attempt(() => runtimeFor(workspaceId).agents.send({ panelId, prompt, now: true, ...(attachments?.length ? { attachments } : {}) })),
     async 'agents.withdraw'({ workspaceId, panelId, promptId }) {
       return runtimeFor(workspaceId).agents.withdraw({ panelId, promptId }).catch(() => null)
     },

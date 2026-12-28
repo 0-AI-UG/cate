@@ -93,6 +93,8 @@ export interface AgentPrompt {
    *  input, so nothing more is typed until a turn starts or it is
    *  withdrawn. */
   state: 'queued' | 'sending' | 'failed'
+  /** It does not wait for the turn: the turn is interrupted for it. */
+  now?: true
   /** Why a `failed` prompt was not taken. */
   error?: string
 }

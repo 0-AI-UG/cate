@@ -4,7 +4,7 @@
 import { RpcError } from '@kernel/rpc/contract'
 import type { CateServiceHandlers } from '@kernel/api/contract'
 import type { agentApi } from '../contract/api'
-import { AGENT_DEFS, agentHooksIssue, isPromptAttachments, type AgentHooksIssue, type AgentId, type AgentStartRequest, type PanelAgentState } from '../contract'
+import { AGENT_DEFS, agentHooksIssue, isPromptAttachments, type AgentHooksIssue, type AgentId, type AgentPromptSent, type AgentStartRequest, type PanelAgentState } from '../contract'
 import type { AgentsCore } from './core'
 import type { AgentStarter } from './start'
 
@@ -117,8 +117,9 @@ export function startAgent(starter: AgentStarter, callerPanelId: string | undefi
 /** A prompt to a live agent panel, the one path for every caller
  *  (`cate agent send`, the capability, other modules): the runtime takes it
  *  and sends it once the agent can take one. Refused only when nothing ever
- *  could take it; what happens next shows in the panel's prompts. */
-export function sendToAgent(agents: AgentsCore, starter: AgentStarter, panelId: string, prompt: string, attachments?: string[]): { promptId: string } {
+ *  could take it; what happens next shows in the panel's prompts. `now`:
+ *  a running turn is interrupted for it. */
+export function sendToAgent(agents: AgentsCore, starter: AgentStarter, panelId: string, prompt: string, attachments?: string[], now?: boolean): AgentPromptSent {
   // Still starting: it waits with the prompts before it.
   const state = isStarting(starter, panelId) ? null : live(agents, panelId)
   if (state && !state.present) throw new RpcError('gone', 'agent-not-running')
@@ -126,7 +127,8 @@ export function sendToAgent(agents: AgentsCore, starter: AgentStarter, panelId: 
   const issue = state && agentHooksIssue(state)
   if (issue && issue !== 'unconfirmed') throw new RpcError('rejected', BLOCKED[issue])
   if (attachments !== undefined && !isPromptAttachments(attachments)) throw new RpcError('rejected', 'invalid-attachments')
-  return { promptId: agents.send(panelId, prompt, attachments).id }
+  const { id, state: sent, now: interrupts } = agents.send(panelId, prompt, attachments, now)
+  return { promptId: id, state: sent === 'sending' ? 'sent' : interrupts && agents.terminals.interruptible(panelId) ? 'interrupting' : 'queued' }
 }
 
 /** Takes back a queued or failed prompt, the one path for every caller
@@ -171,7 +173,7 @@ export function createAgentApiHandlers(agents: AgentsCore, starter: AgentStarter
 
     wait: ({ panelIds, timeoutSeconds }, ctx) => waitForAgents(agents, starter, panelIds ?? [], timeoutSeconds, ctx.signal),
 
-    send: async ({ targetPanelId, prompt }) => sendToAgent(agents, starter, targetPanelId, prompt),
+    send: async ({ targetPanelId, prompt, now }) => sendToAgent(agents, starter, targetPanelId, prompt, undefined, now),
 
     withdraw: async ({ targetPanelId, promptId }) => withdrawFromAgent(agents, starter, targetPanelId, promptId),
 

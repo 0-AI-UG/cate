@@ -701,6 +701,10 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
       }
       return { ok: true }
     },
+    interruptible(panelId) {
+      const terminalId = liveTerminal(panelId)
+      return terminalId ? status.interruptible(terminalId) : null
+    },
     onChange(listener) {
       changeListeners.add(listener)
       return () => { changeListeners.delete(listener) }

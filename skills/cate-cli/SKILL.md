@@ -5,24 +5,18 @@ description: Read this skill before the first `cate` command, the CLI on PATH in
 
 # Cate CLI
 
-`cate` talks to the Cate of the workspace's computer over the local socket
-named by `CATE_SOCKET`, authenticated by `CATE_TOKEN`, a per-terminal token that also
-names the calling panel. It works the same when the workspace lives on
-another machine. If either variable is missing, `cate` exits 3 and says so:
-you are not in a Cate terminal, so this skill does not apply.
+`cate` drives the Cate workspace this terminal belongs to, also when the
+workspace lives on another machine. Exit code 3 means you are not in a Cate
+terminal, so this skill does not apply.
 
 ## Reference files
 
 Read the one for your task before its first command:
 
-- `references/browser.md`: the browser panel. Snapshots and element ids,
-  clicking and typing, tabs, uploads, dialogs, saved logins and sign-ups,
-  console and network logs, screenshots.
-- `references/agents.md`: starting other coding agents, sending them
-  prompts, waiting for and reading their answers, and typing into terminals
-  that have no agent.
-
-Panels, terminals, editors and Review panels are covered below.
+- `references/browser.md`: looking at and using web pages, logins, console and
+  network logs, screenshots.
+- `references/agents.md`: starting, prompting and reading other coding agents,
+  and typing into terminals.
 
 ## Permissions
 
@@ -34,22 +28,11 @@ turn on instead of working around it.
 
 ## Help, output and exit codes
 
-The CLI's own help is the reference for exact syntax. Check it before
-guessing a flag:
+Check the CLI's own help before guessing a flag: `cate --help`,
+`cate panel --help`, `cate browser click --help`. Add `--json` when you parse a
+result or need full ids. Errors say what to do next.
 
-```bash
-cate --help                  # command groups and global flags
-cate panel --help            # the commands of one group (or just: cate panel)
-cate browser click --help    # one command: arguments, flags and defaults
-```
-
-A mistyped command suggests the closest one. Lists print as aligned tables,
-other results as `key  value` lines, structured reports as indented JSON.
-Add `--json` to any command when you parse the result or need full ids.
-Every error says what to do next.
-
-Exit codes: 0 ok, 1 the call failed, 2 usage error (Cate was not contacted),
-3 not connected to Cate.
+Exit codes: 0 ok, 1 the call failed, 2 usage error, 3 not connected to Cate.
 
 ## Panels and targets
 
@@ -63,38 +46,26 @@ cate panel list
    5e6f7a8b  browser   https://example.com
 ```
 
-`*` marks the focused panel. Ids are short; any unique prefix works, and
-`--json` gives full ids and each panel's `worktreeId`.
+`*` marks the focused panel. Any unique id prefix works; `--json` adds each
+panel's `worktreeId`.
 
-Session commands (`browser`, `terminal`, and `editor active`) act on, in
-order: `--panel <id>` (one command only), the panel you selected for this
-terminal with `cate panel set <id>`, or Cate's automatic choice (the calling panel's group, then the panel active in the
-most recently used window, then the only panel of that type). The selection
-belongs to your terminal, so other agents keep their own:
+Which panel a command acts on:
+
+- `browser` commands, `terminal read` and `editor active`: `--panel <id>`, else
+  the panel you selected, else Cate's automatic choice, which prefers panels
+  next to yours.
+- `terminal type` and `terminal press`: `--panel` or your selection, never a
+  guess.
+- `panel close` and the `agent` commands for one agent: always an explicit id.
+- `panel title`: your own panel, unless you pass `--panel`.
 
 ```bash
-cate panel set 5e6f7a8b
+cate panel set 5e6f7a8b      # select for this terminal only
 cate panel current
 cate panel clear             # back to the automatic choice
 ```
 
-A command refuses a selected panel of the wrong type instead of acting on
-another one. If the selected panel was closed, select another.
-`terminal type` and `terminal press` never guess: they need `--panel` or a
-selection. An empty `--panel` value is a usage error.
-
-`panel close`, `panel set` and the single-agent commands (`agent read`,
-`send`, `withdraw`, `interrupt`) require an explicit panel id, as a positional
-argument or `--panel <id>`; they do not use the selected panel. `agent wait`
-accepts several positional ids and defaults to all live agents. `panel list`
-and `agent list` list the workspace's panels and agents.
-
-`panel title` renames the calling panel unless you pass `--panel <id>`;
-`panel set` does not change that default. `panel create`, `editor open` and
-`agent start` create or reuse panels rather than targeting a selected panel.
-
-There is no `panel focus`: focus belongs to each person's window, not to the
-workspace.
+There is no command to focus a panel: focus belongs to each person's window.
 
 ## Panels and editors
 
@@ -150,21 +121,8 @@ note for a decision or finding people should keep in mind; do not narrate routin
 cate terminal read --lines 40            # another terminal's screen
 ```
 
-Typing into a terminal is in `references/agents.md`.
-
 ## Review panels
 
-Review panels show recorded agent edits grouped by commit, plus uncommitted
-edits. They capture what agents reported, not today's Git diff. Use the Review
-UI to select sources and start a reviewer in a terminal; findings stay in that
-agent's conversation. There are no dedicated Review CLI commands.
-
-Use `cate agent read / send / wait` to collaborate with reviewers. For repository
-diffs, staging, commits and pull requests, use `git` and `gh` directly.
-
-## Versions and serving
-
-`cate version` prints the API version the runtime speaks; `cate --version`
-the CLI's own. `cate serve [<path>] [--connect]` is for the person: it starts
-a workspace with network access on and prints a pairing QR code, so another
-device can open it.
+Review panels show the edits agents recorded, not today's Git diff. They have
+no commands of their own: talk to a reviewer with `cate agent read` and `send`,
+and use `git` and `gh` for diffs, commits and pull requests.

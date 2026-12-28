@@ -28,6 +28,14 @@ export interface AgentStartRequest {
   at?: PlaceTarget
 }
 
+/** What became of a prompt as it was sent. `sent`: it is being typed.
+ *  `queued`: the agent cannot take it yet; it goes as a turn of its own.
+ *  `interrupting`: the turn is being stopped, and it goes next. */
+export interface AgentPromptSent {
+  promptId: string
+  state: 'sent' | 'queued' | 'interrupting'
+}
+
 /** Every panel hosting an agent, keyed by panel id. */
 export type AgentPanelStates = Record<string, PanelAgentState>
 /** A change to `AgentPanelStates`: null removes the panel. */
@@ -64,8 +72,9 @@ export const agentsCapability = defineCapability('agents', {
      *  and sends it once the agent can take one, after those before it; its
      *  outcome shows in the conversation's prompts. `attachments`: files that
      *  go with it, absolute paths on the runtime's machine (a prompt of only
-     *  attachments may be empty). */
-    send: method<{ panelId: string; prompt: string; attachments?: string[] }, { promptId: string }>({ mutates: true }),
+     *  attachments may be empty). `now`: a running turn is interrupted for
+     *  it, and it goes before what is queued. */
+    send: method<{ panelId: string; prompt: string; attachments?: string[]; now?: boolean }, AgentPromptSent>({ mutates: true }),
     /** Takes back a queued or failed prompt (its text and attachments, for
      *  the composer); null when there is none. */
     withdraw: method<{ panelId: string; promptId: string }, { prompt: string; attachments: string[] }>({ mutates: true }),

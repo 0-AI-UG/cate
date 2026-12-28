@@ -15,7 +15,7 @@ import {
   type CateApiMethod,
   type CateApiNamespace,
 } from '@kernel/api/contract'
-import { formatOutput, prepareOutput } from './format'
+import { formatOutput, prepareOutput, resultNote } from './format'
 
 export const CLI_VERSION = '15'
 /** Extra time the CLI waits beyond the spec timeout, so the router's own
@@ -651,6 +651,8 @@ export async function runCli(
       const connected = port
       await prepareOutput(method.format, value, (name, data) => storeOutput(connected, name, data))
       deps.stdout(formatOutput(method.format, value))
+      const note = resultNote(method.format, value)
+      if (note) deps.stderr(note)
     }
     // A result can fail without an error: a wait that timed out (its states
     // are still printed).

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { AgentPanelStatesChange, AgentSendResult, AgentStatus, PanelAgentState } from '../contract'
 import { createAgentPrompts } from './prompts'
 
-function setup(retryMs?: number) {
+function setup(retryMs?: number, beganMs = 0) {
   const states = new Map<string, PanelAgentState>()
   const listeners = new Set<(change: AgentPanelStatesChange) => void>()
   const panels = {
@@ -27,15 +27,20 @@ function setup(retryMs?: number) {
   const settles: Array<(result: AgentSendResult) => void> = []
   const send = vi.fn((_panelId: string, _text: string, _attachments?: readonly string[]) =>
     new Promise<AgentSendResult>((resolve) => { settles.push(resolve) }))
+  /** Stops the turn unless the test says what else it does. */
+  const interrupt = vi.fn(async (): Promise<AgentSendResult> => ({ ok: true }))
+  let stops: 'turn' | 'question' | null | undefined
+  const interruptible = () => stops !== undefined ? stops : states.get('p1')?.status === 'running' ? 'turn' as const : null
+  const setInterruptible = (next: typeof stops) => { stops = next }
   let ids = 0
-  const prompts = createAgentPrompts({ panels, terminals: { send }, ...(retryMs ? { retryMs } : {}), newId: () => `p${++ids}` })
+  const prompts = createAgentPrompts({ panels, terminals: { send, interrupt, interruptible }, dismissedMs: 20, beganMs, ...(retryMs ? { retryMs } : {}), newId: () => `p${++ids}` })
   /** Settles the send in flight and lets the prompts take its outcome. */
   const settle = async (result: AgentSendResult) => {
     settles.shift()!(result)
     await vi.waitFor(() => expect(prompts.of('p1').some((prompt) => prompt.state === 'sending')).toBe(false))
   }
   const states_ = () => prompts.of('p1').map((prompt) => `${prompt.text}:${prompt.state}`)
-  return { prompts, setStatus, send, settles, settle, states: states_ }
+  return { prompts, setStatus, setInterruptible, interrupt, send, settles, settle, states: states_ }
 }
 
 const NOT_TAKEN = 'agent-prompt-not-taken: no turn'
@@ -243,5 +248,126 @@ describe('agent prompts', () => {
     await t.settle(notTaken)
     t.setStatus('running')
     expect(changes).toEqual(['p1:one:queued', 'p1:one:sending', 'p1:one:failed', 'p1:'])
+  })
+
+  describe('sent now', () => {
+    it('interrupts the turn once and goes before what is queued, which stays', async () => {
+      const t = setup()
+      t.setStatus('running')
+      t.prompts.send('p1', 'later')
+      expect(t.interrupt).not.toHaveBeenCalled()
+      expect(t.prompts.send('p1', 'stop that', [], true)).toMatchObject({ state: 'queued', now: true })
+      expect(t.states()).toEqual(['stop that:queued', 'later:queued'])
+      expect(t.interrupt).toHaveBeenCalledTimes(1)
+      expect(t.prompts.onItsWay('p1')).toBe(true)
+      // The turn takes a moment to end: no second interrupt.
+      t.setStatus('running')
+      expect(t.interrupt).toHaveBeenCalledTimes(1)
+      expect(t.send).not.toHaveBeenCalled()
+
+      t.setStatus('waitingForInput')
+      expect(t.states()).toEqual(['stop that:sending', 'later:queued'])
+      t.setStatus('running')
+      await t.settle({ ok: true })
+      expect(t.interrupt).toHaveBeenCalledTimes(1)
+      expect(t.states()).toEqual(['later:queued'])
+      expect(t.prompts.onItsWay('p1')).toBe(false)
+    })
+
+    it('goes at once, and interrupts nothing, when the agent is at its prompt', () => {
+      const t = setup()
+      t.setStatus('waitingForInput')
+      expect(t.prompts.send('p1', 'go', [], true)).toMatchObject({ state: 'sending' })
+      expect(t.interrupt).not.toHaveBeenCalled()
+    })
+
+    it('waits, behind the first prompt, for an agent that has no turn to stop', () => {
+      const t = setup()
+      t.setStatus('running')
+      t.setInterruptible(null)
+      t.prompts.send('p1', 'first')
+      t.prompts.send('p1', 'and this', [], true)
+      expect(t.states()).toEqual(['first:queued', 'and this:queued'])
+      expect(t.interrupt).not.toHaveBeenCalled()
+    })
+
+    it('several go in order, each interrupting the turn of the one before', async () => {
+      const t = setup()
+      t.setStatus('running')
+      t.prompts.send('p1', 'one', [], true)
+      t.prompts.send('p1', 'two', [], true)
+      expect(t.states()).toEqual(['one:queued', 'two:queued'])
+      expect(t.interrupt).toHaveBeenCalledTimes(1)
+      t.setStatus('waitingForInput')
+      t.setStatus('running')
+      await t.settle({ ok: true })
+      expect(t.interrupt).toHaveBeenCalledTimes(2)
+      t.setStatus('waitingForInput')
+      expect(t.send.mock.calls.map((call) => call[1])).toEqual(['\none', '\ntwo'])
+    })
+
+    it('interrupts a turn that only just started once the CLI runs it', async () => {
+      const t = setup(undefined, 50)
+      t.setStatus('running')
+      t.prompts.send('p1', 'stop', [], true)
+      t.prompts.send('p1', 'and this', [], true)
+      expect(t.interrupt).not.toHaveBeenCalled()
+      await vi.waitFor(() => expect(t.interrupt).toHaveBeenCalledTimes(1))
+      t.setStatus('waitingForInput')
+      expect(t.send).toHaveBeenCalledTimes(1)
+    })
+
+    it('goes on a line of its own after an interrupt, as the CLI may have put a prompt back in its input; a command does not', () => {
+      for (const [text, typed] of [['stop', '\nstop'], ['/compact', '/compact']]) {
+        const t = setup()
+        t.setStatus('running')
+        t.prompts.send('p1', text, [], true)
+        t.setStatus('waitingForInput')
+        expect(t.send).toHaveBeenCalledWith('p1', typed, [])
+        expect(t.prompts.of('p1')[0].text).toBe(text)
+      }
+    })
+
+    it('interrupts again when a dismissed question leaves the turn running', async () => {
+      const t = setup()
+      t.setStatus('running')
+      t.setInterruptible('question')
+      // The next question, then the turn itself; that only once.
+      t.interrupt.mockImplementation(async () => {
+        if (t.interrupt.mock.calls.length === 2) t.setInterruptible('turn')
+        return { ok: true }
+      })
+      t.prompts.send('p1', 'no, this', [], true)
+      expect(t.interrupt).toHaveBeenCalledTimes(1)
+      await vi.waitFor(() => expect(t.interrupt).toHaveBeenCalledTimes(3))
+      await new Promise((resolve) => setTimeout(resolve, 60))
+      expect(t.interrupt).toHaveBeenCalledTimes(3)
+    })
+
+    it('does not interrupt again when dismissing the question ended the turn', async () => {
+      const t = setup()
+      t.setStatus('running')
+      t.setInterruptible('question')
+      t.prompts.send('p1', 'no, this', [], true)
+      t.setInterruptible(null)
+      t.setStatus('waitingForInput')
+      t.setInterruptible('turn')
+      t.setStatus('running')
+      await t.settle({ ok: true })
+      await new Promise((resolve) => setTimeout(resolve, 60))
+      expect(t.interrupt).toHaveBeenCalledTimes(1)
+    })
+
+    it('waits behind a failed prompt, whose text may still be in the input', async () => {
+      const t = setup()
+      t.setStatus('waitingForInput')
+      t.prompts.send('p1', 'lost')
+      await t.settle(notTaken)
+      t.prompts.send('p1', 'now', [], true)
+      expect(t.states()).toEqual(['lost:failed', 'now:queued'])
+      expect(t.send).toHaveBeenCalledTimes(1)
+      expect(t.interrupt).not.toHaveBeenCalled()
+      expect(t.prompts.onItsWay('p1')).toBe(false)
+    })
   })
 })

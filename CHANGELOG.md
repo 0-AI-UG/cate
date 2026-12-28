@@ -6,8 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+### Added
+
+- **`cate agent send --now`** interrupts what an agent does and sends the prompt next, before what is queued. It works the same for Claude Code, Codex, OpenCode and Pi, also while a permission dialog is open, which it dismisses without allowing the command.
+
+### Changed
+
+- **Writing to a working agent from the phone** interrupts it instead of waiting for its turn to end. Needs the next Cate Mobile build.
+- **`cate agent send`** says on stderr whether the prompt was sent, is queued or interrupts the agent, so an agent no longer takes a queued prompt for one that runs. The cate-cli skill explains when to use which.
+
 ### Fixed
 
+- **Claude Code** no longer shows as running forever when a prompt was entered just as its turn before ended.
 - **Images and files outside the project** open from an agent's chat on the phone again. They, and what you attach on the phone, are copied into the checkout's `.cate/tmp`, like files dropped on the desktop.
 - **Screenshots and long page text from `cate browser`** are saved in the checkout's `.cate/tmp` too, so every panel can open them.
 

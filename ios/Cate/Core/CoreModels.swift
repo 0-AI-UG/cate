@@ -582,6 +582,8 @@ struct OutgoingPrompt: Decodable, Hashable, Sendable, Identifiable {
     let id: String
     let text: String
     let message: String?
+    /// The agent is interrupted for it: it is about to go.
+    var now: Bool? = nil
 }
 
 /// A tool call an agent completed, as its hooks reported it.

@@ -458,9 +458,9 @@ describe.skipIf(process.platform === 'win32')('cate agent', () => {
     const id = await start('claude-code', 'first')
     await ok('wait', id, '--wait-timeout', '30000')
     const sent = await cate('send', id, 'second')
-    expect(sent).toMatchObject({ code: 0, err: '' })
+    expect(sent).toMatchObject({ code: 0, err: expect.stringMatching(/^(sent|queued): /) })
     expect(sent.out).toMatch(/^[0-9a-f-]{36}$/)
-    expect(JSON.parse((await cate('--json', 'send', id, 'third')).out)).toEqual({ promptId: expect.stringMatching(/^[0-9a-f-]{36}$/) })
+    expect(JSON.parse((await cate('--json', 'send', id, 'third')).out)).toEqual({ promptId: expect.stringMatching(/^[0-9a-f-]{36}$/), state: expect.stringMatching(/^(sent|queued)$/) })
     await ok('wait', id, '--wait-timeout', '30000')
     expect(agents.prompts('claude-code')).toEqual(['first', 'second', 'third'])
 

@@ -74,6 +74,35 @@ function hookEvent(
 describe('agent activity coordinator (hook FSM + presence edges)', () => {
   beforeEach(setUpCoordinator)
 
+  it('a prompt typed as the turn before ended, named after that turn, still ends with its own turn', () => {
+    noteAgentPresence(PTY, true)
+    noteAgentHookEvent({ ...hookEvent('turn-start'), turnId: 'turn-a' })
+    noteAgentHookEvent({ ...hookEvent('turn-end'), turnId: 'turn-a' })
+    // Claude names the turn that ran when it took the Enter.
+    noteAgentHookEvent({ ...hookEvent('turn-start'), turnId: 'turn-a' })
+    expect(state()).toBe('running')
+    noteAgentHookEvent({ ...hookEvent('turn-end'), turnId: 'turn-b' })
+    expect(state()).toBe('waitingForInput')
+    expect(canAgentReceivePrompt(PTY)).toBe(true)
+  })
+
+  it('says what an interrupt would stop: a turn or its question, never a compaction or an agent at its prompt', () => {
+    expect(machine.interruptible(PTY)).toBeNull()
+    noteAgentPresence(PTY, true)
+    noteAgentHookEvent(hookEvent('session-start'))
+    expect(machine.interruptible(PTY)).toBeNull()
+    noteAgentHookEvent(hookEvent('turn-start'))
+    expect(machine.interruptible(PTY)).toBe('turn')
+    noteAgentHookEvent(hookEvent('permission-wait'))
+    expect(machine.interruptible(PTY)).toBe('question')
+    noteAgentHookEvent(hookEvent('turn-resume'))
+    noteAgentHookEvent({ ...hookEvent('activity'), compacting: true })
+    expect(machine.interruptible(PTY)).toBeNull()
+    noteAgentHookEvent({ ...hookEvent('activity'), compacting: false })
+    noteAgentHookEvent(hookEvent('turn-end'))
+    expect(machine.interruptible(PTY)).toBeNull()
+  })
+
   it('shows a resumed launch as waiting while lifecycle hooks control prompt delivery', () => {
     machine.notePresence(PTY, true, true, 'codex')
     expect(state()).toBe('notRunning')

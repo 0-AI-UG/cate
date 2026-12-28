@@ -33,7 +33,7 @@ function setup() {
     state: (panelId) => states.get(panelId) ?? null,
     panelIds: () => states.keys(),
     send: async () => ({ ok: true }),
-    interrupt: async () => ({ ok: true }),
+    interrupt: async () => ({ ok: true }), interruptible: () => null,
     conversation,
     conversationStamp: async () => stamp,
     subagents: async () => subagents,

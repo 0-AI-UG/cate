@@ -5,16 +5,13 @@ tabs, files, dialogs, signing in and signing up, console and network,
 screenshots and the panel.
 
 `cate browser` drives the page in a Cate browser panel, the same page the
-person sees. Page commands run on the Cate window that most recently showed
-or used the panel, so a Cate window with the workspace open must be
-connected. There are no CSS selectors and no page evaluation: you name an
-element by its numeric id from an accessibility snapshot, or by the role and
-name the snapshot shows. To script several steps, chain commands in your
-shell and parse `--json` output where you need values.
+person sees; a Cate window with the workspace open must be connected. There are
+no CSS selectors and no page evaluation: name an element by its id from a
+snapshot, or by the role and name the snapshot shows.
 
-Open a browser panel with `cate panel create browser [<url>]`. Every page
-command acts on the active tab of the target browser panel (`--panel <id>`,
-your `cate panel set` selection, or Cate's automatic choice).
+Open a panel with `cate panel create browser [<url>]`. Commands act on the
+active tab of the target panel (`--panel <id>`, your `cate panel set`
+selection, or Cate's automatic choice).
 
 ## The loop
 
@@ -62,8 +59,6 @@ cate browser select-text 17 "word" # --cursor after puts the caret after it
 cate browser upload 42 report.pdf  # see "Files"
 cate browser dialog accept         # see "Dialogs"
 cate browser login                 # see "Signing in and signing up"
-cate browser signup --user me@x.io
-cate browser signup --user me@x.io --password 'existing-password'
 
 # Logs and downloads
 cate browser console --level error # console messages and uncaught errors
@@ -140,17 +135,13 @@ and `reload` change what that tab shows and never open or switch tabs.
 
 ```bash
 cate browser tab list              # tabs of the target browser panel; * marks its active tab
-cate browser tab list --panel <id> # choose a browser panel explicitly
 cate browser tab new https://example.com   # opens a tab and switches to it
 cate browser tab select t2         # switch the panel to t2
 cate browser tab close             # the active tab, or: tab close t3
 cate browser tab close --mine      # every tab you opened with tab new
 ```
 
-All four tab commands use the same target panel: `--panel <id>`, the panel
-you selected with `cate panel set`, or the automatic choice. `tab list` and
-`tab close --mine` cover only that panel. To find other browser panels, use
-`cate panel list`.
+Tab commands cover the target panel only; `cate panel list` finds others.
 
 `tab list` says who opened each tab: `you`, another `agent`, the `person`,
 or `page in t1` for a popup. A link or script that opens a new window
@@ -192,37 +183,21 @@ it first.
 
 ## Signing in and signing up
 
-`cate browser login` fills the login saved in Cate's browser for the current
-site into its sign-in form; the password never reaches you, and snapshots
-mask it. Submit the form yourself afterwards. With several saved logins,
-`--user <name>` picks one; a step that asks for the username alone gets the
-username, then run `login` again on the password step.
-Saved logins match the exact origin first, then sibling HTTPS hosts within
-the same registrable domain and port. Separate domains need separate saved
-entries; unrelated tenants of a hosted service do not share logins.
+The password never reaches you, and neither command submits the form: do that
+yourself afterwards.
 
-To create an account, fill in the rest of the sign-up form yourself, then run
-`cate browser signup --user <name>`: it fills a new generated password into
-the form's empty password fields (the password and its confirmation) and saves
-it as the site's login under `<name>`, the username or email the account
-signs in with. Generated passwords are never returned; submit the form
-afterwards, and later sign in with `login`.
+- `cate browser login` fills the login saved for this site. `--user <name>`
+  picks one of several. When a site asks for the username first, run it again
+  on the password step.
+- `cate browser signup --user <name>` is for a new account: fill in the rest of
+  the form yourself, then run it to fill in and save a generated password.
+  `--password '<existing>'` uses that one instead. It refuses a username that
+  already has a saved login.
 
-To use a password you already have, pass it to the same flow:
-`cate browser signup --user <name> --password 'existing-password'`.
-It fills and saves the supplied password instead of generating one. Omitting
-`--password` keeps generation as the default. Saving happens only after the
-password fields are filled successfully; an existing saved login for that
-username is still rejected. Neither mode submits the form.
-
-Passwords captured when an agent submits a login form are saved or updated
-without an approval prompt. Manual submissions still ask before saving or
-updating a password.
-
-Both are off unless the person turns on Browser passwords (on top of Allow
-control) in Settings > CLI (`browser-passwords-disabled`). When it is refused
-or there is no saved login, ask the person to sign in; never ask them for a
-password.
+Both are off (`browser-passwords-disabled`) unless the person turns on "Agents
+can use saved passwords" in Settings → Agents. When refused, or when no login
+is saved, ask the person to sign in; never ask them for a password. A password
+in a login form you submit is saved without asking them.
 
 ## Console and network
 
@@ -240,8 +215,7 @@ Cate renders the page unseen for the call. Open the printed
 image path with your image-viewing tool; shell output cannot attach pixels
 to the model.
 
-Agent actions display a cursor and click ripples in the panel. They never
-take the user's keyboard focus. The user clicking or typing in the page
-itself takes control back and cancels pending automation. The page's viewport
-(`viewport`) and the panel's size on the canvas (`resize <width> <height>`,
-canvas panels only, at least 400x300) are independent.
+Your actions never take the person's keyboard focus. When they click or type in
+the page, they take control back and your pending action is cancelled.
+`viewport` sets the page's size, `resize` the panel's on its canvas (at least
+400x300).

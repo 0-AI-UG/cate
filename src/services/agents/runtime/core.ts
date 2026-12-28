@@ -104,6 +104,9 @@ export interface AgentTerminals extends AgentPanelSource {
   send(panelId: string, prompt: string, attachments?: readonly string[]): Promise<AgentSendResult>
   /** Stops the agent's turn as the person would (Esc, Ctrl-C). */
   interrupt(panelId: string): Promise<AgentSendResult>
+  /** What an interrupt would stop: the agent's turn, or a question it waits
+   *  on; null when neither, also while it only compacts or starts. */
+  interruptible(panelId: string): 'turn' | 'question' | null
   /** `subagentId`: here and below, of that agent it started. */
   conversation(panelId: string, log?: ConversationLog, subagentId?: string): Promise<{ session: AgentSession; messages: AgentConversationMessage[] } | null>
   /** Changes whenever the conversation may have (the session store's file
@@ -138,8 +141,9 @@ export interface AgentsCore extends AgentsBase {
   /** Where a file the panel's conversation shows can be opened. */
   openable(panelId: string, id: string, subagentId?: string): Promise<{ path: string }>
   /** Hands a prompt to the panel's prompts (prompts.ts): it goes out once
-   *  the agent can take one. The caller checked that an agent is there. */
-  send(panelId: string, prompt: string, attachments?: readonly string[]): AgentPrompt
+   *  the agent can take one, `now` by interrupting its turn. The caller
+   *  checked that an agent is there. */
+  send(panelId: string, prompt: string, attachments?: readonly string[], now?: boolean): AgentPrompt
   /** Takes back a queued or failed prompt; null when there is none. */
   withdraw(panelId: string, promptId: string): { prompt: string; attachments: string[] } | null
   /** Stops the turn of the panel's agent. */
@@ -227,7 +231,7 @@ export function createAgentsCore(deps: AgentsCoreDeps, createTerminals: (base: A
   })
   promptContext.onSent((panelId) => panels.refresh(panelId))
   const prompts = createAgentPrompts({ panels, terminals })
-  const shownPanels = createSettledAgentPanels(panels, (panelId) => prompts.of(panelId).some((prompt) => prompt.state === 'sending'))
+  const shownPanels = createSettledAgentPanels(panels, (panelId) => prompts.onItsWay(panelId))
   prompts.onChange((panelId) => terminals.notePromptsPending(panelId, prompts.of(panelId).some((prompt) => prompt.state !== 'failed')))
   const conversations = createAgentConversations({ panels, terminals, prompts })
 
@@ -275,9 +279,9 @@ export function createAgentsCore(deps: AgentsCoreDeps, createTerminals: (base: A
       return hooks.inspectWorkspace(await deps.resolveCheckout(cwd), { approvals: true })
     },
     panel: (panelId) => panels.state(panelId),
-    send(panelId, prompt, attachments) {
+    send(panelId, prompt, attachments, now) {
       deps.trust.requireTrusted()
-      return prompts.send(panelId, prompt, attachments)
+      return prompts.send(panelId, prompt, attachments, now)
     },
     withdraw(panelId, promptId) {
       deps.trust.requireTrusted()
