@@ -350,6 +350,10 @@ impl WorkspaceCanvas {
     /// Recommends spots around another thing the person selects while the
     /// picker waits.
     pub(super) fn follow_selection(&mut self, window: &Window, cx: &mut Context<Self>) {
+        // A click on an item ends the picker: until then the spots stay.
+        if self.dock_state.items.held() || self.dock_state.skills.drag.is_some() {
+            return;
+        }
         let selected = self.selected_things();
         let Some(pending) = self.dock_state.placement.as_mut() else {
             return;
@@ -438,6 +442,14 @@ impl WorkspaceCanvas {
         }
         self.cancel_placement(cx);
         true
+    }
+
+    /// A click on a note, a skill or an area's header ends the picker too,
+    /// once it is let go (Electron's click on the world).
+    pub(super) fn item_click_ends_placement(&mut self, cx: &mut Context<Self>) {
+        if self.placement_waits() {
+            self.cancel_placement(cx);
+        }
     }
 
     /// The canvas of an ended picker goes back to where it was heading;
