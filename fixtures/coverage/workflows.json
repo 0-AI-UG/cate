@@ -4315,7 +4315,7 @@
         },
         {
           "path": "crates/cate-engine/tests/text_buffers.rs",
-          "test": "corrupt_missing_or_replaced_checkpoint_keys_and_tampered_registry_fail_without_fresh_defaults"
+          "test": "drafts_that_cannot_be_read_at_all_are_kept_aside_and_the_workspace_starts"
         },
         {
           "path": "crates/cate-engine/tests/text_buffers.rs",
