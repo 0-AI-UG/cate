@@ -66,7 +66,11 @@ fn tail(directory: &ConfinedDirectory, file: &Path, bytes: usize) -> Option<(Vec
     Some((window.head, records))
 }
 
-pub(super) fn list(plan: &ReadPlan) -> Result<Vec<AgentSubagent>, RpcError> {
+/// What running Pi `subagent` calls last reported, by call.
+pub(in crate::workspace::trust::processes) type PiProgress =
+    std::sync::Arc<std::collections::BTreeMap<String, std::sync::Arc<Value>>>;
+
+pub(super) fn list(plan: &ReadPlan, progress: &PiProgress) -> Result<Vec<AgentSubagent>, RpcError> {
     let directory = transcript_directory(plan)?;
     Ok(latest(match plan.provider {
         AgentProvider::ClaudeCode => claude_list(&directory, plan),
@@ -85,7 +89,7 @@ pub(super) fn list(plan: &ReadPlan) -> Result<Vec<AgentSubagent>, RpcError> {
             })
             .collect(),
         AgentProvider::OpenCode => opencode::subagents(&directory, plan)?,
-        AgentProvider::Pi => pi_agents(&directory, plan)
+        AgentProvider::Pi => pi_agents(&directory, plan, progress)
             .into_iter()
             .map(|agent| agent.shown)
             .collect(),
@@ -97,6 +101,7 @@ pub(super) fn list(plan: &ReadPlan) -> Result<Vec<AgentSubagent>, RpcError> {
 pub(super) fn chat(
     plan: &ReadPlan,
     id: &str,
+    progress: &PiProgress,
 ) -> Result<(ReadPlan, Vec<rpc::ConversationMessage>), RpcError> {
     let directory = transcript_directory(plan)?;
     let mut own = plan.clone();
@@ -130,7 +135,7 @@ pub(super) fn chat(
             opencode::read(&directory, &own, stamp, None)?.0.0
         }
         AgentProvider::Pi => {
-            let agent = pi_agents(&directory, plan)
+            let agent = pi_agents(&directory, plan, progress)
                 .into_iter()
                 .find(|agent| agent.shown.id == id)
                 .ok_or_else(unavailable)?;
@@ -254,7 +259,11 @@ impl PiAgent {
 
 /// The agents the `subagent` calls of this branch started, from the latest
 /// part of the session.
-fn pi_agents(directory: &ConfinedDirectory, plan: &ReadPlan) -> Vec<PiAgent> {
+fn pi_agents(
+    directory: &ConfinedDirectory,
+    plan: &ReadPlan,
+    progress: &PiProgress,
+) -> Vec<PiAgent> {
     let Some((_, records)) = tail(directory, &plan.source.relative, SCAN_BYTES) else {
         return Vec::new();
     };
@@ -301,6 +310,7 @@ fn pi_agents(directory: &ConfinedDirectory, plan: &ReadPlan) -> Vec<PiAgent> {
                 started,
                 &call["arguments"],
                 result_of(id),
+                progress.get(id).map(|details| &details["results"]),
                 at < last_prompt,
             );
         }
@@ -315,6 +325,7 @@ fn pi_call(
     started: &str,
     input: &Value,
     result: Option<&Value>,
+    running: Option<&Value>,
     cut_off: bool,
 ) {
     let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
@@ -328,13 +339,19 @@ fn pi_call(
         vec![input.clone()]
     };
     let done = result.map(|result| list(&result["details"]["results"]));
+    // A running call says what its agents did so far.
+    let running = running
+        .filter(|_| result.is_none())
+        .map(list)
+        .unwrap_or_default();
     let count = match &done {
         Some(done) => done.len(),
-        None if !chain.is_empty() => 1,
+        None if !chain.is_empty() => running.len().max(1),
         None => asked.len(),
     };
+    let parallel_runs = !list(&input["tasks"]).is_empty();
     for index in 0..count.min(MAX_SUBAGENTS) {
-        let run = done.as_ref().and_then(|done| done.get(index));
+        let run = done.as_ref().unwrap_or(&running).get(index);
         let field = |name: &str| {
             run.and_then(|run| run[name].as_str())
                 .or_else(|| asked.get(index)?[name].as_str())
@@ -342,7 +359,16 @@ fn pi_call(
         let (Some(kind), Some(task)) = (field("agent"), field("task")) else {
             continue;
         };
-        let failed = run.is_some_and(|run| run["exitCode"].as_i64().is_some_and(|code| code != 0));
+        let exit = run.and_then(|run| run["exitCode"].as_i64());
+        // A running chain's earlier agents ended; a parallel one's exit code
+        // says.
+        let finished = result.is_some()
+            || if !chain.is_empty() {
+                index + 1 < count
+            } else {
+                parallel_runs && exit.is_some_and(|code| code != -1)
+            };
+        let failed = finished && exit.is_some_and(|code| code != 0);
         let error = run.filter(|_| failed).and_then(|run| {
             ["errorMessage", "stderr"]
                 .into_iter()
@@ -355,7 +381,7 @@ fn pi_call(
                 title: title(task, kind),
                 kind: Some(title(kind, "Agent")),
                 started_at: started.to_owned(),
-                finished: result.is_some() || cut_off,
+                finished: finished || cut_off,
                 doing: None,
             },
             task: task.to_owned(),

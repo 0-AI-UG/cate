@@ -108,6 +108,7 @@ pub(super) async fn verify(
             expected_revision: queue.revision,
             action: PromptAction::Enqueue {
                 text: FOLLOW_UP.into(),
+                now: false,
             },
         },
         "queueing the follow-up",

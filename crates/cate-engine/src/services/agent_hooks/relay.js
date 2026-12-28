@@ -64,15 +64,20 @@ function promptContext(reply) {
 const stepFields = ["command", "cmd", "file_path", "filePath", "filepath", "path", "target_file",
   "pattern", "query", "url", "description", "prompt"];
 function stepInput(input) {
-  if (typeof input === "string") return input.slice(0, 512);
+  if (typeof input === "string") return input.slice(0, 2000);
   if (!input || typeof input !== "object") return undefined;
   const picked = {};
   for (const field of stepFields) {
     const value = input[field];
-    if (typeof value === "string") picked[field] = value.slice(0, 512);
+    if (typeof value === "string") picked[field] = value.slice(0, 2000);
     else if (Array.isArray(value) && value.every(part => typeof part === "string")) {
-      picked[field] = value.join(" ").slice(0, 512);
+      picked[field] = value.join(" ").slice(0, 2000);
     }
   }
   return picked;
+}
+
+// A result's end, where the outcome is.
+function stepOutput(text) {
+  return typeof text === "string" && text ? text.slice(-4000) : undefined;
 }

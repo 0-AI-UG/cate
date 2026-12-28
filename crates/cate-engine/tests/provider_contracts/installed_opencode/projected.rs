@@ -224,7 +224,7 @@ async fn installed_opencode_exposes_live_usage_from_projected_session() {
         ).await;
         assert_eq!((observed.as_str(), after), (session, generation));
         let queue = prompts(&mut peer, &resource).await;
-        assert!(!queue.text_files && queue.attachment_checkout.is_none());
+        assert!(queue.prompts.is_empty() && queue.text_files);
         verify_usage(&mut peer, &resource, generation).await;
         verify_projected_rows(&database, session);
         let screen = retry_terminal::<terminal_rpc::List>(

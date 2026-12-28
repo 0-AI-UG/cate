@@ -224,7 +224,7 @@ async fn check_status_notifications(case: StatusCase) {
             watch.peer.request::<agent::ChangeTerminalPrompt>(&agent::TerminalPromptChange {
                 terminal: target.clone(),
                 expected_revision: queue.revision,
-                action: agent::PromptAction::Enqueue { text: "after the old session".into() },
+                action: agent::PromptAction::Enqueue { text: "after the old session".into(), now: false },
             }).await;
             sleep(Duration::from_secs(2)).await;
             watch.peer.request::<agent::TerminalPrompts>(&target).await.prompts.first().map(|item| item.state)

@@ -476,7 +476,9 @@ impl Timeline {
         let listed =
             |wanted: PromptState| prompts.iter().filter(move |prompt| prompt.state == wanted);
         let queued: Vec<Value> = listed(PromptState::Queued)
-            .map(|prompt| json!({ "id": prompt.id.to_string(), "text": prompt.text }))
+            .map(|prompt| {
+                json!({ "id": prompt.id.to_string(), "text": prompt.text, "now": prompt.now })
+            })
             .collect();
         let failed: Vec<Value> = listed(PromptState::Failed)
             .map(|prompt| {
@@ -507,6 +509,7 @@ mod tests {
             state,
             files: 0,
             paths: Vec::new(),
+            now: false,
         };
         let mut conversation = Conversation {
             status: Some(AgentStatus::Idle),
@@ -541,6 +544,7 @@ mod tests {
                 state: PromptState::Sending,
                 files: 0,
                 paths: Vec::new(),
+                now: false,
             }]
         };
         let message = |role, text: &str| ConversationMessage {

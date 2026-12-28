@@ -368,14 +368,25 @@ async fn check_permission(
     .await;
 
     let completed = peer.call::<agent::Activity>(&()).await;
-    for event in ["PermissionRequest", "PreToolUse"] {
+    fs::remove_file(provider_root.join("hook-sent.json")).unwrap();
+    hook(serde_json::json!({
+        "hook_event_name": "PermissionRequest", "session_id": "fixture-session",
+        "turn_id": "fixture-turn", "tool_name": "Bash", "tool_input": {"command": "printf late"},
+    }));
+    wait_file(&provider_root.join("hook-sent.json")).await;
+    assert_eq!(peer.call::<agent::Activity>(&()).await, completed);
+    // A tool that starts in the ended turn says the agent was sent on.
+    for (event, status) in [
+        ("PreToolUse", AgentStatus::Running),
+        ("Stop", AgentStatus::Idle),
+    ] {
         fs::remove_file(provider_root.join("hook-sent.json")).unwrap();
         hook(serde_json::json!({
             "hook_event_name": event, "session_id": "fixture-session", "turn_id": "fixture-turn",
-            "tool_name": "Bash", "tool_input": {"command": "printf late"},
+            "tool_name": "Bash", "tool_input": {"command": "printf on"},
         }));
         wait_file(&provider_root.join("hook-sent.json")).await;
-        assert_eq!(peer.call::<agent::Activity>(&()).await, completed);
+        expect_activity(&mut peer, &session, terminal, AgentProvider::Codex, status).await;
     }
 
     fs::write(provider_root.join("exit"), []).unwrap();
@@ -975,6 +986,7 @@ async fn verify_prompt_replacement(peer: &mut Peer, retired: TerminalResource, r
         expected_revision: 0,
         action: PromptAction::Enqueue {
             text: "Prompt for the observed PTY only".into(),
+            now: false,
         },
     };
     reject::<agent::ChangeTerminalPrompt>(peer, &change, RpcErrorCode::Gone).await;

@@ -90,8 +90,7 @@ async fn verify_interrupt_with(interrupt: InterruptInput) {
             expected_revision: empty.revision,
             action: PromptAction::EnqueueWithFiles {
                 text: AFTER_INTERRUPT.prompt.to_owned(),
-                files: vec![file],
-            },
+                files: vec![file], now: false },
         };
         assert!(matches!(
             reply::<agent_rpc::ChangeTerminalPrompt>(&mut peer, &change("../outside.txt".into())).await,

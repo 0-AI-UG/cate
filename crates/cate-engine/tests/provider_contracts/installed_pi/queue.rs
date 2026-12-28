@@ -46,6 +46,7 @@ pub(super) async fn verify_queued_turn(
             expected_revision: empty.revision,
             action: PromptAction::Enqueue {
                 text: model::QUEUED.prompt.to_owned(),
+                now: false,
             },
         })
         .await;
@@ -103,6 +104,7 @@ pub(super) async fn verify_command_before_prompt(
                 expected_revision: revision,
                 action: PromptAction::Enqueue {
                     text: text.to_owned(),
+                    now: false,
                 },
             })
             .await;

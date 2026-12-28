@@ -659,14 +659,16 @@ impl cate_transport::RpcService for WorkspaceService {
             .iter()
             .any(|method| method.name == request.method)
         {
-            self.trust.call(request).await
+            // On the heap, as the next one: their states are too large to
+            // lie in every request's future.
+            Box::pin(self.trust.call(request)).await
         } else if crate::agent_client::AgentClientService::serves(request.method) {
             self.agents.call(request.method, request.params).await
         } else if cate_protocol::agent_rpc::METHODS
             .iter()
             .any(|method| method.name == request.method)
         {
-            self.trust.agent_policy(request).await
+            Box::pin(self.trust.agent_policy(request)).await
         } else if cate_protocol::skill_rpc::METHODS
             .iter()
             .any(|method| method.name == request.method)

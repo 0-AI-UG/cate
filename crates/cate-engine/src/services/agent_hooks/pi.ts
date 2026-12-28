@@ -31,6 +31,29 @@ export default function (pi) {
       input: stepInput(event.args),
     });
   });
+  // The text of a result's or a message's content, its end.
+  const texts = (content) => (Array.isArray(content) ? content : [])
+    .filter((block) => block?.type === "text")
+    .map((block) => ({ type: "text", text: String(block.text).slice(-4000) }));
+  // What the agents of a `subagent` call said and did, as far as a chat shows.
+  const agentsOf = (results) => ({ results: (Array.isArray(results) ? results : []).map((result) => ({
+    agent: result.agent,
+    task: typeof result.task === "string" ? result.task.slice(0, 4000) : undefined,
+    exitCode: result.exitCode,
+    stopReason: result.stopReason,
+    messages: (result.messages ?? []).slice(-100).flatMap((message) => {
+      if (message.role === "toolResult") {
+        return [{ role: message.role, timestamp: message.timestamp, toolCallId: message.toolCallId,
+          isError: message.isError, content: texts(message.content) }];
+      }
+      if (message.role !== "assistant" || !Array.isArray(message.content)) return [];
+      const content = message.content.flatMap((block) => block?.type === "text" ? texts([block])
+        : block?.type === "toolCall"
+          ? [{ type: "toolCall", id: block.id, name: block.name, arguments: stepInput(block.arguments) }]
+          : []);
+      return content.length ? [{ role: message.role, timestamp: message.timestamp, content }] : [];
+    }),
+  })) });
   pi.on("tool_execution_end", (event, ctx) => {
     const input = calls.get(event.toolCallId);
     calls.delete(event.toolCallId);
@@ -39,10 +62,32 @@ export default function (pi) {
       toolCallId: typeof event.toolCallId === "string" ? event.toolCallId.slice(0, 128) : undefined,
       cwd: ctx.cwd,
       input,
+      result: {
+        content: texts(event.result?.content),
+        details: event.toolName === "subagent" ? agentsOf(event.result?.details?.results) : undefined,
+      },
       isError: event.isError === true,
     });
   });
   if (started) return;
+  // A running `subagent` call reports its agents, at most once a second.
+  const progress = new Map();
+  pi.on("tool_execution_update", (event, ctx) => {
+    const results = event.partialResult?.details?.results;
+    if (event.toolName !== "subagent" || !Array.isArray(results)) return;
+    const own = progress.get(event.toolCallId) ?? {};
+    progress.set(event.toolCallId, own);
+    own.results = results;
+    own.timer ??= setTimeout(() => {
+      own.timer = undefined;
+      if (!calls.has(event.toolCallId)) return progress.delete(event.toolCallId);
+      send(event, ctx, {
+        toolCallId: String(event.toolCallId).slice(0, 128),
+        details: agentsOf(own.results),
+      });
+    }, 1000);
+    own.timer.unref?.();
+  });
   for (const kind of ["session_start", "session_shutdown", "session_tree"]) {
     pi.on(kind, (event, ctx) => {
       return send(event, ctx);

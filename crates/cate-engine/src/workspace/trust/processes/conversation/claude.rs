@@ -328,6 +328,7 @@ fn visible_message(record: &Value, kind: &str) -> Option<ConversationMessage> {
 const INTERRUPT_MARKER: &str = "[Request interrupted by user";
 const INTERRUPT_SCAN_BYTES: usize = 256 * 1024;
 const INTERRUPT_CHECK: Duration = Duration::from_millis(250);
+const MAX_WATCHED_CALLS: usize = 64;
 
 /// How a turn ended that no hook reports.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -351,6 +352,8 @@ pub(super) enum Witness {
     /// A request that failed ends a Codex turn with no hook: only the
     /// rollout's `task_complete` says so, with the error.
     CodexEnd { turn: Option<String> },
+    /// Only its lines are read.
+    Lines,
 }
 
 impl Witness {
@@ -364,6 +367,7 @@ impl Witness {
                 }
             }
             Self::CodexEnd { turn } => completed_turn(line, turn.as_deref()),
+            Self::Lines => None,
         }
     }
 }
@@ -458,6 +462,18 @@ impl InterruptWatch {
     /// session's interrupt marker. A replaced or truncated file is never a
     /// witness.
     pub(super) fn observe(&mut self) -> Option<Unreported> {
+        let mut found = None;
+        self.appended(|witness, line| {
+            if found.is_none() {
+                found = witness.read(line);
+            }
+        });
+        found
+    }
+
+    /// Hands over the complete records appended since the last check. A
+    /// replaced or truncated file hands over none.
+    fn appended(&mut self, mut take: impl FnMut(&Witness, &[u8])) -> Option<()> {
         let now = Instant::now();
         if now < self.due {
             return None;
@@ -493,14 +509,13 @@ impl InterruptWatch {
         };
         let chunk = &window.bytes[(self.offset - window.offset) as usize..];
         let mut consumed = 0;
-        let mut found = None;
         for line in chunk.split_inclusive(|byte| *byte == b'\n') {
             if !line.ends_with(b"\n") {
                 break;
             }
             consumed += line.len();
             if !std::mem::take(&mut self.skipping) {
-                found = found.or_else(|| self.witness.read(line));
+                take(&self.witness, line);
             }
         }
         if consumed == 0 && chunk.len() == INTERRUPT_SCAN_BYTES {
@@ -514,7 +529,66 @@ impl InterruptWatch {
             self.stamp = None;
             self.due = now;
         }
-        found
+        Some(())
+    }
+}
+
+/// The commands a Codex rollout is still to say the end of: it records every
+/// command's, also of one left in the background, whose end no hook reports.
+pub(super) struct CallWatch {
+    watch: InterruptWatch,
+    /// By call: the sub-agent it is of, and whether it returned.
+    calls: HashMap<String, (Option<String>, bool)>,
+}
+
+impl CallWatch {
+    pub(super) fn start(root: &Path, relative: &Path) -> Option<Self> {
+        Some(Self {
+            watch: InterruptWatch::start(root, relative, Witness::Lines)?,
+            calls: HashMap::new(),
+        })
+    }
+
+    pub(super) fn is(&self, relative: &Path) -> bool {
+        self.watch.relative == relative
+    }
+
+    pub(super) fn started(&mut self, call: String, subagent: Option<String>) {
+        // One that returned and has no record by now gets none.
+        self.calls.retain(|_, (_, returned)| !*returned);
+        if self.calls.len() < MAX_WATCHED_CALLS {
+            self.calls.insert(call, (subagent, false));
+        }
+    }
+
+    pub(super) fn returned(&mut self, call: &str) {
+        if let Some((_, returned)) = self.calls.get_mut(call) {
+            *returned = true;
+        }
+    }
+
+    pub(super) fn waits(&self) -> bool {
+        !self.calls.is_empty()
+    }
+
+    /// The watched calls the rollout says ended since the last check.
+    pub(super) fn ended(&mut self) -> Vec<cate_model::AgentToolUse> {
+        let Self { watch, calls } = self;
+        let mut ended = Vec::new();
+        watch.appended(|_, line| {
+            let Some(mut used) = serde_json::from_slice::<Value>(line)
+                .ok()
+                .and_then(|record| cate_model::codex_ended_command(&record))
+            else {
+                return;
+            };
+            let call = used.call_id.as_deref().unwrap_or_default();
+            if let Some((subagent, _)) = calls.remove(call) {
+                used.subagent = subagent;
+                ended.push(used);
+            }
+        });
+        ended
     }
 }
 

@@ -767,7 +767,7 @@ pub(super) struct Snapshot {
 }
 
 impl Snapshot {
-    fn starting() -> Self {
+    pub(super) fn starting() -> Self {
         Self {
             computer: None,
             history: WorkspaceHistory::default(),

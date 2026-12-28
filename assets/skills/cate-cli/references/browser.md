@@ -1,16 +1,17 @@
 # The browser panel
 
 Contents: the loop, commands, snapshots and element ids, how actions wait,
-tabs, files, dialogs, signing in, console and network, screenshots.
+tabs, files, dialogs, signing in and signing up, console and network,
+screenshots and the panel.
 
 `cate browser` drives the page in a Cate browser panel, the same page the
 person sees. A Cate window that shows the panel must be connected. There are
-no CSS selectors and no page evaluation: you name an element by its numeric id
-from an accessibility snapshot, or by the role and name the snapshot shows.
+no CSS selectors and no page evaluation: name an element by its id from a
+snapshot, or by the role and name the snapshot shows.
 
-Open a browser panel with `cate panel create browser <url>`. Every page
-command acts on the active tab of the target browser panel (`--panel <id>`,
-your `cate panel set` selection, or Cate's automatic choice).
+Open a panel with `cate panel create browser [<url>]`. Commands act on the
+active tab of the target panel (`--panel <id>`, your `cate panel set`
+selection, or Cate's automatic choice).
 
 ## The loop
 
@@ -22,19 +23,17 @@ cate browser click --role button --name "Sign in"
 cate browser wait --text "Welcome"          # prove the result, then read on
 ```
 
-Look before you act, act on an id or role and name from the latest snapshot,
-then verify. Do not guess ids or coordinates. A dispatched click is not proof
-that a business operation completed: wait for its result or read the next
-state.
+Look before you act, act on an id or role and name from the latest
+snapshot, then verify. Do not guess ids or coordinates. A dispatched click
+is not proof that a business operation completed: `wait` for its result or
+read the next state.
 
 ## Commands
 
 ```bash
 # Navigation
 cate browser goto https://example.com
-cate browser back
-cate browser forward
-cate browser reload
+cate browser back                  # forward, reload
 
 # Reading the page
 cate browser snapshot              # accessibility tree with element ids (--screenshot adds an image)
@@ -42,124 +41,152 @@ cate browser snapshot 84           # only element 84 and what is inside it (the 
 cate browser screenshot            # saves an image in .cate/tmp and prints its path
 cate browser find --role link      # only the matching elements, with their ids
 cate browser attr 42 href
-cate browser wait --text "Saved"
-cate browser wait --element 42 --state enabled
-cate browser wait --url '**/done'  # * stands for any part of the address
+cate browser wait --text "Saved"   # or --url "**/done", --element 42 --state enabled,
+                                   # or --role button --name Save --state enabled
 
 # Acting on elements
 cate browser click 42              # or a point: cate browser click '[400,300]'
 cate browser click --role button --name "Save"   # by role and name instead of an id
-cate browser click 42 --count 2    # double click; --button right or middle
 cate browser hover 42              # opens hover menus and tooltips
-cate browser fill 17 "user@example.com"
+cate browser fill 17 "user@example.com"   # or: fill --name Email "user@example.com"
 cate browser type "more text"      # inserts at the focused field
-cate browser press Enter           # keys and shortcuts: Escape, Shift+Tab, Meta+a
+cate browser press Enter           # keys and shortcuts: Escape, Tab, Meta+a
 cate browser select 34 Germany     # an option's label or value
 cate browser check 5               # --no-checked to uncheck
-cate browser scroll down           # up, left, right; --target 12 scrolls an element, --pages 3 goes further
+cate browser scroll down           # --target 12 scrolls an element
 cate browser drag '[100,100]' '[300,200]'
 cate browser select-text 17 "word"
 cate browser upload 42 report.pdf  # see "Files"
-cate browser download /report.pdf  # a URL relative to the page, or the page itself
-cate browser downloads             # what the panel's pages saved, newest first
 cate browser dialog accept         # see "Dialogs"
+cate browser login                 # see "Signing in and signing up"
 
-# Logs
+# Logs and downloads
 cate browser console --level error # console messages and uncaught errors
 cate browser network --failed      # requests (--filter api/ narrows)
+cate browser download              # the page, or a URL relative to it; downloads lists them
 
 # The panel
 cate browser viewport mobile       # desktop, compact (the panel's size), custom --width --height
 cate browser resize 900 700        # the panel's size on its canvas
 ```
 
+The tab commands are under "Tabs".
+
 ## Snapshots and element ids
 
 A snapshot lists elements as `- role "name" [state, id=N]`, nested under
-their landmarks; states appear only when they tell you something (`checked`,
-`disabled`, `collapsed`, `focused`).
+their landmarks; states appear only when they tell you something
+(`checked`, `disabled`, `collapsed`, `focused`).
 
 A snapshot covers the whole page, not only what is on screen. `offscreen`
 marks elements outside the viewport: act on them by id anyway, since every
-action scrolls its element into view first. Use `cate browser scroll` only for
-content that is not in the snapshot yet, such as lazy-loaded lists, then take
-another snapshot. Screenshots and `[x,y]` points cover the viewport only:
-prefer ids.
+action scrolls its element into view first. Never ask the user to scroll for
+you. When the page is taller or wider than the viewport, the observation says
+so (`Viewport 800x600 at 0,0 of a 800x2680 page (2080px below)`); use
+`cate browser scroll` only for content that is not in the snapshot yet, such
+as lazy-loaded or virtualized lists, then snapshot again. Screenshots and
+`[x,y]` points cover the viewport only: prefer ids.
 
-Choose from a native dropdown with `cate browser select <id> <label>`.
+Choose from a native dropdown with `cate browser select <id> <label>`, never by
+clicking the combobox.
+
+Sites often repeat long menus and sidebars on every page before the content.
+Once you know the id of the part you want (usually `- main [id=N]`), print
+just that part with `cate browser snapshot <id>`; ids stay valid until the
+page navigates.
 
 Ids stay the same for an element while the page keeps its document; after a
-navigation, use the ids of a new snapshot. A long tree prints its first part
-and saves the whole tree to a file whose path it prints: search that file
-instead of printing it.
+navigation, use the ids of the new tree. A long tree (a big page after
+`goto`) prints its first part and saves the whole tree to a file whose path
+it prints: search that file instead of printing it.
 
-`--role` and `--name` find the element in the page as it is now: the role as
-the snapshot prints it, and the name matched as contained text in any case
-(`--exact` for the whole name, same case). They must match exactly one element
-to act on it; `cate browser find` prints the matches and acts on nothing.
+`--role` and `--name` find the element in a fresh snapshot: the role as the
+snapshot prints it (`button`, `link`, `textbox`, `checkbox`), and the name as
+the quoted text after it, matched as contained text in any case (`--exact`
+for the whole name, same case). They must match exactly one element: with
+several, the error lists them with their ids, so pick one or narrow with
+`--role` or `--exact`. `find` prints the matches and acts on nothing.
 
 ## How actions wait
 
-A click waits a few seconds (--timeout in ms) for its element to be visible,
-enabled and not covered; if something stays on top, the error names it. Actions print that the
-page took the input, not what changed: use `cate browser wait`, then
-`cate browser snapshot`.
+A click waits up to 5 seconds (`--timeout <ms>`) for its element to be
+visible, enabled and not covered; if something stays on top, the error names
+it (`covered by <div#consent> "Accept cookies"`). A `--role` and `--name` that
+matches nothing yet waits the same way. Actions print that the page took the
+input, not what changed: use `cate browser wait`, then `cate browser snapshot`
+(`--observation-id <id>` also prints what changed since that observation).
 
-Keys and text are real input: Enter submits forms. `cate browser fill`
-replaces a field's whole text; `cate browser type` inserts at the selection of
-the focused field.
-
-`cate browser press` with Meta+c or Meta+x keeps the text for your next
-Meta+v. It never reads or changes the person's clipboard.
+Keys and text are real input: Enter submits forms, and rich editors (Lexical,
+ProseMirror, Slate) see typing like a user's. `fill` replaces a field's whole
+text; `type` inserts at the selection of the focused field.
 
 ## Tabs
 
+Tabs have short handles in their panel: `t1`, `t2`, never reused. Commands
+act on the panel's active tab, the one it shows; `goto`, `back`, `forward`
+and `reload` change what that tab shows and never open or switch tabs.
+
 ```bash
-cate browser tab list                   # tabs of the target browser panel
-cate browser tab new https://example.com   # opens a tab and makes it active
-cate browser tab select t2
-cate browser tab close                  # the active tab, or: tab close t3
+cate browser tab list              # tabs of the target browser panel; * marks its active tab
+cate browser tab new https://example.com   # opens a tab and switches to it
+cate browser tab select t2         # switch the panel to t2
+cate browser tab close             # the active tab, or: tab close t3
 ```
 
-`cate browser goto`, `cate browser back`, `cate browser forward` and
-`cate browser reload` change what a tab shows and never open one. The person
-shares the panel and can switch, open and close tabs too. Close the tabs you
-opened when you are done, unless the person should keep them.
+Tab commands cover the target panel only; `cate panel list` finds others. The
+person shares the panel and can switch, open and close tabs too. Close the tabs
+you opened when you are done, unless the person should keep them.
 
 ## Files
 
-`cate browser upload <id> <file>` chooses files for a file input. The id can
-be the input (the snapshot marks it `file input`), its label, or the button
-that opens the file chooser. Several files work when the input takes several.
-If a click of yours opened a file chooser, answer it with
-`cate browser upload chooser <file>`. For a drop area with no chooser,
-`--drop` drops the files on the element.
+`upload <id> <file>...` chooses files for a file input. The id can be the
+input (the snapshot marks it `file input`), its label, or the button or
+drop area that opens the file chooser: Cate clicks it and answers the
+chooser. Several files work when the input takes several (`file input,
+multiple`). If a click of yours opened a file chooser, its result says so:
+answer it with `cate browser upload chooser <file>...`. For a drop area with
+no chooser, `--drop` drops the files on the element as a drag from the
+desktop would.
 
-Files must be inside the workspace; copy anything else into it first.
-
-A download lands in the Downloads folder of the computer that shows the page,
-up to 512 MB of it is also copied to the workspace. `cate browser downloads`
-prints the file's path when the workspace is on that computer.
+Files must be inside the workspace (its folder, worktrees or granted
+folders); copy anything else into the workspace first, for example into
+`.cate/tmp/`.
 
 ## Dialogs
 
-A page's `alert`, `confirm` or `prompt` blocks the page until it is answered:
-`cate browser dialog accept` (OK) or `cate browser dialog dismiss` (Cancel),
-with `--text` for a prompt's answer. The person sees the same dialog and may
-answer it first.
+A page's `alert`, `confirm` or `prompt` blocks the page until it is answered.
+The click that opened it says so: answer with `cate browser dialog accept` (OK)
+or `dismiss` (Cancel), `--text` for a prompt's answer. The person sees the same
+dialog and may answer it first.
 
-## Signing in
+## Signing in and signing up
 
-There is no command for saved logins. Ask the person to sign in; never ask
-them for a password.
+The password never reaches you, and neither command submits the form: do that
+yourself afterwards.
+
+- `cate browser login` fills the login saved for this site. `--user <name>`
+  picks one of several. When a site asks for the username first, run it again
+  on the password step.
+- `cate browser signup --user <name>` is for a new account: fill in the rest of
+  the form yourself, then run it to fill in and save a generated password.
+  `--password '<existing>'` uses that one instead. It refuses a username that
+  already has a saved login.
+
+Both are off (`browser-passwords-disabled`) unless the person turns on "Agents
+can use saved passwords" in Settings → Agents. When refused, or when no login
+is saved, ask the person to sign in; never ask them for a password.
 
 ## Console and network
 
-`cate browser console` prints the page's console messages and uncaught errors,
-`cate browser network` its requests (`--failed` for failures and 4xx/5xx,
-`--filter` by URL text). `--clear` forgets what was printed.
+`cate browser console` prints the page's console messages and uncaught
+errors, `cate browser network` its requests with their status (`--failed` for
+failures and 4xx/5xx, `--filter` by URL text, `--clear` to forget what was
+printed).
 
-## Screenshots
+## Screenshots and the panel
 
 Open the printed image path with your image-viewing tool; shell output cannot
 attach pixels to the model.
+
+Your actions never take the person's keyboard focus. `viewport` sets the page's
+size, `resize` the panel's on its canvas.

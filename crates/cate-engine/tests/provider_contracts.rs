@@ -25,6 +25,8 @@ mod prompt_context_capability;
 mod responses;
 #[path = "provider_contracts/resume.rs"]
 mod resume;
+#[path = "provider_contracts/send_now.rs"]
+mod send_now;
 
 use cate_engine::{AgentLaunchProfile, EngineConfig};
 use cate_model::{

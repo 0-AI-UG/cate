@@ -61,7 +61,7 @@ async fn installed_pi_delivers_a_queued_attachment_for_its_exact_turn() {
         let first_queued = peer.call::<agent_rpc::ChangeTerminalPrompt>(&TerminalPromptChange {
             terminal: target.clone(),
             expected_revision: queue.revision,
-            action: PromptAction::EnqueueWithFiles { text: WITHDRAWN_PROMPT.into(), files: vec![WITHDRAWN_FILE.into()] },
+            action: PromptAction::EnqueueWithFiles { text: WITHDRAWN_PROMPT.into(), files: vec![WITHDRAWN_FILE.into()], now: false },
         }).await;
         let [first_pending] = first_queued.prompts.as_slice() else {
             panic!("expected the first Pi attachment to wait behind the held response");
@@ -70,7 +70,7 @@ async fn installed_pi_delivers_a_queued_attachment_for_its_exact_turn() {
         let queued = peer.call::<agent_rpc::ChangeTerminalPrompt>(&TerminalPromptChange {
             terminal: target.clone(),
             expected_revision: first_queued.revision,
-            action: PromptAction::EnqueueWithFiles { text: model::QUEUED.prompt.into(), files: vec![FILE.into()] },
+            action: PromptAction::EnqueueWithFiles { text: model::QUEUED.prompt.into(), files: vec![FILE.into()], now: false },
         }).await;
         assert_eq!(queued.terminal, target);
         assert!(queued.revision > first_queued.revision);

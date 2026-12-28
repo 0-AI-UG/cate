@@ -34,7 +34,8 @@ pub(crate) struct LocalWorkspaceStart {
     pub shell: Option<std::sync::Arc<crate::RuntimeShell>>,
 }
 
-/// Connect first. Only missing/refusing runtimes need the selected signed engine
+/// Test entry: serves the folder with a runtime of its own, which the app
+/// never starts. Connect first. Only missing/refusing runtimes need the selected signed engine
 /// verified by a bounded worker before recovery creation or runtime start.
 /// An admitted worker retains probe ownership after cancellation.
 pub fn open_installed_local_workspace<S: LocalLaunchSlot + ?Sized>(
@@ -120,6 +121,13 @@ pub(crate) async fn open_installed_with_selection<S: LocalLaunchSlot + ?Sized>(
         }
         Err(error) if local_runtime_gone(&error) => {}
         Err(error) => return Err(error.into()),
+    }
+    if place.attached {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "The workspace's runtime just ended. Open it again.",
+        )
+        .into());
     }
     let installed = select.await?;
     paths.external_data_directory(installed.installation_root())?;
@@ -292,6 +300,8 @@ pub(crate) fn runtime_environment(
     }
 }
 
+/// Test entry, as `serve <folder>` is: the app never starts such a runtime.
+///
 /// Open caller-selected native storage and connect/start a local runtime using
 /// a caller-supplied trusted engine executable. This does not discover accounts,
 /// verify/install artifacts, infer client features, or grant workspace trust.
@@ -381,13 +391,15 @@ pub(crate) async fn attach_local_workspace(
         Some(stream) => negotiate(stream, &declaration).await?,
         None => dial_document(&place.address, declaration.clone(), Some(paths.workspace())).await?,
     };
-    LocalReconnectSession::adopt(
+    let mut client = LocalReconnectSession::adopt(
         session,
         WorkspaceEndpoint::Local(place.address.clone()),
         declaration,
         Control::new(connection, None),
         Some(paths.clone()),
-    )
+    )?;
+    place.follow(&mut client)?;
+    Ok(client)
 }
 
 pub(crate) async fn read_stop(paths: &WorkspacePaths) -> io::Result<Option<WorkspaceStopped>> {
@@ -477,11 +489,13 @@ fn adopt<S: LocalLaunchSlot + ?Sized>(
     connection: NegotiatedConnection<LocalClientStream>,
 ) -> Result<LocalReconnectSession, DocumentTransportError> {
     launched.check_endpoint(place.address.socket())?;
-    LocalReconnectSession::adopt(
+    let mut client = LocalReconnectSession::adopt(
         session,
         WorkspaceEndpoint::Local(place.address.clone()),
         declaration,
         Control::new(connection, None),
         Some(place.paths.clone()),
-    )
+    )?;
+    place.follow(&mut client)?;
+    Ok(client)
 }

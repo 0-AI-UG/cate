@@ -4948,8 +4948,7 @@ fn owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn() {
         assert!(matches!(
             caller_terminal::<api::SendAgentPrompt>(&mut other_process, &api::AgentPromptSend {
                 target_panel_id: "agent".into(),
-                prompt: "denied".into(),
-            }).await, Reply::Error(e) if e.code == RpcErrorCode::Unauthorized
+                prompt: "denied".into(), now: false }).await, Reply::Error(e) if e.code == RpcErrorCode::Unauthorized
         ));
         drop(other_process);
 
@@ -4987,6 +4986,7 @@ fn owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn() {
             expected_revision: desktop_revision,
             action: agent::PromptAction::Enqueue {
                 text: "first".into(),
+                now: false,
             },
         };
         let queued = caller_terminal::<agent::ChangePrompt>(&mut workspace_peer, &first).await;
@@ -5343,7 +5343,8 @@ fn owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn() {
                     session: session.clone(),
                     expected_revision: consumed.revision,
                     action: agent::PromptAction::Enqueue {
-                        text: "first line\nsecond line".into()
+                        text: "first line\nsecond line".into(),
+                        now: false
                     },
                 }
             )
@@ -5456,7 +5457,10 @@ async fn exercise_desktop_prompt_queue(
             let revision = queue.revision;
             let id = queue.prompts.first().map(|prompt| prompt.id);
             let action = match (text, id) {
-                (Some(text), None) => PromptAction::Enqueue { text: text.into() },
+                (Some(text), None) => PromptAction::Enqueue {
+                    text: text.into(),
+                    now: false,
+                },
                 (Some(text), Some(id)) => PromptAction::Edit {
                     id,
                     text: text.into(),
@@ -6849,6 +6853,7 @@ fn claude_conversation_follows_active_branch_and_invalidates_cursors_on_clear() 
                 expected_revision: revision,
                 action: agent::PromptAction::Enqueue {
                     text: "Hold while Claude clears its conversation".into(),
+                    now: false,
                 },
             },
         )

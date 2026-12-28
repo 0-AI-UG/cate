@@ -1,25 +1,32 @@
-use cate_model::{AgentProvider, AgentStep, agent_step_of_hook};
+use cate_model::{AgentProvider, AgentStep, AgentStepLog, agent_tool_uses};
 use serde_json::{Value, json};
 
 const CHECKOUT: &str = "/fixture/checkout";
 const RECEIVED_AT: &str = "2026-12-03T20:00:00Z";
+
+fn step_of(provider: AgentProvider, payload: &Value, checkout: Option<&str>) -> AgentStep {
+    let mut log = AgentStepLog::default();
+    let checkouts: Vec<&str> = checkout.into_iter().collect();
+    for used in agent_tool_uses(provider, payload) {
+        log.apply(used, RECEIVED_AT, &checkouts);
+    }
+    log.steps(None, usize::MAX).pop().unwrap()
+}
 
 #[test]
 fn a_patch_step_describes_each_touched_path_relative_to_the_checkout() {
     let patch = format!(
         "*** Begin Patch\n*** Update File: {CHECKOUT}/a.ts\n@@\n-a\n+b\n*** Add File: b.ts\n+c\n*** End Patch"
     );
-    let observed = agent_step_of_hook(
+    let observed = step_of(
         AgentProvider::Codex,
         &json!({
             "hook_event_name": "PostToolUse",
             "tool_name": "apply_patch",
             "tool_input": {"command": patch},
         }),
-        RECEIVED_AT.into(),
         Some(CHECKOUT),
-    )
-    .unwrap();
+    );
     assert_eq!(
         observed,
         AgentStep {
@@ -39,17 +46,15 @@ fn a_patch_step_describes_each_touched_path_relative_to_the_checkout() {
 }
 
 fn claude_subject(tool: &str, input: Value, checkout: Option<&str>) -> String {
-    agent_step_of_hook(
+    step_of(
         AgentProvider::ClaudeCode,
         &json!({
             "hook_event_name": "PostToolUse",
             "tool_name": tool,
             "tool_input": input,
         }),
-        RECEIVED_AT.into(),
         checkout,
     )
-    .unwrap()
     .subject
     .unwrap()
 }

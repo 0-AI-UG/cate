@@ -611,6 +611,7 @@ async fn the_native_prompt_observer_tracks_queue_and_withdrawal_without_the_tran
                     expected_revision: baseline.revision,
                     action: agent::PromptAction::Enqueue {
                         text: "next".into(),
+                        now: false,
                     },
                 })
                 .await;

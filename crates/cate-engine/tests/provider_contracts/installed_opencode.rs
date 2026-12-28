@@ -555,6 +555,7 @@ async fn continue_interactively(
             &before,
             PromptAction::Enqueue {
                 text: FOLLOW_UP.into(),
+                now: false,
             },
         )
         .await
@@ -566,6 +567,7 @@ async fn continue_interactively(
             &before,
             PromptAction::Enqueue {
                 text: "Withdraw this queued head.".into(),
+                now: false,
             },
         )
         .await;
@@ -579,6 +581,7 @@ async fn continue_interactively(
             &queued,
             PromptAction::Enqueue {
                 text: "Replace this queued draft.".into(),
+                now: false,
             },
         )
         .await;

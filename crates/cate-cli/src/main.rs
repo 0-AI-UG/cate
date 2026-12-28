@@ -836,8 +836,11 @@ fn commands() -> Command {
             api::ApiArguments::AgentSend => {
                 command = command
                     .override_usage(
-                        "cate agent send [--json] <PANEL> <PROMPT>...\n       cate agent send [--json] --panel <PANEL> <PROMPT>...",
+                        "cate agent send [--json] [--now] <PANEL> <PROMPT>...\n       cate agent send [--json] [--now] --panel <PANEL> <PROMPT>...",
                     )
+                    .arg(Arg::new("now").long("now").action(ArgAction::SetTrue).help(
+                        "Do not wait for the turn: interrupt what the agent does and send this next",
+                    ))
                     .arg(
                         Arg::new(api::AGENT_PANEL_ARG)
                             .long(api::AGENT_PANEL_ARG)
@@ -848,8 +851,7 @@ fn commands() -> Command {
                         Arg::new(api::TEXT_ARG)
                             .value_name("PANEL_OR_PROMPT")
                             .num_args(1..)
-                            .required(true)
-                            .trailing_var_arg(true),
+                            .required(true),
                     );
             }
             api::ApiArguments::NoteList
@@ -1178,6 +1180,18 @@ fn browser_tab_handle(value: &str) -> Result<u64, String> {
         .ok_or_else(|| format!("{value} is not a tab handle like t2"))
 }
 
+fn sent_note(state: api::PromptSent) -> &'static str {
+    match state {
+        api::PromptSent::Sent => "sent: the agent takes it now.",
+        api::PromptSent::Interrupting => {
+            "interrupting: what the agent does now is stopped, then it takes this."
+        }
+        api::PromptSent::Queued => {
+            "queued: the agent has NOT seen it. It runs as a turn of its own once the agent is done with what it does now. If it cannot wait, withdraw it and send it with --now, which interrupts the agent."
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let args = commands().get_matches();
     let (name, matches) = args.subcommand().expect("required command");
@@ -1405,6 +1419,7 @@ fn main() -> ExitCode {
             let request = api::AgentPromptSend {
                 target_panel_id,
                 prompt: words.collect::<Vec<_>>().join(" "),
+                now: args.get_flag("now"),
             };
             if !request.valid() {
                 eprintln!(
@@ -1781,6 +1796,11 @@ fn main() -> ExitCode {
             } else {
                 output.text();
             }
+            // Beside the result, so stdout stays the value a script takes:
+            // agents take a queued prompt for one that runs.
+            if let Output::AgentSent(receipt) = &output {
+                eprintln!("{}", sent_note(receipt.state));
+            }
             if output.success() {
                 ExitCode::SUCCESS
             } else {
@@ -1877,6 +1897,39 @@ fn shorten_hook(payload: &mut serde_json::Map<String, serde_json::Value>) {
             .is_some_and(|patch| patch.is_array())
     {
         response.remove("originalFile");
+    }
+    // A result too long to send is shown by its end.
+    if serde_json::to_vec(payload).is_ok_and(|bytes| bytes.len() > cate_protocol::MAX_CONTROL_BYTES)
+        && let Some(response) = payload.get_mut("tool_response")
+    {
+        keep_ends(response);
+    }
+}
+
+/// Cuts the long texts a result shows to their ends; other fields stay
+/// whole, so an input that is too large for another reason is still refused.
+fn keep_ends(response: &mut serde_json::Value) {
+    const MAX: usize = 4000;
+    let cut = |text: &mut String| {
+        if text.len() > MAX {
+            let mut start = text.len() - MAX;
+            while !text.is_char_boundary(start) {
+                start += 1;
+            }
+            text.drain(..start);
+        }
+    };
+    match response {
+        serde_json::Value::String(text) => cut(text),
+        serde_json::Value::Array(blocks) => blocks.iter_mut().for_each(keep_ends),
+        serde_json::Value::Object(fields) => {
+            for field in ["stdout", "stderr", "output", "content", "text"] {
+                if let Some(value) = fields.get_mut(field) {
+                    keep_ends(value);
+                }
+            }
+        }
+        _ => {}
     }
 }
 

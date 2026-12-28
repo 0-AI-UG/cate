@@ -233,6 +233,13 @@ impl RuntimeJob {
             .get(&self.id)
             .and_then(|entry| entry.child.as_ref().map(Child::id)))
     }
+    /// The job starts what serves `endpoint` from now on.
+    pub(crate) fn retarget(&self, endpoint: PathBuf) -> io::Result<()> {
+        self.with_entry(|entry| {
+            entry.endpoint = endpoint;
+            Ok(())
+        })
+    }
     fn with_entry<T>(&self, operation: impl FnOnce(&mut Entry) -> io::Result<T>) -> io::Result<T> {
         let mut state = self.shared.lock()?;
         if state.closing {

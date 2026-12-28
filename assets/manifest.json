@@ -1235,24 +1235,24 @@
     },
     {
       "path": "assets/skills/cate-cli/SKILL.md",
-      "sha256": "9460c4a53c4f109189f4b6dae4b6baf99563d934941ef2b63317d8b8f008abe3",
-      "source": "https://raw.githubusercontent.com/0-AI-UG/cate/52f4d860f14038fa38c9b416de255642c879ca3a/skills/cate-cli/SKILL.md",
+      "sha256": "f7958ebbaa0e230bb2ed808149f6280905e14a8087d4021b7a43597fcb9de765",
+      "source": "https://raw.githubusercontent.com/0-AI-UG/cate/4112f1d27791e60a9c9fdbf503c19851b779fc01/skills/cate-cli/SKILL.md",
       "license": "MIT",
       "license_file": "assets/licenses/cate-cli-MIT.txt",
       "license_sha256": "1e585acefe712004c775251ae0146fc72ac59fc776851b0bc227130f429d585c"
     },
     {
       "path": "assets/skills/cate-cli/references/agents.md",
-      "sha256": "7b860f52470e18009fac09970a8d5083bfc2afb9f0df4ce12f7fe14a12162211",
-      "source": "https://raw.githubusercontent.com/0-AI-UG/cate/c143198bf9aad27c7601acd91bf394477d4685a9/skills/cate-cli/references/agents.md",
+      "sha256": "abf2ecc3c6bd8638bdd537adef5ccd3b5494b523392ec61c7009bebeef65a094",
+      "source": "https://raw.githubusercontent.com/0-AI-UG/cate/2240c49aa8d0a1532a4e0a12f1422bea24866a1e/skills/cate-cli/references/agents.md",
       "license": "MIT",
       "license_file": "assets/licenses/cate-cli-MIT.txt",
       "license_sha256": "1e585acefe712004c775251ae0146fc72ac59fc776851b0bc227130f429d585c"
     },
     {
       "path": "assets/skills/cate-cli/references/browser.md",
-      "sha256": "77a2c0c4f18c80dbe6e2e277fbfeb5286001323edb76e5b55b8df2b6c78df94f",
-      "source": "https://raw.githubusercontent.com/0-AI-UG/cate/c143198bf9aad27c7601acd91bf394477d4685a9/skills/cate-cli/references/browser.md",
+      "sha256": "e9618ab177e71b581ce193444cd6c6bcd2ccd091de3bad1bb834bae1c9bfa658",
+      "source": "https://raw.githubusercontent.com/0-AI-UG/cate/c9cca4d57f50a2bdfc3754471523b5466cf2a1d3/skills/cate-cli/references/browser.md",
       "license": "MIT",
       "license_file": "assets/licenses/cate-cli-MIT.txt",
       "license_sha256": "1e585acefe712004c775251ae0146fc72ac59fc776851b0bc227130f429d585c"

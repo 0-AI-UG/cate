@@ -1,7 +1,6 @@
 //! The steps an agent chat shows: tool calls the agent's hooks reported,
 //! read the same way for every CLI (legacy `agentStep`).
 
-use super::AgentProvider;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -27,6 +26,8 @@ pub const MAX_STEP_TOOL_CHARS: usize = 64;
 pub const MAX_STEP_ID_BYTES: usize = 256;
 pub const MAX_STEP_DETAIL_CHARS: usize = 2000;
 pub const MAX_STEP_OUTPUT_CHARS: usize = 1200;
+/// The most of an unknown tool's input shown.
+const MAX_DETAIL_FIELD_CHARS: usize = 400;
 
 /// A tool call of the agent, from its start on, as its hooks reported it.
 /// Kept only in the runtime's memory.
@@ -259,7 +260,11 @@ const QUESTION_TOOLS: [&str; 3] = ["askuserquestion", "request_user_input", "que
 /// server's, an extension's) keeps its name.
 pub fn tool_name(name: &str) -> String {
     let own = name.trim();
-    let key = own.to_ascii_lowercase();
+    let mut key = own.to_ascii_lowercase();
+    // Codex puts the group before the name of a tool of one.
+    if let Some(rest) = key.strip_prefix("collaboration") {
+        key = rest.trim_start_matches(['.', '_']).to_owned();
+    }
     if QUESTION_TOOLS.contains(&key.as_str()) {
         return "Question".into();
     }
@@ -335,121 +340,148 @@ fn subject_of(input: &Value, checkouts: &[&str]) -> Option<String> {
     one_line(&text, MAX_STEP_SUBJECT_CHARS)
 }
 
-/// Whether the CLI marked the call failed, on its output or the payload
-/// itself (legacy `reportedToolCall`).
-fn marked_failed(payload: &Value, output: &Value) -> bool {
-    output["is_error"] == true
-        || output["success"] == false
-        || payload["success"] == false
-        || payload["error_type"]
-            .as_str()
-            .is_some_and(|kind| !kind.is_empty())
-        || matches!(
-            output["status"].as_str().or(payload["status"].as_str()),
-            Some("error" | "failed" | "declined")
-        )
+/// Whether a CLI's tool of this name runs a shell command.
+pub fn agent_tool_is_command(name: &str) -> bool {
+    tool_name(name) == "Bash"
 }
 
-/// The step a finished tool call hook reports, if this provider's hook is
-/// one. `at` is the runtime's clock; paths show relative to the checkout the
-/// hook names, else to `workspace`.
-pub fn agent_step_of_hook(
-    provider: AgentProvider,
-    payload: &Value,
-    at: String,
-    workspace: Option<&str>,
-) -> Option<AgentStep> {
-    let null = Value::Null;
-    // Each CLI's finished tool call, as its hook reports it (legacy
-    // `AgentHookSpec.toolCall`): name, input, output and failure.
-    let (name, input, output, failed) = match provider {
-        AgentProvider::ClaudeCode => {
-            // A call that failed has its own event.
-            let failed = match payload["hook_event_name"].as_str()? {
-                "PostToolUse" => false,
-                "PostToolUseFailure" => true,
-                _ => return None,
-            };
-            let name = payload["tool_name"].as_str()?;
-            (
-                name,
-                &payload["tool_input"],
-                &payload["tool_response"],
-                failed,
-            )
-        }
-        AgentProvider::Codex => {
-            (payload["hook_event_name"] == "PostToolUse").then_some(())?;
-            let name = payload["tool_name"].as_str()?;
-            (
-                name,
-                &payload["tool_input"],
-                &payload["tool_response"],
-                false,
-            )
-        }
-        AgentProvider::OpenCode => {
-            let part = &payload["part"];
-            let failed = match part["state"]["status"].as_str() {
-                Some("completed") => false,
-                Some("error") => true,
-                _ => return None,
-            };
-            (payload["type"] == "message.part.updated" && part["type"] == "tool").then_some(())?;
-            let name = part["tool"].as_str()?;
-            (name, &part["state"]["input"], &null, failed)
-        }
-        AgentProvider::Pi => {
-            (payload["type"] == "tool_execution_end" && payload["executed"] != false)
-                .then_some(())?;
-            let name = payload["toolName"].as_str()?;
-            (!name.trim().is_empty()).then_some(())?;
-            (name, &payload["input"], &null, payload["isError"] == true)
-        }
-    };
+/// What a call shows as, whatever became of it.
+pub(super) struct StepWords {
+    pub tool: String,
+    pub subject: Option<String>,
+    pub description: Option<String>,
+    pub detail: Option<String>,
+    pub file: Option<String>,
+}
+
+/// The words of a call of `name` with `input`; paths show relative to the
+/// first of `checkouts` they are in.
+pub(super) fn step_words(name: &str, input: &Value, checkouts: &[&str]) -> StepWords {
     let tool = tool_name(name);
-    // The checkout the hook ran in, then the workspace.
-    let checkouts: Vec<&str> = [&payload["cwd"], &payload["directory"]]
+    let patch = patch_files(input, checkouts).is_some();
+    let subject = subject_of(input, checkouts);
+    let command = ["command", "cmd"]
         .into_iter()
-        .chain(payload["workspace_roots"].as_array().into_iter().flatten())
-        .filter_map(Value::as_str)
-        .chain(workspace)
-        .collect();
-    let failed = failed || marked_failed(payload, output);
-    let id = super::agent_tool_call(provider, payload)
-        .and_then(|call| call.call_id)
-        .unwrap_or(name);
-    Some(AgentStep {
-        id: id.chars().take(MAX_STEP_ID_BYTES / 4).collect(),
-        state: if failed {
-            AgentStepState::Failed
-        } else {
-            AgentStepState::Done
-        },
-        background: false,
-        description: None,
-        detail: None,
-        output: None,
-        ended_at: Some(at.clone()),
-        file: preview_of(&tool, input, &checkouts),
+        .find_map(|field| match &input[field] {
+            Value::String(text) => Some(text.trim().to_owned()),
+            Value::Array(parts) => parts
+                .iter()
+                .map(Value::as_str)
+                .collect::<Option<Vec<_>>>()
+                .map(|parts| parts.join(" ")),
+            _ => None,
+        })
+        .filter(|command| !command.is_empty());
+    let description = command
+        .as_ref()
+        .filter(|_| !patch)
+        .and_then(|_| input["description"].as_str())
+        .and_then(|said| one_line(said, MAX_STEP_SUBJECT_CHARS));
+    // An edit's files name it, and its patch says nothing more.
+    let detail = (!patch)
+        .then(|| {
+            let task = (tool == "Agent")
+                .then(|| {
+                    ["prompt", "message", "task"]
+                        .into_iter()
+                        .find_map(|field| input[field].as_str())
+                })
+                .flatten()
+                .map(|task| task.trim().to_owned());
+            let fields = (subject.is_none()
+                && input.as_object().is_some_and(|input| !input.is_empty()))
+            .then(|| clipped(&input.to_string(), MAX_DETAIL_FIELD_CHARS));
+            command.or(task).or(fields)
+        })
+        .flatten()
+        .map(|whole| clipped(&plain(&whole), MAX_STEP_DETAIL_CHARS))
+        .filter(|whole| !whole.is_empty() && Some(whole) != subject.as_ref());
+    StepWords {
+        file: preview_of(&tool, input, checkouts),
         tool,
-        subject: subject_of(input, &checkouts),
-        at,
-    })
+        subject,
+        description,
+        detail,
+    }
+}
+
+/// The start of a long text.
+fn clipped(text: &str, max: usize) -> String {
+    match text.char_indices().nth(max) {
+        None => text.to_owned(),
+        Some(_) => {
+            let mut kept: String = text.chars().take(max - 1).collect();
+            kept.push('…');
+            kept
+        }
+    }
+}
+
+/// Text without terminal escapes and other control characters.
+fn plain(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\u{1b}' => match chars.next() {
+                // A control sequence ends in a letter or symbol.
+                Some('[') => {
+                    for c in chars.by_ref() {
+                        if ('@'..='~').contains(&c) {
+                            break;
+                        }
+                    }
+                }
+                // An operating system command ends in BEL or ESC \.
+                Some(']') => {
+                    while let Some(c) = chars.next() {
+                        if c == '\u{7}' || (c == '\u{1b}' && chars.next().is_some()) {
+                            break;
+                        }
+                    }
+                }
+                _ => {}
+            },
+            '\n' | '\t' => out.push(c),
+            '\r' => {
+                if chars.peek() != Some(&'\n') {
+                    out.push('\n');
+                }
+            }
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// A result as a chat shows it: its end, where the outcome is.
+pub(super) fn clipped_end(output: &str) -> Option<String> {
+    let text = plain(output);
+    let text = text.trim();
+    let chars = text.chars().count();
+    if chars <= MAX_STEP_OUTPUT_CHARS {
+        return (!text.is_empty()).then(|| text.to_owned());
+    }
+    let mut kept = String::from("…");
+    kept.extend(text.chars().skip(chars + 1 - MAX_STEP_OUTPUT_CHARS));
+    Some(kept)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::AgentProvider;
     use serde_json::json;
 
     fn step(provider: AgentProvider, payload: Value) -> Option<AgentStep> {
-        agent_step_of_hook(
-            provider,
-            &payload,
-            "2026-11-30T10:00:00.000Z".into(),
-            Some("/repo"),
-        )
+        let mut log = crate::AgentStepLog::default();
+        for used in crate::agent_tool_uses(provider, &payload) {
+            log.apply(used, "2026-11-30T10:00:00.000Z", &["/repo"]);
+        }
+        log.steps(None, usize::MAX)
+            .pop()
+            .filter(|step| step.state != AgentStepState::Running)
     }
 
     #[test]
@@ -493,9 +525,9 @@ mod tests {
         let post = json!({"hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_input": {}});
         assert_eq!(step(AgentProvider::Pi, post), None);
         let running = json!({"type": "message.part.updated",
-            "part": {"type": "tool", "tool": "bash", "state": {"status": "running", "input": {}}}});
+            "part": {"type": "tool", "tool": "bash", "callID": "c", "state": {"status": "running", "input": {}}}});
         assert_eq!(step(AgentProvider::OpenCode, running), None);
-        let skipped = json!({"type": "tool_execution_end", "toolName": "bash", "executed": false});
+        let skipped = json!({"type": "tool_execution_end", "toolCallId": "c", "toolName": "bash", "executed": false});
         assert_eq!(step(AgentProvider::Pi, skipped), None);
     }
 
@@ -511,7 +543,7 @@ mod tests {
             named(
                 AgentProvider::OpenCode,
                 json!({"type": "message.part.updated",
-                "sessionID": "ses_1", "part": {"type": "tool", "tool": "grep",
+                "sessionID": "ses_1", "part": {"type": "tool", "tool": "grep", "callID": "c",
                 "state": {"status": "completed", "input": {"pattern": "fn main"}}}})
             ),
             expect("Search", "fn main")
@@ -519,7 +551,7 @@ mod tests {
         assert_eq!(
             named(
                 AgentProvider::Pi,
-                json!({"type": "tool_execution_end",
+                json!({"type": "tool_execution_end", "toolCallId": "c",
                 "toolName": "read", "input": {"path": "Cargo.toml"}})
             ),
             expect("Read", "Cargo.toml")
@@ -590,17 +622,17 @@ mod tests {
         ));
         assert!(failed(
             AgentProvider::OpenCode,
-            json!({"type": "message.part.updated", "part": {"type": "tool", "tool": "bash",
+            json!({"type": "message.part.updated", "part": {"type": "tool", "tool": "bash", "callID": "c",
                    "state": {"status": "error", "input": {"command": "false"}}}})
         ));
         assert!(failed(
             AgentProvider::Pi,
-            json!({"type": "tool_execution_end", "toolName": "bash",
+            json!({"type": "tool_execution_end", "toolCallId": "c", "toolName": "bash",
                    "input": {"command": "false"}, "isError": true})
         ));
         let ok = step(
             AgentProvider::Pi,
-            json!({"type": "tool_execution_end", "toolName": "bash", "input": {}, "isError": false}),
+            json!({"type": "tool_execution_end", "toolCallId": "c", "toolName": "bash", "input": {}, "isError": false}),
         )
         .unwrap();
         assert!(ok.state == AgentStepState::Done);

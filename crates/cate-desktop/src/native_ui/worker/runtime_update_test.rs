@@ -200,17 +200,19 @@ async fn run() {
         Box::pin(actions)
     );
     result.unwrap();
-    for host in [&bootstrap.0, device.workspaces().host()] {
-        while host.tracked_jobs().unwrap() != 0 {
-            for event in host.step().await.unwrap() {
-                assert!(
-                    matches!(event, cate_desktop::RuntimeJobEvent::Exited { status, .. } if status.success())
-                );
-            }
+    // The replaced runtime ends; the daemon that took over runs on.
+    while bootstrap.0.tracked_jobs().unwrap() != 0 {
+        for event in bootstrap.0.step().await.unwrap() {
+            assert!(
+                matches!(event, cate_desktop::RuntimeJobEvent::Exited { status, .. } if status.success())
+            );
         }
     }
     assert!(bootstrap.0.finish_exit().await.unwrap().is_empty());
-    assert!(device.finish_exit().await.unwrap().is_empty());
+    for mut daemon in device.finish_exit().await.unwrap() {
+        daemon.kill().unwrap();
+        daemon.wait().unwrap();
+    }
 }
 
 async fn prompt(

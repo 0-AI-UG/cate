@@ -271,6 +271,7 @@ fn actual_agent_api_lists_only_agents_and_distinguishes_idle_shell_from_missing_
                 &api::AgentPromptSend {
                     target_panel_id: panel.into(),
                     prompt: "owned fixture prompt".into(),
+                    now: false,
                 },
             )
             .await;
