@@ -1454,7 +1454,10 @@ fn executable_restores_browser_tabs_and_rejects_stale_navigation_intents() {
                                 },
                                 target: PlacementTarget::window(WindowId::main()),
                             },
-                            edit(BrowserTabOperation::Open { url: None }),
+                            edit(BrowserTabOperation::Open {
+                                opener: None,
+                                url: None,
+                            }),
                             edit(BrowserTabOperation::SetPinned {
                                 tab: 2,
                                 pinned: true,

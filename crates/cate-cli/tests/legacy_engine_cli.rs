@@ -1139,6 +1139,7 @@ mod caller {
 
         let epoch = EpochId::new("cli-click-epoch").unwrap();
         let reply = BrowserDriveReply {
+            notices: Vec::new(),
             caller: SessionId {
                 epoch: epoch.clone(),
                 panel: PanelId::new("own-terminal").unwrap(),
@@ -1193,6 +1194,7 @@ mod caller {
 
         let epoch = EpochId::new("cli-page-output").unwrap();
         let reply = BrowserDriveReply {
+            notices: Vec::new(),
             caller: SessionId {
                 epoch: epoch.clone(),
                 panel: PanelId::new("own-terminal").unwrap(),
@@ -1245,6 +1247,7 @@ mod caller {
             action: BrowserEditAction::SelectTab { tab: 2 },
         };
         let reply = BrowserEditReply {
+            notices: Vec::new(),
             caller: SessionId {
                 epoch: epoch.clone(),
                 panel: PanelId::new("own-terminal").unwrap(),
@@ -1253,6 +1256,7 @@ mod caller {
             sequence: 11,
             focus: PresenceCursor { epoch, revision: 1 },
             outcome: BrowserEditOutcome::Applied {
+                closed: None,
                 panel: ApiPanel {
                     id: PanelId::new("browser-panel").unwrap(),
                     kind: PanelKind::Browser,
@@ -1262,6 +1266,7 @@ mod caller {
                 tab: 2,
                 active_tab: 2,
                 tabs: vec![BrowserTab {
+                    opener: None,
                     id: 2,
                     url: "https://example.test/".into(),
                     navigation: 9,
@@ -1461,6 +1466,7 @@ mod caller {
             },
         };
         let reply = BrowserDriveReply {
+            notices: Vec::new(),
             caller: SessionId {
                 epoch: epoch.clone(),
                 panel: PanelId::new("own-terminal").unwrap(),

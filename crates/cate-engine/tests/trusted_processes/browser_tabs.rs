@@ -53,6 +53,7 @@ fn browser_tab_listing_needs_browser_read_and_resolves_only_browser_panels() {
                     Operation::EditBrowser {
                         id: browser.clone(),
                         operation: BrowserTabOperation::Open {
+                            opener: None,
                             url: Some("https://example.com/docs".into()),
                         },
                     },

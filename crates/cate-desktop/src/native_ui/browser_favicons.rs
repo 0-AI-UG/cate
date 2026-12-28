@@ -393,6 +393,7 @@ mod tests {
     fn favicon_lookup_does_not_follow_a_different_tab_navigation_or_page() {
         let panel = PanelId::new("browser").unwrap();
         let mut tab = BrowserTab {
+            opener: None,
             id: 2,
             url: "https://example.test/view".into(),
             navigation: 3,

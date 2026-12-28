@@ -1251,7 +1251,7 @@
     },
     {
       "path": "assets/skills/cate-cli/references/browser.md",
-      "sha256": "a1b758251c803f11cf1474ae16efcc1be886913f4a4460df91c3890c3114db88",
+      "sha256": "3236e6afba60ca876634b945fcd0cdce9b3f6a84b23cb3d5b717fff12acc8d28",
       "source": "https://raw.githubusercontent.com/0-AI-UG/cate/c9cca4d57f50a2bdfc3754471523b5466cf2a1d3/skills/cate-cli/references/browser.md",
       "license": "MIT",
       "license_file": "assets/licenses/cate-cli-MIT.txt",

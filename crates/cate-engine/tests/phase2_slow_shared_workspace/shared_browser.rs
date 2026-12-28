@@ -57,6 +57,7 @@ async fn share_browser_tab_edits(delay_second_client: bool) {
     submit(
         &mut workspace.a,
         edit(BrowserTabOperation::Open {
+            opener: None,
             url: Some(second.into()),
         }),
     );

@@ -420,6 +420,7 @@ fn a_new_active_tab_accepts_a_click_only_after_its_own_first_frame() {
         Operation::EditBrowser {
             id: first.panel.clone(),
             operation: BrowserTabOperation::Open {
+                opener: None,
                 url: Some(second_url.into()),
             },
         },
@@ -631,6 +632,7 @@ async fn confirmed_browser_views_admit_only_their_shown_web_tab() {
                 Operation::EditBrowser {
                     id: panel_id.clone(),
                     operation: BrowserTabOperation::Open {
+                        opener: None,
                         url: Some(peer_url.into()),
                     },
                 },

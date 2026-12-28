@@ -3214,6 +3214,7 @@ mod tests {
 
         let mut state = BrowserPanelState::from_panel(&panel).unwrap();
         state.tabs.push(BrowserTab {
+            opener: None,
             id: original.tab,
             url: source_url.into(),
             navigation: original.navigation,
@@ -3432,6 +3433,7 @@ mod tests {
         };
         let mut state = BrowserPanelState::from_panel(&panel).unwrap();
         state.tabs.push(BrowserTab {
+            opener: None,
             id: 2,
             url: "http://localhost:8080/frame".into(),
             navigation: 7,

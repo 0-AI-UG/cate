@@ -180,6 +180,7 @@ fn a_caller_can_reselect_the_web_tab_after_the_owner_opens_passwords() {
                     Operation::EditBrowser {
                         id: browser.clone(),
                         operation: BrowserTabOperation::Open {
+                            opener: None,
                             url: Some(passwords.into()),
                         },
                     },

@@ -512,6 +512,7 @@ impl WorkspaceCanvas {
             let open = Operation::EditBrowser {
                 id: browser.clone(),
                 operation: BrowserTabOperation::Open {
+                    opener: None,
                     url: Some(page.clone()),
                 },
             };

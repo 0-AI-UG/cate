@@ -17,9 +17,10 @@ use crate::native_ui::{
     },
 };
 use cate_model::{
-    BROWSER_DEFINITION, BROWSER_NEW_TAB_URL, BrowserPanelState, BrowserTabOperation,
-    BrowserViewport, Document, EpochId, MAX_BROWSER_TABS, MAX_BROWSER_VIEWPORT_SIDE, NodeId,
-    Operation, PanelClaim, PanelId, PanelKind, PanelOpen, Placement, WindowId,
+    BROWSER_DEFINITION, BROWSER_NEW_TAB_URL, BrowserPanelState, BrowserTabOpener,
+    BrowserTabOperation, BrowserViewport, Document, EpochId, MAX_BROWSER_TABS,
+    MAX_BROWSER_VIEWPORT_SIDE, NodeId, Operation, PanelClaim, PanelId, PanelKind, PanelOpen,
+    Placement, WindowId,
 };
 use cate_protocol::browser_host::{
     MAX_PAGE_SCROLL_DELTA, OpenedPage, PageHistoryDirection, PageHistoryState, PageKey,
@@ -1991,7 +1992,7 @@ impl WorkspaceCanvas {
                 MenuRow::new(id, label, move |_, _, cx| {
                     let url = url.map(Into::into);
                     edit(
-                        BrowserTabOperation::Open { url },
+                        BrowserTabOperation::Open { opener: None, url },
                         |state, _| state.tabs.len() < MAX_BROWSER_TABS,
                         cx,
                     );
@@ -2470,7 +2471,7 @@ impl WorkspaceCanvas {
             let sent = self.submit_browser_with_page(
                 Operation::EditBrowser {
                     id: browser.clone(),
-                    operation: BrowserTabOperation::Open { url },
+                    operation: BrowserTabOperation::Open { opener: None, url },
                 },
                 source,
             );
@@ -2539,7 +2540,7 @@ impl WorkspaceCanvas {
     }
 
     fn edit_browser(&mut self, panel: PanelId, operation: BrowserTabOperation) {
-        if let BrowserTabOperation::Open { url: None } = &operation {
+        if let BrowserTabOperation::Open { url: None, .. } = &operation {
             self.browser_chrome.open_focus = Some(panel.clone());
         }
         if let BrowserTabOperation::Navigate { .. } = &operation {
@@ -2567,6 +2568,7 @@ impl WorkspaceCanvas {
                 id: opener.panel.clone(),
                 operation: BrowserTabOperation::Open {
                     url: Some(page.url),
+                    opener: Some(BrowserTabOpener::Page(opener.tab)),
                 },
             },
             Some(BrowserPageSource::Opened(page.id)),
@@ -3176,7 +3178,10 @@ mod browser_tests {
             &mut document,
             Operation::EditBrowser {
                 id: panel.clone(),
-                operation: BrowserTabOperation::Open { url: None },
+                operation: BrowserTabOperation::Open {
+                    opener: None,
+                    url: None,
+                },
             },
         );
         reconcile_selection(&document, &mut selection);
@@ -3194,7 +3199,10 @@ mod browser_tests {
             &mut document,
             Operation::EditBrowser {
                 id: panel.clone(),
-                operation: BrowserTabOperation::Open { url: None },
+                operation: BrowserTabOperation::Open {
+                    opener: None,
+                    url: None,
+                },
             },
         );
         apply(

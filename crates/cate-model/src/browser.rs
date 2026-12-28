@@ -1,4 +1,4 @@
-use crate::{DocumentError, EpochId, Panel, PanelKind};
+use crate::{DocumentError, EpochId, Panel, PanelId, PanelKind};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -23,6 +23,18 @@ pub struct BrowserTab {
     pub pinned: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    /// Who opened the tab; none for the person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opener: Option<BrowserTabOpener>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub enum BrowserTabOpener {
+    /// An agent, by the panel it calls from.
+    Caller(PanelId),
+    /// A popup of the page in this tab.
+    Page(u64),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -140,6 +152,12 @@ pub struct BrowserTitleLease {
 pub enum BrowserTabOperation {
     Open {
         url: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        opener: Option<BrowserTabOpener>,
+    },
+    /// Closes every tab this agent opened.
+    CloseOpenedBy {
+        caller: PanelId,
     },
     Select {
         tab: u64,
@@ -203,6 +221,7 @@ impl BrowserPanelState {
     fn initial(url: String) -> Self {
         Self {
             tabs: vec![BrowserTab {
+                opener: None,
                 id: 1,
                 url,
                 navigation: 0,
@@ -253,22 +272,27 @@ impl BrowserPanelState {
     ) -> Result<(), DocumentError> {
         let mut state = Self::from_panel(panel)?;
         match operation {
-            BrowserTabOperation::Open { url } => {
-                state.open(url.as_deref().unwrap_or(BROWSER_NEW_TAB_URL))?;
+            BrowserTabOperation::Open { url, opener } => {
+                let url = url.as_deref().unwrap_or(BROWSER_NEW_TAB_URL);
+                state.open(url, opener.clone())?;
+            }
+            BrowserTabOperation::CloseOpenedBy { caller } => {
+                let opener = Some(BrowserTabOpener::Caller(caller.clone()));
+                let theirs: Vec<u64> = state
+                    .tabs
+                    .iter()
+                    .filter(|tab| tab.opener == opener)
+                    .map(|tab| tab.id)
+                    .collect();
+                for tab in theirs {
+                    state.close(tab)?;
+                }
             }
             BrowserTabOperation::Select { tab } => {
                 state.tab_index(*tab)?;
                 state.active_tab = *tab;
             }
-            BrowserTabOperation::Close { tab } => {
-                let index = state.tab_index(*tab)?;
-                state.tabs.remove(index);
-                if state.tabs.is_empty() {
-                    state.open(BROWSER_NEW_TAB_URL)?;
-                } else if state.active_tab == *tab {
-                    state.active_tab = state.tabs[index.min(state.tabs.len() - 1)].id;
-                }
-            }
+            BrowserTabOperation::Close { tab } => state.close(*tab)?,
             BrowserTabOperation::Navigate {
                 tab,
                 expected_navigation,
@@ -347,7 +371,18 @@ impl BrowserPanelState {
         Ok(tab)
     }
 
-    fn open(&mut self, url: &str) -> Result<(), DocumentError> {
+    fn close(&mut self, tab: u64) -> Result<(), DocumentError> {
+        let index = self.tab_index(tab)?;
+        self.tabs.remove(index);
+        if self.tabs.is_empty() {
+            self.open(BROWSER_NEW_TAB_URL, None)?;
+        } else if self.active_tab == tab {
+            self.active_tab = self.tabs[index.min(self.tabs.len() - 1)].id;
+        }
+        Ok(())
+    }
+
+    fn open(&mut self, url: &str, opener: Option<BrowserTabOpener>) -> Result<(), DocumentError> {
         if self.tabs.len() == MAX_BROWSER_TABS || !valid_url(url) {
             return Err(invalid("invalid browser URL or tab limit reached"));
         }
@@ -362,6 +397,7 @@ impl BrowserPanelState {
             navigation: 0,
             pinned: false,
             title: None,
+            opener,
         });
         self.active_tab = id;
         Ok(())

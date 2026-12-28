@@ -176,7 +176,10 @@ fn exact_browser_open_reports_its_allocated_tab_after_a_peer_opens_the_same_addr
     let mut client = DocumentProjection::new(ClientId::new("me").unwrap(), initial).unwrap();
     let open = batch(Operation::EditBrowser {
         id: panel.clone(),
-        operation: BrowserTabOperation::Open { url: None },
+        operation: BrowserTabOperation::Open {
+            opener: None,
+            url: None,
+        },
     });
     let edit = client.submit(open.clone()).unwrap();
     let peer = |sequence, counter| DocumentEvent::Applied {

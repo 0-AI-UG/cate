@@ -4,8 +4,8 @@
 //! driving client's work, so the reply reports navigation intent only.
 use super::{CallerService, auth_error, error};
 use cate_model::{
-    Batch, BrowserPanelState, BrowserTabOperation, Document, MAX_BROWSER_TABS, Operation, PanelId,
-    node_minimum,
+    Batch, BrowserPanelState, BrowserTabOpener, BrowserTabOperation, Document, MAX_BROWSER_TABS,
+    Operation, PanelId, node_minimum,
 };
 use cate_protocol::{
     DocumentCommandError as CommandError, Reply, RpcErrorCode, RpcMethod, external_api as api,
@@ -23,7 +23,9 @@ impl CallerService {
             api::BrowserEditAction::Goto { .. } => api::BROWSER_GOTO,
             api::BrowserEditAction::OpenTab { .. } => api::BROWSER_OPEN_TAB,
             api::BrowserEditAction::SelectTab { .. } => api::BROWSER_SELECT_TAB,
-            api::BrowserEditAction::CloseTab { .. } => api::BROWSER_CLOSE_TAB,
+            api::BrowserEditAction::CloseTab { .. } | api::BrowserEditAction::CloseOwnTabs => {
+                api::BROWSER_CLOSE_TAB
+            }
             api::BrowserEditAction::SetViewport { .. } => api::BROWSER_VIEWPORT,
             api::BrowserEditAction::Resize { .. } => api::BROWSER_RESIZE,
         };
@@ -45,6 +47,7 @@ impl CallerService {
             sequence,
             focus: focus.cursor.clone(),
             outcome,
+            notices: Vec::new(),
         };
         let (panel, source) = match api::resolve_panel(
             &document.document,
@@ -76,26 +79,28 @@ impl CallerService {
                 .await
             {
                 Ok(Ok(sequence)) => {
-                    return encode(
-                        &request,
-                        reply(
-                            sequence,
-                            api::BrowserEditOutcome::Applied {
-                                panel,
-                                source,
-                                tab: resolved.active_tab,
-                                active_tab: resolved.active_tab,
-                                tabs: resolved.tabs,
-                            },
-                        ),
+                    let caller = &state.cursor.caller.panel;
+                    let news = self.tab_news(caller, &panel.id, &resolved, &resolved, false);
+                    let mut reply = reply(
+                        sequence,
+                        api::BrowserEditOutcome::Applied {
+                            panel,
+                            source,
+                            tab: resolved.active_tab,
+                            active_tab: resolved.active_tab,
+                            tabs: resolved.tabs,
+                            closed: None,
+                        },
                     );
+                    reply.notices = news;
+                    return encode(&request, reply);
                 }
                 Ok(Err(reason)) => api::BrowserEditOutcome::Refused { panel, reason },
                 Err(_) => return error(RpcErrorCode::Gone),
             };
             return encode(&request, reply(document.sequence, outcome));
         }
-        let planned = match plan(&resolved, &request.action) {
+        let planned = match plan(&resolved, &request.action, &state.cursor.caller.panel) {
             Ok(planned) => planned,
             Err(reason) => {
                 return encode(
@@ -109,6 +114,7 @@ impl CallerService {
         };
         let id = panel.id.clone();
         let operation = planned.clone();
+        let found = resolved.clone();
         let edited = self
             .document
             .edit_browser_as_caller(Box::new(move |current| {
@@ -146,22 +152,32 @@ impl CallerService {
             BrowserTabOperation::Navigate { tab, .. }
             | BrowserTabOperation::Select { tab }
             | BrowserTabOperation::Close { tab } => tab,
-            BrowserTabOperation::SetViewport { .. } => stored.active_tab,
+            BrowserTabOperation::SetViewport { .. } | BrowserTabOperation::CloseOpenedBy { .. } => {
+                stored.active_tab
+            }
             _ => return error(RpcErrorCode::Internal),
         };
-        encode(
-            &request,
-            reply(
-                sequence,
-                api::BrowserEditOutcome::Applied {
-                    panel,
-                    source,
-                    tab,
-                    active_tab: stored.active_tab,
-                    tabs: stored.tabs,
-                },
-            ),
-        )
+        let closed = matches!(request.action, api::BrowserEditAction::CloseOwnTabs).then(|| {
+            let gone = |tab: &u64| stored.tabs.iter().all(|kept| kept.id != *tab);
+            found.tabs.iter().map(|tab| tab.id).filter(gone).collect()
+        });
+        // `goto` is not a tab command: a popup meanwhile is news.
+        let tab_command = !matches!(request.action, api::BrowserEditAction::Goto { .. });
+        let caller = &state.cursor.caller.panel;
+        let news = self.tab_news(caller, &panel.id, &found, &stored, tab_command);
+        let mut reply = reply(
+            sequence,
+            api::BrowserEditOutcome::Applied {
+                panel,
+                source,
+                tab,
+                active_tab: stored.active_tab,
+                tabs: stored.tabs,
+                closed,
+            },
+        );
+        reply.notices = news;
+        encode(&request, reply)
     }
 }
 
@@ -205,6 +221,7 @@ impl CallerService {
 fn plan(
     state: &BrowserPanelState,
     action: &api::BrowserEditAction,
+    caller: &PanelId,
 ) -> Result<BrowserTabOperation, api::BrowserEditRefusal> {
     let existing = |tab: u64| {
         state
@@ -226,13 +243,19 @@ fn plan(
             if state.tabs.len() >= MAX_BROWSER_TABS {
                 return Err(api::BrowserEditRefusal::TabLimit);
             }
-            BrowserTabOperation::Open { url: url.clone() }
+            BrowserTabOperation::Open {
+                url: url.clone(),
+                opener: Some(BrowserTabOpener::Caller(caller.clone())),
+            }
         }
         api::BrowserEditAction::SelectTab { tab } => BrowserTabOperation::Select {
             tab: existing(*tab)?.id,
         },
         api::BrowserEditAction::CloseTab { tab } => BrowserTabOperation::Close {
             tab: existing(tab.unwrap_or(state.active_tab))?.id,
+        },
+        api::BrowserEditAction::CloseOwnTabs => BrowserTabOperation::CloseOpenedBy {
+            caller: caller.clone(),
         },
         api::BrowserEditAction::SetViewport { viewport } => BrowserTabOperation::SetViewport {
             expected: state.viewport,

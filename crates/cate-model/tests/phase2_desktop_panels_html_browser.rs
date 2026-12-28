@@ -62,6 +62,7 @@ fn browser_tab_open_keeps_escaped_web_paths_and_rejects_device_file_urls() {
     let open = |url: &str| Operation::EditBrowser {
         id: browser.clone(),
         operation: BrowserTabOperation::Open {
+            opener: None,
             url: Some(url.into()),
         },
     };

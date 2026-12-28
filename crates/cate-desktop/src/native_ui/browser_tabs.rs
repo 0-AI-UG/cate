@@ -481,7 +481,10 @@ pub(super) fn render<T: 'static>(
                         .h(ui_px(TAB_HEIGHT))
                         .w(ui_px(PINNED_TAB_WIDTH))
                         .disabled(!writable || state.tabs.len() >= MAX_BROWSER_TABS),
-                    BrowserTabsAction::Edit(BrowserTabOperation::Open { url: None }),
+                    BrowserTabsAction::Edit(BrowserTabOperation::Open {
+                        opener: None,
+                        url: None,
+                    }),
                 )),
         })
         .when_some(active, |view, tab| {
@@ -854,6 +857,7 @@ mod tests {
         };
         let mut state = BrowserPanelState::from_panel(&panel).unwrap();
         state.tabs.push(BrowserTab {
+            opener: None,
             id: 2,
             url: "https://example.test/path".into(),
             navigation: 0,

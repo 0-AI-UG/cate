@@ -34,7 +34,10 @@ fn a_panels_open_intent_is_consumed_once_without_changing_the_other_panel_or_cam
     };
     let open = |id: &PanelId| Operation::EditBrowser {
         id: id.clone(),
-        operation: BrowserTabOperation::Open { url: None },
+        operation: BrowserTabOperation::Open {
+            opener: None,
+            url: None,
+        },
     };
     document
         .apply_batch(

@@ -78,6 +78,7 @@ impl CallerService {
             sequence: document.sequence,
             focus: focus.cursor.clone(),
             outcome,
+            notices: Vec::new(),
         };
         let (panel, source) = match api::resolve_panel(
             &document.document,
@@ -159,28 +160,35 @@ impl CallerService {
             };
             tab = current;
         };
-        encode(
-            &request,
-            reply(match outcome {
-                Ok(PageOperationResult::Done { result }) => api::BrowserDriveOutcome::Done {
-                    panel,
-                    source,
-                    tab: tab.id,
-                    navigation: tab.navigation,
-                    result,
-                },
-                Ok(PageOperationResult::Failed { message }) => api::BrowserDriveOutcome::Failed {
-                    panel,
-                    tab: tab.id,
-                    message,
-                },
-                Err(reason) => api::BrowserDriveOutcome::Refused {
-                    panel,
-                    tab: tab.id,
-                    reason,
-                },
-            }),
-        )
+        // What the operation did to the tabs, such as a popup, is news.
+        let after = self.document.snapshot().await.ok().and_then(|document| {
+            let stored = document.document.panels.get(&panel.id)?;
+            BrowserPanelState::from_panel(stored).ok()
+        });
+        let caller = &state.cursor.caller.panel;
+        let after = after.as_ref().unwrap_or(&tabs);
+        let news = self.tab_news(caller, &panel.id, &tabs, after, false);
+        let mut reply = reply(match outcome {
+            Ok(PageOperationResult::Done { result }) => api::BrowserDriveOutcome::Done {
+                panel,
+                source,
+                tab: tab.id,
+                navigation: tab.navigation,
+                result,
+            },
+            Ok(PageOperationResult::Failed { message }) => api::BrowserDriveOutcome::Failed {
+                panel,
+                tab: tab.id,
+                message,
+            },
+            Err(reason) => api::BrowserDriveOutcome::Refused {
+                panel,
+                tab: tab.id,
+                reason,
+            },
+        });
+        reply.notices = news;
+        encode(&request, reply)
     }
 }
 

@@ -349,10 +349,16 @@ impl PageWork {
         let watched = Arc::clone(&self.driven.as_ref()?.watched);
         let (demand, id, task) = self.operation_job(source, launch, generation)?;
         let task = async move {
+            let started = Instant::now();
             let outcome = task.await?;
-            Ok(match watched.taken() {
-                true => JobOutcome::Answered(id, preempted()),
-                false => outcome,
+            Ok(match outcome {
+                _ if watched.taken() => JobOutcome::Answered(id, preempted()),
+                JobOutcome::Driven(id, PageScrollOutcome::Busy, _)
+                    if started.elapsed() >= UNRESPONSIVE_AFTER =>
+                {
+                    JobOutcome::Answered(id, super::semantic::failed(UNRESPONSIVE))
+                }
+                outcome => outcome,
             })
         };
         Some((demand, id, Box::pin(task)))
@@ -471,6 +477,11 @@ impl PageWork {
         Some((driven.demand, driven.id, Box::pin(task)))
     }
 }
+
+/// The host gives a page's script this long; a page busy for longer is stuck.
+const UNRESPONSIVE_AFTER: Duration = Duration::from_secs(4);
+const UNRESPONSIVE: &str = "browser-page-unresponsive: The page stopped responding (a script \
+    keeps it busy). Wait and retry, or restart it: cate browser reload.";
 
 pub(super) type ScheduledInput =
     std::pin::Pin<Box<dyn Future<Output = io::Result<JobOutcome>> + Send>>;
