@@ -1,5 +1,8 @@
+use cate_desktop::{DocumentTransportError, LocalReconnectSession};
 use cate_foundation::ConfinedDirectory;
-use cate_protocol::file_rpc::{FilePath, MAX_FILE_READ_BYTES};
+use cate_protocol::file_rpc::{
+    CreateEntryRequest, ENTRY_OCCUPIED, FilePath, FileSourcePage, MAX_FILE_READ_BYTES,
+};
 use std::{
     fs, io,
     os::unix::ffi::OsStrExt,
@@ -8,6 +11,42 @@ use std::{
 
 pub(super) const DEFAULT_DROP_PARENT: &str = ".cate/tmp";
 pub(super) const MAX_DROP_FILES: usize = 16;
+
+/// Other names of one dropped file before giving up.
+const DROP_NAMES: u32 = 100;
+
+/// Copies a dropped file into `parent` under its own name, else the next free
+/// one (`shot (2).png`), as Electron names a copy.
+pub(super) async fn import_free_name(
+    client: &mut LocalReconnectSession,
+    parent: &FilePath,
+    name: &FilePath,
+    bytes: Vec<u8>,
+    observed: Option<FileSourcePage>,
+) -> Result<FilePath, DocumentTransportError> {
+    for number in 1..DROP_NAMES {
+        let destination = CreateEntryRequest {
+            parent: parent.clone(),
+            name: name.numbered(number),
+        };
+        match client
+            .import_workspace_file(destination, bytes.clone(), observed)
+            .await
+        {
+            Err(DocumentTransportError::Controller(
+                cate_client::DocumentConnectionIssue::Remote(error),
+            )) if error.message == ENTRY_OCCUPIED => {}
+            other => return other,
+        }
+    }
+    let destination = CreateEntryRequest {
+        parent: parent.clone(),
+        name: name.numbered(DROP_NAMES),
+    };
+    client
+        .import_workspace_file(destination, bytes, observed)
+        .await
+}
 
 /// Capture one explicitly dropped local file before offering its bytes to the runtime.
 pub(super) async fn capture(path: PathBuf) -> io::Result<(FilePath, Vec<u8>)> {

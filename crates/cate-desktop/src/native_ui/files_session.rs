@@ -2127,19 +2127,16 @@ pub(super) async fn import_dropped(
         };
         let imported = match captured {
             Ok(_) if !connected(client) => Err(DISCONNECTED.into()),
-            Ok((name, bytes)) => client
-                .import_workspace_file(
-                    CreateEntryRequest {
-                        parent: parent.clone(),
-                        name,
-                    },
-                    bytes,
-                    observed,
-                )
-                .await
-                .map_err(|error| {
-                    entry_action_error(error, "Could not confirm an import. Check the destination.")
-                }),
+            Ok((name, bytes)) => {
+                file_drop::import_free_name(client, &parent, &name, bytes, observed)
+                    .await
+                    .map_err(|error| {
+                        entry_action_error(
+                            error,
+                            "Could not confirm an import. Check the destination.",
+                        )
+                    })
+            }
             Err(error) => Err(error),
         };
         match imported {

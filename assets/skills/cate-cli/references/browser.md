@@ -39,7 +39,7 @@ cate browser reload
 # Reading the page
 cate browser snapshot              # accessibility tree with element ids (--screenshot adds an image)
 cate browser snapshot 84           # only element 84 and what is inside it (the main landmark, say)
-cate browser screenshot            # saves an image and prints its path
+cate browser screenshot            # saves an image in .cate/tmp and prints its path
 cate browser find --role link      # only the matching elements, with their ids
 cate browser attr 42 href
 cate browser wait --text "Saved"

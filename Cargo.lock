@@ -694,6 +694,7 @@ dependencies = [
 name = "cate-cli"
 version = "2.1.0"
 dependencies = [
+ "base64",
  "cate-foundation",
  "cate-model",
  "cate-protocol",

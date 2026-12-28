@@ -336,7 +336,10 @@ fn read_error(failure: io::Error) -> Reply {
 fn create_entry_error(failure: io::Error) -> Reply {
     let (code, message) = match failure.kind() {
         io::ErrorKind::InvalidInput => (RpcErrorCode::InvalidRequest, "invalid entry destination"),
-        io::ErrorKind::AlreadyExists => (RpcErrorCode::Conflict, "entry destination occupied"),
+        io::ErrorKind::AlreadyExists => (
+            RpcErrorCode::Conflict,
+            cate_protocol::file_rpc::ENTRY_OCCUPIED,
+        ),
         io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => {
             (RpcErrorCode::Gone, "parent directory unavailable")
         }

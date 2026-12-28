@@ -10,6 +10,7 @@ mod browser_edit;
 mod canvas;
 mod editor_open;
 mod panels;
+mod store_output;
 mod terminal_read;
 
 #[derive(Clone)]
@@ -876,6 +877,7 @@ impl RpcService for CallerService {
             }
             api::Call::BrowserEdit(request) => self.edit_browser(request).await,
             api::Call::BrowserDrive(request) => self.drive_browser(request).await,
+            api::Call::StoreOutput(request) => self.store_output(request).await,
             api::Call::BrowserTabs(request) => {
                 if !request.valid() {
                     return error(RpcErrorCode::InvalidRequest);

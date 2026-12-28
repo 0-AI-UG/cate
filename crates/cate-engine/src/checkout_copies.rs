@@ -1,11 +1,12 @@
 //! Copies Cate puts among a checkout's temporary files, so that an agent and a
-//! file panel read them: what a phone attaches to a prompt, and a file from
-//! outside that a chat opens (Electron's `storeOnce`). A copy keeps its name,
+//! file panel read them: what a phone attaches to a prompt, a file from
+//! outside that a chat opens, and what the `cate` command cannot print (Electron's `storeOnce`). A copy keeps its name,
 //! `shot (2).png` beside another `shot.png`, and the same bytes under one name
 //! are kept once. Like drops, copies stay until a person removes them.
 
 use crate::repository::worktrees::start::ignore_cate_folder;
 use cate_foundation::{ConfinedFileWriter, sha256_hex};
+use cate_model::FilePath;
 use cate_protocol::{RpcError, RpcErrorCode, file_rpc::MAX_AGENT_IMAGE_BYTES};
 use std::{io, path::Path};
 
@@ -45,17 +46,6 @@ fn clean(name: &str) -> String {
     }
 }
 
-/// `name`, then `name (2)` and so on, before its ending.
-fn numbered(name: &str, number: u32) -> String {
-    if number == 1 {
-        return name.into();
-    }
-    match name.rfind('.').filter(|dot| *dot > 0) {
-        Some(dot) => format!("{} ({number}){}", &name[..dot], &name[dot..]),
-        None => format!("{name} ({number})"),
-    }
-}
-
 /// Keeps `bytes` once below the checkout and says where. No link is followed
 /// and no other file replaced. Blocking.
 pub(crate) fn keep(checkout: &Path, name: &str, bytes: &[u8]) -> Result<String, RpcError> {
@@ -79,10 +69,13 @@ pub(crate) fn keep(checkout: &Path, name: &str, bytes: &[u8]) -> Result<String, 
             ));
         }
     }
-    let name = clean(name);
+    let name = FilePath::Utf8(clean(name));
     let wanted = sha256_hex(bytes);
     for number in 1..=NAMES {
-        let target = Path::new(FOLDER).join(numbered(&name, number));
+        let FilePath::Utf8(numbered) = name.numbered(number) else {
+            unreachable!("a UTF-8 name stays one")
+        };
+        let target = Path::new(FOLDER).join(numbered);
         match writer.read_unaliased(&target, MAX_BYTES) {
             Ok(found) if sha256_hex(&found) == wanted => {}
             Err(cause) if cause.kind() == io::ErrorKind::NotFound => {

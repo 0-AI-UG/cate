@@ -763,9 +763,13 @@ fn log_limit(args: &ArgMatches) -> u16 {
         .unwrap_or(DEFAULT_LOG_LIMIT)
 }
 
+/// Keeps what is too big or binary to print through the runtime, and answers
+/// with its path.
+pub type Store<'a> = &'a dyn Fn(&str, &[u8]) -> Result<String, String>;
+
 /// Text longer than the spill bound: its head up to a line end, then where
 /// the full text was saved.
-fn spill(text: &str) -> Result<String, String> {
+fn spill(text: &str, store: Store) -> Result<String, String> {
     if text.len() <= SPILL_BYTES {
         return Ok(text.to_owned());
     }
@@ -777,25 +781,18 @@ fn spill(text: &str) -> Result<String, String> {
         Some(cut) if cut > 0 => &text[..cut],
         _ => &text[..end],
     };
-    let directory = std::env::temp_dir().join("cate-browser");
-    std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_nanos());
-    let path = directory.join(format!("page-{}-{stamp}.txt", std::process::id()));
-    std::fs::write(&path, text).map_err(|error| error.to_string())?;
+    let path = store("page.txt", text.as_bytes())?;
     let more = text.split('\n').count() - head.split('\n').count();
     Ok(format!(
-        "{head}\n... {more} more lines. Search it (rg, grep) for what you need instead of printing it all. The full text is in {}",
-        path.display()
+        "{head}\n... {more} more lines. Search it (rg, grep) for what you need instead of printing it all. The full text is in {path}"
     ))
 }
 
 /// Prints a returned text, or saves a returned image and prints its path.
-pub fn print_result(panel: &str, tab: u64, result: &PageResult) -> Result<(), String> {
+pub fn print_result(result: &PageResult, store: Store) -> Result<(), String> {
     match result {
         PageResult::Text { text } => {
-            println!("{}", spill(text)?.trim_end());
+            println!("{}", spill(text, store)?.trim_end());
             Ok(())
         }
         PageResult::Image {
@@ -805,18 +802,12 @@ pub fn print_result(panel: &str, tab: u64, result: &PageResult) -> Result<(), St
             ..
         } => {
             let bytes = result.image_bytes().ok_or("invalid screenshot encoding")?;
-            let directory = std::env::temp_dir().join("cate-screenshots");
-            std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
-            let stamp = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |elapsed| elapsed.as_millis());
-            let extension = match format {
-                PageImageFormat::Png => "png",
-                PageImageFormat::Jpeg => "jpg",
+            let name = match format {
+                PageImageFormat::Png => "screenshot.png",
+                PageImageFormat::Jpeg => "screenshot.jpg",
             };
-            let path = directory.join(format!("{panel}-t{tab}-{stamp}.{extension}"));
-            std::fs::write(&path, bytes).map_err(|error| error.to_string())?;
-            println!("screenshot {width}x{height} saved to {}", path.display());
+            let path = store(name, &bytes)?;
+            println!("screenshot {width}x{height} saved to {path}");
             Ok(())
         }
     }
@@ -859,14 +850,21 @@ mod tests {
 
     #[test]
     fn short_text_prints_whole_and_long_text_spills_its_tail_to_a_file() {
-        assert_eq!(spill("short").unwrap(), "short");
+        let stored = std::cell::RefCell::new(Vec::new());
+        let store = |name: &str, bytes: &[u8]| {
+            stored.borrow_mut().push((name.to_owned(), bytes.to_vec()));
+            Ok("/w/.cate/tmp/page.txt".to_owned())
+        };
+        assert_eq!(spill("short", &store).unwrap(), "short");
         let long: String = (0..2000)
             .map(|row| format!("- link \"Article {row}\" [id={row}]\n"))
             .collect();
-        let printed = spill(&long).unwrap();
+        let printed = spill(&long, &store).unwrap();
         assert!(printed.len() < 7000);
-        let path = printed.rsplit_once("The full text is in ").unwrap().1;
-        assert_eq!(std::fs::read_to_string(path).unwrap(), long);
-        std::fs::remove_file(path).unwrap();
+        assert!(printed.ends_with("The full text is in /w/.cate/tmp/page.txt"));
+        assert_eq!(
+            *stored.borrow(),
+            [("page.txt".to_owned(), long.into_bytes())]
+        );
     }
 }

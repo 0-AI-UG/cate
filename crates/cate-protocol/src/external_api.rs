@@ -68,6 +68,23 @@ crate::rpc::methods! {
     BrowserTabs, BROWSER_TABS, "api.browser.tabs", BrowserTabsRequest => BrowserTabsReply, ExternalApi, 5000;
     BrowserEdit, BROWSER_EDIT, "api.browser.edit", BrowserEditRequest => BrowserEditReply, ExternalApi, 5000;
     BrowserDrive, BROWSER_DRIVE, "api.browser.drive", BrowserDriveRequest => BrowserDriveReply, ExternalApi, 15000;
+    StoreOutput, STORE_OUTPUT, "api.file.store", StoreOutputRequest => StoredOutput, ExternalApi, 15000;
+}
+/// What a command's output is too big or binary to print. Not a command: the
+/// CLI stores it on its way to printing the path. No Debug: it holds what a
+/// page shows.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StoreOutputRequest {
+    pub name: String,
+    /// The bytes as base64.
+    pub data: String,
+}
+/// Where the output lies, in `.cate/tmp` of the caller's checkout.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StoredOutput {
+    pub path: String,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

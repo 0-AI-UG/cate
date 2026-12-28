@@ -248,16 +248,16 @@ async fn workspace_worker_imports_local_drops_into_displayed_folders_and_rows() 
             requests.send(listing_drop(
                 inbox.clone(), page, vec![dropped.join("occupied"), dropped.join("inbox.bin")],
             )).await.unwrap();
+            // A taken name is numbered, as the legacy app: nothing is replaced.
             snapshots.wait_for(|state| matches!(
                 files_panel_test::shown_files(&state.screen), Some(FilesScreen::Browse(files))
                     if files.page.as_ref().is_some_and(|page| page.entries.iter().any(
                         |entry| entry.name == FilePath::UnixBytes(b"inbox.bin".to_vec())
                     )),
-            ) && state.notice.as_deref().is_some_and(|notice| notice.starts_with(
-                "Could not copy 1 of 2 files: occupied. "
-            ))).await.unwrap();
+            )).await.unwrap();
             assert_eq!(fs::read(project.join("inbox/inbox.bin")).unwrap(), bytes);
             assert_eq!(fs::read(project.join("inbox/occupied")).unwrap(), b"keep");
+            assert_eq!(fs::read(project.join("inbox/occupied (2)")).unwrap(), b"competing");
             assert_eq!(fs::read(dropped.join("inbox.bin")).unwrap(), bytes);
 
             let destination_page = {

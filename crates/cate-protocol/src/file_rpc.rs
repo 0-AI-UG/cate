@@ -247,6 +247,9 @@ impl FileListPage {
     }
 }
 
+/// The refusal of an import or a new entry whose name is already taken.
+pub const ENTRY_OCCUPIED: &str = "entry destination occupied";
+
 /// A file an agent's conversation shows, for its preview: an image whole (up
 /// to `MAX_AGENT_IMAGE_BYTES`), the start of a text. Any other id is refused.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

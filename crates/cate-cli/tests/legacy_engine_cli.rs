@@ -350,6 +350,28 @@ mod caller {
         params: &M::Params,
         reply: Reply,
     ) -> Output {
+        exchange_then_stored::<M>(
+            fixture,
+            arguments,
+            input,
+            hook_provider,
+            params,
+            reply,
+            None,
+        )
+    }
+
+    /// The exchange, after which the CLI may hand the runtime what it cannot
+    /// print: `stored` is the name and bytes it must send, kept in the fixture.
+    fn exchange_then_stored<M: RpcMethod>(
+        fixture: &Endpoint,
+        arguments: &[&str],
+        input: &[u8],
+        hook_provider: Option<&str>,
+        params: &M::Params,
+        reply: Reply,
+        stored: Option<(&str, &[u8])>,
+    ) -> Output {
         use std::{io::Write, process::Stdio};
 
         let address = fixture.0.join("s");
@@ -403,6 +425,36 @@ mod caller {
                     .enqueue(&Frame::Control(Message::Response { id, reply }))
                     .unwrap();
                 write.flush().await.unwrap();
+                if let Some((name, bytes)) = stored {
+                    use base64::{Engine, engine::general_purpose::STANDARD};
+                    use cate_protocol::external_api::{
+                        StoreOutput, StoreOutputRequest, StoredOutput,
+                    };
+                    let kept = fixture.0.join(name);
+                    std::fs::write(&kept, bytes).unwrap();
+                    let accepted = listener.accept().await.unwrap();
+                    let (mut read, mut write) =
+                        NegotiatedConnection::accept(accepted, VersionInfo::default(), deadline)
+                            .await
+                            .unwrap()
+                            .into_parts();
+                    let Some(Frame::Control(sent @ Message::Request { id, .. })) =
+                        read.next_frame().await.unwrap()
+                    else {
+                        panic!("the real CLI did not store its output");
+                    };
+                    let expected = StoreOutputRequest {
+                        name: name.into(),
+                        data: STANDARD.encode(bytes),
+                    };
+                    assert_eq!(sent, StoreOutput::request(id, &expected).unwrap());
+                    let path = kept.to_str().unwrap().into();
+                    let reply = StoreOutput::reply(&StoredOutput { path }).unwrap();
+                    write
+                        .enqueue(&Frame::Control(Message::Response { id, reply }))
+                        .unwrap();
+                    write.flush().await.unwrap();
+                }
                 (request, M::request(id, params).unwrap())
             })
             .await
@@ -1103,6 +1155,7 @@ mod caller {
         arguments: &[&str],
         action: cate_protocol::browser_data_rpc::PageAction,
         result: Option<cate_protocol::browser_data_rpc::PageResult>,
+        stored: Option<(&str, &[u8])>,
     ) -> Output {
         use cate_model::{EpochId, PanelKind};
         use cate_protocol::{
@@ -1135,7 +1188,7 @@ mod caller {
                 result,
             },
         };
-        exchange_in_fixture::<BrowserDrive>(
+        exchange_then_stored::<BrowserDrive>(
             fixture,
             arguments,
             &[],
@@ -1145,6 +1198,7 @@ mod caller {
                 action,
             },
             BrowserDrive::reply(&reply).unwrap(),
+            stored,
         )
     }
 
@@ -1255,7 +1309,7 @@ mod caller {
             ),
         ];
         for (fixture, arguments, action) in cases {
-            let output = browser_page_output(fixture, arguments, action, None);
+            let output = browser_page_output(fixture, arguments, action, None, None);
             assert!(
                 output.status.success(),
                 "{arguments:?}: {}",
@@ -1265,7 +1319,11 @@ mod caller {
         }
     }
 
-    fn browser_snapshot_output(fixture: &Endpoint, text: String) -> Output {
+    fn browser_snapshot_output(
+        fixture: &Endpoint,
+        text: String,
+        stored: Option<(&str, &[u8])>,
+    ) -> Output {
         use cate_protocol::browser_data_rpc::{PageAction, PageResult};
 
         browser_page_output(
@@ -1276,6 +1334,7 @@ mod caller {
                 baseline: None,
             },
             Some(PageResult::Text { text }),
+            stored,
         )
     }
 
@@ -1286,7 +1345,7 @@ mod caller {
             "Page: Example (https://example.test/)\n",
             "- button \"Save\" [id=1]\n",
         );
-        let output = browser_snapshot_output(&Endpoint::new(), text.into());
+        let output = browser_snapshot_output(&Endpoint::new(), text.into(), None);
         assert!(output.status.success(), "{}", stderr(&output));
         assert!(output.stderr.is_empty());
         assert_eq!(stdout(&output), text);
@@ -1301,7 +1360,8 @@ mod caller {
             writeln!(tree, "- link \"Article {row}\" [id={row}]").unwrap();
         }
         let fixture = Endpoint::new();
-        let output = browser_snapshot_output(&fixture, tree.clone());
+        let output =
+            browser_snapshot_output(&fixture, tree.clone(), Some(("page.txt", tree.as_bytes())));
         assert!(output.status.success(), "{}", stderr(&output));
         assert!(output.stderr.is_empty());
         let printed = stdout(&output);
@@ -1339,6 +1399,7 @@ mod caller {
             &["browser", "screenshot"],
             PageAction::Screenshot,
             Some(PageResult::image(PageImageFormat::Png, 1, 1, &png).unwrap()),
+            Some(("screenshot.png", &png)),
         );
         assert!(output.status.success(), "{}", stderr(&output));
         assert!(output.stderr.is_empty());

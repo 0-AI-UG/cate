@@ -64,7 +64,10 @@ fn relocation_error(failure: E) -> Reply {
     };
     let (code, message) = match kind {
         io::ErrorKind::InvalidInput => (RpcErrorCode::InvalidRequest, "invalid entry path"),
-        io::ErrorKind::AlreadyExists => (RpcErrorCode::Conflict, "entry destination occupied"),
+        io::ErrorKind::AlreadyExists => (
+            RpcErrorCode::Conflict,
+            cate_protocol::file_rpc::ENTRY_OCCUPIED,
+        ),
         io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => {
             (RpcErrorCode::Gone, "entry source or parent unavailable")
         }

@@ -68,6 +68,34 @@ impl FilePath {
             }
         }
     }
+    /// The `number`th name to try for a file of this name: the name itself
+    /// for 1, then `shot (2).png` and so on, before its ending.
+    pub fn numbered(&self, number: u32) -> Self {
+        if number <= 1 {
+            return self.clone();
+        }
+        let suffix = format!(" ({number})");
+        let dot = |dot: Option<usize>, length| dot.filter(|dot| *dot > 0).unwrap_or(length);
+        match self {
+            Self::Utf8(name) => {
+                let mut name = name.clone();
+                name.insert_str(dot(name.rfind('.'), name.len()), &suffix);
+                Self::Utf8(name)
+            }
+            Self::UnixBytes(name) => {
+                let mut name = name.clone();
+                let at = dot(name.iter().rposition(|b| *b == b'.'), name.len());
+                name.splice(at..at, suffix.bytes());
+                Self::UnixBytes(name)
+            }
+            Self::WindowsUtf16(name) => {
+                let mut name = name.clone();
+                let at = dot(name.iter().rposition(|u| *u == 46), name.len());
+                name.splice(at..at, suffix.encode_utf16());
+                Self::WindowsUtf16(name)
+            }
+        }
+    }
     /// Join a discovered name in its runtime encoding, preserving native units.
     /// `.` is the root-listing marker. Incompatible native encodings fail.
     pub fn join_name(&self, name: &Self) -> Option<Self> {

@@ -815,7 +815,6 @@ async fn later_search_pages_keep_the_first_result_for_an_existing_file() {
 }
 
 #[tokio::test]
-#[ignore = "gap: files-drop-collision-free-name"]
 async fn importing_a_conflicting_drop_preserves_both_files_with_free_name() {
     let workspace = Workspace::start(&[("note.txt", b"old")]).await;
     let dropped = workspace.fixture.root().join("note.txt");

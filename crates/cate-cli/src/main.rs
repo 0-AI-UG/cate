@@ -31,6 +31,7 @@ struct ShellInput {
 }
 enum Input {
     AgentHook(api::AgentHookReport),
+    StoreOutput(api::StoreOutputRequest),
     AgentStart(api::AgentStartRequest),
     AgentTypes,
     AgentSend(api::AgentPromptSend),
@@ -94,6 +95,7 @@ enum Input {
 }
 enum Output {
     AgentHook(api::AgentHookReply),
+    StoredOutput(api::StoredOutput),
     AgentStarted(api::AgentStarted),
     AgentTypes(Vec<api::AgentType>),
     AgentSent(api::AgentPromptReceipt),
@@ -208,6 +210,7 @@ impl Output {
     fn json(&self) -> String {
         match self {
             Self::AgentHook(reply) => serde_json::to_string(reply),
+            Self::StoredOutput(r) => serde_json::to_string(r),
             Self::AgentStarted(r) => serde_json::to_string(r),
             Self::AgentTypes(r) => serde_json::to_string(r),
             Self::AgentSent(r) => serde_json::to_string(r),
@@ -329,6 +332,7 @@ impl Output {
         }
         match self {
             Self::AgentHook(_) => {}
+            Self::StoredOutput(r) => println!("{}", r.path),
             Self::AgentStarted(started) => println!("{}", started.panel_id.as_str()),
             Self::AgentTypes(types) => {
                 for agent in types {
@@ -611,12 +615,10 @@ impl Output {
             },
             Self::BrowserDrive(r) => match &r.outcome {
                 api::BrowserDriveOutcome::Done {
-                    panel: p,
-                    tab,
                     result: Some(result),
                     ..
                 } => {
-                    if let Err(error) = browser_page::print_result(p.id.as_str(), *tab, result) {
+                    if let Err(error) = browser_page::print_result(result, &store_output) {
                         eprintln!("cate: {error}");
                     }
                 }
@@ -1949,6 +1951,19 @@ fn relay_agent_hook() -> std::io::Result<()> {
     }
     Ok(())
 }
+/// Where the runtime kept what is too big or binary to print.
+fn store_output(name: &str, bytes: &[u8]) -> Result<String, String> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let request = api::StoreOutputRequest {
+        name: name.into(),
+        data: STANDARD.encode(bytes),
+    };
+    match query(Input::StoreOutput(request)) {
+        Ok(Output::StoredOutput(stored)) => Ok(stored.path),
+        Ok(_) => unreachable!("store requests return a path"),
+        Err(error) => Err(error.to_string()),
+    }
+}
 #[cfg(not(unix))]
 fn query(_: Input) -> std::io::Result<Output> {
     Err(std::io::Error::new(
@@ -2516,6 +2531,12 @@ mod native {
                         .map_err(|_| invalid("invalid control limits"))?,
                 )?;
                 match input {
+                    Input::StoreOutput(request) => {
+                        let stored =
+                            call::<api::StoreOutput>(&mut read, &mut write, &mut next, &request)
+                                .await?;
+                        Ok(Output::StoredOutput(stored))
+                    }
                     Input::AgentHook(report) => {
                         let reply =
                             call::<api::ReportAgentHook>(&mut read, &mut write, &mut next, &report)

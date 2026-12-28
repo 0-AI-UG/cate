@@ -2,9 +2,9 @@
 //! workspace the dropped files copied into its `.cate/tmp` first, as the
 //! legacy terminal did, so the remote shell can name them.
 
-use super::file_drop::{self, DEFAULT_DROP_PARENT, MAX_DROP_FILES};
+use super::file_drop::{self, DEFAULT_DROP_PARENT, MAX_DROP_FILES, import_free_name};
 use cate_desktop::LocalReconnectSession;
-use cate_protocol::file_rpc::{CreateEntryRequest, FilePath};
+use cate_protocol::file_rpc::FilePath;
 use std::path::PathBuf;
 
 /// Words as one space-separated, shell-escaped line; none for an empty or
@@ -47,15 +47,8 @@ pub(super) async fn import_for_paste(
         let (name, bytes) = file_drop::capture(path)
             .await
             .map_err(|error| format!("Could not read a dropped file. {error}"))?;
-        let created = client
-            .import_workspace_file(
-                CreateEntryRequest {
-                    parent: FilePath::Utf8(DEFAULT_DROP_PARENT.into()),
-                    name,
-                },
-                bytes,
-                None,
-            )
+        let parent = FilePath::Utf8(DEFAULT_DROP_PARENT.into());
+        let created = import_free_name(client, &parent, &name, bytes, None)
             .await
             .map_err(|error| {
                 format!("Could not copy a dropped file into the workspace. {error}")

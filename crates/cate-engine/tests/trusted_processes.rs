@@ -10449,7 +10449,7 @@ fn cli_panel_listing_runs_inside_an_actual_session_pty_with_inherited_fresh_cred
 
 #[test]
 fn cli_policy_is_durable_by_catalog_key_and_adopts_outside_edits() {
-    use cate_protocol::{Reply, RpcErrorCode, external_api as api};
+    use cate_protocol::{Reply, RpcErrorCode, RpcMethod, external_api as api};
     run(async {
         let (fixture, config) = config();
         let runtime = config.start_local_terminals().await.unwrap();
@@ -10481,6 +10481,17 @@ fn cli_policy_is_durable_by_catalog_key_and_adopts_outside_edits() {
             limit: 64,
         };
         assert!(matches!(panels_api(&mut caller, &page).await, Reply::Ok(_)));
+        // What `cate` cannot print is kept in the checkout, not where it says.
+        let output = api::StoreOutputRequest {
+            name: "../../page.txt".into(),
+            data: "cGFnZQ==".into(),
+        };
+        let Reply::Ok(kept) = caller.call::<api::StoreOutput>(&output).await else {
+            panic!("the output was not stored")
+        };
+        let path = PathBuf::from(api::StoreOutput::decode_output(kept).unwrap().path);
+        assert!(path.ends_with(".cate/tmp/page.txt"), "{}", path.display());
+        assert_eq!(fs::read(&path).unwrap(), b"page");
         // A hand edit closing the CLI reaches the open caller connection.
         stored["cliEnabled"] = false.into();
         fs::write(&settings_path, serde_json::to_vec(&stored).unwrap()).unwrap();
@@ -10494,6 +10505,9 @@ fn cli_policy_is_durable_by_catalog_key_and_adopts_outside_edits() {
         }
         assert!(
             matches!(panels_api(&mut caller, &page).await, Reply::Error(e) if e.code == RpcErrorCode::Unauthorized)
+        );
+        assert!(
+            matches!(caller.call::<api::StoreOutput>(&output).await, Reply::Error(e) if e.code == RpcErrorCode::Unauthorized)
         );
         allow.enabled = false;
         assert_eq!(cli_policy(&mut peer).await, allow);

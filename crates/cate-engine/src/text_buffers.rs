@@ -1000,6 +1000,10 @@ impl TextBuffers {
             }
             let path: PathBuf = path.components().collect();
             let parent = import_parent(&path);
+            // Said here: preparing would call a taken name a changed folder.
+            if matches!(inner.directory.unaliased_entry_missing(&path), Ok(false)) {
+                return Err(TextBufferError::Io(io::ErrorKind::AlreadyExists));
+            }
             let plan = inner.writer.prepare_new_file(
                 &path,
                 upload.bytes(),
