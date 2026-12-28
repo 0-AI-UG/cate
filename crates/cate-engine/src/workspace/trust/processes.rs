@@ -35,6 +35,7 @@ pub(crate) use conversation::ConversationFeeds;
 mod interrupt;
 mod links;
 mod moves;
+mod nested;
 pub(crate) use moves::MovingAgent;
 mod outside_agents;
 mod programs;
@@ -395,6 +396,8 @@ struct AgentEntry {
     folder_of: Option<String>,
     /// The files its chat shows.
     files: conversation::SharedFiles,
+    /// Which hooks come from an agent run inside it.
+    nested: nested::Nested,
 }
 
 /// The runtime's clock as conversation timestamps are written.
@@ -1071,6 +1074,7 @@ impl Inner {
                     typed: None,
                     folder_of: None,
                     files: Default::default(),
+                    nested: Default::default(),
                 }),
                 pty: None,
                 launch_root: cwd.to_owned(),
@@ -1586,6 +1590,7 @@ fn open_typed_agent(
         typed: Some(group),
         folder_of: None,
         files: Default::default(),
+        nested: Default::default(),
     });
     entry.reported.store(true, Ordering::Release);
     inner.edit_captures.agent_started(&entry.launch_root);
@@ -1941,7 +1946,33 @@ impl TrustHandle {
                         moved,
                     ));
                 }
-                if let Some(event) = cate_model::normalize_agent_hook(provider, &payload) {
+                // An agent run inside this one: what it edits counts, the
+                // rest is about an agent of its own.
+                if let Some(child) = entry.child.as_ref() {
+                    let owner = rustix::process::Pid::from_child(child);
+                    let session = payload["session_id"]
+                        .as_str()
+                        .or_else(|| payload["sessionId"].as_str())
+                        .or_else(|| payload["sessionID"].as_str());
+                    let starts = cate_model::normalize_agent_hook(provider, &payload)
+                        .is_some_and(|event| event.kind == cate_model::AgentHookKind::SessionStart);
+                    let agent = entry.agent.as_mut().expect("agent launch owns activity");
+                    if agent
+                        .nested
+                        .is_inside(peer, owner, provider, session, starts)
+                    {
+                        inner.edit_captures.observe(
+                            &agent.reporter(provider, &entry.launch_root),
+                            None,
+                            &payload,
+                            panels.as_deref(),
+                        );
+                        return Ok((reply, relation_panel, root, introduce, moved));
+                    }
+                }
+                if let Some(event) = cate_model::normalize_agent_hook(provider, &payload)
+                    .filter(|event| event.subagent.is_none())
+                {
                     let agent = entry.agent.as_mut().expect("agent launch owns activity");
                     let projected_opencode = provider == AgentProvider::OpenCode
                         && payload["type"] == "session.v2.activity";
@@ -2012,6 +2043,7 @@ impl TrustHandle {
                         && payload["messageType"] == "user"
                         && payload["prompt"].is_string();
                     if (was_idle || pi_submit)
+                        && !event.automatic
                         && event.compacting != Some(true)
                         && (provider != AgentProvider::Pi || pi_submit)
                         && event.kind == cate_model::AgentHookKind::TurnStart
@@ -2033,6 +2065,7 @@ impl TrustHandle {
                     // (legacy `encodedPromptContext`); OpenCode asks through
                     // its own submit report.
                     if event.kind == cate_model::AgentHookKind::TurnStart
+                        && !event.automatic
                         && provider != AgentProvider::OpenCode
                         && (provider != AgentProvider::Pi || pi_submit)
                     {
@@ -2078,17 +2111,26 @@ impl TrustHandle {
                         panels.as_deref(),
                     );
                 } else if let Some(session) = child_agent_session(provider, &payload)
-                    && let Some(agent) = &entry.agent
+                    && let Some(agent) = &mut entry.agent
                     && agent.activity.session_id() == Some(session)
                 {
-                    // A sub-agent's hooks never change the parent's activity,
-                    // but its tool calls are that conversation's.
+                    // A sub-agent's hooks say nothing about the parent's turn,
+                    // only that it asks the person, and its tool calls are
+                    // that conversation's.
+                    if let Some(event) = cate_model::normalize_agent_hook(provider, &payload) {
+                        let before = agent.activity.status();
+                        agent.activity.observe_hook(event, approvals);
+                        if agent.activity.status() != before {
+                            inner.agent_changes.send_replace(());
+                        }
+                    }
                     inner.edit_captures.observe(
                         &agent.reporter(provider, &entry.launch_root),
                         None,
                         &payload,
                         panels.as_deref(),
                     );
+                    inner.process_activity_changed(state);
                 }
                 Ok((reply, relation_panel, root, introduce, moved))
             })
@@ -3050,6 +3092,7 @@ impl TrustHandle {
                                 typed: None,
                                 folder_of: None,
                                 files: Default::default(),
+                                nested: Default::default(),
                             }
                         })
                     }

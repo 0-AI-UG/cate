@@ -42,6 +42,8 @@ fn every_generated_json_hook_has_a_native_lifecycle_expectation() {
                 ("Interrupt", "Interrupt", TurnEnd),
                 ("PreCompact", "PreCompact", Activity),
                 ("PostCompact", "PostCompact", Activity),
+                ("SubagentStart", "SubagentStart", Activity),
+                ("SubagentStop", "SubagentStop", Activity),
             ],
         ),
         (
@@ -107,6 +109,9 @@ fn every_generated_json_hook_has_a_native_lifecycle_expectation() {
                 invoked.stderr
             );
             let payload = match provider {
+                ClaudeCode if wire.starts_with("Subagent") => {
+                    json!({"hook_event_name": wire, "session_id": session, "agent_id": "child"})
+                }
                 ClaudeCode => {
                     json!({"hook_event_name": wire, "session_id": session, "notification_type": "permission_prompt"})
                 }

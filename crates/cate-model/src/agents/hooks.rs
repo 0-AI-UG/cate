@@ -40,6 +40,20 @@ pub struct AgentHookEvent<'a> {
     /// Neither a completion nor an interrupt: a dialog of the CLI's own
     /// closed, or it cannot say how the turn ended. No attention.
     pub silent: bool,
+    /// A turn the CLI started itself (background work ended): no prompt
+    /// anyone sent was taken.
+    pub automatic: bool,
+    /// The agent this hook is about, one this one started: its asking and its
+    /// end say nothing about the turn.
+    pub subagent: Option<AgentHookSubagent<'a>>,
+}
+
+/// An agent the panel's agent started, as one of its hooks names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgentHookSubagent<'a> {
+    pub id: &'a str,
+    pub started: bool,
+    pub done: bool,
 }
 
 /// A tool call as a lifecycle hook reports it.
@@ -70,6 +84,8 @@ impl<'a> AgentHookEvent<'a> {
             compaction_error: None,
             error: None,
             silent: false,
+            automatic: false,
+            subagent: None,
         }
     }
 }
@@ -121,8 +137,9 @@ pub fn normalize_agent_hook(
     }
     let projected_opencode = provider == OpenCode && payload["type"] == "session.v2.activity";
     let claude_end = provider == ClaudeCode && event.kind == AgentHookKind::SessionEnd;
-    if !projected_opencode && !claude_end {
-        event.turn_id = ["turn_id", "turnId", "promptId"]
+    // A sub-agent's turn ids are its own.
+    if !projected_opencode && !claude_end && event.subagent.is_none() {
+        event.turn_id = ["turn_id", "turnId", "prompt_id", "promptId"]
             .into_iter()
             .find_map(|field| payload[field].as_str());
     }
@@ -133,21 +150,20 @@ fn snake_hook<'a>(event: &mut AgentHookEvent<'a>, payload: &'a Value) -> Option<
     use AgentHookKind::*;
     let claude = event.provider == AgentProvider::ClaudeCode;
     let name = payload["hook_event_name"].as_str()?;
-    // Sub-agents inherit the terminal and post with their own id. Claude
-    // compacts in one, whose failure is the only word of a failed compaction.
-    if payload["agent_id"]
-        .as_str()
-        .is_some_and(|id| !id.is_empty())
-    {
-        (claude && name == "StopFailure").then_some(())?;
-        event.compaction_error = words(&payload["last_assistant_message"])
-            .or_else(|| words(&payload["error"]))
-            .or(Some("Compaction failed."));
-        return Some(());
+    // Sub-agents inherit the terminal and post with their own id.
+    if let Some(id) = payload["agent_id"].as_str().filter(|id| !id.is_empty()) {
+        return child_hook(event, payload, id, name);
     }
     event.kind = match name {
         "SessionStart" => SessionStart,
-        "UserPromptSubmit" => TurnStart,
+        "UserPromptSubmit" => {
+            // What Claude submits itself when background work ends.
+            event.automatic = claude
+                && payload["prompt"]
+                    .as_str()
+                    .is_some_and(|prompt| prompt.contains("<task-notification>"));
+            TurnStart
+        }
         "PreToolUse" => {
             event.tool = snake_tool(payload, false);
             match payload["tool_name"].as_str() {
@@ -208,6 +224,44 @@ fn snake_hook<'a>(event: &mut AgentHookEvent<'a>, payload: &'a Value) -> Option<
     };
     event.reopens_cleared_session =
         claude && event.kind == SessionStart && payload["source"] == "clear";
+    Some(())
+}
+
+/// What an agent the panel's agent started says about itself (claude, codex):
+/// what it asks, that it goes on, that it ended.
+fn child_hook<'a>(
+    event: &mut AgentHookEvent<'a>,
+    payload: &'a Value,
+    id: &'a str,
+    name: &str,
+) -> Option<()> {
+    use AgentHookKind::*;
+    let claude = event.provider == AgentProvider::ClaudeCode;
+    let mut child = AgentHookSubagent {
+        id,
+        started: false,
+        done: false,
+    };
+    match name {
+        // Claude compacts in one, whose failure is the only word of a failed
+        // compaction.
+        "StopFailure" if claude => {
+            event.compaction_error = words(&payload["last_assistant_message"])
+                .or_else(|| words(&payload["error"]))
+                .or(Some("Compaction failed."));
+            return Some(());
+        }
+        "PermissionRequest" => {
+            let tool = payload["tool_name"].as_str().unwrap_or("");
+            event.request = Some((tool, &payload["tool_input"]));
+            event.kind = PermissionCheck;
+        }
+        "SubagentStop" => child.done = true,
+        "SubagentStart" => child.started = true,
+        "PreToolUse" | "PostToolUse" | "PostToolUseFailure" | "PermissionDenied" => {}
+        _ => return None,
+    }
+    event.subagent = Some(child);
     Some(())
 }
 

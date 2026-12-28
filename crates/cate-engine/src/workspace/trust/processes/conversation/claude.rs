@@ -334,47 +334,73 @@ const INTERRUPT_CHECK: Duration = Duration::from_millis(250);
 pub(in crate::workspace::trust::processes) enum Unreported {
     Interrupted,
     Failed(String),
+    /// It just finished: the hook that says so was lost.
+    Finished,
 }
 
 /// What tells such an end in the records a CLI appends.
 pub(super) enum Witness {
     /// Claude Code before 2.1.335 has no hook for an interrupt. It appends a
     /// synthetic user record with an interrupt marker to the transcript.
-    ClaudeInterrupt { session: String },
+    /// A turn that finished leaves its duration; the last one's may be
+    /// written late, so it counts only from `since`.
+    ClaudeEnd {
+        session: String,
+        since: jiff::Timestamp,
+    },
     /// A request that failed ends a Codex turn with no hook: only the
-    /// rollout's `task_complete` carries the error.
-    CodexFailure { turn: Option<String> },
+    /// rollout's `task_complete` says so, with the error.
+    CodexEnd { turn: Option<String> },
 }
 
 impl Witness {
     fn read(&self, line: &[u8]) -> Option<Unreported> {
         match self {
-            Self::ClaudeInterrupt { session } => {
-                interrupt_record(line, session).then_some(Unreported::Interrupted)
+            Self::ClaudeEnd { session, since } => {
+                if interrupt_record(line, session) {
+                    Some(Unreported::Interrupted)
+                } else {
+                    finished_record(line, session, *since).then_some(Unreported::Finished)
+                }
             }
-            Self::CodexFailure { turn } => {
-                failed_turn(line, turn.as_deref()).map(Unreported::Failed)
-            }
+            Self::CodexEnd { turn } => completed_turn(line, turn.as_deref()),
         }
     }
 }
 
-/// The words of the error Codex completed `turn` with, if this record says so.
-fn failed_turn(line: &[u8], turn: Option<&str>) -> Option<String> {
+fn finished_record(line: &[u8], session: &str, since: jiff::Timestamp) -> bool {
+    let Ok(record) = serde_json::from_slice::<Value>(line) else {
+        return false;
+    };
+    record["type"] == "system"
+        && record["subtype"] == "turn_duration"
+        && record["sessionId"] == session
+        && record["isSidechain"] != true
+        && record["timestamp"]
+            .as_str()
+            .and_then(|at| at.parse::<jiff::Timestamp>().ok())
+            .is_some_and(|at| at > since)
+}
+
+/// How Codex completed `turn`, if this record says it did.
+fn completed_turn(line: &[u8], turn: Option<&str>) -> Option<Unreported> {
     let record = serde_json::from_slice::<Value>(line).ok()?;
     let payload = &record["payload"];
     if payload["type"] != "task_complete" || turn.is_some_and(|turn| payload["turn_id"] != turn) {
         return None;
     }
-    let error = payload["error"]["message"]
+    let Some(error) = payload["error"]["message"]
         .as_str()
         .map(str::trim)
-        .filter(|error| !error.is_empty())?;
+        .filter(|error| !error.is_empty())
+    else {
+        return Some(Unreported::Finished);
+    };
     // The provider's own JSON, as far as it reads as one.
     let said = serde_json::from_str::<Value>(error)
         .ok()
         .and_then(|said| said["error"]["message"].as_str().map(str::to_owned));
-    Some(said.unwrap_or_else(|| error.to_owned()))
+    Some(Unreported::Failed(said.unwrap_or_else(|| error.to_owned())))
 }
 
 /// Reads only records appended after the turn started. The first turn can
@@ -865,8 +891,9 @@ mod tests {
         let mut first = InterruptWatch::start(
             &root,
             relative,
-            Witness::ClaudeInterrupt {
+            Witness::ClaudeEnd {
                 session: "main".into(),
+                since: jiff::Timestamp::now(),
             },
         )
         .unwrap();
@@ -880,8 +907,9 @@ mod tests {
         let mut watch = InterruptWatch::start(
             &root,
             relative,
-            Witness::ClaudeInterrupt {
+            Witness::ClaudeEnd {
                 session: "main".into(),
+                since: jiff::Timestamp::now(),
             },
         )
         .unwrap();

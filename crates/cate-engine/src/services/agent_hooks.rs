@@ -31,6 +31,8 @@ fn settings(provider: AgentProvider) -> io::Result<HookSettings> {
                 "PreCompact",
                 "PostCompact",
                 "SessionEnd",
+                "SubagentStart",
+                "SubagentStop",
             ],
         ),
         AgentProvider::Codex => (
