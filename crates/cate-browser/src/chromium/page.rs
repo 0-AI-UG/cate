@@ -125,8 +125,6 @@ struct State {
     halted: Option<PageLoad>,
     /// Another page opened this one, and it loads already.
     arrived: bool,
-    /// What a new page loads once its requests are recorded.
-    first: Option<String>,
     cursor: &'static str,
     closed: bool,
     opened: Vec<opened::Opened>,
@@ -171,7 +169,6 @@ impl Default for State {
             offered: None,
             halted: None,
             arrived: false,
-            first: None,
             cursor: "default",
             closed: false,
             opened: Vec::new(),
@@ -601,10 +598,10 @@ impl Page {
         }
     }
 
-    /// A new page starts empty and loads `url` when its requests are being
-    /// recorded, so that none of them is missed.
+    /// A new page starts empty and loads `url` once it has asked for its
+    /// requests to be recorded, so that none of them is missed. Chromium
+    /// answers that only for a page with a document, so it is not waited for.
     fn create(self: &Rc<Self>, url: &str) {
-        self.state().first = Some(url.to_owned());
         let (info, settings) = windowless();
         let mut client = handlers::client(self.key);
         let browser = cef::browser_host_create_browser_sync(
@@ -615,20 +612,13 @@ impl Page {
             None,
             None,
         );
-        if browser.is_none() {
+        let Some(browser) = browser else {
             self.state().halted = Some(PageLoad::Crashed);
             return;
+        };
+        if let Some(frame) = browser.main_frame() {
+            frame.load_url(Some(&url.into()));
         }
-        let key = self.key;
-        self.call("Network.enable", log::kept(), move |_| {
-            let Some(page) = get(key) else { return };
-            let url = page.state().first.take();
-            if let Some(url) = url
-                && let Some(frame) = page.browser().and_then(|browser| browser.main_frame())
-            {
-                frame.load_url(Some(&url.as_str().into()));
-            }
-        });
     }
 
     pub(super) fn history(&self, navigation: u64) -> Result<PageHistoryState, ProbeFrameStatus> {

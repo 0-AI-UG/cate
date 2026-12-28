@@ -196,15 +196,14 @@ impl PageLog {
     }
 }
 
-/// Chromium keeps no bodies for the record of requests.
-pub(super) fn kept() -> Value {
-    json!({ "maxTotalBufferSize": 0, "maxResourceBufferSize": 0, "maxPostDataSize": 0 })
-}
-
 impl Page {
-    /// Records the requests of this session from now on.
+    /// Records the requests of this session from now on. Chromium keeps no
+    /// bodies for it.
     pub(super) fn watch_requests(&self, session: Option<&str>) {
-        self.call_in(session, "Network.enable", kept(), |_| {});
+        let params = json!({
+            "maxTotalBufferSize": 0, "maxResourceBufferSize": 0, "maxPostDataSize": 0,
+        });
+        self.call_in(session, "Network.enable", params, |_| {});
         self.call_in(session, "WebAudio.enable", json!({}), |_| {});
     }
 }
