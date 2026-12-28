@@ -41330,7 +41330,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/e2e/driver/settings_pages.rs",
-          "test": "settings_without_a_workspace_shows_only_the_pages_of_the_device"
+          "test": "settings_without_a_workspace_change_this_computer"
         }
       ],
       "targets": [
@@ -42197,7 +42197,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/e2e/driver/connections.rs",
-          "test": "a_folder_that_is_gone_offers_to_close_it"
+          "test": "a_folder_that_is_gone_offers_to_remove_it"
         },
         {
           "source": {
@@ -43876,7 +43876,7 @@
       "foundation_tests": [
         {
           "path": "crates/cate-desktop/src/native_ui/workspace_power.rs",
-          "test": "the_keep_awake_shortcut_updates_the_runtime_with_power_controls_closed_or_open"
+          "test": "the_keep_awake_shortcut_updates_the_runtime"
         }
       ]
     },
@@ -52909,10 +52909,6 @@
           "test": "closing_asks_and_names_what_runs"
         },
         {
-          "path": "crates/cate-desktop/src/native_ui/workspace_power.rs",
-          "test": "the_running_row_names_every_connected_device_once_and_the_version"
-        },
-        {
           "path": "crates/cate-desktop/src/native_ui/worker/stop_question.rs",
           "test": "only_work_in_a_new_place_was_not_named"
         },
@@ -52923,10 +52919,6 @@
         {
           "path": "crates/cate-desktop/src/native_ui/worker/phase2_workspace_opening.rs",
           "test": "stopping_beside_an_idle_shell_and_another_device_asks_nothing"
-        },
-        {
-          "path": "crates/cate-desktop/src/native_ui/workspace_power.rs",
-          "test": "the_running_row_names_the_computer"
         },
         {
           "path": "crates/cate-protocol/tests/runtime_machine.rs",
@@ -53048,7 +53040,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/e2e/driver/settings_pages.rs",
-          "test": "settings_without_a_workspace_shows_only_the_pages_of_the_device"
+          "test": "settings_without_a_workspace_change_this_computer"
         }
       ],
       "targets": [
@@ -53200,7 +53192,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/phase2_desktop_app_settings.rs",
-          "test": "providers_setup_navigation_is_available_only_to_workspace_settings"
+          "test": "providers_setup_navigation_finds_the_computers_pages"
         },
         {
           "source": {
@@ -64086,7 +64078,7 @@
         },
         {
           "path": "crates/cate-engine/src/text_buffers/persistence.rs",
-          "test": "a_replaced_registry_is_refused_during_an_unfinished_first_publication"
+          "test": "a_replaced_registry_is_kept_aside_during_an_unfinished_first_publication"
         }
       ]
     },
