@@ -785,6 +785,7 @@ name = "cate-engine"
 version = "2.1.0"
 dependencies = [
  "alacritty_terminal",
+ "base64",
  "cate-client",
  "cate-connect",
  "cate-desktop",

@@ -36,6 +36,7 @@ fn unchanged_transcript_stamps_reuse_the_parsed_page_until_the_file_changes() {
         root: transcripts,
         checkout: workspace.clone(),
         workspace: workspace.clone(),
+        parent: None,
         generation: 1,
         source: Source {
             relative: relative.into(),

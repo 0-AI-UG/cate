@@ -25,6 +25,7 @@ fn step(tool: &str, second: u8) -> AgentStep {
         tool: tool.into(),
         subject: None,
         at: at(second),
+        file: None,
         failed: false,
     }
 }
@@ -51,6 +52,7 @@ fn snapshot(
                 generation: page.generation,
                 state,
                 activity: None,
+                subagents: Vec::new(),
                 provider_title: None,
                 page: Some(page),
                 steps,

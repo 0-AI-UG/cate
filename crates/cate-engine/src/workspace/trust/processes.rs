@@ -393,6 +393,8 @@ struct AgentEntry {
     typed: Option<u32>,
     /// The session whose folder its transcript reads.
     folder_of: Option<String>,
+    /// The files its chat shows.
+    files: conversation::SharedFiles,
 }
 
 /// The runtime's clock as conversation timestamps are written.
@@ -1068,6 +1070,7 @@ impl Inner {
                     moved: None,
                     typed: None,
                     folder_of: None,
+                    files: Default::default(),
                 }),
                 pty: None,
                 launch_root: cwd.to_owned(),
@@ -1582,6 +1585,7 @@ fn open_typed_agent(
         moved: None,
         typed: Some(group),
         folder_of: None,
+        files: Default::default(),
     });
     entry.reported.store(true, Ordering::Release);
     inner.edit_captures.agent_started(&entry.launch_root);
@@ -1989,6 +1993,7 @@ impl TrustHandle {
                         agent.context.reset();
                         agent.prompts.introduced = false;
                         agent.steps.clear();
+                        conversation::lock_files(&agent.files).reset();
                         agent.steps_since = step_time();
                     }
                     let stepped =
@@ -2020,6 +2025,9 @@ impl TrustHandle {
                             .then(|| payload["prompt"].as_str())
                             .flatten();
                         reply.prompt_context = agent.prompts.started_turn(provider, submitted);
+                        if let Some((text, files)) = agent.prompts.take_sent() {
+                            conversation::lock_files(&agent.files).sent(text, files);
+                        }
                     }
                     // Every prompt's turn start takes the relation context
                     // (legacy `encodedPromptContext`); OpenCode asks through
@@ -3041,6 +3049,7 @@ impl TrustHandle {
                                 moved: None,
                                 typed: None,
                                 folder_of: None,
+                                files: Default::default(),
                             }
                         })
                     }

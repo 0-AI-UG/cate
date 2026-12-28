@@ -75,6 +75,8 @@ pub(super) struct Queue {
     unbracketed: Option<Instant>,
     /// The absolute paths of each prompt that has files.
     files: BTreeMap<u64, Vec<String>>,
+    /// The text and files of the prompt that last started a turn with any.
+    sent: Option<(String, Vec<String>)>,
     file_route: FileRoute,
     text_files: bool,
     attachment_checkout: Option<String>,
@@ -425,7 +427,10 @@ impl Queue {
             let context = attachments
                 .filter(|_| !opencode_attachment)
                 .map(|files| file_context(files));
-            self.files.remove(&head.id);
+            self.sent = self
+                .files
+                .remove(&head.id)
+                .map(|files| (head.text.clone(), files));
             self.items.remove(0);
             self.delivery = None;
             self.opencode_admitted = false;
@@ -433,6 +438,11 @@ impl Queue {
             return context;
         }
         None
+    }
+
+    /// What the turn that just started was sent with, once.
+    pub(super) fn take_sent(&mut self) -> Option<(String, Vec<String>)> {
+        self.sent.take()
     }
 
     pub(super) fn set_opencode_text_files(&mut self, enabled: bool) {

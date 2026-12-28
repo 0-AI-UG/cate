@@ -1,10 +1,11 @@
 use crate::external_api::TerminalResource;
-use cate_model::{AgentProvider, AgentStatus, AgentStep, AgentWork};
+use cate_model::{AgentProvider, AgentStatus, AgentStep, AgentSubagent, AgentWork};
 use serde::{Deserialize, Serialize};
 
 pub const MAX_CONVERSATION_MESSAGES: usize = 32;
 pub const MAX_CONVERSATION_MESSAGE_BYTES: usize = 16 * 1024;
 pub const MAX_CONVERSATION_PAGE_BYTES: usize = 128 * 1024;
+pub const MAX_CONVERSATION_MESSAGE_FILES: usize = 20;
 pub const MAX_CONVERSATION_TITLE_CHARS: usize = cate_model::MAX_AGENT_TITLE_CHARS;
 /// Steps a conversation carries; older ones are dropped first.
 pub const MAX_CONVERSATION_STEPS: usize = 256;
@@ -37,6 +38,15 @@ pub struct ConversationRequest {
     pub older_than: Option<ConversationCursor>,
 }
 
+/// The chat of an agent this one started: its latest messages, without older
+/// pages.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SubagentConversationRequest {
+    pub terminal: TerminalResource,
+    pub id: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ConversationRole {
@@ -51,6 +61,11 @@ pub struct ConversationMessage {
     pub text: String,
     pub timestamp: Option<String>,
     pub truncated: bool,
+    /// The files that go with it and a chat previews, by the ids
+    /// `files.readAgentFile` takes: an absolute path on the runtime's machine,
+    /// or the session store's own id for an image pasted into the CLI.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,6 +106,9 @@ pub struct ConversationSnapshot {
     /// When the runtime began keeping steps for this agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub steps_since: Option<String>,
+    /// The agents it started, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subagents: Vec<AgentSubagent>,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -108,6 +126,9 @@ pub struct ConversationDelta {
     /// The whole step list when it changed (compatibility 208).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub steps: Option<Vec<AgentStep>>,
+    /// The whole list of subagents when it changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subagents: Option<Vec<AgentSubagent>>,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]

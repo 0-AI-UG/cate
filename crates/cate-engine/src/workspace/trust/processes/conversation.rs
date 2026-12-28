@@ -38,13 +38,16 @@ const PAGE_BYTES: usize = rpc::MAX_CONVERSATION_PAGE_BYTES;
 mod captions;
 mod claude;
 mod codex;
+mod files;
 mod live;
 mod opencode;
 #[cfg(test)]
 mod phase4_legacy_hook_contract;
 mod pi;
 mod stream;
+mod subagents;
 pub(super) use claude::Unreported;
+pub(super) use files::{SharedFiles, lock as lock_files};
 pub(crate) use live::ConversationFeeds;
 
 pub(super) struct Transcript {
@@ -122,12 +125,14 @@ struct Source {
 }
 
 #[derive(Clone, PartialEq, Eq)]
-struct ReadPlan {
+pub(crate) struct ReadPlan {
     target: api::TerminalResource,
     provider: AgentProvider,
     root: PathBuf,
     /// The folder the CLI runs the session in, by which its store names it.
     workspace: PathBuf,
+    /// The session that started this one, when it reads a subagent's chat.
+    parent: Option<String>,
     checkout: PathBuf,
     generation: u64,
     source: Source,
@@ -952,6 +957,7 @@ fn plan_for(
             provider: transcript.provider,
             root: transcript.root.clone(),
             workspace: transcript.workspace.clone(),
+            parent: None,
             checkout: transcript.checkout.clone(),
             generation: transcript.generation,
             source,
@@ -970,7 +976,14 @@ fn message(line: &[u8]) -> Option<rpc::ConversationMessage> {
     }
     let payload = &record["payload"];
     let (role, text) = match payload["type"].as_str()? {
-        "user_message" => (User, payload["message"].as_str()?.trim().to_owned()),
+        "user_message" => (
+            User,
+            payload["message"]
+                .as_str()
+                .unwrap_or_default()
+                .trim()
+                .to_owned(),
+        ),
         "agent_message" => (Assistant, payload["message"].as_str()?.trim().to_owned()),
         "item_completed" => {
             let item = &payload["item"];
@@ -990,11 +1003,27 @@ fn message(line: &[u8]) -> Option<rpc::ConversationMessage> {
         }
         _ => return None,
     };
-    if text.is_empty() {
+    let images = if role == User {
+        files::user_images(payload)
+    } else {
+        Vec::new()
+    };
+    let images = files::image_ids(
+        record["timestamp"].as_str().unwrap_or_default(),
+        images.into_iter().enumerate().filter_map(|(index, image)| {
+            if image.starts_with('/') {
+                Some((index, files::Image::File(image)))
+            } else {
+                files::data_url(image).map(|_| (index, files::Image::Stored))
+            }
+        }),
+    );
+    if text.is_empty() && images.is_empty() {
         return None;
     }
     let mut message = bounded_message(role, &text, &record);
     message.timestamp = normalized_timestamp(&record["timestamp"]);
+    message.files = images;
     Some(message)
 }
 
@@ -1009,6 +1038,7 @@ fn bounded_message(
         text: text[..text.floor_char_boundary(MESSAGE_BYTES)].to_owned(),
         timestamp: message_timestamp(record),
         truncated,
+        files: Vec::new(),
     }
 }
 
@@ -1581,7 +1611,9 @@ impl TrustHandle {
             .read_conversation(initial.clone(), request.older_than)
             .await?;
         let (current, state) = self.conversation_plan(target).await?;
-        Self::conversation_page(initial, current, state, messages, older)
+        let mut page = Self::conversation_page(initial, current, state, messages, older)?;
+        self.show_files(&mut page).await?;
+        Ok(page)
     }
 
     /// The latest messages of an agent for those its context flows to, at
@@ -1676,7 +1708,117 @@ impl TrustHandle {
                 |entry, target| shown_plan(entry, target),
             )
             .await?;
-        Self::conversation_page(initial, current, state, messages, older)
+        let mut page = Self::conversation_page(initial, current, state, messages, older)?;
+        self.show_files(&mut page).await?;
+        Ok(page)
+    }
+
+    /// Adds the files of a page's messages and remembers them as shown.
+    async fn show_files(&self, page: &mut rpc::ConversationPage) -> Result<(), RpcError> {
+        let target = page.terminal.clone();
+        let (files, folder) = self
+            .process_work(move |inner, state| {
+                let entry =
+                    prompts::live_agent(inner, state, &target.session, Some(target.terminal))?;
+                let folder = shown_plan(entry, target)?.0.workspace;
+                let agent = entry.agent.as_ref().expect("verified agent session");
+                Ok((agent.files.clone(), folder))
+            })
+            .await
+            .map_err(prompts::worker_error)??;
+        lock_files(&files).show(&mut page.messages, &folder);
+        Ok(())
+    }
+
+    pub(crate) async fn subagent_conversation(
+        &self,
+        request: rpc::SubagentConversationRequest,
+    ) -> Result<rpc::ConversationPage, RpcError> {
+        if !request.terminal.valid() || !cate_model::valid_file_id(&request.id) {
+            return Err(error(Code::InvalidRequest, "invalid subagent"));
+        }
+        let target = request.terminal;
+        let (initial, _) = self.conversation_plan(target.clone()).await?;
+        let permit = self
+            .inner
+            .conversation_readers
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| error(Code::ResourceExhausted, "conversation readers are busy"))?;
+        let read = initial.clone();
+        let id = request.id;
+        let (_, messages) = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            subagents::chat(&read, &id)
+        })
+        .await
+        .map_err(|_| error(Code::Internal, "transcript read failed"))??;
+        let (current, state) = self.conversation_plan(target).await?;
+        let mut page = Self::conversation_page(initial, current, state, messages, None)?;
+        self.show_files(&mut page).await?;
+        Ok(page)
+    }
+
+    /// Where the bytes of a file this agent's chat shows are. Any other id is
+    /// refused.
+    pub(crate) async fn agent_file_source(
+        &self,
+        terminal: api::TerminalResource,
+        id: String,
+        subagent: Option<String>,
+    ) -> Result<files::Source, RpcError> {
+        let target = terminal.clone();
+        let (source, plan) = self.shown_file(target, id).await?;
+        // A stored image of a subagent's chat lies in its own session.
+        match (source, subagent) {
+            (files::Source::Stored { id, .. }, Some(subagent)) => {
+                let plan = tokio::task::spawn_blocking(move || subagents::chat(&plan, &subagent))
+                    .await
+                    .map_err(|_| error(Code::Internal, "transcript read failed"))??
+                    .0;
+                Ok(files::Source::Stored {
+                    plan: Box::new(plan),
+                    id,
+                })
+            }
+            (source, _) => Ok(source),
+        }
+    }
+
+    async fn shown_file(
+        &self,
+        terminal: api::TerminalResource,
+        id: String,
+    ) -> Result<(files::Source, ReadPlan), RpcError> {
+        self.process_work(move |inner, state| {
+            let entry =
+                prompts::live_agent(inner, state, &terminal.session, Some(terminal.terminal))?;
+            let workspace = inner._endpoint.paths().workspace().to_path_buf();
+            let agent = entry.agent.as_ref().expect("verified agent session");
+            let shown = lock_files(&agent.files).shows(&id)
+                || agent
+                    .steps
+                    .iter()
+                    .any(|step| step.file.as_deref() == Some(id.as_str()));
+            if !shown {
+                return Err(error(Code::Gone, "the conversation shows no such file"));
+            }
+            let (plan, _) = shown_plan(entry, terminal)?;
+            let source = if id.starts_with('/') {
+                files::Source::Path {
+                    file: id.into(),
+                    roots: vec![plan.checkout.clone(), workspace],
+                }
+            } else {
+                files::Source::Stored {
+                    plan: Box::new(plan.clone()),
+                    id,
+                }
+            };
+            Ok((source, plan))
+        })
+        .await
+        .map_err(prompts::worker_error)?
     }
 
     async fn read_conversation(

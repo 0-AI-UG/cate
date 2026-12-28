@@ -26,6 +26,7 @@ fn a_patch_step_describes_each_touched_path_relative_to_the_checkout() {
             tool: "Edit".into(),
             subject: Some("a.ts, b.ts".into()),
             at: RECEIVED_AT.into(),
+            file: None,
             failed: false,
         }
     );
