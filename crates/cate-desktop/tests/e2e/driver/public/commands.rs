@@ -91,7 +91,7 @@ fn each_command_of_an_agent_works_on_a_real_page() {
     public.does("find --role button --name 'Press me'", "Press me");
     let link = public.id("--role link --name 'Next page'");
     public.does(&format!("attr {link} href"), "/next");
-    public.does("screenshot", "cate-screenshots");
+    public.does("screenshot", ".cate/tmp/screenshot");
     public.does("console", "hello from the console");
     public.does("network", "/data");
 
