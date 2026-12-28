@@ -90,9 +90,10 @@ function subagentsByPlace(messages: readonly AgentConversationMessage[], offset:
 export function createChatTimeline(first: string | null = null): ChatTimeline {
   /** Where each step shows: before the message at this index. */
   let anchors = new Map<string, number>()
-  /** The prompt being sent (or just taken): its text and the message count
-   *  when it was seen first. */
-  let held: { id: string; text: string; from: number } | null = null
+  /** The prompt being sent (or just taken): its text, the message count when
+   *  it was seen first, and how many prompts taken before it were still to show
+   *  in the conversation then. */
+  let held: { id: string; text: string; from: number; before: number } | null = null
   let generation: number | null = null
 
   return {
@@ -115,16 +116,24 @@ export function createChatTimeline(first: string | null = null): ChatTimeline {
       const running = status === 'running'
 
       if (first !== null && (offset > 0 || messages.some((message) => message.role === 'user'))) first = null
+      type Held = NonNullable<typeof held>
+      const shownSince = ({ from }: Held) => messages.slice(Math.max(0, from - offset)).filter(({ role }) => role === 'user')
+      // Not taken (failed, or waiting again), or shown in the conversation (or
+      // before what the runtime still gives of it). A prompt taken before it may
+      // show only now: that one is not it, unless it says the same.
+      // A clear drops history; slash commands can finish without a message.
+      const isSettled = (prompt: Held): boolean => {
+        if (prompts.some(({ id }) => id === prompt.id) || count < prompt.from || offset > prompt.from || prompt.text.trimStart().startsWith('/')) return true
+        const shown = shownSince(prompt)
+        return shown.length > prompt.before || shown.some(({ text }) => text.trim() === prompt.text.trim())
+      }
       const sending = prompts.find((prompt) => prompt.state === 'sending')
       if (sending) {
-        if (held?.id !== sending.id) held = { id: sending.id, text: promptText(sending), from: count }
-      } else if (held && (prompts.some((prompt) => prompt.id === held!.id) || count < held.from || offset > held.from
-        || messages.slice(held.from - offset).some(({ role }) => role === 'user') || held.text.trimStart().startsWith('/'))) {
-        // Not taken (failed, or waiting again), or shown in the conversation
-        // (or before what the runtime still gives of it).
-        // A clear drops history; slash commands can finish without a message.
-        held = null
-      }
+        if (held?.id !== sending.id) {
+          const late = held && !isSettled(held) ? Math.max(0, held.before + 1 - shownSince(held).length) : 0
+          held = { id: sending.id, text: promptText(sending), from: count, before: late }
+        }
+      } else if (held && isSettled(held)) held = null
 
       // Steps, each where it first showed.
       const groups = conversation ? agentStepGroups(conversation) : []

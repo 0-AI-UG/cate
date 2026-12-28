@@ -125,6 +125,20 @@ describe('chat timeline', () => {
     expect(shown.turn).toBeNull()
   })
 
+  it('keeps showing a prompt being sent when the one before it is read late', () => {
+    const timeline = createChatTimeline()
+    const history = [user('go', 1), reply('Done.', 2)]
+    timeline.update(chat('waitingForInput', history, { prompts: [prompt('a', 'first', 'sending'), prompt('b', 'second', 'queued')] }))
+    timeline.update(chat('waitingForInput', history, { prompts: [prompt('b', 'second', 'sending')] }))
+    timeline.update(chat('waitingForInput', history))
+    const late = [...history, user('first', 3), reply('One.', 4)]
+    expect(timeline.update(chat('waitingForInput', late))).toMatchObject({
+      turn: { state: 'sending' },
+      items: [{ text: 'go' }, { text: 'Done.' }, { text: 'first', sent: true }, { text: 'One.' }, { text: 'second', sent: false }],
+    })
+    expect(timeline.update(chat('waitingForInput', [...late, user('second', 5)]))).toMatchObject({ turn: null })
+  })
+
   it('shows prompts not taken as failed, and the queued ones in order, as the runtime keeps them', () => {
     const timeline = createChatTimeline()
     timeline.update(chat('waitingForInput', [], { prompts: [prompt('a', 'go', 'sending')] }))
