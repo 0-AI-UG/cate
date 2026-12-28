@@ -61,8 +61,81 @@ pub(super) struct Scope {
     client: SshAskpassClient,
     stop: oneshot::Sender<()>,
     owner: JoinHandle<io::Result<()>>,
-    /// The window that reached the computer last shows its prompts.
-    window: Arc<Mutex<watch::Sender<Snapshot>>>,
+    /// The windows that reached the computer, the latest last.
+    windows: Windows,
+}
+
+type Windows = watch::Sender<Vec<watch::Sender<Snapshot>>>;
+
+/// `latest` shows the computer's prompts from now on, an open one too.
+fn show_in(windows: &Windows, latest: watch::Sender<Snapshot>) {
+    windows.send_modify(|windows| {
+        windows.retain(|window| !window.is_closed() && !window.same_channel(&latest));
+        windows.push(latest);
+    });
+}
+
+/// The window that shows an open prompt, taken off it on drop.
+struct Shown {
+    prompt: Arc<Prompt>,
+    window: Option<watch::Sender<Snapshot>>,
+}
+
+impl Shown {
+    fn move_to(&mut self, next: Option<watch::Sender<Snapshot>>) {
+        if let (Some(at), Some(next)) = (&self.window, &next)
+            && at.same_channel(next)
+        {
+            return;
+        }
+        if let Some(at) = self.window.take() {
+            at.send_if_modified(|snapshot| {
+                snapshot
+                    .ssh_prompt
+                    .take_if(|shown| Arc::ptr_eq(shown, &self.prompt))
+                    .is_some()
+            });
+        }
+        if let Some(next) = &next {
+            next.send_modify(|snapshot| snapshot.ssh_prompt = Some(self.prompt.clone()));
+        }
+        self.window = next;
+    }
+}
+
+impl Drop for Shown {
+    fn drop(&mut self) {
+        self.move_to(None);
+    }
+}
+
+/// Shows `prompt` in the latest window still open until it is answered; none
+/// once no window is left to answer it.
+async fn ask(
+    windows: &Windows,
+    prompt: Arc<Prompt>,
+    mut answer: oneshot::Receiver<Option<String>>,
+) -> Option<String> {
+    let mut changed = windows.subscribe();
+    let mut shown = Shown {
+        prompt,
+        window: None,
+    };
+    loop {
+        let latest = changed
+            .borrow_and_update()
+            .iter()
+            .rfind(|window| !window.is_closed())
+            .cloned();
+        shown.move_to(latest);
+        let window = shown.window.clone()?;
+        tokio::select! {
+            biased;
+            answer = &mut answer => return answer.ok().flatten(),
+            _ = changed.changed() => {}
+            _ = window.closed() => {}
+        }
+    }
 }
 
 /// One scope per computer, shared by every window and workspace that uses
@@ -93,7 +166,7 @@ impl Prompts {
         let computer = target.format_command()?;
         let mut open = self.open.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(scope) = open.get(&computer).and_then(Weak::upgrade) {
-            *scope.window.lock().unwrap_or_else(|p| p.into_inner()) = updates;
+            show_in(&scope.windows, updates);
             return Ok(scope);
         }
         let scope = Arc::new(Scope::bind(&self.root, helper, launcher, target, updates)?);
@@ -143,9 +216,8 @@ impl Scope {
         let port = SshAskpass::bind(directory.0.join("prompt"), helper, target)?;
         let client = port.client();
         let (stop, mut closing) = oneshot::channel();
-        let window = Arc::new(Mutex::new(updates));
-        let shown_in = Arc::clone(&window);
-        let current = move || shown_in.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        let windows = watch::Sender::new(vec![updates]);
+        let asked_in = windows.clone();
         let owner = tokio::spawn(async move {
             loop {
                 let mut prompt = tokio::select! {
@@ -169,22 +241,18 @@ impl Scope {
                     kind: prompt.kind(),
                     pending: Mutex::new(Some(pending)),
                 });
-                let updates = current();
-                updates.send_modify(|snapshot| snapshot.ssh_prompt = Some(displayed));
                 let response = tokio::select! {
                     biased;
                     _ = &mut closing => break,
                     _ = prompt.withdrawn() => None,
-                    answer = answer => answer.ok().flatten(),
+                    response = ask(&asked_in, displayed, answer) => response,
                 };
-                updates.send_modify(|snapshot| snapshot.ssh_prompt = None);
                 if let Some(response) = response {
                     let _ = prompt
                         .answer(&response, Instant::now() + Duration::from_secs(2))
                         .await;
                 }
             }
-            current().send_modify(|snapshot| snapshot.ssh_prompt = None);
             let result = port
                 .close(&launcher, Instant::now() + Duration::from_secs(2))
                 .await;
@@ -195,7 +263,7 @@ impl Scope {
             client,
             stop,
             owner,
-            window,
+            windows,
         })
     }
 
@@ -368,4 +436,44 @@ pub(super) fn render(
         .child(div().flex_none().h(relative(DIALOG_TOP)))
         .child(design::dialog("ssh-prompt-dialog", card))
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_open_prompt_is_in_one_window_that_can_answer_it() {
+        let (first, first_shows) = watch::channel(Snapshot::starting());
+        let (second, second_shows) = watch::channel(Snapshot::starting());
+        let windows = watch::Sender::new(vec![first]);
+        let (pending, answer) = oneshot::channel();
+        let prompt = Arc::new(Prompt {
+            host: "box".into(),
+            text: "Password:".into(),
+            kind: SshPromptKind::Input,
+            pending: Mutex::new(Some(pending)),
+        });
+        let asked = ask(&windows, prompt, answer);
+        tokio::pin!(asked);
+        let mut step = async || {
+            tokio::select! {
+                biased;
+                response = &mut asked => Some(response),
+                _ = tokio::task::yield_now() => None,
+            }
+        };
+        let shows = |window: &watch::Receiver<Snapshot>| window.borrow().ssh_prompt.is_some();
+
+        assert!(step().await.is_none());
+        assert!(shows(&first_shows));
+        show_in(&windows, second);
+        assert!(step().await.is_none());
+        assert!(!shows(&first_shows) && shows(&second_shows));
+        drop(second_shows);
+        assert!(step().await.is_none());
+        assert!(shows(&first_shows));
+        drop(first_shows);
+        assert_eq!(step().await, Some(None));
+    }
 }
