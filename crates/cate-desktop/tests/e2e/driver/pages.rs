@@ -1038,7 +1038,7 @@ fn a_page_shows_its_load_stops_and_says_why_it_failed() {
     pages.hear_exactly("works");
     pages.shows("#2f9e44");
 
-    // Only web addresses open.
+    // Files outside the workspace do not open.
     pages.app.key("cmd-l");
     pages.app.key("cmd-a");
     pages.app.text("file:///etc/hosts");
@@ -1046,7 +1046,7 @@ fn a_page_shows_its_load_stops_and_says_why_it_failed() {
     pages.app.wait_for("the notice about the address", |app| {
         app.elements()
             .into_iter()
-            .find(|element| element.value == "Cate opens web addresses only (http and https).")
+            .find(|element| element.value == "Not a workspace file.")
     });
     pages.shows("#2f9e44");
 
@@ -1055,6 +1055,20 @@ fn a_page_shows_its_load_stops_and_says_why_it_failed() {
     for part in 1..=6 {
         pages.hear(&format!("get /part{part}"));
     }
+
+    // A typed path shows that file of the workspace.
+    let project = pages.app.fixture.root().join("project");
+    std::fs::write(
+        project.join("typed.html"),
+        "<style>body { margin: 0; background: #c2255c }</style>",
+    )
+    .unwrap();
+    pages.app.key("cmd-l");
+    pages.app.key("cmd-a");
+    let typed = project.canonicalize().unwrap().join("typed.html");
+    pages.app.text(typed.to_str().unwrap());
+    pages.app.key("enter");
+    pages.shows("#c2255c");
 }
 
 const MOVING_PAGE: &str = "<style>body { margin: 0; background: #1d67bb } #bar { width: 100px; height: 300px; background: #f1a92b }</style><div id=bar></div><script>

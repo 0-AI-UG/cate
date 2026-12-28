@@ -110,6 +110,36 @@ impl Desk {
         }
     }
 
+    /// Sends the bytes `handle` asks for.
+    pub fn upload(&mut self, handle: &cate_protocol::BulkHandle, bytes: &[u8]) {
+        let address = &self.address;
+        self.runtime.block_on(async {
+            let deadline = Instant::now() + Duration::from_secs(30);
+            let channel = bulk_channel(
+                address.connect().await.unwrap(),
+                address.hello(),
+                declaration(),
+                handle.clone(),
+                deadline,
+            )
+            .await
+            .unwrap();
+            let limits = BulkTransferLimits {
+                max_bytes: handle.descriptor.length,
+                idle_timeout: Duration::from_secs(30),
+            };
+            channel
+                .send(
+                    std::io::Cursor::new(bytes.to_vec()),
+                    handle.descriptor.clone(),
+                    limits,
+                    std::future::pending(),
+                )
+                .await
+                .unwrap();
+        });
+    }
+
     /// The document as the daemon holds it now, read over a connection of its
     /// own.
     pub fn document(&mut self) -> cate_model::Document {

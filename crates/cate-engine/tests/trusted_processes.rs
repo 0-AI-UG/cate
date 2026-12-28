@@ -10324,6 +10324,15 @@ fn caller_api_is_policy_gated_scoped_paginated_and_rechecks_open_connections() {
         assert!(
             matches!(caller.call::<cate_protocol::terminal_rpc::Sessions>(&()).await, Reply::Error(e) if e.code == RpcErrorCode::MethodNotFound)
         );
+        // An agent's connection cannot touch the computer's network access.
+        let change = cate_protocol::runtime_rpc::DirectNetworkChange {
+            epoch: epoch.clone(),
+            expected_revision: 0,
+            mode: cate_protocol::runtime_rpc::DirectNetworkMode::Connect,
+        };
+        assert!(
+            matches!(caller.call::<cate_protocol::runtime_rpc::SetDirectNetwork>(&change).await, Reply::Error(e) if e.code == RpcErrorCode::MethodNotFound)
+        );
         assert_eq!(
             fs::read(config.runtime.directory().join("devices.json")).unwrap(),
             devices

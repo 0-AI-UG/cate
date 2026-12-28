@@ -12,8 +12,8 @@ use crate::native_ui::{
     shortcuts,
     window_view::shows,
     worker::{
-        AutofillOffer, BrowserCanvasDemand, BrowserFrameImport, BrowserKeyboardFocus,
-        BrowserPageSource, PageStep, PageStroke, Request, SaveAnswer,
+        AutofillOffer, BrowserCanvasDemand, BrowserFrameImport, BrowserIntent,
+        BrowserKeyboardFocus, BrowserPageSource, PageStep, PageStroke, Request, SaveAnswer,
     },
 };
 use cate_model::{
@@ -111,8 +111,8 @@ pub(super) struct AddressEdit {
     url: String,
     input: Entity<InputState>,
     suggestions: AddressSuggestions,
-    /// What was typed cannot be opened.
-    refused: bool,
+    /// Why what was typed cannot be opened.
+    refused: Option<&'static str>,
     /// The History tab's search field while that tab shows.
     history_search: Option<Entity<InputState>>,
     /// The person asked for another page and typed nothing here since, so
@@ -902,7 +902,7 @@ impl WorkspaceCanvas {
                         url: tab.url.clone(),
                         input,
                         suggestions: AddressSuggestions::default(),
-                        refused: false,
+                        refused: None,
                         history_search: search,
                         page_asked: false,
                     });
@@ -2395,19 +2395,64 @@ impl WorkspaceCanvas {
             return;
         };
         edit.suggestions.dismiss();
+        if suggestion.is_none()
+            && let Some(path) = cate_client::typed_path(&edit.input.read(cx).value())
+        {
+            self.open_typed_file(input.clone(), path, cx);
+            return;
+        }
         let url = match suggestion {
             Some(url) => browser_tabs::web_url(url),
             None => browser_tabs::typed_address(&edit.input.read(cx).value(), &engine),
         };
         let Some(url) = url else {
-            edit.refused = !edit.input.read(cx).value().trim().is_empty();
+            edit.refused = (!edit.input.read(cx).value().trim().is_empty())
+                .then_some("Cate opens web addresses only (http and https).");
             cx.notify();
+            return;
+        };
+        self.navigate_browser(input, url.into(), cx);
+    }
+
+    /// A typed path or `file:` address shows the workspace's file there.
+    fn open_typed_file(&mut self, input: Entity<InputState>, path: String, cx: &mut Context<Self>) {
+        let (reply, receive) = tokio::sync::oneshot::channel();
+        let request = Request::Browser {
+            folder: self.folder.clone(),
+            intent: BrowserIntent::ServeFile { path, reply },
+        };
+        if self.requests.try_send(request).is_err() {
+            self.layout_send_failed = true;
+            return;
+        }
+        cx.spawn(async move |view, cx| {
+            let url = receive.await.ok().flatten();
+            let _ = view.update(cx, |view, cx| match url {
+                Some(url) => view.navigate_browser(&input, url, cx),
+                None => {
+                    if let Some(edit) = view.browser_chrome.addresses.by_input(&input) {
+                        edit.refused = Some("Not a workspace file.");
+                    }
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn navigate_browser(
+        &mut self,
+        input: &Entity<InputState>,
+        url: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(edit) = self.browser_chrome.addresses.by_input(input) else {
             return;
         };
         let operation = BrowserTabOperation::Navigate {
             tab: edit.tab,
             expected_navigation: edit.navigation,
-            url: url.into(),
+            url,
         };
         let panel = edit.panel.clone();
         self.edit_browser(panel, operation);

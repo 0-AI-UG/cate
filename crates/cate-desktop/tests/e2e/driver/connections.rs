@@ -154,6 +154,8 @@ fn a_failed_ssh_open_says_why_and_tries_again_from_the_keyboard() {
     app.wait_element("AXGroup", "Could not start");
     // A listed workspace stays: its card offers nothing that closes it.
     assert!(app.find("AXButton", "Close Workspace").is_none());
+    let rows = app.elements();
+    assert!(rows.iter().any(|e| e.label.contains("/srv/shop")));
     fs::write(&ssh, TOOL).unwrap();
 }
 
@@ -258,9 +260,25 @@ fn a_folder_that_is_gone_offers_to_remove_it() {
     });
     app.press_at(MouseButton::Left, row.center());
     app.wait_element("AXGroup", "Folder not found");
+    // A listed workspace is left only by removing it, which asks first.
+    assert!(app.find("AXButton", "Close Workspace").is_none());
+    app.click("AXButton", "Remove Workspace\u{2026}");
+    app.click("AXButton", "Cancel");
+    app.wait_gone("AXButton", "Cancel");
+    assert!(listed_row(&mut app, "/bakery"));
     app.click("AXButton", "Remove Workspace\u{2026}");
     app.click("AXButton", "Remove");
     app.wait_gone("AXGroup", "Folder not found");
+    app.wait_for("the workspace to leave the list", |app| {
+        (!listed_row(app, "/bakery")).then_some(())
+    });
+}
+
+/// Whether the sidebar lists a workspace whose folder ends in `folder`.
+fn listed_row(app: &mut App, folder: &str) -> bool {
+    let rows = app.elements();
+    rows.iter()
+        .any(|e| e.role == "AXButton" && e.label.ends_with(folder))
 }
 
 /// The project runs and shows; a folder inside it is listed too. Its card is
@@ -319,6 +337,17 @@ fn a_folder_inside_a_running_workspace_opens_that_one_or_stops_it() {
     );
     app.wait_element("AXButton", "Close bakery and open this");
     assert!(app.find("AXButton", "Open bakery").is_none());
+
+    // Removing a workspace takes it off the list and leaves its files.
+    let kept = app.fixture.root().join("project/kept.txt");
+    fs::write(&kept, "mine").unwrap();
+    assert!(app.find("AXButton", "Close Workspace").is_none());
+    app.click("AXButton", "Remove Workspace\u{2026}");
+    app.click("AXButton", "Remove");
+    app.wait_for("the workspace to leave the list", |app| {
+        (!listed_row(app, "/project")).then_some(())
+    });
+    assert_eq!(fs::read_to_string(&kept).unwrap(), "mine");
 }
 
 #[test]

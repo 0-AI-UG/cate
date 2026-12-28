@@ -162,11 +162,28 @@ impl Pair {
         .await;
     }
 
+    /// The terminals' sessions. Under load one of them is being looked at, and
+    /// the list answers Busy until it is free again.
+    async fn sessions(&self) -> Vec<cate_engine::TerminalSessionInfo> {
+        timeout(Duration::from_secs(8), async {
+            loop {
+                match self.terminals.snapshot() {
+                    Ok(sessions) => return sessions,
+                    Err(cate_engine::TerminalSessionError::Busy) => {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                    Err(error) => panic!("the sessions could not be listed: {error:?}"),
+                }
+            }
+        })
+        .await
+        .expect("the sessions stayed busy")
+    }
+
     async fn assert_live_shell_in_both_clients(&mut self, id: &PanelId, cwd: &Path) {
         let session = self
-            .terminals
-            .snapshot()
-            .unwrap()
+            .sessions()
+            .await
             .into_iter()
             .find(|entry| &entry.id.panel == id)
             .expect("committed terminal has a runtime session");
@@ -214,9 +231,8 @@ impl Pair {
             .unwrap_or_else(|_| panic!("terminal {id:?} did not publish shell output in {cwd:?}"));
         }
         let running = self
-            .terminals
-            .snapshot()
-            .unwrap()
+            .sessions()
+            .await
             .into_iter()
             .find(|entry| &entry.id.panel == id)
             .expect("shell session remains published");

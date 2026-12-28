@@ -34,6 +34,18 @@ pub fn search_url(engine: &str, query: &str) -> Option<url::Url> {
     web_url(url.as_str())
 }
 
+/// The absolute path of the computer's file that was typed, as a path or a
+/// `file:` address.
+pub fn typed_path(input: &str) -> Option<String> {
+    let input = input.trim();
+    if input.starts_with('/') {
+        return Some(input.to_owned());
+    }
+    let url = url::Url::parse(input).ok()?;
+    let path = url.to_file_path().ok()?;
+    (url.scheme() == "file").then(|| path.to_str().map(str::to_owned))?
+}
+
 /// The web page for what the person typed: an address or a search. None for
 /// an address that is not a web page or does not work.
 pub fn typed_address(input: &str, engine: &str) -> Option<url::Url> {

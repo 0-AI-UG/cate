@@ -92,7 +92,11 @@ impl Computer {
             fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
             let profiles = json!({ "opencode": {
                 "executable": executable,
-                "environment": { "CATE_FIXTURE_CLI": program("CATE_TEST_CLI") },
+                // Where OpenCode's conversations are read from.
+                "environment": {
+                    "CATE_FIXTURE_CLI": program("CATE_TEST_CLI"),
+                    "HOME": root.join("shell-home"),
+                },
                 "hook_bridge": null,
             } });
             fs::write(root.join("agents.json"), profiles.to_string()).unwrap();

@@ -5,14 +5,16 @@
 mod common;
 
 use cate_model::{
-    AgentProvider, Batch, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId,
+    AgentProvider, Batch, DockId, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId,
 };
 use cate_protocol::{
-    agent_rpc::{Start, StartRequest},
+    RpcErrorCode,
+    agent_rpc::{Attach, AttachRequest, CommitAttach, Start, StartRequest},
     terminal_rpc::LaunchPalette,
 };
 use common::{Computer, Desk, Phone, Service, paired};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{fs, path::Path};
 
 /// Runs, asks for a permission, and ends its turn, each when told to.
@@ -252,4 +254,157 @@ fn a_started_agent_whose_prompt_fails_keeps_its_worktree_and_is_not_started_agai
     let after = desk.document();
     assert_eq!(after.worktrees.len(), kept.worktrees.len());
     assert_eq!(after.panels.len(), kept.panels.len());
+
+    // No terminal can be made for this one, so no agent starts and the
+    // worktree made for it goes again.
+    let mut lost = request.clone();
+    lost.new_worktree = Some("agent-lost".into());
+    lost.placement.operations = vec![Operation::CreatePanel {
+        id: PanelId::new("lost").unwrap(),
+        panel: Panel {
+            kind: PanelKind::Terminal,
+            title: "lost".into(),
+            canvas: None,
+            worktree: None,
+            fields: Default::default(),
+        },
+        target: PlacementTarget::Tab {
+            stack: DockId::new("nowhere").unwrap(),
+            index: 0,
+        },
+    }];
+    desk.try_call::<Start>(&lost).unwrap_err();
+    let now = desk.document();
+    assert_eq!(now.worktrees.len(), after.worktrees.len());
+    assert_eq!(now.panels.len(), after.panels.len());
+    let listed = std::process::Command::new("git")
+        .args(["worktree", "list"])
+        .current_dir(&folder)
+        .output()
+        .unwrap();
+    let listed = String::from_utf8_lossy(&listed.stdout);
+    assert!(!listed.contains("agent-lost"), "{listed}");
+}
+
+/// Both stay; the first to start read an image in the workspace.
+const TWO_AGENTS: &str = r#"
+if mkdir first 2>/dev/null; then
+report <<'JSON'
+{"type":"session.created","sessionID":"ses_first"}
+JSON
+report <<JSON
+{"type":"message.part.updated","sessionID":"ses_first","part":{"type":"tool","tool":"read","callID":"call","state":{"status":"completed","input":{"filePath":"$PWD/shot.png"}}}}
+JSON
+: > seen
+else
+report <<'JSON'
+{"type":"session.created","sessionID":"ses_second"}
+JSON
+: > other
+fi
+exec /bin/sleep 600
+"#;
+
+#[test]
+fn a_file_one_agents_chat_shows_is_not_opened_through_another_agents() {
+    let service = Service::start();
+    let mut computer = Computer::with_agent(&service, TWO_AGENTS);
+    let added = computer.add("app");
+    let folder = computer.root().join("app");
+    fs::write(folder.join("shot.png"), "png").unwrap();
+    let mut phone = paired(&computer);
+    phone.until("the workspace", |phone| !workspace(phone).is_null());
+    let id = workspace(&phone)["id"].as_str().unwrap().to_owned();
+    phone
+        .call("workspaces.open", json!({ "workspaceId": id }))
+        .unwrap();
+    phone.until("the question of trust", |phone| {
+        !phone.state["trustPrompt"].is_null()
+    });
+    phone
+        .call("workspaces.answerTrust", json!({ "trusted": true }))
+        .unwrap();
+
+    for (name, title, started) in [
+        ("first", "Terminal 1", "seen"),
+        ("second", "Terminal 2", "other"),
+    ] {
+        // Joined anew: one left unread while the phone waits is dropped.
+        let mut desk = Desk::join(computer.socket(), &added);
+        let panel = desk.terminal(name, title);
+        desk.launch_agent(&panel);
+        phone.until("its agent", |phone| {
+            folder.join(started).exists()
+                && workspace(phone)["agents"]
+                    .as_array()
+                    .is_some_and(|rows| rows.iter().any(|row| row["panelId"] == name))
+        });
+        phone
+            .call(
+                "agents.watch",
+                json!({ "viewId": name, "workspaceId": id, "panelId": name }),
+            )
+            .unwrap();
+    }
+    let mut open = |panel: &str| {
+        phone.call(
+            "agents.openFile",
+            json!({ "workspaceId": id, "panelId": panel, "id": folder.join("shot.png") }),
+        )
+    };
+    assert_eq!(
+        open("second").unwrap_err(),
+        "the conversation shows no such file",
+    );
+    assert!(open("first").unwrap().is_string());
+}
+
+#[test]
+fn a_file_for_a_prompt_needs_trust_and_one_sent_again_is_stored_once() {
+    let service = Service::start();
+    let mut computer = Computer::start(&service, "127.0.0.1");
+    let added = computer.add("app");
+    let folder = computer.root().join("app");
+    let mut phone = paired(&computer);
+    phone.until("the workspace", |phone| !workspace(phone).is_null());
+    let id = workspace(&phone)["id"].as_str().unwrap().to_owned();
+    phone
+        .call("workspaces.open", json!({ "workspaceId": id }))
+        .unwrap();
+    phone.until("the question of trust", |phone| {
+        !phone.state["trustPrompt"].is_null()
+    });
+
+    let mut desk = Desk::join(computer.socket(), &added);
+    let request = AttachRequest {
+        operation: 7,
+        name: "note.txt".into(),
+        near: None,
+        length: 2,
+        sha256: Sha256::digest(b"hi").into(),
+    };
+    let refused = desk.try_call::<Attach>(&request).unwrap_err();
+    assert_eq!(refused.code, RpcErrorCode::Unauthorized);
+    assert!(!folder.join(".cate/tmp").exists());
+    phone
+        .call("workspaces.answerTrust", json!({ "trusted": true }))
+        .unwrap();
+    phone.until("the open workspace", |phone| {
+        phone.state["trustPrompt"].is_null()
+    });
+
+    // Its answer was lost once before the bytes went, and once after.
+    let handle = desk.call::<Attach>(&request);
+    assert_eq!(desk.call::<Attach>(&request), handle);
+    desk.upload(&handle, b"hi");
+    let stored = desk.call::<CommitAttach>(&handle);
+    assert_eq!(desk.call::<CommitAttach>(&handle), stored);
+    let again = desk.call::<Attach>(&request);
+    assert_eq!(desk.call::<CommitAttach>(&again), stored);
+    assert_eq!(fs::read(&stored).unwrap(), b"hi");
+    let copies = fs::read_dir(folder.join(".cate/tmp"))
+        .unwrap()
+        .filter(|entry| entry.as_ref().unwrap().file_name() != ".gitignore")
+        .count();
+    assert_eq!(copies, 1);
 }

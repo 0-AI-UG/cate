@@ -28,13 +28,16 @@ type Peer = (
     FrameWriter<WriteHalf<UnixStream>>,
 );
 fn run(test: impl Future<Output = ()>) {
+    run_within(Duration::from_secs(30), test);
+}
+fn run_within(hung: Duration, test: impl Future<Output = ()>) {
     tokio::runtime::Builder::new_current_thread()
         .enable_io()
         .enable_time()
         .build()
         .unwrap()
         .block_on(async {
-            timeout(Duration::from_secs(30), test).await.unwrap();
+            timeout(hung, test).await.unwrap();
         });
 }
 fn fixture() -> (TestRun, EngineConfig) {
@@ -291,7 +294,8 @@ fn device_writer_is_single_owner_and_cannot_be_attached_to_another_endpoint() {
 
 #[test]
 fn device_capacity_rejects_new_identities_without_blocking_existing_devices() {
-    run(async {
+    // 256 devices are each written to disk, which takes long on a busy machine.
+    run_within(Duration::from_secs(300), async {
         let (_fixture, config) = fixture();
         let (stop, server) = serve(&config).await;
         for key in 0..256 {

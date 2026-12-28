@@ -1,5 +1,8 @@
 use super::*;
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::{
+    fs::File,
+    os::unix::fs::{PermissionsExt, symlink},
+};
 
 #[test]
 fn a_link_out_of_the_checkout_is_copied_and_no_link_leads_the_copy_away() {
@@ -38,6 +41,18 @@ fn a_link_out_of_the_checkout_is_copied_and_no_link_leads_the_copy_away() {
         open(base.join("gone.md")).unwrap_err().message,
         "gone.md is no longer there."
     );
+
+    // One over the limit is not copied.
+    let large = base.join("large.md");
+    File::create(&large)
+        .unwrap()
+        .set_len(MAX_BYTES as u64 + 1)
+        .unwrap();
+    assert_eq!(
+        open(large).unwrap_err().message,
+        "large.md is too large to open here."
+    );
+    assert!(!temporary.join("large.md").exists());
 
     // A cloned repository may bring a link where the copies go.
     fs::remove_dir_all(checkout.join(".cate")).unwrap();

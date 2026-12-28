@@ -65,7 +65,7 @@ impl WorkspaceCanvas {
             return;
         };
         edit.suggestions.dismiss();
-        edit.refused = false;
+        edit.refused = None;
         let query = edit.input.read(cx).value().trim().to_owned();
         let input = edit.input.clone();
         let folder = self.folder.clone();
@@ -105,8 +105,7 @@ impl WorkspaceCanvas {
         edit: &AddressEdit,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
-        if edit.refused {
-            let notice = "Cate opens web addresses only (http and https).";
+        if let Some(notice) = edit.refused {
             return Some(
                 inline_notice("browser-address-refused", notice, cx)
                     .absolute()

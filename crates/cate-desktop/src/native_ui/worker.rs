@@ -694,12 +694,32 @@ pub(super) enum BrowserIntent {
         query: String,
         reply: tokio::sync::oneshot::Sender<Vec<AddressSuggestion>>,
     },
+    /// The address that shows the workspace's file at the typed `path`;
+    /// None when it is not one of its files.
+    ServeFile {
+        path: String,
+        reply: tokio::sync::oneshot::Sender<Option<String>>,
+    },
     /// The star: bookmark the displayed page or remove its bookmark.
     ToggleBookmark(BrowserBookmarkTarget),
     /// A shown History tab's search; `None` once none shows.
     ShowHistory(Option<String>),
     ChangeHistory(cate_client::HistoryChange),
     Download(DownloadAction),
+}
+
+/// The address that shows the file at `path`, which names it from the
+/// computer's root, if it is inside the workspace at `root`.
+async fn serve_typed_file(
+    client: &mut LocalReconnectSession,
+    root: Option<String>,
+    path: &str,
+) -> Option<String> {
+    let inside = path
+        .strip_prefix(root?.trim_end_matches('/'))?
+        .strip_prefix('/')?;
+    let inside = cate_protocol::file_rpc::FilePath::Utf8(inside.into());
+    client.serve_workspace_page(&inside).await.ok()
 }
 
 pub(super) enum BrowserPageSource {
@@ -4451,6 +4471,22 @@ impl Owner {
                                 reply,
                             } => {
                                 browser.suggest_address(client, epoch, query, reply);
+                            }
+                            BrowserIntent::ServeFile { path, reply } => {
+                                let root = (self.updates.borrow().history)
+                                    .on_computer(&folder)
+                                    .map(|listed| listed.row.root.clone())
+                                    .or_else(|| match &folder {
+                                        DesktopWorkspace::Local(root) => {
+                                            root.to_str().map(str::to_owned)
+                                        }
+                                        DesktopWorkspace::Remote { folder, .. } => {
+                                            Some(folder.clone())
+                                        }
+                                        DesktopWorkspace::Direct { .. } => None,
+                                    });
+                                let url = Box::pin(serve_typed_file(client, root, &path)).await;
+                                let _ = reply.send(url);
                             }
                             BrowserIntent::ToggleBookmark(target) => {
                                 browser.toggle_bookmark(client, target);
