@@ -4,11 +4,12 @@
 use crate::{
     DesktopWorkspace, NetworkWorkspaceEndpoint,
     machine_folders::{created, folder_failure, listed},
-    this_machine::{MachineControl, MachineRoute},
+    this_machine::{MachineControl, MachineRoute, StoppedThere},
 };
 use cate_client::{
     ComputerState, ComputerTarget, Computers, ComputersFile, ListedComputer, ListedWorkspace,
-    Redial, THIS_COMPUTER, computer_of, id_on_computer, lost, paired_key, workspace_id_on,
+    Redial, THIS_COMPUTER, UpdateState, computer_of, id_on_computer, lost, paired_key,
+    workspace_id_on,
 };
 use cate_foundation::{FileLockMode, JsonStore, PrivateFileLock, retry_file_lock};
 use cate_protocol::VersionInfo;
@@ -101,15 +102,27 @@ pub fn machine_key(target: &cate_transport::machine::MachineTarget) -> String {
 
 /// How to reach the daemon of a computer.
 #[derive(Clone)]
-pub struct ComputerRoute(Route, Option<ComputerUpdate>);
+pub struct ComputerRoute(Route, Option<ComputerUpdate>, Option<ComputerStart>);
 
-/// Brings a computer's daemon to this client's release if it is idle, and
-/// says whether it did.
-pub(crate) type ComputerUpdate = Arc<
-    dyn Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = io::Result<bool>> + Send>>
-        + Send
-        + Sync,
->;
+type Pending<T> = std::pin::Pin<Box<dyn std::future::Future<Output = io::Result<T>> + Send>>;
+
+/// Brings a computer's daemon to this client's release. Unless `confirmed`,
+/// only one nobody uses and on which nothing runs. `restarting` is called
+/// once the old daemon agreed to go.
+pub(crate) type ComputerUpdate =
+    Arc<dyn Fn(bool, Box<dyn FnOnce() + Send>) -> Pending<Updated> + Send + Sync>;
+
+/// Starts a computer's daemon that does not run; the connection holds it
+/// until the list has reached it.
+pub(crate) type ComputerStart = Arc<dyn Fn() -> Pending<MachineControl> + Send + Sync>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Updated {
+    Replaced,
+    /// Older, and replacing it needs the person.
+    Waiting,
+    Unchanged,
+}
 
 #[derive(Clone)]
 enum Route {
@@ -120,23 +133,32 @@ enum Route {
 impl ComputerRoute {
     /// This computer's daemon, on its socket.
     pub fn local(socket: PathBuf) -> Self {
-        Self(Route::Machine(Arc::new(MachineRoute::Local(socket))), None)
+        Self(
+            Route::Machine(Arc::new(MachineRoute::Local(socket))),
+            None,
+            None,
+        )
     }
 
     /// A paired computer; the endpoint names no workspace.
     pub fn direct(endpoint: NetworkWorkspaceEndpoint) -> Self {
-        Self(Route::Direct(endpoint), None)
+        Self(Route::Direct(endpoint), None, None)
     }
 
     /// A computer over SSH or WSL, through its bridge.
     pub(crate) fn machine(route: MachineRoute) -> Self {
-        Self(Route::Machine(Arc::new(route)), None)
+        Self(Route::Machine(Arc::new(route)), None, None)
     }
 
     /// Keeps its daemon at this client's release while no workspace of it is
     /// open here.
     pub(crate) fn updated_by(mut self, update: ComputerUpdate) -> Self {
         self.1 = Some(update);
+        self
+    }
+
+    pub(crate) fn started_by(mut self, start: ComputerStart) -> Self {
+        self.2 = Some(start);
         self
     }
 
@@ -350,6 +372,95 @@ impl ComputerList {
             })
     }
 
+    /// The person wants a computer that is down: starts its daemon where
+    /// this device can, and dials it.
+    pub fn start(&self, key: &str) {
+        let start = locked(&self.0.followers)
+            .get(key)
+            .and_then(|follower| follower.route.2.clone());
+        let down = locked(&self.0.list).computer(key).is_none_or(|one| {
+            matches!(
+                one.state,
+                Some(ComputerState::Stopped | ComputerState::Offline { .. })
+            )
+        });
+        let Some(start) = start.filter(|_| down) else {
+            return self.wake(key);
+        };
+        let (list, key) = (self.clone(), key.to_owned());
+        tokio::spawn(async move {
+            match start().await {
+                Ok(held) => {
+                    list.wake(&key);
+                    // A daemon nobody is connected to leaves again.
+                    tokio::time::sleep(Duration::from_secs(3)).await;
+                    held.leave().await;
+                }
+                Err(error) => eprintln!("cate-desktop: starting Cate: {error}"),
+            }
+        });
+    }
+
+    fn set_update(&self, key: &str, update: Option<UpdateState>) {
+        locked(&self.0.list).set_update(key, update);
+        self.publish();
+    }
+
+    /// Updates the daemon of `key`, ending what runs on it: the person said
+    /// so. Without an older daemon to replace, or with an update under way,
+    /// nothing happens.
+    pub fn update_confirmed(&self, key: &str) {
+        let Some(update) = locked(&self.0.followers)
+            .get(key)
+            .and_then(|follower| follower.route.1.clone())
+        else {
+            return;
+        };
+        let from = {
+            let mut list = locked(&self.0.list);
+            let from = list.computer(key).and_then(|one| match one.update {
+                Some(UpdateState::Waiting { from } | UpdateState::Failed { from, .. }) => {
+                    Some(from)
+                }
+                Some(UpdateState::Installing | UpdateState::Restarting) => None,
+                None => match one.state {
+                    Some(ComputerState::Incompatible { version }) => Some(version),
+                    _ => None,
+                },
+            });
+            // Before the lock goes, so a second click finds it under way.
+            if from.is_some() {
+                list.set_update(key, Some(UpdateState::Installing));
+            }
+            from
+        };
+        let Some(from) = from else {
+            return;
+        };
+        self.publish();
+        let (list, key) = (self.clone(), key.to_owned());
+        tokio::spawn(async move {
+            let alone = list.updating(&key).write_owned().await;
+            let restarting = {
+                let (list, key) = (list.clone(), key.clone());
+                Box::new(move || list.set_update(&key, Some(UpdateState::Restarting)))
+            };
+            let failure = match update(true, restarting).await {
+                Ok(Updated::Replaced | Updated::Unchanged) => None,
+                Ok(Updated::Waiting) => {
+                    Some("Others are connected to it. Update when they have left.".to_owned())
+                }
+                Err(error) => Some(error.to_string()),
+            };
+            list.set_update(
+                &key,
+                failure.map(|failure| UpdateState::Failed { from, failure }),
+            );
+            drop(alone);
+            list.wake(&key);
+        });
+    }
+
     /// A connection of its own to a computer that is connected.
     pub(crate) async fn connect(&self, key: &str) -> io::Result<MachineControl> {
         let route = self.route(key)?;
@@ -505,11 +616,16 @@ async fn follow(
     let mut redial = Redial::default();
     let mut last_seen = None;
     let mut tried = None;
+    // Stopped on purpose, and not reached again since.
+    let mut stopped = false;
+    let mut quiet = false;
     loop {
         let Some(list) = shared.upgrade().map(ComputerList) else {
             return;
         };
-        list.state(&key, ComputerState::Connecting);
+        if !stopped && !std::mem::take(&mut quiet) {
+            list.state(&key, ComputerState::Connecting);
+        }
         let declaration = list.0.declaration.clone();
         drop(list);
         let before = last_seen;
@@ -522,20 +638,29 @@ async fn follow(
             declaration,
             &mut last_seen,
             &mut tried,
+            &mut asked,
         )
         .await;
+        if matches!(ended, Ok(Ended::Again)) {
+            quiet = true;
+            continue;
+        }
         let reached = last_seen != before;
         // A connection that worked answered what was asked while it lasted.
         if reached {
             asked.mark_unchanged();
+            stopped = false;
         }
+        stopped |= matches!(&ended, Err(error)
+            if error.get_ref().is_some_and(|inner| inner.is::<StoppedThere>()));
         let wait = redial.after(reached);
         let Some(list) = shared.upgrade().map(ComputerList) else {
             return;
         };
         let state = match ended {
-            Ok(Some(version)) => ComputerState::Incompatible { version },
-            Ok(None) => return,
+            Ok(Ended::Incompatible(version)) => ComputerState::Incompatible { version },
+            Ok(Ended::Gone | Ended::Again) => return,
+            Err(_) if stopped => ComputerState::Stopped,
             Err(error) => lost(&error, last_seen, || route.refused(&error)),
         };
         list.state(&key, state);
@@ -561,8 +686,16 @@ impl ComputerList {
     }
 }
 
-/// Reports what the computer says until the connection ends. Ok with a version
-/// when it speaks another protocol; None when the list is gone.
+enum Ended {
+    /// It speaks another protocol.
+    Incompatible(String),
+    /// The list is gone.
+    Gone,
+    /// Dial again: the daemon may be updated now.
+    Again,
+}
+
+/// Reports what the computer says until the connection ends.
 async fn watch_list(
     shared: &std::sync::Weak<Shared>,
     key: &str,
@@ -570,25 +703,42 @@ async fn watch_list(
     declaration: ClientDeclaration,
     last_seen: &mut Option<Instant>,
     tried: &mut Option<VersionInfo>,
-) -> io::Result<Option<String>> {
+    asked: &mut watch::Receiver<()>,
+) -> io::Result<Ended> {
     let mut machine = route.connect(declaration.clone()).await?;
     // Tried once for a version, and only while no workspace of it is open.
+    let mut untried = false;
     if let Some(update) = &route.1
         && tried.as_ref() != Some(machine.version())
         && let Some(list) = shared.upgrade().map(ComputerList)
-        && let Ok(_alone) = list.updating(key).try_write_owned()
     {
-        drop(list);
-        *tried = Some(machine.version().clone());
-        match update().await {
-            Ok(true) => machine = route.connect(declaration).await?,
-            Ok(false) => {}
-            // The computer stays as it is; a workspace of it says why.
-            Err(error) => eprintln!("cate-desktop: updating this computer: {error}"),
+        if let Ok(_alone) = list.updating(key).try_write_owned() {
+            drop(list);
+            *tried = Some(machine.version().clone());
+            let from = machine.version().product.clone();
+            let updated = update(false, Box::new(|| ())).await;
+            let Some(list) = shared.upgrade().map(ComputerList) else {
+                return Ok(Ended::Gone);
+            };
+            match updated {
+                Ok(Updated::Replaced) => {
+                    list.set_update(key, None);
+                    drop(list);
+                    machine = route.connect(declaration).await?;
+                }
+                Ok(Updated::Waiting) => {
+                    list.set_update(key, Some(UpdateState::Waiting { from }));
+                }
+                Ok(Updated::Unchanged) => list.set_update(key, None),
+                // The computer stays as it is; a workspace of it says why.
+                Err(error) => eprintln!("cate-desktop: updating this computer: {error}"),
+            }
+        } else {
+            untried = true;
         }
     }
     if !machine.compatible() {
-        return Ok(Some(machine.version().product.clone()));
+        return Ok(Ended::Incompatible(machine.version().product.clone()));
     }
     // The list is all this connection is for: when it ends, nothing was lost
     // that a daemon should wait for.
@@ -598,7 +748,7 @@ async fn watch_list(
     loop {
         *last_seen = Some(Instant::now());
         let Some(list) = shared.upgrade().map(ComputerList) else {
-            return Ok(None);
+            return Ok(Ended::Gone);
         };
         let revision = listed.revision;
         // A list that cannot be written is still what the computer says.
@@ -614,9 +764,11 @@ async fn watch_list(
             })
             .await;
         drop(list);
-        listed = machine
-            .call::<rpc::Poll>(&rpc::WorkspaceListCursor { revision })
-            .await?;
+        let cursor = rpc::WorkspaceListCursor { revision };
+        listed = tokio::select! {
+            listed = machine.call::<rpc::Poll>(&cursor) => listed?,
+            Ok(()) = asked.changed(), if untried => return Ok(Ended::Again),
+        };
     }
 }
 

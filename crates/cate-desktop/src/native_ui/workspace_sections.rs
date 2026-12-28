@@ -12,7 +12,9 @@ use super::{
     workspace_label,
     workspace_list::{WorkspaceHistory, dropped_at},
 };
-use cate_client::{ComputerKind, ComputerState, ListedComputer, reachable, reconnecting};
+use cate_client::{
+    ComputerKind, ComputerState, ListedComputer, UpdateState, reachable, reconnecting,
+};
 use cate_desktop::{DesktopWorkspace, OpenConnection, OpenWorkspace};
 use cate_transport::machine::SshTarget;
 use gpui_kit::{
@@ -265,17 +267,39 @@ pub(super) fn heading_state(computer: &ListedComputer, now: StdInstant) -> Optio
         busy: true,
         detail: None,
     });
+    let updating = |label| {
+        Some(HeadingState {
+            label,
+            busy: true,
+            detail: None,
+        })
+    };
+    match computer.update {
+        Some(UpdateState::Installing) => return updating("Updating Cate"),
+        Some(UpdateState::Restarting) => return updating("Restarting Cate there"),
+        _ => {}
+    }
     if reconnecting(computer.state.as_ref(), now) {
         return connecting;
     }
     match computer.state.as_ref() {
         None | Some(ComputerState::Closed) => state("Not connected", None),
         Some(ComputerState::Connecting) => connecting,
-        Some(ComputerState::Connected) => None,
+        Some(ComputerState::Connected) => match &computer.update {
+            Some(UpdateState::Waiting { .. }) => state("Needs an update", None),
+            Some(UpdateState::Failed { failure, .. }) => state("Needs an update", Some(failure)),
+            _ => None,
+        },
         Some(ComputerState::Incompatible { version }) => {
             let ours = cate_protocol::VersionInfo::default().product;
             if above(version, &ours) {
                 state("Update Cate", None)
+            } else if computer.kind == ComputerKind::Paired {
+                // Nothing here can start Cate on it again.
+                let there = "Update Cate on that computer.".to_owned();
+                state("Needs an update", Some(&there))
+            } else if let Some(UpdateState::Failed { failure, .. }) = &computer.update {
+                state("Needs an update", Some(failure))
             } else {
                 state("Needs an update", None)
             }
@@ -293,6 +317,7 @@ pub(super) fn heading_state(computer: &ListedComputer, now: StdInstant) -> Optio
 /// What a computer's menu offers for its state (Electron `machineActions`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ComputerAction {
+    Update,
     PairAgain,
     CheckForUpdates,
     Reconnect,
@@ -301,6 +326,7 @@ pub(super) enum ComputerAction {
 impl ComputerAction {
     pub(super) fn label(self) -> &'static str {
         match self {
+            Self::Update => "Update\u{2026}",
             Self::PairAgain => "Pair again\u{2026}",
             Self::CheckForUpdates => "Check for Updates\u{2026}",
             Self::Reconnect => "Reconnect",
@@ -310,6 +336,23 @@ impl ComputerAction {
 
 pub(super) fn computer_actions(computer: &ListedComputer) -> Vec<ComputerAction> {
     let mut actions = Vec::new();
+    if matches!(
+        computer.update,
+        Some(UpdateState::Installing | UpdateState::Restarting)
+    ) {
+        return actions;
+    }
+    let older = match computer.state.as_ref() {
+        Some(ComputerState::Incompatible { version }) => {
+            !above(version, &cate_protocol::VersionInfo::default().product)
+        }
+        Some(ComputerState::Connected) => computer.update.is_some(),
+        _ => false,
+    };
+    // A paired computer updates itself: this device cannot start Cate there.
+    if older && computer.kind != ComputerKind::Paired {
+        actions.push(ComputerAction::Update);
+    }
     match computer.state.as_ref() {
         Some(ComputerState::Refused { unpaired: true, .. }) => {
             actions.push(ComputerAction::PairAgain);
@@ -689,6 +732,7 @@ mod tests {
 
     fn computer(key: &str, kind: ComputerKind, state: Option<ComputerState>) -> ListedComputer {
         ListedComputer {
+            update: None,
             key: key.into(),
             kind,
             name: key.into(),

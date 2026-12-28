@@ -217,6 +217,7 @@ impl WorkspacesView {
                     action.label(),
                     cx.listener(move |view, _: &Picked, window, cx| {
                         match action {
+                            ComputerAction::Update => view.update_computer(key.clone(), window, cx),
                             ComputerAction::PairAgain => view.pair_again_with(&key, cx),
                             ComputerAction::CheckForUpdates => view.check_for_updates(window, cx),
                             ComputerAction::Reconnect => {

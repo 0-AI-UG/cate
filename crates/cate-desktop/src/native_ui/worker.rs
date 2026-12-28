@@ -308,6 +308,8 @@ pub(super) enum Request {
     OpenSaved(DesktopWorkspace),
     /// Dial a computer that is down, because the person wants it.
     WakeComputer(String),
+    /// The person agreed to update a computer, ending what runs there.
+    UpdateComputer(String),
     ShowKeptWorkspace {
         workspace: DesktopWorkspace,
         shown: tokio::sync::oneshot::Sender<bool>,
@@ -4551,8 +4553,12 @@ impl Owner {
                 let _ = self.computer.sender.send(intent);
                 None
             }
+            Request::UpdateComputer(key) => {
+                workspaces.update_computer(&key);
+                None
+            }
             Request::WakeComputer(key) => {
-                workspaces.computers().wake(&key);
+                workspaces.computers().start(&key);
                 None
             }
             Request::ReorderWorkspaces(order) => Self::reorder_rows(workspaces, &order)

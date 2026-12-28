@@ -3,7 +3,9 @@
 //! the window asks before work ends.
 
 use super::{Screen, WorkspacesView, worker::Request, workspace_list::WorkspaceHistory};
-use cate_client::{LeaveVerb, forget_warning, remove_warning, stopping_warning};
+use cate_client::{
+    ComputerKind, LeaveVerb, forget_warning, remove_warning, stopping_warning, work_summary,
+};
 use cate_desktop::DesktopWorkspace;
 use cate_protocol::runtime_rpc::RunningWork;
 use gpui_kit::{AsyncWindowContext, Context, PromptLevel, WeakEntity, Window};
@@ -199,6 +201,54 @@ impl WorkspacesView {
                     cx,
                 );
                 view.request(Request::ForgetComputer(key), cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Updates Cate on a computer, after saying what that ends.
+    pub(super) fn update_computer(
+        &mut self,
+        key: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let history = &self.snapshot.history;
+        let Some(one) = history.sidebar.iter().find(|one| one.computer.key == key) else {
+            return;
+        };
+        // Over SSH and WSL the card of a workspace there asks and updates.
+        if one.computer.kind != ComputerKind::This {
+            let first = (history.listed.iter()).find(|workspace| workspace.computer_key() == key);
+            if let Some(workspace) = first.cloned() {
+                self.request(Request::OpenSaved(workspace), cx);
+            }
+            return;
+        }
+        let name = one.computer.name.clone();
+        let running: Vec<_> = (one.workspaces.iter())
+            .filter(|(_, row)| !row.work.is_empty())
+            .map(|(_, row)| format!("{}: {}", row.name, work_summary(&row.work)))
+            .collect();
+        let mut detail =
+            "This stops the terminals and agents of every workspace on it, for everyone."
+                .to_owned();
+        if !running.is_empty() {
+            detail = format!("{detail}\n\nStill running:\n{}", running.join("\n"));
+        }
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &format!("Update Cate on {name}?"),
+            Some(&detail),
+            &["Update and Restart", "Cancel"],
+            cx,
+        );
+        cx.spawn_in(window, async move |view, cx| {
+            if answer.await != Ok(0) {
+                return;
+            }
+            let _ = view.update(cx, |view, cx| {
+                view.request(Request::UpdateComputer(key), cx);
             });
         })
         .detach();
