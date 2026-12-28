@@ -11,17 +11,18 @@ use std::{
 };
 
 pub(crate) mod browser_engine;
-#[cfg(target_os = "macos")]
 mod notices;
-#[cfg(target_os = "macos")]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BuildScope {
     Workspace,
     Engine,
     Desktop,
+    /// The browser host that the app carries, with its Chromium.
+    Browser,
 }
 
 pub(crate) const NATIVE_UI: &str = "cate-desktop/native-ui";
+const BROWSER_FEATURE: &str = "cate-browser/chromium";
 
 pub(crate) fn native_desktop_target(target: &str) -> bool {
     target.ends_with("-apple-darwin")
@@ -33,6 +34,7 @@ impl BuildScope {
             Self::Workspace => "workspace",
             Self::Engine => "engine",
             Self::Desktop => "desktop",
+            Self::Browser => "browser",
         }
     }
 
@@ -41,6 +43,7 @@ impl BuildScope {
             Self::Workspace => &[],
             Self::Engine => &["cate-engine", "cate"],
             Self::Desktop => &["cate-desktop"],
+            Self::Browser => &["cate-browser-host", "cate-browser-helper"],
         }
     }
 }
@@ -145,7 +148,8 @@ fn build_with(
         .target
         .as_ref()
         .map_or_else(crate::host, |value| Ok(value.clone()))?;
-    let native_ui = scope != BuildScope::Engine && native_desktop_target(&target);
+    let native_ui = matches!(scope, BuildScope::Desktop | BuildScope::Workspace)
+        && native_desktop_target(&target);
     if scope == BuildScope::Desktop && !native_ui {
         return Err("the native desktop build currently requires a macOS target".into());
     }
@@ -165,6 +169,13 @@ fn build_with(
         ]),
         BuildScope::Desktop => command.args(["--package", "cate-desktop", "--bin", "cate-desktop"]),
         BuildScope::Workspace => command.arg("--workspace"),
+        BuildScope::Browser => command.args([
+            "--package",
+            "cate-browser",
+            "--bins",
+            "--features",
+            BROWSER_FEATURE,
+        ]),
     };
     if native_ui {
         command.args(["--features", NATIVE_UI]);
@@ -302,7 +313,9 @@ fn dependency_inventory<'a>(
         "--filter-platform",
         &target,
     ]);
-    if native_ui {
+    if scope == BuildScope::Browser {
+        metadata_command.args(["--features", BROWSER_FEATURE]);
+    } else if native_ui {
         metadata_command.args(["--features", NATIVE_UI]);
     }
     let metadata: Metadata = serde_json::from_str(&output(&mut metadata_command)?)?;

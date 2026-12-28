@@ -2,8 +2,11 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
   Hardened-runtime entitlements for the archived cate-engine and cate CLI. The
-  headless engine needs no runtime exceptions.
+  engine holds the terminals, so their programs may use the microphone.
 -->
 <plist version="1.0">
-<dict/>
+<dict>
+  <key>com.apple.security.device.audio-input</key>
+  <true/>
+</dict>
 </plist>

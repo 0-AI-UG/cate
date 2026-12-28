@@ -10,7 +10,7 @@
 	<key>Entitlements</key>
 	<dict>
 		<key>com.apple.application-identifier</key>
-		<string>TESTTEAM.com.cate.app</string>
+		<string>TESTTEAM.com.cate.app.beta</string>
 		<key>com.apple.developer.team-identifier</key>
 		<string>TESTTEAM</string>
 		<key>com.apple.developer.web-browser.public-key-credential</key>

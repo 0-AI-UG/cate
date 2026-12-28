@@ -679,7 +679,7 @@ dependencies = [
 
 [[package]]
 name = "cate-browser"
-version = "2.1.0"
+version = "3.0.0-beta.1"
 dependencies = [
  "cate-foundation",
  "cate-protocol",
@@ -692,7 +692,7 @@ dependencies = [
 
 [[package]]
 name = "cate-cli"
-version = "2.1.0"
+version = "3.0.0-beta.1"
 dependencies = [
  "base64",
  "cate-foundation",
@@ -708,7 +708,7 @@ dependencies = [
 
 [[package]]
 name = "cate-client"
-version = "2.1.0"
+version = "3.0.0-beta.1"
 dependencies = [
  "cate-model",
  "cate-protocol",
@@ -720,7 +720,7 @@ dependencies = [
 
 [[package]]
 name = "cate-connect"
-version = "2.1.0"
+version = "3.0.0-beta.1"
 dependencies = [
  "aws-lc-rs",
  "base64",
@@ -743,7 +743,7 @@ dependencies = [
 
 [[package]]
 name = "cate-desktop"
-version = "2.1.0"
+version = "3.0.0-beta.1"
 dependencies = [
  "base64",
  "block2",
@@ -783,7 +783,7 @@ dependencies = [
 
 [[package]]
 name = "cate-engine"
-version = "2.1.0"
+version = "3.0.0-beta.1"
 dependencies = [
  "alacritty_terminal",
  "base64",
@@ -820,7 +820,7 @@ dependencies = [
 
 [[package]]
 name = "cate-foundation"
-version = "2.1.0"
+version = "3.0.0-beta.1"
 dependencies = [
  "automerge",
  "aws-lc-rs",
@@ -843,7 +843,7 @@ dependencies = [
 
 [[package]]
 name = "cate-mobile"
-version = "2.1.0"
+version = "3.0.0-beta.1"
 dependencies = [
  "base64",
  "cate-client",
@@ -862,7 +862,7 @@ dependencies = [
 
 [[package]]
 name = "cate-model"
-version = "2.1.0"
+version = "3.0.0-beta.1"
 dependencies = [
  "regex",
  "serde",
@@ -871,7 +871,7 @@ dependencies = [
 
 [[package]]
 name = "cate-protocol"
-version = "2.1.0"
+version = "3.0.0-beta.1"
 dependencies = [
  "base64",
  "cate-model",
@@ -882,7 +882,7 @@ dependencies = [
 
 [[package]]
 name = "cate-test-support"
-version = "2.1.0"
+version = "3.0.0-beta.1"
 dependencies = [
  "cate-protocol",
  "cate-transport",
@@ -892,7 +892,7 @@ dependencies = [
 
 [[package]]
 name = "cate-transport"
-version = "2.1.0"
+version = "3.0.0-beta.1"
 dependencies = [
  "aws-lc-rs",
  "bytes",
@@ -7778,8 +7778,9 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "2.1.0"
+version = "3.0.0-beta.1"
 dependencies = [
+ "base64",
  "cate-foundation",
  "cate-model",
  "cate-protocol",
@@ -7789,6 +7790,7 @@ dependencies = [
  "reqwest",
  "resvg",
  "rustix",
+ "semver",
  "serde",
  "serde_json",
  "sha2",

@@ -16,7 +16,7 @@ private struct SignedProcess {
         }
         self.group = group
         var requirement: SecRequirement?
-        let source = "identifier \"com.cate.app\" and cdhash H\"\(codeHash)\""
+        let source = "identifier \"com.cate.app.beta\" and cdhash H\"\(codeHash)\""
         guard SecRequirementCreateWithString(source as CFString, [], &requirement) == errSecSuccess,
               let requirement else {
             throw ProbeError("could not create the pinned native signing requirement")
@@ -80,7 +80,7 @@ struct MacOSUpdateWelcome {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: .seconds(35))
         func owns(_ app: NSRunningApplication, code: SignedProcess) -> Bool {
-            app.bundleIdentifier == "com.cate.app" && !app.isTerminated
+            app.bundleIdentifier == "com.cate.app.beta" && !app.isTerminated
                 && app.executableURL?.standardizedFileURL.path == executable.path
                 && code.matches(pid: app.processIdentifier)
         }

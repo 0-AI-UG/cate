@@ -1,15 +1,25 @@
-//! Local macOS release candidates and the distribution gate.
+//! macOS release candidates and the distribution gate.
 //!
-//! `package` builds, signs and verifies a complete candidate from one source
-//! identity: the engine archive is signed with a fresh candidate key whose
-//! secret never leaves this process, and the app is ad-hoc signed. The
-//! `release-gate` command then requires what only a real release can supply:
-//! complete assets, Developer ID signing, notarization, the production
-//! engine key and publication.
+//! `package` builds, signs and verifies a complete app from one source
+//! identity. What it signs with comes from the environment:
+//!
+//! - `CATE_MAC_SIGN_IDENTITY` (and `CATE_MAC_KEYCHAIN`): a Developer ID
+//!   identity, with a secure timestamp. Without it the app is ad-hoc signed.
+//! - `CATE_NOTARY_PROFILE`: a `notarytool` keychain profile; the app and the
+//!   disk image are then notarized and stapled.
+//! - `CATE_ENGINE_RELEASE_KEY`: the production engine key, base64 of its
+//!   PKCS#8. Without it a fresh key signs, whose secret never leaves this
+//!   process.
+//!
+//! The `release-gate` command then says what is still missing.
 
+use super::beta;
 use crate::{Result, building, root};
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use cate_foundation::{
-    SigningKey, macos_app_update::mach_o, prepare_private_directory, sha256_hex,
+    APP_BUNDLE, APP_IDENTIFIER, APP_NAME, EngineReleaseChannel, SigningKey,
+    macos_app_update::{self, Pins, mach_o},
+    prepare_private_directory, sha256_hex,
 };
 use serde_json::{Value, json};
 use std::{
@@ -26,13 +36,15 @@ mod entitlements;
 const RECEIPT: &str = "release-candidate.json";
 const CHECKSUMS: &str = "SHA256SUMS";
 const KEY: &str = "release-key.spki";
-const APP: &str = "app/Cate.app";
+const APP: &str = "app/Cate Beta.app";
 
 struct Options {
     output_root: PathBuf,
     build: Option<String>,
     /// Only the app, with the Browser, for this Mac.
     local: bool,
+    /// The update archive of the beta before this one, to sign the update feed.
+    previous_app: Option<PathBuf>,
 }
 
 fn options(args: &[String]) -> Result<Options> {
@@ -40,6 +52,7 @@ fn options(args: &[String]) -> Result<Options> {
     let mut build = None;
     let mut derive = false;
     let mut local = false;
+    let mut previous_app = None;
     let mut args = args.iter();
     while let Some(flag) = args.next() {
         match flag.as_str() {
@@ -53,6 +66,11 @@ fn options(args: &[String]) -> Result<Options> {
             }
             "--derive-build-id" if build.is_none() && !derive => derive = true,
             "--local" if !local => local = true,
+            "--previous-app" if previous_app.is_none() => {
+                previous_app = Some(PathBuf::from(
+                    args.next().ok_or("--previous-app requires an archive")?,
+                ));
+            }
             _ => return Err(format!("unknown or repeated package argument: {flag}").into()),
         }
     }
@@ -63,6 +81,7 @@ fn options(args: &[String]) -> Result<Options> {
         output_root: output_root.ok_or("package requires --output-root <private directory>")?,
         build,
         local,
+        previous_app,
     })
 }
 
@@ -131,17 +150,199 @@ fn retain(
     Ok(retained)
 }
 
-/// Every Mach-O executable in the bundle, innermost first.
-fn bundle_executables(app: &Path) -> Vec<PathBuf> {
+/// Everything the bundle signs, innermost first, with the role whose
+/// entitlements it carries. Most nested code carries none.
+fn bundle_code(app: &Path) -> Vec<(PathBuf, Option<&'static str>)> {
     let contents = app.join("Contents");
-    let mut executables = vec![
+    let mut code: Vec<(PathBuf, Option<&'static str>)> = [
         contents.join(crate::desktop_bundle::bonjour::HELPER_RELATIVE_PATH),
-        contents.join("XPCServices/CateBrowserBroker.xpc/Contents/MacOS/cate-browser-broker"),
-        contents.join(crate::desktop_bundle::browser_host::HOST),
-    ];
-    executables.retain(|path| path.is_file());
-    executables.push(contents.join("MacOS/cate-desktop"));
-    executables
+        contents.join("XPCServices/CateBrowserBroker.xpc"),
+    ]
+    .into_iter()
+    .filter(|path| path.exists())
+    .map(|path| (path, None))
+    .collect();
+    if contents
+        .join(crate::desktop_bundle::browser_host::BUNDLE)
+        .is_dir()
+    {
+        for part in crate::desktop_bundle::browser_host::signed_parts(&contents) {
+            let name = part.file_name().and_then(|name| name.to_str());
+            let jit = name.is_some_and(|name| {
+                name.ends_with("Helper (Renderer).app") || name.ends_with("Helper (GPU).app")
+            });
+            code.push((part, jit.then_some("browser-jit")));
+        }
+    }
+    code.push((app.to_owned(), Some("desktop")));
+    code
+}
+
+/// What signs: a Developer ID from the environment, else ad hoc.
+struct Identity {
+    name: Option<String>,
+    keychain: Option<String>,
+}
+
+impl Identity {
+    fn from_environment() -> Self {
+        let read = |name| std::env::var(name).ok().filter(|value| !value.is_empty());
+        Self {
+            name: read("CATE_MAC_SIGN_IDENTITY"),
+            keychain: read("CATE_MAC_KEYCHAIN"),
+        }
+    }
+
+    fn arguments(&self) -> Vec<String> {
+        let mut args = vec!["--force".to_owned(), "--sign".to_owned()];
+        match &self.name {
+            Some(name) => args.extend([name.clone(), "--timestamp".to_owned()]),
+            None => args.extend(["-".to_owned(), "--timestamp=none".to_owned()]),
+        }
+        if let Some(keychain) = &self.keychain {
+            args.extend(["--keychain".to_owned(), keychain.clone()]);
+        }
+        args
+    }
+
+    fn sign(&self, path: &Path, role: Option<&str>) -> Result {
+        let mut command = Command::new("/usr/bin/codesign");
+        command
+            .args(self.arguments())
+            .args(["--options", "runtime"]);
+        if let Some(role) = role {
+            command.arg("--entitlements").arg(entitlements::path(role)?);
+        }
+        crate::run(command.arg(path))
+    }
+}
+
+/// Submits to Apple and waits; a refusal shows Apple's log.
+fn notarize(identity: &Identity, profile: &str, file: &Path) -> Result {
+    let notarytool = |args: &[&str]| {
+        let mut command = Command::new("/usr/bin/xcrun");
+        command.arg("notarytool").args(args);
+        command.args(["--keychain-profile", profile]);
+        if let Some(keychain) = &identity.keychain {
+            command.args(["--keychain", keychain]);
+        }
+        command
+    };
+    let output = notarytool(&["submit", "--wait", "--output-format", "json"])
+        .arg(file)
+        .output()?;
+    let answer: Value = serde_json::from_slice(&output.stdout).unwrap_or(Value::Null);
+    if answer["status"] == "Accepted" {
+        return Ok(());
+    }
+    if let Some(id) = answer["id"].as_str() {
+        let _ = notarytool(&["log", id]).status();
+    }
+    Err(format!(
+        "notarization of {} was not accepted: {answer} {}",
+        file.display(),
+        String::from_utf8_lossy(&output.stderr).trim()
+    )
+    .into())
+}
+
+fn staple(path: &Path) -> Result {
+    crate::run(
+        Command::new("/usr/bin/xcrun")
+            .args(["stapler", "staple"])
+            .arg(path),
+    )
+}
+
+/// The key that signs the engine archive and the update feed: the production
+/// key from the environment, which must be the pinned one, else a fresh one.
+fn release_key(encoded: Option<String>, pinned: Option<&str>) -> Result<(SigningKey, bool)> {
+    let Some(encoded) = encoded.filter(|value| !value.trim().is_empty()) else {
+        let (signer, secret) = SigningKey::generate()?;
+        drop(secret);
+        return Ok((signer, false));
+    };
+    // No error here may repeat any part of the value.
+    let secret = BASE64
+        .decode(encoded.trim())
+        .map_err(|_| "CATE_ENGINE_RELEASE_KEY is not base64")?;
+    let signer = SigningKey::from_pkcs8(&secret)
+        .map_err(|_| "CATE_ENGINE_RELEASE_KEY is not an Ed25519 PKCS#8 key")?;
+    if pinned != Some(sha256_hex(signer.public_key()).as_str()) {
+        return Err(
+            "CATE_ENGINE_RELEASE_KEY is not the key pinned in config/macos-release.json".into(),
+        );
+    }
+    Ok((signer, true))
+}
+
+fn copy_app(from: &Path, to: &Path) -> Result {
+    crate::run(Command::new("/usr/bin/ditto").arg(from).arg(to))
+}
+
+/// A disk image with the app and a link to Applications.
+fn disk_image(app: &Path, scratch: &Path, image: &Path) -> Result {
+    let content = scratch.join("image");
+    prepare_private_directory(&content)?;
+    copy_app(app, &content.join(APP_BUNDLE))?;
+    std::os::unix::fs::symlink("/Applications", content.join("Applications"))?;
+    crate::run(
+        Command::new("/usr/bin/hdiutil")
+            .args(["create", "-quiet", "-volname", APP_NAME, "-format", "UDZO"])
+            .arg("-srcfolder")
+            .arg(&content)
+            .arg(image),
+    )?;
+    fs::remove_dir_all(&content)?;
+    Ok(())
+}
+
+/// The signed update feed from the previous beta to this one.
+fn update_feed(
+    previous: &Path,
+    app: &Path,
+    archive: &Path,
+    scratch: &Path,
+    signer: &SigningKey,
+    target: &str,
+    dist: &Path,
+) -> Result<Vec<String>> {
+    let pair = scratch.join("feed");
+    prepare_private_directory(&pair)?;
+    let pair = pair.canonicalize()?;
+    crate::run(
+        Command::new("/usr/bin/tar")
+            .args(["--no-same-owner", "-xzf"])
+            .arg(previous)
+            .arg("-C")
+            .arg(&pair),
+    )?;
+    copy_app(app, &pair.join(macos_app_update::STAGED))?;
+    let pins = Pins {
+        previous: code_directory_hash(&pair.join(macos_app_update::INSTALLED))?,
+        candidate: code_directory_hash(app)?,
+    };
+    let name = archive
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or("invalid update archive name")?;
+    let url = beta::download_url(name);
+    let manifest = macos_app_update::prepare(
+        &pair,
+        EngineReleaseChannel::Beta,
+        pins,
+        Some((&url, archive)),
+    )
+    .map_err(|error| format!("update feed: {error}"))?;
+    let [feed, signature] = beta::feed_names(target);
+    write_new(&dist.join(&feed), manifest.as_bytes(), 0o644)?;
+    write_new(
+        &dist.join(&signature),
+        &signer.sign(&macos_app_update::signing_message(manifest.as_bytes()))?,
+        0o644,
+    )?;
+    fs::remove_dir_all(&pair)?;
+    Ok(vec![feed, signature])
 }
 
 pub(crate) fn package(args: &[String]) -> Result {
@@ -168,7 +369,7 @@ pub(crate) fn package(args: &[String]) -> Result {
         )
         .into());
     }
-    for directory in ["", "engine", "archives", "scratch", "app"] {
+    for directory in ["", "engine", "archives", "scratch", "app", "dist"] {
         prepare_private_directory(&candidate.join(directory))?;
     }
 
@@ -177,16 +378,39 @@ pub(crate) fn package(args: &[String]) -> Result {
     let manifest = crate::json_file("assets/manifest.json")?;
     let pending_assets = manifest["pending"].clone();
 
-    // Engine: build, stage, sign with the candidate key, archive and verify.
+    let identity = Identity::from_environment();
+    let notary = std::env::var("CATE_NOTARY_PROFILE")
+        .ok()
+        .filter(|profile| !profile.is_empty());
+    if notary.is_some() && identity.name.is_none() {
+        return Err("notarization needs CATE_MAC_SIGN_IDENTITY".into());
+    }
+    let release = crate::json_file("config/macos-release.json")?;
+    let (signer, production) = release_key(
+        std::env::var(crate::RELEASE_KEY_ENV).ok(),
+        release["engine_release_public_key_sha256"].as_str(),
+    )?;
+
+    // Engine: build, stage, sign, archive and verify.
     let engine_notices = candidate.join("engine-notices.txt");
     let (notices, built) =
         building::release_artifacts(building::BuildScope::Engine, &target, &build, None)?;
-    write_new(&engine_notices, notices.as_bytes(), 0o644)?;
+    let mut notices = notices;
     let binaries = candidate.join("bin");
     prepare_private_directory(&binaries)?;
     let pin = format!("{pinned}.0");
     let engine = retain(&built, "cate-engine", &binaries, &pin)?;
     let cli = retain(&built, "cate", &binaries, &pin)?;
+    // Apple checks the programs inside the archive too. Signing changes their
+    // bytes, so the notices that name them follow.
+    if identity.name.is_some() {
+        for program in [&engine, &cli] {
+            let unsigned = sha256_hex(&fs::read(program)?);
+            identity.sign(program, Some("engine"))?;
+            notices = notices.replace(&unsigned, &sha256_hex(&fs::read(program)?));
+        }
+    }
+    write_new(&engine_notices, notices.as_bytes(), 0o644)?;
     crate::release::prepare(&os(&[
         &"--binary",
         &engine,
@@ -197,8 +421,6 @@ pub(crate) fn package(args: &[String]) -> Result {
         &"--target",
         &target,
     ]))?;
-    let (signer, secret) = SigningKey::generate()?;
-    drop(secret);
     let key = candidate.join(KEY);
     let signer_key = signer.public_key().to_vec();
     write_new(&key, &signer_key, 0o644)?;
@@ -232,7 +454,6 @@ pub(crate) fn package(args: &[String]) -> Result {
         &archive.join("archive.signing-input"),
         &archive.join("archive.sig"),
     )?;
-    drop(signer);
     crate::release::verify_archive(&os(&[
         &"--assets",
         &archive,
@@ -247,7 +468,7 @@ pub(crate) fn package(args: &[String]) -> Result {
     ]))?;
     fs::remove_dir_all(candidate.join("scratch"))?;
 
-    // Desktop: build, assemble with the same engine bytes, ad-hoc sign.
+    // Desktop: build, assemble with the same engine bytes, sign.
     let desktop_notices = candidate.join("desktop-notices.txt");
     let (notices, built) = building::release_artifacts(
         building::BuildScope::Desktop,
@@ -282,68 +503,124 @@ pub(crate) fn package(args: &[String]) -> Result {
         return Ok(());
     }
     crate::desktop_bundle::assemble(&assembly)?;
-    let desktop_entitlements = entitlements::path("desktop")?;
-    let desktop_entitlements = desktop_entitlements
-        .to_str()
-        .ok_or("non-UTF-8 entitlements path")?;
-    let signing = [
-        "--force",
-        "--sign",
-        "-",
-        "--options",
-        "runtime",
-        "--timestamp=none",
-        "--entitlements",
-        desktop_entitlements,
-    ];
-    for executable in bundle_executables(&app) {
+    let contents = app.join("Contents");
+
+    // The Browser, where Chromium is pinned for this Mac.
+    let browser = building::browser_engine::pinned(&target)?;
+    if browser {
+        building::browser_engine::fetch(&target)?;
+        let (notices, built) =
+            building::release_artifacts(building::BuildScope::Browser, &target, &build, None)?;
+        write_new(
+            &candidate.join("browser-notices.txt"),
+            notices.as_bytes(),
+            0o644,
+        )?;
+        let built = crate::desktop_bundle::browser_host::Built {
+            host: retain(&built, "cate-browser-host", &binaries, &pin)?,
+            helper: retain(&built, "cate-browser-helper", &binaries, &pin)?,
+        };
+        crate::desktop_bundle::browser_broker::stage(&contents, &target)?;
+        let bundle = crate::desktop_bundle::browser_host::stage(&contents, &built)?;
+        write_new(
+            &bundle.join("Contents/Resources/THIRD-PARTY-NOTICES.txt"),
+            notices.as_bytes(),
+            0o644,
+        )?;
+    }
+    for executable in [
+        contents.join(crate::desktop_bundle::bonjour::HELPER_RELATIVE_PATH),
+        contents.join("MacOS/cate-desktop"),
+    ] {
         if minimum(&executable)? != pin {
             return Err(format!("{} does not target macOS {pin}", executable.display()).into());
         }
-        if executable.ends_with("MacOS/cate-desktop") {
-            break;
-        }
-        let code = if executable.ends_with("MacOS/cate-browser-broker") {
-            executable
-                .ancestors()
-                .nth(3)
-                .ok_or("invalid broker bundle")?
-                .to_owned()
-        } else {
-            executable
-        };
-        codesign(&signing, &code)?;
     }
-    codesign(&signing, &app)?;
+    for (code, role) in bundle_code(&app) {
+        identity.sign(&code, role)?;
+    }
     codesign(&["--verify", "--strict", "--deep"], &app)?;
     entitlements_gate(&app).map_err(|error| format!("signed entitlements: {error}"))?;
-    let update_archive = candidate.join(format!("Cate-{build}-{target}.app.tar.gz"));
+    let scratch = candidate.join("scratch");
+    prepare_private_directory(&scratch)?;
+    if let Some(profile) = &notary {
+        let upload = scratch.join("app.zip");
+        crate::run(
+            Command::new("/usr/bin/ditto")
+                .args(["-c", "-k", "--keepParent"])
+                .arg(&app)
+                .arg(&upload),
+        )?;
+        notarize(&identity, profile, &upload)?;
+        staple(&app)?;
+    }
+
+    // What a person downloads.
+    let dist = candidate.join("dist");
+    let stem = beta::stem(env!("CARGO_PKG_VERSION"), &target);
+    let update_archive = dist.join(format!("{stem}.app.tar.gz"));
     let code_hash = crate::desktop_bundle::archive_app(&app, &update_archive)?;
     if code_hash != code_directory_hash(&app)? {
         return Err("the update archive does not hold the signed app".into());
     }
+    let image = dist.join(format!("{stem}.dmg"));
+    disk_image(&app, &scratch, &image)?;
+    if identity.name.is_some() {
+        crate::run(
+            Command::new("/usr/bin/codesign")
+                .args(identity.arguments())
+                .arg(&image),
+        )?;
+    }
+    if let Some(profile) = &notary {
+        notarize(&identity, profile, &image)?;
+        staple(&image)?;
+    }
+    let mut published = vec![format!("{stem}.app.tar.gz"), format!("{stem}.dmg")];
+    let mut checksums = String::new();
+    for name in &published {
+        let digest = sha256_hex(&fs::read(dist.join(name))?);
+        checksums.push_str(&format!("{digest}  {name}\n"));
+    }
+    write_new(
+        &dist.join(format!("{stem}.sha256")),
+        checksums.as_bytes(),
+        0o644,
+    )?;
+    published.push(format!("{stem}.sha256"));
+    if let Some(previous) = &options.previous_app {
+        published.extend(update_feed(
+            previous,
+            &app,
+            &update_archive,
+            &scratch,
+            &signer,
+            &target,
+            &dist,
+        )?);
+    }
+    drop(signer);
+    fs::remove_dir_all(&scratch)?;
     if derived && crate::build_identity::derive(&root())? != build {
         return Err("the source changed while the candidate was built".into());
     }
 
-    let files = [
-        update_archive.strip_prefix(&candidate)?.to_owned(),
+    let mut files = vec![
         PathBuf::from(KEY),
         PathBuf::from("engine-notices.txt"),
         PathBuf::from("desktop-notices.txt"),
-        archive
-            .join("archive.json")
-            .strip_prefix(&candidate)?
-            .to_owned(),
-        archive
-            .join("archive.sig")
-            .strip_prefix(&candidate)?
-            .to_owned(),
-        archive
-            .join(cate_foundation::ENGINE_ARCHIVE_FILE)
-            .strip_prefix(&candidate)?
-            .to_owned(),
     ];
+    if browser {
+        files.push(PathBuf::from("browser-notices.txt"));
+    }
+    files.extend(published.iter().map(|name| Path::new("dist").join(name)));
+    for name in [
+        "archive.json",
+        "archive.sig",
+        cate_foundation::ENGINE_ARCHIVE_FILE,
+    ] {
+        files.push(archive.join(name).strip_prefix(&candidate)?.to_owned());
+    }
     let mut sums = String::new();
     let mut digests = serde_json::Map::new();
     for file in &files {
@@ -357,6 +634,7 @@ pub(crate) fn package(args: &[String]) -> Result {
         "schema": 1,
         "scope": "macosReleaseCandidate",
         "product": env!("CARGO_PKG_VERSION"),
+        "identifier": APP_IDENTIFIER,
         "compatibility": cate_protocol::COMPATIBILITY_VERSION,
         "build": build,
         "buildIdDerived": derived,
@@ -366,10 +644,23 @@ pub(crate) fn package(args: &[String]) -> Result {
         "appCodeDirectoryHash": code_hash,
         "files": digests,
         "signing": {
-            "engineArchive": "candidate key; the private key was discarded after signing",
-            "app": "ad-hoc with hardened runtime",
+            "engineArchive": if production {
+                "production key"
+            } else {
+                "candidate key; the private key was discarded after signing"
+            },
+            "app": if identity.name.is_some() {
+                "Developer ID with hardened runtime"
+            } else {
+                "ad-hoc with hardened runtime"
+            },
+            "notarized": notary.is_some(),
         },
-        "browserHost": "not included",
+        "browserHost": if browser {
+            "included"
+        } else {
+            "not included: no Chromium is pinned for this target"
+        },
         "assets": {"complete": pending_assets.as_array().is_some_and(Vec::is_empty), "pending": pending_assets},
     });
     write_new(
@@ -492,23 +783,21 @@ fn gates(candidate: &Path, receipt: &Value) -> Vec<Gate> {
         ("productionEngineKey", engine_key),
         (
             "publication",
-            Err(
-                "release publication (channel feeds, artifact hosting, symbols) is not implemented"
-                    .to_owned(),
-            ),
+            Err("not published: publication is its own step, cargo xtask beta-publish".to_owned()),
         ),
     ]
 }
 
 /// The app and its nested code use the hardened runtime and carry exactly
-/// the desktop role's entitlements plus any profile-approved passkey grant.
+/// their role's entitlements plus any profile-approved passkey grant.
 fn entitlements_gate(app: &Path) -> std::result::Result<String, String> {
-    let expected = entitlements::path("desktop")
-        .and_then(|path| entitlements::read(&path))
-        .map_err(|error| error.to_string())?;
-    let mut code = bundle_executables(app);
-    code.push(app.to_owned());
-    for code in code {
+    for (code, role) in bundle_code(app) {
+        let expected = match role {
+            Some(role) => entitlements::path(role)
+                .and_then(|path| entitlements::read(&path))
+                .map_err(|error| error.to_string())?,
+            None => serde_json::Map::new(),
+        };
         if !entitlements::hardened(&code)? {
             return Err(format!("{} lacks the hardened runtime", code.display()));
         }
@@ -524,17 +813,13 @@ fn entitlements_gate(app: &Path) -> std::result::Result<String, String> {
         }
         if signed != expected {
             return Err(format!(
-                "{} carries entitlements other than {}: {}",
+                "{} carries other entitlements than its role: {}",
                 code.display(),
-                entitlements::ROLES[0].1,
                 Value::Object(signed)
             ));
         }
     }
-    Ok(format!(
-        "hardened runtime with {}",
-        entitlements::ROLES[0].1
-    ))
+    Ok("hardened runtime with each role's entitlements".to_owned())
 }
 
 /// Browser passkeys need Apple's restricted entitlement from an approved,
@@ -544,7 +829,7 @@ fn passkey_gate(app: &Path) -> std::result::Result<String, String> {
     if !profile.is_file() {
         return Err(
             "no Contents/embedded.provisionprofile; sign with an Apple-issued profile that approves \
-             com.apple.developer.web-browser.public-key-credential for <team>.com.cate.app"
+             com.apple.developer.web-browser.public-key-credential for <team>.com.cate.app.beta"
                 .to_owned(),
         );
     }
@@ -654,6 +939,28 @@ mod tests {
             &["--output-root", "a", "--build-id", "rc1", "--sign"],
         ] {
             assert!(parse(invalid).is_err(), "{invalid:?}");
+        }
+    }
+
+    #[test]
+    fn only_the_pinned_key_signs_as_the_production_key_and_errors_hide_it() {
+        let (signer, secret) = SigningKey::generate().unwrap();
+        let encoded = BASE64.encode(secret.as_bytes());
+        let pin = sha256_hex(signer.public_key());
+        let (used, production) = release_key(Some(format!("{encoded}\n")), Some(&pin)).unwrap();
+        assert!(production);
+        assert_eq!(used.public_key(), signer.public_key());
+        assert!(!release_key(None, Some(&pin)).unwrap().1);
+        for (value, pinned) in [
+            (encoded.clone(), None),
+            (encoded.clone(), Some("0".repeat(64))),
+            (encoded[..20].to_owned(), Some(pin.clone())),
+            (format!("!{encoded}"), Some(pin.clone())),
+        ] {
+            let error = release_key(Some(value), pinned.as_deref())
+                .expect_err("refused")
+                .to_string();
+            assert!(!error.contains(&encoded[..16]), "{error}");
         }
     }
 

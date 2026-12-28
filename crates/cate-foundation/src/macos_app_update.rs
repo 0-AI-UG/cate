@@ -51,11 +51,24 @@ impl std::fmt::Display for UpToDate {
 
 impl std::error::Error for UpToDate {}
 
-pub const INSTALLED: &str = "Cate.app";
-pub const STAGED: &str = "Cate-next.app";
+/// The feed and its signature do not belong together: a release replaces them
+/// one after the other, so the check is tried again later. Nothing is installed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NotYetPublished;
+
+impl std::fmt::Display for NotYetPublished {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("a new version is still being published")
+    }
+}
+
+impl std::error::Error for NotYetPublished {}
+
+pub const INSTALLED: &str = crate::APP_BUNDLE;
+pub const STAGED: &str = crate::STAGED_APP_BUNDLE;
 const JOURNAL: &str = ".cate-app-update.json";
 const LOCK: &str = ".cate-app-update.lock";
-const IDENTIFIER: &str = "com.cate.app";
+const IDENTIFIER: &str = crate::APP_IDENTIFIER;
 
 /// Explicit changes to a managed app transaction.
 #[derive(Clone, Copy)]

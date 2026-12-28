@@ -16,3 +16,7 @@ windows-sys = { version = "=0.61.2", features = ["Win32_Foundation"] }
 
 [patch.crates-io]
 tokio = { path = "../tokio-1.54.1" }
+# The workspace's patched sources that cate-test-support reaches.
+automerge = { path = "../../../third_party/automerge" }
+filedescriptor = { path = "../../../third_party/filedescriptor" }
+portable-pty = { path = "../../../third_party/portable-pty" }

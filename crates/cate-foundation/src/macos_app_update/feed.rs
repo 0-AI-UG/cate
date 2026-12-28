@@ -1,6 +1,7 @@
 use super::native::{bounded_read, mach_o, regular};
 use super::{
-    INSTALLED, Installation, Pins, Placement, Result, STAGED, UpToDate, fetch as transfer, stage,
+    INSTALLED, Installation, NotYetPublished, Pins, Placement, Result, STAGED, UpToDate,
+    fetch as transfer, stage,
 };
 use crate::{
     EngineArchiveStage, EngineReleaseChannel, open_archive_directory, prepare_private_directory,
@@ -234,6 +235,9 @@ async fn fetch_records(
     }
     let bytes = transfer::metadata(curl, manifest_url, MAX_MANIFEST_BYTES).await?;
     let signature = transfer::metadata(curl, signature_url, 64).await?;
+    if verify_signature(&key, &signing_message(&bytes), &signature).is_err() {
+        return Err(Box::new(NotYetPublished));
+    }
     let manifest = verify(&bytes, &signature, &key, channel)?;
     let stage = EngineArchiveStage::new(parent_path).map_err(|error| error.to_string())?;
     let directory = open_archive_directory(stage.directory()).map_err(|error| error.to_string())?;

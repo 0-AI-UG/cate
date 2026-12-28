@@ -230,8 +230,9 @@ def resolve_test_artifact(output, fixture, build):
     if len(candidates) != 1 or not isinstance(candidates[0], str):
         raise SystemExit("Cargo did not resolve exactly one fixture test executable")
     path = Path(candidates[0])
-    expected = build / TARGET / "debug" / "deps"
-    if (path.parent != expected or path.suffix.lower() != ".exe" or not path.is_file()
+    # Where inside the profile folder Cargo puts test executables depends on its version.
+    expected = build / TARGET / "debug"
+    if (expected not in path.parents or ".." in path.parts or path.suffix.lower() != ".exe" or not path.is_file()
             or path.resolve() != path):
         raise SystemExit("Fixture test executable is outside its isolated Cargo target directory")
     return path

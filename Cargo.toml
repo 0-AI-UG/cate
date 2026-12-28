@@ -16,7 +16,7 @@ exclude = [
 default-members = ["crates/cate-engine", "crates/cate-cli", "xtask"]
 
 [workspace.package]
-version = "2.1.0"
+version = "3.0.0-beta.1"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT"

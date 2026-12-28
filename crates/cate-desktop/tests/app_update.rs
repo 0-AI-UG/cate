@@ -556,7 +556,7 @@ fn signed_app(bundle: &Path, version: &str, source: &str) -> String {
             r#"<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>cate-desktop</string>
-<key>CFBundleIdentifier</key><string>com.cate.app</string>
+<key>CFBundleIdentifier</key><string>com.cate.app.beta</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>{version}</string>
 <key>CFBundleVersion</key><string>1</string>

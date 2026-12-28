@@ -1,24 +1,39 @@
-name: macOS release candidate
+# The Rust beta for macOS. It builds artifacts only: publishing them is
+# `cargo xtask beta-publish`, by hand.
+#
+# The file keeps the name of the Electron app's release workflow on main,
+# because GitHub dispatches a workflow only if the default branch has a file of
+# that name. Always name the branch:
+#   gh workflow run release.yml --ref rewrite/rust -f build=signed
+# Without -f nothing is signed. Without --ref the Electron release would run;
+# it takes no inputs, so -f makes GitHub refuse that.
+name: Rust beta
+run-name: Rust beta, ${{ inputs.build }}
 on:
   workflow_dispatch:
-  push:
-    tags: ["v*"]
+    inputs:
+      build:
+        description: "candidate: no secrets, ad-hoc signature. signed: Developer ID, notarized (rewrite/rust only)"
+        type: choice
+        options: [candidate, signed]
+        default: candidate
 permissions:
   contents: read
 concurrency:
-  group: release-${{ github.ref }}
+  group: rust-beta-${{ github.ref }}
   cancel-in-progress: false
+defaults:
+  run:
+    shell: bash
 jobs:
   candidate:
+    if: inputs.build == 'candidate'
     strategy:
       fail-fast: false
       matrix:
         runner: [macos-15, macos-15-intel]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
-    defaults:
-      run:
-        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -33,31 +48,118 @@ jobs:
           mkdir -p reports
           set -o pipefail
           cargo xtask setup 2>&1 | tee reports/setup.log
-      - name: Build, sign for testing and verify the candidate
+      - name: Build the candidate
         run: |
           set -o pipefail
           install -d -m 700 target/release-candidates
           cargo xtask package --output-root "$PWD/target/release-candidates" --derive-build-id 2>&1 | tee reports/package.log
-      # Developer ID signing, notarization, the production engine key and
-      # publication are not configured; this gate fails until they are.
-      - name: Distribution gate
+      - name: Check the candidate
         run: |
           set -o pipefail
-          for candidate in target/release-candidates/*/; do
-            cargo xtask release-gate "$candidate" 2>&1 | tee -a reports/release-gate.log
-          done
-      - name: Retain candidate
+          candidate=$(echo target/release-candidates/*/)
+          cargo xtask release-gate "$candidate" > reports/release-gate.json || true
+          cat reports/release-gate.json
+          jq -e '.reproducibleBuildId.passed and .entitlements.passed' reports/release-gate.json > /dev/null
+          cp -R "${candidate}dist" dist
+          cp "${candidate}release-candidate.json" "${candidate}SHA256SUMS" reports/
+          cargo xtask beta-check dist --unsigned --launch 2>&1 | tee reports/check.log
+      - name: Keep the candidate
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: cate-candidate-${{ runner.arch }}
+          path: dist/
+          retention-days: 7
+          if-no-files-found: error
+      - name: Keep the reports
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: release-candidate-${{ runner.arch }}
-          path: |
-            target/release-candidates/*/release-candidate.json
-            target/release-candidates/*/SHA256SUMS
-            target/release-candidates/*/*.app.tar.gz
-            target/release-candidates/*/*-notices.txt
-            target/release-candidates/*/release-key.spki
-            target/release-candidates/*/archives/
-            reports/
+          name: reports-${{ runner.arch }}
+          path: reports/
+          retention-days: 14
+          if-no-files-found: warn
+
+  signed:
+    # Only the merged branch is signed.
+    if: inputs.build == 'signed' && github.ref == 'refs/heads/rewrite/rust'
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Activate pinned toolchain
+        run: rustup show active-toolchain
+      # No build cache: nothing from another run goes into a signed app.
+      - name: Setup
+        run: |
+          mkdir -p reports
+          set -o pipefail
+          cargo xtask setup 2>&1 | tee reports/setup.log
+      # The update feed leads from the published beta to this one.
+      - name: Fetch the published beta
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          target=$(rustc -vV | sed -n 's/^host: //p')
+          version=$(sed -n '/^\[workspace.package\]/,/^$/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          mkdir -p target/previous
+          if gh release view rust-beta --repo "$GITHUB_REPOSITORY" --json assets > target/previous/release.json 2> target/previous/error; then
+            name=$(jq -r --arg end "-$target.app.tar.gz" '[.assets[].name | select(startswith("Cate-Beta-") and endswith($end))] | if length > 1 then error("several published archives") else .[0] // "" end' target/previous/release.json)
+            if [ -n "$name" ] && [ "$name" != "Cate-Beta-$version-$target.app.tar.gz" ]; then
+              gh release download rust-beta --repo "$GITHUB_REPOSITORY" --pattern "$name" --dir target/previous
+              echo "PREVIOUS_APP=$PWD/target/previous/$name" >> "$GITHUB_ENV"
+            fi
+          else
+            grep -qx 'release not found' target/previous/error || { cat target/previous/error >&2; exit 1; }
+          fi
+      - name: Set up signing and notarization
+        env:
+          MAC_CERTS: ${{ secrets.MAC_CERTS }}
+          MAC_CERTS_PASSWORD: ${{ secrets.MAC_CERTS_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: scripts/ci-mac-signing.sh
+      - name: Build, sign and notarize
+        env:
+          CATE_ENGINE_RELEASE_KEY: ${{ secrets.CATE_ENGINE_RELEASE_KEY }}
+        run: |
+          set -o pipefail
+          [ -n "$CATE_ENGINE_RELEASE_KEY" ] || { echo "The secret CATE_ENGINE_RELEASE_KEY is not set." >&2; exit 1; }
+          install -d -m 700 target/release-candidates
+          # The built xtask itself, so that nothing else starts with the key.
+          target/debug/xtask package --output-root "$PWD/target/release-candidates" --derive-build-id \
+            ${PREVIOUS_APP:+--previous-app "$PREVIOUS_APP"} 2>&1 | tee reports/package.log
+      - name: Remove the signing keychain
+        if: always()
+        run: scripts/ci-mac-signing.sh cleanup
+      - name: Check the beta
+        run: |
+          set -o pipefail
+          candidate=$(echo target/release-candidates/*/)
+          cargo xtask release-gate "$candidate" > reports/release-gate.json || true
+          cat reports/release-gate.json
+          jq -e '[.reproducibleBuildId, .entitlements, .developerIdSignature, .notarization, .gatekeeper, .productionEngineKey] | all(.passed)' reports/release-gate.json > /dev/null
+          cp -R "${candidate}dist" dist
+          cp "${candidate}release-candidate.json" "${candidate}SHA256SUMS" reports/
+          cargo xtask beta-check dist --launch 2>&1 | tee reports/check.log
+      - name: Keep the beta
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: cate-beta-${{ runner.arch }}
+          path: dist/
+          retention-days: 30
+          if-no-files-found: error
+      - name: Keep the reports
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: reports-${{ runner.arch }}
+          path: reports/
           retention-days: 14
           if-no-files-found: warn

@@ -2,6 +2,14 @@
 #[cfg(unix)]
 mod confined_directory;
 pub mod paths;
+/// The Rust beta's own identity: it stands beside the Electron app `Cate`
+/// (`com.cate.app`) and never replaces it. The browser broker's Objective-C
+/// sources under `native/browser-broker` name it too.
+pub const APP_NAME: &str = "Cate Beta";
+pub const APP_IDENTIFIER: &str = "com.cate.app.beta";
+pub const APP_BUNDLE: &str = "Cate Beta.app";
+/// The bundle of an update that waits beside [`APP_BUNDLE`].
+pub const STAGED_APP_BUNDLE: &str = "Cate Beta-next.app";
 #[cfg(unix)]
 pub use confined_directory::{
     ConfinedAppendPin, ConfinedAppendStamp, ConfinedAppendWindow, ConfinedDirectory,

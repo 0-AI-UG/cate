@@ -17,8 +17,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-static NSString *const brokerID = @"com.cate.app.browser-broker";
-static NSString *const appID = @"com.cate.app";
+static NSString *const brokerID = @"com.cate.app.beta.browser-broker";
+static NSString *const appID = @"com.cate.app.beta";
 static NSString *peerRequirement;
 static NSString *peerExecutable;
 static NSString *browserHost;
@@ -135,9 +135,11 @@ static int make_pipe(int fds[2]) {
 }
 
 static int add_profile_directory(posix_spawn_file_actions_t *actions, int profile) {
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 260000 // the GitHub runners have an older SDK
     if (@available(macOS 26.0, *)) {
         return posix_spawn_file_actions_addfchdir(actions, profile);
     }
+#endif
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
     return posix_spawn_file_actions_addfchdir_np(actions, profile);
@@ -436,7 +438,7 @@ int main(void) {
             fputs("cate-browser-broker requires a signed Cate app or an admitted private development bundle\n", stderr);
             return EXIT_FAILURE;
         }
-        launchQueue = dispatch_queue_create("com.cate.app.browser-broker.launch", DISPATCH_QUEUE_SERIAL);
+        launchQueue = dispatch_queue_create("com.cate.app.beta.browser-broker.launch", DISPATCH_QUEUE_SERIAL);
         xpc_main(accept_peer);
     }
 }

@@ -12,7 +12,7 @@ use std::{
 pub(crate) const BUNDLE: &str = "Helpers/CateBrowser.app";
 pub(crate) const HOST: &str = "Helpers/CateBrowser.app/Contents/MacOS/cate-browser-host";
 const NAME: &str = "cate-browser-host";
-const IDENTIFIER: &str = "com.cate.app.browser";
+const IDENTIFIER: &str = "com.cate.app.beta.browser";
 const FRAMEWORK: &str = "Chromium Embedded Framework.framework";
 /// Chromium picks the helper by the work of the process.
 const HELPERS: [&str; 5] = ["", " (Alerts)", " (GPU)", " (Plugin)", " (Renderer)"];
