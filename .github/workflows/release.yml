@@ -48,6 +48,8 @@ jobs:
           mkdir -p reports
           set -o pipefail
           cargo xtask setup 2>&1 | tee reports/setup.log
+      - name: Fetch the PDF viewer
+        run: scripts/ci-pdf-viewer.sh
       - name: Build the candidate
         run: |
           set -o pipefail
@@ -100,6 +102,8 @@ jobs:
           mkdir -p reports
           set -o pipefail
           cargo xtask setup 2>&1 | tee reports/setup.log
+      - name: Fetch the PDF viewer
+        run: scripts/ci-pdf-viewer.sh
       # The update feed leads from the published beta to this one.
       - name: Fetch the published beta
         env:
