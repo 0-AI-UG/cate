@@ -421,6 +421,26 @@ impl DesktopBrowserPageSource {
             }))
     }
 
+    /// Runs `script` in a frame of the page, or without one lists the
+    /// frames by calling it on their elements.
+    pub async fn frame_script(
+        &self,
+        launch: &PageLaunch,
+        demand: &FrameDemand,
+        frame: Option<u32>,
+        script: String,
+    ) -> io::Result<Result<String, PageScrollOutcome>> {
+        let query = PageQuery::FrameScript(frame, script);
+        Ok(self
+            .browsers
+            .page_query(&self.profile, launch, demand, query)
+            .await?
+            .and_then(|answer| match answer {
+                PageAnswer::Json(json) => Ok(json),
+                _ => Err(PageScrollOutcome::Unavailable),
+            }))
+    }
+
     /// Finds or fills a login field of the page.
     pub async fn login(
         &self,
@@ -504,17 +524,17 @@ impl DesktopBrowserPageSource {
             .await
     }
 
-    /// The pending dialog or file chooser and the console messages, as
-    /// JSON; `clear` makes the host forget the messages after the reply.
+    /// The pending dialog or file chooser, the console messages and, if
+    /// `flags` asks, the requests, as JSON. See `PAGE_CONTROL`.
     pub async fn controls(
         &self,
         launch: &PageLaunch,
         demand: &FrameDemand,
-        clear: bool,
+        flags: u8,
     ) -> io::Result<Result<String, PageScrollOutcome>> {
         Ok(self
             .browsers
-            .page_query(&self.profile, launch, demand, PageQuery::Controls(clear))
+            .page_query(&self.profile, launch, demand, PageQuery::Controls(flags))
             .await?
             .and_then(|answer| match answer {
                 PageAnswer::Json(json) => Ok(json),

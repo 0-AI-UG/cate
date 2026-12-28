@@ -149,6 +149,22 @@ impl Logins {
         self.focus.take().is_some()
     }
 
+    /// Records the frames of `Page.getFrameTree`. A frame attached while the
+    /// page's first document loaded may not have been told.
+    pub(super) fn note_tree(&mut self, tree: &Value) {
+        let parent = tree["frame"]["id"].as_str();
+        for child in tree["childFrames"].as_array().into_iter().flatten() {
+            if let (Some(parent), Some(frame)) = (parent, child["frame"]["id"].as_str()) {
+                self.parents.insert(frame.to_owned(), parent.to_owned());
+            }
+            self.note_tree(child);
+        }
+    }
+
+    pub(super) fn parent_of(&self, frame: &str) -> Option<&str> {
+        self.parents.get(frame).map(String::as_str)
+    }
+
     pub(super) fn focus(&self) -> Option<PageLogin> {
         self.focus.clone()
     }
@@ -189,6 +205,7 @@ impl Page {
 
     /// What Chromium tells on the channel about frames.
     pub(super) fn frame_news(&self, session: Option<&str>, method: &str, params: &Value) {
+        self.frames.borrow_mut().heard(session, method, params);
         let session: Session = session.map(str::to_owned);
         let text = |value: &Value| value.as_str().map(str::to_owned);
         match method {
@@ -234,10 +251,22 @@ impl Page {
                     self.logins.borrow_mut().parents.remove(frame);
                 }
             }
+            _ if method.starts_with("Network.") => {
+                self.log
+                    .borrow_mut()
+                    .network(session.as_deref(), method, params);
+            }
             "Target.attachedToTarget" => {
                 if params["targetInfo"]["type"] == "iframe"
                     && let Some(child) = params["sessionId"].as_str()
                 {
+                    let target = &params["targetInfo"];
+                    if let (Some(frame), Some(parent)) =
+                        (text(&target["targetId"]), text(&target["parentFrameId"]))
+                    {
+                        self.logins.borrow_mut().parents.insert(frame, parent);
+                    }
+                    self.watch_requests(Some(child));
                     self.watch_logins(Some(child));
                 }
             }
@@ -403,7 +432,12 @@ impl Page {
     }
 
     /// The element that holds `frame`, in the session of its parent.
-    fn owner_of(&self, session: Session, frame: String, then: impl FnOnce(Option<i64>) + 'static) {
+    pub(super) fn owner_of(
+        &self,
+        session: Session,
+        frame: String,
+        then: impl FnOnce(Option<i64>) + 'static,
+    ) {
         let key = self.key;
         self.call_in(
             session.clone().as_deref(),

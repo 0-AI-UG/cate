@@ -6,15 +6,16 @@ use super::driven::{Watched, chunks};
 use cate_desktop::{DesktopBrowserPageSource, FrameDemand, PageLaunch, PageScrollOutcome};
 use cate_protocol::{
     browser_data_rpc::{
-        MAX_PAGE_FAILURE_BYTES, MAX_PAGE_IMAGE_BYTES, PageAction, PageClick, PageClickButton,
-        PageConsoleLevel, PageImageFormat, PageOperationResult, PagePoint, PageResult, PageTarget,
-        ScrollDirection,
+        MAX_PAGE_FAILURE_BYTES, MAX_PAGE_IMAGE_BYTES, MAX_PAGE_RESULT_TEXT_BYTES, PageAction,
+        PageClick, PageClickButton, PageConsoleLevel, PageImageFormat, PageOperationResult,
+        PagePoint, PageResult, PageTarget, ScrollDirection,
     },
     browser_host::LoginCommand,
     browser_host::{
         MAX_PAGE_SCROLL_DELTA, PageFilesUse, PageKey, PageKeyModifiers, PageMouse, PageMouseAction,
         PageMouseButton, PagePointer,
     },
+    browser_host::{PAGE_CONTROL_CLEAR_CONSOLE, PAGE_CONTROL_CLEAR_NETWORK, PAGE_CONTROL_NETWORK},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -26,6 +27,8 @@ use std::{
 const AUTOMATION: &str = include_str!("automation.js");
 /// How long an action waits for its element to appear, enable and uncover.
 const ACTION_WAIT: Duration = Duration::from_secs(5);
+mod frames;
+
 const POLL: Duration = Duration::from_millis(100);
 /// Two rendered frames, or 50 ms where the page renders none, as Electron
 /// waits to see whether an element stays where it is.
@@ -60,11 +63,7 @@ pub(super) fn is_semantic(action: &PageAction) -> bool {
     )
 }
 
-fn script(call: &str, arguments: &Value) -> String {
-    format!("(() => {{\n{AUTOMATION}\nreturn A.{call}({arguments});\n}})()")
-}
-
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 struct Reply {
     ok: bool,
     #[serde(default)]
@@ -76,7 +75,9 @@ struct Reply {
     y: Option<f64>,
     width: Option<f64>,
     empty: Option<bool>,
+    chosen: Option<bool>,
     id: Option<u32>,
+    lines: Option<Vec<String>>,
 }
 
 fn moved(before: &Reply, after: &Reply) -> bool {
@@ -105,23 +106,6 @@ struct Page<'a> {
 type Answer = io::Result<Result<PageOperationResult, PageScrollOutcome>>;
 
 impl Page<'_> {
-    async fn call(
-        &self,
-        call: &str,
-        arguments: Value,
-    ) -> io::Result<Result<Reply, PageScrollOutcome>> {
-        Ok(
-            match self
-                .source
-                .evaluate(self.launch, self.frame, script(call, &arguments))
-                .await?
-            {
-                Ok(json) => Ok(parse(&json)?),
-                Err(outcome) => Err(outcome),
-            },
-        )
-    }
-
     /// Repeats a retryable failure until it succeeds or `within` passes.
     async fn until(
         &self,
@@ -190,9 +174,9 @@ impl Page<'_> {
         )
     }
 
-    async fn controls(&self, clear: bool) -> io::Result<Result<Controls, PageScrollOutcome>> {
+    async fn controls(&self, flags: u8) -> io::Result<Result<Controls, PageScrollOutcome>> {
         Ok(
-            match self.source.controls(self.launch, self.frame, clear).await? {
+            match self.source.controls(self.launch, self.frame, flags).await? {
                 Ok(json) => Ok(controls(&json)?),
                 Err(outcome) => Err(outcome),
             },
@@ -275,6 +259,9 @@ struct Controls {
     control: Option<Control>,
     #[serde(default)]
     console: Vec<ConsoleEntry>,
+    /// Only when asked for.
+    #[serde(default)]
+    network: Option<Vec<RequestEntry>>,
 }
 
 #[derive(Deserialize)]
@@ -286,8 +273,37 @@ struct Control {
 
 #[derive(Deserialize)]
 struct ConsoleEntry {
+    #[serde(default)]
+    at: u64,
     level: String,
     text: String,
+    #[serde(default)]
+    source: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RequestEntry {
+    at: u64,
+    method: String,
+    url: String,
+    #[serde(rename = "type")]
+    kind: String,
+    status: Option<u64>,
+    error: Option<String>,
+    duration_ms: Option<u64>,
+}
+
+impl RequestEntry {
+    /// An error status, or an answer that did not arrive. Chromium also
+    /// cancels the body of a response the page never read.
+    fn failed(&self) -> bool {
+        self.status.is_some_and(|status| status >= 400)
+            || self
+                .error
+                .as_ref()
+                .is_some_and(|error| self.status.is_none() || error != "canceled")
+    }
 }
 
 fn controls(json: &str) -> io::Result<Controls> {
@@ -313,7 +329,7 @@ async fn login(
 async fn click_notice(page: &Page<'_>) -> Option<PageResult> {
     let deadline = Instant::now() + Duration::from_millis(250);
     loop {
-        let controls = page.controls(false).await.ok()?.ok()?;
+        let controls = page.controls(0).await.ok()?.ok()?;
         if let Some(control) = controls.control {
             let text = match control.kind.as_str() {
                 "files" => "A file chooser is open. Use cate browser upload chooser FILE.",
@@ -331,7 +347,34 @@ async fn click_notice(page: &Page<'_>) -> Option<PageResult> {
     }
 }
 
-/// The newest `limit` console lines at `level`, oldest first.
+/// The time of day in UTC, as the Electron app prints it.
+fn clock(at: u64) -> String {
+    let day = at % 86_400_000;
+    format!(
+        "{:02}:{:02}:{:02}.{:03}",
+        day / 3_600_000,
+        day / 60_000 % 60,
+        day / 1000 % 60,
+        day % 1000
+    )
+}
+
+/// The lines, newest last, as far as a result holds them.
+fn log_text(mut lines: Vec<String>, none: &str) -> String {
+    let mut size: usize = lines.iter().map(|line| line.len() + 1).sum();
+    let mut skipped = 0;
+    while size > MAX_PAGE_RESULT_TEXT_BYTES {
+        size -= lines[skipped].len() + 1;
+        skipped += 1;
+    }
+    lines.drain(..skipped);
+    if lines.is_empty() {
+        return none.into();
+    }
+    lines.join("\n")
+}
+
+/// The newest `limit` console messages at `level`, oldest first.
 fn console_text(entries: &[ConsoleEntry], level: PageConsoleLevel, limit: u16) -> String {
     let shown: Vec<_> = entries
         .iter()
@@ -342,14 +385,60 @@ fn console_text(entries: &[ConsoleEntry], level: PageConsoleLevel, limit: u16) -
         })
         .collect();
     let start = shown.len().saturating_sub(usize::from(limit));
-    if shown.is_empty() {
-        return "No console messages.".into();
-    }
-    shown[start..]
+    let lines = shown[start..]
         .iter()
-        .map(|entry| format!("[{}] {}", entry.level, entry.text))
-        .collect::<Vec<_>>()
-        .join("\n")
+        .map(|entry| {
+            let source = (entry.source.as_ref())
+                .map(|source| format!("  ({source})"))
+                .unwrap_or_default();
+            format!(
+                "{} {:<7} {}{source}",
+                clock(entry.at),
+                entry.level,
+                entry.text
+            )
+        })
+        .collect();
+    log_text(lines, "(no console messages)")
+}
+
+/// The newest `limit` requests, oldest first.
+fn network_text(
+    entries: &[RequestEntry],
+    only_failed: bool,
+    filter: Option<&str>,
+    limit: u16,
+) -> String {
+    let shown: Vec<_> = entries
+        .iter()
+        .filter(|entry| filter.is_none_or(|filter| entry.url.contains(filter)))
+        .filter(|entry| !only_failed || entry.failed())
+        .collect();
+    let start = shown.len().saturating_sub(usize::from(limit));
+    let lines = shown[start..]
+        .iter()
+        .map(|entry| {
+            let outcome: Vec<_> = (entry.status.map(|status| status.to_string()).into_iter())
+                .chain(entry.error.clone())
+                .collect();
+            let outcome = if outcome.is_empty() {
+                "pending".into()
+            } else {
+                outcome.join(" ")
+            };
+            let time = (entry.duration_ms)
+                .map(|time| format!(" {time}ms"))
+                .unwrap_or_default();
+            format!(
+                "{} {outcome:<3} {:<6} {:<8} {}{time}",
+                clock(entry.at),
+                entry.method,
+                entry.kind,
+                entry.url
+            )
+        })
+        .collect();
+    log_text(lines, "(no requests)")
 }
 
 pub(super) fn failed(message: impl Into<String>) -> PageOperationResult {
@@ -465,7 +554,7 @@ pub(super) async fn upload(
             outcome => Err(outcome),
         });
     }
-    match page.controls(false).await? {
+    match page.controls(0).await? {
         Ok(Controls {
             control: Some(control),
             ..
@@ -497,7 +586,7 @@ pub(super) async fn upload(
                 return Ok(Err(outcome));
             }
             loop {
-                match page.controls(false).await? {
+                match page.controls(0).await? {
                     Ok(Controls {
                         control: Some(control),
                         ..
@@ -544,6 +633,22 @@ pub(super) async fn run(
                 Err(outcome) => return Ok(Err(outcome)),
             }
         };
+    }
+    // A page with an open dialog runs nothing until it is answered.
+    if !matches!(
+        action,
+        PageAction::Dialog { .. } | PageAction::Console { .. } | PageAction::Network { .. }
+    ) && let Ok(Controls {
+        control: Some(control),
+        ..
+    }) = page.controls(0).await?
+        && control.kind != "files"
+    {
+        return Ok(Ok(failed(format!(
+            "browser-dialog-open: the page shows a {} dialog: {:?}. Answer it first: \
+             cate browser dialog accept (or dismiss; --text for a prompt).",
+            control.kind, control.message
+        ))));
     }
     let result = match action {
         PageAction::FindLogin { target } => {
@@ -604,10 +709,14 @@ pub(super) async fn run(
             text,
             prefix,
             suffix,
+            cursor,
         } => answered(reply!(
             page.call(
                 "selectText",
-                json!({ "target": target, "text": text, "prefix": prefix, "suffix": suffix }),
+                json!({
+                    "target": target, "text": text, "prefix": prefix, "suffix": suffix,
+                    "cursor": cursor,
+                }),
             )
             .await
         )),
@@ -616,9 +725,18 @@ pub(super) async fn run(
                 .timeout_ms
                 .map_or(ACTION_WAIT, |ms| Duration::from_millis(ms.into()));
             let reply = reply!(
-                page.until("locate", json!({ "target": target }), within, false)
-                    .await
+                // An option of a select is chosen rather than clicked.
+                page.until(
+                    "locate",
+                    json!({ "target": target, "choose": true }),
+                    within,
+                    false
+                )
+                .await
             );
+            if reply.chosen == Some(true) {
+                return Ok(Ok(PageOperationResult::Done { result: None }));
+            }
             let (Some(x), Some(y), Some(inner)) = (reply.x, reply.y, reply.width) else {
                 return Ok(Ok(failed(reply.message)));
             };
@@ -809,19 +927,23 @@ pub(super) async fn run(
             filter,
             limit,
             clear,
-        } => answered(reply!(
-            page.call(
-                "network",
-                json!({ "failed": only_failed, "filter": filter, "limit": limit, "clear": clear }),
-            )
-            .await
-        )),
+        } => {
+            let flags = PAGE_CONTROL_NETWORK | if clear { PAGE_CONTROL_CLEAR_NETWORK } else { 0 };
+            let controls = reply!(page.controls(flags).await);
+            let entries = controls.network.unwrap_or_default();
+            PageOperationResult::Done {
+                result: Some(PageResult::Text {
+                    text: network_text(&entries, only_failed, filter.as_deref(), limit),
+                }),
+            }
+        }
         PageAction::Console {
             level,
             limit,
             clear,
         } => {
-            let controls = reply!(page.controls(clear).await);
+            let flags = if clear { PAGE_CONTROL_CLEAR_CONSOLE } else { 0 };
+            let controls = reply!(page.controls(flags).await);
             PageOperationResult::Done {
                 result: Some(PageResult::Text {
                     text: console_text(&controls.console, level, limit),
@@ -829,7 +951,7 @@ pub(super) async fn run(
             }
         }
         PageAction::Dialog { accept, text } => {
-            let controls = reply!(page.controls(false).await);
+            let controls = reply!(page.controls(0).await);
             match controls.control {
                 Some(control)
                     if matches!(control.kind.as_str(), "alert" | "confirm" | "prompt") =>
@@ -966,31 +1088,51 @@ mod tests {
     #[test]
     fn console_reads_filter_by_level_and_keep_the_newest() {
         let entries = controls(
-            r#"{"control":null,"console":[{"level":"log","text":"a"},{"level":"warning","text":"b"},{"level":"error","text":"c"}]}"#,
+            r#"{"control":null,"console":[{"at":3661001,"level":"info","text":"a"},{"level":"warning","text":"b"},{"level":"error","text":"c","source":"x.js:2"}]}"#,
         )
         .unwrap()
         .console;
         assert_eq!(
             console_text(&entries, PageConsoleLevel::All, 2),
-            "[warning] b\n[error] c"
+            "00:00:00.000 warning b\n00:00:00.000 error   c  (x.js:2)"
         );
         assert_eq!(
             console_text(&entries, PageConsoleLevel::Error, 100),
-            "[error] c"
+            "00:00:00.000 error   c  (x.js:2)"
         );
-        assert_eq!(
-            console_text(&entries, PageConsoleLevel::Warning, 100),
-            "[warning] b\n[error] c"
-        );
+        assert!(console_text(&entries, PageConsoleLevel::All, 3).starts_with("01:01:01.001 info"));
         assert_eq!(
             console_text(&[], PageConsoleLevel::All, 5),
-            "No console messages."
+            "(no console messages)"
         );
         let pending = controls(
             r#"{"control":{"kind":"confirm","message":"Go?","default":null},"console":[]}"#,
         )
         .unwrap();
         assert_eq!(pending.control.unwrap().kind, "confirm");
+    }
+
+    #[test]
+    fn network_reads_show_requests_that_did_not_arrive_as_failed() {
+        let entries = controls(
+            r#"{"control":null,"network":[
+                {"at":0,"method":"GET","url":"http://a/ok","type":"Document","status":200,"error":"canceled","durationMs":4},
+                {"at":0,"method":"POST","url":"http://a/refused","type":"Fetch","status":null,"error":"net::ERR_CONNECTION_REFUSED","durationMs":1},
+                {"at":0,"method":"GET","url":"http://a/missing","type":"Fetch","status":404,"error":null,"durationMs":null}]}"#,
+        )
+        .unwrap()
+        .network
+        .unwrap();
+        let failed = network_text(&entries, true, None, 100);
+        assert_eq!(
+            failed,
+            "00:00:00.000 net::ERR_CONNECTION_REFUSED POST   Fetch    http://a/refused 1ms\n\
+             00:00:00.000 404 GET    Fetch    http://a/missing"
+        );
+        assert_eq!(
+            network_text(&entries, false, Some("nowhere"), 100),
+            "(no requests)"
+        );
     }
 
     #[test]
@@ -1005,7 +1147,7 @@ mod tests {
 
     #[test]
     fn the_script_calls_one_operation_and_fits_the_host_bound() {
-        let script = script("find", &json!({ "locator": { "role": "button" } }));
+        let script = frames::script(0, "find", &json!({ "locator": { "role": "button" } }));
         assert!(script.ends_with("return A.find({\"locator\":{\"role\":\"button\"}});\n})()"));
         assert!(script.len() < cate_protocol::browser_host::MAX_PAGE_SCRIPT_BYTES - 8192);
     }

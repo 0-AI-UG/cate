@@ -251,6 +251,30 @@ impl crate::Pages for Pages {
                 });
                 reply_long(output, fits.map(String::into_bytes))
             }
+            EVALUATE_FRAME_SCRIPT | PAGE_FRAMES => {
+                let navigation = number(input)?;
+                let frame = if opcode == EVALUATE_FRAME_SCRIPT {
+                    Some(long(input)?)
+                } else {
+                    None
+                };
+                let length = long(input)? as usize;
+                if !(1..=MAX_PAGE_SCRIPT_BYTES).contains(&length) {
+                    return Err(invalid("page script length"));
+                }
+                let script = text(payload(input, length)?)?;
+                let result: Evaluated =
+                    self.wait(SCRIPT_DEADLINE, move |page, reply| match frame {
+                        Some(frame) => page.evaluate_frame(navigation, frame, &script, reply),
+                        None => page.list_frames(navigation, script, reply),
+                    })?;
+                let fits = result.and_then(|json| {
+                    (json.len() <= MAX_PAGE_SCRIPT_RESULT_BYTES)
+                        .then_some(json)
+                        .ok_or(ProbeFrameStatus::Unavailable)
+                });
+                reply_long(output, fits.map(String::into_bytes))
+            }
             CAPTURE_PAGE => {
                 let navigation = number(input)?;
                 let captured = self.wait(SCRIPT_DEADLINE, move |page, reply| {
@@ -309,8 +333,8 @@ impl crate::Pages for Pages {
             }
             PAGE_CONTROL => {
                 let navigation = number(input)?;
-                let clear = byte(input)? == 1;
-                let json = self.on_page(move |page| page.controls(navigation, clear))?;
+                let flags = byte(input)?;
+                let json = self.on_page(move |page| page.controls(navigation, flags))?;
                 reply_long(output, json.map(String::into_bytes))
             }
             ANSWER_PAGE_DIALOG => {
@@ -428,7 +452,7 @@ impl crate::Pages for Pages {
                 | COPY_PDF_TEXT
                 | CLICK_PDF_LINK
                 | OPEN_PAGE_SLOT..=RELOAD_PAGE
-                | GET_PAGE_FAVICON..=LOGIN_PAGE
+                | GET_PAGE_FAVICON..=PAGE_FRAMES
         )
     }
 }

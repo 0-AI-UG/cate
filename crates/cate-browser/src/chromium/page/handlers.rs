@@ -208,11 +208,13 @@ wrap_display_handler! {
             _browser: Option<&mut Browser>,
             level: LogSeverity,
             message: Option<&CefString>,
-            _source: Option<&CefString>,
-            _line: std::os::raw::c_int,
+            source: Option<&CefString>,
+            line: std::os::raw::c_int,
         ) -> std::os::raw::c_int {
             if let Some(page) = get(self.page) {
-                page.requests.borrow_mut().console(level, text(message));
+                page.log
+                    .borrow_mut()
+                    .console(level, &text(message), &text(source), line);
             }
             1
         }

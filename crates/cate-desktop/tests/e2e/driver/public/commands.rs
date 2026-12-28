@@ -125,10 +125,16 @@ fn each_command_of_an_agent_works_on_a_real_page() {
     public.says("agreed true");
     public.does("select --role combobox --name Color blue", "");
     public.says("color is blue");
+    let red = public.id("--role option --name red");
+    public.does(&format!("click {red}"), "accepted");
+    public.says("color is red");
     public.does("drag '[10,30]' '[300,30]'", "accepted");
     public.says("dragged");
     let button = public.id("--role button --name Ask");
-    public.does(&format!("select-text {button} Ask"), "");
+    public.does(&format!("select-text {button} Ask --cursor after"), "");
+    public.does("snapshot --tab t1", "Press me");
+    let refused = public.cate("snapshot --tab t2");
+    assert!(refused.contains("browser-tab-changed"), "{refused}");
     public.does(&format!("click {button}"), "dialog");
     public.does("dialog accept", "Accepted");
     public.says("answered true");
@@ -192,6 +198,40 @@ fn an_agent_drives_a_browser_that_was_never_drawn() {
     public.app.open_folder(&other);
     public.does("goto http://agent.example/next", "navigation");
     public.does("snapshot", "The next page");
+}
+
+#[test]
+fn an_agent_reads_and_uses_the_frame_of_another_site() {
+    let hosts = ["agent.example", "other.example"];
+    let mut public = Public::open("public-frames", &hosts, |request| {
+        Answer::Page(match request.path.as_str() {
+            "/inner" => "<button onclick=\"this.textContent='Inner pressed'\">Inner press</button>\
+                <input aria-label='Inner name' oninput=\"out.textContent='typed '+this.value\">\
+                <p id=out></p>"
+                .into(),
+            _ => "<button>Outer</button><div style='height:900px'></div>\
+                <iframe title=Inner src='http://other.example/inner' width=400 height=300></iframe>"
+                .into(),
+        })
+    });
+    public.open_reader();
+    public.app.click("AXTextField", "Web address");
+    public
+        .app
+        .wait_for("the address to take the keyboard", |app| {
+            app.find("AXTextField", "Web address")
+                .filter(|address| address.focused)
+        });
+    public.go_to("http://agent.example/");
+    public.read("Inner press");
+    public.does("find --role button --name 'Inner press'", "Inner press");
+    public.does("click --role button --name 'Inner press'", "accepted");
+    public.says("Inner pressed");
+    public.does("fill --role textbox --name 'Inner name' ada", "accepted");
+    public.says("typed ada");
+    let id = public.id("--role textbox --name 'Inner name'");
+    public.does(&format!("attr {id} value"), "ada");
+    public.does(&format!("snapshot {id}"), "Inner name");
 }
 
 #[test]

@@ -26,6 +26,9 @@ use zeroize::Zeroizing;
 const MAX_PENDING: usize = 64;
 /// How long a caller waits for the driving client's report.
 pub(crate) const REPORT_DEADLINE: Duration = Duration::from_secs(10);
+/// How long a caller waits for the driver to declare the tab's navigation.
+const DECLARED_WAIT: Duration = Duration::from_secs(2);
+const DECLARED_POLL: Duration = Duration::from_millis(50);
 /// After a driver let a delivered operation time out, a new operation it does
 /// not take within this window fails at once instead of waiting a full report
 /// deadline, as the legacy one-second refusal did.
@@ -221,6 +224,17 @@ impl PageOperationRouter {
         page: DrivenPage,
         action: PageAction,
     ) -> Result<PageOperationResult, Refusal> {
+        // A navigation the driver has not declared yet is on its way to it.
+        let declared_by = tokio::time::Instant::now() + DECLARED_WAIT;
+        while tokio::time::Instant::now() < declared_by
+            && self.0.lock().is_ok_and(|router| {
+                router
+                    .driver_of(&page.panel, page.tab)
+                    .is_some_and(|(_, declared)| declared.navigation < page.navigation)
+            })
+        {
+            tokio::time::sleep(DECLARED_POLL).await;
+        }
         let receiver = {
             let mut router = self.0.lock().map_err(|_| Refusal::NoDriver)?;
             router.prune();

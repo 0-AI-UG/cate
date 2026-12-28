@@ -3,17 +3,17 @@
 //! arrive as bytes, so a page host never reads the person's files.
 use super::{Page, devtools::Evaluated, files::store};
 use cate_protocol::browser_host::{
-    MAX_PAGE_CHOICE_CHARS, MAX_PAGE_CHOICES, MAX_PAGE_CONSOLE_MESSAGES, MAX_PAGE_MESSAGE_CHARS,
-    PageAnswer, PageArea, PageAsk, PageChoice, PageReply, PageRequest, ProbeFrameStatus, page_text,
+    MAX_PAGE_CHOICE_CHARS, MAX_PAGE_CHOICES, MAX_PAGE_MESSAGE_CHARS, PAGE_CONTROL_CLEAR_CONSOLE,
+    PAGE_CONTROL_CLEAR_NETWORK, PAGE_CONTROL_NETWORK, PageAnswer, PageArea, PageAsk, PageChoice,
+    PageReply, PageRequest, ProbeFrameStatus, page_text,
 };
 use cef::{
     CefStringList, FileDialogCallback, ImplFileDialogCallback, ImplJsdialogCallback,
-    JsdialogCallback, LogSeverity,
+    JsdialogCallback,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    collections::VecDeque,
     path::Path,
     sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
@@ -22,7 +22,6 @@ use std::{
 #[derive(Default)]
 pub(super) struct Requests {
     pending: Option<(u64, Pending)>,
-    console: VecDeque<(LogSeverity, String)>,
 }
 
 pub(super) enum Pending {
@@ -78,15 +77,8 @@ impl Requests {
         Some(PageRequest { id: *id, ask })
     }
 
-    pub(super) fn console(&mut self, level: LogSeverity, message: String) {
-        if self.console.len() == MAX_PAGE_CONSOLE_MESSAGES {
-            self.console.pop_front();
-        }
-        self.console.push_back((level, message));
-    }
-
-    fn report(&mut self, clear: bool) -> Value {
-        let control = match self.pending.as_ref().map(|(_, pending)| pending) {
+    fn control(&self) -> Value {
+        match self.pending.as_ref().map(|(_, pending)| pending) {
             Some(Pending::Dialog(ask, _)) => {
                 let (kind, message, default) = match ask {
                     PageAsk::Confirm { message } => ("confirm", message, None),
@@ -100,24 +92,7 @@ impl Requests {
                 multiple, accept, ..
             }) => json!({ "kind": "files", "multiple": multiple, "accept": accept }),
             _ => Value::Null,
-        };
-        let console = self
-            .console
-            .iter()
-            .map(|(level, text)| {
-                let level = match *level {
-                    LogSeverity::ERROR | LogSeverity::FATAL => "error",
-                    LogSeverity::WARNING => "warning",
-                    LogSeverity::VERBOSE => "debug",
-                    _ => "info",
-                };
-                json!({ "level": level, "text": text })
-            })
-            .collect::<Vec<_>>();
-        if clear {
-            self.console.clear();
         }
-        json!({ "control": control, "console": console })
     }
 }
 
@@ -285,10 +260,20 @@ impl Page {
     pub(in super::super) fn controls(
         &self,
         navigation: u64,
-        clear: bool,
+        flags: u8,
     ) -> Result<String, ProbeFrameStatus> {
         self.current(navigation)?;
-        Ok(self.requests.borrow_mut().report(clear).to_string())
+        let control = self.requests.borrow().control();
+        let mut log = self.log.borrow_mut();
+        let console = log.report_console();
+        let network = (flags & PAGE_CONTROL_NETWORK != 0).then(|| log.report_requests());
+        if flags & PAGE_CONTROL_CLEAR_CONSOLE != 0 {
+            log.clear_console();
+        }
+        if flags & PAGE_CONTROL_CLEAR_NETWORK != 0 {
+            log.clear_requests();
+        }
+        Ok(json!({ "control": control, "console": console, "network": network }).to_string())
     }
 
     /// Gives the page what the person chose. An answer to a request the page

@@ -97,6 +97,7 @@ fn page_operations_need_browser_control_and_reach_only_the_declaring_driver() {
         let caller_terminal_id = caller_wire_launch(&mut peer, session.clone(), &marker).await;
         let token = captured_caller(&marker, &config).await;
         let reload = api::BrowserDriveRequest {
+            tab: None,
             target: None,
             action: PageAction::Reload,
         };
@@ -184,6 +185,7 @@ fn page_operations_need_browser_control_and_reach_only_the_declaring_driver() {
 
         let mut driver = browser_peer(&config, 102, "pageDriver").await;
         let back = api::BrowserDriveRequest {
+            tab: None,
             target: None,
             action: PageAction::Back,
         };
@@ -251,6 +253,7 @@ fn page_operations_need_browser_control_and_reach_only_the_declaring_driver() {
 
         // Verify transport of one synthetic text observation from the declared page driver.
         let snapshot = api::BrowserDriveRequest {
+            tab: None,
             target: None,
             action: PageAction::Snapshot {
                 element: None,
@@ -294,6 +297,7 @@ fn page_operations_need_browser_control_and_reach_only_the_declaring_driver() {
             \0\0\0\x14IDATx\x9cc\xf8\x0f\x04\x0c\x0c\x0c\xff\xeb\xeb\xeb\xff\x03\0\x34\x54\x07\x78\xbe\x2d\x76\x60\
             \0\0\0\0IEND\xae\x42\x60\x82";
         let screenshot = api::BrowserDriveRequest {
+            tab: None,
             target: None,
             action: PageAction::Screenshot,
         };
@@ -429,6 +433,7 @@ fn page_operations_need_browser_control_and_reach_only_the_declaring_driver() {
                 drive!(
                     caller,
                     api::BrowserDriveRequest {
+                        tab: None,
                         target: Some(browser.as_str().into()),
                         action: click.clone(),
                     }
@@ -484,6 +489,7 @@ fn page_operations_need_browser_control_and_reach_only_the_declaring_driver() {
             },
         ] {
             let request = api::BrowserDriveRequest {
+                tab: None,
                 target: Some(browser.as_str().into()),
                 action: action.clone(),
             };

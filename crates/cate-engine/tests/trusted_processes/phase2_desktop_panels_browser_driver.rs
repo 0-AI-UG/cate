@@ -100,6 +100,7 @@ fn browser_page_operation_on_a_tab_that_never_mounts_reports_no_renderer() {
         let browser = fixture.panel.clone();
         let session = fixture.session.clone();
         let request = api::BrowserDriveRequest {
+            tab: None,
             target: Some(browser.as_str().to_owned()),
             action: PageAction::Reload,
         };
@@ -158,6 +159,7 @@ fn cancelling_a_held_browser_action_retires_its_driver_receipt() {
             navigation: 1,
         };
         let request = api::BrowserDriveRequest {
+            tab: None,
             target: Some(fixture.panel.as_str().into()),
             action: PageAction::Click {
                 at: PagePoint { x: 20, y: 20 },

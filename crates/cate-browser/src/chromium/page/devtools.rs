@@ -137,13 +137,27 @@ impl Page {
     /// Runs `script` in the main frame. Its value arrives as JSON, with null
     /// for a DOM object.
     pub(super) fn script(&self, script: &str, then: impl FnOnce(Evaluated) + 'static) {
-        let params = json!({
+        self.script_in(None, None, script, then);
+    }
+
+    /// As `script`, in this context of the session of a frame.
+    pub(super) fn script_in(
+        &self,
+        session: Option<&str>,
+        context: Option<i64>,
+        script: &str,
+        then: impl FnOnce(Evaluated) + 'static,
+    ) {
+        let mut params = json!({
             "expression": script,
             "returnByValue": true,
             "timeout": 4000,
             "silent": true,
         });
-        self.call("Runtime.evaluate", params, move |answer| {
+        if let Some(context) = context {
+            params["contextId"] = context.into();
+        }
+        self.call_in(session, "Runtime.evaluate", params, move |answer| {
             then(answer.map_or(Err(ProbeFrameStatus::Unavailable), evaluated));
         });
     }

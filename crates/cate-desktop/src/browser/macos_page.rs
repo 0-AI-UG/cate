@@ -433,13 +433,16 @@ pub(crate) enum PageQuery {
     Press(PageKeyPress),
     /// A script whose JSON result comes back.
     Script(String),
+    /// As `Script` in the frame of this number; without one, the function
+    /// called on the elements of the frames. See `PAGE_FRAMES`.
+    FrameScript(Option<u32>, String),
     /// A login field of the page; a `LoginReply` comes back as JSON.
     Login(cate_protocol::browser_host::LoginCommand),
     /// The viewport as RGBA.
     Capture,
     /// The pending dialog or file chooser and the console messages, as
     /// JSON; with `true` the host forgets the messages after the reply.
-    Controls(bool),
+    Controls(u8),
 }
 
 pub(crate) enum PageAnswer {
@@ -1132,6 +1135,10 @@ impl BrowserHost {
                 .evaluate_page_script(navigation, &script)
                 .await?
                 .map(PageAnswer::Json),
+            PageQuery::FrameScript(frame, script) => control
+                .frame_script(navigation, frame, &script)
+                .await?
+                .map(PageAnswer::Json),
             PageQuery::Login(command) => control
                 .page_login(navigation, &command)
                 .await?
@@ -1146,8 +1153,8 @@ impl BrowserHost {
                         pixels,
                     })
             }
-            PageQuery::Controls(clear) => control
-                .page_controls(navigation, clear)
+            PageQuery::Controls(flags) => control
+                .page_controls(navigation, flags)
                 .await?
                 .map(PageAnswer::Json),
         })
