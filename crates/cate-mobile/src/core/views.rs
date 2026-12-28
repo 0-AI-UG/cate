@@ -1106,7 +1106,7 @@ fn inside_markdown(path: &str) -> bool {
 /// The address a browser tab goes to for what the person typed: a file of the
 /// workspace by its path, else a web address.
 async fn destination(workspace: &Workspace, root: &str, input: &str) -> Result<String, String> {
-    let Some(path) = browser::typed_path(input) else {
+    let Some(path) = cate_client::typed_path(input) else {
         return browser::address(workspace, input).await;
     };
     // The file's own folder is all the tab's address opens: only a

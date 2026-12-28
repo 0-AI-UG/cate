@@ -71,12 +71,14 @@ impl EngineConfig {
                 return Err(document_error(error));
             }
         };
-        runtime.workspace.computer = crate::computer_agents::ComputerAgentsOwner::of(
-            runtime.endpoint().epoch().clone(),
-            computer_shell,
-            None,
-            None,
-        );
+        runtime
+            .workspace
+            .set_computer(crate::computer_agents::ComputerAgentsOwner::of(
+                runtime.endpoint().epoch().clone(),
+                computer_shell,
+                None,
+                None,
+            ));
         sessions.bind(runtime.trust(), &snapshot.document);
         editors.bind(
             runtime.text_buffers(),
@@ -294,7 +296,7 @@ impl LocalRuntime {
         if rates {
             computer = computer.with_model_rates(self.endpoint().paths().directory());
         }
-        self.workspace.computer = computer;
+        self.workspace.set_computer(computer);
         self.workspace.computer_hosted = true;
     }
 
@@ -369,7 +371,7 @@ impl LocalRuntime {
         shutdown: impl Future<Output = Option<cate_protocol::runtime_rpc::RuntimeStopped>>,
     ) -> io::Result<LocalServeReport> {
         let mut runtime = self;
-        runtime.workspace.computer = link.computer.clone();
+        runtime.workspace.set_computer(link.computer.clone());
         runtime.workspace.computer_hosted = true;
         runtime.join_computer();
         if let Some(terminals) = &runtime.workspace.terminals {
