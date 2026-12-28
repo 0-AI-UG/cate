@@ -148,6 +148,8 @@ struct Inner {
     /// A prompt longer than a terminal takes at once is being typed.
     typing_long_prompt: AtomicBool,
     agent_clis: Mutex<agent_policy::AgentClis>,
+    /// The `cate` of this install, which every terminal gets.
+    cli: std::sync::OnceLock<std::path::PathBuf>,
     root_identity: (u64, u64),
     /// The workspace settings: the `cli*` caller policy and the terminal
     /// scrollback.
@@ -202,6 +204,11 @@ impl TrustHandle {
     /// Prices usage with the computer's table.
     pub(crate) fn share_model_rates(&self, rates: Arc<crate::agent_usage::ModelRates>) {
         let _ = self.inner.model_rates.set((rates, false));
+    }
+
+    /// The `cate` every terminal started from now on gets on its PATH.
+    pub(crate) fn use_cli(&self, cli: std::path::PathBuf) {
+        let _ = self.inner.cli.set(cli);
     }
 
     /// Agents observe the Cate API policy; tell them it moved.
@@ -1157,6 +1164,7 @@ impl RuntimeEndpoint {
                 Stored::valid,
             )?;
             let stored = store.load_strict()?;
+            processes::cli_launcher::clear(loading.paths().directory());
             if stored.as_ref().is_some_and(|stored| stored.trusted)
                 && let Err(error) = crate::repository::worktrees::recover(
                     loading.paths().workspace(),
@@ -1227,6 +1235,7 @@ impl RuntimeEndpoint {
                 cleanup_requested: Arc::new(AtomicBool::new(false)),
                 typing_long_prompt: AtomicBool::new(false),
                 agent_clis: Default::default(),
+                cli: std::sync::OnceLock::new(),
                 root_identity,
                 settings,
                 model_rates: std::sync::OnceLock::new(),

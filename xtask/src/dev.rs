@@ -116,11 +116,16 @@ fn build_and_start(native: bool, _watch: bool, trust: bool, profile: bool) -> Re
         building::binaries(
             build,
             None,
-            &["cate-engine", "cate-desktop"],
-            &["cate-engine", "cate-desktop"],
+            &["cate-engine", "cate-desktop", "cate-cli"],
+            &["cate-engine", "cate-desktop", "cate"],
         )?
     } else {
-        building::binaries(build, None, &["cate-engine"], &["cate-engine"])?
+        building::binaries(
+            build,
+            None,
+            &["cate-engine", "cate-cli"],
+            &["cate-engine", "cate"],
+        )?
     };
     let engine = executables
         .remove("cate-engine")

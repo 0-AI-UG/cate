@@ -2435,13 +2435,23 @@ fn standalone_terminals_start_in_the_computers_login_environment_captured_once()
             terminal::LaunchOutcome::Started { .. }
         ));
         assert_eq!(fs::read(&count).unwrap(), b"x");
-        let expected = format!("standalone-private-value\n/login/bin\n{}\n", home.display());
-        loop {
-            if fs::read(&capture).is_ok_and(|b| b == expected.as_bytes()) {
-                break;
+        let seen = loop {
+            if let Ok(text) = fs::read_to_string(&capture)
+                && text.ends_with(&format!("{}\n", home.display()))
+            {
+                break text;
             }
             tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        };
+        let lines: Vec<_> = seen.lines().collect();
+        assert_eq!(lines[0], "standalone-private-value");
+        // The terminal's own `cate` comes before the computer's PATH.
+        assert!(
+            lines[1]
+                .strip_suffix(":/login/bin")
+                .is_some_and(|cli| cli.contains("/cli/") && !cli.contains(':')),
+            "{seen}"
+        );
         assert_eq!(
             lifecycle_call::<terminal::Shell>(&mut read, &mut write, &mut wire, &request).await,
             launched
