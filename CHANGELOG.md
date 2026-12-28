@@ -6,20 +6,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+## [2.2.0-beta.13] - 2026-12-28
+
+Connection compatibility version is still 6; Cate Mobile 0.1.8 (builds 32, 34 and 35) matches it.
+
 ### Added
 
-- **`cate agent send --now`** interrupts what an agent does and sends the prompt next, before what is queued. It works the same for Claude Code, Codex, OpenCode and Pi, also while a permission dialog is open, which it dismisses without allowing the command.
+- **`cate agent send --now`** interrupts what an agent does and sends the prompt next, before what is queued. It works the same for Claude Code, Codex, OpenCode and Pi, also while a permission dialog is open, which it dismisses without allowing the command. (#917)
 
 ### Changed
 
-- **Writing to a working agent from the phone** interrupts it instead of waiting for its turn to end. Needs the next Cate Mobile build.
-- **`cate agent send`** says on stderr whether the prompt was sent, is queued or interrupts the agent, so an agent no longer takes a queued prompt for one that runs. The cate-cli skill explains when to use which.
+- **`cate agent send`** says on stderr whether the prompt was sent, is queued or interrupts the agent, so an agent no longer takes a queued prompt for one that runs. The cate-cli skill explains when to use which. (#917)
 
 ### Fixed
 
-- **Claude Code** no longer shows as running forever when a prompt was entered just as its turn before ended.
-- **Images and files outside the project** open from an agent's chat on the phone again. They, and what you attach on the phone, are copied into the checkout's `.cate/tmp`, like files dropped on the desktop.
-- **Screenshots and long page text from `cate browser`** are saved in the checkout's `.cate/tmp` too, so every panel can open them.
+- **Claude Code** no longer shows as running forever when a prompt was entered just as its turn before ended. (#917)
+- **Images and files outside the project** open from an agent's chat on the phone again. They are copied into the checkout's `.cate/tmp`, like files dropped on the desktop. (#918)
+- **Screenshots and long page text from `cate browser`** are saved in the checkout's `.cate/tmp` too, so every panel can open them. (#918)
+
+## [iOS 0.1.8 (35)] - 2026-12-28
+
+### Changed
+
+- **Writing to a working agent** interrupts it and sends your message next, instead of waiting for its turn to end. (#917)
+- **Photos and files you attach** go into the checkout's `.cate/tmp`, like files dropped on the desktop. (#918)
 
 ## [2.2.0-beta.12] - 2026-12-28
 
