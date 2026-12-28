@@ -58,6 +58,7 @@ mod tests {
     fn pane(terminal: u64, clipboard: Option<(u64, &str)>) -> TerminalPane {
         TerminalPane {
             launch_failed: false,
+            fit_refused: false,
             pending: false,
             exit: None,
             session: SessionInfo {
