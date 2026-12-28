@@ -311,8 +311,12 @@ async fn expanded_folders_refresh_without_replacing_the_active_listing() {
             loop {
                 panels.follow_document(client, &mut None, &mut 0).await;
                 panels.reconcile(client);
+                // Beside the new panel's draft the tree is its sidebar.
                 if let Some(screen) = panels.screens().remove(panel)
-                    && let FilesScreen::Browse(snapshot) = screen.content
+                    && let Some(snapshot) = match screen.content {
+                        FilesScreen::Browse(snapshot) => Some(snapshot),
+                        _ => screen.sidebar,
+                    }
                     && ready(&snapshot)
                 {
                     return snapshot;

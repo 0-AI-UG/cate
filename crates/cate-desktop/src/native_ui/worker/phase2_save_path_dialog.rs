@@ -75,9 +75,9 @@ async fn save_as_uses_the_admitted_source_and_never_writes_a_cancelled_or_escapi
             )).await;
             let files_panel = files_panel_test::open_files_panel(&requests, &mut snapshots, &folder).await;
         let files = |intent| Request::CanvasFiles { folder: folder.clone(), panel: files_panel.clone(), intent };
-            let root = wait_for_snapshot(&mut snapshots, "workspace root listing", |state| matches!(files_panel_test::shown_files(&state.screen), Some(FilesScreen::Browse(browse)) if browse.page.is_some()
+            let root = wait_for_snapshot(&mut snapshots, "workspace root listing", |state| matches!(files_panel_test::shown_listing(&state.screen), Some(browse) if browse.page.is_some()
             )).await;
-            let Some(FilesScreen::Browse(root)) = files_panel_test::shown_files(&root.screen) else { unreachable!() };
+            let Some(root) = files_panel_test::shown_listing(&root.screen) else { unreachable!() };
             let notes = &root.page.as_ref().unwrap().entries.iter().find(|row|
                 row.kind == FileEntryKind::Directory && row.name == FilePath::UnixBytes(b"notes".to_vec())
             ).unwrap().name;
@@ -85,7 +85,7 @@ async fn save_as_uses_the_admitted_source_and_never_writes_a_cancelled_or_escapi
             requests.send(files(FilesIntent::Action(FilesAction::Expand(notes.clone())))).await.unwrap();
             let name = FilePath::UnixBytes(b"source.txt".to_vec());
             wait_for_snapshot(&mut snapshots, "notes folder listing", |state| {
-                let Some(FilesScreen::Browse(browse)) = files_panel_test::shown_files(&state.screen) else {
+                let Some(browse) = files_panel_test::shown_listing(&state.screen) else {
                     return false;
                 };
                 browse.directory == notes && browse.page.as_ref().is_some_and(|page| {

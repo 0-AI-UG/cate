@@ -49,13 +49,13 @@ async fn displayed(
     let shown = snapshots
         .wait_for(|state| {
             matches!(&state.screen, Screen::Workspace { folder, .. } if folder == owner)
-                && matches!(files_panel_test::shown_files(&state.screen), Some(FilesScreen::Browse(files))
+                && matches!(files_panel_test::shown_listing(&state.screen), Some(files)
                 if !files.listing_pending && files.entry_actions_allowed
                     && files.page.is_some() && ready(files))
         })
         .await
         .unwrap();
-    let Some(FilesScreen::Browse(files)) = files_panel_test::shown_files(&shown.screen) else {
+    let Some(files) = files_panel_test::shown_listing(&shown.screen) else {
         unreachable!();
     };
     (

@@ -332,10 +332,8 @@ async fn review_stages_and_unstages_the_displayed_file_through_the_real_engine()
                 send(RepositoryAction::OpenWorkingFile(stale_open)).await;
                 send(RepositoryAction::Compare(Comparison::Working)).await;
                 wait_inventory(&mut snapshots, Comparison::Working, &path, true).await;
-                assert!(matches!(
-                    files_panel_test::shown_files(&snapshots.borrow().screen),
-                    Some(FilesScreen::Browse(_))
-                ));
+                // Nothing took the panel off its tree and draft.
+                assert!(files_panel_test::shown_listing(&snapshots.borrow().screen).is_some());
                 send(RepositoryAction::Select(path.clone())).await;
                 let stage = ready_plan(&mut snapshots, IndexEdit::Stage, None).await;
                 send(RepositoryAction::ApplyIndexEdit(stage)).await;

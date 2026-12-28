@@ -10,7 +10,7 @@ use cate_test_support::TestRun;
 use std::{fs, path::Path, sync::Arc, time::Duration};
 
 fn displayed_page(state: &Snapshot) -> Arc<ListedDirectory> {
-    let Some(FilesScreen::Browse(files)) = files_panel_test::shown_files(&state.screen) else {
+    let Some(files) = files_panel_test::shown_listing(&state.screen) else {
         panic!("expected a Files listing");
     };
     Arc::clone(files.page.as_ref().unwrap())
@@ -72,7 +72,7 @@ async fn workspace_worker_creates_entries_and_refreshes_their_displayed_parent()
             let files_panel = files_panel_test::open_files_panel(&requests, &mut snapshots, &folder).await;
             let initial_page = displayed_page(&snapshots
                 .wait_for(|state| {
-                    matches!(files_panel_test::shown_files(&state.screen), Some(FilesScreen::Browse(files))
+                    matches!(files_panel_test::shown_listing(&state.screen), Some(files)
                         if files.entry_actions_allowed && files.page.is_some())
                 })
                 .await
@@ -89,7 +89,7 @@ async fn workspace_worker_creates_entries_and_refreshes_their_displayed_parent()
             let root = FilePath::Utf8(".".into());
             requests.send(Request::CanvasFiles { folder: folder.clone(), panel: files_panel.clone(), intent: FilesIntent::Action(FilesAction::Refresh) }).await.unwrap();
             let root_page = displayed_page(&snapshots.wait_for(|state| {
-                matches!(files_panel_test::shown_files(&state.screen), Some(FilesScreen::Browse(files))
+                matches!(files_panel_test::shown_listing(&state.screen), Some(files)
                     if files.directory == root && files.page.as_ref().is_some_and(|page| !Arc::ptr_eq(page, &initial_page)))
             }).await.unwrap());
             requests.send(create(CreateKind::Directory, root.clone(), FilePath::Utf8("stale folder".into()), initial_page)).await.unwrap();
@@ -97,7 +97,7 @@ async fn workspace_worker_creates_entries_and_refreshes_their_displayed_parent()
             requests.send(create(CreateKind::Directory, root.clone(), name.clone(), root_page)).await.unwrap();
             let updated_root = displayed_page(&snapshots
                 .wait_for(|state| {
-                    matches!(files_panel_test::shown_files(&state.screen), Some(FilesScreen::Browse(files))
+                    matches!(files_panel_test::shown_listing(&state.screen), Some(files)
                         if files.page.as_ref().is_some_and(|page| page.entries.iter().any(
                             |entry| entry.name == FilePath::UnixBytes(b"Notes \xe6\x96\x87".to_vec())
                                 && entry.kind == FileEntryKind::Directory
@@ -111,7 +111,7 @@ async fn workspace_worker_creates_entries_and_refreshes_their_displayed_parent()
             requests.send(create(CreateKind::Directory, root.clone(), name, updated_root)).await.unwrap();
             snapshots
                 .wait_for(|state| {
-                    matches!(files_panel_test::shown_files(&state.screen), Some(FilesScreen::Browse(files))
+                    matches!(files_panel_test::shown_listing(&state.screen), Some(files)
                         if files.entry_error.is_some() && files.page.is_some())
                 })
                 .await
@@ -123,14 +123,14 @@ async fn workspace_worker_creates_entries_and_refreshes_their_displayed_parent()
                 intent: FilesIntent::Action(FilesAction::Expand(parent.clone())),
             }).await.unwrap();
             let folder_page = displayed_page(&snapshots.wait_for(|state| matches!(
-                files_panel_test::shown_files(&state.screen), Some(FilesScreen::Browse(files))
+                files_panel_test::shown_listing(&state.screen), Some(files)
                     if files.directory == parent && files.page.is_some()
             )).await.unwrap());
             let file = FilePath::Utf8("todo.md".into());
             requests.send(create(CreateKind::File, root, file.clone(), folder_page.clone())).await.unwrap();
             requests.send(create(CreateKind::File, parent.clone(), file.clone(), folder_page)).await.unwrap();
             snapshots.wait_for(|state| matches!(
-                files_panel_test::shown_files(&state.screen), Some(FilesScreen::Browse(files))
+                files_panel_test::shown_listing(&state.screen), Some(files)
                     if files.page.as_ref().is_some_and(|page| page.entries.iter().any(|entry|
                         entry.kind == FileEntryKind::File
                             && entry.name == FilePath::UnixBytes(b"todo.md".to_vec())
@@ -150,12 +150,12 @@ async fn workspace_worker_creates_entries_and_refreshes_their_displayed_parent()
             fs::write(&created, b"preserve").unwrap();
             requests.send(Request::CanvasFiles { folder: folder.clone(), panel: files_panel.clone(), intent: FilesIntent::Browse }).await.unwrap();
             let before_collision = displayed_page(&snapshots.wait_for(|state| matches!(
-                files_panel_test::shown_files(&state.screen), Some(FilesScreen::Browse(files))
+                files_panel_test::shown_listing(&state.screen), Some(files)
                     if files.directory == parent && files.page.is_some()
             )).await.unwrap());
             requests.send(create(CreateKind::File, parent.clone(), file, before_collision.clone())).await.unwrap();
             let rename_page = displayed_page(&snapshots.wait_for(|state| matches!(
-                files_panel_test::shown_files(&state.screen), Some(FilesScreen::Browse(files))
+                files_panel_test::shown_listing(&state.screen), Some(files)
                     if files.entry_error.is_some() && files.page.is_some()
             )).await.unwrap());
             assert_eq!(fs::read(&created).unwrap(), b"preserve");
@@ -178,7 +178,7 @@ async fn workspace_worker_creates_entries_and_refreshes_their_displayed_parent()
             requests.send(rename(FileEntryKind::Directory, "wrong-kind.md", rename_page.clone())).await.unwrap();
             requests.send(rename(FileEntryKind::File, "renamed.md", rename_page.clone())).await.unwrap();
             let moved_page = displayed_page(&snapshots.wait_for(|state| matches!(
-                files_panel_test::shown_files(&state.screen), Some(FilesScreen::Browse(files))
+                files_panel_test::shown_listing(&state.screen), Some(files)
                     if files.entry_error.is_none() && files.page.as_ref().is_some_and(|page|
                         !page.entries.iter().any(|entry| entry.name == old_name)
                             && page.entries.iter().any(|entry|
@@ -211,11 +211,11 @@ async fn workspace_worker_creates_entries_and_refreshes_their_displayed_parent()
             requests.send(move_to("other", moved_page)).await.unwrap();
             let moved_away = {
                 let outcome = snapshots.wait_for(|state| matches!(
-                    files_panel_test::shown_files(&state.screen), Some(FilesScreen::Browse(files))
+                    files_panel_test::shown_listing(&state.screen), Some(files)
                         if files.entry_error.is_some() || files.page.as_ref().is_some_and(|page|
                             !page.entries.iter().any(|entry| entry.name == new_name))
                 )).await.unwrap();
-                let Some(FilesScreen::Browse(files)) = files_panel_test::shown_files(&outcome.screen) else {
+                let Some(files) = files_panel_test::shown_listing(&outcome.screen) else {
                     unreachable!();
                 };
                 assert_eq!(files.entry_error, None);
@@ -228,7 +228,7 @@ async fn workspace_worker_creates_entries_and_refreshes_their_displayed_parent()
             let listed = FilePath::UnixBytes(b"discard".to_vec());
             requests.send(create(CreateKind::Directory, parent.clone(), discard.clone(), moved_away)).await.unwrap();
             let discard_page = displayed_page(&snapshots.wait_for(|state| matches!(
-                files_panel_test::shown_files(&state.screen), Some(FilesScreen::Browse(files))
+                files_panel_test::shown_listing(&state.screen), Some(files)
                     if files.page.as_ref().is_some_and(|page| page.entries.iter().any(|entry|
                         entry.name == listed && entry.kind == FileEntryKind::Directory))
             )).await.unwrap());
@@ -248,11 +248,11 @@ async fn workspace_worker_creates_entries_and_refreshes_their_displayed_parent()
             requests.send(remove(FileEntryKind::Directory)).await.unwrap();
             {
                 let removed = snapshots.wait_for(|state| matches!(
-                    files_panel_test::shown_files(&state.screen), Some(FilesScreen::Browse(files))
+                    files_panel_test::shown_listing(&state.screen), Some(files)
                         if files.entry_error.is_some() || files.page.as_ref().is_some_and(|page|
                             !page.entries.iter().any(|entry| entry.name == listed))
                 )).await.unwrap();
-                let Some(FilesScreen::Browse(files)) = files_panel_test::shown_files(&removed.screen) else {
+                let Some(files) = files_panel_test::shown_listing(&removed.screen) else {
                     unreachable!();
                 };
                 assert_eq!(files.entry_error, None);

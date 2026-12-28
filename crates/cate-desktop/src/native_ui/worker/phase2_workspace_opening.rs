@@ -1,6 +1,5 @@
 use super::*;
 use crate::native_ui::computer_settings::ComputerIntent;
-use crate::native_ui::files_session::FilesScreen;
 use crate::native_ui::workspace_share::ShareIntent;
 use cate_client::TrustState;
 use cate_desktop::LocalDocumentSession;
@@ -1353,9 +1352,7 @@ async fn desktop_files_exposes_the_canonical_root_after_workspace_admission() {
                     let state = window
                         .snapshots
                         .wait_for(|state| {
-                            let Some(FilesScreen::Browse(files)) =
-                                files_panel_test::shown_files(&state.screen)
-                            else {
+                            let Some(files) = files_panel_test::shown_listing(&state.screen) else {
                                 return false;
                             };
                             files.page.is_some()
@@ -1365,9 +1362,7 @@ async fn desktop_files_exposes_the_canonical_root_after_workspace_admission() {
                     let Screen::Workspace { folder, status, .. } = &state.screen else {
                         unreachable!();
                     };
-                    let Some(FilesScreen::Browse(files)) =
-                        files_panel_test::shown_files(&state.screen)
-                    else {
+                    let Some(files) = files_panel_test::shown_listing(&state.screen) else {
                         unreachable!();
                     };
                     assert_eq!(folder, &workspace);
@@ -1602,7 +1597,6 @@ async fn reopening_the_current_workspace_reuses_its_native_attachment_without_a_
                 status,
                 document: Some(document),
                 presence: Some(presence),
-                files,
                 connection_problem: None,
                 ..
             } = &state.screen
@@ -1613,14 +1607,7 @@ async fn reopening_the_current_workspace_reuses_its_native_attachment_without_a_
             assert_eq!(*status, TRUSTED_STATUS);
             assert_eq!(document.file_attachment, attachment);
             assert_eq!(presence.attachment, presence_attachment);
-            if matches!(
-                files
-                    .values()
-                    .next()
-                    .filter(|_| files.len() == 1)
-                    .map(|files| &files.content),
-                Some(FilesScreen::Browse(_))
-            ) {
+            if files_panel_test::shown_listing(&state.screen).is_some() {
                 break;
             }
             drop(state);

@@ -135,17 +135,15 @@ async fn recovered_workspace(with_draft: bool) {
             let listed_path = {
                 let ready = snapshots
                     .wait_for(|state| {
-                        matches!(files_panel_test::panel_files(&state.screen, &panel),
-                        Some(FilesScreen::Browse(browse))
+                        matches!(files_panel_test::listing(&state.screen, &panel),
+                        Some(browse)
                             if browse.page.as_ref().is_some_and(|page| {
                                 page.entries.iter().any(|entry| entry.name == name)
                             }))
                     })
                     .await
                     .unwrap();
-                let Some(FilesScreen::Browse(browse)) =
-                    files_panel_test::panel_files(&ready.screen, &panel)
-                else {
+                let Some(browse) = files_panel_test::listing(&ready.screen, &panel) else {
                     unreachable!();
                 };
                 browse.directory.join_name(&name).unwrap()

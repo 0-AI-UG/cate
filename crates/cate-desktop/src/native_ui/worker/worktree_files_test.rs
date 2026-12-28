@@ -7,7 +7,9 @@ use super::{
         files_session::FilesScreen,
         worktree_lifecycle::{Fetch, KeptEditor, WorktreeIntent},
     },
-    files_panel_test::{open_files_panel, open_worktree_files_panel, panel_files},
+    files_panel_test::{
+        self, listing as tree, open_files_panel, open_worktree_files_panel, panel_files,
+    },
     lifecycle_test::fixture_device,
     *,
 };
@@ -105,18 +107,18 @@ impl Worker {
         let shown = self
             .snapshots
             .wait_for(|state| {
-                matches!(panel_files(&state.screen, panel), Some(FilesScreen::Browse(files))
+                matches!(tree(&state.screen, panel), Some(files)
                     if files.entry_error.is_some()
                         || (!files.listing_pending && files.entry_actions_allowed
                             && files.page.is_some() && ready(files)))
             })
             .await
             .unwrap();
-        let Some(FilesScreen::Browse(files)) = panel_files(&shown.screen, panel) else {
+        let Some(files) = tree(&shown.screen, panel) else {
             unreachable!();
         };
         assert_eq!(files.entry_error, None);
-        Arc::clone(files)
+        Arc::new(files.clone())
     }
 
     async fn until(&mut self, step: &str, ready: impl Fn(&Snapshot) -> bool) -> Snapshot {
@@ -353,7 +355,7 @@ async fn act_on_a_removed_worktree(mut worker: Worker, source: &Path, project: &
         &["worktree", "remove", "--force", "--force", removed],
     );
     let gone = |state: &Snapshot| {
-        matches!(panel_files(&state.screen, &panel), Some(FilesScreen::Browse(files))
+        matches!(tree(&state.screen, &panel), Some(files)
             if files.page.is_none() && files.cached.is_empty() && !files.listing_pending
                 && files.entry_error.is_none()
                 && files.listing_error.as_deref()
@@ -489,8 +491,16 @@ async fn move_an_unsaved_editor(mut worker: Worker, source: &Path, project: &Pat
         .files(&panel, |files| lists(files, "notes.txt"))
         .await;
     let file = files.directory.join_name(&native("notes.txt")).unwrap();
-    let open = FilesAction::OpenFile(file);
-    worker.act(&folder, &panel, open).await;
+    // As the tree names it to the canvas: within the checkout.
+    let file = files.local_path(&file).unwrap();
+    files_panel_test::open_in_panel(
+        &worker.requests,
+        &mut worker.snapshots,
+        &folder,
+        &panel,
+        file,
+    )
+    .await;
     let shows = |state: &Snapshot, text: &str, dirty: bool| {
         matches!(panel_files(&state.screen, &panel), Some(FilesScreen::Editor(_, editor))
             if editor.text.as_deref() == Some(text) && editor.dirty == dirty

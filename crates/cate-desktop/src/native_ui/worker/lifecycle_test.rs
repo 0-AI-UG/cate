@@ -304,15 +304,14 @@ async fn workspace_worker_closes_read_only_preview_before_returning_to_welcome()
                                 .await;
                         snapshots
                             .wait_for(|snapshot| {
-                                match files_panel_test::shown_files(&snapshot.screen) {
-                                    Some(FilesScreen::Browse(files)) => {
+                                files_panel_test::shown_listing(&snapshot.screen).is_some_and(
+                                    |files| {
                                         files.content_search_allowed
                                             && files.page.as_ref().is_some_and(|page| {
                                                 page.entries.iter().any(|entry| entry.name == path)
                                             })
-                                    }
-                                    _ => false,
-                                }
+                                    },
+                                )
                             })
                             .await
                             .unwrap();
@@ -329,8 +328,12 @@ async fn workspace_worker_closes_read_only_preview_before_returning_to_welcome()
                         let shown = snapshots
                             .wait_for(|snapshot| {
                                 match files_panel_test::shown_files(&snapshot.screen) {
+                                    // Not the draft the new panel starts with.
                                     Some(FilesScreen::Editor(_, editor)) => {
-                                        editor.text.is_some() && !editor.busy
+                                        !editor.title.contains(".cate/tmp")
+                                            && editor.title != "Untitled"
+                                            && editor.text.is_some()
+                                            && !editor.busy
                                     }
                                     _ => false,
                                 }

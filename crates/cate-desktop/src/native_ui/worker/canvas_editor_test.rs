@@ -251,8 +251,8 @@ async fn picked_files_panel_browses_once_its_edit_is_confirmed() {
                 }),
             }).await.unwrap();
             let listed_path = FilePath::UnixBytes(b"b.ts".to_vec());
-            wait_for_snapshot(&mut snapshots, "Files tree loads its first workspace row in the picked panel", |snapshot| matches!(files_panel_test::panel_files(&snapshot.screen, &panel),
-                Some(FilesScreen::Browse(browse))
+            wait_for_snapshot(&mut snapshots, "Files tree loads its first workspace row in the picked panel", |snapshot| matches!(files_panel_test::listing(&snapshot.screen, &panel),
+                Some(browse)
                     if !browse.listing_pending
                         && browse.page.as_ref().is_some_and(|page|
                             page.entries.iter().any(|entry| entry.name == listed_path))
@@ -298,14 +298,14 @@ async fn picked_files_panel_browses_once_its_edit_is_confirmed() {
             let canvas_nodes = &doc.document.canvases[&canvas].nodes;
             assert_eq!(canvas_nodes[&tree_node].rect, tree_rect);
             assert_eq!(canvas_nodes[&editor_node].rect, editor_rect);
-            assert_eq!(doc.document.panels[&panel].editor_file_path(), None);
+            assert!(doc.document.panels[&panel].editor_file_path().is_some_and(|path| cate_model::is_editor_draft(&path)));
             assert_eq!(doc.document.panels[&editor_panel].editor_file_path(), Some(path.clone()));
             let cursor = editor.initial_file_cursor().expect("the requested line was retained");
             assert_eq!((cursor.line, cursor.character), (2, 0));
 
             let confirmed_layout = doc.document.clone();
-            let returned = wait_for_snapshot(&mut snapshots, "the original Files panel still shows its tree beside the Editor", |snapshot| matches!(files_panel_test::panel_files(&snapshot.screen, &panel),
-                Some(FilesScreen::Browse(_))
+            let returned = wait_for_snapshot(&mut snapshots, "the original Files panel still shows its tree beside the Editor", |snapshot| matches!(files_panel_test::listing(&snapshot.screen, &panel),
+                Some(_)
             ) && matches!(files_panel_test::panel_files(&snapshot.screen, &editor_panel),
                 Some(FilesScreen::Editor(_, editor)) if editor.text.as_deref() == Some(contents)
             )).await;
@@ -364,8 +364,8 @@ async fn picked_files_panel_browses_once_its_edit_is_confirmed() {
                     target: PlacementTarget::Tab { stack: left.clone(), index: 1 },
                 }),
             }).await.unwrap();
-            wait_for_snapshot(&mut snapshots, "dock Files in the only main window stack", |snapshot| matches!(files_panel_test::panel_files(&snapshot.screen, &docked_files),
-                Some(FilesScreen::Browse(_))
+            wait_for_snapshot(&mut snapshots, "dock Files in the only main window stack", |snapshot| matches!(files_panel_test::listing(&snapshot.screen, &docked_files),
+                Some(_)
             )).await;
 
             let targets = [
@@ -471,10 +471,7 @@ async fn two_files_panels_browse_search_and_edit_independently() {
             let act = |panel: &PanelId, intent| Request::CanvasFiles {
                 folder: folder.clone(), panel: panel.clone(), intent,
             };
-            let browse = |snapshot: &Snapshot, panel: &PanelId| match files_panel_test::panel_files(&snapshot.screen, panel) {
-                Some(FilesScreen::Browse(files)) => Some(Arc::clone(files)),
-                _ => None,
-            };
+            let browse = |snapshot: &Snapshot, panel: &PanelId| files_panel_test::listing(&snapshot.screen, panel).cloned().map(Arc::new);
 
             // Each panel lists its own folder.
             let root = wait_for_snapshot(&mut snapshots, "both panels list the root", |snapshot| {
