@@ -296,18 +296,29 @@ const A =
         Math.round(scrollY) + " of a " + page.scrollWidth + "x" + page.scrollHeight + " page" +
         (below ? " (" + Math.round(below) + "px below)" : "");
     };
-    const diff = (before, after) => {
-      const count = new Map();
-      for (const entry of before) count.set(entry, (count.get(entry) || 0) + 1);
-      const added = [];
-      for (const entry of after) {
-        const left = count.get(entry) || 0;
-        if (left) count.set(entry, left - 1);
-        else added.push("+ " + entry.trim());
+    // The changed lines, removals first, each under the lines that locate it.
+    const marked = (lines, changed, mark) => {
+      const found = [];
+      const above = [];
+      for (const line of lines) {
+        const depth = (line.length - line.trimStart().length) / 2;
+        above.length = Math.min(above.length, depth);
+        if (changed(line)) {
+          for (const ancestor of above) {
+            if (ancestor && !ancestor.printed) found.push("  " + ancestor.line);
+            if (ancestor) ancestor.printed = true;
+          }
+          found.push(mark + " " + line);
+        }
+        above[depth] = { line, printed: changed(line) };
       }
-      const removed = [];
-      for (const [entry, left] of count) for (let i = 0; i < left; i++) removed.push("- " + entry.trim());
-      return removed.concat(added);
+      return found;
+    };
+    const diff = (before, after) => {
+      const old = new Set(before);
+      const current = new Set(after);
+      return marked(before, (line) => !current.has(line), "-")
+        .concat(marked(after, (line) => !old.has(line), "+"));
     };
     const visible = (element) => {
       if (!element.isConnected || hidden(element)) return false;
@@ -349,18 +360,31 @@ const A =
       matching({ locator }) {
         return ok({ lines: matches(locator).map(([node, kind]) => line(node, kind)) });
       },
-      snapshot({ element, baseline, frames }) {
+      // `remember` keeps the tree if none is kept; `after` an action prints
+      // the changes since the last one kept, or with "all" the whole tree.
+      snapshot({ element, baseline, frames, remember, after }) {
+        if (remember && observations.length) return ok({});
         let root = document.documentElement;
         if (element != null) {
           root = byId(element);
           if (!root) return fail("element " + element + " is not in the page; take a new snapshot");
         }
         const lines = tree(root, frames);
+        const last = observations[observations.length - 1];
         const id = "o" + (CATE_FRAME ? CATE_FRAME + "-" : "") + nextObservation++;
-        observations.push([id, lines]);
-        if (observations.length > 8) observations.shift();
+        // A part of the page is no baseline for the whole.
+        if (element == null) {
+          observations.push([id, lines]);
+          if (observations.length > 8) observations.shift();
+        }
+        if (remember) return ok({});
         let text = "Observation " + id + "\nPage " + quote(clean(document.title)) + " " + location.href +
-          "\n" + viewport() + "\n" + lines.join("\n");
+          "\n" + viewport() + "\n";
+        if (after === "changes" && last) {
+          text += "Changes since the last observation:\n" + (diff(last[1], lines).join("\n") || "No changes.");
+        } else {
+          text += lines.join("\n");
+        }
         if (baseline != null) {
           const before = observations.find(([known]) => known === baseline);
           if (!before) return fail("observation " + baseline + " is unknown or expired");

@@ -598,19 +598,26 @@ impl Page {
         }
     }
 
+    /// A new page starts empty and loads `url` once it has asked for its
+    /// requests to be recorded, so that none of them is missed. Chromium
+    /// answers that only for a page with a document, so it is not waited for.
     fn create(self: &Rc<Self>, url: &str) {
         let (info, settings) = windowless();
         let mut client = handlers::client(self.key);
         let browser = cef::browser_host_create_browser_sync(
             Some(&info),
             Some(&mut client),
-            Some(&url.into()),
+            None,
             Some(&settings),
             None,
             None,
         );
-        if browser.is_none() {
+        let Some(browser) = browser else {
             self.state().halted = Some(PageLoad::Crashed);
+            return;
+        };
+        if let Some(frame) = browser.main_frame() {
+            frame.load_url(Some(&url.into()));
         }
     }
 

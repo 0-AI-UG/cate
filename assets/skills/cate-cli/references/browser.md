@@ -113,9 +113,11 @@ several, the error lists them with their ids, so pick one or narrow with
 A click waits up to 5 seconds (`--timeout <ms>`) for its element to be
 visible, enabled and not covered; if something stays on top, the error names
 it (`covered by <div#consent> "Accept cookies"`). A `--role` and `--name` that
-matches nothing yet waits the same way. Actions print that the page took the
-input, not what changed: use `cate browser wait`, then `cate browser snapshot`
-(`--observation-id <id>` also prints what changed since that observation).
+matches nothing yet waits the same way. After an action, the result waits
+for the navigation or requests it started and for the page to settle, then
+prints the outcome and the changes since the snapshot it acted on, each
+changed line under the lines that locate it. A navigation prints the new page's
+tree.
 
 Keys and text are real input: Enter submits forms, and rich editors (Lexical,
 ProseMirror, Slate) see typing like a user's. `fill` replaces a field's whole

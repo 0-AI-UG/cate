@@ -411,6 +411,13 @@ pub struct PagePoint {
     deny_unknown_fields
 )]
 pub enum PageAction {
+    /// What the page shows after an action, once it has settled: the changes
+    /// since the last observation of its document, or with `full`, or where
+    /// that is another document, the whole tree. `cate browser` asks it after
+    /// every action.
+    Observe {
+        full: bool,
+    },
     /// Fill a saved login into the sign-in form of `target`, or the one the
     /// page shows. What a caller asks; the runtime turns it into `FindLogin`
     /// and `FillLogin`, so that no password passes through the caller.
@@ -732,6 +739,7 @@ fn login_password(password: &Secret) -> bool {
 impl PageAction {
     pub fn valid(&self) -> bool {
         match self {
+            Self::Observe { .. } => true,
             Self::Login { target, username } => {
                 target.as_ref().is_none_or(PageTarget::valid)
                     && username.as_deref().is_none_or(login_username)

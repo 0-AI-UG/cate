@@ -38,7 +38,7 @@ impl CallerService {
             PageAction::Type { .. } => api::BROWSER_TYPE,
             PageAction::Press { .. } => api::BROWSER_PRESS,
             PageAction::Scroll { .. } => api::BROWSER_SCROLL,
-            PageAction::Snapshot { .. } => api::BROWSER_SNAPSHOT,
+            PageAction::Snapshot { .. } | PageAction::Observe { .. } => api::BROWSER_SNAPSHOT,
             PageAction::Find { .. } => api::BROWSER_FIND,
             PageAction::ClickElement { .. } => api::BROWSER_CLICK,
             PageAction::Fill { .. } => api::BROWSER_FILL,
