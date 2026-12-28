@@ -1,10 +1,14 @@
-use super::{DesktopPdfPreview, DesktopWorkspaceConnection, DesktopWorkspaces, PreviewAttachment};
+use super::{
+    DesktopBrowserHostConfig, DesktopPdfPreview, DesktopWorkspaceConnection, DesktopWorkspaces,
+    PreviewAttachment, profile_directory,
+};
 use crate::{
     BrowserPagePull, FrameDemand, PageLaunch, PageNews, PageObservations, PageScrollOutcome,
     PageSetup, PdfInteractionOutcome, PdfPageAction, SavedByPage,
     browser::{BrowserHosts, PageAnswer, PageInput, PageQuery},
 };
 use cate_model::PanelId;
+use cate_protocol::ClientDeclaration;
 use cate_protocol::browser_host::{
     PageHistoryDirection, PageKey, PageKeyPress, PageKeyUse, PageMouse,
 };
@@ -34,7 +38,83 @@ impl DesktopWorkspaces {
         workspace: &DesktopWorkspaceConnection,
     ) -> io::Result<Option<Arc<DesktopBrowserPageSource>>> {
         self.ensure_open()?;
-        let Some(config) = self.browser_host.as_ref().filter(|host| host.routed_pages) else {
+        self.page_hosts().browser_page_source(workspace)
+    }
+
+    /// What it takes to serve pages, apart from the windows.
+    pub fn page_hosts(&self) -> BrowserPageHosts {
+        BrowserPageHosts {
+            browsers: Arc::clone(&self.browsers),
+            config: self.browser_host.clone(),
+            declaration: self.declaration.clone(),
+            device: self.data.device.clone(),
+        }
+    }
+}
+
+/// Where a browser host that draws a workspace's pages comes from.
+pub trait PageSources: Send + Sync {
+    fn browser_page_source(
+        &self,
+        workspace: &DesktopWorkspaceConnection,
+    ) -> io::Result<Option<Arc<DesktopBrowserPageSource>>>;
+}
+
+impl PageSources for DesktopWorkspaces {
+    fn browser_page_source(
+        &self,
+        workspace: &DesktopWorkspaceConnection,
+    ) -> io::Result<Option<Arc<DesktopBrowserPageSource>>> {
+        DesktopWorkspaces::browser_page_source(self, workspace)
+    }
+}
+
+/// The browser hosts of this device, for a workspace no window shows.
+#[derive(Clone)]
+pub struct BrowserPageHosts {
+    browsers: Arc<BrowserHosts>,
+    config: Option<DesktopBrowserHostConfig>,
+    declaration: ClientDeclaration,
+    device: PathBuf,
+}
+
+impl BrowserPageHosts {
+    /// Whether this device can draw pages at all.
+    pub fn available(&self) -> bool {
+        self.config.as_ref().is_some_and(|host| host.routed_pages)
+    }
+
+    /// Stops the workspace's host once no window shows the workspace. The
+    /// future holds nothing of the connection.
+    pub fn close<'a>(
+        &'a self,
+        workspace: &DesktopWorkspaceConnection,
+    ) -> impl Future<Output = io::Result<()>> + use<'a> {
+        let user = workspace
+            .client()
+            .map(|client| client.session().core().client().clone());
+        let directory = profile_directory(&self.device, workspace);
+        async move { self.browsers.release(&directory?, user.as_ref()).await }
+    }
+
+    /// Shares the workspace's host until `close`.
+    pub fn attach(&self, workspace: &DesktopWorkspaceConnection) -> io::Result<()> {
+        if let Some(client) = workspace.client() {
+            self.browsers.attach(
+                &profile_directory(&self.device, workspace)?,
+                client.session().core().client(),
+            );
+        }
+        Ok(())
+    }
+}
+
+impl PageSources for BrowserPageHosts {
+    fn browser_page_source(
+        &self,
+        workspace: &DesktopWorkspaceConnection,
+    ) -> io::Result<Option<Arc<DesktopBrowserPageSource>>> {
+        let Some(config) = self.config.as_ref().filter(|host| host.routed_pages) else {
             return Ok(None);
         };
         let Some(attachment) = workspace
@@ -50,7 +130,7 @@ impl DesktopWorkspaces {
             reaches_client_network: workspace
                 .client()
                 .is_some_and(|client| client.runs_on_this_machine()),
-            profile: self.browser_directory(workspace)?,
+            profile: profile_directory(&self.device, workspace)?,
             executable: config.executable.clone(),
             pdf_assets: config.pdf_assets.clone(),
             diagram_assets: config.diagram_assets.clone(),

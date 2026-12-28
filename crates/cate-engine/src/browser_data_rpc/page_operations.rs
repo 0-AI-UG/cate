@@ -81,6 +81,8 @@ struct Router {
 struct Driver {
     owner: Weak<()>,
     pages: Vec<DrivenPage>,
+    /// Tabs it loads once an operation asks for them.
+    parked: Vec<DrivenPage>,
     wake: Arc<Notify>,
     /// A delivered operation timed out and no report has arrived since.
     stalled: bool,
@@ -94,14 +96,17 @@ struct Pending {
 }
 
 impl Router {
+    /// Who renders the tab, else who would load it.
     fn driver_of(&self, panel: &cate_model::PanelId, tab: u64) -> Option<(&Driver, &DrivenPage)> {
-        self.drivers.iter().find_map(|driver| {
-            let page = driver
-                .pages
-                .iter()
-                .find(|page| &page.panel == panel && page.tab == tab)?;
-            Some((driver, page))
-        })
+        let find = |pages: fn(&Driver) -> &[DrivenPage]| {
+            self.drivers.iter().find_map(|driver| {
+                let page = pages(driver)
+                    .iter()
+                    .find(|page| &page.panel == panel && page.tab == tab)?;
+                Some((driver, page))
+            })
+        };
+        find(|driver| &driver.pages).or_else(|| find(|driver| &driver.parked))
     }
 
     /// Fail every pending operation of `owner` that `keep` rejects: stale when
@@ -325,13 +330,17 @@ impl PageOperationRouter {
             let left: Vec<_> = before
                 .into_iter()
                 .flat_map(|driver| &driver.pages)
-                .filter(|page| !declared.pages.iter().any(|new| new.panel == page.panel))
+                .filter(|page| {
+                    !(declared.pages.iter().chain(&declared.parked))
+                        .any(|new| new.panel == page.panel)
+                })
                 .map(|page| (page.panel.clone(), now))
                 .collect();
             router.left.extend(left);
             let wake = match router.drivers.iter_mut().find(|d| d.owner.ptr_eq(&weak)) {
                 Some(driver) => {
                     driver.pages = declared.pages;
+                    driver.parked = declared.parked;
                     driver.wake.clone()
                 }
                 None => {
@@ -339,6 +348,7 @@ impl PageOperationRouter {
                     router.drivers.push(Driver {
                         owner: weak.clone(),
                         pages: declared.pages,
+                        parked: declared.parked,
                         wake: wake.clone(),
                         stalled: false,
                     });
@@ -355,7 +365,7 @@ impl PageOperationRouter {
                     .drivers
                     .iter()
                     .find(|driver| driver.owner.ptr_eq(&other))
-                    .map(|driver| driver.pages.clone())
+                    .map(|driver| [&driver.pages[..], &driver.parked[..]].concat())
                     .unwrap_or_default();
                 router.settle(&other, |operation| pages.contains(&operation.page));
             }
@@ -497,6 +507,7 @@ mod tests {
     fn pages(navigation: u64) -> DrivenPages {
         DrivenPages {
             pages: vec![page(navigation)],
+            parked: Vec::new(),
         }
     }
 
@@ -674,7 +685,7 @@ mod tests {
             async move { router.dispatch(page(2), PageAction::Reload).await }
         });
         tokio::task::yield_now().await;
-        declare(&router, &driver, DrivenPages { pages: Vec::new() }).await;
+        declare(&router, &driver, DrivenPages::default()).await;
         assert_eq!(caller.await.unwrap(), Err(Refusal::NoRenderer));
     }
 }

@@ -167,6 +167,7 @@ fn cancelling_a_held_browser_action_retires_its_driver_receipt() {
         let poll = driver
             .send::<NextPageOperation>(&DrivenPages {
                 pages: vec![page.clone()],
+                parked: Vec::new(),
             })
             .await;
         // A separate control request fences declaration on the same connection.
@@ -205,7 +206,10 @@ fn cancelling_a_held_browser_action_retires_its_driver_receipt() {
         );
 
         let next_poll = driver
-            .send::<NextPageOperation>(&DrivenPages { pages: vec![page] })
+            .send::<NextPageOperation>(&DrivenPages {
+                pages: vec![page],
+                parked: Vec::new(),
+            })
             .await;
         let next_command = fixture.caller.send::<api::BrowserDrive>(&request).await;
         let next_reply = timeout(Duration::from_secs(3), driver.receive(next_poll))

@@ -132,6 +132,7 @@ fn authenticated_ax_snapshot_preserves_the_reported_page_failure() {
         };
         let request = DrivenPages {
             pages: vec![page.clone()],
+            parked: Vec::new(),
         };
         let snapshot = timeout(Duration::from_secs(8), async {
             let (snapshot, ()) = tokio::join!(

@@ -74,6 +74,26 @@ pub struct OpenSharing {
     pub network: Option<DirectNetworkMode>,
 }
 
+pub type PagesFuture<'a> = std::pin::Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
+
+/// Serves the Browser pages asked of the workspaces a window does not show.
+pub trait UnshownPages: Send + Sync {
+    fn open(&self) -> Box<dyn UnshownWorkspacePages>;
+}
+
+/// Those of one kept workspace.
+pub trait UnshownWorkspacePages: Send {
+    /// Serves them after anything of the connection changed.
+    fn reconcile<'a>(
+        &'a mut self,
+        connection: &'a mut DesktopWorkspaceConnection,
+    ) -> PagesFuture<'a>;
+    /// Waits for a page to have something to do. May be cancelled.
+    fn wait(&mut self) -> PagesFuture<'_>;
+    /// The connection ends, and with it the pages.
+    fn close<'a>(&'a mut self, connection: &'a DesktopWorkspaceConnection) -> PagesFuture<'a>;
+}
+
 enum Command {
     WhenLeft(oneshot::Sender<Option<LeaveOutcome>>),
     Show(oneshot::Sender<bool>),
@@ -104,6 +124,7 @@ pub struct OpenWorkspaces {
     connections: Arc<Mutex<Connections>>,
     states: watch::Sender<BTreeMap<u64, OpenWorkspace>>,
     hints: ConnectionHints,
+    pages: Option<Arc<dyn UnshownPages>>,
 }
 
 impl Default for OpenWorkspaces {
@@ -119,7 +140,14 @@ impl OpenWorkspaces {
             connections: Arc::default(),
             states: watch::channel(BTreeMap::new()).0,
             hints,
+            pages: None,
         }
+    }
+
+    /// Kept workspaces still load the Browser pages an operation asks for.
+    pub fn with_pages(mut self, pages: Arc<dyn UnshownPages>) -> Self {
+        self.pages = Some(pages);
+        self
     }
 
     fn connections(&self) -> MutexGuard<'_, Connections> {
@@ -188,6 +216,7 @@ impl OpenWorkspaces {
         let (commands, receiver) = mpsc::channel(4);
         let states = self.states.clone();
         let hints = self.hints.subscribe();
+        let pages = self.pages.as_ref().map(|pages| pages.open());
         states.send_modify(|states| {
             states.insert(
                 id,
@@ -210,7 +239,7 @@ impl OpenWorkspaces {
             key: workspace,
             commands,
             driver: tokio::spawn(async move {
-                let result = drive(&mut connection, receiver, hints, &states, id).await;
+                let result = drive(&mut connection, receiver, hints, pages, &states, id).await;
                 states.send_modify(|states| {
                     states.remove(&id);
                 });
@@ -353,16 +382,19 @@ async fn drive(
     connection: &mut DesktopWorkspaceConnection,
     mut commands: mpsc::Receiver<Command>,
     mut hints: watch::Receiver<u64>,
+    mut pages: Option<Box<dyn UnshownWorkspacePages>>,
     states: &watch::Sender<BTreeMap<u64, OpenWorkspace>>,
     id: u64,
 ) -> io::Result<bool> {
-    let client = connection
-        .client_mut()
-        .ok_or_else(|| io::Error::other("an open workspace lost its connection"))?;
+    let lost = || io::Error::other("an open workspace lost its connection");
     let mut refresh = tokio::time::interval(TERMINAL_REFRESH);
     refresh.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut failed = false;
     loop {
+        if let Some(pages) = &mut pages {
+            pages.reconcile(connection).await;
+        }
+        let client = connection.client_mut().ok_or_else(lost)?;
         publish(client, states, id);
         let command = tokio::select! {
             biased;
@@ -381,6 +413,12 @@ async fn drive(
                 failed = result.is_err();
                 continue;
             }
+            () = async {
+                match &mut pages {
+                    Some(pages) => pages.wait().await,
+                    None => std::future::pending().await,
+                }
+            } => continue,
         };
         match command {
             Command::WhenLeft(reply) => {
@@ -397,6 +435,10 @@ async fn drive(
                 }
             }
             Command::End { leave } => {
+                if let Some(mut pages) = pages.take() {
+                    pages.close(connection).await;
+                }
+                let client = connection.client_mut().ok_or_else(lost)?;
                 if leave {
                     until_live(client).await;
                     client.leave().await;

@@ -18,10 +18,12 @@ use std::{
     io,
     net::{IpAddr, Ipv4Addr, SocketAddr},
     sync::{Arc, atomic::AtomicU64},
+    time::Duration,
 };
 use tokio::{
     sync::{mpsc, oneshot, watch},
     task::JoinHandle,
+    time::{MissedTickBehavior, interval},
 };
 
 /// The addresses behind the computer's `runtimeNetwork` choice: for
@@ -61,6 +63,25 @@ impl Addresses {
         };
         valid_mode(mode).then_some(mode)
     }
+}
+
+/// Where to open same-network access that was at `bound`, with `local` the
+/// address of the local network now: the same address first, then `local`,
+/// which only replaces an address that was itself on a local network.
+fn rebind_addresses(bound: SocketAddr, local: Option<SocketAddr>) -> Vec<SocketAddr> {
+    let on_local_network = |address: SocketAddr| match address.ip() {
+        IpAddr::V4(ip) => ip.is_private() || ip.is_link_local(),
+        IpAddr::V6(_) => false,
+    };
+    let mut addresses = vec![bound];
+    if on_local_network(bound)
+        && let Some(local) = local.filter(|local| on_local_network(*local))
+        && local.ip() != bound.ip()
+    {
+        addresses.push(SocketAddr::new(local.ip(), bound.port()));
+        addresses.push(local);
+    }
+    addresses
 }
 
 fn choice(mode: DirectNetworkMode) -> &'static str {
@@ -184,6 +205,9 @@ pub(crate) struct DirectNetworkOwner {
 }
 
 type Stop = watch::Receiver<Option<RuntimeStopped>>;
+
+/// How often lost same-network access is opened again.
+const REBIND: Duration = Duration::from_secs(2);
 
 struct Listener {
     shutdown: watch::Sender<Option<RuntimeStopped>>,
@@ -331,6 +355,10 @@ impl DirectNetworkOwner {
         let mut report = LocalServeReport::default();
         let mut setting = self.settings.view();
         let mut chosen = setting.runtime_network();
+        // Access that ended or never came up, without anyone turning it off.
+        let mut lost = listener.is_none();
+        let mut retry = interval(REBIND);
+        retry.set_missed_tick_behavior(MissedTickBehavior::Delay);
         loop {
             tokio::select! {
                 biased;
@@ -348,16 +376,22 @@ impl DirectNetworkOwner {
                         report.merge(done);
                     }
                     self.mark_unavailable();
+                    lost = true;
+                }
+                _ = retry.tick(), if lost && listener.is_none() => {
+                    lost = !self.rebind(&chosen, &mut listener, &start).await;
                 }
                 Ok(()) = setting.changed() => {
                     let next = setting.runtime_network();
                     if next != std::mem::replace(&mut chosen, next.clone()) {
+                        lost = false;
                         self.follow(&next, &mut listener, &mut report, &start).await;
                     }
                 }
                 Some(change) = self.changes.recv() => {
                     match change {
                         Change::Network(request, reply) => {
+                            lost = false;
                             let result = self.apply(request, &mut listener, &mut report, &start).await;
                             let _ = reply.send(result);
                         }
@@ -366,6 +400,70 @@ impl DirectNetworkOwner {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    /// Opens same-network access again after its address went away, at the
+    /// one this computer has on its local network now. Only paired devices
+    /// get in, as before. False while there is nothing to open it at.
+    async fn rebind(
+        &mut self,
+        chosen: &str,
+        listener: &mut Option<Listener>,
+        start: &impl Fn(DirectEndpoint) -> Listener,
+    ) -> bool {
+        let current = self.state.borrow().snapshot();
+        let DirectNetworkMode::Direct { bind } = current.mode else {
+            return true;
+        };
+        if self.store.is_none() || chosen != choice(current.mode) {
+            return true;
+        }
+        let local = tokio::task::spawn_blocking(cate_transport::same_network_bind)
+            .await
+            .ok()
+            .flatten();
+        for address in rebind_addresses(bind, local) {
+            let mode = DirectNetworkMode::Direct { bind: address };
+            let Ok(Some(endpoint)) = self.binding().listen(mode, None).await else {
+                continue;
+            };
+            if address != bind {
+                self.keep(Addresses::new(mode, None)).await;
+            }
+            let access = endpoint.access();
+            *listener = Some(start(endpoint));
+            self.state.send_modify(|state| {
+                state.snapshot.revision = state.snapshot.revision.saturating_add(1);
+                state.snapshot.mode = mode;
+                state.snapshot.bound = Some(access.local_addr());
+                state.snapshot.unavailable = false;
+                state.access = Some(access);
+            });
+            return true;
+        }
+        false
+    }
+
+    /// Records the addresses of the access in effect. One that cannot be
+    /// written is found again after the next start.
+    async fn keep(&mut self, addresses: Addresses) {
+        let Some(mut store) = self.store.take() else {
+            return;
+        };
+        let home = self.home.clone();
+        let stored = addresses.clone();
+        let saved = tokio::task::spawn_blocking(move || {
+            let _lease = home;
+            let result = store.save(&stored);
+            (result, store)
+        })
+        .await;
+        if let Ok((result, store)) = saved {
+            self.store = Some(store);
+            if result.is_ok() {
+                self.addresses = addresses;
             }
         }
     }
@@ -750,6 +848,28 @@ fn error(code: RpcErrorCode, message: &str) -> RpcError {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn same_network_access_only_moves_from_one_local_network_address_to_another() {
+        let at = |address: &str| address.parse::<SocketAddr>().unwrap();
+        let home = at("192.168.1.20:4500");
+        assert_eq!(
+            rebind_addresses(home, Some(at("10.0.0.7:6000"))),
+            [home, at("10.0.0.7:4500"), at("10.0.0.7:6000")]
+        );
+        assert_eq!(rebind_addresses(home, None), [home]);
+        assert_eq!(
+            rebind_addresses(home, Some(at("192.168.1.20:6000"))),
+            [home]
+        );
+        assert_eq!(rebind_addresses(home, Some(at("203.0.113.5:6000"))), [home]);
+        for bound in ["127.0.0.1:4500", "203.0.113.5:4500", "[fd00::1]:4500"] {
+            assert_eq!(
+                rebind_addresses(at(bound), Some(at("10.0.0.7:6000"))),
+                [at(bound)]
+            );
+        }
+    }
 
     #[test]
     fn the_computers_setting_chooses_the_network_and_a_file_keeps_its_addresses() {

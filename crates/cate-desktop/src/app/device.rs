@@ -49,7 +49,7 @@ mod browser_page;
 mod diagram;
 mod pdf;
 #[cfg(all(target_os = "macos", feature = "native-ui"))]
-pub use browser_page::DesktopBrowserPageSource;
+pub use browser_page::{BrowserPageHosts, DesktopBrowserPageSource, PageSources};
 pub use diagram::{DesktopDiagramPreview, DesktopMarkdownDiagram, MarkdownDiagramBlock};
 pub use pdf::{DesktopPdfPreview, is_pdf_path};
 
@@ -93,6 +93,7 @@ pub struct DesktopDeviceConfig {
 }
 
 /// Paths supplied by the desktop bundle composition root.
+#[derive(Clone)]
 pub struct DesktopBrowserHostConfig {
     pub executable: PathBuf,
     pub pdf_assets: Option<PathBuf>,
@@ -485,6 +486,20 @@ async fn follow_paired(
     Ok(())
 }
 
+fn profile_directory(device: &Path, workspace: &DesktopWorkspaceConnection) -> io::Result<PathBuf> {
+    let scope = match workspace {
+        DesktopWorkspaceConnection::Local(local) => BrowserProfileScope::Local(local.runtime_id()),
+        DesktopWorkspaceConnection::Machine(machine) => BrowserProfileScope::Machine {
+            location: workspace.location(),
+            data_root: machine.machine_data_root(),
+        },
+        DesktopWorkspaceConnection::Direct(workspace) => {
+            BrowserProfileScope::Direct(&workspace.storage)
+        }
+    };
+    scope.directory(device)
+}
+
 // The workspace identity names its profile across connection and runtime restarts.
 enum BrowserProfileScope<'a> {
     Local(&'a str),
@@ -774,19 +789,7 @@ impl DesktopWorkspaces {
     }
 
     fn browser_directory(&self, workspace: &DesktopWorkspaceConnection) -> io::Result<PathBuf> {
-        let scope = match workspace {
-            DesktopWorkspaceConnection::Local(local) => {
-                BrowserProfileScope::Local(local.runtime_id())
-            }
-            DesktopWorkspaceConnection::Machine(machine) => BrowserProfileScope::Machine {
-                location: workspace.location(),
-                data_root: machine.machine_data_root(),
-            },
-            DesktopWorkspaceConnection::Direct(workspace) => {
-                BrowserProfileScope::Direct(&workspace.storage)
-            }
-        };
-        scope.directory(&self.data.device)
+        profile_directory(&self.data.device, workspace)
     }
 
     /// The computers this device knows, with their workspaces.

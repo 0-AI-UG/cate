@@ -174,6 +174,27 @@ fn each_command_of_an_agent_works_on_a_real_page() {
 }
 
 #[test]
+fn an_agent_drives_a_browser_that_was_never_drawn() {
+    let mut public = Public::open("public-unshown", &["agent.example"], |request| {
+        Answer::Page(match request.path.as_str() {
+            "/next" => "<title>Next</title><p>The next page</p>".into(),
+            _ => PAGE.into(),
+        })
+    });
+    public.open_reader();
+    // Behind the terminal's tab the Browser was never asked for a page.
+    public.app.click("AXRadioButton", "Terminal 1");
+    public.does("goto http://agent.example/", "navigation");
+    public.does("snapshot", "Press me");
+    // In a workspace that is not shown.
+    let other = public.app.fixture.root().join("other");
+    fs::create_dir(&other).unwrap();
+    public.app.open_folder(&other);
+    public.does("goto http://agent.example/next", "navigation");
+    public.does("snapshot", "The next page");
+}
+
+#[test]
 fn an_agent_shows_its_pointer_and_stops_when_the_person_uses_the_page() {
     let mut public = Public::open("public-takeover", &["agent.example"], |_| {
         Answer::Page(PAGE.into())

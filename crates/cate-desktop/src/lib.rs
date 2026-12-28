@@ -31,8 +31,6 @@ pub use browser::{
 mod app;
 #[cfg(unix)]
 pub use app::BrowserPreferences;
-#[cfg(all(target_os = "macos", feature = "native-ui"))]
-pub use app::DesktopBrowserPageSource;
 #[cfg(unix)]
 pub use app::DesktopUiState;
 #[cfg(unix)]
@@ -45,9 +43,11 @@ pub use app::{
     DesktopSavedWorkspaceOpen, DesktopSshReleaseConfig, DesktopTrustPrompt, DesktopWindowOpening,
     DesktopWindowRequest, DesktopWindowStart, DesktopWorkspace, DesktopWorkspaceConnection,
     DesktopWorkspaces, DeviceWorkspaceHistory, DirectSelectedWorkspace, MarkdownDiagramBlock,
-    NotificationPreferenceChange, PreparedWorkspace, RunningAt, RunningHere,
-    WorkspaceHistorySnapshot, is_pdf_path,
+    NotificationPreferenceChange, PagesFuture, PreparedWorkspace, RunningAt, RunningHere,
+    UnshownPages, UnshownWorkspacePages, WorkspaceHistorySnapshot, is_pdf_path,
 };
+#[cfg(all(target_os = "macos", feature = "native-ui"))]
+pub use app::{BrowserPageHosts, DesktopBrowserPageSource, PageSources};
 #[cfg(unix)]
 pub use app::{ConnectionHints, DeviceLook};
 #[cfg(target_os = "macos")]
