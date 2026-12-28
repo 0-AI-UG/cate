@@ -618,6 +618,9 @@ fn start_desktop(program: &Path, root: &Path, trusted: bool) -> (DriverClient, C
     if let Ok(service) = fs::read_to_string(root.join("connect-service")) {
         launch.env("CATE_CONNECT_SERVICE", service);
     }
+    if let Ok(nearby) = fs::read_to_string(root.join("nearby-bind")) {
+        launch.env("CATE_DESKTOP_SAME_NETWORK_BIND", nearby);
+    }
     if let Ok(idle) = fs::read_to_string(root.join("page-idle-ms")) {
         launch.env("CATE_E2E_PAGE_IDLE_MS", idle);
     }

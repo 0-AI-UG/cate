@@ -233,3 +233,20 @@ fn a_workspace_is_shared_with_anywhere_in_the_share_dialog() {
     app.key("escape");
     app.wait_element("AXButton", "Share this computer");
 }
+
+#[test]
+fn without_a_service_share_offers_only_what_works() {
+    let mut app = App::start_prepared("share-nearby", None, |root, _| {
+        // Nothing here is reachable from the network.
+        fs::write(root.join("nearby-bind"), "127.0.0.1:0").unwrap();
+    });
+    app.click("AXButton", "Share this computer");
+    app.wait_element("AXButton", "Nearby");
+    app.click("AXButton", "Pair a device");
+    app.wait_text_shown("Type the code in Connect to a Computer on another computer");
+    app.wait_element("AXButton", "Copy pairing code");
+    app.picture("share-nearby.png");
+    assert!(app.find("AXButton", "Anywhere").is_none());
+    assert!(app.find("AXButton", "Use Anywhere").is_none());
+    assert!(app.find("AXImage", "Pairing QR code").is_none());
+}
