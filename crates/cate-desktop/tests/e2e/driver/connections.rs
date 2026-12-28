@@ -301,7 +301,7 @@ fn open_inner(app: &mut App) {
 #[test]
 fn a_folder_inside_a_running_workspace_opens_that_one_or_stops_it() {
     let mut app = refused_inner_folder("overlap-stop");
-    app.wait_element("AXButton", "Close Workspace");
+    app.wait_element("AXButton", "Remove Workspace\u{2026}");
     app.click("AXButton", "Open project");
     app.wait_workspace();
 
