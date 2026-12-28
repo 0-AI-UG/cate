@@ -147,6 +147,27 @@ fn address_focused(app: &mut App, focused: bool, after: &str) {
     });
 }
 
+/// Electron: a press on bare canvas ends the placement picker and puts the
+/// camera back; a press on a node keeps it.
+#[test]
+fn a_press_on_bare_canvas_ends_the_placement_picker_and_one_on_a_node_keeps_it() {
+    let mut app = App::start("placement-press", &[], None);
+    app.click("AXButton", "Add Browser Panel");
+    app.wait_active("AXTextField", "Web address");
+    let before = standing_still(&mut app, "Browser");
+    app.click("AXButton", "Add Files Panel");
+    let spot = "Create new files at position 1";
+    app.wait_element("AXButton", spot);
+    let framed = standing_still(&mut app, "Browser");
+    app.press_at(MouseButton::Left, framed);
+    assert!(app.find("AXButton", spot).is_some());
+    app.picture("placement-waiting.png");
+    app.press_at(MouseButton::Left, (300.0, 690.0));
+    app.wait_gone("AXButton", spot);
+    assert_eq!(standing_still(&mut app, "Browser"), before);
+    assert!(app.find("AXTextField", "Filter files").is_none());
+}
+
 /// Electron: an arrow key only selects the node, and a press then activates it.
 #[test]
 fn a_press_on_a_start_page_selected_with_an_arrow_key_focuses_its_address() {

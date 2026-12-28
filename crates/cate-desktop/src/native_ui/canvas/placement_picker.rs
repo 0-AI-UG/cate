@@ -3,8 +3,8 @@
 //! recommended spots as numbered ghosts, as does a new note or area. A click
 //! on a ghost, its number key or Enter (the best spot) creates it there; F
 //! arms free placement, where a click anywhere places it at the nearest free
-//! grid spot; A takes the area suggested around it; Escape cancels. The spots
-//! come from `cate_model::canvas::plan_placement`.
+//! grid spot; A takes the area suggested around it; Escape or a press on bare
+//! canvas cancels. The spots come from `cate_model::canvas::plan_placement`.
 
 use super::{
     WorkspaceCanvas,
@@ -423,6 +423,21 @@ impl WorkspaceCanvas {
             self.leave_placement(&pending);
             cx.notify();
         }
+    }
+
+    /// A left press on bare canvas ends a waiting picker and does nothing
+    /// else (Electron `useCanvasInteraction`). Placing freely, it places.
+    pub(super) fn press_ends_placement(
+        &mut self,
+        at: gpui_kit::Point<gpui_kit::Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.placement_waits() || self.places_freely() || self.on_node(at, window) {
+            return false;
+        }
+        self.cancel_placement(cx);
+        true
     }
 
     /// The canvas of an ended picker goes back to where it was heading;

@@ -183,6 +183,24 @@ impl WorkspaceCanvas {
         }
     }
 
+    /// Whether a window point lies on a node.
+    pub(super) fn on_node(&self, at: gpui_kit::Point<gpui_kit::Pixels>, window: &Window) -> bool {
+        let at = self.scene_point(at);
+        let (width, height) = self.scene_dimensions(window);
+        let Some((viewport, canvas)) = self.viewport(window).zip(self.canvas()) else {
+            return false;
+        };
+        viewport
+            .projected_node_rects(canvas, |_| None)
+            .filter_map(|(_, _, layout)| super::scene_rect(viewport, layout, width, height))
+            .any(|rect| {
+                at.x >= rect.x
+                    && at.y >= rect.y
+                    && at.x <= rect.x + rect.width
+                    && at.y <= rect.y + rect.height
+            })
+    }
+
     /// A left press on the canvas: a pan under Hand, a marquee on empty
     /// canvas under Select.
     pub(super) fn begin_background_drag(
@@ -209,21 +227,10 @@ impl WorkspaceCanvas {
                 menu: None,
             },
             CanvasTool::Select => {
-                let (width, height) = self.scene_dimensions(window);
-                let on_node = self.canvas().is_some_and(|canvas| {
-                    viewport
-                        .projected_node_rects(canvas, |_| None)
-                        .filter_map(|(_, _, layout)| {
-                            super::scene_rect(viewport, layout, width, height)
-                        })
-                        .any(|rect| {
-                            at.x >= rect.x
-                                && at.y >= rect.y
-                                && at.x <= rect.x + rect.width
-                                && at.y <= rect.y + rect.height
-                        })
-                });
-                let Some(start) = viewport.screen_to_canvas(at).filter(|_| !on_node) else {
+                let Some(start) = viewport
+                    .screen_to_canvas(at)
+                    .filter(|_| !self.on_node(event.position, window))
+                else {
                     return;
                 };
                 BackgroundDrag::Marquee {

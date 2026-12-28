@@ -1707,6 +1707,10 @@ impl WorkspaceCanvas {
                     if view.dock_state.suppress_click {
                         return;
                     }
+                    if view.press_ends_placement(event.position, window, cx) {
+                        view.dock_state.suppress_click = true;
+                        return;
+                    }
                     view.focus.focus(window, cx);
                     view.begin_background_drag(event, window, cx);
                 }),
