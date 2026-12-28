@@ -27,6 +27,7 @@ crate::rpc::methods! {
     Read, READ, "files.read", FileReadRequest => BulkHandle, Workspace, 10000;
     ReadWorktree, READ_WORKTREE, "files.readWorktree", WorktreeFileReadRequest => BulkHandle, Workspace, 10000;
     ReadHandoff, READ_HANDOFF, "files.readHandoff", HandoffFileReadRequest => BulkHandle, Workspace, 10000;
+    ReadAgentFile, READ_AGENT_FILE, "files.readAgentFile", AgentFileRequest => BulkHandle, Workspace, 30000;
     ReadRepositorySides, READ_REPOSITORY_SIDES, "files.readRepositorySides", RepositorySidesReadRequest => BulkHandle, Workspace, 30000;
     ServeUrl, SERVE_URL, "files.serveUrl", FilePath => String, Workspace, 10000;
     CapturePdf, CAPTURE_PDF, "files.pdf.capture", FilePdfCaptureRequest => BulkHandle, Workspace, 10000;
@@ -245,6 +246,26 @@ impl FileListPage {
                 <= MAX_DIRECTORY_NAME_UNITS
     }
 }
+
+/// A file an agent's conversation shows, for its preview: an image whole (up
+/// to `MAX_AGENT_IMAGE_BYTES`), the start of a text. Any other id is refused.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AgentFileRequest {
+    /// As `FileReadRequest::read`.
+    pub read: u64,
+    pub terminal: crate::external_api::TerminalResource,
+    /// From a message's files or a step's file.
+    pub id: String,
+}
+impl AgentFileRequest {
+    pub fn valid(&self) -> bool {
+        self.read != 0 && self.terminal.valid() && cate_model::valid_file_id(&self.id)
+    }
+}
+pub const MAX_AGENT_IMAGE_BYTES: u32 = 20 * 1024 * 1024;
+/// A preview shows the start of a text.
+pub const MAX_AGENT_TEXT_BYTES: u32 = 16 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

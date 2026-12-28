@@ -14,6 +14,7 @@ type Steps = (
     Arc<Vec<cate_model::AgentStep>>,
     String,
     Option<cate_model::AgentWork>,
+    super::SharedFiles,
 );
 const FILE_CHECK: Duration = Duration::from_millis(400);
 /// Legacy `END_MS`: how long a turn's end waits for its reply to show.
@@ -368,6 +369,7 @@ impl TrustHandle {
                     Arc::new(agent.steps.iter().cloned().collect()),
                     agent.steps_since.clone(),
                     agent.activity.work(&checkouts),
+                    agent.files.clone(),
                 ),
             ))
         })
@@ -418,7 +420,7 @@ impl TrustHandle {
         previous: Option<&Observation>,
     ) -> Result<Observation, RpcError> {
         self.look_for_open_rollout(&terminal).await?;
-        let (expected, state, (steps, steps_since, activity)) =
+        let (expected, state, (steps, steps_since, activity, _)) =
             self.observation_plan(terminal.clone()).await?;
         let Some(read) = expected.read.clone() else {
             return Ok(Observation {
@@ -451,7 +453,7 @@ impl TrustHandle {
         })
         .await
         .map_err(|_| error(Code::Internal, "transcript read failed"))??;
-        let (current, state, (steps, steps_since, activity)) =
+        let (current, state, (steps, steps_since, activity, files)) =
             self.observation_plan(terminal).await?;
         if current != expected {
             return Err(error(
@@ -463,6 +465,15 @@ impl TrustHandle {
             && file.page.state != state
         {
             Arc::make_mut(&mut file.page).state = state;
+        }
+        if let Some(file) = &mut content.file
+            && let Some(read) = &current.read
+        {
+            let mut messages = file.page.messages.clone();
+            super::lock_files(&files).show(&mut messages, &read.workspace);
+            if messages != file.page.messages {
+                Arc::make_mut(&mut file.page).messages = messages;
+            }
         }
         Ok(Observation {
             plan: current,

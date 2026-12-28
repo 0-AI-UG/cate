@@ -311,6 +311,7 @@ mod tests {
             text: text.to_owned(),
             timestamp: None,
             truncated: false,
+            files: Vec::new(),
         }
     }
 

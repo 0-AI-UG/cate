@@ -39,6 +39,7 @@ enum CaptureRequest {
     Worktree(rpc::WorktreeFileReadRequest),
     RepositorySides(rpc::RepositorySidesReadRequest),
     Pdf(rpc::FilePdfCaptureRequest),
+    AgentFile(rpc::AgentFileRequest),
 }
 
 impl CaptureRequest {
@@ -49,6 +50,7 @@ impl CaptureRequest {
             Self::Worktree(request) => request.read,
             Self::RepositorySides(request) => request.read,
             Self::Pdf(request) => request.id,
+            Self::AgentFile(request) => request.read,
         }
     }
 
@@ -59,6 +61,7 @@ impl CaptureRequest {
             Self::Worktree(request) => request.valid(),
             Self::RepositorySides(request) => request.valid(),
             Self::Pdf(request) => request.valid(),
+            Self::AgentFile(request) => request.valid(),
         }
     }
 }
@@ -169,6 +172,13 @@ impl FileService {
                         })
                 })
                 .await
+            }
+            CaptureRequest::AgentFile(input) => {
+                let source = self.trust.agent_file_source(input.terminal, input.id);
+                match source.await {
+                    Ok(source) => capture.publish_bytes(move || source.read()).await,
+                    Err(failure) => return Reply::Error(failure),
+                }
             }
             CaptureRequest::Handoff(input) => {
                 capture
@@ -354,6 +364,10 @@ impl RpcService for FileService {
             }
             Ok(rpc::Call::ReadHandoff(request)) => {
                 self.read::<rpc::ReadHandoff>(CaptureRequest::Handoff(request))
+                    .await
+            }
+            Ok(rpc::Call::ReadAgentFile(request)) => {
+                self.read::<rpc::ReadAgentFile>(CaptureRequest::AgentFile(request))
                     .await
             }
             Ok(rpc::Call::ReadWorktree(request)) => {

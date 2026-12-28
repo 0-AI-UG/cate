@@ -1,7 +1,7 @@
 use super::{
     Code, ConfinedAppendPin, ConfinedAppendStamp, ConfinedAppendWindow, ConfinedDirectory,
     HEADER_BYTES, MESSAGE_BYTES, PAGE_BYTES, ReadPlan, RpcError, Value, WindowPage,
-    bounded_message, error, normalize_title, prior_record, rpc, stream::ReverseRecords,
+    bounded_message, error, files, normalize_title, prior_record, rpc, stream::ReverseRecords,
     window_bounds,
 };
 use rpc::{ConversationMessage, ConversationRole, ConversationTraversal};
@@ -304,7 +304,25 @@ fn visible_message(record: &Value, kind: &str) -> Option<ConversationMessage> {
         ),
         _ => return None,
     };
-    (!text.trim().is_empty()).then(|| bounded_message(role, text.trim(), record))
+    let images = if role == ConversationRole::User {
+        files::image_ids(
+            record["uuid"].as_str().unwrap_or_default(),
+            record["message"]["content"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .enumerate()
+                .filter(|(_, block)| block["type"] == "image")
+                .map(|(index, _)| (index, files::Image::Stored)),
+        )
+    } else {
+        Vec::new()
+    };
+    (!text.trim().is_empty() || !images.is_empty()).then(|| {
+        let mut message = bounded_message(role, text.trim(), record);
+        message.files = images;
+        message
+    })
 }
 
 const INTERRUPT_MARKER: &str = "[Request interrupted by user";

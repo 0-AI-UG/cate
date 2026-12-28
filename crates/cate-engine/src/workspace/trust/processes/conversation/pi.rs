@@ -1,6 +1,6 @@
 use super::{
     Code, ConfinedAppendWindow, ConfinedDirectory, HEADER_BYTES, ReadPlan, RpcError, Value,
-    WindowPage, bounded_message, error, first_record, normalize_title, normalized_timestamp,
+    WindowPage, bounded_message, error, files, first_record, normalize_title, normalized_timestamp,
     prior_record, rpc, stream::ReverseRecords, window_bounds,
 };
 use cate_model::AgentHookKind;
@@ -114,10 +114,25 @@ fn visible_message(record: &Value) -> Option<rpc::ConversationMessage> {
         str::to_owned,
     );
     let text = text.trim();
-    if text.is_empty() {
+    let images = if role == rpc::ConversationRole::User {
+        files::image_ids(
+            record["id"].as_str().unwrap_or_default(),
+            content
+                .as_array()
+                .into_iter()
+                .flatten()
+                .enumerate()
+                .filter(|(_, part)| part["type"] == "image")
+                .map(|(index, _)| (index, files::Image::Stored)),
+        )
+    } else {
+        Vec::new()
+    };
+    if text.is_empty() && images.is_empty() {
         return None;
     }
     let mut visible = bounded_message(role, text, record);
+    visible.files = images;
     visible.timestamp = normalized_timestamp(&message["timestamp"])
         .or_else(|| normalized_timestamp(&record["timestamp"]));
     Some(visible)

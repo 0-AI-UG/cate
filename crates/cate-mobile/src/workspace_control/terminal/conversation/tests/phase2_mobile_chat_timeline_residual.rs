@@ -25,6 +25,7 @@ fn step(tool: &str, second: u8) -> AgentStep {
         tool: tool.into(),
         subject: None,
         at: at(second),
+        file: None,
         failed: false,
     }
 }

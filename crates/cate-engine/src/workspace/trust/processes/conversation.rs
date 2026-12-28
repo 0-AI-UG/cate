@@ -38,6 +38,7 @@ const PAGE_BYTES: usize = rpc::MAX_CONVERSATION_PAGE_BYTES;
 mod captions;
 mod claude;
 mod codex;
+mod files;
 mod live;
 mod opencode;
 #[cfg(test)]
@@ -45,6 +46,7 @@ mod phase4_legacy_hook_contract;
 mod pi;
 mod stream;
 pub(super) use claude::Unreported;
+pub(super) use files::{Files, SharedFiles, lock as lock_files};
 pub(crate) use live::ConversationFeeds;
 
 pub(super) struct Transcript {
@@ -970,7 +972,14 @@ fn message(line: &[u8]) -> Option<rpc::ConversationMessage> {
     }
     let payload = &record["payload"];
     let (role, text) = match payload["type"].as_str()? {
-        "user_message" => (User, payload["message"].as_str()?.trim().to_owned()),
+        "user_message" => (
+            User,
+            payload["message"]
+                .as_str()
+                .unwrap_or_default()
+                .trim()
+                .to_owned(),
+        ),
         "agent_message" => (Assistant, payload["message"].as_str()?.trim().to_owned()),
         "item_completed" => {
             let item = &payload["item"];
@@ -990,11 +999,27 @@ fn message(line: &[u8]) -> Option<rpc::ConversationMessage> {
         }
         _ => return None,
     };
-    if text.is_empty() {
+    let images = if role == User {
+        files::user_images(payload)
+    } else {
+        Vec::new()
+    };
+    let images = files::image_ids(
+        record["timestamp"].as_str().unwrap_or_default(),
+        images.into_iter().enumerate().filter_map(|(index, image)| {
+            if image.starts_with('/') {
+                Some((index, files::Image::File(image)))
+            } else {
+                files::data_url(image).map(|_| (index, files::Image::Stored))
+            }
+        }),
+    );
+    if text.is_empty() && images.is_empty() {
         return None;
     }
     let mut message = bounded_message(role, &text, &record);
     message.timestamp = normalized_timestamp(&record["timestamp"]);
+    message.files = images;
     Some(message)
 }
 
@@ -1009,6 +1034,7 @@ fn bounded_message(
         text: text[..text.floor_char_boundary(MESSAGE_BYTES)].to_owned(),
         timestamp: message_timestamp(record),
         truncated,
+        files: Vec::new(),
     }
 }
 
@@ -1581,7 +1607,9 @@ impl TrustHandle {
             .read_conversation(initial.clone(), request.older_than)
             .await?;
         let (current, state) = self.conversation_plan(target).await?;
-        Self::conversation_page(initial, current, state, messages, older)
+        let mut page = Self::conversation_page(initial, current, state, messages, older)?;
+        self.show_files(&mut page).await?;
+        Ok(page)
     }
 
     /// The latest messages of an agent for those its context flows to, at
@@ -1676,7 +1704,63 @@ impl TrustHandle {
                 |entry, target| shown_plan(entry, target),
             )
             .await?;
-        Self::conversation_page(initial, current, state, messages, older)
+        let mut page = Self::conversation_page(initial, current, state, messages, older)?;
+        self.show_files(&mut page).await?;
+        Ok(page)
+    }
+
+    /// Adds the files of a page's messages and remembers them as shown.
+    async fn show_files(&self, page: &mut rpc::ConversationPage) -> Result<(), RpcError> {
+        let target = page.terminal.clone();
+        let (files, folder) = self
+            .process_work(move |inner, state| {
+                let entry =
+                    prompts::live_agent(inner, state, &target.session, Some(target.terminal))?;
+                let folder = shown_plan(entry, target)?.0.workspace;
+                let agent = entry.agent.as_ref().expect("verified agent session");
+                Ok((agent.files.clone(), folder))
+            })
+            .await
+            .map_err(prompts::worker_error)??;
+        lock_files(&files).show(&mut page.messages, &folder);
+        Ok(())
+    }
+
+    /// Where the bytes of a file this agent's chat shows are. Any other id is
+    /// refused.
+    pub(crate) async fn agent_file_source(
+        &self,
+        terminal: api::TerminalResource,
+        id: String,
+    ) -> Result<files::Source, RpcError> {
+        self.process_work(move |inner, state| {
+            let entry =
+                prompts::live_agent(inner, state, &terminal.session, Some(terminal.terminal))?;
+            let workspace = inner._endpoint.paths().workspace().to_path_buf();
+            let agent = entry.agent.as_ref().expect("verified agent session");
+            let shown = lock_files(&agent.files).shows(&id)
+                || agent
+                    .steps
+                    .iter()
+                    .any(|step| step.file.as_deref() == Some(id.as_str()));
+            if !shown {
+                return Err(error(Code::Gone, "the conversation shows no such file"));
+            }
+            let (plan, _) = shown_plan(entry, terminal)?;
+            Ok(if id.starts_with('/') {
+                files::Source::Path {
+                    file: id.into(),
+                    roots: vec![plan.checkout, workspace],
+                }
+            } else {
+                files::Source::Stored {
+                    plan: Box::new(plan),
+                    id,
+                }
+            })
+        })
+        .await
+        .map_err(prompts::worker_error)?
     }
 
     async fn read_conversation(

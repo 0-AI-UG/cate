@@ -13,5 +13,8 @@ pub use registry::{
     AgentHookMode, AgentProvider, AgentProviderDefinition, RecordedAgent, agents_off,
     with_agent_hook_mode,
 };
-pub use steps::{AgentStep, MAX_STEP_SUBJECT_CHARS, agent_step_of_hook, tool_name};
+pub use steps::{
+    AgentStep, MAX_FILE_ID_BYTES, MAX_STEP_SUBJECT_CHARS, agent_step_of_hook, preview_type_of,
+    tool_name, valid_file_id,
+};
 pub use tool_calls::{AgentToolCall, agent_tool_call};

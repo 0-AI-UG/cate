@@ -285,6 +285,7 @@ fn an_assistant_first_page_renders_its_tool_step_before_the_reply() {
         tool: "Bash".into(),
         subject: Some("npm test".into()),
         at: "2026-01-01T00:00:00.000500Z".into(),
+        file: None,
         failed: false,
     };
     let (id, request) = poll(&mut conversation);

@@ -344,6 +344,7 @@ impl AgentConversationFeed {
                             .chain(&delta.append),
                     )
                     || !valid_older(delta.older.as_ref(), delta.generation)
+                    || !valid_activity(delta.activity.as_ref())
                     || delta
                         .steps
                         .as_ref()
@@ -525,6 +526,8 @@ fn valid_messages<'a>(messages: impl Iterator<Item = &'a rpc::ConversationMessag
         if index >= rpc::MAX_CONVERSATION_MESSAGES
             || message.text.len() > rpc::MAX_CONVERSATION_MESSAGE_BYTES
             || bytes > rpc::MAX_CONVERSATION_PAGE_BYTES
+            || message.files.len() > rpc::MAX_CONVERSATION_MESSAGE_FILES
+            || !message.files.iter().all(|id| cate_model::valid_file_id(id))
         {
             return false;
         }
@@ -569,6 +572,7 @@ mod tests {
             text: text.into(),
             timestamp: None,
             truncated: false,
+            files: Vec::new(),
         }
     }
 
@@ -610,6 +614,7 @@ mod tests {
             tool: tool.into(),
             subject: None,
             at: "2026-11-30T10:00:00.000Z".into(),
+            file: None,
             failed: false,
         };
         let mut feed = feed(30);
@@ -657,6 +662,7 @@ mod tests {
             tool: "Bash".into(),
             subject: Some("cargo test".into()),
             at: "2026-12-03T10:00:00Z".into(),
+            file: None,
             failed: false,
         };
         assert!(

@@ -732,6 +732,21 @@ impl ConfinedDirectory {
         Ok(digest.finalize().into())
     }
 
+    /// The first `max_bytes` of a regular file of any size, through its exact
+    /// relative components.
+    pub fn read_start(&self, path: &Path, max_bytes: usize) -> io::Result<Vec<u8>> {
+        self.validate_capture_path(path)?;
+        self.validate_root()?;
+        let file = self.open_unaliased_file(path)?;
+        if !file.metadata()?.is_file() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let mut bytes = Vec::new();
+        io::Read::take(file, max_bytes as u64).read_to_end(&mut bytes)?;
+        self.validate_root()?;
+        Ok(bytes)
+    }
+
     /// Capture a regular file through its exact relative components.
     pub fn read_unaliased(&self, path: &Path, max_bytes: usize) -> io::Result<Vec<u8>> {
         self.read_unaliased_with_metadata(path, max_bytes)

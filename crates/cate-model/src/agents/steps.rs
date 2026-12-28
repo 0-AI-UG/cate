@@ -34,6 +34,10 @@ pub struct AgentStep {
     /// What it worked on (a command, a path, a pattern), one line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subject: Option<String>,
+    /// The file it made or looked at that a chat previews: an absolute path,
+    /// as in a message's files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
     /// When the runtime received it (RFC 3339, UTC).
     pub at: String,
     /// The CLI reported the call as failed (not every CLI can tell).
@@ -51,8 +55,73 @@ impl AgentStep {
                 .subject
                 .as_deref()
                 .is_none_or(|subject| line(subject, MAX_STEP_SUBJECT_CHARS))
+            && self.file.as_deref().is_none_or(valid_file_id)
             && line(&self.at, 64)
     }
+}
+
+/// The most one id of a file a chat previews may hold.
+pub const MAX_FILE_ID_BYTES: usize = 1024;
+
+/// Whether `id` can name a file a chat previews.
+pub fn valid_file_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= MAX_FILE_ID_BYTES && !id.chars().any(char::is_control)
+}
+
+/// The media type of a file a chat previews (an image, Markdown, HTML) by its
+/// name; none for any other file.
+pub fn preview_type_of(path: &str) -> Option<&'static str> {
+    let (_, extension) = path.rsplit_once('.')?;
+    Some(match extension.to_ascii_lowercase().as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "heic" => "image/heic",
+        "bmp" => "image/bmp",
+        "md" | "markdown" | "mdx" => "text/markdown",
+        "html" | "htm" => "text/html",
+        _ => return None,
+    })
+}
+
+/// The file a finished call worked on that a chat previews: one it edited, or
+/// an image its input names (a text it only read is no result to show).
+fn preview_of(tool: &str, input: &Value, checkouts: &[&str]) -> Option<String> {
+    let named = || {
+        ["file_path", "filePath", "filepath", "path", "absolute_path"]
+            .into_iter()
+            .find_map(|field| input[field].as_str())
+    };
+    let patched = input["command"]
+        .as_str()
+        .or(input.as_str())
+        .filter(|patch| patch.trim_start().starts_with("*** Begin Patch"))
+        .into_iter()
+        .flat_map(str::lines)
+        .find_map(|line| {
+            ["*** Update File: ", "*** Add File: "]
+                .iter()
+                .find_map(|marker| line.strip_prefix(marker))
+                .map(str::trim)
+                .filter(|path| preview_type_of(path).is_some())
+        });
+    let file = patched.or_else(|| {
+        let path = named()?;
+        let kind = preview_type_of(path)?;
+        (matches!(tool, "Edit" | "Write") || kind.starts_with("image/")).then_some(path)
+    })?;
+    let file = if file.starts_with('/') {
+        file.to_owned()
+    } else {
+        let root = checkouts.iter().find(|root| root.starts_with('/'))?;
+        format!(
+            "{}/{}",
+            root.trim_end_matches('/'),
+            file.trim_start_matches("./")
+        )
+    };
+    valid_file_id(&file).then_some(file)
 }
 
 pub(super) fn one_line(text: &str, max: usize) -> Option<String> {
@@ -298,6 +367,7 @@ pub fn agent_step_of_hook(
         .chain(workspace)
         .collect();
     Some(AgentStep {
+        file: preview_of(&tool, input, &checkouts),
         tool,
         subject: subject_of(input, &checkouts),
         at,

@@ -1,12 +1,14 @@
 use super::{
     Code, ConfinedAppendPin, ConfinedDirectory, HEADER_BYTES, MESSAGE_BYTES, PAGE_BYTES, ReadPlan,
-    RpcError, Source, TranscriptProof, TranscriptStamp, Value, WindowPage, error, normalize_title,
-    rpc, sha256_hex, stream::utc_millis,
+    RpcError, Source, TranscriptProof, TranscriptStamp, Value, WindowPage, error, files,
+    normalize_title, rpc, sha256_hex, stream::utc_millis,
 };
 use crate::{
     UsageScanBatch,
     agent_usage::{OpenCodeUsageScan, opencode_database as database},
 };
+use cate_model::valid_file_id;
+use cate_protocol::file_rpc::MAX_AGENT_IMAGE_BYTES;
 use rpc::{ConversationMessage, ConversationRole, ConversationTraversal as Traversal};
 use rusqlite::{Connection, OptionalExtension, PrepFlags, Row, params};
 use std::path::Path;
@@ -14,6 +16,8 @@ use std::path::Path;
 const ROWS: i32 = 128;
 const PARTS: i32 = 256;
 const ROW_BYTES: i32 = 2 * 1024 * 1024;
+/// A part that holds an image as a `data:` URL.
+const IMAGE_ROW_BYTES: i64 = MAX_AGENT_IMAGE_BYTES as i64 / 3 * 4 + 64 * 1024;
 
 pub(super) fn stamp(
     directory: &ConfinedDirectory,
@@ -130,6 +134,63 @@ pub(super) fn scan_usage(
     )?;
     *cursor = next;
     Ok(batch)
+}
+
+/// The base64 of the image in the session's part `id`.
+pub(super) fn image(
+    directory: &ConfinedDirectory,
+    plan: &ReadPlan,
+    id: &str,
+) -> Result<Option<String>, RpcError> {
+    let file = &plan.source.relative;
+    let initial = database::stamp(directory, file)?;
+    let checkpointed = database::checkpointed(directory, file, initial)?;
+    let db =
+        database::connect(&plan.root.join(file), checkpointed).map_err(database::query_error)?;
+    let url: Option<String> = db
+        .prepare_with_flags(
+            "SELECT CASE WHEN json_valid(data) THEN json_extract(data, '$.url') END FROM part
+             WHERE id = ?1 AND session_id = ?2 AND octet_length(data) <= ?3",
+            PrepFlags::SQLITE_PREPARE_NO_VTAB,
+        )
+        .and_then(|mut stmt| {
+            stmt.query_one(params![id, plan.source.session, IMAGE_ROW_BYTES], |row| {
+                row.get(0)
+            })
+            .optional()
+        })
+        .map_err(database::query_error)?
+        .flatten();
+    Ok(url.as_deref().and_then(files::data_url).map(str::to_owned))
+}
+
+/// The images of a message: its file parts, a file by its path, one the
+/// database holds by the part's id.
+fn legacy_images(db: &Connection, session: &str, id: &str) -> rusqlite::Result<Vec<String>> {
+    let mut stmt = db.prepare_with_flags(
+        "SELECT id, substr(json_extract(data, '$.url'), 1, 4096)
+         FROM part WHERE message_id = ?1 AND session_id = ?2
+         AND octet_length(data) <= ?3 AND CASE WHEN json_valid(data) THEN
+             json_extract(data, '$.type') = 'file'
+             AND json_extract(data, '$.mime') LIKE 'image/%' END
+         ORDER BY id LIMIT ?4",
+        PrepFlags::SQLITE_PREPARE_NO_VTAB,
+    )?;
+    let limit = rpc::MAX_CONVERSATION_MESSAGE_FILES as i64;
+    let mut rows = stmt.query(params![id, session, IMAGE_ROW_BYTES, limit])?;
+    let mut images = Vec::new();
+    while let Some(row) = rows.next()? {
+        let part: String = row.get(0)?;
+        let Some(url) = row.get::<_, Option<String>>(1)? else {
+            continue;
+        };
+        let image = match url.strip_prefix("file://") {
+            Some(path) if path.starts_with('/') => Some(files::decoded(path)),
+            _ => url.starts_with("data:image/").then_some(part),
+        };
+        images.extend(image.filter(|id| valid_file_id(id)));
+    }
+    Ok(images)
 }
 
 pub(super) fn read(
@@ -292,10 +353,12 @@ fn row_message(
     let Some(data) = row_json(row, 3)? else {
         return Ok(None);
     };
+    let mut images = Vec::new();
     let (role, text) = if let Traversal::OpenCodeMessage { id, .. } = key {
         let Some(role) = data["role"].as_str().and_then(message_role) else {
             return Ok(None);
         };
+        images = legacy_images(db, session, id)?;
         (role, legacy_parts(db, session, id)?)
     } else {
         let Some(role) = message_role(&row.get::<_, String>(2)?) else {
@@ -313,12 +376,13 @@ fn row_message(
         }
         (role, text)
     };
-    let visible = !text.text.trim().is_empty();
+    let visible = !text.text.trim().is_empty() || !images.is_empty();
     Ok(visible.then(|| ConversationMessage {
         role,
         text: text.text,
         timestamp: utc_millis(time_created as f64),
         truncated: text.truncated,
+        files: images,
     }))
 }
 
