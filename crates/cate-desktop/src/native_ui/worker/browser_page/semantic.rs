@@ -138,17 +138,20 @@ impl Page<'_> {
             };
             // As Electron, an element that still moves is not acted on.
             if reply.ok && call == "locate" {
-                if let Err(outcome) = self
+                let asked = Instant::now();
+                let frames = self
                     .source
                     .evaluate(self.launch, self.frame, NEXT_FRAMES.to_owned())
-                    .await?
-                {
+                    .await?;
+                eprintln!("B8MOVE waited {:?} for {frames:?}", asked.elapsed());
+                if let Err(outcome) = frames {
                     return Ok(Err(outcome));
                 }
                 let settled = match self.call(call, arguments.clone()).await? {
                     Ok(settled) => settled,
                     Err(outcome) => return Ok(Err(outcome)),
                 };
+                eprintln!("B8MOVE {:?} then {:?}", (reply.x, reply.y), (settled.x, settled.y));
                 if settled.ok && moved(&reply, &settled) {
                     reply.ok = false;
                     reply.retry = true;
