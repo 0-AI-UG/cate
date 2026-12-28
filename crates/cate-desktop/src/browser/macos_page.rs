@@ -27,7 +27,10 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-use tokio::{io::AsyncRead, time::timeout};
+use tokio::{
+    io::AsyncRead,
+    time::{Instant, timeout},
+};
 use zeroize::Zeroizing;
 
 // Include code validation and both independently bounded native XPC exchanges.
@@ -133,6 +136,10 @@ struct RetainedPage {
     drawn: bool,
     /// The view that has its newest picture.
     taken_by: Option<(PageLaunch, u64)>,
+    /// Since when no window shows it, as far as a check saw.
+    unseen_since: Option<Instant>,
+    /// An agent worked on it, so it stays.
+    driven: bool,
 }
 
 struct PageView {
@@ -186,6 +193,65 @@ impl RetainedPage {
             .iter()
             .any(|view| view.launch.is_live() && !view.launch.matches(launch))
     }
+}
+
+/// The Electron app's check of each document: nothing plays and nothing was
+/// typed or chosen.
+const LOSES_NOTHING: &str = "(() => {
+    const roots = [document];
+    for (let i = 0; i < roots.length; i++) {
+        const root = roots[i];
+        if ([...root.querySelectorAll('audio,video')].some(e => !e.paused && !e.ended)) return false;
+        if (root.querySelector('[contenteditable]:not([contenteditable=\"false\"])')) return false;
+        if (![...root.querySelectorAll('input,textarea,select')].every(e => {
+            if (e.tagName === 'SELECT') return [...e.options].every(o => o.selected === o.defaultSelected);
+            return e.value === e.defaultValue && (!('checked' in e) || e.checked === e.defaultChecked);
+        })) return false;
+        for (const element of root.querySelectorAll('*')) {
+            if (element.shadowRoot) roots.push(element.shadowRoot);
+        }
+    }
+    return true;
+})()";
+
+/// Whether the selected page may end. Anything unanswered keeps it.
+async fn loses_nothing(control: &mut BrowserControl, navigation: u64) -> io::Result<bool> {
+    #[derive(serde::Deserialize)]
+    struct Told {
+        control: Option<serde::de::IgnoredAny>,
+        keep: bool,
+    }
+    #[derive(serde::Deserialize)]
+    struct Framed {
+        frame: u32,
+    }
+    let Ok(told) = control.page_controls(navigation, 0).await? else {
+        return Ok(false);
+    };
+    let told: Told = serde_json::from_str(&told).map_err(io::Error::other)?;
+    if told.control.is_some() || told.keep {
+        return Ok(false);
+    }
+    let main = control
+        .evaluate_page_script(navigation, LOSES_NOTHING)
+        .await?;
+    if main.as_deref() != Ok("true") {
+        return Ok(false);
+    }
+    let listed = control
+        .frame_script(navigation, None, "function () { return true; }")
+        .await?;
+    let Ok(listed) = listed else { return Ok(false) };
+    let frames: Vec<Framed> = serde_json::from_str(&listed).map_err(io::Error::other)?;
+    for frame in frames {
+        let inner = control
+            .frame_script(navigation, Some(frame.frame), LOSES_NOTHING)
+            .await?;
+        if inner.as_deref() != Ok("true") {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -284,6 +350,8 @@ impl RetainedPages {
                 closed: false,
                 drawn: true,
                 taken_by: None,
+                unseen_since: None,
+                driven: false,
             };
             page.add_view(launch, demand);
             self.0.push(page);
@@ -1325,6 +1393,79 @@ impl BrowserHosts {
             Some(page) => control.page_title(page.id.get()).await,
             None => Ok(None),
         }
+    }
+
+    /// Ends pages no window showed for `idle` and that lose nothing by it,
+    /// as the Electron app does. `keep` names tabs an agent works on or the
+    /// person pinned.
+    pub(crate) async fn release_idle_pages(
+        &self,
+        directory: &Path,
+        launch: &PageLaunch,
+        keep: &BTreeSet<(PanelId, u64)>,
+        pinned: &BTreeSet<(PanelId, u64)>,
+        idle: Duration,
+    ) -> io::Result<()> {
+        let Some(slot) = self.hosts.lock().await.get(directory).cloned() else {
+            return Ok(());
+        };
+        let mut entry = timeout(DEADLINE, slot.lock())
+            .await
+            .map_err(io::Error::other)?;
+        let Some(WorkspaceHost::Running(host)) = entry.as_mut() else {
+            return Ok(());
+        };
+        host.drain_query().await?;
+        let (HostProcess::Page(process), Some(control)) =
+            (&mut host.process, host.control.as_mut())
+        else {
+            return Ok(());
+        };
+        if !process.launch.matches(launch) {
+            return Ok(());
+        }
+        let now = Instant::now();
+        let mut due = Vec::new();
+        for page in &mut process.retained.0 {
+            let tab = (page.panel.clone(), page.tab);
+            page.driven |= keep.contains(&tab);
+            let seen = page
+                .views
+                .iter()
+                .any(|view| view.visible && view.launch.is_live());
+            if seen {
+                page.unseen_since = None;
+                continue;
+            }
+            let since = *page.unseen_since.get_or_insert(now);
+            // A page that could go back cannot be loaded again as it was.
+            let history = page
+                .history_observed
+                .as_ref()
+                .is_some_and(|(_, history)| !history.back && !history.forward);
+            if !page.driven
+                && !pinned.contains(&tab)
+                && history
+                && now.duration_since(since) >= idle
+                && let Some((_, navigation)) = page.navigation
+            {
+                due.push((page.id, navigation));
+            }
+        }
+        for (id, navigation) in due {
+            if control.select_page_slot(Some(id)).await? != PageScrollOutcome::Applied
+                || !loses_nothing(control, navigation).await?
+                || control.retire_page_slot(id).await? != PageScrollOutcome::Applied
+            {
+                // Asked again after another idle time.
+                if let Some(page) = process.retained.0.iter_mut().find(|page| page.id == id) {
+                    page.unseen_since = Some(now);
+                }
+                continue;
+            }
+            process.retained.0.retain(|page| page.id != id);
+        }
+        Ok(())
     }
 
     /// This window no longer shows that tab.

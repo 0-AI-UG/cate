@@ -194,6 +194,19 @@ impl DesktopBrowserPageSource {
             .await
     }
 
+    /// Ends pages no window showed for `idle` that lose nothing by it.
+    pub async fn release_idle(
+        &self,
+        launch: &PageLaunch,
+        keep: &std::collections::BTreeSet<(PanelId, u64)>,
+        pinned: &std::collections::BTreeSet<(PanelId, u64)>,
+        idle: std::time::Duration,
+    ) -> io::Result<()> {
+        self.browsers
+            .release_idle_pages(&self.profile, launch, keep, pinned, idle)
+            .await
+    }
+
     /// The title of a tab in the back that this window showed.
     pub async fn title(
         &self,

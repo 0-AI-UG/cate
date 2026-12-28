@@ -181,6 +181,9 @@ impl BrowserPages {
             let driven = work.driven.as_mut().expect("accepted page operation");
             driven.clipboard = self.agent_clipboard.clone();
             driven.local = matches!(connection, DesktopWorkspaceConnection::Local(_));
+            self.release
+                .driven
+                .insert((demand.panel.clone(), demand.tab));
             self.automated.insert(
                 (demand.panel.clone(), demand.tab),
                 Instant::now() + super::AUTOMATION_DRAW_GRACE,

@@ -1,7 +1,7 @@
 //! What a page asks the person for: dialogs, files and the lists, colors and
 //! dates of its fields. The desktop shows them and answers. Chosen files
 //! arrive as bytes, so a page host never reads the person's files.
-use super::{Page, devtools::Evaluated, files::store};
+use super::{Page, devtools::Evaluated, downloads, files::store, opened};
 use cate_protocol::browser_host::{
     MAX_PAGE_CHOICE_CHARS, MAX_PAGE_CHOICES, MAX_PAGE_MESSAGE_CHARS, PAGE_CONTROL_CLEAR_CONSOLE,
     PAGE_CONTROL_CLEAR_NETWORK, PAGE_CONTROL_NETWORK, PageAnswer, PageArea, PageAsk, PageChoice,
@@ -273,7 +273,16 @@ impl Page {
         if flags & PAGE_CONTROL_CLEAR_NETWORK != 0 {
             log.clear_requests();
         }
-        Ok(json!({ "control": control, "console": console, "network": network }).to_string())
+        // What ending the page would cut off.
+        let keep = downloads::running(self.key)
+            || self.state().loading
+            || !self.sounding.borrow().is_empty()
+            || !self.state().opened.is_empty()
+            || opened::opener(self.key).is_some();
+        Ok(
+            json!({ "control": control, "console": console, "network": network, "keep": keep })
+                .to_string(),
+        )
     }
 
     /// Gives the page what the person chose. An answer to a request the page

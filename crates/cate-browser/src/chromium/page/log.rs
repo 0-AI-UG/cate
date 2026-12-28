@@ -204,6 +204,7 @@ impl Page {
             "maxTotalBufferSize": 0, "maxResourceBufferSize": 0, "maxPostDataSize": 0,
         });
         self.call_in(session, "Network.enable", params, |_| {});
+        self.call_in(session, "WebAudio.enable", json!({}), |_| {});
     }
 }
 
