@@ -589,6 +589,20 @@ impl DesktopWorkspaces {
             .map_err(io::Error::other)?
     }
 
+    pub async fn canvas_cameras(&self) -> io::Result<super::CanvasCameras> {
+        let directory = self.data.device.clone();
+        tokio::task::spawn_blocking(move || super::ui_state::load_cameras(&directory))
+            .await
+            .map_err(io::Error::other)?
+    }
+
+    pub async fn save_canvas_cameras(&self, cameras: super::CanvasCameras) -> io::Result<()> {
+        let directory = self.data.device.clone();
+        tokio::task::spawn_blocking(move || super::ui_state::save_cameras(&directory, &cameras))
+            .await
+            .map_err(io::Error::other)?
+    }
+
     /// Reads the Browser's settings, and lets its pages follow them.
     pub async fn browser_preferences(&self) -> io::Result<super::BrowserPreferences> {
         let directory = self.data.device.clone();

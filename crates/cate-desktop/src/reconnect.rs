@@ -1693,6 +1693,27 @@ impl LocalReconnectSession {
             .await
     }
 
+    /// Each file with its links resolved by the runtime, absolute.
+    pub async fn real_paths(
+        &mut self,
+        paths: &Vec<cate_model::FilePath>,
+    ) -> Result<Vec<cate_model::FilePath>, DocumentTransportError> {
+        self.session
+            .runtime_request::<cate_protocol::file_rpc::RealPaths>(paths)
+            .await
+    }
+
+    /// The folder the terminal of `panel` is in now, else that of any
+    /// terminal, else the workspace's.
+    pub async fn terminal_directory(
+        &mut self,
+        panel: &Option<cate_model::PanelId>,
+    ) -> Result<String, DocumentTransportError> {
+        self.session
+            .runtime_request::<cate_protocol::terminal_rpc::Directory>(panel)
+            .await
+    }
+
     pub async fn runtime_power_status(
         &mut self,
     ) -> Result<cate_protocol::runtime_rpc::PowerSnapshot, DocumentTransportError> {

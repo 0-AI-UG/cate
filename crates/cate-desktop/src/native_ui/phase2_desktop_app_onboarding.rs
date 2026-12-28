@@ -62,6 +62,7 @@ fn finishing_and_skipping_both_request_completion_only_once() {
         "Your infinite canvas",
         "Add anything",
         "One shortcut for everything",
+        "Take it with you",
     ] {
         assert_eq!(tour.step().unwrap().title, title);
         assert!(!tour.apply(Move::Next));

@@ -29,6 +29,7 @@ use gpui_kit::{
         diff::{Diff, DiffInlineUnit, DiffMode, DiffState},
         input::{Input, InputEvent, InputState, Textarea, TextareaState},
         scroll::Scrollbar,
+        spinner::Spinner,
     },
     div, img, list,
     prelude::*,
@@ -2928,7 +2929,16 @@ fn copied_command<'a>(
 fn diff_message(message: &str, muted: Hsla) -> AnyElement {
     div()
         .p_4()
+        .flex()
+        .items_center()
+        .gap_2()
         .text_color(muted)
+        // Still on its way.
+        .children(
+            message
+                .ends_with('…')
+                .then(|| Spinner::new().with_size(px(14.0)).color(muted)),
+        )
         .child(message.to_owned())
         .into_any_element()
 }

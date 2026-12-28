@@ -757,11 +757,19 @@ impl WorkspacesView {
             .flat_map(|computer| &computer.devices)
             .map(|device| (device.name.clone(), true))
             .collect();
-        Some(super::presence_chrome::share_computer(
+        let button = super::presence_chrome::share_computer(
             this.and_then(|computer| computer.network),
             &connected,
             cx,
-        ))
+        );
+        Some(
+            div()
+                .relative()
+                .flex_none()
+                .child(button)
+                .children(self.tour.track_share())
+                .into_any_element(),
+        )
     }
 
     /// The left sidebar, beside every screen.

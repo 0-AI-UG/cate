@@ -12,7 +12,7 @@ use super::{
     worker::{Request, Screen},
     workspace_sections::{ComputerAction, computer_actions},
 };
-use cate_client::ComputerKind;
+use cate_client::{ComputerKind, ComputerState};
 use cate_desktop::DesktopWorkspace;
 use cate_model::PanelId;
 use cate_protocol::agent_rpc::SourceLines;
@@ -98,21 +98,11 @@ impl WorkspaceCommand {
     }
 
     /// Whether it can run on the shown `workspace`, as its menu shows it.
-    pub(super) fn available(
-        self,
-        workspace: &DesktopWorkspace,
-        panels: bool,
-        changeable: bool,
-    ) -> bool {
-        workspace_items(
-            true,
-            true,
-            working_directory(workspace).is_some(),
-            panels,
-            changeable,
-        )
-        .concat()
-        .contains(&(self.item(), true))
+    pub(super) fn available(self, panels: bool, changeable: bool) -> bool {
+        // The shown workspace's runtime knows its folder.
+        workspace_items(true, true, true, panels, changeable)
+            .concat()
+            .contains(&(self.item(), true))
     }
 }
 
@@ -208,7 +198,7 @@ impl WorkspacesView {
         else {
             return Vec::new();
         };
-        let rows = computer_actions(computer)
+        let mut rows: Vec<_> = computer_actions(computer)
             .into_iter()
             .map(|action| {
                 let key = key.to_owned();
@@ -229,6 +219,23 @@ impl WorkspacesView {
                 )
             })
             .collect();
+        let connected =
+            computer.kind == ComputerKind::This || computer.state == Some(ComputerState::Connected);
+        let shared = key.to_owned();
+        rows.push(
+            MenuRow::new(
+                "Share\u{2026}",
+                "Share\u{2026}",
+                cx.listener(move |view, _: &Picked, _, cx| view.open_share_of(&shared, cx)),
+            )
+            .enabled(connected),
+        );
+        let configured = key.to_owned();
+        rows.push(MenuRow::new(
+            "Settings\u{2026}",
+            "Settings\u{2026}",
+            cx.listener(move |view, _: &Picked, _, cx| view.open_settings_of(&configured, cx)),
+        ));
         let mut groups = vec![rows];
         if computer.kind != ComputerKind::This {
             let key = key.to_owned();
@@ -240,7 +247,6 @@ impl WorkspacesView {
                 }),
             )]);
         }
-        groups.retain(|group| !group.is_empty());
         groups
     }
 
@@ -275,7 +281,8 @@ impl WorkspacesView {
                 workspace_items(
                     self.shown_workspace() == Some(workspace),
                     self.is_open(workspace),
-                    working_directory(workspace).is_some(),
+                    working_directory(workspace).is_some()
+                        || self.workspace_on_canvas() == Some(workspace),
                     self.has_panels(workspace),
                     self.snapshot.history.changeable(workspace),
                 ),
@@ -337,9 +344,7 @@ impl WorkspacesView {
                 self.switch_workspace(workspace.clone(), cx)
             }
             (MenuTarget::Workspace(workspace), Item::CopyDirectory) => {
-                if let Some(directory) = working_directory(workspace) {
-                    cx.write_to_clipboard(ClipboardItem::new_string(directory));
-                }
+                self.copy_directory(workspace, cx)
             }
             (MenuTarget::Workspace(workspace), Item::CloseAllPanels) => {
                 self.run_on_row(workspace, RowAction::CloseAllPanels, window, cx)
@@ -365,6 +370,36 @@ impl WorkspacesView {
         let target = MenuTarget::Workspace(folder.clone());
         self.run_sidebar_item(&target, command.item(), window, cx);
         cx.notify();
+    }
+
+    /// The folder the focused terminal is in now, as the runtime knows it;
+    /// a workspace that does not show has only the folder it starts in.
+    pub(super) fn copy_directory(&mut self, workspace: &DesktopWorkspace, cx: &mut Context<Self>) {
+        let started = working_directory(workspace);
+        let shown = self
+            .canvas
+            .as_ref()
+            .filter(|(folder, _)| folder == workspace)
+            .map(|(_, canvas)| canvas.read(cx).focused_panel());
+        let now = shown.and_then(|panel| {
+            let (reply, now) = tokio::sync::oneshot::channel();
+            let request = Request::TerminalDirectory {
+                folder: workspace.clone(),
+                panel,
+                reply,
+            };
+            self.requests.try_send(request).ok().map(|()| now)
+        });
+        cx.spawn(async move |_, cx| {
+            let directory = match now {
+                Some(now) => now.await.ok().or(started),
+                None => started,
+            };
+            if let Some(directory) = directory {
+                cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(directory)));
+            }
+        })
+        .detach();
     }
 
     /// Runs `action` on a row's workspace, which is shown first.

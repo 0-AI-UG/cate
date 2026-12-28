@@ -10,9 +10,12 @@
 
 use super::{WorkspaceCanvas, window_dock::size_of};
 use cate_desktop::CanvasViewport;
-use cate_model::{Point, Rect};
+use cate_model::{CanvasId, Point, Rect};
 use gpui_kit::Window;
-use std::time::{Duration, Instant};
+use std::{
+    collections::BTreeMap,
+    time::{Duration, Instant},
+};
 
 const FRAME_MS: f64 = 1000.0 / 60.0;
 /// Of the spring, per second: a move settles in about a third of a second.
@@ -275,6 +278,48 @@ impl WorkspaceCanvas {
         Camera {
             origin: self.origin,
             zoom: self.zoom,
+        }
+    }
+
+    /// Where each canvas this view showed was last looked at, as `[x, y,
+    /// zoom]`. A camera still moving has no place yet.
+    pub(in crate::native_ui) fn camera_places(&self) -> BTreeMap<CanvasId, [f64; 3]> {
+        let place = |camera: Camera| [camera.origin.x, camera.origin.y, camera.zoom];
+        let mut places: BTreeMap<_, _> = self
+            .dock_state
+            .cameras
+            .iter()
+            .filter_map(|(canvas, kept)| match kept {
+                Place::Camera(camera) => Some((canvas.clone(), place(*camera))),
+                Place::Shot(_) => None,
+            })
+            .collect();
+        if let Some(canvas) = &self.canvas {
+            if self.fitted && self.dock_state.camera.is_none() {
+                places.insert(canvas.clone(), place(self.camera()));
+            } else {
+                places.remove(canvas);
+            }
+        }
+        places
+    }
+
+    /// Takes up the places of an earlier view, before the canvas shows.
+    pub(in crate::native_ui) fn restore_cameras(&mut self, places: BTreeMap<CanvasId, [f64; 3]>) {
+        for (canvas, [x, y, zoom]) in places {
+            if x.is_finite() && y.is_finite() && zoom.is_finite() && zoom > 0.0 {
+                let camera = Camera {
+                    origin: Point { x, y },
+                    zoom,
+                };
+                self.dock_state
+                    .cameras
+                    .insert(canvas.clone(), Place::Camera(camera));
+                // The view may show this canvas already.
+                if self.canvas.as_ref() == Some(&canvas) {
+                    self.return_at_once(Place::Camera(camera));
+                }
+            }
         }
     }
 

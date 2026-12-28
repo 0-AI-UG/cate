@@ -725,7 +725,10 @@ impl WorkspaceCanvas {
                         }
                     }
                 }
-                None if !self.over_window(drag.display, screen) && !drag.lone_detached => {
+                None if !self.over_window(drag.display, screen)
+                    && !over_another_window(window, drag.display, screen, cx)
+                    && !drag.lone_detached =>
+                {
                     let grab = gpui_kit::point(px(drag.grab.x as f32), px(drag.grab.y as f32));
                     self.detach_panel(&drag.panel, drag.display, screen - grab, drag.size);
                 }
@@ -906,6 +909,28 @@ fn hovered_tab<W>(
     tabs.iter()
         .find(|(_, _, panel, bounds)| panel != dragged && bounds.contains(display, screen))
         .map(|(_, stack, panel, _)| (stack.clone(), panel.clone()))
+}
+
+/// Whether the pointer is over another window of this app, where a drop is
+/// given up instead of opening a window on top of it.
+fn over_another_window(
+    window: &Window,
+    display: Option<DisplayId>,
+    screen: gpui_kit::Point<Pixels>,
+    cx: &mut gpui_kit::App,
+) -> bool {
+    let own = window.window_handle();
+    cx.windows()
+        .into_iter()
+        .filter(|other| *other != own)
+        .any(|other| {
+            other
+                .update(cx, |_, other, cx| {
+                    other.display(cx).map(|shown| shown.id()) == display
+                        && other.bounds().contains(&screen)
+                })
+                .unwrap_or(false)
+        })
 }
 
 pub(super) fn screen_point(

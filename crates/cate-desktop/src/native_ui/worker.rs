@@ -259,6 +259,7 @@ pub(super) enum Request {
     /// Persist this device's editor settings (the view already shows them).
     /// Persist this device's shell state (sidebar width, What's New seen).
     SaveUiState(cate_desktop::DesktopUiState),
+    SaveCanvasCameras(cate_desktop::CanvasCameras),
     /// Pair with the computer a code or link names (Electron `pairMachine`).
     /// Nothing opens: its workspaces are listed from then on.
     PairComputer(zeroize::Zeroizing<String>),
@@ -551,6 +552,17 @@ pub(super) enum Request {
     },
     /// Mounts the Files panel already showing a terminal link's file at its
     /// line.
+    /// Files with their links resolved, to find one already open.
+    RealPaths {
+        folder: DesktopWorkspace,
+        paths: Vec<cate_model::FilePath>,
+        reply: tokio::sync::oneshot::Sender<Vec<cate_model::FilePath>>,
+    },
+    TerminalDirectory {
+        folder: DesktopWorkspace,
+        panel: Option<cate_model::PanelId>,
+        reply: tokio::sync::oneshot::Sender<String>,
+    },
     RevealCanvasFile {
         folder: DesktopWorkspace,
         panel: cate_model::PanelId,
@@ -755,6 +767,8 @@ pub(super) struct Snapshot {
     /// This device's editor settings, once read.
     /// This device's shell state, once read.
     pub ui_state: Option<cate_desktop::DesktopUiState>,
+    /// Where each canvas was looked at when this launch read it.
+    pub canvas_cameras: cate_desktop::CanvasCameras,
     pub notification_feed: Option<notifications::Feed>,
     pub historical_usage: Arc<UsageScreen>,
     pub agents: Arc<AgentSpawnScreen>,
@@ -791,6 +805,7 @@ impl Snapshot {
             terminal_preferences: None,
             browser_preferences: None,
             ui_state: None,
+            canvas_cameras: Default::default(),
             notification_feed: None,
             historical_usage: Arc::default(),
             agents: Arc::default(),
@@ -1396,6 +1411,11 @@ impl Owner {
                 preference_error
                     .get_or_insert_with(|| format!("Could not read shortcut settings. {error}"));
             }
+        }
+        // Losing where a canvas was looked at is no error to tell of.
+        if let Ok(cameras) = workspaces.canvas_cameras().await {
+            self.updates
+                .send_modify(|snapshot| snapshot.canvas_cameras = cameras);
         }
         match workspaces.ui_state().await {
             Ok(state) => self
@@ -3543,6 +3563,28 @@ impl Owner {
                     };
                     let _ = reply.send(resolved);
                 }
+                Some(Request::RealPaths {
+                    folder: requested,
+                    paths,
+                    reply,
+                }) if requested == folder => {
+                    if let Some(client) = connection.client_mut()
+                        && let Ok(real) = client.real_paths(&paths).await
+                    {
+                        let _ = reply.send(real);
+                    }
+                }
+                Some(Request::TerminalDirectory {
+                    folder: requested,
+                    panel,
+                    reply,
+                }) if requested == folder => {
+                    if let Some(client) = connection.client_mut()
+                        && let Ok(directory) = client.terminal_directory(&panel).await
+                    {
+                        let _ = reply.send(directory);
+                    }
+                }
                 Some(Request::OpenCanvasFile {
                     folder: requested,
                     epoch,
@@ -4531,6 +4573,11 @@ impl Owner {
                 self.save_browser_preferences(workspaces, browser).await
             }
             Request::SaveUiState(state) => self.save_ui_state(workspaces, state).await,
+            Request::SaveCanvasCameras(cameras) => workspaces
+                .save_canvas_cameras(cameras)
+                .await
+                .err()
+                .map(|error| format!("Could not save the canvas views. {error}")),
             Request::ChangeNotificationPreference(change) => {
                 match workspaces.change_notification_preference(change).await {
                     Ok(settings) => {
