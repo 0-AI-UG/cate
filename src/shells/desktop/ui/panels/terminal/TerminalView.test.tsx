@@ -178,10 +178,24 @@ describe('TerminalView', () => {
     expect(process_.proxy.attach).toHaveBeenLastCalledWith(expect.objectContaining({ scrollback: TERMINAL_SCROLLBACK }), expect.anything())
   })
 
-  it('shows startup feedback before the PTY is ready', () => {
-    render(<TerminalView {...props(snapshotOf({ ptyId: null, status: 'starting' }))} />)
-    expect(host.textContent).toContain('Starting terminal')
-    expect(process_.attaches).toHaveLength(0)
+  it('shows a spinner while the PTY or its size takes long, and none for a short wait', () => {
+    vi.useFakeTimers()
+    try {
+      const pass = (ms: number) => act(() => { vi.advanceTimersByTime(ms) })
+      render(<TerminalView {...props(snapshotOf({ ptyId: null, status: 'starting' }))} />)
+      pass(100)
+      expect(q('[role="status"]')).toBeNull()
+      pass(1000)
+      expect(host.textContent).toContain('Starting terminal')
+      expect(process_.attaches).toHaveLength(0)
+      // Started, its size is still to come.
+      render(<TerminalView {...props(snapshotOf())} />)
+      expect(q('[role="status"]')).not.toBeNull()
+      expect(host.textContent).not.toContain('Starting terminal')
+      act(() => { for (const l of process_.attaches[0].events) l({ kind: 'screen', viewer: 'v1', data: '', cols: 80, rows: 24, holder: { name: 'phone', kind: 'phone' }, mine: false }) })
+      expect((q('[data-terminal-render-box]') as HTMLElement).style.opacity).toBe('1')
+      expect(q('.animate-spin')).toBeNull()
+    } finally { vi.useRealTimers() }
   })
 
   it('fills the area outside the initial terminal grid with its theme background', () => {
@@ -283,9 +297,11 @@ describe('TerminalView', () => {
       leave()
       render(at())
       expect(shown()).toBe(true)
-      // Also through a restart.
+      // A restart keeps the old screen until the new one, which waits for its size.
       render(at({ ptyId: 'pty-2' }))
       expect(shown()).toBe(true)
+      tell(1, { kind: 'screen', viewer: 'v2', data: '$', cols: 80, rows: 24, holder: null, mine: false })
+      expect(shown()).toBe(false)
     })
 
     it('streams the new PTY when the session restarted meanwhile', () => {

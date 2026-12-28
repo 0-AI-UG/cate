@@ -50,6 +50,10 @@ export interface TerminalXterm {
   cell(): { width: number; height: number } | null
   /** The box (layout px) that holds the terminal's grid exactly. */
   gridBox(): { width: number; height: number } | null
+  /** Runs `done` once the terminal is drawn at its grid, at once when it is.
+   *  xterm puts a resize off while it is not on screen, and for a moment after.
+   *  Replaces the last one waiting; null for none. */
+  whenDrawn(done: (() => void) | null): void
   setOptions(options: Partial<TerminalOptionsFromSettings> & { theme?: ITheme }): void
   isAtBottom(): boolean
   /** Drops the WebGL renderer for good and repaints on the DOM renderer, for
@@ -110,6 +114,18 @@ export function createTerminalXterm(config: TerminalXtermOptions): TerminalXterm
     return cell && cell.width > 0 && cell.height > 0 ? cell : null
   }
 
+  const gridBox = () => {
+    const cell = cellSize()
+    return cell && { width: terminal.cols * cell.width, height: terminal.rows * cell.height }
+  }
+  const isDrawn = () => {
+    const screen = terminal.element?.querySelector<HTMLElement>('.xterm-screen')
+    const box = gridBox()
+    // The screen is whole pixels.
+    return !screen || !box || (Math.abs(parseFloat(screen.style.width) - box.width) <= 1 && Math.abs(parseFloat(screen.style.height) - box.height) <= 1)
+  }
+  let waiting: { dispose(): void } | null = null
+
   const releaseWebgl = () => {
     if (!webgl) return
     try { webgl.dispose() } catch { /* already gone */ }
@@ -154,10 +170,21 @@ export function createTerminalXterm(config: TerminalXtermOptions): TerminalXterm
         rows: Math.max(1, Math.floor(box.height / cell.height + EPSILON)),
       }
     },
-    gridBox() {
-      const cell = cellSize()
-      if (!cell) return null
-      return { width: terminal.cols * cell.width, height: terminal.rows * cell.height }
+    gridBox,
+    whenDrawn(done) {
+      waiting?.dispose()
+      waiting = null
+      if (!done) return
+      if (isDrawn()) {
+        done()
+        return
+      }
+      const listener = waiting = terminal.onRender(() => {
+        if (waiting !== listener || !isDrawn()) return
+        listener.dispose()
+        waiting = null
+        done()
+      })
     },
     setOptions(options) {
       for (const [key, value] of Object.entries(options)) {
