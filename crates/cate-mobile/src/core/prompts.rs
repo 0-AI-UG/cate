@@ -4,12 +4,11 @@
 
 use super::{
     ask::{CLOSED, Failed, Workspace},
-    links::NewPanel,
     panel_ops::{self, Open},
     spots::Placement,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use cate_model::{AgentProvider, Batch, PanelKind};
+use cate_model::{AgentProvider, Batch};
 use cate_protocol::{
     ClientDeclaration, RpcErrorCode,
     agent_rpc::{self as rpc, PromptAction, PromptState},
