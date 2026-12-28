@@ -275,6 +275,7 @@ impl Workspace {
             .filter(|path| cate_protocol::machine_folders::canonical_machine_path(path))
             .map(str::to_owned);
         let machine = crate::workspace::this_machine();
+        let checkout_root = endpoint.paths().workspace().to_path_buf();
         let factory = move |client: Option<LocalClient>, scope: Option<BulkSession>| {
             let scope = scope.map(Arc::new);
             let viewer_connection = service_trust.holders().connect();
@@ -326,6 +327,14 @@ impl Workspace {
                     service_document.clone(),
                     service_sessions.clone(),
                     files.text_buffers(),
+                ),
+                agents: crate::agent_client::AgentClientService::new(
+                    service_trust.clone(),
+                    service_document.clone(),
+                    service_sessions.clone(),
+                    scope.clone(),
+                    client.is_some(),
+                    checkout_root.clone(),
                 ),
                 project_trust: service_trust.clone(),
                 github_credential: github_credential.clone(),
@@ -508,6 +517,7 @@ pub(crate) struct WorkspaceService {
     terminals: crate::terminal_rpc::TerminalService,
     screens: crate::screen_rpc::ScreenService,
     trust: crate::trust_rpc::TrustService,
+    agents: crate::agent_client::AgentClientService,
     project_trust: crate::TrustHandle,
     github_credential: Option<Arc<crate::repository::pull_request::GitHubCredential>>,
     git_identity: Arc<crate::repository::GitIdentity>,
@@ -648,6 +658,8 @@ impl cate_transport::RpcService for WorkspaceService {
             .any(|method| method.name == request.method)
         {
             self.trust.call(request).await
+        } else if crate::agent_client::AgentClientService::serves(request.method) {
+            self.agents.call(request.method, request.params).await
         } else if cate_protocol::agent_rpc::METHODS
             .iter()
             .any(|method| method.name == request.method)

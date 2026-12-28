@@ -77,6 +77,7 @@ impl Fixture {
             root: transcript.root,
             checkout: transcript.workspace.clone(),
             workspace: transcript.workspace,
+            parent: None,
             generation: transcript.generation,
             source: transcript.source?,
             cursor_key: transcript.cursor_key,

@@ -299,6 +299,8 @@ impl AgentConversationFeed {
                         .is_some_and(|title| !cate_model::valid_agent_title(title))
                     || !valid_steps(&snapshot.steps)
                     || !valid_activity(snapshot.activity.as_ref())
+                    || !valid_subagents(&snapshot.subagents)
+                    || !valid_background(&snapshot.background)
                     || snapshot.page.as_ref().is_some_and(|page| {
                         page.terminal != snapshot.terminal
                             || page.provider != snapshot.provider
@@ -344,6 +346,15 @@ impl AgentConversationFeed {
                             .chain(&delta.append),
                     )
                     || !valid_older(delta.older.as_ref(), delta.generation)
+                    || !valid_activity(delta.activity.as_ref())
+                    || delta
+                        .subagents
+                        .as_ref()
+                        .is_some_and(|subagents| !valid_subagents(subagents))
+                    || delta
+                        .background
+                        .as_ref()
+                        .is_some_and(|background| !valid_background(background))
                     || delta
                         .steps
                         .as_ref()
@@ -363,6 +374,12 @@ impl AgentConversationFeed {
                 page.state = delta.state;
                 snapshot.state = delta.state;
                 snapshot.activity = delta.activity;
+                if let Some(subagents) = delta.subagents {
+                    snapshot.subagents = subagents;
+                }
+                if let Some(background) = delta.background {
+                    snapshot.background = background;
+                }
                 if let Some(steps) = delta.steps {
                     snapshot.steps = steps;
                 }
@@ -514,8 +531,20 @@ fn valid_activity(activity: Option<&cate_model::AgentWork>) -> bool {
     activity.is_none_or(cate_model::AgentWork::valid)
 }
 
+fn valid_subagents(subagents: &[cate_model::AgentSubagent]) -> bool {
+    subagents.len() <= cate_model::MAX_SUBAGENTS
+        && subagents.iter().all(cate_model::AgentSubagent::valid)
+}
+
 fn valid_steps(steps: &[cate_model::AgentStep]) -> bool {
     steps.len() <= rpc::MAX_CONVERSATION_STEPS && steps.iter().all(cate_model::AgentStep::valid)
+}
+
+fn valid_background(background: &[cate_model::AgentBackgroundWork]) -> bool {
+    background.len() <= cate_model::MAX_BACKGROUND_WORK
+        && background
+            .iter()
+            .all(cate_model::AgentBackgroundWork::valid)
 }
 
 fn valid_messages<'a>(messages: impl Iterator<Item = &'a rpc::ConversationMessage>) -> bool {
@@ -525,6 +554,8 @@ fn valid_messages<'a>(messages: impl Iterator<Item = &'a rpc::ConversationMessag
         if index >= rpc::MAX_CONVERSATION_MESSAGES
             || message.text.len() > rpc::MAX_CONVERSATION_MESSAGE_BYTES
             || bytes > rpc::MAX_CONVERSATION_PAGE_BYTES
+            || message.files.len() > rpc::MAX_CONVERSATION_MESSAGE_FILES
+            || !message.files.iter().all(|id| cate_model::valid_file_id(id))
         {
             return false;
         }
@@ -569,11 +600,14 @@ mod tests {
             text: text.into(),
             timestamp: None,
             truncated: false,
+            files: Vec::new(),
         }
     }
 
     fn page(texts: &[&str], older: Option<u64>) -> rpc::ConversationPage {
         rpc::ConversationPage {
+            activity: None,
+            steps: Vec::new(),
             terminal: terminal(),
             provider: AgentProvider::Codex,
             provider_session: "provider-session".into(),
@@ -589,10 +623,12 @@ mod tests {
         feed.apply(rpc::ConversationUpdate::Snapshot {
             revision: 1,
             snapshot: rpc::ConversationSnapshot {
+                background: Default::default(),
                 terminal: terminal(),
                 provider: AgentProvider::Codex,
                 state: AgentStatus::Running,
                 activity: None,
+                subagents: Vec::new(),
                 generation: 1,
                 provider_title: None,
                 page: Some(page(&["current", "reply"], Some(before))),
@@ -610,7 +646,14 @@ mod tests {
             tool: tool.into(),
             subject: None,
             at: "2026-11-30T10:00:00.000Z".into(),
-            failed: false,
+            file: None,
+            id: "call".into(),
+            state: cate_model::AgentStepState::Done,
+            background: false,
+            description: None,
+            detail: None,
+            output: None,
+            ended_at: None,
         };
         let mut feed = feed(30);
         assert!(feed.steps().is_empty());
@@ -618,10 +661,12 @@ mod tests {
             after: 1,
             revision: 2,
             delta: rpc::ConversationDelta {
+                background: Default::default(),
                 terminal: terminal(),
                 generation: 1,
                 state: AgentStatus::Running,
                 activity: None,
+                subagents: None,
                 drop_front: 0,
                 retain: 2,
                 append: vec![],
@@ -657,17 +702,26 @@ mod tests {
             tool: "Bash".into(),
             subject: Some("cargo test".into()),
             at: "2026-12-03T10:00:00Z".into(),
-            failed: false,
+            file: None,
+            id: "call".into(),
+            state: cate_model::AgentStepState::Done,
+            background: false,
+            description: None,
+            detail: None,
+            output: None,
+            ended_at: None,
         };
         assert!(
             feed.apply(rpc::ConversationUpdate::Patch {
                 after: 1,
                 revision: 2,
                 delta: rpc::ConversationDelta {
+                    background: Default::default(),
                     terminal: terminal(),
                     generation: 1,
                     state: AgentStatus::Idle,
                     activity: None,
+                    subagents: None,
                     drop_front: 0,
                     retain: 1,
                     append: vec![message("reply continued"), message("done")],
@@ -690,10 +744,12 @@ mod tests {
                 after: 2,
                 revision: 3,
                 delta: rpc::ConversationDelta {
+                    background: Default::default(),
                     terminal: terminal(),
                     generation: 1,
                     state: AgentStatus::Idle,
                     activity: None,
+                    subagents: None,
                     drop_front: 0,
                     retain: 1,
                     append: vec![],
@@ -893,10 +949,12 @@ mod tests {
             after,
             revision: after + 1,
             delta: rpc::ConversationDelta {
+                background: Default::default(),
                 terminal: terminal(),
                 generation: 1,
                 state: AgentStatus::Running,
                 activity: None,
+                subagents: None,
                 drop_front,
                 retain: 1,
                 append: vec![message(appended)],

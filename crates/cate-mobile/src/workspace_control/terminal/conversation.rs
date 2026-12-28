@@ -311,6 +311,7 @@ mod tests {
             text: text.to_owned(),
             timestamp: None,
             truncated: false,
+            files: Vec::new(),
         }
     }
 
@@ -338,10 +339,12 @@ mod tests {
             reply: rpc::PollConversation::reply(&rpc::ConversationUpdate::Snapshot {
                 revision,
                 snapshot: rpc::ConversationSnapshot {
+                    background: Default::default(),
                     terminal: target.clone(),
                     provider: AgentProvider::Codex,
                     state,
                     activity: None,
+                    subagents: Vec::new(),
                     generation,
                     provider_title: None,
                     page: None,
@@ -511,6 +514,8 @@ mod tests {
             traversal: None,
         };
         let page = rpc::ConversationPage {
+            activity: None,
+            steps: Vec::new(),
             terminal: target.clone(),
             provider: AgentProvider::Codex,
             provider_session: "session".into(),
@@ -522,10 +527,12 @@ mod tests {
         let latest = rpc::ConversationUpdate::Snapshot {
             revision: 1,
             snapshot: rpc::ConversationSnapshot {
+                background: Default::default(),
                 terminal: target.clone(),
                 provider: page.provider,
                 state: page.state,
                 activity: None,
+                subagents: Vec::new(),
                 generation: page.generation,
                 provider_title: Some("Fixture conversation".into()),
                 page: Some(page.clone()),
@@ -688,10 +695,12 @@ mod tests {
             &mut conversation,
             2,
             rpc::ConversationDelta {
+                background: Default::default(),
                 terminal: agent_target(),
                 generation: 1,
                 state: AgentStatus::Idle,
                 activity: None,
+                subagents: None,
                 drop_front: 1,
                 retain: (limit - 1) as u16,
                 append: numbered_messages(2 * limit, 2 * limit + 1),
@@ -726,10 +735,12 @@ mod tests {
             &mut conversation,
             1,
             rpc::ConversationDelta {
+                background: Default::default(),
                 terminal: agent_target(),
                 generation: 1,
                 state: AgentStatus::Idle,
                 activity: None,
+                subagents: None,
                 drop_front: 0,
                 retain: 0,
                 append: numbered_messages(limit, 2 * limit),
@@ -833,10 +844,12 @@ mod tests {
             &mut conversation,
             4,
             rpc::ConversationDelta {
+                background: Default::default(),
                 terminal: agent_target(),
                 generation: 4,
                 state: AgentStatus::Idle,
                 activity: None,
+                subagents: None,
                 drop_front: 0,
                 retain: 0,
                 append: vec![message("First after clear")],
@@ -880,6 +893,8 @@ mod tests {
         older: Option<rpc::ConversationCursor>,
     ) -> rpc::ConversationPage {
         rpc::ConversationPage {
+            activity: None,
+            steps: Vec::new(),
             terminal: agent_target(),
             provider: AgentProvider::Codex,
             provider_session: format!("session-{generation}"),
@@ -944,10 +959,12 @@ mod tests {
             reply: rpc::PollConversation::reply(&rpc::ConversationUpdate::Snapshot {
                 revision,
                 snapshot: rpc::ConversationSnapshot {
+                    background: Default::default(),
                     terminal: page.terminal.clone(),
                     provider: page.provider,
                     state: page.state,
                     activity: None,
+                    subagents: Vec::new(),
                     generation: page.generation,
                     provider_title: None,
                     page: Some(page),

@@ -7,6 +7,7 @@ fn prompt(id: u64, text: &str, state: PromptState, files: u8) -> QueuedPrompt {
         text: text.into(),
         state,
         files,
+        paths: Vec::new(),
     }
 }
 
@@ -249,10 +250,12 @@ fn mobile_conversation_keeps_legacy_arrival_timestamps_across_history_and_a_live
         &mut conversation,
         2,
         rpc::ConversationDelta {
+            background: Default::default(),
             terminal: agent_target(),
             generation: 1,
             state: AgentStatus::Idle,
             activity: None,
+            subagents: None,
             drop_front: 0,
             retain: 2,
             append: appended.into(),
@@ -349,10 +352,12 @@ fn a_runtime_prompt_moves_from_the_mobile_queue_into_the_correct_conversation_de
         &mut conversation,
         1,
         rpc::ConversationDelta {
+            background: Default::default(),
             terminal: agent_target(),
             generation: 1,
             state: AgentStatus::Running,
             activity: None,
+            subagents: None,
             drop_front: 0,
             retain: 2,
             append: vec![accepted.clone()],

@@ -39,6 +39,8 @@ fn shared_provider_hook_files_register_the_exact_native_events_and_commands() {
                 "PreCompact",
                 "PostCompact",
                 "SessionEnd",
+                "SubagentStart",
+                "SubagentStop",
             ][..],
         ),
         (

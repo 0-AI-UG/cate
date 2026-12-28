@@ -23,10 +23,17 @@ fn a_patch_step_describes_each_touched_path_relative_to_the_checkout() {
     assert_eq!(
         observed,
         AgentStep {
+            id: "apply_patch".into(),
+            state: cate_model::AgentStepState::Done,
+            background: false,
+            description: None,
+            detail: None,
+            output: None,
+            ended_at: Some(RECEIVED_AT.into()),
             tool: "Edit".into(),
             subject: Some("a.ts, b.ts".into()),
             at: RECEIVED_AT.into(),
-            failed: false,
+            file: None,
         }
     );
 }

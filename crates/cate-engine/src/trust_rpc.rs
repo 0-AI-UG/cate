@@ -62,6 +62,11 @@ impl TrustService {
             Ok(agent::Call::Interrupt(target)) => {
                 prompt_reply::<agent::Interrupt>(self.handle.interrupt_agent(target).await)
             }
+            Ok(agent::Call::SubagentConversation(request)) => {
+                prompt_reply::<agent::SubagentConversation>(
+                    self.handle.subagent_conversation(request).await,
+                )
+            }
             Ok(agent::Call::Conversation(request)) => {
                 prompt_reply::<agent::Conversation>(self.handle.agent_conversation(request).await)
             }
@@ -130,6 +135,14 @@ impl TrustService {
                 };
                 reply::<agent::PollActivity>(self.handle.poll_agent_activity(after).await)
             }
+            // Served by `agent_client`.
+            Ok(
+                agent::Call::Types(())
+                | agent::Call::Start(_)
+                | agent::Call::Attach(_)
+                | agent::Call::CommitAttach(_)
+                | agent::Call::Openable(_),
+            ) => failure(TrustError::Work),
             Err(error) => Reply::Error(error),
         }
     }

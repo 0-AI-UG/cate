@@ -12,12 +12,12 @@ use cate_foundation::WorkspaceStopped;
 use cate_model::{ClientId, Document};
 use cate_protocol::{
     BulkHandle, ClientDeclaration, Message, Reply, RpcMethod,
-    agent_rpc::SourceLines,
+    agent_rpc::{self, SourceLines},
     presence_rpc::{Attention, PresenceEntry},
     repository_rpc::{CheckoutsWatch, WatchCheckouts},
     runtime_rpc, trust_rpc as trust,
 };
-use cate_transport::{BulkTransferLimits, Frame, NetworkSession};
+use cate_transport::{BulkTransferLimits, Frame, NetworkResources, NetworkSession};
 use std::{
     collections::{BTreeMap, VecDeque},
     io,
@@ -29,8 +29,22 @@ use tokio::{
     time::timeout,
 };
 
-/// No request is held this long; one unanswered means the link is gone.
+/// No request is held this long unless its method may take longer; one
+/// unanswered means the link is gone.
 const DEADLINE: Duration = Duration::from_secs(45);
+/// Beyond what a method may take, for its answer to arrive.
+const ANSWER: Duration = Duration::from_secs(15);
+
+/// How long `method` is waited for. Starting an agent may take longer than
+/// any other question.
+fn wait(method: &str) -> Duration {
+    [agent_rpc::Start::SPEC, agent_rpc::Types::SPEC]
+        .iter()
+        .find(|spec| spec.name == method)
+        .map_or(DEADLINE, |spec| {
+            Duration::from_millis(spec.timeout_ms.into()) + ANSWER
+        })
+}
 /// A snapshot too large for a message arrives whole within this.
 const FETCH: Duration = Duration::from_secs(60);
 /// How long leaving waits for the computer to take note.
@@ -63,7 +77,7 @@ impl Wire {
         match message {
             Message::Request { id, method, params } => {
                 self.next += 1;
-                let deadline = Instant::now() + DEADLINE;
+                let deadline = Instant::now() + wait(&method);
                 self.pending.insert(self.next, (source, id, deadline));
                 self.queue.push_back(Message::Request {
                     id: self.next,
@@ -188,7 +202,7 @@ pub(super) async fn follow(
             writing = true;
         }
         if let Some(fetch) = document.take_bulk_fetch() {
-            match download(session, &declaration, fetch.handle.clone()).await {
+            match download(&session.resources, &declaration, fetch.handle.clone()).await {
                 Some(bytes) => {
                     let _ = document.complete_bulk_fetch(&fetch, &bytes);
                 }
@@ -197,7 +211,7 @@ pub(super) async fn follow(
             continue;
         }
         if let Some(fetch) = terminals.take_bulk_fetch() {
-            let bytes = download(session, &declaration, fetch.handle.clone()).await;
+            let bytes = download(&session.resources, &declaration, fetch.handle.clone()).await;
             terminals.fetched(&fetch, bytes);
             continue;
         }
@@ -317,11 +331,18 @@ pub(super) async fn follow(
                         wire.push(Source::Asked, Message::Request { id, method, params });
                     }
                 }
+                Some(Command::Abandoned) => asked.retain(|id, done| {
+                    let gone = done.is_closed();
+                    if gone {
+                        wire.push(Source::Asked, Message::Cancel { id: *id });
+                    }
+                    !gone
+                }),
                 Some(Command::Resources { done }) => {
                     let _ = done.send((session.resources.clone(), lifetime.subscribe()));
                 }
                 Some(Command::Download { handle, done }) => {
-                    let _ = done.send(download(session, &declaration, handle).await);
+                    let _ = done.send(download(&session.resources, &declaration, handle).await);
                 }
                 Some(Command::Submit { batch, done }) => {
                     let taken = document.submit(batch).is_ok();
@@ -357,14 +378,13 @@ pub(super) async fn follow(
     }
 }
 
-async fn download(
-    session: &mut NetworkSession,
+pub(super) async fn download(
+    resources: &NetworkResources,
     declaration: &ClientDeclaration,
     handle: BulkHandle,
 ) -> Option<Vec<u8>> {
     let fetched = timeout(FETCH, async {
-        let channel = session
-            .resources
+        let channel = resources
             .bulk(
                 declaration.clone(),
                 handle.clone(),

@@ -6,13 +6,39 @@ struct ChatCollectionRow {
     let content: AnyView
 }
 
+extension EnvironmentValues {
+    /// Runs a change that opens or closes part of a chat row: the row's height
+    /// and the rows below move on the same curve as its content.
+    @Entry var resizeChatRow: @MainActor (() -> Void) -> Void = { change in withAnimation(.smooth) { change() } }
+}
+
+/// A row's content at the top of whatever height the row has at the moment:
+/// a hosting view would centre it while the row opens or closes.
+private struct TopOfRow: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let size = subviews[0].sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        // Being measured, it is as tall as its content.
+        guard let height = proposal.height, height < 100_000 else { return size }
+        return CGSize(width: size.width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews[0].place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: nil))
+    }
+}
+
 /// A chat has one scroll owner and measured row heights. Preparing a page
 /// yields between new rows; scrolling reuses their cached layout heights.
+/// It fills the screen: what covers its edges (header, composer, keyboard)
+/// is an inset, so messages scroll on behind the glass.
 struct ChatCollectionList: UIViewRepresentable {
-    let rows: [ChatCollectionRow]
+    var rows: [ChatCollectionRow]
     let firstMessageId: String?
     let ready: Bool
     let scrollRequest: Int
+    let insets: EdgeInsets
+    /// The chat whose row heights are kept for the next time it opens.
+    var heightsKey: String? = nil
     let onFollowing: (Bool) -> Void
     let onApplied: (String?) -> Void
     var onPositions: (([String: CGRect]) -> Void)? = nil
@@ -24,15 +50,26 @@ struct ChatCollectionList: UIViewRepresentable {
         collection.backgroundColor = .clear
         collection.alwaysBounceVertical = true
         collection.keyboardDismissMode = .interactive
+        collection.contentInsetAdjustmentBehavior = .never
+        collection.automaticallyAdjustsScrollIndicatorInsets = false
+        // The chat draws its own fades (ChatEdgeFades).
+        collection.topEdgeEffect.isHidden = true
+        collection.bottomEdgeEffect.isHidden = true
         context.coordinator.install(collection)
         collection.widthChanged = { [weak coordinator = context.coordinator] in coordinator?.prepare() }
-        collection.heightChanged = { [weak coordinator = context.coordinator] in coordinator?.viewportResized() }
+        collection.viewportChanged = { [weak coordinator = context.coordinator] in coordinator?.viewportResized() }
         collection.positionsUpdated = { [weak coordinator = context.coordinator] in coordinator?.publishPositions() }
         return collection
     }
 
     func updateUIView(_ collection: UICollectionView, context: Context) {
         context.coordinator.model = self
+        let covered = UIEdgeInsets(top: insets.top, left: 0, bottom: insets.bottom, right: 0)
+        if collection.contentInset != covered {
+            collection.contentInset = covered
+            collection.verticalScrollIndicatorInsets = covered
+            collection.setNeedsLayout()
+        }
         context.coordinator.prepare()
     }
 
@@ -56,6 +93,13 @@ struct ChatCollectionList: UIViewRepresentable {
         private var userScrolling = false
         private var prepareAfterApply = false
         private var pendingSizes: [String: CGFloat] = [:]
+        private var resizing = false
+        /// Rows a tap is opening or closing, whose next height glides.
+        private var toggled: Set<String> = []
+        /// The row whose height is on its way, a frame at a time.
+        private var glide: (id: String, from: CGFloat, to: CGFloat, start: CFTimeInterval)?
+        private var glideLink: CADisplayLink?
+        private static let glideSpring = Spring(duration: 0.35, bounce: 0)
         private final class Renderer {
             let host: UIHostingController<AnyView>
             init(_ host: UIHostingController<AnyView>) { self.host = host }
@@ -64,7 +108,19 @@ struct ChatCollectionList: UIViewRepresentable {
         private var rendererOrder: [String] = []
         private var prefetches: [String: Task<Void, Never>] = [:]
 
+        /// The row heights of the chats last on screen.
+        private static var kept: [String: (width: CGFloat, heights: [String: (revision: AnyHashable, height: CGFloat)])] = [:]
+        private static var keptOrder: [String] = []
+
         func stop() {
+            if let key = model?.heightsKey, !heights.isEmpty {
+                Self.kept[key] = (width, heights)
+                Self.keptOrder.removeAll { $0 == key }
+                Self.keptOrder.append(key)
+                if Self.keptOrder.count > 20 { Self.kept[Self.keptOrder.removeFirst()] = nil }
+            }
+            glideLink?.invalidate()
+            glideLink = nil
             preparation?.cancel()
             for task in prefetches.values { task.cancel() }
             prefetches.removeAll()
@@ -86,7 +142,9 @@ struct ChatCollectionList: UIViewRepresentable {
                 cell.clipsToBounds = true
                 guard let self, let row = self.displayed[id] else { return cell }
                 let renderer = self.renderers[id] ?? self.makeRenderer(row)
-                if let renderer { (cell as? ChatCollectionCell)?.show(renderer.host.view) }
+                if let renderer, let cell = cell as? ChatCollectionCell {
+                    cell.show(renderer.host.view)
+                }
                 self.touch(id)
                 return cell
             }
@@ -94,22 +152,83 @@ struct ChatCollectionList: UIViewRepresentable {
 
         func prepare() {
             guard let collection, collection.window != nil, let model, collection.bounds.width > 32 else { return }
-            if applying || userScrolling { prepareAfterApply = true; return }
+            if applying || userScrolling || glide != nil { prepareAfterApply = true; return }
             preparation?.cancel()
             let rowWidth = collection.bounds.width - 32
-            if width != rowWidth { heights.removeAll(); width = rowWidth }
+            if width != rowWidth {
+                heights = model.heightsKey.flatMap { Self.kept[$0] }.flatMap { $0.width == rowWidth ? $0.heights : nil } ?? [:]
+                width = rowWidth
+            }
+            // Nothing to measure (a chat opened again): it shows at once.
+            if model.rows.allSatisfy({ heights[$0.id]?.revision == $0.revision }) { apply(model); return }
             preparation = Task { @MainActor [weak self] in
                 guard let self else { return }
-                for row in model.rows {
-                    guard !Task.isCancelled else { return }
-                    if self.heights[row.id]?.revision != row.revision {
-                        guard let height = await self.measure(row, width: rowWidth) else { return }
-                        self.heights[row.id] = (row.revision, height)
+                var stale = model.rows.filter { self.heights[$0.id]?.revision != $0.revision }
+                // A chat opens on its newest messages: a screenful shows as
+                // soon as it is measured, what is above it follows.
+                if self.displayed.keys.allSatisfy({ $0.hasPrefix("__") }) {
+                    let screen = collection.bounds.height
+                    var first = model.rows.count
+                    var height: CGFloat = 0
+                    while first > 0, height < screen {
+                        let from = max(0, first - Self.measuredTogether)
+                        guard await self.measure(model.rows[from..<first].filter { self.heights[$0.id]?.revision != $0.revision }, width: rowWidth) else { return }
+                        height += model.rows[from..<first].reduce(0) { $0 + (self.heights[$1.id]?.height ?? 0) + 16 }
+                        first = from
                     }
+                    if first > 0 {
+                        var newest = model
+                        newest.rows = Array(model.rows[first...])
+                        self.apply(newest)
+                    }
+                    stale = model.rows[..<first].filter { self.heights[$0.id]?.revision != $0.revision }
+                }
+                while !stale.isEmpty {
+                    let next = Array(stale.suffix(Self.measuredTogether))
+                    stale.removeLast(next.count)
+                    guard await self.measure(next, width: rowWidth) else { return }
                 }
                 guard !Task.isCancelled else { return }
                 self.apply(model)
             }
+        }
+
+        /// Rows kept laid out: several pages, so scrolling back and forth
+        /// through them builds nothing.
+        private static let keptRenderers = 200
+
+        /// Rows wait for their layout to settle together, not one by one; few
+        /// enough that a batch does not hold up a frame for long.
+        private static let measuredTogether = 16
+
+        /// Measures the rows; false when cancelled.
+        private func measure(_ rows: [ChatCollectionRow], width: CGFloat) async -> Bool {
+            let measures = rows.map { row in
+                Task { @MainActor [weak self] in await self?.measure(row, width: width) }
+            }
+            return await withTaskCancellationHandler {
+                for (row, task) in zip(rows, measures) {
+                    let height = await task.value
+                    if let height, !Task.isCancelled { heights[row.id] = (row.revision, height) }
+                }
+                return !Task.isCancelled && rows.allSatisfy { heights[$0.id]?.revision == $0.revision }
+            } onCancel: {
+                for task in measures { task.cancel() }
+            }
+        }
+
+        private func content(_ row: ChatCollectionRow) -> AnyView {
+            AnyView(TopOfRow {
+                row.content.frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [weak self] height in
+                        self?.resize(row.id, height: height)
+                    }
+            }
+            .environment(\.resizeChatRow) { [weak self] change in
+                self?.toggled.insert(row.id)
+                withAnimation(.spring(Self.glideSpring)) { change() }
+            })
         }
 
         private func makeRenderer(_ row: ChatCollectionRow) -> Renderer? {
@@ -117,12 +236,7 @@ struct ChatCollectionList: UIViewRepresentable {
             var responder: UIResponder? = collection
             while responder != nil, !(responder is UIViewController) { responder = responder?.next }
             guard let owner = responder as? UIViewController else { return nil }
-            let content = AnyView(row.content.frame(maxWidth: .infinity, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [weak self] height in
-                    self?.resize(row.id, height: height)
-                })
-            let host = UIHostingController(rootView: content)
+            let host = UIHostingController(rootView: content(row))
             // The collection owns insets. A row must not gain safe-area
             // padding as its hosting view moves underneath the navigation bar.
             host.safeAreaRegions = []
@@ -135,9 +249,22 @@ struct ChatCollectionList: UIViewRepresentable {
         }
 
         private func measure(_ row: ChatCollectionRow, width: CGFloat) async -> CGFloat? {
-            guard let collection else { return nil }
-            let existing = renderers[row.id]
-            guard let renderer = makeRenderer(row) else { return nil }
+            // A row that changed (a reply growing) is updated where it is, so
+            // only what changed in it is laid out and drawn again.
+            if let host = renderers[row.id]?.host {
+                host.rootView = content(row)
+                var previous: CGFloat = -1
+                for attempt in 0..<6 {
+                    if attempt > 0 { try? await Task.sleep(for: .milliseconds(8)) }
+                    if Task.isCancelled { return nil }
+                    let height = max(1, ceil(host.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height))
+                    if height == previous { break }
+                    previous = height
+                }
+                touch(row.id)
+                return previous
+            }
+            guard let collection, let renderer = makeRenderer(row) else { return nil }
             let host = renderer.host
             host.view.frame = CGRect(x: -width * 2, y: 0, width: width, height: 1)
             host.view.isUserInteractionEnabled = false
@@ -157,11 +284,6 @@ struct ChatCollectionList: UIViewRepresentable {
             if host.view.superview === collection { host.view.removeFromSuperview() }
             host.view.isUserInteractionEnabled = true
             host.view.accessibilityElementsHidden = false
-            if let existing {
-                if result != nil { existing.host.rootView = host.rootView }
-                host.willMove(toParent: nil)
-                host.removeFromParent()
-            }
             touch(row.id)
             return result
         }
@@ -175,7 +297,7 @@ struct ChatCollectionList: UIViewRepresentable {
             guard let collection else { return }
             let visible = Set(collection.indexPathsForVisibleItems.compactMap { dataSource.itemIdentifier(for: $0) })
             for id in rendererOrder where !visible.contains(id) && prefetches[id] == nil {
-                guard renderers.count > 24 || displayed[id] == nil else { continue }
+                guard renderers.count > Self.keptRenderers || displayed[id] == nil else { continue }
                 if let renderer = renderers.removeValue(forKey: id) {
                     renderer.host.willMove(toParent: nil)
                     renderer.host.view.removeFromSuperview()
@@ -226,7 +348,7 @@ struct ChatCollectionList: UIViewRepresentable {
 
         private func apply(_ model: ChatCollectionList) {
             guard let collection, let layout = collection.collectionViewLayout as? ChatCollectionLayout else { return }
-            if applying || userScrolling { prepareAfterApply = true; return }
+            if applying || userScrolling || glide != nil { prepareAfterApply = true; return }
             let anchor = anchor()
             let requested = scrollRequest != model.scrollRequest
             let atEnd = following || (!positioned && model.ready) || requested
@@ -266,9 +388,7 @@ struct ChatCollectionList: UIViewRepresentable {
                     self.scrollRequest = model.scrollRequest
                     if requested { self.following = true; model.onFollowing(true) }
                     model.onApplied(model.firstMessageId)
-                    let pending = self.pendingSizes
-                    self.pendingSizes.removeAll()
-                    for (id, height) in pending { self.resize(id, height: height) }
+                    self.applySizes()
                     if self.prepareAfterApply {
                         self.prepareAfterApply = false
                         self.prepare()
@@ -277,18 +397,83 @@ struct ChatCollectionList: UIViewRepresentable {
             }
         }
 
+        /// A row's height came out different. All that come in one turn are
+        /// applied together: each one alone would lay the list out again.
         private func resize(_ id: String, height: CGFloat) {
-            let height = max(1, ceil(height))
-            if applying || userScrolling { pendingSizes[id] = height; return }
-            guard let collection, let row = displayed[id],
-                  let old = heights[id], abs(old.height - height) > 0.5,
-                  let layout = collection.collectionViewLayout as? ChatCollectionLayout,
-                  let path = dataSource.indexPath(for: id) else { return }
+            pendingSizes[id] = max(1, ceil(height))
+            guard !resizing else { return }
+            resizing = true
+            Task { @MainActor [weak self] in
+                self?.resizing = false
+                self?.applySizes()
+            }
+        }
+
+        private func applySizes() {
+            if applying || userScrolling || glide != nil { return }
+            guard let collection, let layout = collection.collectionViewLayout as? ChatCollectionLayout else { return }
+            let sizes = pendingSizes
+            pendingSizes.removeAll()
+            let changed = sizes.compactMap { id, height -> (Int, String, CGFloat)? in
+                guard displayed[id] != nil, let old = heights[id], abs(old.height - height) > 0.5,
+                      let path = dataSource.indexPath(for: id) else { return nil }
+                return (path.item, id, height)
+            }
+            if changed.isEmpty { return }
+            if let (_, id, height) = changed.first(where: { toggled.contains($0.1) }), !UIAccessibility.isReduceMotionEnabled {
+                for (_, other, height) in changed where other != id { pendingSizes[other] = height }
+                startGlide(id, to: height)
+                return
+            }
+            toggled.removeAll()
             let anchor = anchor()
-            heights[id] = (row.revision, max(1, ceil(height)))
-            layout.heights[path.item] = max(1, ceil(height))
+            for (index, id, height) in changed {
+                heights[id]?.height = height
+                layout.heights[index] = height
+            }
             layout.invalidateLayout()
             restore(anchor, atEnd: following)
+        }
+
+        /// Takes a row to its new height frame by frame, its top where it is:
+        /// everything below moves with it, and nothing is laid out twice.
+        private func startGlide(_ id: String, to height: CGFloat) {
+            guard let from = heights[id]?.height else { return }
+            toggled.remove(id)
+            heights[id]?.height = height
+            // The reader looks at this row now, not at the end.
+            following = false
+            glide = (id, from, height, CACurrentMediaTime())
+            let link = CADisplayLink(target: self, selector: #selector(glideStep))
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+            link.add(to: .main, forMode: .common)
+            glideLink = link
+        }
+
+        @objc private func glideStep(_ link: CADisplayLink) {
+            guard let glide, let collection, let layout = collection.collectionViewLayout as? ChatCollectionLayout,
+                  let index = dataSource.indexPath(for: glide.id)?.item, layout.heights.indices.contains(index) else { return endGlide() }
+            let time = max(0, link.targetTimestamp - glide.start)
+            let done = time >= Self.glideSpring.settlingDuration || abs(glide.to - glide.from) < 1
+            let part = done ? 1 : Self.glideSpring.value(target: 1.0, time: time)
+            layout.heights[index] = glide.from + (glide.to - glide.from) * part
+            layout.invalidateLayout()
+            collection.layoutIfNeeded()
+            let end = max(-collection.adjustedContentInset.top,
+                          collection.contentSize.height - collection.bounds.height + collection.adjustedContentInset.bottom)
+            if !userScrolling, collection.contentOffset.y > end {
+                collection.contentOffset.y = end
+                collection.layoutIfNeeded()
+            }
+            if done { endGlide() }
+        }
+
+        private func endGlide() {
+            glideLink?.invalidate()
+            glideLink = nil
+            glide = nil
+            // What waited for it.
+            if !userScrolling { scrollingEnded() }
         }
 
         func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
@@ -308,14 +493,17 @@ struct ChatCollectionList: UIViewRepresentable {
             userScrolling = false
             following = collection.contentSize.height - collection.contentOffset.y - collection.bounds.height + collection.adjustedContentInset.bottom <= 2
             model?.onFollowing(following)
-            let pending = pendingSizes
-            pendingSizes.removeAll()
-            for (id, height) in pending { resize(id, height: height) }
+            applySizes()
             if prepareAfterApply { prepareAfterApply = false; prepare() }
         }
 
         func viewportResized() {
-            if positioned, following, !applying { restore(nil, atEnd: true) }
+            guard let collection, positioned, !applying else { return }
+            // Where the end is once the keyboard went: an older position that
+            // is now past it comes back to it.
+            let end = collection.contentSize.height - collection.bounds.height + collection.adjustedContentInset.bottom
+            let past = !userScrolling && collection.contentOffset.y > max(-collection.adjustedContentInset.top, end)
+            if following || past { restore(nil, atEnd: true) }
         }
 
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
@@ -338,10 +526,11 @@ struct ChatCollectionList: UIViewRepresentable {
 
 private final class ChatCollectionView: UICollectionView {
     var widthChanged: (() -> Void)?
-    var heightChanged: (() -> Void)?
+    var viewportChanged: (() -> Void)?
     var positionsUpdated: (() -> Void)?
     private var lastWidth: CGFloat = 0
     private var lastHeight: CGFloat = 0
+    private var lastInset = UIEdgeInsets.zero
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
@@ -354,9 +543,10 @@ private final class ChatCollectionView: UICollectionView {
             lastWidth = bounds.width
             widthChanged?()
         }
-        if bounds.height != lastHeight {
+        if bounds.height != lastHeight || contentInset != lastInset {
             lastHeight = bounds.height
-            heightChanged?()
+            lastInset = contentInset
+            viewportChanged?()
         }
         positionsUpdated?()
     }

@@ -25,7 +25,14 @@ fn step(tool: &str, second: u8) -> AgentStep {
         tool: tool.into(),
         subject: None,
         at: at(second),
-        failed: false,
+        file: None,
+        id: "call".into(),
+        state: cate_model::AgentStepState::Done,
+        background: false,
+        description: None,
+        detail: None,
+        output: None,
+        ended_at: None,
     }
 }
 
@@ -46,11 +53,13 @@ fn snapshot(
         reply: rpc::PollConversation::reply(&rpc::ConversationUpdate::Snapshot {
             revision,
             snapshot: rpc::ConversationSnapshot {
+                background: Default::default(),
                 terminal: page.terminal.clone(),
                 provider: page.provider,
                 generation: page.generation,
                 state,
                 activity: None,
+                subagents: Vec::new(),
                 provider_title: None,
                 page: Some(page),
                 steps,

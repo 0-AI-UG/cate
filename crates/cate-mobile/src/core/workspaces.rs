@@ -40,6 +40,8 @@ pub(super) enum Command {
         message: Message,
         done: oneshot::Sender<Reply>,
     },
+    /// A question's asker stopped waiting.
+    Abandoned,
     /// Changes the document; true once this client took the change.
     Submit {
         batch: Batch,

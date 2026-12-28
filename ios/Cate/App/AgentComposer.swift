@@ -1,13 +1,13 @@
 // The box at the bottom of an agent chat, like a chat app's: the text, and
 // for a new agent its options in the box itself. An existing agent's box
 // shows its connected panels and context controls. `+` holds where it works
-// (a new worktree keeps it off the branch you are on) and attaches photos
-// and files: each is stored on the runtime's machine and its path goes with
-// the prompt, which every agent CLI reads the same way. `@` names a file of
-// the agent's checkout. The picker on the right picks the agent CLI that
-// runs it in a terminal; the last choice is remembered on this device.
-// While the agent works, a prompt is queued until it can take it, and with
-// nothing typed the send button is its stop button.
+// (a new worktree keeps it off the branch you are on), gives a running agent
+// a skill, and attaches photos and files: each is stored on the runtime's
+// machine and its path goes with the prompt, which every agent CLI reads the
+// same way. `@` names a file of the agent's checkout. The picker on the right
+// picks the agent CLI that runs it in a terminal; the last choice is
+// remembered on this device. While the agent works, a prompt is queued until
+// it can take it, and with nothing typed the send button is its stop button.
 
 import PhotosUI
 import SwiftUI
@@ -73,18 +73,18 @@ final class ComposerAttachments {
     /// Longest side of a photo as sent; agents read it no better larger.
     private static let maxSide: CGFloat = 2048
 
-    func addPhoto(_ image: UIImage, core: CoreHost, workspaceId: String) {
+    func addPhoto(_ image: UIImage, core: CoreHost, workspaceId: String, near: String?) {
         let scaled = Self.scaled(image)
         guard let data = scaled.jpegData(compressionQuality: 0.85) else { return }
         let name = "photo-\(UUID().uuidString.prefix(8)).jpg"
-        add(Item(name: name, thumbnail: scaled), data: data, kind: "image", core: core, workspaceId: workspaceId)
+        add(Item(name: name, thumbnail: scaled), data: data, core: core, workspaceId: workspaceId, near: near)
     }
 
-    func addFile(_ url: URL, core: CoreHost, workspaceId: String) {
+    func addFile(_ url: URL, core: CoreHost, workspaceId: String, near: String?) {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         guard let data = try? Data(contentsOf: url) else { return }
-        add(Item(name: url.lastPathComponent, thumbnail: nil), data: data, kind: "file", core: core, workspaceId: workspaceId)
+        add(Item(name: url.lastPathComponent, thumbnail: nil), data: data, core: core, workspaceId: workspaceId, near: near)
     }
 
     func remove(_ id: UUID) {
@@ -107,13 +107,14 @@ final class ComposerAttachments {
         items = []
     }
 
-    private func add(_ item: Item, data: Data, kind: String, core: CoreHost, workspaceId: String) {
+    private func add(_ item: Item, data: Data, core: CoreHost, workspaceId: String, near: String?) {
         items.append(item)
         let id = item.id
         Task {
-            let params: [String: Any] = [
-                "workspaceId": workspaceId, "name": item.name, "kind": kind, "data": data.base64EncodedString(),
+            var params: [String: Any] = [
+                "workspaceId": workspaceId, "name": item.name, "data": data.base64EncodedString(),
             ]
+            params["near"] = near
             let result = (try? await core.call("agents.attach", params, as: AttachResult.self))
                 ?? AttachResult(ok: false, path: nil, message: "It could not be stored.")
             guard let index = items.firstIndex(where: { $0.id == id }) else { return }
@@ -144,7 +145,8 @@ struct AgentComposer: View {
     let canSend: Bool
     let sending: Bool
     let workspaceId: String
-    /// Where `@` finds files: the agent's checkout, nil for the workspace root.
+    /// Where `@` finds files and attachments go: the agent's checkout, nil for
+    /// the workspace root.
     var searchRoot: String?
     let attachments: ComposerAttachments
     /// A new agent's options; nil in a running agent's chat.
@@ -162,6 +164,7 @@ struct AgentComposer: View {
     @State private var photos: [PhotosPickerItem] = []
     @State private var takingPhoto = false
     @State private var pickingFiles = false
+    @State private var pickingSkill = false
     @State private var matches: [FileMatch] = []
 
     var body: some View {
@@ -239,10 +242,13 @@ struct AgentComposer: View {
         .photosPicker(isPresented: $pickingPhotos, selection: $photos, matching: .images)
         .onChange(of: photos) { _, picked in load(picked) }
         .fileImporter(isPresented: $pickingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
-            for url in (try? result.get()) ?? [] { attachments.addFile(url, core: core, workspaceId: workspaceId) }
+            for url in (try? result.get()) ?? [] { attachments.addFile(url, core: core, workspaceId: workspaceId, near: searchRoot) }
+        }
+        .sheet(isPresented: $pickingSkill) {
+            if let panel { SkillPicker(workspaceId: workspaceId, target: .agent(panelId: panel.id)) }
         }
         .fullScreenCover(isPresented: $takingPhoto) {
-            CameraPicker { attachments.addPhoto($0, core: core, workspaceId: workspaceId) }
+            CameraPicker { attachments.addPhoto($0, core: core, workspaceId: workspaceId, near: searchRoot) }
                 .ignoresSafeArea()
         }
     }
@@ -255,6 +261,9 @@ struct AgentComposer: View {
                     Button("Take Photo", systemImage: "camera") { takingPhoto = true }
                 }
                 Button("Files", systemImage: "folder") { pickingFiles = true }
+            }
+            if panel != nil {
+                Button("Skills", systemImage: "puzzlepiece.extension") { pickingSkill = true }
             }
             if let worktree {
                 Toggle(isOn: worktree) {
@@ -278,7 +287,7 @@ struct AgentComposer: View {
         for item in picked {
             Task {
                 guard let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) else { return }
-                attachments.addPhoto(image, core: core, workspaceId: workspaceId)
+                attachments.addPhoto(image, core: core, workspaceId: workspaceId, near: searchRoot)
             }
         }
     }

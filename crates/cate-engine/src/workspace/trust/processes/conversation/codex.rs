@@ -3,6 +3,7 @@ use super::{
     RpcError, SCAN_BYTES, Source, TranscriptProof, codex_session_header, error, normalize_title,
     prior_record, window_bounds,
 };
+use crate::agent_usage::opencode_database as database;
 use serde::Deserialize;
 use std::{
     io,
@@ -371,6 +372,78 @@ fn configured_home(plan: &ReadPlan) -> Option<&Path> {
     .then_some(home)
 }
 
+/// A thread this session started.
+pub(super) struct Child {
+    pub(super) id: String,
+    pub(super) title: String,
+    pub(super) kind: Option<String>,
+    pub(super) started_at: String,
+    /// Relative to the sessions folder.
+    pub(super) rollout: PathBuf,
+}
+
+/// The threads this one started, from Codex's thread index. One whose rollout
+/// is not among its sessions says nothing and is left out.
+pub(super) fn subagents(plan: &ReadPlan) -> Result<Vec<Child>, RpcError> {
+    const STATE: &str = "state_5.sqlite";
+    let Some(home) = configured_home(plan) else {
+        return Ok(Vec::new());
+    };
+    let Ok(directory) = ConfinedDirectory::open(home) else {
+        return Ok(Vec::new());
+    };
+    let file = Path::new(STATE);
+    if directory.append_stamp(file).is_err() {
+        return Ok(Vec::new());
+    }
+    let initial = database::stamp(&directory, file)?;
+    let checkpointed = database::checkpointed(&directory, file, initial)?;
+    let db = database::connect(&home.join(file), checkpointed).map_err(database::query_error)?;
+    let query = || -> rusqlite::Result<Vec<Child>> {
+        let mut statement = db.prepare(
+            "SELECT t.id, substr(t.rollout_path, 1, 4096), t.created_at,
+                    substr(t.title, 1, 400), substr(t.agent_nickname, 1, 400),
+                    substr(t.agent_role, 1, 400)
+             FROM thread_spawn_edges e JOIN threads t ON t.id = e.child_thread_id
+             WHERE e.parent_thread_id = ?1 ORDER BY t.created_at DESC, t.id DESC LIMIT ?2",
+        )?;
+        let limit = cate_model::MAX_SUBAGENTS as i64;
+        let mut rows = statement.query(rusqlite::params![plan.source.session, limit])?;
+        let mut children = Vec::new();
+        while let Some(row) = rows.next()? {
+            let text = |column: usize| {
+                row.get::<_, Option<String>>(column)
+                    .map(Option::unwrap_or_default)
+            };
+            let path = text(1)?;
+            let Ok(rollout) = Path::new(&path).strip_prefix(&plan.root) else {
+                continue;
+            };
+            // Seconds in some versions, milliseconds in others.
+            let created = row.get::<_, i64>(2).unwrap_or_default() as f64;
+            let created = if created < 1e12 {
+                created * 1e3
+            } else {
+                created
+            };
+            let role = text(5)?;
+            let mut title = text(3)?;
+            if title.trim().is_empty() {
+                title = text(4)?;
+            }
+            children.push(Child {
+                id: row.get(0)?,
+                title,
+                kind: (!role.is_empty()).then_some(role),
+                started_at: super::stream::utc_millis(created).unwrap_or_default(),
+                rollout: rollout.to_owned(),
+            });
+        }
+        Ok(children)
+    };
+    query().map_err(database::query_error)
+}
+
 pub(super) struct TitleIndex {
     home: ConfinedDirectory,
     pub(super) stamp: ConfinedAppendStamp,
@@ -655,6 +728,7 @@ mod tests {
             provider: AgentProvider::Codex,
             root,
             workspace,
+            parent: None,
             generation: 1,
             source,
             cursor_key: [0; 32],

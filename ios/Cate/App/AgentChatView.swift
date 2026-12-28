@@ -28,6 +28,7 @@ struct NewAgentRoute: Hashable {
 struct AgentChatView: View {
     @Environment(CoreHost.self) private var core
     @Environment(Notifier.self) private var notifier
+    @Environment(\.navigate) private var navigate
     let workspaceId: String
     /// Where a new agent's panel goes; nil for the dock.
     let placement: Placement?
@@ -97,7 +98,7 @@ struct AgentChatView: View {
             .onDisappear { unwatch() }
             // A link in a reply opens where the core says, never by itself.
             .environment(\.openURL, OpenURLAction { url in
-                core.openMarkdownLink(url.absoluteString, workspaceId: workspaceId, panelId: panelId)
+                core.openMarkdownLink(url.absoluteString, workspaceId: workspaceId, panelId: panelId) { navigate($0) }
                 return .handled
             })
     }
@@ -175,18 +176,19 @@ struct AgentChatView: View {
     private func tail(_ workspace: Workspace?, _ agent: Agent?, _ panel: Panel?) -> TailContent? {
         let connected = workspace?.connection.usable == true
         // A new chat's agent starting.
-        guard panelId != nil else { return sending ? .waiting : nil }
+        guard panelId != nil else { return sending ? .waiting("Starting") : nil }
+        // Asking the person: the card under the chat says it, nothing runs.
+        if connected, agent?.needsYou == true { return nil }
         if connected, let turn = conversation?.turn, alive(agent) {
             if interrupting { return .stopping }
-            if let step = turn.step {
-                return .step([step.tool, step.subject].compactMap(\.self).joined(separator: " · "))
-            }
-            return .waiting
+            return conversation?.now.map(TailContent.init) ?? .waiting(turn.state == "starting" ? "Starting" : "Thinking")
         }
-        if connected, sending { return .waiting }
+        if connected, sending { return .waiting("Sending") }
         // Started here and not heard from yet: it is on its way.
-        if connected, startedAt != nil, conversation?.loaded != true { return .waiting }
-        return note(workspace, agent, panel).map { .note($0) }
+        if connected, startedAt != nil, conversation?.loaded != true { return .waiting("Starting") }
+        let gone = note(workspace, agent, panel)
+        if connected, let now = conversation?.now, conversation?.turn == nil, !now.busy || gone == nil { return TailContent(now) }
+        return gone.map { .note($0) }
     }
 
     /// The agent can still answer: it is there, or one started here has
@@ -395,26 +397,32 @@ private struct ConversationList: View {
 
     var body: some View {
         let items = conversation?.items ?? []
-        ChatCollectionList(
-            rows: rows(items), firstMessageId: items.first?.id,
-            ready: conversation?.loaded == true && !items.isEmpty,
-            scrollRequest: scrollRequest,
-            onFollowing: { end in
-                following = end
-                if end { unseen = false }
-            },
-            onApplied: { first in
-                if let from = earlierFrom, first != from {
-                    earlierFrom = nil
-                    #if DEBUG
-                    if conversation?.panelId == "scroll-fixture" {
-                        Task { await ChatScrollProbe.shared.finish(count: items.count) }
+        GeometryReader { proxy in
+            ChatCollectionList(
+                rows: rows(items), firstMessageId: items.first?.id,
+                ready: conversation?.loaded == true && !items.isEmpty,
+                scrollRequest: scrollRequest,
+                insets: proxy.safeAreaInsets,
+                heightsKey: conversation.map { [workspaceId, $0.panelId, $0.subagentId ?? ""].joined(separator: "\u{0}") },
+                onFollowing: { end in
+                    following = end
+                    if end { unseen = false }
+                },
+                onApplied: { first in
+                    if let from = earlierFrom, first != from {
+                        earlierFrom = nil
+                        #if DEBUG
+                        if conversation?.panelId == "scroll-fixture" {
+                            Task { await ChatScrollProbe.shared.finish(count: items.count) }
+                        }
+                        #endif
                     }
-                    #endif
-                }
-            },
-            onPositions: positionProbe
-        )
+                },
+                onPositions: positionProbe
+            )
+            .ignoresSafeArea()
+            .overlay { ChatEdgeFades(insets: proxy.safeAreaInsets) }
+        }
         .id(conversation?.generation ?? 0)
         .onChange(of: conversation?.generation) { _, _ in
             following = true
@@ -452,8 +460,25 @@ private struct ConversationList: View {
             })
         }
         for item in items {
-            let revision = MessageRevision(kind: item.kind.rawValue, text: item.text, sent: item.sent, ghost: item.ghost, steps: item.steps)
-            rows.append(row(item.id, revision: revision) { ItemRow(item: item) })
+            let revision = MessageRevision(kind: item.kind.rawValue, text: item.text, sent: item.sent, ghost: item.ghost, steps: item.steps,
+                                           files: item.files, subagents: item.subagents)
+            guard item.kind == .reply else {
+                rows.append(row(item.id, revision: revision) { ItemRow(item: item) })
+                continue
+            }
+            // A reply's blocks are rows of their own: a long one comes into
+            // view a paragraph at a time, not whole in one frame, and one that
+            // grows changes its last row alone. The first keeps the item's id.
+            for (index, block) in item.blocks.enumerated() {
+                rows.append(row(index == 0 ? item.id : "\(item.id)#\(index)", revision: block) {
+                    MarkdownBlock(text: block, selectable: false).equatable().contextMenu { CopyButton(item: item) }
+                })
+            }
+            if !item.files.isEmpty {
+                rows.append(row(item.blocks.isEmpty ? item.id : "\(item.id)#files", revision: item.files) {
+                    ChatFiles(ids: item.files, imageSide: 220)
+                })
+            }
         }
         let queued = conversation?.queued ?? []
         let failed = conversation?.failed ?? []
@@ -489,8 +514,14 @@ private struct ConversationList: View {
         ChatCollectionRow(id: id,
                           revision: RowRevision(value: revision, dynamicType: dynamicType, colorScheme: colorScheme, palette: palette),
                           content: AnyView(content().environment(core).environment(\.openURL, openURL)
+                            .environment(\.navigate, navigate).environment(\.chatSource, source)
                             .environment(\.dynamicTypeSize, dynamicType).environment(\.colorScheme, colorScheme)
                             .environment(\.palette, palette).tint(palette.accent)))
+    }
+
+    /// Where the rows' images and subagents come from.
+    private var source: ChatSource? {
+        conversation.map { ChatSource(workspaceId: workspaceId, panelId: $0.panelId, subagentId: $0.subagentId) }
     }
 
     private var positionProbe: (([String: CGRect]) -> Void)? {
@@ -508,6 +539,8 @@ private struct ConversationList: View {
         let sent: Bool
         let ghost: Bool
         let steps: [AgentStep]
+        let files: [String]
+        let subagents: [Subagent]
     }
 
     /// What a row draws with: a change redraws it. The palette counts in
@@ -546,6 +579,34 @@ private struct ConversationList: View {
     }
 }
 
+/// Messages fade into the background under the header and the composer, so
+/// the title stays readable and the glass still shows what scrolls behind it.
+private struct ChatEdgeFades: View {
+    @Environment(\.palette) private var palette
+    /// What the header and the composer (with the keyboard) cover.
+    let insets: EdgeInsets
+
+    private static let reach = HeaderFade.reach
+    /// The bottom fade's length; below it, behind the keyboard, is solid.
+    private static let bottomRamp: CGFloat = 130
+
+    var body: some View {
+        let background = palette.background
+        VStack(spacing: 0) {
+            HeaderFade(color: background, height: insets.top)
+            Spacer(minLength: 0)
+            VStack(spacing: 0) {
+                LinearGradient(colors: [background.opacity(0), background.opacity(0.96)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: min(Self.bottomRamp, insets.bottom + Self.reach))
+                background.opacity(0.96)
+            }
+            .frame(height: insets.bottom + Self.reach)
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
 
 #if DEBUG
 /// Keep the fixture on the exact production list, including pagination.
@@ -555,11 +616,48 @@ struct AgentChatScrollFixtureList: View {
     let attachments: ComposerAttachments
 
     var body: some View {
-        ConversationList(conversation: conversation, starting: nil, tail: nil, startFailure: nil,
+        ConversationList(conversation: conversation, starting: nil, tail: conversation.now.map(TailContent.init), startFailure: nil,
                          attention: nil, workspaceId: "scroll-fixture", input: input, attachments: attachments)
     }
 }
 #endif
+
+/// The chat of an agent the panel's agent started, to follow; it takes no
+/// prompts of its own.
+struct SubagentChatView: View {
+    @Environment(CoreHost.self) private var core
+    @Environment(\.navigate) private var navigate
+    let route: SubagentRoute
+    @State private var conversation: AgentConversation
+    @State private var input = ChatInput()
+    @State private var attachments = ComposerAttachments()
+
+    init(route: SubagentRoute) {
+        self.route = route
+        _conversation = State(initialValue: AgentConversation(panelId: route.panelId, subagentId: route.subagent.id))
+    }
+
+    var body: some View {
+        let loading = !conversation.loaded && conversation.items.isEmpty
+        ConversationList(conversation: conversation, starting: nil, tail: conversation.now.map(TailContent.init), startFailure: nil,
+                         attention: nil, workspaceId: route.workspaceId, input: input, attachments: attachments)
+            .overlay { DelayedSpinner(active: loading) }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(.theme(\.background))
+            .navigationTitle(route.subagent.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    ChatTitle(title: route.subagent.title, subtitle: route.subagent.kind ?? "Subagent", working: conversation.working)
+                }
+            }
+            .task { await conversation.run(core, workspaceId: route.workspaceId, pending: nil) }
+            .environment(\.openURL, OpenURLAction { url in
+                core.openMarkdownLink(url.absoluteString, workspaceId: route.workspaceId, panelId: route.panelId) { navigate($0) }
+                return .handled
+            })
+    }
+}
 
 /// An empty chat: what to ask, and a few prompts to start from.
 private struct NewChatPrompt: View {
@@ -649,9 +747,8 @@ private struct AttentionCard: View {
     }
 }
 
-/// An item: the person's prompts in a bubble on the right, the agent's
-/// replies as Markdown across the screen, a turn's steps. Reads
-/// its item, so a growing reply redraws only its own row. Your own prompts
+/// An item that is one row: the person's prompts in a bubble on the right, a
+/// turn's steps, its subagents. Your own prompts
 /// show at once: they were on screen already, as sent. Long press copies a
 /// message.
 private struct ItemRow: View {
@@ -660,15 +757,25 @@ private struct ItemRow: View {
     var body: some View {
         switch item.kind {
         case .prompt:
-            UserBubble(text: item.text).contextMenu { copy }
+            VStack(alignment: .trailing, spacing: 6) {
+                ChatFiles(ids: item.files, imageSide: 160, trailing: true)
+                if !item.text.isEmpty { UserBubble(text: item.text).contextMenu { CopyButton(item: item) } }
+            }
         case .reply:
-            MarkdownText(text: item.text, selectable: false).equatable().contextMenu { copy }
+            EmptyView() // Rows of its own (`ConversationList.rows`).
         case .steps:
             AgentStepsRow(item: item)
+        case .subagents:
+            SubagentsRow(subagents: item.subagents)
         }
     }
+}
 
-    private var copy: some View {
+/// Copies the whole message.
+private struct CopyButton: View {
+    let item: AgentConversation.Item
+
+    var body: some View {
         Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = item.text }
     }
 }

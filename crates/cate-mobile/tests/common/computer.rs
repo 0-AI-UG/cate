@@ -133,7 +133,9 @@ impl Computer {
                 if home.is_dir() {
                     command
                         .args(["--shell", "/bin/sh", "--shell-home"])
-                        .arg(&home);
+                        .arg(&home)
+                        // Where Git is, as a login shell would have it.
+                        .args(["--shell-env", "PATH=/usr/bin:/bin"]);
                 }
                 if agents.is_file() {
                     command.arg("--agent-profiles").arg(&agents);

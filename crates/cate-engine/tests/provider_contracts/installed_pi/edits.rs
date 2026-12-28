@@ -167,7 +167,13 @@ async fn verify_native_edit(edit_succeeds: bool) {
     let mut steps: Vec<_> = snapshot
         .steps
         .iter()
-        .map(|step| (step.tool.as_str(), step.subject.as_deref(), step.failed))
+        .map(|step| {
+            (
+                step.tool.as_str(),
+                step.subject.as_deref(),
+                step.state == cate_model::AgentStepState::Failed,
+            )
+        })
         .collect();
     steps.sort_unstable();
     assert_eq!(steps, expected);

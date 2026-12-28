@@ -227,7 +227,7 @@ fn opencode_tool_parts_become_conversation_steps() {
         "",
     );
     assert_eq!(steps.len(), 1);
-    assert_eq!(steps[0].tool, "grep");
+    assert_eq!(steps[0].tool, "Search");
     assert_eq!(steps[0].subject.as_deref(), Some("fn main"));
 }
 
@@ -268,6 +268,6 @@ fn pi_tool_executions_become_conversation_steps() {
         "sessions",
     );
     assert_eq!(steps.len(), 1);
-    assert_eq!(steps[0].tool, "read");
+    assert_eq!(steps[0].tool, "Read");
     assert_eq!(steps[0].subject.as_deref(), Some("Cargo.toml"));
 }

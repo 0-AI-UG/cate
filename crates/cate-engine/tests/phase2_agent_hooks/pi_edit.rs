@@ -140,7 +140,7 @@ async fn a_failed_pi_edit_is_a_failed_step_but_never_enters_persistent_history()
         };
         assert_eq!(failed.tool, "Edit");
         assert_eq!(failed.subject.as_deref(), Some("a.txt"));
-        assert!(failed.failed);
+        assert_eq!(failed.state, cate_model::AgentStepState::Failed);
         assert!(peer.request::<agent::EditHistory>(&request).await.records.is_empty());
         assert_eq!(fs::read(workspace.join("a.txt")).unwrap(), b"old\n");
 
@@ -150,7 +150,8 @@ async fn a_failed_pi_edit_is_a_failed_step_but_never_enters_persistent_history()
         feed.apply(success).unwrap();
         let steps = &feed.snapshot().unwrap().steps;
         assert_eq!(steps.len(), 2);
-        assert!(steps[0].failed && !steps[1].failed);
+        use cate_model::AgentStepState::{Done, Failed};
+        assert_eq!([steps[0].state, steps[1].state], [Failed, Done]);
         let history = peer.request::<agent::EditHistory>(&request).await;
         let [record] = history.records.as_slice() else {
             panic!("expected only the successfully applied Pi edit: {:?}", history.records);

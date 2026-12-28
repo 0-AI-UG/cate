@@ -21,6 +21,8 @@ crate::rpc::methods! {
     ChangeTerminalPrompt, CHANGE_TERMINAL_PROMPT, "agent.changeTerminalPrompt", TerminalPromptChange => TerminalPromptQueue, Workspace, 5000;
     Interrupt, INTERRUPT, "agent.interrupt", crate::external_api::TerminalResource => (), Workspace, 5000;
     Conversation, CONVERSATION, "agent.conversation", ConversationRequest => ConversationPage, Workspace, 5000;
+    SubagentConversation, SUBAGENT_CONVERSATION, "agent.subagentConversation", SubagentConversationRequest => ConversationPage, Workspace, 5000;
+    Openable, OPENABLE, "agent.openable", OpenableRequest => String, Workspace, 30000;
     PollConversation, POLL_CONVERSATION, "agent.pollConversation", ConversationPoll => ConversationUpdate, Workspace, 30000;
     LiveUsage, LIVE_USAGE, "agent.liveUsage", TerminalResource => LiveUsageSnapshot, Workspace, 5000;
     HistoricalUsage, HISTORICAL_USAGE, "agent.historicalUsage", HistoricalUsageRequest => HistoricalUsageReply, Workspace, 10000;
@@ -30,6 +32,73 @@ crate::rpc::methods! {
     ReadEditDiff, READ_EDIT_DIFF, "agent.editDiff", EditDiffRequest => EditDiff, Workspace, 5000;
     ReviewPrompt, REVIEW_PROMPT, "agent.reviewPrompt", ReviewPromptRequest => String, Workspace, 5000;
     PreviewContext, PREVIEW_CONTEXT, "agent.previewContext", ContextPreviewRequest => ContextPreview, Workspace, 5000;
+    Types, TYPES, "agent.types", () => Vec<crate::external_api::AgentType>, Workspace, 90000;
+    Start, START, "agent.start", StartRequest => cate_model::PanelId, Workspace, 90000;
+    Attach, ATTACH, "agent.attach", AttachRequest => crate::BulkHandle, Workspace, 5000;
+    CommitAttach, COMMIT_ATTACH, "agent.commitAttach", crate::BulkHandle => String, Workspace, 10000;
+}
+
+/// The most bytes of one file sent to go with a prompt.
+pub const MAX_ATTACHMENT_BYTES: u64 = 20 * 1024 * 1024;
+
+/// Starts an agent CLI on a prompt in a new terminal panel a client places.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StartRequest {
+    pub provider: AgentProvider,
+    pub prompt: String,
+    /// Files that go with it; the prompt may then be empty.
+    #[serde(default)]
+    pub files: Vec<String>,
+    /// Run it in a new worktree of this name from HEAD.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_worktree: Option<String>,
+    /// The colors its screen starts with.
+    pub palette: crate::terminal_rpc::LaunchPalette,
+    /// Creates its terminal panel, with whatever makes room for it.
+    pub placement: cate_model::Batch,
+}
+
+impl StartRequest {
+    pub fn valid(&self) -> bool {
+        let prompt = if self.files.is_empty() {
+            &self.prompt
+        } else {
+            prompt_text_with_files(&self.prompt)
+        };
+        valid_prompt_text(prompt)
+            && self.prompt.len() <= crate::external_api::MAX_AGENT_START_PROMPT_BYTES
+            && (self.files.is_empty() || valid_prompt_files(&self.files))
+            && self.new_worktree.as_ref().is_none_or(|name| {
+                !name.trim().is_empty()
+                    && name.len() <= crate::repository_rpc::MAX_WORKTREE_NAME_BYTES
+            })
+    }
+}
+
+/// A file a client sends for a prompt. It is stored in the workspace's data.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AttachRequest {
+    /// Sending it again with the same number stores it once.
+    pub operation: u64,
+    /// Only its last part is kept.
+    pub name: String,
+    /// The agent's checkout, or a folder in it; none for the workspace
+    /// folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub near: Option<String>,
+    pub length: u64,
+    pub sha256: [u8; 32],
+}
+
+impl AttachRequest {
+    pub fn valid(&self) -> bool {
+        self.operation != 0
+            && self.name.len() <= 1024
+            && self.near.as_ref().is_none_or(|near| near.len() <= 4096)
+            && self.length <= MAX_ATTACHMENT_BYTES
+    }
 }
 
 /// The panel whose relation context to preview.
@@ -207,6 +276,9 @@ pub struct QueuedPrompt {
     pub text: String,
     pub state: PromptState,
     pub files: u8,
+    /// Where those files are, to take the prompt back with them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paths: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

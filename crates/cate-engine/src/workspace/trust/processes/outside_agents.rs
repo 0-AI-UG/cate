@@ -174,6 +174,8 @@ impl Processes {
                 moved: None,
                 typed: None,
                 folder_of: None,
+                files: Default::default(),
+                nested: Default::default(),
             });
         }
     }
