@@ -248,6 +248,7 @@ pub(super) struct BrowserPages {
     behind: Vec<Behind>,
     /// Pages an agent works on go on out of sight until then.
     automated: BTreeMap<(PanelId, u64), Instant>,
+    release: idle::Release,
     generation: u64,
     /// The page operation the running job performs.
     driving: Option<u64>,
@@ -346,6 +347,7 @@ pub(super) enum JobOutcome {
         Vec<(u64, BrowserDownloadFile)>,
     ),
     Hidden,
+    Released,
     /// The title of a tab behind others.
     Title(BrowserCanvasDemand, Option<String>),
     Retired,
@@ -1866,6 +1868,7 @@ impl BrowserPages {
             .hide_job(&active)
             .or_else(|| self.downloads_job())
             .or_else(|| self.title_job())
+            .or_else(|| self.release_job(connection))
         {
             self.job = Some(job);
             return;
@@ -1968,6 +1971,7 @@ impl BrowserPages {
                 .filter_map(|work| work.refresh.next_draw())
                 .chain(self.automated.values().copied())
                 .chain(self.held.iter().map(|(_, until)| *until))
+                .chain(self.host.is_some().then_some(self.release.due))
                 .min()
         } else {
             None
@@ -2259,6 +2263,7 @@ impl BrowserPages {
                         | JobOutcome::Key(..)
                         | JobOutcome::Mouse(..)
                         | JobOutcome::Hidden
+                        | JobOutcome::Released
                         | JobOutcome::Retired,
                     ) => {}
                 }
@@ -2637,6 +2642,7 @@ mod phase2_surface_registry;
 pub(super) use kept_pages::KeptPages;
 mod driven;
 mod driven_press;
+mod idle;
 mod kept_pages;
 mod login_form;
 mod semantic;

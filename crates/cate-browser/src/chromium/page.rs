@@ -83,6 +83,8 @@ pub(super) struct Page {
     requests: RefCell<requests::Requests>,
     log: RefCell<log::PageLog>,
     frames: RefCell<frames::Frames>,
+    /// The page's running audio contexts.
+    sounding: RefCell<std::collections::HashSet<String>>,
     devtools: RefCell<devtools::DevTools>,
     logins: RefCell<logins::Logins>,
     keys: RefCell<input::Keys>,
@@ -194,6 +196,7 @@ pub(super) fn page(key: u64) -> Rc<Page> {
                     requests: RefCell::default(),
                     log: RefCell::default(),
                     frames: RefCell::default(),
+                    sounding: RefCell::default(),
                     devtools: RefCell::default(),
                     logins: RefCell::default(),
                     keys: RefCell::default(),

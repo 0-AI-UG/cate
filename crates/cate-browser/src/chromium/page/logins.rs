@@ -251,6 +251,22 @@ impl Page {
                     self.logins.borrow_mut().parents.remove(frame);
                 }
             }
+            "WebAudio.contextCreated" | "WebAudio.contextChanged" => {
+                let context = &params["context"];
+                if let Some(id) = context["contextId"].as_str() {
+                    let mut sounding = self.sounding.borrow_mut();
+                    if context["contextState"] == "running" {
+                        sounding.insert(id.to_owned());
+                    } else {
+                        sounding.remove(id);
+                    }
+                }
+            }
+            "WebAudio.contextWillBeDestroyed" => {
+                if let Some(id) = params["contextId"].as_str() {
+                    self.sounding.borrow_mut().remove(id);
+                }
+            }
             _ if method.starts_with("Network.") => {
                 self.log
                     .borrow_mut()

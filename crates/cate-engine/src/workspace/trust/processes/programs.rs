@@ -99,7 +99,7 @@ fn started_name(pid: u32) -> Option<String> {
 /// The executable name of process `pid`, as `ps -o comm=` names it.
 pub(super) fn program_name(pid: u32) -> Option<String> {
     #[cfg(target_os = "linux")]
-    let raw = std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
+    let raw = linux_name(pid)?;
     #[cfg(not(target_os = "linux"))]
     let raw = {
         let output = std::process::Command::new("/bin/ps")
@@ -168,10 +168,24 @@ pub(super) fn at_prompt(pid: u32, shell: u32) -> bool {
                 && inspect(shell, true).is_none_or(|(_, own)| own != arguments))
 }
 
+/// `comm`, except where a runtime such as Node labels its main thread there:
+/// then, as Electron, the launcher's `argv[0]` names the program.
+#[cfg(target_os = "linux")]
+fn linux_name(pid: u32) -> Option<String> {
+    let name = std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
+    if name.trim() != "MainThread" {
+        return Some(name);
+    }
+    let cmdline = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+    let first = cmdline.split(|byte| *byte == 0).next().unwrap_or_default();
+    let launcher = std::path::Path::new(std::str::from_utf8(first).unwrap_or_default()).file_name();
+    Some(launcher.map_or(name, |launcher| launcher.to_string_lossy().into_owned()))
+}
+
 /// The name of `pid`, and its arguments when asked for.
 #[cfg(target_os = "linux")]
 fn inspect(pid: u32, arguments: bool) -> Option<(String, Vec<String>)> {
-    let name = std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
+    let name = linux_name(pid)?;
     let arguments = if arguments {
         std::fs::read(format!("/proc/{pid}/cmdline"))
             .ok()?

@@ -70,6 +70,10 @@ impl Public {
             |root, _| {
                 let secure = certificates::untrusted(&root.join("certificates"));
                 let web = web.insert(Web::serve(secure, site));
+                // A scenario that releases idle pages does not wait minutes.
+                if name == "public-idle" {
+                    fs::write(root.join("page-idle-ms"), "1500").unwrap();
+                }
                 let Some(names) = names else { return };
                 let mut network = json!({ "names": {}, "listeners": {} });
                 for (at, name) in names.iter().enumerate() {

@@ -101,6 +101,8 @@ pub const POINTER_PAGE: u8 = 33;
 /// `MAX_PAGE_CONSOLE_MESSAGES` of each that the page kept since it started.
 /// The clear flags forget them after the reply. Part of the page controls
 /// level.
+/// The reply also has `keep`, true while the page loads, downloads, sounds or
+/// belongs to a popup.
 pub const PAGE_CONTROL: u8 = 34;
 /// Web navigation, an accept byte (1 OK, 0 Cancel), a big-endian u32 length
 /// and the UTF-8 prompt answer (length `u32::MAX` keeps the default).

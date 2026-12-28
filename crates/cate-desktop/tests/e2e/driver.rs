@@ -606,6 +606,9 @@ fn start_desktop(program: &Path, root: &Path, trusted: bool) -> (DriverClient, C
     if let Ok(service) = fs::read_to_string(root.join("connect-service")) {
         launch.env("CATE_CONNECT_SERVICE", service);
     }
+    if let Ok(idle) = fs::read_to_string(root.join("page-idle-ms")) {
+        launch.env("CATE_E2E_PAGE_IDLE_MS", idle);
+    }
     if trusted {
         launch.env("CATE_DESKTOP_DEV_TRUST", "1");
     }
