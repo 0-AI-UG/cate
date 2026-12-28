@@ -161,11 +161,23 @@ fn warning_key(warning: WorkspaceWarning) -> &'static str {
         WorkspaceWarning::DocumentOfOtherFormat { .. } => "document-format",
         WorkspaceWarning::DocumentPersistenceBlocked { .. } => "document-persistence",
         WorkspaceWarning::SettingsQuarantined => "settings-quarantined",
+        WorkspaceWarning::DraftsQuarantined => "drafts-quarantined",
         WorkspaceWarning::AgentNotMoved { .. } => "agent-not-moved",
     }
 }
 
 fn warning_alert(warning: WorkspaceWarning, reset: Option<&ResetFile>) -> Alert {
+    if let Some(ResetFile { kept, .. }) = reset
+        && warning == WorkspaceWarning::DraftsQuarantined
+    {
+        return Alert {
+            target: AlertTarget::Warning(warning),
+            title: "Unsaved changes could not be read".into(),
+            body: format!(
+                "The workspace opened without its unsaved files. They were kept as {kept}."
+            ),
+        };
+    }
     if let Some(ResetFile { file, kept, .. }) = reset {
         return Alert {
             target: AlertTarget::Warning(warning),
@@ -200,6 +212,10 @@ fn warning_alert(warning: WorkspaceWarning, reset: Option<&ResetFile>) -> Alert 
         WorkspaceWarning::SettingsQuarantined => (
             "Workspace settings quarantined",
             "Cate preserved the unreadable workspace settings. Cate API access stays off until the settings file is valid again.",
+        ),
+        WorkspaceWarning::DraftsQuarantined => (
+            "Unsaved changes could not be read",
+            "The workspace opened without its unsaved files. Your saved files are not touched.",
         ),
         WorkspaceWarning::AgentNotMoved { provider } => {
             kept = format!(

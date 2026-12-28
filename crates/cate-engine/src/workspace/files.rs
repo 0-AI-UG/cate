@@ -48,6 +48,18 @@ impl FileOwner {
         .map_err(io::Error::other)?
     }
 
+    /// What a workspace tells a person whose stored drafts it could not read.
+    pub(crate) fn tell(&self, warnings: &crate::workspace_notifications::WorkspaceNotifications) {
+        let Some(lost) = self.texts.lost_drafts() else {
+            return;
+        };
+        let warning = cate_protocol::notification_rpc::WorkspaceWarning::DraftsQuarantined;
+        match &lost.kept {
+            Some(kept) => warnings.publish_reset(warning, "text-buffers.json", kept),
+            None => warnings.publish(warning),
+        }
+    }
+
     pub(crate) fn text_buffers(&self) -> crate::TextBuffers {
         self.texts.handle()
     }

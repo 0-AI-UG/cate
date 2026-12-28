@@ -108,6 +108,7 @@ impl Workspace {
                 .open_presence()
                 .map_err(io::Error::other)?;
             let files = crate::workspace::FileOwner::open(document.endpoint.clone(), text).await?;
+            files.tell(&document.notifications);
             // Alone in its process, the workspace's directory is the
             // computer's.
             let settings = match machine_settings {
