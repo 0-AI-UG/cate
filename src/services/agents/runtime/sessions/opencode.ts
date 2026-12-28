@@ -131,7 +131,8 @@ async function conversation({ session, homeDir }: AgentSessionContext): Promise<
         const role = parseJson(row.data)?.role
         if (role !== 'user' && role !== 'assistant') continue
         const parts = partsByMessage.get(row.id) ?? []
-        const text = textFromParts(parts)
+        // It keeps the line breaks around a prompt, which the other CLIs drop.
+        const text = role === 'user' ? textFromParts(parts).trim() : textFromParts(parts)
         const images = imagesFromParts(parts)
         if (!text.trim() && !images.length) continue
         const createdAt = isoTimestamp(row.time_created)
@@ -153,7 +154,7 @@ async function conversation({ session, homeDir }: AgentSessionContext): Promise<
       if (row.type !== 'user' && row.type !== 'assistant') continue
       const data = parseJson(row.data)
       if (!data) continue
-      const text = textFromSessionMessage(data)
+      const text = row.type === 'user' ? textFromSessionMessage(data).trim() : textFromSessionMessage(data)
       if (!text.trim()) continue
       const createdAt = isoTimestamp(row.time_created)
       messages.push({ role: row.type, text, ...(createdAt ? { createdAt } : {}) })

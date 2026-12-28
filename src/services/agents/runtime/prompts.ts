@@ -26,6 +26,8 @@ export interface AgentPromptsDeps {
   retryMs?: number
   /** Tests: how long a turn may go on after its question was dismissed. */
   dismissedMs?: number
+  /** Tests: how old a turn must be to be interrupted. */
+  beganMs?: number
 }
 
 export interface AgentPrompts {
@@ -47,6 +49,9 @@ export interface AgentPrompts {
 const RETRY_MS = 1_000
 /** An interrupt at a question can end the question alone (Pi's extensions). */
 const DISMISSED_MS = 1_500
+/** A CLI says that a turn starts before it runs it: Claude takes an interrupt
+ *  in between without ever saying that the turn ended. */
+const BEGAN_MS = 1_000
 
 export function createAgentPrompts(deps: AgentPromptsDeps): AgentPrompts {
   const { panels, terminals } = deps
@@ -57,6 +62,8 @@ export function createAgentPrompts(deps: AgentPromptsDeps): AgentPrompts {
   /** The prompt each panel's agent was last interrupted for: once for each, as
    *  a second Ctrl-C or Esc at the CLI's prompt quits it or opens a menu. */
   const interruptedFor = new Map<string, string>()
+  /** When each panel's agent went to work. */
+  const beganAt = new Map<string, number>()
   const later = (run: () => void, ms: number): void => {
     const timer = setTimeout(() => { retries.delete(timer); run() }, ms)
     timer.unref?.()
@@ -91,6 +98,8 @@ export function createAgentPrompts(deps: AgentPromptsDeps): AgentPrompts {
   const interruptFor = (panelId: string, promptId: string): void => {
     const stops = terminals.interruptible(panelId)
     if (!stops) return
+    const young = (beganAt.get(panelId) ?? 0) + (deps.beganMs ?? BEGAN_MS) - Date.now()
+    if (young > 0) { later(() => flush(panelId), young); return }
     interruptedFor.set(panelId, promptId)
     // One that does not stop ends its turn by itself: the prompt goes then.
     void terminals.interrupt(panelId).catch(() => {})
@@ -103,7 +112,11 @@ export function createAgentPrompts(deps: AgentPromptsDeps): AgentPrompts {
   const deliver = async (panelId: string, prompt: AgentPrompt): Promise<void> => {
     const { id, text, attachments } = prompt
     replace(panelId, id, { ...prompt, state: 'sending' })
-    const result = await terminals.send(panelId, text, attachments)
+    // An interrupted CLI may have put a prompt back in its input (one a person
+    // typed, or one it had not answered yet): this one goes on its own line
+    // after it. A command must stay first.
+    const after = interruptedFor.get(panelId) === id && text.trim() !== '' && !text.trimStart().startsWith('/')
+    const result = await terminals.send(panelId, after ? `\n${text}` : text, attachments)
       .catch(() => ({ ok: false as const, error: 'agent-panel-unavailable', typed: undefined }))
     if (!of(panelId).some((other) => other.id === id)) return
     // Taken: gone. Typed with no turn: failed. Refused before it was typed
@@ -121,6 +134,8 @@ export function createAgentPrompts(deps: AgentPromptsDeps): AgentPrompts {
 
   const off = panels.subscribe((change) => {
     for (const [panelId, state] of Object.entries(change)) {
+      if (state?.status !== 'running') beganAt.delete(panelId)
+      else if (!beganAt.has(panelId)) beganAt.set(panelId, Date.now())
       if (!prompts.has(panelId)) continue
       // No agent any more: nothing can take its prompts.
       if (!state) { set(panelId, []); continue }

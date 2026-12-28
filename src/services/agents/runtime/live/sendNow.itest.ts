@@ -35,7 +35,7 @@ const firstThen = (agentId: AgentId, first: MockHookReply) => {
     },
   }
 }
-const sent = (session: ChatSession) => session.chat.chat().items.flatMap((item) => item.kind === 'prompt' && item.sent ? [item.text.trim()] : [])
+const sent = (session: ChatSession) => session.chat.chat().items.flatMap((item) => item.kind === 'prompt' && item.sent ? [item.text] : [])
 const done = { queued: [], failed: [], turn: null, canReceivePrompt: true }
 
 const agents = selectHookSmokeAgents(process.env.CATE_HOOK_SMOKE_AGENTS)
@@ -87,7 +87,11 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('a prompt sent now', (
         session.chat.sendNow('CATE_NOW2')
         await vi.waitFor(() => expect(model.seen.at(-1)).toBe('CATE_NOW2'), { timeout: 40_000 })
         await session.shows(done, 'did CATE_NOW2')
-        expect(sent(session)).toEqual(['CATE_STATE: go.', 'CATE_NOW1', 'CATE_NOW2'])
+        // One interrupted before the model said anything may be back in the
+        // input (Claude): then both go together, each on its line.
+        const prompts = sent(session)
+        expect(prompts).toContain('CATE_NOW1')
+        expect(['CATE_NOW2', 'CATE_NOW1\nCATE_NOW2']).toContain(prompts.at(-1))
       })
     })
 
@@ -102,7 +106,7 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('a prompt sent now', (
         await vi.waitFor(() => expect(model.seen).toContain('CATE_NOW'), { timeout: 40_000 })
         await session.shows(done, 'did CATE_NOW')
         // Codex and Pi put what they held back in the input: it goes along.
-        expect(sent(session).slice(1).join('\n')).toMatch(/CATE_TYPED by hand\s*CATE_NOW instead/)
+        expect(sent(session).slice(1).join('\n')).toMatch(/CATE_TYPED by hand\s*\nCATE_NOW instead/)
       })
     })
   })

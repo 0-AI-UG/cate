@@ -179,7 +179,8 @@ describe('cate.agent.*', () => {
     await expect(handlers.send({ targetPanelId: 'term', prompt: 'later' }, ctx())).resolves.toMatchObject({ state: 'queued' })
     expect(terminal.terminals.interrupt).not.toHaveBeenCalled()
     await expect(handlers.send({ targetPanelId: 'term', prompt: 'stop', now: true }, ctx())).resolves.toMatchObject({ state: 'interrupting' })
-    expect(terminal.terminals.interrupt).toHaveBeenCalledWith('term')
+    // Once the turn that just started runs.
+    await vi.waitFor(() => expect(terminal.terminals.interrupt).toHaveBeenCalledWith('term'), { timeout: 3000 })
     expect(agents.prompts.of('term').map(({ text }) => text)).toEqual(['stop', 'later'])
     terminal.set('idle', { status: 'waitingForInput', canReceivePrompt: true })
     await expect(handlers.send({ targetPanelId: 'idle', prompt: 'go' }, ctx())).resolves.toMatchObject({ state: 'sent' })

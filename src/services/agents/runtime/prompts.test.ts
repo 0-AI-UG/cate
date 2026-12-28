@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { AgentPanelStatesChange, AgentSendResult, AgentStatus, PanelAgentState } from '../contract'
 import { createAgentPrompts } from './prompts'
 
-function setup(retryMs?: number) {
+function setup(retryMs?: number, beganMs = 0) {
   const states = new Map<string, PanelAgentState>()
   const listeners = new Set<(change: AgentPanelStatesChange) => void>()
   const panels = {
@@ -33,7 +33,7 @@ function setup(retryMs?: number) {
   const interruptible = () => stops !== undefined ? stops : states.get('p1')?.status === 'running' ? 'turn' as const : null
   const setInterruptible = (next: typeof stops) => { stops = next }
   let ids = 0
-  const prompts = createAgentPrompts({ panels, terminals: { send, interrupt, interruptible }, dismissedMs: 20, ...(retryMs ? { retryMs } : {}), newId: () => `p${++ids}` })
+  const prompts = createAgentPrompts({ panels, terminals: { send, interrupt, interruptible }, dismissedMs: 20, beganMs, ...(retryMs ? { retryMs } : {}), newId: () => `p${++ids}` })
   /** Settles the send in flight and lets the prompts take its outcome. */
   const settle = async (result: AgentSendResult) => {
     settles.shift()!(result)
@@ -303,7 +303,29 @@ describe('agent prompts', () => {
       await t.settle({ ok: true })
       expect(t.interrupt).toHaveBeenCalledTimes(2)
       t.setStatus('waitingForInput')
-      expect(t.send.mock.calls.map((call) => call[1])).toEqual(['one', 'two'])
+      expect(t.send.mock.calls.map((call) => call[1])).toEqual(['\none', '\ntwo'])
+    })
+
+    it('interrupts a turn that only just started once the CLI runs it', async () => {
+      const t = setup(undefined, 50)
+      t.setStatus('running')
+      t.prompts.send('p1', 'stop', [], true)
+      t.prompts.send('p1', 'and this', [], true)
+      expect(t.interrupt).not.toHaveBeenCalled()
+      await vi.waitFor(() => expect(t.interrupt).toHaveBeenCalledTimes(1))
+      t.setStatus('waitingForInput')
+      expect(t.send).toHaveBeenCalledTimes(1)
+    })
+
+    it('goes on a line of its own after an interrupt, as the CLI may have put a prompt back in its input; a command does not', () => {
+      for (const [text, typed] of [['stop', '\nstop'], ['/compact', '/compact']]) {
+        const t = setup()
+        t.setStatus('running')
+        t.prompts.send('p1', text, [], true)
+        t.setStatus('waitingForInput')
+        expect(t.send).toHaveBeenCalledWith('p1', typed, [])
+        expect(t.prompts.of('p1')[0].text).toBe(text)
+      }
     })
 
     it('interrupts again when a dismissed question leaves the turn running', async () => {
