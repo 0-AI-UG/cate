@@ -157,6 +157,39 @@ impl Page {
         if let Err(status) = self.current(navigation) {
             return drop(reply.send(Err(status)));
         }
+        let mut sessions: Vec<_> = (self.frames.borrow().documents.iter())
+            .map(|document| document.session.clone())
+            .collect();
+        sessions.sort();
+        sessions.dedup();
+        if sessions.is_empty() {
+            return self.list_known(function, reply);
+        }
+        let left = Rc::new(std::cell::Cell::new(sessions.len()));
+        let waiting = Rc::new(RefCell::new(Some((function, reply))));
+        for session in sessions {
+            let (key, left, waiting) = (self.key, left.clone(), waiting.clone());
+            self.call_in(
+                session.as_deref(),
+                "Page.getFrameTree",
+                json!({}),
+                move |tree| {
+                    let Some(page) = get(key) else { return };
+                    if let Some(tree) = tree {
+                        page.logins.borrow_mut().note_tree(&tree["frameTree"]);
+                    }
+                    left.set(left.get() - 1);
+                    if left.get() == 0
+                        && let Some((function, reply)) = waiting.borrow_mut().take()
+                    {
+                        page.list_known(function, reply);
+                    }
+                },
+            );
+        }
+    }
+
+    fn list_known(&self, function: String, reply: SyncSender<Result<String, ProbeFrameStatus>>) {
         let children = self.child_frames();
         let listing = Rc::new(RefCell::new(Listing {
             found: Vec::new(),

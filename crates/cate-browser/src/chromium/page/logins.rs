@@ -149,6 +149,18 @@ impl Logins {
         self.focus.take().is_some()
     }
 
+    /// Records the frames of `Page.getFrameTree`. A frame attached while the
+    /// page's first document loaded may not have been told.
+    pub(super) fn note_tree(&mut self, tree: &Value) {
+        let parent = tree["frame"]["id"].as_str();
+        for child in tree["childFrames"].as_array().into_iter().flatten() {
+            if let (Some(parent), Some(frame)) = (parent, child["frame"]["id"].as_str()) {
+                self.parents.insert(frame.to_owned(), parent.to_owned());
+            }
+            self.note_tree(child);
+        }
+    }
+
     pub(super) fn parent_of(&self, frame: &str) -> Option<&str> {
         self.parents.get(frame).map(String::as_str)
     }
@@ -248,6 +260,12 @@ impl Page {
                 if params["targetInfo"]["type"] == "iframe"
                     && let Some(child) = params["sessionId"].as_str()
                 {
+                    let target = &params["targetInfo"];
+                    if let (Some(frame), Some(parent)) =
+                        (text(&target["targetId"]), text(&target["parentFrameId"]))
+                    {
+                        self.logins.borrow_mut().parents.insert(frame, parent);
+                    }
                     self.watch_requests(Some(child));
                     self.watch_logins(Some(child));
                 }

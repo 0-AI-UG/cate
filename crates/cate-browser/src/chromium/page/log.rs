@@ -107,6 +107,29 @@ impl PageLog {
             );
             return;
         }
+        // A page's first requests can start before Chromium tells of them.
+        // Their answer still does, without the method.
+        if at.is_none() && method == "Network.responseReceived" {
+            let url = params["response"]["url"].as_str().unwrap_or_default();
+            if url.is_empty() || url.starts_with("data:") {
+                return;
+            }
+            keep(
+                &mut self.requests,
+                Request {
+                    id,
+                    at: now(),
+                    started: Instant::now(),
+                    method: "-".into(),
+                    url: short(url),
+                    kind: short(params["type"].as_str().unwrap_or("Other")),
+                    status: params["response"]["status"].as_u64(),
+                    error: None,
+                    duration: None,
+                },
+            );
+            return;
+        }
         let Some(request) = at.and_then(|at| self.requests.get_mut(at)) else {
             return;
         };
