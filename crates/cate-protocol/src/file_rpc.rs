@@ -30,6 +30,7 @@ crate::rpc::methods! {
     ReadAgentFile, READ_AGENT_FILE, "files.readAgentFile", AgentFileRequest => BulkHandle, Workspace, 30000;
     ReadRepositorySides, READ_REPOSITORY_SIDES, "files.readRepositorySides", RepositorySidesReadRequest => BulkHandle, Workspace, 30000;
     ServeUrl, SERVE_URL, "files.serveUrl", FilePath => String, Workspace, 10000;
+    RealPaths, REAL_PATHS, "files.realPaths", Vec<FilePath> => Vec<FilePath>, Workspace, 5000;
     CapturePdf, CAPTURE_PDF, "files.pdf.capture", FilePdfCaptureRequest => BulkHandle, Workspace, 10000;
     Release, RELEASE, "files.release", BulkHandle => bool, Workspace, 1000;
     List, LIST, "files.list", FileListRequest => FileListPage, Workspace, 10000;

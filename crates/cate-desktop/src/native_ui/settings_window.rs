@@ -346,6 +346,12 @@ impl WorkspacesView {
         self.show_settings(Some(page), cx);
     }
 
+    /// The agent settings of one computer.
+    pub(super) fn open_settings_of(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.settings_computer = Some(key.to_owned());
+        self.open_settings(SettingsPage::Agents, cx);
+    }
+
     /// Shows the settings window with `page` at the top, or closes it.
     pub(super) fn show_settings(&mut self, page: Option<SettingsPage>, cx: &mut Context<Self>) {
         if page.is_none() {
@@ -635,6 +641,10 @@ impl WorkspacesView {
                                 .py_3()
                                 .text_size(ui_px(TEXT_MD))
                                 .text_color(theme.text_muted)
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(gpui_kit::component::spinner::Spinner::new())
                                 .child("Loading…")
                                 .into_any_element()
                         })))
@@ -707,6 +717,10 @@ pub(super) fn unanswered(key: &str, why: Option<&str>, cx: &Context<WorkspacesVi
         return div()
             .py_3()
             .text_size(ui_px(TEXT_MD))
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(gpui_kit::component::spinner::Spinner::new())
             .child("Loading…")
             .into_any_element();
     };

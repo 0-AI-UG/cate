@@ -35,6 +35,7 @@ pub(crate) use closed_agents::{KEPT as KEPT_AGENT, ReturnedAgent};
 pub(crate) use conversation::ConversationFeeds;
 mod interrupt;
 mod links;
+pub(crate) use links::working_directory as process_directory;
 mod moves;
 mod nested;
 pub(crate) use moves::MovingAgent;

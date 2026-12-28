@@ -498,9 +498,7 @@ impl WorkspacesView {
                 )
                 .child(label)
         });
-        let has_menu =
-            computer.kind != ComputerKind::This || !computer_actions(computer).is_empty();
-        let menu = has_menu.then(|| {
+        let menu = {
             let target = MenuTarget::Computer(key.clone());
             let name = SharedString::from(format!("Actions for {}", computer.name));
             div()
@@ -526,7 +524,7 @@ impl WorkspacesView {
                         )
                     }),
                 )
-        });
+        };
         let target = MenuTarget::Computer(key);
         div()
             .id(row.clone())
@@ -551,7 +549,7 @@ impl WorkspacesView {
             )
             .children(avatars)
             .children(state)
-            .children(menu)
+            .child(menu)
             .into_any_element()
     }
 

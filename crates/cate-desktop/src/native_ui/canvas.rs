@@ -1349,6 +1349,9 @@ impl WorkspaceCanvas {
         // Without a screen the panel keeps the terminal's place and centers
         // its state, as the legacy view did: "Starting terminal…", or the
         // failed launch with Retry.
+        // The terminal's own colour, so the first screen arrives without a
+        // change of ground.
+        let ground = cx.cate().terminal.background;
         let theme = cx.theme();
         let centered = div()
             .flex()
@@ -1356,7 +1359,7 @@ impl WorkspaceCanvas {
             .min_h_0()
             .items_center()
             .justify_center()
-            .bg(theme.background);
+            .bg(ground);
         if pane.start_failed() {
             let session = pane.session.id.clone();
             return centered
@@ -1413,8 +1416,16 @@ impl WorkspaceCanvas {
                     div()
                         .id("terminal-starting")
                         .role(Role::Status)
+                        .flex()
+                        .items_center()
+                        .gap_2()
                         .text_xs()
                         .text_color(theme.muted_foreground)
+                        .child(
+                            gpui_kit::component::spinner::Spinner::new()
+                                .with_size(px(14.0))
+                                .color(theme.muted_foreground),
+                        )
                         .child("Starting terminal…"),
                 ))
             }))

@@ -552,6 +552,17 @@ pub(super) enum Request {
     },
     /// Mounts the Files panel already showing a terminal link's file at its
     /// line.
+    /// Files with their links resolved, to find one already open.
+    RealPaths {
+        folder: DesktopWorkspace,
+        paths: Vec<cate_model::FilePath>,
+        reply: tokio::sync::oneshot::Sender<Vec<cate_model::FilePath>>,
+    },
+    TerminalDirectory {
+        folder: DesktopWorkspace,
+        panel: Option<cate_model::PanelId>,
+        reply: tokio::sync::oneshot::Sender<String>,
+    },
     RevealCanvasFile {
         folder: DesktopWorkspace,
         panel: cate_model::PanelId,
@@ -3548,6 +3559,28 @@ impl Owner {
                         None => None,
                     };
                     let _ = reply.send(resolved);
+                }
+                Some(Request::RealPaths {
+                    folder: requested,
+                    paths,
+                    reply,
+                }) if requested == folder => {
+                    if let Some(client) = connection.client_mut()
+                        && let Ok(real) = client.real_paths(&paths).await
+                    {
+                        let _ = reply.send(real);
+                    }
+                }
+                Some(Request::TerminalDirectory {
+                    folder: requested,
+                    panel,
+                    reply,
+                }) if requested == folder => {
+                    if let Some(client) = connection.client_mut()
+                        && let Ok(directory) = client.terminal_directory(&panel).await
+                    {
+                        let _ = reply.send(directory);
+                    }
                 }
                 Some(Request::OpenCanvasFile {
                     folder: requested,

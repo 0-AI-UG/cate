@@ -76,17 +76,21 @@ impl WorkspacesView {
 
     /// Share of the shown workspace's computer, else of this one.
     pub(super) fn open_share(&mut self, cx: &mut Context<Self>) {
-        if self.share_open() {
-            return;
-        }
         let key = match &self.snapshot.screen {
             super::Screen::Workspace { folder, .. } => folder.computer_key(),
             _ => THIS_COMPUTER.to_owned(),
         };
+        self.open_share_of(&key, cx);
+    }
+
+    pub(super) fn open_share_of(&mut self, key: &str, cx: &mut Context<Self>) {
+        if self.share_open() {
+            return;
+        }
         let intent = ShareIntent::Toggle;
         self.request(
             Request::Computer(ComputerIntent::Share {
-                key: Some(key),
+                key: Some(key.to_owned()),
                 intent,
             }),
             cx,

@@ -28,6 +28,8 @@ pub(super) enum Target {
     /// The canvas toolbar.
     Toolbar,
     Palette,
+    /// The sidebar's button that shares this computer.
+    Share,
 }
 
 pub(super) struct Step {
@@ -63,7 +65,7 @@ const DONE_BODY: &str = if cfg!(target_os = "macos") {
 };
 
 /// The tour's steps (Electron `ONBOARDING_STEPS`).
-pub(super) const STEPS: [Step; 4] = [
+pub(super) const STEPS: [Step; 5] = [
     Step {
         id: "canvas",
         title: "Your infinite canvas",
@@ -89,6 +91,15 @@ pub(super) const STEPS: [Step; 4] = [
         target: Some(Target::Palette),
         tight: false,
         opens_palette: true,
+        hero: false,
+    },
+    Step {
+        id: "phone",
+        title: "Take it with you",
+        body: "Connect your phone or another computer to follow your agents from there.",
+        target: Some(Target::Share),
+        tight: false,
+        opens_palette: false,
         hero: false,
     },
     Step {
@@ -152,6 +163,7 @@ pub(super) struct Tour {
     step: Option<usize>,
     canvas: Anchor,
     palette: Anchor,
+    share: Anchor,
 }
 
 /// What a card button does.
@@ -196,6 +208,11 @@ impl Tour {
     /// Records the canvas area (the shown workspace's canvas element).
     pub(super) fn track_canvas(&self) -> Option<impl IntoElement + use<>> {
         self.step.map(|_| self.canvas.track())
+    }
+
+    /// Records the share button.
+    pub(super) fn track_share(&self) -> Option<impl IntoElement + use<>> {
+        self.step.map(|_| self.share.track())
     }
 
     /// Records the command palette's card.
@@ -412,6 +429,7 @@ impl WorkspacesView {
         }
         let canvas_area = self.tour.canvas.take();
         let palette = self.tour.palette.take();
+        let share = self.tour.share.take();
         let toolbar_anchor = self
             .canvas
             .as_ref()
@@ -421,6 +439,7 @@ impl WorkspacesView {
             Target::Canvas => canvas_area,
             Target::Toolbar => toolbar,
             Target::Palette => palette,
+            Target::Share => share,
         });
         let viewport = window.viewport_size();
         let viewport = (viewport.width.as_f32(), viewport.height.as_f32());
@@ -483,8 +502,9 @@ impl WorkspacesView {
             .child(card);
         // The anchors painted this frame differ from the ones shown: draw
         // again so the spotlight follows the live layout.
-        let anchors = [self.tour.canvas.clone(), self.tour.palette.clone()]
+        let anchors = [&self.tour.canvas, &self.tour.palette, &self.tour.share]
             .into_iter()
+            .cloned()
             .chain(toolbar_anchor)
             .collect::<Vec<_>>();
         let settle = canvas(
@@ -629,7 +649,7 @@ mod tests {
     #[test]
     fn steps_follow_the_legacy_order_and_copy() {
         let ids: Vec<_> = STEPS.iter().map(|step| step.id).collect();
-        assert_eq!(ids, ["canvas", "toolbar", "palette", "done"]);
+        assert_eq!(ids, ["canvas", "toolbar", "palette", "phone", "done"]);
         let titles: Vec<_> = STEPS.iter().map(|step| step.title).collect();
         assert_eq!(
             titles,
@@ -637,6 +657,7 @@ mod tests {
                 "Your infinite canvas",
                 "Add anything",
                 "One shortcut for everything",
+                "Take it with you",
                 "You’re all set",
             ]
         );
@@ -651,6 +672,7 @@ mod tests {
                 Some(Target::Canvas),
                 Some(Target::Toolbar),
                 Some(Target::Palette),
+                Some(Target::Share),
                 None,
             ]
         );
@@ -673,12 +695,12 @@ mod tests {
         assert_eq!(tour.step().map(|step| step.id), Some("canvas"));
         assert!(!tour.apply(Move::Back));
         assert_eq!(tour.step().map(|step| step.id), Some("canvas"));
-        for id in ["toolbar", "palette", "done"] {
+        for id in ["toolbar", "palette", "phone", "done"] {
             assert!(!tour.apply(Move::Next));
             assert_eq!(tour.step().map(|step| step.id), Some(id));
         }
         assert!(!tour.apply(Move::Back));
-        assert_eq!(tour.step().map(|step| step.id), Some("palette"));
+        assert_eq!(tour.step().map(|step| step.id), Some("phone"));
         assert!(!tour.apply(Move::Next));
         // Next on the last step completes the tour.
         assert!(tour.apply(Move::Next));
@@ -758,7 +780,7 @@ mod tests {
 
     #[test]
     fn the_finale_body_bolds_its_replay_hint() {
-        let (plain, spans) = bold_spans(STEPS[3].body);
+        let (plain, spans) = bold_spans(STEPS[4].body);
         let key = if cfg!(target_os = "macos") {
             "⌘K"
         } else {

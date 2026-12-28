@@ -130,17 +130,81 @@ impl WorkspaceCanvas {
         if let Some(panel) =
             panel_showing_file(&self.document, definition.kind, &path, worktree.as_ref())
         {
-            self.show_panel(&panel, window, cx);
-            return self
-                .requests
-                .try_send(Request::RevealCanvasFile {
-                    folder: self.folder.clone(),
-                    panel,
-                    path,
-                    line,
-                })
-                .is_ok();
+            return self.reveal_open_file(panel, path, line, window, cx);
         }
+        // Another editor may show the same file through a link, which only
+        // the runtime can tell.
+        let others = editors(&self.document, definition.kind, worktree.as_ref());
+        if others.is_empty() {
+            return self.create_file_panel(path, worktree, line, window, cx);
+        }
+        let checkout = worktree
+            .as_ref()
+            .and_then(|id| self.document.worktrees.get(id))
+            .map(|worktree| std::path::PathBuf::from(&worktree.path));
+        let asked = std::iter::once(&path)
+            .chain(others.iter().map(|(_, path)| path))
+            .map(|path| in_checkout(checkout.as_deref(), path))
+            .collect();
+        let (reply, real) = tokio::sync::oneshot::channel();
+        let request = Request::RealPaths {
+            folder: self.folder.clone(),
+            paths: asked,
+            reply,
+        };
+        if self.requests.try_send(request).is_err() {
+            return false;
+        }
+        cx.spawn_in(window, async move |view, cx| {
+            // Without the runtime's answer only the paths themselves count.
+            let same = real.await.ok().and_then(|real| {
+                let (new, open) = real.split_first()?;
+                let at = open.iter().position(|open| open == new)?;
+                others.into_iter().nth(at)
+            });
+            let _ = update_in_window(&view, cx, |view, window, cx| match same {
+                Some((panel, recorded)) => {
+                    view.reveal_open_file(panel, recorded, line, window, cx);
+                }
+                None => {
+                    view.create_file_panel(path, worktree, line, window, cx);
+                }
+            });
+        })
+        .detach();
+        true
+    }
+
+    fn reveal_open_file(
+        &mut self,
+        panel: PanelId,
+        path: cate_model::FilePath,
+        line: Option<u32>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.show_panel(&panel, window, cx);
+        self.requests
+            .try_send(Request::RevealCanvasFile {
+                folder: self.folder.clone(),
+                panel,
+                path,
+                line,
+            })
+            .is_ok()
+    }
+
+    fn create_file_panel(
+        &mut self,
+        path: cate_model::FilePath,
+        worktree: Option<WorktreeId>,
+        line: Option<u32>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(definition) = panel_opening(PanelOpen::File) else {
+            return false;
+        };
         let Some(epoch) = self.editable_epoch().cloned() else {
             return false;
         };
@@ -285,6 +349,36 @@ impl WorkspaceCanvas {
                 .detach();
             }
         }
+    }
+}
+
+/// The editors of `worktree` and what each shows.
+fn editors(
+    document: &Document,
+    kind: PanelKind,
+    worktree: Option<&WorktreeId>,
+) -> Vec<(PanelId, cate_model::FilePath)> {
+    document
+        .panels
+        .iter()
+        .filter(|(_, panel)| panel.kind == kind && panel.worktree.as_ref() == worktree)
+        .filter_map(|(id, panel)| Some((id.clone(), panel.editor_file_path()?)))
+        .collect()
+}
+
+/// `path` for the runtime: absolute in a worktree, else from the workspace.
+fn in_checkout(
+    checkout: Option<&std::path::Path>,
+    path: &cate_model::FilePath,
+) -> cate_model::FilePath {
+    match (checkout, path) {
+        (Some(checkout), cate_model::FilePath::Utf8(written)) => {
+            checkout.join(written).to_str().map_or_else(
+                || path.clone(),
+                |full| cate_model::FilePath::Utf8(full.to_owned()),
+            )
+        }
+        _ => path.clone(),
     }
 }
 

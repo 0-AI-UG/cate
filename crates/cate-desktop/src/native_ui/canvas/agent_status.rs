@@ -18,14 +18,14 @@ use cate_model::{
 use cate_protocol::{agent_rpc::ActivityEntry, terminal_screen::Cursor};
 use gpui_kit::{
     Animation, AnimationExt, AnyElement, App, Bounds, Context, Hsla, IntoElement, MouseDownEvent,
-    Pixels, Point, Role, ScrollHandle, SharedString, Window, canvas,
+    Pixels, Point, RenderOnce, Role, ScrollHandle, SharedString, Window, canvas,
     component::{
         Sizable,
         button::{Button, ButtonVariants},
     },
     div, fill, img, linear_color_stop, linear_gradient, point,
     prelude::*,
-    pulsating_between, px, size,
+    px, size,
 };
 use std::{sync::Arc, time::Duration};
 
@@ -728,17 +728,56 @@ pub(in crate::native_ui) fn agent_title(
         title.text_color(theme.activity_orange.blend(theme.text_primary.opacity(0.2)))
     });
     if busy {
-        title
-            .with_animation(
-                format!("agent-working-{}", panel.as_str()),
-                Animation::new(Duration::from_millis(1200))
-                    .repeat()
-                    .with_easing(pulsating_between(0.45, 1.0)),
-                |title, delta| title.opacity(delta),
-            )
-            .into_any_element()
+        WorkingTitle {
+            panel: panel.clone(),
+            title,
+        }
+        .into_any_element()
     } else {
         title.into_any_element()
+    }
+}
+
+/// Time between two pulses of a working title, and how long one takes. A
+/// looping animation would keep the window drawing every frame, so it pulses
+/// once per period and nothing animates in between (Electron `useSweep`).
+const PULSE_PERIOD: Duration = Duration::from_secs(8);
+const PULSE: Duration = Duration::from_millis(1300);
+
+#[derive(IntoElement)]
+struct WorkingTitle {
+    panel: PanelId,
+    title: gpui_kit::Stateful<gpui_kit::Div>,
+}
+
+impl RenderOnce for WorkingTitle {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let key = SharedString::from(format!("agent-working-{}", self.panel.as_str()));
+        let round = window.use_keyed_state(key.clone(), cx, |window, cx| {
+            cx.spawn_in(window, async move |round, cx| {
+                loop {
+                    cx.background_executor().timer(PULSE_PERIOD).await;
+                    let alive = round.update_in(cx, |round: &mut u32, window, cx| {
+                        // A window in the background rests.
+                        if window.is_window_active() {
+                            *round = round.wrapping_add(1);
+                            cx.notify();
+                        }
+                    });
+                    if alive.is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
+            0u32
+        });
+        let round = *round.read(cx);
+        self.title.with_animation(
+            SharedString::from(format!("{key}-{round}")),
+            Animation::new(PULSE),
+            |title, delta| title.opacity(1.0 - 0.55 * (delta * std::f32::consts::PI).sin()),
+        )
     }
 }
 

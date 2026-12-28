@@ -1194,6 +1194,41 @@ impl TerminalSessions {
             .map(|s| s.resolution.clone())
             .ok_or(TerminalSessionError::ShellUnavailable)
     }
+    /// The folder the terminal of `panel` is in now, else that of any
+    /// terminal, else the workspace's.
+    pub(crate) async fn directory(
+        &self,
+        panel: Option<PanelId>,
+    ) -> Result<String, TerminalSessionError> {
+        let (trust, processes) = {
+            let state = self.0.lock().unwrap_or_else(|p| p.into_inner());
+            let shown = panel.as_ref().and_then(|panel| state.sessions.get(panel));
+            let processes: Vec<u32> = shown
+                .into_iter()
+                .chain(state.sessions.values())
+                .filter_map(
+                    |slot| match &*slot.status.lock().unwrap_or_else(|p| p.into_inner()) {
+                        Status::Resource(process) if process.pid() != 0 => Some(process.pid()),
+                        _ => None,
+                    },
+                )
+                .collect();
+            (state.trust.clone(), processes)
+        };
+        let trust = trust.ok_or(TerminalSessionError::Stale)?;
+        let root = trust.workspace_root().to_path_buf();
+        tokio::task::spawn_blocking(move || {
+            processes
+                .into_iter()
+                .find_map(crate::workspace::process_directory)
+                .unwrap_or(root)
+                .display()
+                .to_string()
+        })
+        .await
+        .map_err(|_| TerminalSessionError::Stale)
+    }
+
     pub(crate) fn shell_profile(&self) -> Result<rpc::ShellProfileState, TerminalSessionError> {
         let state = self.0.lock().unwrap_or_else(|p| p.into_inner());
         let epoch = ready(&state)?.current().cursor.epoch;

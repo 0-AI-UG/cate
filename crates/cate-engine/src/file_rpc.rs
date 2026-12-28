@@ -11,6 +11,34 @@ mod path_watch;
 mod search;
 mod text;
 
+/// Each path with its links resolved, absolute; one that names nothing stays
+/// as it was. A relative path starts at `root`.
+fn real_paths(
+    root: &std::path::Path,
+    paths: Vec<cate_model::FilePath>,
+) -> Vec<cate_model::FilePath> {
+    use cate_model::FilePath;
+    use std::os::unix::ffi::OsStrExt;
+    paths
+        .into_iter()
+        .take(MAX_REAL_PATHS)
+        .map(|path| {
+            let written = match &path {
+                FilePath::Utf8(written) => root.join(written),
+                FilePath::UnixBytes(bytes) => root.join(std::ffi::OsStr::from_bytes(bytes)),
+                FilePath::WindowsUtf16(_) => return path,
+            };
+            written
+                .canonicalize()
+                .ok()
+                .and_then(|real| Some(FilePath::Utf8(real.to_str()?.to_owned())))
+                .unwrap_or(path)
+        })
+        .collect()
+}
+
+const MAX_REAL_PATHS: usize = 256;
+
 pub(crate) struct FileService {
     owner: Arc<FileOwner>,
     trust: crate::TrustHandle,
@@ -387,6 +415,13 @@ impl RpcService for FileService {
                 Ok(url) => output::<rpc::ServeUrl>(&url),
                 Err(_) => error(RpcErrorCode::Internal, "the file cannot be served"),
             },
+            Ok(rpc::Call::RealPaths(paths)) => {
+                let root = self.trust.workspace_root().to_path_buf();
+                match tokio::task::spawn_blocking(move || real_paths(&root, paths)).await {
+                    Ok(paths) => output::<rpc::RealPaths>(&paths),
+                    Err(_) => error(RpcErrorCode::Internal, "the paths could not be resolved"),
+                }
+            }
             Ok(rpc::Call::CapturePdf(request)) => {
                 self.read::<rpc::CapturePdf>(CaptureRequest::Pdf(request))
                     .await
