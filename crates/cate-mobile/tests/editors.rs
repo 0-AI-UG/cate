@@ -98,7 +98,10 @@ fn typing_survives_the_computer_going_away_and_a_save_never_covers_a_change_on_d
         };
         let begun = std::time::Instant::now();
         // A busy file worker refuses, which is asked again here too.
-        while !desk.try_call::<OpenText>(&open).is_ok_and(|head| head.dirty) {
+        while !desk
+            .try_call::<OpenText>(&open)
+            .is_ok_and(|head| head.dirty)
+        {
             assert!(begun.elapsed().as_secs() < 30, "the draft never arrived");
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
