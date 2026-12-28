@@ -2,9 +2,12 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { simpleGit } from 'simple-git'
-import { afterEach, beforeEach, describe, expect, test } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { testGitHost } from '../../../test/testGit'
 import { checksOf } from './git'
+
+// Every test runs many git commands, which take seconds on a slow Windows machine.
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 })
 
 const posixTest = process.platform === 'win32' ? test.skip : test
 
