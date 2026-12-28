@@ -14,7 +14,7 @@ use std::{
 
 const BUNDLE_PATH: &str = "XPCServices/CateBrowserBroker.xpc";
 const EXECUTABLE: &str = "cate-browser-broker";
-const IDENTIFIER: &str = "com.cate.app.browser-broker";
+const IDENTIFIER: &str = "com.cate.app.beta.browser-broker";
 const MINIMUM: &str = "12.0.0";
 
 pub(crate) fn stage(contents: &Path, target: &str) -> Result<Value> {
@@ -138,7 +138,7 @@ mod tests {
             let plist = contents.join("XPCServices/CateBrowserBroker.xpc/Contents/Info.plist");
             for (key, expected) in [
                 ("CFBundleExecutable", "cate-browser-broker"),
-                ("CFBundleIdentifier", "com.cate.app.browser-broker"),
+                ("CFBundleIdentifier", "com.cate.app.beta.browser-broker"),
                 ("CFBundlePackageType", "XPC!"),
                 ("LSMinimumSystemVersion", "12.0.0"),
                 ("XPCService.ServiceType", "Application"),

@@ -547,7 +547,7 @@ mod tests {
             .join("runtime.sock");
         assert!(endpoint.as_os_str().len() < 104, "{}", endpoint.display());
 
-        let contents = fixture.root().join("Cate.app/Contents");
+        let contents = fixture.root().join("Cate Beta.app/Contents");
         assert_eq!(bundled_engine_archive(&contents), None);
         let resources = contents.join("Resources");
         fs::create_dir_all(&resources).unwrap();
@@ -573,7 +573,7 @@ mod tests {
     fn bundled_bonjour_requires_an_executable_in_the_real_helpers_directory() {
         let fixture = TestRun::new().unwrap();
         let root = fixture.root().canonicalize().unwrap();
-        let contents = root.join("Cate.app/Contents");
+        let contents = root.join("Cate Beta.app/Contents");
         let binaries = contents.join("MacOS");
         fs::create_dir_all(&binaries).unwrap();
         let desktop = binaries.join("cate-desktop");
@@ -604,7 +604,7 @@ mod tests {
     #[test]
     fn bundled_browser_host_uses_only_the_nested_app_and_its_resource_directories() {
         let fixture = TestRun::new().unwrap();
-        let contents = fixture.root().join("Cate.app/Contents");
+        let contents = fixture.root().join("Cate Beta.app/Contents");
         let binaries = contents.join("MacOS");
         fs::create_dir_all(&binaries).unwrap();
         let desktop = binaries.join("cate-desktop");
@@ -640,7 +640,7 @@ mod tests {
     #[test]
     fn pages_need_the_apps_executable_broker() {
         let fixture = TestRun::new().unwrap();
-        let contents = fixture.root().join("Cate.app/Contents");
+        let contents = fixture.root().join("Cate Beta.app/Contents");
         let broker =
             contents.join("XPCServices/CateBrowserBroker.xpc/Contents/MacOS/cate-browser-broker");
         assert!(!has_browser_broker(&contents));

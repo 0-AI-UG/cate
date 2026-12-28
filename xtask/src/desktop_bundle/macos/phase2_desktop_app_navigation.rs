@@ -18,7 +18,7 @@ fn the_desktop_bundle_registers_cate_pairing_urls_with_launch_services() {
         String::from_utf8_lossy(&parsed.stderr)
     );
     let bundle: serde_json::Value = serde_json::from_slice(&parsed.stdout).unwrap();
-    assert_eq!(bundle["CFBundleIdentifier"], "com.cate.app");
+    assert_eq!(bundle["CFBundleIdentifier"], "com.cate.app.beta");
     assert!(
         bundle["CFBundleURLTypes"]
             .as_array()
@@ -28,7 +28,7 @@ fn the_desktop_bundle_registers_cate_pairing_urls_with_launch_services() {
                 .as_array()
                 .into_iter()
                 .flatten()
-                .any(|scheme| scheme == "cate")),
-        "the staged app must receive cate://pair links from Launch Services"
+                .any(|scheme| scheme == "cate-beta")),
+        "the staged app must receive cate-beta://pair links from Launch Services"
     );
 }

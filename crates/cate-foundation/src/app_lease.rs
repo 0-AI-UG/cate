@@ -18,7 +18,7 @@ pub fn managed_app_launch(executable: &Path) -> io::Result<Option<ManagedAppLeas
     };
     if !matches!(
         bundle.file_name().and_then(|name| name.to_str()),
-        Some("Cate.app" | "Cate-next.app")
+        Some(crate::APP_BUNDLE | crate::STAGED_APP_BUNDLE)
     ) || executable != bundle.join("Contents/MacOS/cate-desktop")
     {
         return Ok(None);
@@ -34,7 +34,7 @@ pub fn managed_app_launch(executable: &Path) -> io::Result<Option<ManagedAppLeas
     let installation = PrivateFileLock::try_acquire(&root.join(LOCK), FileLockMode::Shared)?;
     let staged = if bundle
         .file_name()
-        .is_some_and(|name| name == "Cate-next.app")
+        .is_some_and(|name| name == crate::STAGED_APP_BUNDLE)
     {
         Some(PrivateFileLock::try_acquire(
             &root.join(STAGED_LOCK),

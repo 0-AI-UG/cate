@@ -15,9 +15,10 @@ use std::{
 };
 
 /// Signing roles and their checked-in entitlements.
-pub(super) const ROLES: [(&str, &str); 2] = [
+pub(super) const ROLES: [(&str, &str); 3] = [
     ("desktop", "config/entitlements/desktop.plist"),
     ("engine", "config/entitlements/engine.plist"),
+    ("browser-jit", "config/entitlements/browser-jit.plist"),
 ];
 pub(super) const PASSKEY: &str = "com.apple.developer.web-browser.public-key-credential";
 const APPLICATION_IDENTIFIER: &str = "com.apple.application-identifier";
@@ -273,12 +274,12 @@ mod tests {
     fn approved_profile_yields_the_exact_team_app_and_passkey_entitlements() {
         let profile = approved();
         assert_eq!(profile.expiration.as_deref(), Some("2099-01-01T00:00:00Z"));
-        let granted = passkey_entitlements(&profile, "com.cate.app", now()).unwrap();
+        let granted = passkey_entitlements(&profile, "com.cate.app.beta", now()).unwrap();
         assert_eq!(
             Value::Object(granted),
             serde_json::json!({
                 PASSKEY: true,
-                APPLICATION_IDENTIFIER: "TESTTEAM.com.cate.app",
+                APPLICATION_IDENTIFIER: "TESTTEAM.com.cate.app.beta",
                 TEAM_IDENTIFIER: "TESTTEAM",
             })
         );
@@ -322,21 +323,21 @@ mod tests {
             ("no expiration", |p| p.expiration = None),
         ];
         let base = approved();
-        assert!(passkey_entitlements(&base, "com.cate.app", expires - 1).is_ok());
-        assert!(passkey_entitlements(&base, "com.cate.app", expires).is_err());
+        assert!(passkey_entitlements(&base, "com.cate.app.beta", expires - 1).is_ok());
+        assert!(passkey_entitlements(&base, "com.cate.app.beta", expires).is_err());
         assert!(passkey_entitlements(&base, "com.cate.dev", 0).is_err());
         for (name, mutate) in mutations {
             let mut profile = base.clone();
             mutate(&mut profile);
             assert!(
-                passkey_entitlements(&profile, "com.cate.app", now()).is_err(),
+                passkey_entitlements(&profile, "com.cate.app.beta", now()).is_err(),
                 "{name}"
             );
         }
         // Bytes that are not a plist yield no usable fields.
         let unreadable = read_profile(b"not a plist");
         assert!(unreadable.teams.is_null() && unreadable.expiration.is_none());
-        assert!(passkey_entitlements(&unreadable, "com.cate.app", 0).is_err());
+        assert!(passkey_entitlements(&unreadable, "com.cate.app.beta", 0).is_err());
         assert!(
             decode_profile(&root().join("fixtures/release/passkey-profiles/approved.plist"))
                 .is_err()

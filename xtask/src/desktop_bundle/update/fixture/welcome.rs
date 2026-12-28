@@ -159,7 +159,7 @@ fn copy_bundle(source: &Path, destination: &Path) -> Result<String> {
         return Err("the Welcome fixture expects a signed native Cate app bundle".into());
     }
     let hash = bundle_hash(&source)?;
-    let requirement = format!(r#"-R=identifier "com.cate.app" and cdhash H"{hash}""#);
+    let requirement = format!(r#"-R=identifier "com.cate.app.beta" and cdhash H"{hash}""#);
     let verify = |bundle: &Path| {
         crate::run(
             Command::new("/usr/bin/codesign")

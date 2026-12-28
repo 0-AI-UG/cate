@@ -33,7 +33,7 @@ const ARCHIVE_URL: &str = "https://fixture.invalid/Cate.app.tar.gz";
 const PLIST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>cate-desktop</string>
-<key>CFBundleIdentifier</key><string>com.cate.app</string>
+<key>CFBundleIdentifier</key><string>com.cate.app.beta</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>{product}</string>
 <key>CFBundleVersion</key><string>1</string>

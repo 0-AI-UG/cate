@@ -127,7 +127,7 @@ static inline NSString *cate_development_peer(NSURL *application, NSString *brok
     if (!marker || CFGetTypeID((__bridge CFTypeRef)marker) != CFBooleanGetTypeID()
         || ![marker boolValue]) return nil;
     NSDictionary *brokerCode = cate_verified_adhoc_code(service, broker, brokerIdentifier, kSecCSDefaultFlags);
-    if (!brokerCode || !cate_verified_adhoc_code(pages, host, @"com.cate.app.browser", kSecCSDefaultFlags)) return nil;
+    if (!brokerCode || !cate_verified_adhoc_code(pages, host, @"com.cate.app.beta.browser", kSecCSDefaultFlags)) return nil;
     NSString *appRule = cate_adhoc_requirement(appCode, identifier);
     NSString *brokerRule = cate_adhoc_requirement(brokerCode, brokerIdentifier);
     if (!appRule || !brokerRule) return nil;

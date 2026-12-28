@@ -48,7 +48,8 @@ mod macos {
     use super::{OsString, Result, bonjour};
     use crate::assets::copy_pdf;
     use cate_foundation::{
-        EngineArchiveStage, MAX_ENGINE_ARCHIVE_NOTICE_BYTES, MAX_ENGINE_BINARY_BYTES,
+        APP_BUNDLE, APP_IDENTIFIER, APP_NAME, EngineArchiveStage, MAX_ENGINE_ARCHIVE_NOTICE_BYTES,
+        MAX_ENGINE_BINARY_BYTES,
         macos_app_update::{bounded_read, mach_o, regular},
         open_archive_directory, sha256_hex, sha256_hex_digest, sha256_reader,
     };
@@ -178,7 +179,7 @@ mod macos {
         let lock = fs::read(workspace.join("Cargo.lock"))?;
         let lock_digest = sha256_hex(&lock);
         let stage = EngineArchiveStage::new(output_dir).map_err(|error| error.to_string())?;
-        let app = stage.directory().join("Cate.app");
+        let app = stage.directory().join(APP_BUNDLE);
         let contents = app.join("Contents");
         let macos = contents.join("MacOS");
         let resources = contents.join("Resources");
@@ -458,18 +459,15 @@ mod macos {
 <dict>
   <key>CFBundleExecutable</key><string>cate-desktop</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
-  <key>CFBundleIdentifier</key><string>com.cate.app</string>
+  <key>CFBundleIdentifier</key><string>{APP_IDENTIFIER}</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-  <key>CFBundleName</key><string>Cate</string>
+  <key>CFBundleName</key><string>{APP_NAME}</string>
+  <key>CFBundleDisplayName</key><string>{APP_NAME}</string>
+  <key>NSMicrophoneUsageDescription</key><string>Cate needs microphone access so terminal-based tools (like Claude Code) can record audio for voice input.</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>{PRODUCT}</string>
   <key>CFBundleURLTypes</key>
   <array>
-    <dict>
-      <key>CFBundleTypeRole</key><string>Viewer</string>
-      <key>CFBundleURLName</key><string>Web URLs</string>
-      <key>CFBundleURLSchemes</key><array><string>http</string><string>https</string></array>
-    </dict>
     <dict>
       <key>CFBundleTypeRole</key><string>Viewer</string>
       <key>CFBundleURLName</key><string>Cate links</string>
@@ -498,11 +496,11 @@ mod macos {
         use cate_test_support::TestRun;
 
         #[test]
-        fn the_bundle_opens_web_urls_like_legacy() {
+        fn the_beta_stands_beside_cate_and_claims_no_web_links() {
             let plist = info_plist("fixture", "14.0");
-            assert!(plist.contains(
-                "<key>CFBundleURLName</key><string>Web URLs</string>\n      <key>CFBundleURLSchemes</key><array><string>http</string><string>https</string></array>"
-            ));
+            assert!(plist.contains("<string>com.cate.app.beta</string>"));
+            assert!(plist.contains("<key>CFBundleName</key><string>Cate Beta</string>"));
+            assert!(!plist.contains("<string>http"));
         }
 
         #[test]

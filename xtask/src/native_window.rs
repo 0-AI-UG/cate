@@ -96,7 +96,7 @@ pub(crate) fn verify_browser_library(bundle: &Path) -> Result {
 pub(crate) fn verify_browser_panel(bundle: &Path) -> Result {
     crate::run(
         Command::new("/usr/bin/codesign")
-            .args(["--verify", "--strict", "-R=anchor apple generic and identifier \"com.cate.app\" and certificate leaf[subject.OU] exists"])
+            .args(["--verify", "--strict", "-R=anchor apple generic and identifier \"com.cate.app.beta\" and certificate leaf[subject.OU] exists"])
             .arg(bundle),
     )?;
     verify_bundle(
@@ -187,7 +187,7 @@ fn verify_development_browser_panel(bundle: &Path, mode: BrowserPanelMode) -> Re
     let identifier = crate::dev::native::TEST_IDENTIFIER;
     for (signed, expected_id) in [
         (&bundle, Some(identifier)),
-        (&broker, Some("com.cate.app.browser-broker")),
+        (&broker, Some("com.cate.app.beta.browser-broker")),
         (&host, None),
     ] {
         let display = Command::new("/usr/bin/codesign")

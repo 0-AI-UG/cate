@@ -14,8 +14,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-static NSString *const appID = @"com.cate.app";
-static const char brokerID[] = "com.cate.app.browser-broker";
+static NSString *const appID = @"com.cate.app.beta";
+static const char brokerID[] = "com.cate.app.beta.browser-broker";
 enum { NumberedSurface = 4, SurfaceTimeoutMs = 5000, MaxSide = 4096 };
 
 typedef struct {
@@ -166,7 +166,7 @@ static bool valid_pipe(int fd, int direction) {
     if (!self) { *error = ENOMEM; return nil; }
     _peerRequirement = requirement;
     _peerExecutable = executable;
-    _queue = dispatch_queue_create("com.cate.app.browser-broker.client", DISPATCH_QUEUE_SERIAL);
+    _queue = dispatch_queue_create("com.cate.app.beta.browser-broker.client", DISPATCH_QUEUE_SERIAL);
     if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &_endpoint) != KERN_SUCCESS) {
         *error = ENOMEM;
         return nil;

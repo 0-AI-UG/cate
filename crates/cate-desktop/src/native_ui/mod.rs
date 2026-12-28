@@ -292,7 +292,7 @@ pub(super) fn run(started: impl FnOnce(&mut gpui_kit::App) + 'static) -> io::Res
     });
     application.run(move |cx| {
         started(cx);
-        cx.set_app_identity("com.cate.app", "Cate");
+        cx.set_app_identity(cate_foundation::APP_IDENTIFIER, cate_foundation::APP_NAME);
         gpui_kit::init(cx);
         design::install(Default::default(), None, cx);
         terminal_palette.send_replace(terminal::launch_palette(cx));

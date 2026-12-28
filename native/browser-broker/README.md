@@ -1,15 +1,15 @@
 # macOS browser launch broker
 
 Embed the broker under
-`Cate.app/Contents/XPCServices/CateBrowserBroker.xpc/Contents/MacOS/cate-browser-broker`
-with bundle identifier `com.cate.app.browser-broker`, package type `XPC!`, and
+`Cate Beta.app/Contents/XPCServices/CateBrowserBroker.xpc/Contents/MacOS/cate-browser-broker`
+with bundle identifier `com.cate.app.beta.browser-broker`, package type `XPC!`, and
 `XPCService.ServiceType` set to `Application`. The client opens that embedded
 service with `xpc_connection_create`. The broker looks up only
-`Cate.app/Contents/Helpers/CateBrowser.app/Contents/MacOS/cate-browser-host`.
+`Cate Beta.app/Contents/Helpers/CateBrowser.app/Contents/MacOS/cate-browser-host`.
 
 In release bundles the broker verifies its own Apple signing chain and signing
 identifier, derives its team from the signing information, and checks the
-enclosing `com.cate.app` signature against the same team. It then requires that
+enclosing `com.cate.app.beta` signature against the same team. It then requires that
 identity on each client connection before activation. The client requires the
 broker identifier and its own signing team. Missing or mismatched release teams
 fail before the service accepts requests.

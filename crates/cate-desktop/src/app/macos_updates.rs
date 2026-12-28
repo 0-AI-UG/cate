@@ -453,7 +453,11 @@ mod tests {
         let canonical = fixture.root().canonicalize().unwrap();
         let mut updates = owner(&canonical);
         prepare_private_directory(&updates.config.installation).unwrap();
-        let contents = updates.config.installation.join("Cate.app/Contents");
+        let contents = updates
+            .config
+            .installation
+            .join(cate_foundation::APP_BUNDLE)
+            .join("Contents");
         std::fs::create_dir_all(&contents).unwrap();
         std::fs::write(
             contents.join("Info.plist"),
