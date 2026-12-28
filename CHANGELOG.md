@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [2.2.0-beta.12] - 2026-12-28
 
-Connection compatibility version is still 6; Cate Mobile 0.1.8 (builds 32 and 33) matches it.
+Connection compatibility version is still 6; Cate Mobile 0.1.8 (builds 32 and 34) matches it.
 
 ### Changed
 
@@ -18,9 +18,11 @@ Connection compatibility version is still 6; Cate Mobile 0.1.8 (builds 32 and 33
 
 - **Terminals** no longer jump when you restart one, or come back to one whose panel changed size while it was hidden. (#915)
 
-## [iOS 0.1.8 (33)] - 2026-12-28
+## [iOS 0.1.8 (34)] - 2026-12-28
 
-The same as build 32, with the terminal code of this beta.
+### Fixed
+
+- **Sent prompts** all stay in the chat until the conversation shows them, also when several go out quickly one after another. Build 32 fixed this only for a late reply.
 
 ## [2.2.0-beta.11] - 2026-12-27
 
