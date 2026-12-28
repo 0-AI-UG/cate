@@ -1879,6 +1879,68 @@ fn desktop_device_reuses_identity_and_composes_feed_updates_and_offline_startup(
 }
 
 #[test]
+fn an_updated_desktop_starts_its_own_engine_instead_of_the_one_an_older_app_installed() {
+    let (fixture, paths) = fixture();
+    let (signer, _) = SigningKey::generate().unwrap();
+    let (stranger, _) = SigningKey::generate().unwrap();
+    let expected = cate_protocol::VersionInfo::default();
+    let (_, entry, bundled) = cached_native_archive(&fixture, &signer, &expected, true);
+    let source = Path::new(env!("CATE_TEST_ENGINE"));
+    let earlier = cate_protocol::COMPATIBILITY_VERSION - 1;
+    run(Box::pin(async {
+        for (name, key, compatibility) in [
+            ("other-key", &stranger, expected.compatibility),
+            ("older-app", &signer, earlier),
+        ] {
+            let root = fixture.root().join(name).join("engines");
+            fs::create_dir(root.parent().unwrap()).unwrap();
+            let old = install_with_signer(&root, source, key, |manifest| {
+                manifest.build = name.into();
+                manifest.compatibility = compatibility;
+            });
+            let data = root.with_file_name("data");
+            let config = || DesktopDeviceConfig {
+                data_root: data.clone(),
+                engine_root: root.clone(),
+                release_key: *signer.public_key(),
+                client_name: "updated app".into(),
+                client_features: vec![],
+                idle_grace: Duration::from_secs(1),
+                feed: None,
+                bundled_engine: Some(bundled.clone()),
+            };
+            let mut before = DesktopDevice::open(config()).await.unwrap();
+            assert!(before.finish_exit().await.unwrap().is_empty());
+            drop(before);
+            let pins = data.join("device/engine-pins.json");
+            let mut state: serde_json::Value =
+                serde_json::from_slice(&fs::read(&pins).unwrap()).unwrap();
+            state["current"] = name.into();
+            fs::write(&pins, serde_json::to_vec(&state).unwrap()).unwrap();
+
+            let mut desktop = DesktopDevice::open(config()).await.unwrap();
+            let local = desktop.local();
+            let mut workspace = Box::pin(local.open(paths.workspace())).await.unwrap();
+            let client = workspace.client_mut().unwrap();
+            live(client).await;
+            assert_eq!(client.session().peer_version(), Some(&expected));
+            client.leave().await;
+            client.persist().await.unwrap();
+            drop(workspace);
+            assert_eq!(
+                local.engine_pins().current().await.unwrap().as_deref(),
+                Some(entry.build.as_str())
+            );
+            // A runtime of the older app may still run from it.
+            assert!(old.verified_executable().is_ok());
+            app_leaves(local);
+            wait_for_runtime_reaping(local.host()).await;
+            assert!(desktop.finish_exit().await.unwrap().is_empty());
+        }
+    }));
+}
+
+#[test]
 fn fresh_desktop_cold_starts_from_its_bundled_archive_and_keeps_the_saved_release() {
     let (fixture, paths) = fixture();
     let root = fixture.root().join("engines");
