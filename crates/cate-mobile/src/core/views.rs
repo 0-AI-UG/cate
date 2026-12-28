@@ -719,7 +719,7 @@ impl Views {
             | Op::CloseTab { .. }
             | Op::NewTab
             | Op::Pin { .. }
-            | Op::Navigate { .. }) => self.tab_op(workspaces, call, &op.view_id, tab),
+            | Op::Navigate { .. }) => self.tab_op(machines, workspaces, call, &op.view_id, tab),
             Op::Refresh => {
                 if let Some(shown) = self.reviews.get(&op.view_id) {
                     let _ = shown.send.send(review::Msg::Refresh);
@@ -858,7 +858,14 @@ impl Views {
     }
 
     /// What the person does with a browser panel's tabs.
-    fn tab_op(&mut self, workspaces: &Workspaces, call: u64, view: &str, op: Op) {
+    fn tab_op(
+        &mut self,
+        machines: &Machines,
+        workspaces: &Workspaces,
+        call: u64,
+        view: &str,
+        op: Op,
+    ) {
         let updates = self.updates.clone();
         let Some(shown) = self.browser(workspaces, view) else {
             return answer(&updates, call, Ok(refused("The panel is not open.", None)));
@@ -884,8 +891,10 @@ impl Views {
                 return answer(&updates, call, Ok(refused("The tab was closed.", None)));
             };
             let expected_navigation = navigation.navigation;
+            let root = machines.list().get(&shown.workspace);
+            let root = root.map(|row| row.root).unwrap_or_default();
             tokio::spawn(async move {
-                let value = match browser::address(&link, &input).await {
+                let value = match destination(&link, &root, &input).await {
                     Ok(url) => {
                         let navigate = BrowserTabOperation::Navigate {
                             tab: id,
@@ -1068,6 +1077,48 @@ async fn url(workspace: &Workspace, root: &str, path: Option<String>) -> Result<
         .and_then(|inside| inside.strip_prefix('/'))
         .map(str::to_owned)
         .unwrap_or(path);
+    if inside_markdown(&path) {
+        // Served from the workspace's root, so that the images a document
+        // names above its own folder load too. The name asked for only
+        // stands for that folder.
+        let served = workspace.call::<rpc::ServeUrl>(&file_path("_")).await?;
+        let mut served = url::Url::parse(&served).map_err(|_| "The file cannot be shown.")?;
+        served
+            .path_segments_mut()
+            .map_err(|()| "The file cannot be shown.")?
+            .pop()
+            .extend(path.split('/'));
+        return Ok(String::from(served).into());
+    }
     let served = workspace.call::<rpc::ServeUrl>(&file_path(&path)).await?;
     Ok(served.into())
+}
+
+/// A Markdown file named from the workspace's root.
+fn inside_markdown(path: &str) -> bool {
+    let kind = path
+        .rsplit_once('.')
+        .map(|(_, kind)| kind.to_ascii_lowercase());
+    matches!(kind.as_deref(), Some("md" | "markdown" | "mdx"))
+        && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
+}
+
+/// The address a browser tab goes to for what the person typed: a file of the
+/// workspace by its path, else a web address.
+async fn destination(workspace: &Workspace, root: &str, input: &str) -> Result<String, String> {
+    let Some(path) = browser::typed_path(input) else {
+        return browser::address(workspace, input).await;
+    };
+    let root = root.trim_end_matches('/');
+    if path
+        .strip_prefix(root)
+        .is_none_or(|inside| !inside.starts_with('/'))
+    {
+        return Err("Not a workspace file".into());
+    }
+    let served = url(workspace, root, Some(path)).await?;
+    served
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| "The file cannot be shown.".into())
 }

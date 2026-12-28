@@ -208,6 +208,18 @@ pub(super) fn visit(workspace: Workspace, url: String, title: String) {
     }
 }
 
+/// The absolute path of the computer's file that was typed, as a path or a
+/// `file:` address.
+pub(super) fn typed_path(input: &str) -> Option<String> {
+    let input = input.trim();
+    if input.starts_with('/') {
+        return Some(input.to_owned());
+    }
+    let url = url::Url::parse(input).ok()?;
+    let path = url.to_file_path().ok()?;
+    (url.scheme() == "file").then(|| path.to_str().map(str::to_owned))?
+}
+
 /// The address for what the person typed, with the workspace's search engine.
 pub(super) async fn address(workspace: &Workspace, input: &str) -> Result<String, String> {
     let engine = match workspace.call::<runtime_rpc::MachineSettings>(&()).await {
