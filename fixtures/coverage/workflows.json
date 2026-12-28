@@ -54347,8 +54347,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/files/phase2_desktop_workspace_session.rs",
-          "test": "importing_a_conflicting_drop_preserves_both_files_with_free_name",
-          "gap": "files-drop-collision-free-name"
+          "test": "importing_a_conflicting_drop_preserves_both_files_with_free_name"
         },
         {
           "source": {
