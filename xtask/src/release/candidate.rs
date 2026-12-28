@@ -493,10 +493,14 @@ pub(crate) fn package(args: &[String]) -> Result {
         &"--engine-public-key",
         &key,
     ]);
-    if options.local {
-        if let Some(stage) = crate::dev::native::pdf_stage()? {
-            assembly.extend(os(&[&"--pdf-stage", &stage]));
+    match crate::dev::native::pdf_stage()? {
+        Some(stage) => assembly.extend(os(&[&"--pdf-stage", &stage])),
+        None if production => {
+            return Err("a release needs the PDF viewer: run scripts/ci-pdf-viewer.sh".into());
         }
+        None => eprintln!("without the PDF viewer: run scripts/ci-pdf-viewer.sh to include it"),
+    }
+    if options.local {
         crate::desktop_bundle::assemble(&assembly)?;
         let app = crate::dev::native::for_this_mac(&app, &target)?;
         eprintln!("{} is ready to open on this Mac", app.display());
