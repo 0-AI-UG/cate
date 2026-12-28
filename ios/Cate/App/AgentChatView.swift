@@ -116,7 +116,6 @@ struct AgentChatView: View {
 
     /// The agent on screen: its notifications stay quiet.
     private func watch(_ panelId: String?) {
-        attachments.panelId = panelId
         notifier.viewing = panelId.map { AgentRoute(workspaceId: workspaceId, panelId: $0) }
     }
 

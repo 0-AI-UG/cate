@@ -12,7 +12,7 @@ use cate_foundation::WorkspaceStopped;
 use cate_model::{ClientId, Document};
 use cate_protocol::{
     BulkHandle, ClientDeclaration, Message, Reply, RpcMethod,
-    agent_rpc::SourceLines,
+    agent_rpc::{self, SourceLines},
     presence_rpc::{Attention, PresenceEntry},
     repository_rpc::{CheckoutsWatch, WatchCheckouts},
     runtime_rpc, trust_rpc as trust,
@@ -29,8 +29,22 @@ use tokio::{
     time::timeout,
 };
 
-/// No request is held this long; one unanswered means the link is gone.
+/// No request is held this long unless its method may take longer; one
+/// unanswered means the link is gone.
 const DEADLINE: Duration = Duration::from_secs(45);
+/// Beyond what a method may take, for its answer to arrive.
+const ANSWER: Duration = Duration::from_secs(15);
+
+/// How long `method` is waited for. Starting an agent may take longer than
+/// any other question.
+fn wait(method: &str) -> Duration {
+    [agent_rpc::Start::SPEC, agent_rpc::Types::SPEC]
+        .iter()
+        .find(|spec| spec.name == method)
+        .map_or(DEADLINE, |spec| {
+            Duration::from_millis(spec.timeout_ms.into()) + ANSWER
+        })
+}
 /// A snapshot too large for a message arrives whole within this.
 const FETCH: Duration = Duration::from_secs(60);
 /// How long leaving waits for the computer to take note.
@@ -63,7 +77,7 @@ impl Wire {
         match message {
             Message::Request { id, method, params } => {
                 self.next += 1;
-                let deadline = Instant::now() + DEADLINE;
+                let deadline = Instant::now() + wait(&method);
                 self.pending.insert(self.next, (source, id, deadline));
                 self.queue.push_back(Message::Request {
                     id: self.next,

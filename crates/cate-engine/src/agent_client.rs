@@ -5,7 +5,10 @@ use crate::{BulkPublication, BulkResourceError, BulkSession, DocumentHandle, Tru
 use cate_protocol::{
     BulkHandle, Reply, RpcError, RpcErrorCode as Code, RpcMethod, agent_rpc as rpc,
 };
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 use tokio::sync::Mutex;
 
 struct Grant {
@@ -134,20 +137,28 @@ impl AgentClientService {
         .await
     }
 
-    /// The folder of the panel's checkout.
-    async fn checkout(&self, panel: Option<&cate_model::PanelId>) -> Result<PathBuf, RpcError> {
-        let Some(panel) = panel else {
+    /// The checkout holding `near`, the innermost one.
+    async fn checkout(&self, near: Option<&str>) -> Result<PathBuf, RpcError> {
+        let Some(near) = near.map(Path::new) else {
             return Ok(self.workspace.clone());
         };
-        let gone = || error(Code::Gone, "the agent's panel is closed");
-        let snapshot = self.document.snapshot().await.map_err(|_| gone())?;
-        let document = &snapshot.document;
-        match &document.panels.get(panel).ok_or_else(gone)?.worktree {
-            None => Ok(self.workspace.clone()),
-            Some(worktree) => Ok(PathBuf::from(
-                &document.worktrees.get(worktree).ok_or_else(gone)?.path,
-            )),
+        let gone = || error(Code::InvalidRequest, "the folder is in no checkout");
+        if near
+            .components()
+            .any(|part| part == std::path::Component::ParentDir)
+        {
+            return Err(gone());
         }
+        let snapshot = self.document.snapshot().await.map_err(|_| gone())?;
+        snapshot
+            .document
+            .worktrees
+            .values()
+            .map(|worktree| PathBuf::from(&worktree.path))
+            .chain([self.workspace.clone()])
+            .filter(|checkout| near.starts_with(checkout))
+            .max_by_key(|checkout| checkout.components().count())
+            .ok_or_else(gone)
     }
 
     async fn attach(&self, request: rpc::AttachRequest) -> Result<BulkHandle, RpcError> {
@@ -204,13 +215,8 @@ impl AgentClientService {
                 gone()
             }
         })?;
-        let checkout = self.checkout(current.request.panel.as_ref()).await?;
-        let name = match current.request.name.as_str() {
-            "" | "." | ".." if current.request.image => "screenshot.png",
-            "" | "." | ".." => "download",
-            name => name,
-        }
-        .to_owned();
+        let checkout = self.checkout(current.request.near.as_deref()).await?;
+        let name = current.request.name.clone();
         let path = tokio::task::spawn_blocking(move || {
             crate::checkout_copies::keep(&checkout, &name, uploaded.bytes())
         })

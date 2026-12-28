@@ -16,6 +16,8 @@ const NOT_TAKEN: &str = "The agent did not take it. It may still be in its termi
 pub(super) struct Conversation {
     /// None while the panel hosts no agent.
     pub(super) status: Option<AgentStatus>,
+    /// Its messages were read; until then they say nothing of what was sent.
+    pub(super) read: bool,
     /// What it asks while it waits for the person's answer.
     pub(super) asking: Option<String>,
     /// The number of `messages[0]`.
@@ -39,7 +41,6 @@ pub(super) struct Chat {
 struct Held {
     id: u64,
     text: String,
-    from: u64,
 }
 
 /// Keeps what is on screen steady while the agent's state and its messages
@@ -50,7 +51,15 @@ pub(super) struct Timeline {
     first: Option<String>,
     /// The number of messages before which each step shows.
     anchors: BTreeMap<String, u64>,
-    held: Option<Held>,
+    /// The prompts being sent or taken that the conversation does not show
+    /// yet, oldest first: a quick turn may be over before its CLI's store has
+    /// the prompt.
+    held: Vec<Held>,
+    /// The last prompt the conversation showed: it may still count as being
+    /// sent.
+    recorded: Option<u64>,
+    /// The number of messages they were last compared with.
+    seen: u64,
 }
 
 fn seconds(at: Option<&str>) -> Option<i64> {
@@ -294,24 +303,42 @@ impl Timeline {
                 PromptState::Sending | PromptState::AwaitingConsumption
             )
         });
-        if let Some(sending) = sending {
-            if self.held.as_ref().is_none_or(|held| held.id != sending.id) {
-                self.held = Some(Held {
-                    id: sending.id,
-                    text: sending.text.clone(),
-                    from: count,
-                });
+        if conversation.read {
+            // Shown in the conversation: in its own words with those before
+            // it, which were never recorded; in other words, all of them. Or
+            // the history they were compared with is gone.
+            if count < self.seen || offset > self.seen {
+                self.held.clear();
             }
-        } else if self.held.as_ref().is_some_and(|held| {
-            // Not taken, or shown in the conversation. A slash command may
-            // finish without a message.
-            prompts.iter().any(|prompt| prompt.id == held.id)
-                || count < held.from
-                || offset > held.from
-                || messages[(held.from - offset) as usize..].iter().any(user)
-                || held.text.trim_start().starts_with('/')
-        }) {
-            self.held = None;
+            let new = self.seen.saturating_sub(offset) as usize;
+            for message in messages.iter().skip(new).filter(|message| user(message)) {
+                let shown = self
+                    .held
+                    .iter()
+                    .position(|held| held.text.trim() == message.text.trim())
+                    .map_or(self.held.len(), |at| at + 1);
+                if let Some(last) = self.held.drain(..shown).next_back() {
+                    self.recorded = Some(last.id);
+                }
+            }
+            self.seen = count;
+        }
+        // Not taken (failed, or waiting again). A slash command may finish
+        // without a message.
+        self.held.retain(|held| {
+            sending.is_some_and(|sending| sending.id == held.id)
+                || !(held.text.trim_start().starts_with('/')
+                    || prompts.iter().any(|prompt| prompt.id == held.id))
+        });
+        if conversation.read
+            && let Some(sending) = sending
+            && self.recorded != Some(sending.id)
+            && !self.held.iter().any(|held| held.id == sending.id)
+        {
+            self.held.push(Held {
+                id: sending.id,
+                text: sending.text.clone(),
+            });
         }
 
         let mut anchors = BTreeMap::new();
@@ -385,15 +412,13 @@ impl Timeline {
             items.push(item);
         }
         steps_at(&mut items, count);
-        let outgoing = self
-            .held
-            .as_ref()
-            .map(|held| &held.text)
-            .or(self.first.as_ref());
-        if let Some(text) = outgoing {
-            items.push(
-                json!({ "kind": "prompt", "id": format!("m{count}"), "text": text, "sent": false }),
-            );
+        let mut outgoing: Vec<&String> = self.held.iter().map(|held| &held.text).collect();
+        if outgoing.is_empty() {
+            outgoing.extend(&self.first);
+        }
+        for (at, text) in outgoing.iter().enumerate() {
+            let id = format!("m{}", count + at as u64);
+            items.push(json!({ "kind": "prompt", "id": id, "text": text, "sent": false }));
         }
 
         let status = conversation.status;
@@ -403,7 +428,7 @@ impl Timeline {
             None | Some(AgentStatus::Unknown | AgentStatus::Exited) => "starting",
             _ => "sending",
         };
-        let turn = (outgoing.is_some() || running).then_some(state);
+        let turn = (!outgoing.is_empty() || sending.is_some() || running).then_some(state);
         let listed =
             |wanted: PromptState| prompts.iter().filter(move |prompt| prompt.state == wanted);
         let queued: Vec<Value> = listed(PromptState::Queued)
@@ -441,6 +466,7 @@ mod tests {
         };
         let mut conversation = Conversation {
             status: Some(AgentStatus::Idle),
+            read: true,
             prompts: vec![prompt(PromptState::Sending)],
             ..Conversation::default()
         };
@@ -460,5 +486,60 @@ mod tests {
         let chat = timeline.update(&conversation, 0);
         assert_eq!(chat.head["failed"][0]["text"], "go");
         assert_eq!(shown(chat), 0);
+    }
+
+    #[test]
+    fn prompts_sent_quickly_and_read_late_all_stay_until_the_conversation_has_them() {
+        let sending = |id, text: &str| {
+            vec![QueuedPrompt {
+                id,
+                text: text.into(),
+                state: PromptState::Sending,
+                files: 0,
+                paths: Vec::new(),
+            }]
+        };
+        let message = |role, text: &str| ConversationMessage {
+            role,
+            text: text.into(),
+            timestamp: None,
+            truncated: false,
+            files: Vec::new(),
+        };
+        let mut conversation = Conversation {
+            status: Some(AgentStatus::Idle),
+            read: true,
+            messages: vec![message(ConversationRole::User, "before")],
+            ..Conversation::default()
+        };
+        let mut timeline = Timeline::default();
+        let waiting = |timeline: &mut Timeline, conversation: &Conversation| {
+            let items = timeline.update(conversation, 0).items;
+            items
+                .iter()
+                .filter(|item| item["sent"] == false)
+                .map(|item| item["text"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        timeline.update(&conversation, 0);
+        conversation.prompts = sending(1, "one");
+        assert_eq!(waiting(&mut timeline, &conversation), ["one"]);
+        conversation.prompts = sending(2, "two");
+        assert_eq!(waiting(&mut timeline, &conversation), ["one", "two"]);
+        // The reply before them is read late.
+        let reply = message(ConversationRole::Assistant, "done");
+        conversation.messages.push(reply);
+        conversation.prompts.clear();
+        assert_eq!(waiting(&mut timeline, &conversation), ["one", "two"]);
+        conversation
+            .messages
+            .push(message(ConversationRole::User, "one"));
+        assert_eq!(waiting(&mut timeline, &conversation), ["two"]);
+        // It still counts as being sent once it is shown.
+        conversation.prompts = sending(2, "two");
+        conversation
+            .messages
+            .push(message(ConversationRole::User, "two"));
+        assert!(waiting(&mut timeline, &conversation).is_empty());
     }
 }

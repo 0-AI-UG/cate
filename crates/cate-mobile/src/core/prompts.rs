@@ -49,10 +49,9 @@ pub(super) struct Withdraw {
 #[serde(rename_all = "camelCase")]
 pub(super) struct Attach {
     pub(super) workspace_id: String,
-    /// The agent's panel, once there is one.
-    panel_id: Option<String>,
+    /// The agent's checkout; none for the workspace folder.
+    near: Option<String>,
     name: String,
-    kind: String,
     data: String,
 }
 
@@ -219,10 +218,7 @@ pub(super) async fn attach(
     let request = rpc::AttachRequest {
         operation: (operation as u64).max(1),
         name: attach.name,
-        image: attach.kind == "image",
-        panel: attach
-            .panel_id
-            .and_then(|panel| cate_model::PanelId::new(panel).ok()),
+        near: attach.near,
         length: bytes.len() as u64,
         sha256: Sha256::digest(&bytes).into(),
     };

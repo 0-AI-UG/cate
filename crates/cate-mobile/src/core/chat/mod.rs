@@ -30,8 +30,6 @@ use tokio::{
 
 /// Messages a chat opens with, and adds each time it is scrolled up.
 const PAGE: u64 = 10;
-/// How often the prompts on their way are read.
-const PROMPTS: Duration = Duration::from_millis(700);
 const RETRY: Duration = Duration::from_secs(1);
 /// The number of the first message a chat reads; earlier ones count down.
 const FIRST: u64 = 1_000_000;
@@ -308,6 +306,8 @@ impl Reading {
         // With whether the agent had finished when it was asked.
         let mut own: Ask<(bool, Result<rpc::ConversationPage, String>)> = None;
         let (mut poll_wait, mut prompt_wait) = (Duration::ZERO, Duration::ZERO);
+        // The queue last read; the next read waits for it to change.
+        let mut revision = None;
         let mut own_wait = Duration::ZERO;
         loop {
             if let (Some(link), Some(target)) = (&self.input.link, &self.input.target) {
@@ -341,7 +341,13 @@ impl Reading {
                     let wait = prompt_wait;
                     prompts = Some(Box::pin(async move {
                         sleep(wait).await;
-                        link.call::<rpc::TerminalPrompts>(&terminal).await
+                        match revision {
+                            None => link.call::<rpc::TerminalPrompts>(&terminal).await,
+                            Some(revision) => {
+                                let after = rpc::TerminalPromptCursor { terminal, revision };
+                                link.call::<rpc::PollTerminalPrompts>(&after).await
+                            }
+                        }
                     }));
                 }
             }
@@ -362,6 +368,7 @@ impl Reading {
                         poll = None;
                         older = None;
                         prompts = None;
+                        revision = None;
                         own = None;
                     } else if relinked {
                         self.feed = self.feed.take().map(|feed| {
@@ -370,6 +377,7 @@ impl Reading {
                         poll = None;
                         older = None;
                         prompts = None;
+                        revision = None;
                         own = None;
                         self.complete = false;
                     }
@@ -426,8 +434,11 @@ impl Reading {
                     }
                 }
                 queue = answer(&mut prompts) => {
-                    prompt_wait = PROMPTS;
-                    let Ok(queue) = queue else { continue };
+                    let Ok(queue) = queue else {
+                        (prompt_wait, revision) = (RETRY, None);
+                        continue;
+                    };
+                    (prompt_wait, revision) = (Duration::ZERO, Some(queue.revision));
                     if self.input.target.as_ref().map(|target| &target.terminal)
                         != Some(&queue.terminal)
                     {
@@ -504,6 +515,7 @@ impl Reading {
             conversation.start = renumber(conversation.start, &conversation.messages, &messages);
         }
         conversation.messages = messages;
+        conversation.read = true;
     }
 
     /// Takes what the feed now holds.

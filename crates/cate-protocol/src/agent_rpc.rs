@@ -84,18 +84,20 @@ pub struct AttachRequest {
     pub operation: u64,
     /// Only its last part is kept.
     pub name: String,
-    pub image: bool,
-    /// The agent's panel, whose checkout the file goes to; none for an agent
-    /// still to start: the workspace folder.
+    /// The agent's checkout, or a folder in it; none for the workspace
+    /// folder.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub panel: Option<cate_model::PanelId>,
+    pub near: Option<String>,
     pub length: u64,
     pub sha256: [u8; 32],
 }
 
 impl AttachRequest {
     pub fn valid(&self) -> bool {
-        self.operation != 0 && self.name.len() <= 1024 && self.length <= MAX_ATTACHMENT_BYTES
+        self.operation != 0
+            && self.name.len() <= 1024
+            && self.near.as_ref().is_none_or(|near| near.len() <= 4096)
+            && self.length <= MAX_ATTACHMENT_BYTES
     }
 }
 

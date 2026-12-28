@@ -18,7 +18,7 @@ fn a_link_out_of_the_checkout_is_copied_and_no_link_leads_the_copy_away() {
         checkout.join("own.md")
     );
     let copy = PathBuf::from(open(checkout.join("link.md")).unwrap());
-    assert_eq!(copy.parent(), Some(temporary.as_path()));
+    assert_eq!(copy, temporary.join("link.md"));
     assert_eq!(fs::read(&copy).unwrap(), b"outside");
     assert_eq!(
         fs::metadata(&copy).unwrap().permissions().mode() & 0o777,
