@@ -9,7 +9,11 @@ use cate_client::{
     agent_phase, computer_of, id_on_computer, panel_agent_entry,
 };
 use cate_model::{AgentProvider, AgentStatus, Document, EpochId, PanelId, agent_title};
-use cate_protocol::{agent_rpc::SourceLines, push::push_collapse_id};
+use cate_protocol::{
+    agent_rpc::SourceLines,
+    notification_rpc::{ResetFile, WorkspaceWarning},
+    push::push_collapse_id,
+};
 use serde::Serialize;
 use serde_json::json;
 use std::{
@@ -28,6 +32,8 @@ struct Memory {
     since: BTreeMap<PanelId, (AgentPhase, u64)>,
     /// What lasts as long as the connection.
     live: Option<Live>,
+    warned: Vec<WorkspaceWarning>,
+    reset: Vec<ResetFile>,
 }
 
 #[derive(Default)]
@@ -88,12 +94,13 @@ fn phase_name(phase: AgentPhase) -> &'static str {
     }
 }
 
-/// As the computer files a push about the same panel.
-fn collapse_id(workspace: &str, panel: &PanelId) -> String {
+/// As the computer files a push about the same panel; a warning, which names
+/// none, stays distinct.
+fn collapse_id(workspace: &str, panel: Option<&PanelId>) -> String {
     let computer = computer_of(workspace);
     let machine = computer.strip_prefix("paired:").unwrap_or(computer);
     let runtime = format!("{machine}.{}", id_on_computer(workspace));
-    push_collapse_id(&runtime, Some(panel.as_str()), 0)
+    push_collapse_id(&runtime, panel.map(PanelId::as_str), now_ms())
 }
 
 fn now_ms() -> u64 {
@@ -131,6 +138,20 @@ impl Agents {
             }
         }
         for (id, contents) in connected {
+            if let Some(told) = contents.warnings.as_deref() {
+                // Each is told once while the app runs, not again after a
+                // reconnect.
+                let memory = self.workspaces.entry(id.to_owned()).or_default();
+                memory.warned.retain(|held| told.warnings.contains(held));
+                memory.reset.clone_from(&told.reset);
+                for warning in &told.warnings {
+                    if !memory.warned.contains(warning) {
+                        memory.warned.push(*warning);
+                        let event = NotificationEvent::WorkspaceWarning(*warning);
+                        self.gate.schedule(id.to_owned(), event, now);
+                    }
+                }
+            }
             let Some(read) = contents.activity.as_deref() else {
                 continue;
             };
@@ -187,7 +208,7 @@ impl Agents {
                 {
                     self.bridge.tell(
                         "notification.withdraw",
-                        json!({ "id": collapse_id(id, panel) }),
+                        json!({ "id": collapse_id(id, Some(panel)) }),
                     );
                 }
             }
@@ -261,20 +282,26 @@ impl Agents {
         for (workspace, event) in due {
             let (kind, panel, title, body) = match event {
                 NotificationEvent::AgentNeedsInput { panel, title, body } => {
-                    ("agent.needsInput", panel, title, body)
+                    ("agent.needsInput", Some(panel), title, body)
                 }
                 NotificationEvent::AgentNeedsPermission { panel, title, body } => {
-                    ("agent.needsPermission", panel, title, body)
+                    ("agent.needsPermission", Some(panel), title, body)
                 }
-                // The computer's warnings are not read yet.
-                NotificationEvent::WorkspaceWarning(_) => continue,
+                NotificationEvent::WorkspaceWarning(warning) => {
+                    let reset = self
+                        .workspaces
+                        .get(&workspace)
+                        .and_then(|memory| memory.reset.iter().find(|one| one.warning == warning));
+                    let (title, body) = warning.notice(reset);
+                    ("runtime.warning", None, title, body)
+                }
             };
             self.bridge.tell(
                 "notification.show",
                 json!({
-                    "id": collapse_id(&workspace, &panel),
+                    "id": collapse_id(&workspace, panel.as_ref()),
                     "workspaceId": workspace,
-                    "panelId": panel.as_str(),
+                    "panelId": panel.as_ref().map(PanelId::as_str),
                     "kind": kind,
                     "title": title,
                     "body": body,

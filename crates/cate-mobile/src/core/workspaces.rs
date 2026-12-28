@@ -17,6 +17,7 @@ use cate_foundation::WorkspaceStopped;
 use cate_model::Batch;
 use cate_model::Document;
 use cate_model::PanelId;
+use cate_protocol::notification_rpc::NotificationSnapshot;
 use cate_protocol::{BulkHandle, EditorRevealPosition};
 use cate_protocol::{
     ClientDeclaration, Compatibility, Message, Reply, agent_rpc::SourceLines,
@@ -77,6 +78,8 @@ pub(super) enum News {
 pub(super) enum Seen {
     Document(Arc<Document>),
     Activity(Arc<AgentNotificationSnapshot>),
+    /// What the runtime warns of.
+    Warnings(Arc<NotificationSnapshot>),
     Lines(Vec<SourceLines>),
     Checkouts(Arc<Checkouts>),
     /// Everyone else in it.
@@ -91,6 +94,7 @@ pub(super) struct Contents {
     pub(super) document: Option<Arc<Document>>,
     pub(super) activity: Option<Arc<AgentNotificationSnapshot>>,
     pub(super) lines: Vec<SourceLines>,
+    pub(super) warnings: Option<Arc<NotificationSnapshot>>,
     pub(super) checkouts: Option<Arc<Checkouts>>,
     pub(super) others: Vec<PresenceEntry>,
     pub(super) reveals: BTreeMap<PanelId, EditorRevealPosition>,
@@ -338,6 +342,7 @@ impl Workspaces {
             News::Seen(seen) => match seen {
                 Seen::Document(document) => open.contents.document = Some(document),
                 Seen::Activity(activity) => open.contents.activity = Some(activity),
+                Seen::Warnings(warnings) => open.contents.warnings = Some(warnings),
                 Seen::Lines(lines) => open.contents.lines = lines,
                 Seen::Checkouts(checkouts) => open.contents.checkouts = Some(checkouts),
                 Seen::Others(others) => open.contents.others = others,

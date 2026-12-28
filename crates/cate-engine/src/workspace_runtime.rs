@@ -435,6 +435,7 @@ impl Drivers {
             pushed,
         } = self;
         let settings_view = settings.view();
+        let warned = notifications.watch();
         let mut driven = Driven::default();
         tokio::select! {
             () = text_buffers.drive_disk() => {},
@@ -463,6 +464,7 @@ impl Drivers {
                     None => std::future::pending().await,
                 }
             } => {},
+            () = crate::push::follow_warnings(warned, network.clone(), pushed.clone()) => {},
             () = async {
                 match &sessions {
                     Some(sessions) => {

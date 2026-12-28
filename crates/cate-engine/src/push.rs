@@ -6,6 +6,7 @@
 use cate_foundation::{JsonStore, StoreError};
 use cate_model::PanelId;
 use cate_protocol::agent_notices::{AGENT_WAIT_SETTLE, AgentNotice, AgentNotices};
+use cate_protocol::notification_rpc::NotificationSnapshot;
 pub use cate_protocol::push::ConnectPush;
 use cate_protocol::push::{
     ConnectPushResult, PushBlocked, PushMessage, PushStatus, PushWorkspace, decode_push_key,
@@ -75,6 +76,42 @@ impl PushSender for ConnectSender {
             .push(push, deadline)
             .await
             .map_or(PushDelivery::Unavailable, PushDelivery::from)
+    }
+}
+
+/// Pushes the runtime's warnings, each once, the kept ones first.
+pub(crate) async fn follow_warnings(
+    mut warnings: tokio::sync::watch::Receiver<NotificationSnapshot>,
+    network: crate::direct_network::DirectNetwork,
+    workspace: PushWorkspace,
+) {
+    let mut told = Vec::new();
+    loop {
+        let snapshot = warnings.borrow_and_update().clone();
+        told.retain(|warning| snapshot.warnings.contains(warning));
+        for warning in &snapshot.warnings {
+            if told.contains(warning) {
+                continue;
+            }
+            told.push(*warning);
+            let Some(push) = network.push() else {
+                continue;
+            };
+            let reset = snapshot.reset.iter().find(|one| one.warning == *warning);
+            let (title, body) = warning.notice(reset);
+            let event = PushEvent {
+                kind: "runtime.warning".to_owned(),
+                panel_id: None,
+                title,
+                body,
+            };
+            push.notify(&workspace, &event, network.push_sender().as_ref())
+                .await;
+        }
+        if warnings.changed().await.is_err() {
+            // Nothing more to push; the workspace goes on.
+            std::future::pending::<()>().await;
+        }
     }
 }
 

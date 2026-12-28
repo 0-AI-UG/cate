@@ -57,6 +57,60 @@ pub struct NotificationSnapshot {
     pub reset: Vec<ResetFile>,
 }
 
+impl WorkspaceWarning {
+    /// The title and words the person is told, by a client or a push.
+    pub fn notice(self, reset: Option<&ResetFile>) -> (String, String) {
+        if let Some(ResetFile { file, kept, .. }) = reset {
+            return (
+                "A Cate file could not be read".into(),
+                format!(
+                    "{file} was reset to its defaults. The unreadable file was kept as {kept}."
+                ),
+            );
+        }
+        let (title, body) = match self {
+            Self::DocumentQuarantined => (
+                "Workspace document quarantined",
+                "Cate preserved the unreadable workspace document for recovery.",
+            ),
+            Self::DocumentOfOtherFormat { format } => {
+                return (
+                    "The workspace starts empty".into(),
+                    format!(
+                        "Another version of Cate wrote its panels. They were kept as document.json.format-{format}. Your project files are not touched."
+                    ),
+                );
+            }
+            Self::DocumentPersistenceBlocked { problem } => (
+                "Workspace saving was interrupted",
+                match problem {
+                    PersistenceProblem::ExternalEdit => {
+                        "The workspace document changed outside Cate."
+                    }
+                    PersistenceProblem::Io => "Cate could not write the workspace document.",
+                    PersistenceProblem::UncertainDurability => {
+                        "Cate could not verify that the workspace document was saved."
+                    }
+                },
+            ),
+            Self::SettingsQuarantined => (
+                "Workspace settings quarantined",
+                "Cate preserved the unreadable workspace settings. Cate API access stays off until the settings file is valid again.",
+            ),
+            Self::AgentNotMoved { provider } => {
+                return (
+                    format!(
+                        "{} could not move to the other worktree",
+                        provider.definition().display_name
+                    ),
+                    "Its session is kept.".into(),
+                );
+            }
+        };
+        (title.into(), body.into())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ResetFile {

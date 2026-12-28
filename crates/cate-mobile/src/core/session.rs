@@ -6,7 +6,7 @@ use super::terminals::{Part, Terminals};
 use super::workspaces::{Command, News, Seen, Tell};
 use cate_client::{
     AgentNotificationRequests, AgentReviewConnection, DocumentConnection, PresenceConnection,
-    PresenceView,
+    PresenceView, WorkspaceWarningRequests,
 };
 use cate_foundation::WorkspaceStopped;
 use cate_model::{ClientId, Document};
@@ -55,6 +55,7 @@ enum Source {
     Trust,
     Document,
     Activity,
+    Warnings,
     Lines,
     Presence,
     Checkouts,
@@ -121,6 +122,7 @@ pub(super) async fn follow(
     let mut document = DocumentConnection::new(client);
     let attachment = document.attach().map_err(io::Error::other)?;
     let mut activity = AgentNotificationRequests::default();
+    let mut warnings = WorkspaceWarningRequests::default();
     let mut presence = PresenceConnection::default();
     let present = presence.attach().map_err(io::Error::other)?;
     let mut others: Vec<PresenceEntry> = Vec::new();
@@ -163,6 +165,14 @@ pub(super) async fn follow(
         );
         while let Some(message) = activity.take_request() {
             wire.push(Source::Activity, message);
+        }
+        warnings.watch(
+            document
+                .projection()
+                .map(|projection| projection.confirmed().epoch.clone()),
+        );
+        while let Some(message) = warnings.take_request(Instant::now(), true) {
+            wire.push(Source::Warnings, message);
         }
         while let Some(message) = lines.take_request() {
             wire.push(Source::Lines, message);
@@ -222,10 +232,15 @@ pub(super) async fn follow(
             }
             continue;
         }
+        if let Some(read) = warnings.take_snapshot() {
+            tell.tell(News::Seen(Seen::Warnings(Arc::new(read))));
+            continue;
+        }
         let deadline = wire.pending.values().map(|(.., at)| *at).min();
         let wake = deadline
             .into_iter()
             .chain(activity.retry_at())
+            .chain(warnings.retry_at())
             .chain(terminals.wake())
             .min();
         tokio::select! {
@@ -268,6 +283,7 @@ pub(super) async fn follow(
                         }
                     }
                     Source::Activity => activity.receive(id, reply, Instant::now()),
+                    Source::Warnings => warnings.receive(id, reply, Instant::now()),
                     Source::Lines => {
                         lines.receive(id, reply);
                         let now = lines.changed_lines().unwrap_or_default();

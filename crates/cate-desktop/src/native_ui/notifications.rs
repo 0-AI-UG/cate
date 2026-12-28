@@ -4,7 +4,6 @@ use cate_client::{
 use cate_desktop::{AgentNotificationSnapshot, DesktopWorkspace, OpenWorkspace};
 use cate_model::{AgentStatus, EpochId, PanelId};
 use cate_protocol::{
-    PersistenceProblem,
     external_api::TerminalResource,
     notification_rpc::{NotificationSnapshot, ResetFile, WorkspaceWarning},
 };
@@ -166,53 +165,11 @@ fn warning_key(warning: WorkspaceWarning) -> &'static str {
 }
 
 fn warning_alert(warning: WorkspaceWarning, reset: Option<&ResetFile>) -> Alert {
-    if let Some(ResetFile { file, kept, .. }) = reset {
-        return Alert {
-            target: AlertTarget::Warning(warning),
-            title: "A Cate file could not be read".into(),
-            body: format!(
-                "{file} was reset to its defaults. The unreadable file was kept as {kept}."
-            ),
-        };
-    }
-    let kept;
-    let (title, body) = match warning {
-        WorkspaceWarning::DocumentQuarantined => (
-            "Workspace document quarantined",
-            "Cate preserved the unreadable workspace document for recovery.",
-        ),
-        WorkspaceWarning::DocumentOfOtherFormat { format } => {
-            kept = format!(
-                "Another version of Cate wrote its panels. They were kept as document.json.format-{format}. Your project files are not touched."
-            );
-            ("The workspace starts empty", kept.as_str())
-        }
-        WorkspaceWarning::DocumentPersistenceBlocked { problem } => (
-            "Workspace saving was interrupted",
-            match problem {
-                PersistenceProblem::ExternalEdit => "The workspace document changed outside Cate.",
-                PersistenceProblem::Io => "Cate could not write the workspace document.",
-                PersistenceProblem::UncertainDurability => {
-                    "Cate could not verify that the workspace document was saved."
-                }
-            },
-        ),
-        WorkspaceWarning::SettingsQuarantined => (
-            "Workspace settings quarantined",
-            "Cate preserved the unreadable workspace settings. Cate API access stays off until the settings file is valid again.",
-        ),
-        WorkspaceWarning::AgentNotMoved { provider } => {
-            kept = format!(
-                "{} could not move to the other worktree",
-                provider.definition().display_name
-            );
-            (kept.as_str(), "Its session is kept.")
-        }
-    };
+    let (title, body) = warning.notice(reset);
     Alert {
         target: AlertTarget::Warning(warning),
-        title: title.into(),
-        body: body.into(),
+        title,
+        body,
     }
 }
 
@@ -357,6 +314,7 @@ mod tests {
     use super::*;
     use cate_model::AgentProvider;
     use cate_protocol::{
+        PersistenceProblem,
         agent_rpc::{ActivityCursor, ActivityEntry, ActivitySnapshot, AgentTurnCompletion},
         terminal_rpc::{SessionCatalog, SessionId, SessionInfo, SessionState},
     };

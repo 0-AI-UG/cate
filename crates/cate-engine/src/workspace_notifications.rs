@@ -29,6 +29,11 @@ impl WorkspaceNotifications {
         Self { warnings }
     }
 
+    /// The kept warnings and their changes, for pushes.
+    pub(crate) fn watch(&self) -> watch::Receiver<NotificationSnapshot> {
+        self.warnings.subscribe()
+    }
+
     pub(crate) fn publish(&self, warning: WorkspaceWarning) {
         self.warnings.send_if_modified(|snapshot| {
             if snapshot.warnings.contains(&warning) {
