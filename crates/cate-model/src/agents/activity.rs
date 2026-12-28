@@ -1,4 +1,7 @@
-use super::{AgentHookEvent, AgentHookKind, AgentProvider};
+use super::{
+    AgentHookEvent, AgentHookKind, AgentProvider,
+    steps::{relative_subject, tool_name, tool_request, tool_subject},
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -19,6 +22,62 @@ pub enum AgentApprovalMode {
     Unknown,
     Automatic,
     Manual,
+}
+
+/// What a panel's agent does beyond its status, the same for every CLI. None
+/// while it only thinks, waits for a prompt, or waits for the person's answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum AgentWork {
+    /// The call it has running.
+    Tool {
+        tool: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        subject: Option<String>,
+    },
+    Compacting,
+    /// How its last turn or compaction ended.
+    Failed {
+        message: String,
+    },
+    Interrupted,
+}
+
+/// The most of a failure's words kept.
+pub const MAX_FAILURE_CHARS: usize = 300;
+/// Calls of one turn kept while they run.
+const MAX_RUNNING_TOOLS: usize = 32;
+
+impl AgentWork {
+    pub fn valid(&self) -> bool {
+        let line = |text: &str, max: usize| {
+            !text.is_empty() && text.chars().count() <= max && !text.chars().any(char::is_control)
+        };
+        match self {
+            Self::Tool { tool, subject } => {
+                line(tool, super::steps::MAX_STEP_TOOL_CHARS)
+                    && subject
+                        .as_deref()
+                        .is_none_or(|subject| line(subject, super::MAX_STEP_SUBJECT_CHARS))
+            }
+            Self::Failed { message } => line(message, MAX_FAILURE_CHARS),
+            Self::Compacting | Self::Interrupted => true,
+        }
+    }
+}
+
+/// Words from a CLI on one line, at most `max` characters.
+fn shown(text: &str, max: usize) -> String {
+    // A multi-line command reads as one line in a notification.
+    let mut text: String = text
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    if text.chars().count() > max {
+        text = text.chars().take(max - 1).collect();
+        text.push('…');
+    }
+    text
 }
 
 /// Legacy `PERMISSION_BODY_MAX`.
@@ -42,6 +101,15 @@ pub struct AgentActivity {
     /// What the pending approval asks to do, when the CLI said.
     permission: Option<String>,
     completed_turns: u64,
+    /// The running calls, oldest first, by the CLI's id.
+    tools: Vec<(String, String, Option<String>)>,
+    /// Its context is being compacted: at work, also between turns.
+    compacting: bool,
+    /// The turn is a compaction the person asked for, and nothing else.
+    only_compacts: bool,
+    /// The turn failed or was interrupted: said before it ends, kept after.
+    failure: Option<String>,
+    interrupted: bool,
     /// Turns begun in this process, interrupted ones included.
     started_turns: u64,
     waiting_after_completion: bool,
@@ -60,6 +128,11 @@ impl AgentActivity {
             permission_check: false,
             permission: None,
             completed_turns: 0,
+            tools: Vec::new(),
+            compacting: false,
+            only_compacts: false,
+            failure: None,
+            interrupted: false,
             started_turns: 0,
             waiting_after_completion: false,
             session_fence: None,
@@ -71,7 +144,35 @@ impl AgentActivity {
     }
 
     pub fn status(&self) -> AgentStatus {
-        self.status
+        match self.status {
+            AgentStatus::Unknown | AgentStatus::Idle if self.compacting => AgentStatus::Running,
+            status => status,
+        }
+    }
+
+    /// What it does, with paths as they are named inside `checkouts`.
+    pub fn work(&self, checkouts: &[&str]) -> Option<AgentWork> {
+        // The question is what the person sees, not what runs under it.
+        if self.permission_check || self.status == AgentStatus::AwaitingApproval {
+            return None;
+        }
+        if self.compacting || self.only_compacts {
+            return Some(AgentWork::Compacting);
+        }
+        if self.turn_active() {
+            return self.tools.last().map(|(_, tool, subject)| AgentWork::Tool {
+                tool: tool.clone(),
+                subject: subject
+                    .as_deref()
+                    .map(|subject| relative_subject(subject, checkouts)),
+            });
+        }
+        if let Some(message) = &self.failure {
+            return Some(AgentWork::Failed {
+                message: message.clone(),
+            });
+        }
+        self.interrupted.then_some(AgentWork::Interrupted)
     }
 
     /// The completion sequence while the agent is waiting after that turn.
@@ -99,13 +200,13 @@ impl AgentActivity {
     }
 
     pub fn can_receive_prompt(&self) -> bool {
-        self.status == AgentStatus::Idle && self.session_fence.is_none()
+        self.status() == AgentStatus::Idle && self.session_fence.is_none()
     }
 
     /// An approval wait is still within a turn, but only running work retains
     /// the runtime through the agent activity policy.
     pub fn is_running(&self) -> bool {
-        self.status == AgentStatus::Running
+        self.status() == AgentStatus::Running
     }
 
     /// Apply one ordered hook. Returns whether the conversation projection
@@ -165,6 +266,7 @@ impl AgentActivity {
                 self.retired_turn = Some(discarded);
             }
             self.clear_turn();
+            self.clear_work();
             self.status = Status::Idle;
         }
         if self.session_id.is_none() {
@@ -180,12 +282,31 @@ impl AgentActivity {
         if event.kind == Hook::SessionStart {
             self.session_fence = None;
         }
+        // What the turn does, ahead of the edge it may bring with it.
         match event.kind {
+            Hook::TurnStart if !self.turn_active() => self.clear_work(),
+            Hook::TurnResume | Hook::PermissionWait => {
+                self.failure = None;
+                self.interrupted = false;
+            }
+            _ => {}
+        }
+        self.note_work(event);
+        match event.kind {
+            Hook::Activity => {
+                if event.compacting == Some(false) && !self.turn_active() {
+                    self.only_compacts = false;
+                }
+                if self.status == Status::Unknown {
+                    self.status = Status::Idle;
+                }
+            }
             Hook::SessionStart if self.status == Status::Unknown => self.status = Status::Idle,
             Hook::SessionStart => {}
             Hook::SessionEnd | Hook::TurnEnd => {
                 if event.kind == Hook::SessionEnd {
                     self.waiting_after_completion = false;
+                    self.clear_work();
                     if exact_session_end {
                         self.session_fence = Some(if event.conversation_reset {
                             SessionFence::ClaudeClear
@@ -193,8 +314,18 @@ impl AgentActivity {
                             SessionFence::DistinctStart
                         });
                     }
-                } else if self.in_turn() {
-                    self.waiting_after_completion = !event.interrupted;
+                } else {
+                    // An interrupt and a compaction are silent: no work of
+                    // the agent's finished.
+                    let silent = event.silent || self.interrupted || self.only_compacts;
+                    self.tools.clear();
+                    self.compacting = false;
+                    self.only_compacts = false;
+                    if !self.turn_active() {
+                        self.status = Status::Idle;
+                        return Some(different_session || event.conversation_reset);
+                    }
+                    self.waiting_after_completion = !silent;
                     if self.waiting_after_completion {
                         self.completed_turns = self.completed_turns.saturating_add(1);
                     }
@@ -210,7 +341,7 @@ impl AgentActivity {
                 self.status = Status::Idle;
             }
             Hook::TurnStart => {
-                let repeats = self.in_turn()
+                let repeats = self.turn_active()
                     && (event.turn_id.is_some() && event.turn_id == self.active_turn.as_deref()
                         || event.turn_id.is_none() && self.provider == AgentProvider::OpenCode);
                 if !repeats {
@@ -229,7 +360,17 @@ impl AgentActivity {
             Hook::PermissionCheck => {
                 self.adopt_turn(event.turn_id);
                 self.permission_check = true;
-                self.note_permission(event.permission);
+                // A question already asked in its own words stays.
+                let asked = self.status == Status::AwaitingApproval
+                    && event.request.is_some_and(|(tool, _)| {
+                        matches!(
+                            tool,
+                            "AskUserQuestion" | "ExitPlanMode" | "request_user_input"
+                        )
+                    });
+                if !asked {
+                    self.note_permission(event);
+                }
                 if self.status != Status::AwaitingApproval {
                     self.status = if self.provider == AgentProvider::Codex
                         && approvals == AgentApprovalMode::Manual
@@ -242,7 +383,13 @@ impl AgentActivity {
             }
             Hook::PermissionWait => {
                 self.adopt_turn(event.turn_id);
-                self.note_permission(event.permission);
+                // It may confirm a check, which said what for in the words of
+                // the call; a repeated wait keeps what was said first.
+                let said = self.permission.is_some()
+                    && (self.permission_check || self.status == Status::AwaitingApproval);
+                if !said {
+                    self.note_permission(event);
+                }
                 self.status = Status::AwaitingApproval;
             }
         }
@@ -259,8 +406,19 @@ impl AgentActivity {
         }
     }
 
+    /// Esc or Ctrl-C alone ends a compaction no hook ends; a turn's interrupt
+    /// has its own report, also when the CLI compacts in a turn.
+    pub fn input_cancelled(&mut self) {
+        if self.compacting && !self.turn_active() {
+            self.compacting = false;
+            self.only_compacts = false;
+            self.interrupted = true;
+        }
+    }
+
     pub fn process_exited(&mut self) {
         self.clear_turn();
+        self.clear_work();
         self.session_id = None;
         self.retired_session_id = None;
         self.retired_turn = None;
@@ -292,11 +450,76 @@ impl AgentActivity {
         }
     }
 
+    /// At work or asking, a compaction between turns included.
     pub fn in_turn(&self) -> bool {
+        matches!(
+            self.status(),
+            AgentStatus::Running | AgentStatus::AwaitingApproval
+        )
+    }
+
+    fn turn_active(&self) -> bool {
         matches!(
             self.status,
             AgentStatus::Running | AgentStatus::AwaitingApproval
         )
+    }
+
+    /// What a turn did and how it ended, forgotten as the next one starts.
+    fn clear_work(&mut self) {
+        self.tools.clear();
+        self.compacting = false;
+        self.only_compacts = false;
+        self.failure = None;
+        self.interrupted = false;
+    }
+
+    fn note_work(&mut self, event: AgentHookEvent<'_>) {
+        if let Some(call) = event.tool {
+            self.only_compacts = false;
+            let at = self.tools.iter().position(|(id, ..)| id == call.id);
+            if call.done {
+                if let Some(at) = at {
+                    self.tools.remove(at);
+                }
+            } else {
+                let tool = (
+                    call.id.to_owned(),
+                    tool_name(call.name),
+                    tool_subject(call.input),
+                );
+                match at {
+                    Some(at) => self.tools[at] = tool,
+                    None => {
+                        if self.tools.len() == MAX_RUNNING_TOOLS {
+                            self.tools.remove(0);
+                        }
+                        self.tools.push(tool);
+                    }
+                }
+            }
+        }
+        if event.compacting == Some(true) {
+            // A new compaction: how what came before it ended is old news.
+            self.failure = None;
+            self.interrupted = false;
+            self.waiting_after_completion = false;
+            self.only_compacts |= !self.turn_active();
+        }
+        if let Some(compacting) = event.compacting {
+            self.compacting = compacting;
+        }
+        if let Some(error) = event.compaction_error
+            && self.compacting
+        {
+            self.compacting = false;
+            self.only_compacts = false;
+            self.failure = Some(shown(error, MAX_FAILURE_CHARS));
+        }
+        if let Some(error) = event.error {
+            self.failure = Some(shown(error, MAX_FAILURE_CHARS));
+        }
+        self.interrupted |= event.interrupted;
     }
 
     fn clear_turn(&mut self) {
@@ -311,20 +534,16 @@ impl AgentActivity {
         self.permission = None;
     }
 
-    /// A new request names what it asks; a wait for the same request keeps
-    /// the check's wording when it names nothing.
-    fn note_permission(&mut self, permission: Option<&str>) {
-        if let Some(text) = permission {
-            // A multi-line command reads as one line in a notification.
-            let mut text: String = text
-                .chars()
-                .map(|c| if c.is_control() { ' ' } else { c })
-                .collect();
-            if text.chars().count() > PERMISSION_DETAIL_CHARS {
-                text = text.chars().take(PERMISSION_DETAIL_CHARS - 1).collect();
-                text.push('…');
-            }
-            self.permission = Some(text);
+    /// What a permission check or wait asks, in the CLI's words or the
+    /// call's.
+    fn note_permission(&mut self, event: AgentHookEvent<'_>) {
+        let text = event.permission.map(str::to_owned).or_else(|| {
+            event
+                .request
+                .and_then(|(tool, input)| tool_request(tool, input))
+        });
+        if let Some(text) = text {
+            self.permission = Some(shown(&text, PERMISSION_DETAIL_CHARS));
         }
     }
 }

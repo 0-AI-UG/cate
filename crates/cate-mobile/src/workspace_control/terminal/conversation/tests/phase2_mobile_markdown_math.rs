@@ -55,6 +55,7 @@ fn mobile_conversation_passes_math_and_literal_markdown_unchanged_to_its_visible
             terminal: agent_target(),
             generation: 1,
             state: AgentStatus::Idle,
+            activity: None,
             drop_front: 0,
             retain: examples.len() as u16,
             append: vec![message(additional)],

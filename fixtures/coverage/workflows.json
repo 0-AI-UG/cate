@@ -27922,7 +27922,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/src/terminal_sessions/agent_limits.rs",
-          "test": "claude_usage_maps_to_windows_without_the_email"
+          "test": "claude_usage_maps_to_windows_with_the_email"
         },
         {
           "source": {
@@ -29225,7 +29225,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/src/terminal_sessions/agent_setup.rs",
-          "test": "setup_status_serializes_only_plan_and_sign_in_method"
+          "test": "setup_status_serializes_the_account_plan_and_method_and_no_token"
         }
       ],
       "targets": [
@@ -29256,7 +29256,7 @@
       "foundation_tests": [
         {
           "path": "crates/cate-engine/src/terminal_sessions/agent_setup.rs",
-          "test": "setup_status_serializes_only_plan_and_sign_in_method"
+          "test": "setup_status_serializes_the_account_plan_and_method_and_no_token"
         }
       ],
       "reason": "Recheck the remaining scenarios against Electron PR #877 (95968eb95) and the supported provider set."
@@ -29393,7 +29393,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/src/terminal_sessions/agent_setup.rs",
-          "test": "setup_status_serializes_only_plan_and_sign_in_method"
+          "test": "setup_status_serializes_the_account_plan_and_method_and_no_token"
         },
         {
           "source": {

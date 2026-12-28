@@ -1,5 +1,5 @@
 use crate::external_api::TerminalResource;
-use cate_model::{AgentProvider, AgentStatus, AgentStep};
+use cate_model::{AgentProvider, AgentStatus, AgentStep, AgentWork};
 use serde::{Deserialize, Serialize};
 
 pub const MAX_CONVERSATION_MESSAGES: usize = 32;
@@ -79,6 +79,9 @@ pub struct ConversationSnapshot {
     pub provider: AgentProvider,
     pub generation: u64,
     pub state: AgentStatus,
+    /// What it does beyond its state; absent while it thinks or idles.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity: Option<AgentWork>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider_title: Option<String>,
     pub page: Option<ConversationPage>,
@@ -96,6 +99,8 @@ pub struct ConversationDelta {
     pub terminal: TerminalResource,
     pub generation: u64,
     pub state: AgentStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity: Option<AgentWork>,
     pub drop_front: u16,
     pub retain: u16,
     pub append: Vec<ConversationMessage>,

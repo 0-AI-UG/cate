@@ -118,10 +118,11 @@ fn provider_hook_interrupts_settle_their_turns_without_guessing_other_interrupt_
         };
         let event = evidence(provider, &payload, AgentHookKind::TurnEnd, session);
         assert!(
-            event.interrupted,
+            event.interrupted || event.silent,
             "{provider:?} reported a normal completion"
         );
     }
-    let unsupported = json!({"hook_event_name":"Interrupt","session_id":SESSION});
-    assert!(normalize_agent_hook(ClaudeCode, &unsupported).is_none());
+    let claude = json!({"hook_event_name":"Interrupt","session_id":SESSION});
+    let event = normalize_agent_hook(ClaudeCode, &claude).unwrap();
+    assert!(event.interrupted);
 }

@@ -311,15 +311,61 @@ const INTERRUPT_MARKER: &str = "[Request interrupted by user";
 const INTERRUPT_SCAN_BYTES: usize = 256 * 1024;
 const INTERRUPT_CHECK: Duration = Duration::from_millis(250);
 
-/// Claude Code sends no hook when the user interrupts a turn. It appends a
-/// synthetic user record with an interrupt marker to the session transcript.
-/// The watch reads only records appended after the turn started. The first
-/// turn can start before Claude Code creates the file; the watch then pins
-/// the file when it appears and reads it from the start.
+/// How a turn ended that no hook reports.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::workspace::trust::processes) enum Unreported {
+    Interrupted,
+    Failed(String),
+}
+
+/// What tells such an end in the records a CLI appends.
+pub(super) enum Witness {
+    /// Claude Code before 2.1.335 has no hook for an interrupt. It appends a
+    /// synthetic user record with an interrupt marker to the transcript.
+    ClaudeInterrupt { session: String },
+    /// A request that failed ends a Codex turn with no hook: only the
+    /// rollout's `task_complete` carries the error.
+    CodexFailure { turn: Option<String> },
+}
+
+impl Witness {
+    fn read(&self, line: &[u8]) -> Option<Unreported> {
+        match self {
+            Self::ClaudeInterrupt { session } => {
+                interrupt_record(line, session).then_some(Unreported::Interrupted)
+            }
+            Self::CodexFailure { turn } => {
+                failed_turn(line, turn.as_deref()).map(Unreported::Failed)
+            }
+        }
+    }
+}
+
+/// The words of the error Codex completed `turn` with, if this record says so.
+fn failed_turn(line: &[u8], turn: Option<&str>) -> Option<String> {
+    let record = serde_json::from_slice::<Value>(line).ok()?;
+    let payload = &record["payload"];
+    if payload["type"] != "task_complete" || turn.is_some_and(|turn| payload["turn_id"] != turn) {
+        return None;
+    }
+    let error = payload["error"]["message"]
+        .as_str()
+        .map(str::trim)
+        .filter(|error| !error.is_empty())?;
+    // The provider's own JSON, as far as it reads as one.
+    let said = serde_json::from_str::<Value>(error)
+        .ok()
+        .and_then(|said| said["error"]["message"].as_str().map(str::to_owned));
+    Some(said.unwrap_or_else(|| error.to_owned()))
+}
+
+/// Reads only records appended after the turn started. The first turn can
+/// start before the CLI creates the file; the watch then pins the file when
+/// it appears and reads it from the start.
 pub(super) struct InterruptWatch {
     root: PathBuf,
     relative: PathBuf,
-    session: String,
+    witness: Witness,
     /// The confined store and transcript, once the transcript exists.
     pinned: Option<(ConfinedDirectory, ConfinedAppendPin)>,
     offset: u64,
@@ -331,11 +377,11 @@ pub(super) struct InterruptWatch {
 
 impl InterruptWatch {
     /// `None` when the transcript cannot be observed at all.
-    pub(super) fn start(root: &Path, relative: &Path, session: &str) -> Option<Self> {
+    pub(super) fn start(root: &Path, relative: &Path, witness: Witness) -> Option<Self> {
         let mut watch = Self {
             root: root.to_owned(),
             relative: relative.to_owned(),
-            session: session.to_owned(),
+            witness,
             pinned: None,
             offset: 0,
             stamp: None,
@@ -367,32 +413,29 @@ impl InterruptWatch {
     /// Whether complete records appended since the last check include the
     /// session's interrupt marker. A replaced or truncated file is never a
     /// witness.
-    pub(super) fn observe(&mut self) -> bool {
+    pub(super) fn observe(&mut self) -> Option<Unreported> {
         let now = Instant::now();
         if now < self.due {
-            return false;
+            return None;
         }
         self.due = now + INTERRUPT_CHECK;
         if self.pinned.is_none() {
-            match self.pin() {
-                Some(pinned) => self.pinned = Some(pinned),
-                None => return false,
-            }
+            self.pinned = Some(self.pin()?);
         }
-        let (relative, session) = (self.relative.as_path(), &self.session);
+        let relative = self.relative.as_path();
         let (directory, file) = self.pinned.as_ref().expect("pinned transcript");
         let Ok(stamp) = directory.append_stamp(relative) else {
-            return false;
+            return None;
         };
         if !file.matches(stamp) || self.stamp == Some(stamp) {
-            return false;
+            return None;
         }
         let Ok(tail) = directory.read_append_window(relative, 0, INTERRUPT_SCAN_BYTES, None) else {
-            return false;
+            return None;
         };
         let end = tail.offset + tail.bytes.len() as u64;
         if !file.matches(tail.stamp) || end < self.offset {
-            return false;
+            return None;
         }
         let window = if tail.offset <= self.offset {
             tail
@@ -401,19 +444,19 @@ impl InterruptWatch {
             let before = self.offset + INTERRUPT_SCAN_BYTES as u64;
             match directory.read_append_window(relative, 0, INTERRUPT_SCAN_BYTES, Some(before)) {
                 Ok(window) if file.matches(window.stamp) && window.offset == self.offset => window,
-                _ => return false,
+                _ => return None,
             }
         };
         let chunk = &window.bytes[(self.offset - window.offset) as usize..];
         let mut consumed = 0;
-        let mut found = false;
+        let mut found = None;
         for line in chunk.split_inclusive(|byte| *byte == b'\n') {
             if !line.ends_with(b"\n") {
                 break;
             }
             consumed += line.len();
             if !std::mem::take(&mut self.skipping) {
-                found |= interrupt_record(line, session);
+                found = found.or_else(|| self.witness.read(line));
             }
         }
         if consumed == 0 && chunk.len() == INTERRUPT_SCAN_BYTES {
@@ -744,15 +787,29 @@ mod tests {
         let path = root.join("session.jsonl");
         let relative = Path::new("session.jsonl");
         // A first turn can start before Claude Code creates its transcript.
-        let mut first = InterruptWatch::start(&root, relative, "main").unwrap();
+        let mut first = InterruptWatch::start(
+            &root,
+            relative,
+            Witness::ClaudeInterrupt {
+                session: "main".into(),
+            },
+        )
+        .unwrap();
         let check = |watch: &mut InterruptWatch| {
             watch.due = Instant::now();
-            watch.observe()
+            watch.observe().is_some()
         };
         assert!(!check(&mut first));
         fs::write(&path, &earlier).unwrap();
         assert!(check(&mut first));
-        let mut watch = InterruptWatch::start(&root, relative, "main").unwrap();
+        let mut watch = InterruptWatch::start(
+            &root,
+            relative,
+            Witness::ClaudeInterrupt {
+                session: "main".into(),
+            },
+        )
+        .unwrap();
         // An earlier turn's marker is not a witness for this turn.
         assert!(!check(&mut watch));
         let append = |text: &str| {

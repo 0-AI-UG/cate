@@ -138,7 +138,7 @@ async fn a_failed_pi_edit_is_a_failed_step_but_never_enters_persistent_history()
         let [failed] = failed_steps.as_slice() else {
             panic!("expected exactly the reported failed step: {failed_steps:?}");
         };
-        assert_eq!(failed.tool, "edit");
+        assert_eq!(failed.tool, "Edit");
         assert_eq!(failed.subject.as_deref(), Some("a.txt"));
         assert!(failed.failed);
         assert!(peer.request::<agent::EditHistory>(&request).await.records.is_empty());

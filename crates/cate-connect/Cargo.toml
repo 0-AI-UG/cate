@@ -19,12 +19,15 @@ cate-foundation.workspace = true
 cate-protocol.workspace = true
 cate-transport.workspace = true
 http-body-util.workspace = true
-hyper = { workspace = true, features = ["server", "http1"] }
+hyper = { workspace = true, features = ["client", "server", "http1", "http2"] }
 hyper-util = { workspace = true, features = ["tokio"] }
 rustix = { workspace = true, features = ["net"] }
+rustls = { workspace = true, features = ["tls12"] }
+rustls-platform-verifier.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-rustls = { workspace = true, features = ["tls12"] }
 
 [dev-dependencies]
 cate-test-support.workspace = true

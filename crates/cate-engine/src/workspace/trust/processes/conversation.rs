@@ -44,6 +44,7 @@ mod opencode;
 mod phase4_legacy_hook_contract;
 mod pi;
 mod stream;
+pub(super) use claude::Unreported;
 pub(crate) use live::ConversationFeeds;
 
 pub(super) struct Transcript {
@@ -400,16 +401,21 @@ impl Transcript {
         true
     }
 
-    /// Starts watching a Claude Code turn for its transcript interrupt
-    /// marker. Only records appended after this point can end the turn.
-    pub(super) fn watch_interrupt(&mut self) {
-        self.interrupt_watch = self
-            .source
-            .as_ref()
-            .filter(|_| self.provider == AgentProvider::ClaudeCode)
-            .and_then(|source| {
-                claude::InterruptWatch::start(&self.root, &source.relative, &source.session)
-            });
+    /// Starts watching a turn for an end its CLI reports in no hook. Only
+    /// records appended after this point can end the turn.
+    pub(super) fn watch_interrupt(&mut self, turn: Option<&str>) {
+        self.interrupt_watch = self.source.as_ref().and_then(|source| {
+            let witness = match self.provider {
+                AgentProvider::ClaudeCode => claude::Witness::ClaudeInterrupt {
+                    session: source.session.clone(),
+                },
+                AgentProvider::Codex => claude::Witness::CodexFailure {
+                    turn: turn.map(str::to_owned),
+                },
+                AgentProvider::OpenCode | AgentProvider::Pi => return None,
+            };
+            claude::InterruptWatch::start(&self.root, &source.relative, witness)
+        });
     }
 
     /// Whether the process driver has transcript work: an interrupt watch
@@ -426,11 +432,11 @@ impl Transcript {
         self.interrupt_watch = None;
     }
 
-    /// Whether Claude Code recorded a user interrupt in the watched turn.
-    pub(super) fn interrupted(&mut self) -> bool {
+    /// How the watched turn ended, once the CLI recorded it.
+    pub(super) fn unreported_end(&mut self) -> Option<claude::Unreported> {
         self.interrupt_watch
             .as_mut()
-            .is_some_and(claude::InterruptWatch::observe)
+            .and_then(claude::InterruptWatch::observe)
     }
 
     pub(super) fn retire_caption(&self) {

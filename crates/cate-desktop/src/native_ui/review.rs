@@ -11,9 +11,9 @@ use super::{
     review_tree::{FileEdit, Row, RowKey, RowKind, Tree, TreeKey},
 };
 use crate::native_ui::design::ui_px;
-use cate_client::{ReviewDiffLine, ReviewDiffRow, ReviewDiffRows};
+use cate_client::{ReviewDiffLine, ReviewDiffRow, ReviewDiffRows, review_hunks};
 use cate_model::{AgentProvider, PanelId};
-use cate_protocol::agent_rpc::{EditCoverage, EditFile, EditSection, RecordedEdit};
+use cate_protocol::agent_rpc::{EditCoverage, EditFile, RecordedEdit};
 use gpui_kit::{
     AccessibleAction, AnyElement, App, Context, Entity, FocusHandle, IntoElement, KeyBinding,
     KeyDownEvent, ListState, MouseButton, Role, actions,
@@ -983,7 +983,7 @@ fn render_diff(
         word: cx.theme().foreground.opacity(0.15),
     };
     let mut lines = Vec::new();
-    for (header, rows) in hunks(rows.page(0).rows, &diff.sections) {
+    for (header, rows) in review_hunks(rows.page(0).rows, &diff.sections) {
         lines.extend(header.map(|header| {
             div()
                 .flex_none()
@@ -1169,51 +1169,6 @@ fn options_menu(
         },
     )
     .into_any_element()
-}
-
-/// The rows of each hunk, their lines numbered as in the file, below a header
-/// with its place. A fragment has no place: it is one hunk without a header,
-/// and its lines get number zero, which is not shown.
-fn hunks<'a>(
-    rows: Vec<ReviewDiffRow<'a>>,
-    sections: &[EditSection],
-) -> Vec<(Option<String>, Vec<ReviewDiffRow<'a>>)> {
-    let mut hunks: Vec<(Option<&EditSection>, Vec<ReviewDiffRow<'a>>)> = Vec::new();
-    let (mut old, mut new) = (0, 0);
-    let mut sections = sections.iter().peekable();
-    for mut row in rows {
-        // `old` and `new` count the lines above this row.
-        let section = sections.next_if(|next| (next.old, next.new) == (old, new));
-        if section.is_some() || hunks.is_empty() {
-            hunks.push((section, Vec::new()));
-        }
-        let (section, rows) = hunks.last_mut().expect("a hunk was pushed");
-        if let Some(line) = &mut row.old {
-            line.number = section.map_or(0, |section| {
-                (section.old_start + old - section.old) as usize
-            });
-            old += 1;
-        }
-        if let Some(line) = &mut row.new {
-            line.number = section.map_or(0, |section| {
-                (section.new_start + new - section.new) as usize
-            });
-            new += 1;
-        }
-        rows.push(row);
-    }
-    let headed = hunks.into_iter().map(|(section, rows)| {
-        let header = section.map(|section| {
-            let old = rows.iter().filter(|row| row.old.is_some()).count();
-            let new = rows.iter().filter(|row| row.new.is_some()).count();
-            format!(
-                "@@ -{},{old} +{},{new} @@",
-                section.old_start, section.new_start
-            )
-        });
-        (header, rows)
-    });
-    headed.collect()
 }
 
 /// Legacy `pairLines`: context rows, and each run of removed rows with the
@@ -1437,7 +1392,9 @@ mod tests {
     use crate::native_ui::review_session::ReviewDisplays;
     use cate_model::{AgentProvider, EpochId};
     use cate_protocol::{
-        agent_rpc::RecordedEdit, repository_rpc::ChangeKind, terminal_rpc::SessionId,
+        agent_rpc::{EditSection, RecordedEdit},
+        repository_rpc::ChangeKind,
+        terminal_rpc::SessionId,
     };
 
     #[test]
@@ -1492,7 +1449,7 @@ mod tests {
             new_start,
         };
         assert_eq!(
-            hunks(rows.clone(), &[section(0, 0, 7, 8), section(0, 1, 40, 41)]),
+            review_hunks(rows.clone(), &[section(0, 0, 7, 8), section(0, 1, 40, 41)]),
             [
                 (Some("@@ -7,0 +8,1 @@".into()), vec![row(None, line(8))]),
                 (
@@ -1505,7 +1462,7 @@ mod tests {
                 ),
             ]
         );
-        let fragment = hunks(rows, &[]);
+        let fragment = review_hunks(rows, &[]);
         assert_eq!(fragment.len(), 1);
         assert!(fragment[0].0.is_none());
         assert_eq!(fragment[0].1[3], row(line(0), line(0)));

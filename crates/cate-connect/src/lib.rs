@@ -3,6 +3,7 @@
 //! it proves in the TLS handshake; there are no accounts. The service never
 //! holds a key to workspace traffic.
 
+mod apns;
 mod config;
 mod identity;
 mod limits;
@@ -11,6 +12,7 @@ mod registry;
 mod relay;
 mod rendezvous;
 
+pub use apns::ApnsConfig;
 pub use config::ServiceConfig;
 pub use identity::read_pin;
 pub use limits::{Limits, Rate};
@@ -71,6 +73,8 @@ impl Stats {
 
 struct Shared {
     apple_team: Option<String>,
+    apns: Option<apns::Apns>,
+    pushes_of_key: Rates<[u8; 32]>,
     limits: Limits,
     identity: DirectIdentity,
     registry: Registry,
@@ -129,7 +133,9 @@ impl Service {
             data_dir,
             limits,
             apple_team,
+            apns,
         } = config;
+        let apns = apns.map(apns::Apns::new).transpose()?;
         let identity = tokio::task::spawn_blocking(move || identity::load_or_create(&data_dir))
             .await
             .map_err(io::Error::other)??;
@@ -148,6 +154,8 @@ impl Service {
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no relay routes"))?;
         let shared = Arc::new(Shared {
             apple_team,
+            apns,
+            pushes_of_key: Rates::new(limits.pushes_per_key),
             routes: RelayRouteAdmission::new(identity.clone(), pending),
             identity,
             registry: Registry::new(limits.clone()),

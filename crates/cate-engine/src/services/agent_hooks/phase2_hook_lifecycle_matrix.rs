@@ -39,6 +39,9 @@ fn every_generated_json_hook_has_a_native_lifecycle_expectation() {
                 ("PostToolUse", "PostToolUse", TurnResume),
                 ("PostToolUseFailure", "PostToolUseFailure", TurnResume),
                 ("PermissionDenied", "PermissionDenied", TurnResume),
+                ("Interrupt", "Interrupt", TurnEnd),
+                ("PreCompact", "PreCompact", Activity),
+                ("PostCompact", "PostCompact", Activity),
             ],
         ),
         (
@@ -52,6 +55,8 @@ fn every_generated_json_hook_has_a_native_lifecycle_expectation() {
                 ("PermissionRequest", "PermissionRequest", PermissionCheck),
                 ("PreToolUse", "PreToolUse", TurnResume),
                 ("PostToolUse", "PostToolUse", TurnResume),
+                ("PreCompact", "PreCompact", Activity),
+                ("PostCompact", "PostCompact", Activity),
             ],
         ),
     ];

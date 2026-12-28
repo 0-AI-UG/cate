@@ -100,6 +100,10 @@ pub(super) struct PendingPairing {
 pub(super) struct Published {
     pub(super) state: ConnectState,
     pub(super) devices: Vec<RuntimeKey>,
+    /// The service pushes go through while access is by Cate Connect, and
+    /// whether it sends them.
+    pub(super) service: Option<Rendezvous>,
+    pub(super) push: bool,
 }
 
 impl Config {
@@ -217,8 +221,10 @@ pub(super) async fn serve(identity: DirectIdentity, mut link: Link) {
         config.service_pin,
         identity.clone(),
     );
-    link.published
-        .send_modify(|published| published.state = ConnectState::Registering);
+    link.published.send_modify(|published| {
+        published.state = ConnectState::Registering;
+        published.service = Some(rendezvous.clone());
+    });
     tokio::select! {
         biased;
         _ = accepting.wait_for(|accepting| !*accepting) => {}
@@ -247,17 +253,23 @@ async fn advertise(
             config.registration(&link.approved.borrow(), link.pairing.borrow().as_ref());
         let renewed = &renewed;
         async move {
-            let result = rendezvous.register(&registration, deadline).await.map(drop);
+            let receipt = rendezvous.register(&registration, deadline).await;
+            let push = receipt.as_ref().is_ok_and(|receipt| receipt.push);
+            let result = receipt.map(drop);
             let registered = result.is_ok();
             let before = link.published.send_replace(if registered {
                 Published {
                     state: ConnectState::Registered,
                     devices: registration.devices,
+                    service: Some(rendezvous.clone()),
+                    push,
                 }
             } else {
                 Published {
                     state: ConnectState::Unreachable,
                     devices: Vec::new(),
+                    service: Some(rendezvous.clone()),
+                    push: false,
                 }
             });
             if registered && before.state == ConnectState::Unreachable {

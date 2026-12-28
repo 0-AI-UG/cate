@@ -145,12 +145,8 @@ impl ReviewScreen {
     /// The edits of the picked terminal, or of all, in its area.
     pub(super) fn shown(&self) -> impl Iterator<Item = &Arc<RecordedEdit>> {
         let source = self.source.as_ref();
-        let within = move |record: &&Arc<RecordedEdit>| {
-            let panel = &record.source.panel;
-            let among = self.among.as_ref();
-            source.is_none_or(|source| panel == source)
-                && among.is_none_or(|among| among.contains(panel))
-        };
+        let among = self.among.as_deref();
+        let within = move |record: &&Arc<RecordedEdit>| cate_client::reviews(record, source, among);
         self.records.iter().filter(within)
     }
 

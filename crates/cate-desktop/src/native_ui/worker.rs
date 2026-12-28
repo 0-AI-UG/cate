@@ -4645,13 +4645,15 @@ impl Owner {
             .into_iter()
             .map(|saved| saved.target)
             .collect();
-        let mut history = WorkspaceHistory {
-            machines,
-            sidebar: workspaces.computers().sidebar(&own_device(workspaces)),
-            ..Default::default()
-        };
-        history.relist();
+        let own = own_device(workspaces);
         self.updates.send_if_modified(|snapshot| {
+            // Read here, so that it never replaces newer rows of the list.
+            let mut history = WorkspaceHistory {
+                machines,
+                sidebar: workspaces.computers().sidebar(&own),
+                ..Default::default()
+            };
+            history.relist();
             if snapshot.history == history {
                 return false;
             }

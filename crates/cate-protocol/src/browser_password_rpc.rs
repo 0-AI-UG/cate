@@ -1,7 +1,8 @@
 //! Saved Browser passwords held by the runtime. Listing, lookup and delete
-//! carry only origins and usernames. A password leaves the runtime only
-//! through `reveal`, which a client calls after the person confirms, and only
-//! to a client on the runtime's own host. Agents and `cate` callers have no
+//! carry only origins and usernames. A password leaves the runtime through
+//! `reveal`, which a client calls after the person confirms and only on the
+//! runtime's own host, and through `fill`, for a page of the login's exact
+//! origin, to any device of the workspace. Agents and `cate` callers have no
 //! method here: every scope is a workspace client scope.
 use serde::{Deserialize, Serialize};
 
@@ -16,8 +17,9 @@ crate::rpc::methods! {
     Lookup, LOOKUP, "browserPasswords.lookup", LoginPage => Vec<SavedLogin>, Workspace, 5000;
     Delete, DELETE, "browserPasswords.delete", SavedLogin => bool, Workspace, 5000;
     Reveal, REVEAL, "browserPasswords.reveal", SavedLogin => Option<RevealedPassword>, WorkspaceHost, 5000;
-    Save, SAVE, "browserPasswords.save", LoginDraft => SavedLoginChange, WorkspaceHost, 5000;
-    Offer, OFFER, "browserPasswords.offer", LoginDraft => SaveOffer, WorkspaceHost, 5000;
+    Save, SAVE, "browserPasswords.save", LoginDraft => SavedLoginChange, Workspace, 5000;
+    Offer, OFFER, "browserPasswords.offer", LoginDraft => SaveOffer, Workspace, 5000;
+    Fill, FILL, "browserPasswords.fill", FillRequest => Option<FilledLogin>, Workspace, 5000;
     Never, NEVER, "browserPasswords.never", LoginPage => bool, Workspace, 5000;
     Allow, ALLOW, "browserPasswords.allow", LoginPage => bool, Workspace, 5000;
     NeverList, NEVER_LIST, "browserPasswords.neverList", () => Vec<String>, Workspace, 5000;
@@ -44,6 +46,31 @@ impl SavedLogin {
 #[serde(deny_unknown_fields)]
 pub struct LoginPage {
     pub url: String,
+}
+
+/// A saved login wanted for the page at `url`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FillRequest {
+    pub login: SavedLogin,
+    pub url: String,
+}
+
+/// What goes into a page's login form. Debug output never shows the password.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FilledLogin {
+    pub username: String,
+    pub password: String,
+    pub username_element: String,
+}
+impl std::fmt::Debug for FilledLogin {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("FilledLogin")
+            .field("username", &self.username)
+            .finish_non_exhaustive()
+    }
 }
 
 /// A submitted login. `origin` may be any HTTP(S) URL of the page.
@@ -205,10 +232,19 @@ mod tests {
             <Reveal as crate::RpcMethod>::SPEC.scope,
             MethodScope::WorkspaceHost
         );
-        assert_eq!(
-            <Save as crate::RpcMethod>::SPEC.scope,
-            MethodScope::WorkspaceHost
-        );
+        // A paired device fills and saves a login for a page it shows.
+        for spec in [
+            <Fill as crate::RpcMethod>::SPEC,
+            <Save as crate::RpcMethod>::SPEC,
+        ] {
+            assert_eq!(spec.scope, MethodScope::Workspace);
+        }
+        let filled = FilledLogin {
+            username: "me".into(),
+            password: "fixture secret".into(),
+            username_element: String::new(),
+        };
+        assert!(!format!("{filled:?}").contains("fixture secret"));
         let draft = LoginDraft {
             origin: "https://example.test".into(),
             username: "me".into(),
