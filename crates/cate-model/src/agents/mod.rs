@@ -17,8 +17,12 @@ pub use registry::{
     with_agent_hook_mode,
 };
 pub use steps::{
-    AgentStep, MAX_FILE_ID_BYTES, MAX_STEP_SUBJECT_CHARS, agent_step_of_hook, preview_type_of,
-    tool_name, valid_file_id,
+    AgentStep, AgentStepState, MAX_FILE_ID_BYTES, MAX_STEP_DETAIL_CHARS, MAX_STEP_ID_BYTES,
+    MAX_STEP_OUTPUT_CHARS, MAX_STEP_SUBJECT_CHARS, agent_step_of_hook, preview_type_of, tool_name,
+    valid_file_id,
 };
-pub use subagents::{AgentSubagent, MAX_SUBAGENT_TITLE_CHARS, MAX_SUBAGENTS};
+pub use subagents::{
+    AgentBackgroundKind, AgentBackgroundWork, AgentSubagent, MAX_BACKGROUND_WORK,
+    MAX_SUBAGENT_DOING_CHARS, MAX_SUBAGENT_TITLE_CHARS, MAX_SUBAGENTS,
+};
 pub use tool_calls::{AgentToolCall, agent_tool_call};

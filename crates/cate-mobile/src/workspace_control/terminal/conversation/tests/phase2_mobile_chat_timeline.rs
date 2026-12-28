@@ -250,6 +250,7 @@ fn mobile_conversation_keeps_legacy_arrival_timestamps_across_history_and_a_live
         &mut conversation,
         2,
         rpc::ConversationDelta {
+            background: Default::default(),
             terminal: agent_target(),
             generation: 1,
             state: AgentStatus::Idle,
@@ -351,6 +352,7 @@ fn a_runtime_prompt_moves_from_the_mobile_queue_into_the_correct_conversation_de
         &mut conversation,
         1,
         rpc::ConversationDelta {
+            background: Default::default(),
             terminal: agent_target(),
             generation: 1,
             state: AgentStatus::Running,

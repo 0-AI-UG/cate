@@ -150,6 +150,7 @@ impl Observation {
     fn snapshot(&self) -> rpc::ConversationSnapshot {
         rpc::ConversationSnapshot {
             subagents: self.subagents.as_ref().clone(),
+            background: Vec::new(),
             terminal: self.plan.terminal.clone(),
             provider: self.plan.provider,
             generation: self.plan.generation,
@@ -219,6 +220,7 @@ impl Observation {
             generation: self.plan.generation,
             state: self.state,
             activity: self.activity.clone(),
+            background: None,
             drop_front: drop_front as u16,
             retain: retain as u16,
             append: new.page.messages[retain..].to_vec(),
@@ -613,6 +615,8 @@ fn read_recent(
                 generation: read.generation,
                 messages: data.messages,
                 older: data.older,
+                steps: Vec::new(),
+                activity: None,
             }),
         }),
     })

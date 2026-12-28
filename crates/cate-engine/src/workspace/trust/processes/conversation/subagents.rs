@@ -80,6 +80,7 @@ pub(super) fn list(plan: &ReadPlan) -> Result<Vec<AgentSubagent>, RpcError> {
                     kind: child.kind,
                     started_at: child.started_at,
                     finished,
+                    doing: None,
                 }
             })
             .collect(),
@@ -196,6 +197,7 @@ fn claude_list(directory: &ConfinedDirectory, plan: &ReadPlan) -> Vec<AgentSubag
                     .and_then(|record| record["timestamp"].as_str().map(str::to_owned))
                     .unwrap_or_default(),
                 finished: claude::subagent_finished(&records),
+                doing: None,
                 kind,
             })
         })
@@ -354,6 +356,7 @@ fn pi_call(
                 kind: Some(title(kind, "Agent")),
                 started_at: started.to_owned(),
                 finished: result.is_some() || cut_off,
+                doing: None,
             },
             task: task.to_owned(),
             messages: run.map_or_else(Vec::new, |run| list(&run["messages"])),

@@ -300,6 +300,7 @@ impl AgentConversationFeed {
                     || !valid_steps(&snapshot.steps)
                     || !valid_activity(snapshot.activity.as_ref())
                     || !valid_subagents(&snapshot.subagents)
+                    || !valid_background(&snapshot.background)
                     || snapshot.page.as_ref().is_some_and(|page| {
                         page.terminal != snapshot.terminal
                             || page.provider != snapshot.provider
@@ -351,6 +352,10 @@ impl AgentConversationFeed {
                         .as_ref()
                         .is_some_and(|subagents| !valid_subagents(subagents))
                     || delta
+                        .background
+                        .as_ref()
+                        .is_some_and(|background| !valid_background(background))
+                    || delta
                         .steps
                         .as_ref()
                         .is_some_and(|steps| !valid_steps(steps))
@@ -371,6 +376,9 @@ impl AgentConversationFeed {
                 snapshot.activity = delta.activity;
                 if let Some(subagents) = delta.subagents {
                     snapshot.subagents = subagents;
+                }
+                if let Some(background) = delta.background {
+                    snapshot.background = background;
                 }
                 if let Some(steps) = delta.steps {
                     snapshot.steps = steps;
@@ -532,6 +540,13 @@ fn valid_steps(steps: &[cate_model::AgentStep]) -> bool {
     steps.len() <= rpc::MAX_CONVERSATION_STEPS && steps.iter().all(cate_model::AgentStep::valid)
 }
 
+fn valid_background(background: &[cate_model::AgentBackgroundWork]) -> bool {
+    background.len() <= cate_model::MAX_BACKGROUND_WORK
+        && background
+            .iter()
+            .all(cate_model::AgentBackgroundWork::valid)
+}
+
 fn valid_messages<'a>(messages: impl Iterator<Item = &'a rpc::ConversationMessage>) -> bool {
     let mut bytes = 0;
     for (index, message) in messages.enumerate() {
@@ -591,6 +606,8 @@ mod tests {
 
     fn page(texts: &[&str], older: Option<u64>) -> rpc::ConversationPage {
         rpc::ConversationPage {
+            activity: None,
+            steps: Vec::new(),
             terminal: terminal(),
             provider: AgentProvider::Codex,
             provider_session: "provider-session".into(),
@@ -606,6 +623,7 @@ mod tests {
         feed.apply(rpc::ConversationUpdate::Snapshot {
             revision: 1,
             snapshot: rpc::ConversationSnapshot {
+                background: Default::default(),
                 terminal: terminal(),
                 provider: AgentProvider::Codex,
                 state: AgentStatus::Running,
@@ -629,7 +647,13 @@ mod tests {
             subject: None,
             at: "2026-11-30T10:00:00.000Z".into(),
             file: None,
-            failed: false,
+            id: "call".into(),
+            state: cate_model::AgentStepState::Done,
+            background: false,
+            description: None,
+            detail: None,
+            output: None,
+            ended_at: None,
         };
         let mut feed = feed(30);
         assert!(feed.steps().is_empty());
@@ -637,6 +661,7 @@ mod tests {
             after: 1,
             revision: 2,
             delta: rpc::ConversationDelta {
+                background: Default::default(),
                 terminal: terminal(),
                 generation: 1,
                 state: AgentStatus::Running,
@@ -678,13 +703,20 @@ mod tests {
             subject: Some("cargo test".into()),
             at: "2026-12-03T10:00:00Z".into(),
             file: None,
-            failed: false,
+            id: "call".into(),
+            state: cate_model::AgentStepState::Done,
+            background: false,
+            description: None,
+            detail: None,
+            output: None,
+            ended_at: None,
         };
         assert!(
             feed.apply(rpc::ConversationUpdate::Patch {
                 after: 1,
                 revision: 2,
                 delta: rpc::ConversationDelta {
+                    background: Default::default(),
                     terminal: terminal(),
                     generation: 1,
                     state: AgentStatus::Idle,
@@ -712,6 +744,7 @@ mod tests {
                 after: 2,
                 revision: 3,
                 delta: rpc::ConversationDelta {
+                    background: Default::default(),
                     terminal: terminal(),
                     generation: 1,
                     state: AgentStatus::Idle,
@@ -916,6 +949,7 @@ mod tests {
             after,
             revision: after + 1,
             delta: rpc::ConversationDelta {
+                background: Default::default(),
                 terminal: terminal(),
                 generation: 1,
                 state: AgentStatus::Running,
