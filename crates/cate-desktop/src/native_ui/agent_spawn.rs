@@ -608,7 +608,7 @@ impl AgentSpawn {
         if !opening.launched
             && opening.busy.is_none_or(|busy| busy.retry <= now)
             && let Some(mut request) =
-                terminals.agent_launch_request(&opening.panel, opening.provider)
+                terminals.agent_launch_request(client, &opening.panel, opening.provider)
             && opening.replaced.as_ref() != Some(&request.terminal.session)
         {
             request.setup = opening.setup;

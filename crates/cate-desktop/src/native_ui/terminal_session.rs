@@ -93,6 +93,9 @@ pub(super) struct TerminalPane {
     pub exit: Option<ScreenExit>,
     /// This client's start of the shell failed before the runtime launched it.
     pub launch_failed: bool,
+    /// The runtime refused the grid this panel asked for: the terminal keeps
+    /// the size it has.
+    pub fit_refused: bool,
     /// A session action changed this session since the catalog was read:
     /// the pane shows its last known state until the catalog refreshes.
     pub pending: bool,
@@ -118,6 +121,7 @@ impl TerminalPane {
             find: None,
             held: None,
             launch_failed: false,
+            fit_refused: false,
             pending: false,
         }
     }
@@ -337,6 +341,8 @@ pub(super) struct TerminalViews {
     typed_ahead: VecDeque<TypedAhead>,
     /// Grids the connection has no room for yet.
     fits: BTreeMap<PanelId, TerminalFit>,
+    /// Terminals whose last asked grid the runtime refused.
+    refused_fits: BTreeSet<u64>,
 }
 
 /// The grid one panel holds for a terminal.
@@ -442,6 +448,7 @@ impl TerminalViews {
         let previous = &self.panes;
         let mut panes = BTreeMap::new();
         for (panel, info) in matching {
+            let info_terminal = info.terminal;
             if !self.views.contains_key(&panel)
                 && let Some(terminal) = info.terminal
                 && let Ok(view) = client.open_screen(terminal)
@@ -461,10 +468,12 @@ impl TerminalViews {
                 clipboard: None,
                 exit: None,
                 launch_failed: false,
+                fit_refused: false,
                 pending: false,
             };
             pane.pending = pending.as_ref() == Some(&pane.session.id);
             pane.launch_failed = self.failed_starts.contains(&pane.session.id);
+            pane.fit_refused = info_terminal.is_some_and(|id| self.refused_fits.contains(&id));
             if let Some(entry) = catalog_entry(client, &pane.session) {
                 pane.foreground = entry
                     .foreground
@@ -938,16 +947,12 @@ impl TerminalViews {
             .launch_operation
             .checked_add(1)
             .ok_or_else(|| Some("The terminal has no remaining launch IDs.".to_owned()))?;
+        let size = self.launch_size(client, &id.panel);
         client
             .launch_terminal_shell(ShellLaunchRequest {
                 session: id.clone(),
                 operation,
-                size: Size {
-                    rows: 24,
-                    cols: 80,
-                    pixel_width: 0,
-                    pixel_height: 0,
-                },
+                size,
                 history_lines: 256,
                 palette: self.launch_palette(),
             })
@@ -1056,6 +1061,7 @@ impl TerminalViews {
     /// Start an agent CLI in place of the shell of an idle terminal.
     pub fn agent_launch_request(
         &self,
+        client: &LocalReconnectSession,
         panel: &PanelId,
         provider: AgentProvider,
     ) -> Option<cate_protocol::terminal_rpc::AgentLaunchRequest> {
@@ -1067,12 +1073,7 @@ impl TerminalViews {
             terminal: ShellLaunchRequest {
                 session: pane.session.id.clone(),
                 operation: pane.session.launch_operation.checked_add(1)?,
-                size: Size {
-                    rows: 24,
-                    cols: 80,
-                    pixel_width: 0,
-                    pixel_height: 0,
-                },
+                size: self.launch_size(client, panel),
                 history_lines: 256,
                 palette: self.launch_palette(),
             },
@@ -1178,8 +1179,40 @@ impl TerminalViews {
 
     /// Sizes the panel's terminal. The last fit of any client decides.
     pub fn fit(&mut self, client: &mut LocalReconnectSession, panel: PanelId, fit: TerminalFit) {
+        self.refused_fits.remove(&fit.terminal);
         self.fits.insert(panel, fit);
         self.want_grids(client);
+    }
+
+    /// The runtime will not give `terminal` the grid that was asked for.
+    pub fn fit_refused(&mut self, terminal: u64) {
+        self.refused_fits.insert(terminal);
+    }
+
+    /// The grid a shell or agent of this panel starts with, so nothing is
+    /// drawn at another one: what its canvas panel holds, else what it was
+    /// last fitted to here, else 80 by 24 until a view says.
+    fn launch_size(&self, client: &LocalReconnectSession, panel: &PanelId) -> Size {
+        let grid = client
+            .session()
+            .core()
+            .projection()
+            .and_then(|p| cate_model::canvas::canvas_grid(&p.confirmed().document, panel))
+            .map(|(cols, rows)| Size {
+                rows,
+                cols,
+                pixel_width: 0,
+                pixel_height: 0,
+            });
+        grid.into_iter()
+            .chain(self.fits.get(panel).map(|fit| fit.size))
+            .find(|size| size.cells().is_some())
+            .unwrap_or(Size {
+                rows: 24,
+                cols: 80,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
     }
 
     /// Tells each view the grid its panel holds. The client core asks the
@@ -1468,6 +1501,7 @@ pub(super) mod busy_start_tests {
             clipboard: None,
             exit: None,
             launch_failed,
+            fit_refused: false,
             pending: false,
         }
     }

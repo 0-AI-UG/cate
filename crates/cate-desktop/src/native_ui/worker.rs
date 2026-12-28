@@ -2669,7 +2669,13 @@ impl Owner {
                 }
                 // Input that did not arrive, a size or colors of a shell that
                 // ended: nothing the person has to answer.
-                while client.take_terminal_result().is_some() {}
+                while let Some(result) = client.take_terminal_result() {
+                    if result.kind == cate_client::TerminalIntentKind::Resize
+                        && result.result.is_err()
+                    {
+                        terminals.fit_refused(result.terminal);
+                    }
+                }
                 if let Some(palette) = terminal_palette {
                     terminals.set_launch_palette(palette.borrow().clone());
                 }

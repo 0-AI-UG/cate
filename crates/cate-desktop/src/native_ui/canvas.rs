@@ -7,6 +7,7 @@ use super::{
     terminal_pointer::{Grid, Pointer},
     terminal_session::{TerminalPane, TerminalPanes},
     worker::{CanvasDemand, CanvasFileOpen, PresenceInput, Request},
+    workspace_usage,
 };
 use cate_client::TerminalMouseEvent;
 use cate_desktop::CanvasViewport;
@@ -1261,6 +1262,14 @@ impl WorkspaceCanvas {
             let measure_area = terminal_panel_fit::measure(&area);
             let fitted = self.terminal_fit_observer(id, &frame.cursor, cx);
             let panel_grid = cate_model::canvas::canvas_grid(&self.document, id);
+            // It keeps the size it has.
+            let kept = pane.held.is_some() || pane.exit.is_some() || pane.fit_refused;
+            let reveal = self.terminal_reveal(id, kept, cx);
+            let settling = self
+                .terminal_fits
+                .borrow()
+                .get(id)
+                .is_some_and(|fit| !fit.settled.get());
             let screen = body.child(terminal::screen(
                 Arc::clone(frame),
                 highlight,
@@ -1275,6 +1284,7 @@ impl WorkspaceCanvas {
                         fitted(size, cx);
                     }
                 },
+                reveal,
                 panel_grid,
                 (self.terminal_focus.as_ref() == Some(id)).then(|| self.focus.clone()),
                 move |caret, window, cx| {
@@ -1316,7 +1326,23 @@ impl WorkspaceCanvas {
                         .min_h_0()
                         .child(measure_area)
                         .child(screen)
-                        .children(status_line),
+                        .children(status_line)
+                        .children(settling.then(|| {
+                            terminal_panel_fit::AfterDelay::new(
+                                format!("terminal-settling-{}", id.as_str()),
+                                div()
+                                    .absolute()
+                                    .inset_0()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(workspace_usage::loading(
+                                        "terminal-settling",
+                                        "Starting terminal…",
+                                        cx,
+                                    )),
+                            )
+                        })),
                 )
                 .into_any_element();
         }
@@ -1382,14 +1408,15 @@ impl WorkspaceCanvas {
             .min_h_0()
             .children(find_controls)
             .child(centered.when(starting, |centered| {
-                centered.child(
+                centered.child(terminal_panel_fit::AfterDelay::new(
+                    format!("terminal-starting-{}", id.as_str()),
                     div()
                         .id("terminal-starting")
                         .role(Role::Status)
                         .text_xs()
                         .text_color(theme.muted_foreground)
                         .child("Starting terminal…"),
-                )
+                ))
             }))
             .into_any_element()
     }
@@ -2128,6 +2155,7 @@ mod tests {
         let epoch = EpochId::new("keyboard-fixture").unwrap();
         TerminalPane {
             launch_failed: false,
+            fit_refused: false,
             pending: false,
             foreground: None,
             held: None,
