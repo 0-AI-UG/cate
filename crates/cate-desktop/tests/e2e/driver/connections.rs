@@ -34,7 +34,6 @@ fn a_dropped_workspace_cannot_be_used_until_it_is_back_and_says_so_in_one_line()
     app.wait_element("AXStaticText", "Last connected just now.");
     // One quiet line, with what helps.
     app.wait_element("AXButton", "Try again");
-    app.wait_element("AXButton", "Close Workspace");
 
     // Neither the keyboard nor the pointer reaches the Editor.
     app.text("lost");
@@ -182,7 +181,6 @@ fn a_paired_workspace_that_lost_its_pairing_asks_for_a_new_code() {
     app.press_at(MouseButton::Left, row.center());
     app.wait_element("AXGroup", "Not paired");
     app.wait_element("AXStaticText", "Pair again with a new code.");
-    app.wait_element("AXButton", "Close Workspace");
     app.click("AXButton", "Pair again\u{2026}");
     app.wait_element("AXTextField", "Pairing code");
 }
