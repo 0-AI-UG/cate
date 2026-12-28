@@ -9,10 +9,26 @@ use tokio::sync::{mpsc, oneshot, watch};
 
 pub(super) const CLOSED: &str = "The workspace is not connected.";
 
+struct Abandon(Option<mpsc::UnboundedSender<Command>>);
+
+impl Drop for Abandon {
+    fn drop(&mut self) {
+        if let Some(connection) = &self.0 {
+            // Unheard once the connection ended.
+            let _ = connection.send(Command::Abandoned);
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct Workspace(pub(super) mpsc::UnboundedSender<Command>);
 
 impl Workspace {
+    /// Whether both ask over the same connection.
+    pub(super) fn same(&self, other: &Self) -> bool {
+        self.0.same_channel(&other.0)
+    }
+
     pub(super) async fn call<M: RpcMethod>(&self, params: &M::Params) -> Result<M::Output, String> {
         // Numbered by the connection.
         let message = M::request(1, params).map_err(|error| error.to_string())?;
@@ -20,7 +36,11 @@ impl Workspace {
         self.0
             .send(Command::Call { message, done })
             .map_err(|_| CLOSED)?;
-        match reply.await.map_err(|_| CLOSED)? {
+        // A long poll nobody waits for anymore is called off.
+        let mut abandon = Abandon(Some(self.0.clone()));
+        let reply = reply.await;
+        abandon.0 = None;
+        match reply.map_err(|_| CLOSED)? {
             Reply::Ok(value) => M::decode_output(value).map_err(|error| error.to_string()),
             Reply::Error(error) => Err(error.message),
         }

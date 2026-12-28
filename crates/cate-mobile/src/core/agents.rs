@@ -194,6 +194,15 @@ impl Agents {
         }
     }
 
+    /// What a panel's agent asks permission for, if it said.
+    pub(super) fn asking(&self, workspace: &str, panel: &PanelId) -> Option<String> {
+        self.workspaces
+            .get(workspace)?
+            .attention
+            .get(panel)?
+            .clone()
+    }
+
     /// The state of the workspace's agent panels, in panel order.
     pub(super) fn rows(&self, workspace: &str, contents: &Contents) -> Vec<Agent> {
         let (Some(document), Some(read), Some(memory)) = (

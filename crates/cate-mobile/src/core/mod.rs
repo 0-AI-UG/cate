@@ -7,6 +7,7 @@ mod ask;
 mod bridge;
 mod browser;
 mod buffers;
+mod chat;
 mod computers;
 mod device;
 mod links;
@@ -293,6 +294,7 @@ struct App {
     agents: Agents,
     views: views::Views,
     streams: streams::Streams,
+    chats: chat::Chats,
     /// The terminals the app has open, by its name for each: the workspace
     /// and what it last said.
     terminals: BTreeMap<String, (String, Shown)>,
@@ -344,6 +346,7 @@ impl App {
             agents: Agents::new(bridge.clone()),
             views,
             streams: streams::Streams::default(),
+            chats: chat::Chats::default(),
             terminals: BTreeMap::new(),
             link: None,
             spot: None,
@@ -873,6 +876,26 @@ impl App {
                 self.state.set_dark(dark);
                 Ok(Value::Null)
             }
+            "agents.watch" => {
+                let watch: WatchChat = parse(method, params)?;
+                let panel = PanelId::new(watch.panel_id).map_err(|error| error.to_string())?;
+                self.chats.watch(
+                    self.bridge.clone(),
+                    watch.view_id,
+                    watch.workspace_id,
+                    panel,
+                    watch.pending,
+                );
+                Ok(Value::Null)
+            }
+            "agents.unwatch" => {
+                self.chats.unwatch(&parse::<View>(method, params)?.view_id);
+                Ok(Value::Null)
+            }
+            "agents.more" => {
+                self.chats.more(&parse::<View>(method, params)?.view_id);
+                Ok(Value::Null)
+            }
             "stream.close" => {
                 let close: streams::StreamData = parse(method, params)?;
                 self.streams.close(&close.stream_id);
@@ -1121,6 +1144,9 @@ impl App {
     fn push(&mut self) {
         self.agents.sync(&self.workspaces);
         self.views.sync(&self.machines, &self.workspaces);
+        self.chats.sync(&self.workspaces, |workspace, panel| {
+            self.agents.asking(workspace, panel)
+        });
         let json = self.state.json(
             &self.machines,
             &self.workspaces,
@@ -1141,6 +1167,21 @@ fn text(value: &Value) -> Result<String, String> {
 
 fn parse<T: serde::de::DeserializeOwned>(method: &str, params: &str) -> Result<T, String> {
     serde_json::from_str(params).map_err(|error| format!("{method}: {error}"))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WatchChat {
+    view_id: String,
+    workspace_id: String,
+    panel_id: String,
+    pending: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct View {
+    view_id: String,
 }
 
 #[derive(Deserialize)]
