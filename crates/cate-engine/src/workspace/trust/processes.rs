@@ -25,6 +25,7 @@ use tokio::sync::watch;
 mod boot;
 mod caller;
 mod capture;
+pub(crate) mod cli_launcher;
 mod closed_agents;
 mod connected_editors;
 mod context;
@@ -338,6 +339,39 @@ type ScreenLifetime = Arc<Mutex<watch::Receiver<bool>>>;
 struct ShellStart {
     launch: TrustedProcessSpec,
     binding: Option<resume::Binding>,
+}
+
+/// Put `cate` on the PATH of a terminal. Without it the terminal still opens.
+fn launch_with_cli(
+    inner: &Inner,
+    panel: &PanelId,
+    kind: &ProcessKind,
+    token: &cate_protocol::CallerToken,
+    spec: &mut crate::TrustedProcessSpec,
+) -> Option<cli_launcher::Launcher> {
+    let cli = inner.cli.get().filter(|cli| cli.is_file())?;
+    let launched = cli_launcher::Launcher::write(
+        inner._endpoint.paths().directory(),
+        panel.as_str(),
+        cli,
+        inner._endpoint.caller_socket().as_os_str(),
+        token.as_str(),
+    )
+    .and_then(|launcher| {
+        let mut with = spec.clone();
+        launcher.put_on_path(
+            matches!(kind, ProcessKind::Shell).then_some(with.program.as_path()),
+            &mut with.args,
+            &mut with.environment,
+        )?;
+        if with.valid() {
+            *spec = with;
+        }
+        Ok(launcher)
+    });
+    launched
+        .inspect_err(|error| eprintln!("A terminal started without the CLI on its PATH: {error}"))
+        .ok()
 }
 
 struct Entry {
@@ -3023,7 +3057,7 @@ impl TrustHandle {
                     {
                         return Err(TrustedProcessError::Closing);
                     }
-                    let (token, credential) =
+                    let (token, mut credential) =
                         Credential::mint(inner._endpoint.paths().runtime_id(), scope)
                             .map_err(TrustedProcessError::Io)?;
                     // The child gets only these actual runtime values, even
@@ -3036,6 +3070,15 @@ impl TrustHandle {
                         .insert(OsString::from("CATE_TOKEN"), OsString::from(token.as_str()));
                     if !spec.valid() {
                         return Err(TrustedProcessError::InvalidCommand);
+                    }
+                    if size.is_some() && inner.settings.cli_policy().enabled {
+                        credential.launcher = launch_with_cli(
+                            inner,
+                            &credential.scope.session.panel,
+                            &kind,
+                            &token,
+                            &mut spec,
+                        );
                     }
                     if state.processes.entries.values().any(|e| {
                         e.credential

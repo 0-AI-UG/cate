@@ -1,10 +1,15 @@
 use super::*;
-use cate_foundation::{JsonStore, SecretKeyDer, SigningKey, StoreError, verify_signature};
+use cate_foundation::{JsonStore, Load, SecretKeyDer, SigningKey, StoreError, verify_signature};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use std::{
     ffi::OsString,
-    os::unix::ffi::{OsStrExt, OsStringExt},
+    fs::{File, OpenOptions},
+    io,
+    os::unix::{
+        ffi::{OsStrExt, OsStringExt},
+        fs::OpenOptionsExt,
+    },
     path::{Component, Path},
 };
 
@@ -36,9 +41,9 @@ impl Envelope {
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Stored {
+struct Stored<E = StoredEntry> {
     format: u32,
-    entries: Vec<StoredEntry>,
+    entries: Vec<E>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -123,33 +128,183 @@ fn path(bytes: Vec<u8>) -> Result<PathBuf> {
     }
     Ok(path)
 }
+/// The registry as a whole could not be read, so its drafts are gone from the
+/// workspace. `kept` holds what there was, unchanged.
+pub(crate) struct LostDrafts {
+    pub kept: Option<PathBuf>,
+}
+
+/// A file whose content cannot be read, as against one that cannot be opened
+/// or is larger than allowed.
+fn unreadable(error: &StoreError) -> bool {
+    matches!(error, StoreError::InvalidValue)
+        || matches!(error, StoreError::Io(error) if error.kind() == io::ErrorKind::InvalidData)
+}
+
+/// The store's file, and where it was moved when its content cannot be read.
+fn read_or_set_aside<T: Serialize + serde::de::DeserializeOwned>(
+    store: &mut JsonStore<T>,
+) -> Result<(Option<T>, Option<PathBuf>)> {
+    match store.load_strict() {
+        Ok(value) => Ok((value, None)),
+        Err(error) if unreadable(&error) => match store.load().map_err(storage)? {
+            Load::Value(value) => Ok((Some(value), None)),
+            Load::Missing => Ok((None, None)),
+            Load::Quarantined { path, .. } => Ok((None, Some(path))),
+        },
+        Err(error) => Err(storage(error)),
+    }
+}
+
+/// A private copy of `path` beside it, before anything writes over it.
+fn keep_copy(path: &Path) -> Result<PathBuf> {
+    let mut nonce = [0; 8];
+    cate_foundation::fill_random(&mut nonce).map_err(storage)?;
+    let mut name = path.as_os_str().to_owned();
+    name.push(format!(".damaged-{}", encode(&nonce)));
+    let kept = PathBuf::from(name);
+    let mut copy = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&kept)
+        .map_err(storage)?;
+    io::copy(&mut File::open(path).map_err(storage)?, &mut copy).map_err(storage)?;
+    copy.sync_all().map_err(storage)?;
+    path.parent()
+        .map(|directory| File::open(directory).and_then(|directory| directory.sync_all()))
+        .transpose()
+        .map_err(storage)?;
+    Ok(kept)
+}
+
+/// Why one stored draft is not taken up.
+enum Refused {
+    /// It cannot be read. The others still can.
+    Damaged,
+    /// It is larger than this runtime allows: nothing is given up for that.
+    Limit,
+}
+
+fn stored_entry(
+    saved: StoredEntry,
+    format: u32,
+    public: &[u8],
+    context: [u8; 32],
+    options: &TextBufferOptions,
+) -> std::result::Result<(TextBufferId, Entry, TextSnapshot), Refused> {
+    use Refused::{Damaged, Limit};
+    let refused = |error: TextError| match error {
+        TextError::Limit | TextError::InvalidLimits => Limit,
+        _ => Damaged,
+    };
+    let path = path(saved.path).map_err(|_| Damaged)?;
+    if (format < 4 && saved.bom.is_some())
+        || (saved.read_only
+            && (format < 5
+                || saved.bom.is_some()
+                || saved.baseline_text.is_some()
+                || saved.external.is_some()
+                || saved.baseline.bytes > wire::MAX_TEXT_BYTES
+                || saved.save_counter != 0
+                || saved.save.is_some()
+                || saved.last_save.is_some()))
+    {
+        return Err(Damaged);
+    }
+    if saved.baseline.bytes > options.text.max_visible_bytes
+        || saved
+            .external
+            .as_ref()
+            .is_some_and(|s| s.len() > options.text.max_visible_bytes as usize)
+    {
+        return Err(Limit);
+    }
+    let bytes = decode(
+        &saved.checkpoint,
+        options.text.max_checkpoint_bytes as usize + 16384,
+    )
+    .map_err(|_| Damaged)?;
+    let replica =
+        TextReplica::recover_sealed(&bytes, public, context, options.text).map_err(refused)?;
+    let snapshot = replica.snapshot().map_err(refused)?;
+    if saved.read_only && snapshot.text.len() > wire::MAX_TEXT_BYTES as usize {
+        return Err(Damaged);
+    }
+    let draft_disk = encoded_disk(&snapshot.text, saved.bom.unwrap_or(false));
+    if saved.save.is_some() && draft_disk.bytes > options.text.max_visible_bytes {
+        return Err(Limit);
+    }
+    let id = snapshot.buffer;
+    let baseline_text = match saved.baseline_text {
+        Some(base) => {
+            if format < 3
+                || base.len() > options.text.max_visible_bytes as usize
+                || encoded_disk(&base, saved.bom.unwrap_or(false)) != saved.baseline
+                || base == snapshot.text
+            {
+                return Err(Damaged);
+            }
+            Some(base.into())
+        }
+        None => (!saved.read_only && draft_disk == saved.baseline)
+            .then(|| Arc::from(snapshot.text.as_str())),
+    };
+    if saved.bom.is_some() && baseline_text.is_none() {
+        return Err(Damaged);
+    }
+    let entry = Entry {
+        path,
+        identity: saved.identity,
+        replica,
+        baseline: saved.baseline,
+        bom: saved.bom,
+        read_only: saved.read_only,
+        baseline_text,
+        external: saved.external,
+        disk_observation: wire::DiskObservation::Unchecked,
+        save_counter: saved.save_counter,
+        save: saved.save,
+        last_save: saved.last_save,
+    };
+    if !entry.valid_saves() || (format == 1 && entry.save_counter != 0) {
+        return Err(Damaged);
+    }
+    Ok((id, entry, snapshot))
+}
+
 impl Persistence {
+    /// Every draft that can still be read. A damaged one is left out, and a
+    /// copy of the registry as it was is kept beside it first.
     pub(super) fn open(
         directory: &Path,
         runtime_id: &str,
         options: TextBufferOptions,
-    ) -> Result<(Self, BTreeMap<TextBufferId, Entry>)> {
-        let mut state = JsonStore::new(
-            &directory.join("text-buffers.json"),
-            options.max_recovery_bytes,
-            Envelope::valid,
-        )
-        .map_err(storage)?;
-        let envelope = state.load_strict().map_err(storage)?;
+    ) -> Result<(Self, BTreeMap<TextBufferId, Entry>, Option<LostDrafts>)> {
+        let registry = directory.join("text-buffers.json");
+        let mut state = JsonStore::new(&registry, options.max_recovery_bytes, Envelope::valid)
+            .map_err(storage)?;
+        let (mut envelope, mut kept) = read_or_set_aside(&mut state)?;
         let mut keys = JsonStore::new(
             &directory.join("text-checkpoint-key.json"),
             4096,
             Key::valid,
         )
         .map_err(storage)?;
-        let stored_key = keys.load_strict().map_err(storage)?;
+        let (stored_key, _) = read_or_set_aside(&mut keys)?;
         let first_publication = stored_key.as_ref().is_some_and(|key| key.first_publication);
         let key = stored_key
             .map(|k| SigningKey::from_pkcs8(k.secret.as_bytes()).map_err(storage))
             .transpose()?;
-        if envelope.is_none() && key.is_some() && !first_publication {
-            return Err(TextBufferError::Storage);
+        let mut lost = kept.is_some();
+        // A registry without its key cannot be checked, and a key that was
+        // confirmed without its registry had one.
+        if envelope.is_some() && key.is_none() {
+            kept = Some(keep_copy(&registry)?);
+            envelope = None;
+            lost = true;
         }
+        lost |= envelope.is_none() && key.is_some() && !first_publication;
         let mut hash = Sha256::new();
         hash.update(b"cate-text-registry-context-v1\0");
         hash.update(runtime_id.as_bytes());
@@ -164,118 +319,93 @@ impl Persistence {
             limit: options.max_recovery_bytes,
         };
         let mut entries = BTreeMap::new();
+        let mut damaged = 0usize;
         if let Some(envelope) = envelope {
-            let key = persistence.key.as_ref().ok_or(TextBufferError::Storage)?;
-            verify_signature(
-                key.public_key(),
+            let public = persistence
+                .key
+                .as_ref()
+                .ok_or(TextBufferError::Storage)?
+                .public_key()
+                .to_vec();
+            let signed = verify_signature(
+                &public,
                 &message(context, envelope.payload.get()),
                 &envelope.signature,
             )
-            .map_err(storage)?;
-            let stored: Stored = serde_json::from_str(envelope.payload.get()).map_err(storage)?;
-            if !matches!(stored.format, 1..=5) || stored.entries.len() > options.max_buffers {
+            .is_ok();
+            let stored = serde_json::from_str::<Stored<serde_json::Value>>(envelope.payload.get())
+                .ok()
+                .filter(|stored| matches!(stored.format, 1..=5));
+            let Some(stored) = stored else {
+                let kept = keep_copy(&registry)?;
+                persistence.publish(std::iter::empty())?;
+                return Ok((persistence, entries, Some(LostDrafts { kept: Some(kept) })));
+            };
+            if stored.entries.len() > options.max_buffers {
                 return Err(TextBufferError::Storage);
             }
             let mut visible = 0u64;
             let mut bases = 0u64;
             let mut history = 0u64;
+            let total = stored.entries.len();
             for saved in stored.entries {
-                let path = path(saved.path)?;
-                if (stored.format < 4 && saved.bom.is_some())
-                    || (saved.read_only
-                        && (stored.format < 5
-                            || saved.bom.is_some()
-                            || saved.baseline_text.is_some()
-                            || saved.external.is_some()
-                            || saved.baseline.bytes > wire::MAX_TEXT_BYTES
-                            || saved.save_counter != 0
-                            || saved.save.is_some()
-                            || saved.last_save.is_some()))
-                    || saved.baseline.bytes > options.text.max_visible_bytes
-                    || saved
-                        .external
-                        .as_ref()
-                        .is_some_and(|s| s.len() > options.text.max_visible_bytes as usize)
-                {
-                    return Err(TextBufferError::Storage);
-                }
-                let bytes = decode(
-                    &saved.checkpoint,
-                    options.text.max_checkpoint_bytes as usize + 16384,
-                )?;
-                let replica =
-                    TextReplica::recover_sealed(&bytes, key.public_key(), context, options.text)
-                        .map_err(storage)?;
-                let snapshot = replica.snapshot().map_err(storage)?;
-                if saved.read_only && snapshot.text.len() > wire::MAX_TEXT_BYTES as usize {
-                    return Err(TextBufferError::Storage);
-                }
-                let draft_disk = encoded_disk(&snapshot.text, saved.bom.unwrap_or(false));
-                if saved.save.is_some() && draft_disk.bytes > options.text.max_visible_bytes {
-                    return Err(TextBufferError::Storage);
-                }
-                let id = snapshot.buffer;
-                let baseline_text = match saved.baseline_text {
-                    Some(base) => {
-                        if stored.format < 3
-                            || base.len() > options.text.max_visible_bytes as usize
-                            || encoded_disk(&base, saved.bom.unwrap_or(false)) != saved.baseline
-                            || base == snapshot.text
-                        {
-                            return Err(TextBufferError::Storage);
-                        }
-                        bases += base.len() as u64;
-                        Some(base.into())
+                let read = serde_json::from_value(saved)
+                    .map_err(|_| Refused::Damaged)
+                    .and_then(|saved| {
+                        stored_entry(saved, stored.format, &public, context, &options)
+                    });
+                let (id, entry, snapshot) = match read {
+                    Ok((_, entry, _))
+                        if entries.values().any(|e: &Entry| {
+                            e.path == entry.path || e.identity == entry.identity
+                        }) =>
+                    {
+                        damaged += 1;
+                        continue;
                     }
-                    None => (!saved.read_only && draft_disk == saved.baseline)
-                        .then(|| Arc::from(snapshot.text.as_str())),
+                    Ok((id, _, _)) if entries.contains_key(&id) => {
+                        damaged += 1;
+                        continue;
+                    }
+                    Ok(read) => read,
+                    Err(Refused::Damaged) => {
+                        damaged += 1;
+                        continue;
+                    }
+                    Err(Refused::Limit) => return Err(TextBufferError::Storage),
                 };
-                if saved.bom.is_some() && baseline_text.is_none() {
-                    return Err(TextBufferError::Storage);
-                }
-                visible = visible
-                    .checked_add(snapshot.text.len() as u64)
-                    .and_then(|n| {
-                        n.checked_add(saved.external.as_ref().map_or(0, |s| s.len()) as u64)
-                    })
-                    .ok_or(TextBufferError::Storage)?;
-                history = history
-                    .checked_add(snapshot.history.raw_bytes)
-                    .ok_or(TextBufferError::Storage)?;
+                // The draft already is the baseline text when both are one.
+                bases += entry
+                    .stored_baseline(&snapshot.text)
+                    .map_or(0, |base| base.len() as u64);
+                visible += snapshot.text.len() as u64
+                    + entry.external.as_ref().map_or(0, |s| s.len()) as u64;
+                history += snapshot.history.raw_bytes;
                 if visible > options.max_visible_bytes
                     || bases > options.max_visible_bytes
                     || history > options.max_history_bytes
-                    || entries.contains_key(&id)
-                    || entries
-                        .values()
-                        .any(|e: &Entry| e.path == path || e.identity == saved.identity)
                 {
-                    return Err(TextBufferError::Storage);
-                }
-                let entry = Entry {
-                    path,
-                    identity: saved.identity,
-                    replica,
-                    baseline: saved.baseline,
-                    bom: saved.bom,
-                    read_only: saved.read_only,
-                    baseline_text,
-                    external: saved.external,
-                    disk_observation: wire::DiskObservation::Unchecked,
-                    save_counter: saved.save_counter,
-                    save: saved.save,
-                    last_save: saved.last_save,
-                };
-                if !entry.valid_saves() || (stored.format == 1 && entry.save_counter != 0) {
                     return Err(TextBufferError::Storage);
                 }
                 entries.insert(id, entry);
             }
+            if damaged > 0 || !signed {
+                let copy = keep_copy(&registry)?;
+                eprintln!(
+                    "cate: {damaged} of {total} unsaved files could not be read; the registry as it was is in {}",
+                    copy.display()
+                );
+                lost = entries.is_empty() && total > 0;
+                kept = Some(copy);
+            }
         }
-        if published {
+        if lost || damaged > 0 || (published && kept.is_some()) {
+            persistence.publish(entries.values())?;
+        } else if published {
             persistence.confirm_first_publication()?;
         }
-        Ok((persistence, entries))
+        let lost = lost.then_some(LostDrafts { kept });
+        Ok((persistence, entries, lost))
     }
     /// From here on a missing registry is never an unfinished first one.
     fn confirm_first_publication(&mut self) -> Result<()> {
@@ -511,32 +641,52 @@ mod tests {
                 "the key is never replaced"
             );
 
-            // The registry is confirmed now, so losing it is refused again.
+            // The registry is confirmed now. Losing it stops nothing and
+            // keeps the key.
             let published = fs::read(&registry).unwrap();
             let sealed = fs::read(&key).unwrap();
             fs::remove_file(&registry).unwrap();
-            assert!(start(&config).await.is_err(), "{boundary}");
-            assert!(!registry.exists());
+            start_and_stop(&config).await;
+            assert!(registry.exists(), "{boundary}");
             assert_eq!(fs::read(&key).unwrap(), sealed);
 
-            // A registry of another key is not taken for an unfinished one.
+            // A registry of another key is kept as it was.
             let mut foreign: serde_json::Value = serde_json::from_slice(&published).unwrap();
             foreign["signature"][0] = (foreign["signature"][0].as_u64().unwrap() ^ 1).into();
-            write_private(&registry, &serde_json::to_vec(&foreign).unwrap());
-            assert!(start(&config).await.is_err(), "{boundary}");
+            let foreign = serde_json::to_vec(&foreign).unwrap();
+            fs::remove_file(&registry).unwrap();
+            write_private(&registry, &foreign);
+            start_and_stop(&config).await;
+            assert!(kept_beside(&registry, &foreign), "{boundary}");
         }
     }
 
+    async fn start_and_stop(config: &crate::EngineConfig) {
+        let (_, stop, task) = serve(config).await;
+        stop.send(()).unwrap();
+        task.await.unwrap();
+    }
+
+    /// Whether a copy beside `registry` holds these bytes.
+    fn kept_beside(registry: &Path, bytes: &[u8]) -> bool {
+        fs::read_dir(registry.parent().unwrap())
+            .unwrap()
+            .flatten()
+            .any(|entry| {
+                entry.path() != registry && fs::read(entry.path()).is_ok_and(|kept| kept == bytes)
+            })
+    }
+
     #[tokio::test]
-    async fn a_replaced_registry_is_refused_during_an_unfinished_first_publication() {
+    async fn a_replaced_registry_is_kept_aside_during_an_unfinished_first_publication() {
         let (fixture, registry, _) = killed_first_publication("registry-written");
         let mut replaced: serde_json::Value =
             serde_json::from_slice(&fs::read(&registry).unwrap()).unwrap();
         replaced["signature"][0] = (replaced["signature"][0].as_u64().unwrap() ^ 1).into();
         let replaced = serde_json::to_vec(&replaced).unwrap();
         fs::write(&registry, &replaced).unwrap();
-        assert!(start(&crash_config(fixture.root())).await.is_err());
-        assert_eq!(fs::read(&registry).unwrap(), replaced);
+        start_and_stop(&crash_config(fixture.root())).await;
+        assert!(kept_beside(&registry, &replaced));
     }
 
     fn write_private(path: &Path, bytes: &[u8]) {

@@ -737,8 +737,13 @@ struct Inner {
 /// Clones do not retain a live endpoint after owner shutdown.
 #[derive(Clone)]
 pub struct TextBuffers(Arc<Inner>);
-pub(crate) struct TextBufferOwner(TextBuffers);
+pub(crate) struct TextBufferOwner(TextBuffers, Option<persistence::LostDrafts>);
 impl TextBufferOwner {
+    /// Set when the stored drafts could not be read as a whole.
+    pub(crate) fn lost_drafts(&self) -> Option<&persistence::LostDrafts> {
+        self.1.as_ref()
+    }
+
     pub(crate) fn new(
         directory: Arc<ConfinedDirectory>,
         endpoint: &Arc<crate::RuntimeEndpoint>,
@@ -747,7 +752,7 @@ impl TextBufferOwner {
         if !options.valid() {
             return Err(TextBufferError::InvalidOptions);
         }
-        let (persistence, entries) = persistence::Persistence::open(
+        let (persistence, entries, lost) = persistence::Persistence::open(
             endpoint.paths().directory(),
             endpoint.paths().runtime_id(),
             options,
@@ -759,7 +764,7 @@ impl TextBufferOwner {
             .collect::<Result<BTreeMap<_, _>>>()?;
         let (publish_heads, heads) = watch::channel(initial_heads);
         let (publish_disk_parents, disk_parents) = watch::channel(disk_parents(&entries));
-        Ok(Self(TextBuffers(Arc::new(Inner {
+        let buffers = TextBuffers(Arc::new(Inner {
             directory,
             writer: cate_foundation::ConfinedFileWriter::open(endpoint.paths().workspace())?,
             endpoint: Arc::downgrade(endpoint),
@@ -778,7 +783,8 @@ impl TextBufferOwner {
             disk_parents,
             disk_events: disk_events::DiskEvents::default(),
             options,
-        }))))
+        }));
+        Ok(Self(buffers, lost))
     }
     pub(crate) fn handle(&self) -> TextBuffers {
         self.0.clone()

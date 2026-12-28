@@ -13,6 +13,7 @@ use cate_test_support::{FixtureDaemon, TestRun};
 use cate_transport::{Frame, FrameReader, FrameWriter, NegotiatedConnection, connect_local};
 use std::{
     fs,
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
@@ -112,8 +113,9 @@ async fn call<M: RpcMethod>(
     }
 }
 
-/// Run the real `cate` in a new terminal of the workspace and give what it said.
-async fn cate_in_a_terminal(fixture: &Served, id: String) -> String {
+/// Run `script` in a new terminal of the workspace and give what it said.
+/// `$0` is the built `cate`; another `cate` is first on the terminal's PATH.
+async fn in_a_terminal(fixture: &Served, id: String, script: &str) -> String {
     let mut peer = connect(fixture, Some(id)).await;
     let cate_protocol::DocumentRpcResult::Value(snapshot) =
         call::<document_rpc::Snapshot>(&mut peer, &()).await
@@ -150,8 +152,12 @@ async fn cate_in_a_terminal(fixture: &Served, id: String) -> String {
         .id
         .clone();
     let said = fixture.run.root().join("said");
+    let foreign = fixture.run.root().join("foreign");
+    fs::create_dir(&foreign).unwrap();
+    fs::write(foreign.join("cate"), "#!/bin/sh\necho foreign\n").unwrap();
+    fs::set_permissions(foreign.join("cate"), fs::Permissions::from_mode(0o755)).unwrap();
     let script = format!(
-        "\"$0\" panel list --json > '{said}.tmp' 2>&1; mv '{said}.tmp' '{said}'; exec /bin/sleep 600",
+        "{{ {script}; }} > '{said}.tmp' 2>&1; mv '{said}.tmp' '{said}'; exec /bin/sleep 600",
         said = said.display()
     );
     call::<terminal::Launch>(
@@ -161,7 +167,11 @@ async fn cate_in_a_terminal(fixture: &Served, id: String) -> String {
             operation: 1,
             program: FilePath::Utf8("/bin/sh".into()),
             args: vec!["-c".into(), script, fixture.cli.to_str().unwrap().into()],
-            environment: Default::default(),
+            environment: [(
+                "PATH".to_owned(),
+                format!("{}:/usr/bin:/bin", foreign.display()),
+            )]
+            .into(),
             size: Size {
                 rows: 24,
                 cols: 80,
@@ -192,7 +202,7 @@ async fn cate_in_a_terminal(fixture: &Served, id: String) -> String {
 }
 
 #[tokio::test]
-async fn cate_in_a_terminal_reaches_its_workspace_through_the_machine() {
+async fn cate_on_a_terminals_path_reaches_its_workspace_until_the_terminal_ends() {
     let served = Served::start().await;
     let folder = served.run.root().join("project");
     fs::create_dir(&folder).unwrap();
@@ -208,8 +218,58 @@ async fn cate_in_a_terminal_reaches_its_workspace_through_the_machine() {
         },
     )
     .await;
-    let said = cate_in_a_terminal(&served, id).await;
-    let said: serde_json::Value =
-        serde_json::from_str(&said).unwrap_or_else(|error| panic!("{error}: {said}"));
-    assert!(said.to_string().contains("\"work\""), "{said}");
+    let said = in_a_terminal(
+        &served,
+        id.clone(),
+        "command -v cate; cate panel list --json",
+    )
+    .await;
+    let (launcher, listed) = said.split_once('\n').unwrap_or_else(|| panic!("{said}"));
+    let listed: serde_json::Value =
+        serde_json::from_str(listed).unwrap_or_else(|error| panic!("{error}: {said}"));
+    assert!(listed.to_string().contains("\"work\""), "{listed}");
+
+    // The token is for this user alone, and goes with the terminal.
+    let launcher = Path::new(launcher);
+    assert!(
+        launcher
+            .canonicalize()
+            .unwrap()
+            .starts_with(served.run.root().join("data").canonicalize().unwrap()),
+        "{said}"
+    );
+    let mode = fs::metadata(launcher).unwrap().permissions().mode();
+    assert_eq!(mode & 0o077, 0);
+    let mut peer = connect(&served, Some(id)).await;
+    let cate_protocol::DocumentRpcResult::Value(snapshot) =
+        call::<document_rpc::Snapshot>(&mut peer, &()).await
+    else {
+        panic!("no snapshot");
+    };
+    call::<document_rpc::Apply>(
+        &mut peer,
+        &DocumentMutation {
+            epoch: snapshot.epoch.clone(),
+            base_sequence: snapshot.sequence,
+            key: OperationKey {
+                client: ClientId::new("cli-test").unwrap(),
+                counter: 2,
+            },
+            batch: Batch {
+                operations: vec![Operation::RemovePanel {
+                    id: PanelId::new("work").unwrap(),
+                }],
+                discard: [(PanelId::new("work").unwrap(), cate_model::Discard::Anything)].into(),
+            },
+        },
+    )
+    .await;
+    let started = Instant::now();
+    while launcher.exists() {
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "the launcher stayed"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }

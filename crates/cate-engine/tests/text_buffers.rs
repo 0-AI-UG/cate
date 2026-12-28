@@ -1179,13 +1179,6 @@ fn changed_private_state_blocks_publication_without_discarding_owned_or_proposed
         assert!(matches!(files.merge(proposal(&a)).await, Err(E::Storage)));
         assert_eq!(fs::read(&state).unwrap(), b"external evidence");
         stop(stopper, task).await;
-        assert!(
-            config
-                .start_local(Arc::new(PanelDocumentGuard::stateless().unwrap()))
-                .await
-                .is_err()
-        );
-        assert_eq!(fs::read(&state).unwrap(), b"external evidence");
         fs::write(&state, &original).unwrap();
         let (files, stopper, task) = start(&config, TextBufferOptions::default()).await;
         assert_eq!(
@@ -1200,90 +1193,104 @@ fn changed_private_state_blocks_publication_without_discarding_owned_or_proposed
     });
 }
 
+/// The copies the runtime keeps of files it could not read.
+fn kept_aside(config: &EngineConfig, name: &str) -> Vec<Vec<u8>> {
+    fs::read_dir(config.runtime.directory())
+        .unwrap()
+        .map(|entry| entry.unwrap())
+        .filter(|entry| {
+            let found = entry.file_name();
+            let found = found.to_str().unwrap();
+            found != name && found.contains(name)
+        })
+        .map(|entry| fs::read(entry.path()).unwrap())
+        .collect()
+}
+
 #[test]
-fn corrupt_missing_or_replaced_checkpoint_keys_and_tampered_registry_fail_without_fresh_defaults() {
+fn a_damaged_draft_is_left_out_and_neither_stops_the_workspace_nor_costs_the_others() {
     run(async {
         let (_fixture, config) = config();
-        fs::write(config.runtime.workspace().join("file"), "base").unwrap();
+        for name in ["damaged", "whole"] {
+            fs::write(config.runtime.workspace().join(name), "base").unwrap();
+        }
         let (files, stopper, task) = start(&config, TextBufferOptions::default()).await;
-        let a = files.open("file".into(), actor(1)).await.unwrap();
-        let id = a.snapshot().unwrap().buffer;
+        let mut ids = Vec::new();
+        for name in ["damaged", "whole"] {
+            let mut draft = files.open(name.into(), actor(1)).await.unwrap();
+            edit(&mut draft, 4, 0, " draft");
+            files.merge(proposal(&draft)).await.unwrap();
+            ids.push(draft.snapshot().unwrap().buffer);
+        }
         stop(stopper, task).await;
         let state = config.runtime.directory().join("text-buffers.json");
-        let key = config.runtime.directory().join("text-checkpoint-key.json");
-        let original = fs::read(&state).unwrap();
-        let secret = fs::read(&key).unwrap();
-        let mut tampered: serde_json::Value = serde_json::from_slice(&original).unwrap();
-        tampered["payload"]["entries"][0]["baseline"]["bytes"] = serde_json::json!(999);
-        let changed = serde_json::to_vec(&tampered).unwrap();
-        fs::write(&state, &changed).unwrap();
-        assert!(
-            config
-                .start_local(Arc::new(PanelDocumentGuard::stateless().unwrap()))
-                .await
-                .is_err()
-        );
-        assert_eq!(fs::read(&state).unwrap(), changed);
-        fs::write(&state, &original).unwrap();
-        fs::remove_file(&state).unwrap();
-        assert!(
-            config
-                .start_local(Arc::new(PanelDocumentGuard::stateless().unwrap()))
-                .await
-                .is_err()
-        );
-        assert!(!state.exists());
-        {
-            use std::io::Write;
-            use std::os::unix::fs::OpenOptionsExt;
-            let mut restored = fs::OpenOptions::new()
-                .create_new(true)
-                .write(true)
-                .mode(0o600)
-                .open(&state)
-                .unwrap();
-            restored.write_all(&original).unwrap();
-        }
-        fs::remove_file(&key).unwrap();
-        assert!(
-            config
-                .start_local(Arc::new(PanelDocumentGuard::stateless().unwrap()))
-                .await
-                .is_err()
-        );
-        assert!(!key.exists());
-        assert_eq!(fs::read(&state).unwrap(), original);
-        let (_, other) = cate_foundation::SigningKey::generate().unwrap();
-        let wrong = serde_json::to_vec(&serde_json::json!({"format":1,"secret":other})).unwrap();
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut f = fs::OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .mode(0o600)
-            .open(&key)
+        let mut registry: serde_json::Value =
+            serde_json::from_slice(&fs::read(&state).unwrap()).unwrap();
+        let entries = registry["payload"]["entries"].as_array_mut().unwrap();
+        let damaged = entries
+            .iter_mut()
+            .find(|entry| entry["path"] == serde_json::json!(b"damaged"))
             .unwrap();
-        f.write_all(&wrong).unwrap();
-        drop(f);
-        assert!(
-            config
-                .start_local(Arc::new(PanelDocumentGuard::stateless().unwrap()))
-                .await
-                .is_err()
-        );
-        assert_eq!(fs::read(&state).unwrap(), original);
-        fs::write(&key, b"corrupt key").unwrap();
-        assert!(
-            config
-                .start_local(Arc::new(PanelDocumentGuard::stateless().unwrap()))
-                .await
-                .is_err()
-        );
-        assert_eq!(fs::read(&key).unwrap(), b"corrupt key");
-        fs::write(&key, &secret).unwrap();
+        damaged["checkpoint"] = serde_json::json!("00");
+        let changed = serde_json::to_vec(&registry).unwrap();
+        fs::write(&state, &changed).unwrap();
+
         let (files, stopper, task) = start(&config, TextBufferOptions::default()).await;
-        assert_eq!(files.snapshot(id).await.unwrap().text.text, "base");
+        assert_eq!(
+            files.snapshot(ids[1]).await.unwrap().text.text,
+            "base draft"
+        );
+        assert!(files.snapshot(ids[0]).await.is_err());
+        assert_eq!(kept_aside(&config, "text-buffers.json"), [changed]);
         stop(stopper, task).await;
+        // The registry is whole again: nothing more is set aside.
+        let (_files, stopper, task) = start(&config, TextBufferOptions::default()).await;
+        assert_eq!(kept_aside(&config, "text-buffers.json").len(), 1);
+        stop(stopper, task).await;
+    });
+}
+
+#[test]
+fn drafts_that_cannot_be_read_at_all_are_kept_aside_and_the_workspace_starts() {
+    run(async {
+        for damage in ["registry", "key", "no key"] {
+            let (_fixture, config) = config();
+            fs::write(config.runtime.workspace().join("file"), "base").unwrap();
+            let (files, stopper, task) = start(&config, TextBufferOptions::default()).await;
+            let mut draft = files.open("file".into(), actor(1)).await.unwrap();
+            edit(&mut draft, 4, 0, " draft");
+            files.merge(proposal(&draft)).await.unwrap();
+            let id = draft.snapshot().unwrap().buffer;
+            stop(stopper, task).await;
+            let state = config.runtime.directory().join("text-buffers.json");
+            let key = config.runtime.directory().join("text-checkpoint-key.json");
+            let mut registry = fs::read(&state).unwrap();
+            match damage {
+                "registry" => {
+                    registry = b"not a registry".to_vec();
+                    fs::write(&state, &registry).unwrap();
+                }
+                "key" => fs::write(&key, b"not a key").unwrap(),
+                _ => fs::remove_file(&key).unwrap(),
+            }
+
+            let (files, stopper, task) = start(&config, TextBufferOptions::default()).await;
+            assert!(files.snapshot(id).await.is_err(), "{damage}");
+            assert_eq!(
+                kept_aside(&config, "text-buffers.json"),
+                [registry],
+                "{damage}"
+            );
+            // Drafts are kept again from here on.
+            let mut draft = files.open("file".into(), actor(2)).await.unwrap();
+            edit(&mut draft, 4, 0, " again");
+            files.merge(proposal(&draft)).await.unwrap();
+            let id = draft.snapshot().unwrap().buffer;
+            stop(stopper, task).await;
+            let (files, stopper, task) = start(&config, TextBufferOptions::default()).await;
+            assert_eq!(files.snapshot(id).await.unwrap().text.text, "base again");
+            stop(stopper, task).await;
+        }
     });
 }
 

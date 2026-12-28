@@ -148,14 +148,18 @@ impl Composition {
             (None, Some(profile)) => config.start_local_terminals_with_shell(profile).await?,
             (None, None) => config.start_local_terminals().await?,
         };
+        // Every install ships `cate`, also the agents' hook bridge, beside its
+        // engine.
+        let cli = std::env::current_exe()
+            .ok()
+            .and_then(|engine| Some(engine.parent()?.join("cate")));
+        if let Some(cli) = cli.clone() {
+            runtime.use_cli(cli);
+        }
         if let Some(profiles) = self.agents.clone() {
             runtime.configure_agent_launches(profiles)?;
         } else {
-            // The engine archive ships the `cate` hook bridge beside the engine.
-            let bridge = std::env::current_exe()
-                .ok()
-                .and_then(|engine| Some(engine.parent()?.join("cate")));
-            runtime.enable_agent_discovery(bridge)?;
+            runtime.enable_agent_discovery(cli)?;
         }
         runtime.continue_terminals();
         runtime.use_computer(self.computer());

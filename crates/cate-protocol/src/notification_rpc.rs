@@ -39,6 +39,9 @@ pub enum WorkspaceWarning {
     /// The workspace settings file was corrupt or unreadable and moved aside;
     /// Cate API access stays refused until the file is valid again.
     SettingsQuarantined,
+    /// The unsaved files of the workspace could not be read. What there was is
+    /// kept beside them, and the workspace opened without them.
+    DraftsQuarantined,
     /// An agent whose conversation could not move to the other checkout of
     /// its terminal. The conversation is kept where it was.
     AgentNotMoved {
@@ -60,6 +63,16 @@ pub struct NotificationSnapshot {
 impl WorkspaceWarning {
     /// The title and words the person is told, by a client or a push.
     pub fn notice(self, reset: Option<&ResetFile>) -> (String, String) {
+        if let Some(ResetFile { kept, .. }) = reset
+            && self == Self::DraftsQuarantined
+        {
+            return (
+                "Unsaved changes could not be read".into(),
+                format!(
+                    "The workspace opened without its unsaved files. They were kept as {kept}."
+                ),
+            );
+        }
         if let Some(ResetFile { file, kept, .. }) = reset {
             return (
                 "A Cate file could not be read".into(),
@@ -96,6 +109,10 @@ impl WorkspaceWarning {
             Self::SettingsQuarantined => (
                 "Workspace settings quarantined",
                 "Cate preserved the unreadable workspace settings. Cate API access stays off until the settings file is valid again.",
+            ),
+            Self::DraftsQuarantined => (
+                "Unsaved changes could not be read",
+                "The workspace opened without its unsaved files. Your saved files are not touched.",
             ),
             Self::AgentNotMoved { provider } => {
                 return (

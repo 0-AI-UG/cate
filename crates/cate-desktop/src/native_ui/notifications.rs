@@ -160,6 +160,7 @@ fn warning_key(warning: WorkspaceWarning) -> &'static str {
         WorkspaceWarning::DocumentOfOtherFormat { .. } => "document-format",
         WorkspaceWarning::DocumentPersistenceBlocked { .. } => "document-persistence",
         WorkspaceWarning::SettingsQuarantined => "settings-quarantined",
+        WorkspaceWarning::DraftsQuarantined => "drafts-quarantined",
         WorkspaceWarning::AgentNotMoved { .. } => "agent-not-moved",
     }
 }

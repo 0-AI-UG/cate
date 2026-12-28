@@ -216,6 +216,10 @@ impl LocalRuntime {
             .0
             .enable_agent_discovery(hook_bridge)
     }
+    /// Put `cli`, the `cate` of this install, on the PATH of every terminal.
+    pub fn use_cli(&self, cli: std::path::PathBuf) {
+        self.workspace.trust.handle().use_cli(cli);
+    }
     /// A shell follows every command and agent that ends, as in Electron.
     pub fn continue_terminals(&self) {
         if let Some(terminals) = &self.workspace.terminals {

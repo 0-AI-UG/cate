@@ -24,6 +24,8 @@ pub(super) struct Credential {
         cate_protocol::external_api::ControlRequest,
         cate_protocol::external_api::ControlReply,
     )>,
+    /// `cate` on this terminal's PATH, for as long as its token lives.
+    pub launcher: Option<super::cli_launcher::Launcher>,
 }
 impl Credential {
     pub fn change_target(
@@ -98,6 +100,7 @@ impl Credential {
                 target_receipt: None,
                 control_sequence: 0,
                 control_receipt: None,
+                launcher: None,
             },
         ))
     }
@@ -143,6 +146,7 @@ mod tests {
             target_receipt: None,
             control_sequence: 0,
             control_receipt: None,
+            launcher: None,
         }
     }
     #[test]
