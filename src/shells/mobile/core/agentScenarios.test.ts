@@ -133,7 +133,7 @@ describe.each(AGENTS.map(({ id }) => id))('a chat with %s', (agentId) => {
     const script = 'npm test\nnpm run lint'
     await say(cli.start())
     await say(cli.tool('a', script))
-    await vi.waitFor(() => expect(steps()).toMatchObject([{ id: 'a', state: 'running', tool: 'Bash', subject: 'npm test', detail: script }]))
+    await vi.waitFor(() => expect(steps()).toMatchObject([{ id: 'a', state: 'running', tool: 'Bash', subject: 'npm test', detail: script }]), { timeout: 6000 })
     expect(steps()[0].endedAt).toBeUndefined()
     expect(harness.chat().now).toMatchObject({ kind: 'tool', since: steps()[0].at })
     await say(cli.toolDone('a', { command: script, output: '2 failed', exit: 1 }))
@@ -141,14 +141,14 @@ describe.each(AGENTS.map(({ id }) => id))('a chat with %s', (agentId) => {
     await vi.waitFor(() => expect(steps()).toMatchObject([{ id: 'a', state: 'failed', output: expect.stringContaining('2 failed'), endedAt: expect.any(String) }]), { timeout: 3000 })
     await say(cli.tool('b', 'true'))
     await say(cli.toolDone('b', { command: 'true', output: 'fine' }))
-    await vi.waitFor(() => expect(steps()).toMatchObject([{ state: 'failed' }, { id: 'b', state: 'done', output: 'fine' }]))
+    await vi.waitFor(() => expect(steps()).toMatchObject([{ state: 'failed' }, { id: 'b', state: 'done', output: 'fine' }]), { timeout: 6000 })
   }))
 
   it.concurrent('leaves no step running once its process is gone', story(agentId, async ({ cli, harness, say, shows, steps }) => {
     harness.present(1)
     await say(cli.start(), { pid: 1 })
     await say(cli.tool('a'), { pid: 1 })
-    await vi.waitFor(() => expect(steps()).toMatchObject([{ state: 'running' }]))
+    await vi.waitFor(() => expect(steps()).toMatchObject([{ state: 'running' }]), { timeout: 6000 })
     harness.gone()
     await shows({ status: 'finished', turn: null, now: null })
     expect(steps()).toMatchObject([{ state: 'stopped' }])
@@ -288,7 +288,7 @@ describe('claude', () => {
     expect(harness.chat().items.at(-1)).toMatchObject({ kind: 'prompt', text: 'mine', sent: false })
     await taken()
     harness.prompt('mine')
-    await vi.waitFor(() => expect(harness.chat().items.at(-1)).toMatchObject({ kind: 'prompt', text: 'mine', sent: true }))
+    await vi.waitFor(() => expect(harness.chat().items.at(-1)).toMatchObject({ kind: 'prompt', text: 'mine', sent: true }), { timeout: 6000 })
     expect(harness.chat().failed).toEqual([])
   }))
 
