@@ -997,7 +997,8 @@ fn row(
         .text_size(ui_px(TEXT_MD))
         .text_color(theme.text_primary)
         .when(active, |row| row.bg(theme.hover))
-        .child(div().flex_none().child(label))
+        // A Button sizes its own content smaller than the dialog's rows.
+        .child(div().flex_none().text_size(ui_px(TEXT_MD)).child(label))
         .child(
             div()
                 .min_w_0()

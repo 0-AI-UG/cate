@@ -187,6 +187,7 @@ fn another_computer_joins_works_and_is_removed_through_the_service() {
     });
     host.picture("share-devices.png");
     host.press_at(super::MouseButton::Left, remove.center());
+    host.wait_element("AXButton", "Cancel");
     host.picture("share-remove.png");
     host.click("AXButton", "Remove");
     guest.wait_text_within(
@@ -202,7 +203,9 @@ fn a_workspace_is_shared_with_anywhere_in_the_share_dialog() {
     app.wait_element("AXButton", "Anywhere");
     app.picture("share-off.png");
     app.click("AXButton", "Anywhere");
-    app.wait_element("AXGroup", "Who can connect");
+    app.wait_for("the footer to follow", |app| {
+        app.find("AXButton", "Shared from anywhere")
+    });
     app.picture("share-anywhere.png");
     app.click("AXButton", "Pair a device");
     app.wait_element("AXImage", "Pairing QR code");

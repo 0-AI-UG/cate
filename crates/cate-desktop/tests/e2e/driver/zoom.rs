@@ -228,8 +228,17 @@ impl App {
     pub(super) fn picture(&mut self, name: &str) {
         let window = self.window().unwrap().id;
         if let Some(folder) = std::env::var_os("CATE_E2E_PICTURES")
-            && let Ok(image) = self.driver.capture(window)
+            && let Ok(mut image) = self.driver.capture(window)
         {
+            // A window presents a frame after its elements are there, and a
+            // driven one behind all others may be slow to: take what stays.
+            for _ in 0..10 {
+                std::thread::sleep(std::time::Duration::from_millis(400));
+                match self.driver.capture(window) {
+                    Ok(next) if next != image => image = next,
+                    _ => break,
+                }
+            }
             fs::write(std::path::Path::new(&folder).join(name), image).unwrap();
         }
     }
