@@ -250,13 +250,7 @@ impl LocalWorkspaceHost {
             }
             return Ok(Updated::Unchanged);
         };
-        let waits = match readiness.readiness {
-            rpc::Readiness::Idle => None,
-            rpc::Readiness::Busy => (!confirmed).then_some(Updated::Waiting),
-            // Others keep using a daemon this version still speaks with.
-            rpc::Readiness::Shared if compatible && !confirmed => Some(Updated::Unchanged),
-            rpc::Readiness::Shared => Some(Updated::Waiting),
-        };
+        let waits = kept_back(&readiness.readiness, compatible, confirmed);
         if let Some(waits) = waits {
             machine.leave().await;
             return Ok(waits);
@@ -949,5 +943,32 @@ mod tests {
             if stopped.epoch == epoch)
         );
         assert!(startup.pid().unwrap().is_none());
+    }
+}
+
+/// Why a daemon is left as it is; None lets the update replace it.
+fn kept_back(readiness: &rpc::Readiness, compatible: bool, confirmed: bool) -> Option<Updated> {
+    match readiness {
+        rpc::Readiness::Idle => None,
+        rpc::Readiness::Busy => (!confirmed).then_some(Updated::Waiting),
+        // Others keep using a daemon this version still speaks with.
+        rpc::Readiness::Shared if compatible && !confirmed => Some(Updated::Unchanged),
+        rpc::Readiness::Shared => Some(Updated::Waiting),
+    }
+}
+
+#[cfg(test)]
+mod kept_back_tests {
+    use super::*;
+
+    #[test]
+    fn a_daemon_with_work_or_others_is_not_replaced_unasked() {
+        for compatible in [false, true] {
+            for readiness in [rpc::Readiness::Busy, rpc::Readiness::Shared] {
+                assert!(kept_back(&readiness, compatible, false).is_some());
+            }
+            assert_eq!(kept_back(&rpc::Readiness::Idle, compatible, false), None);
+            assert_eq!(kept_back(&rpc::Readiness::Busy, compatible, true), None);
+        }
     }
 }
