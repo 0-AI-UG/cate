@@ -591,7 +591,11 @@ impl WorkspacesView {
                     .w_full()
                     .max_w(ui_px(860.0))
                     .mx_auto()
-                    .mt_4()
+                    // As much room as above a page, under one that is there.
+                    .map(|heading| match children.is_empty() {
+                        true => heading.mt_4(),
+                        false => heading.mt_10(),
+                    })
                     .pb_3()
                     .border_b_1()
                     .border_color(theme.border_subtle)

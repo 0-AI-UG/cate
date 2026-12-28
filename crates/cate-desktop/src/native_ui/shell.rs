@@ -305,6 +305,8 @@ impl WorkspacesView {
                             div()
                                 .w(ui_px(220.0))
                                 .h_full()
+                                // The card's corners do not clip what fills them.
+                                .rounded_l(ui_px(RADIUS_DIALOG - 1.0))
                                 .flex_none()
                                 .border_r_1()
                                 .border_color(theme.border_subtle)

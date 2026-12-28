@@ -24,6 +24,9 @@ use gpui_kit::{
     prelude::*,
 };
 
+/// What a theme card keeps beside its swatches.
+const CARD_PAD: f32 = 8.0;
+
 /// Two overlapping swatches standing for a theme (legacy `OrbPair`).
 fn orbs(first: Hsla, second: Hsla, border: Hsla) -> Div {
     let orb = |color: Hsla| {
@@ -77,8 +80,16 @@ impl WorkspacesView {
     ) -> AnyElement {
         let card = bind_button_action(
             Button::new(id.clone())
-                .map(|card| if active { card.outline() } else { card.ghost() })
+                // Every card has the border's room, so all names line up.
+                .map(|card| match active {
+                    true => card.outline(),
+                    false => card
+                        .ghost()
+                        .border_1()
+                        .border_color(gpui_kit::transparent_black()),
+                })
                 .small()
+                .px(ui_px(CARD_PAD))
                 .w_full()
                 .selected(active)
                 .accessibility_label(format!("Theme {name}"))
@@ -370,6 +381,8 @@ impl WorkspacesView {
                     .grid()
                     .grid_cols(3)
                     .gap_1p5()
+                    // The swatches start where the headings do.
+                    .mx(ui_px(-CARD_PAD - 1.0))
                     .pb_3()
                     .children(cards),
             )
