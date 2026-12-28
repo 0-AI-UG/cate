@@ -40,7 +40,7 @@ async fn request_overlap(enclosing: bool) -> OverlapRun {
             editor_generation: 0,
             ssh_launcher: fixture.root().join("unused-ssh"),
             ssh_helper: std::env::current_exe().unwrap(),
-            ssh_prompt_root: fixture.root().to_owned(),
+            ssh_prompts: fixture.root().to_owned().into(),
             ssh_scope: None,
             ssh_releases: None,
             computer: Default::default(),

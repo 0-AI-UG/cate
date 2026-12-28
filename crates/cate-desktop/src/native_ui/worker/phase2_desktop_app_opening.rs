@@ -168,7 +168,7 @@ async fn each_workspace_opens_only_after_the_matching_trust_question_is_answered
             editor_generation: 0,
             ssh_launcher: "/usr/bin/ssh".into(),
             ssh_helper: std::env::current_exe().unwrap(),
-            ssh_prompt_root: fixture.root().to_owned(),
+            ssh_prompts: fixture.root().to_owned().into(),
             ssh_scope: None,
             ssh_releases: None,
             computer: Default::default(),

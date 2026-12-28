@@ -43,7 +43,7 @@ async fn workspace_worker_imports_local_drops_into_displayed_folders_and_rows() 
             editor_generation: 0,
             ssh_launcher: PathBuf::from("/usr/bin/ssh"),
             ssh_helper: std::env::current_exe().unwrap(),
-            ssh_prompt_root: fixture.root().to_owned(),
+            ssh_prompts: fixture.root().to_owned().into(),
             ssh_scope: None,
             ssh_releases: None,
             computer: Default::default(),

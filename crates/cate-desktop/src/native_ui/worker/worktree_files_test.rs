@@ -694,7 +694,7 @@ async fn with_worker<F: Future<Output = ()> + Send + 'static>(
                 editor_generation: 0,
                 ssh_launcher: PathBuf::from("/usr/bin/ssh"),
                 ssh_helper: std::env::current_exe().unwrap(),
-                ssh_prompt_root: root.clone(),
+                ssh_prompts: root.clone().into(),
                 ssh_scope: None,
                 ssh_releases: None,
                 computer: Default::default(),

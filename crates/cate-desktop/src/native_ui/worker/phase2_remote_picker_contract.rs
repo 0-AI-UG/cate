@@ -24,7 +24,7 @@ fn picker_worker(root: &Path, launcher: PathBuf) -> (Owner, PickerHarness) {
         editor_generation: 0,
         ssh_launcher: launcher,
         ssh_helper: std::env::current_exe().unwrap(),
-        ssh_prompt_root: root.to_owned(),
+        ssh_prompts: root.to_owned().into(),
         ssh_scope: None,
         ssh_releases: None,
         computer: Default::default(),

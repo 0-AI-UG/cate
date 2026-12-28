@@ -61,7 +61,7 @@ async fn legacy_worker_publishes_outside_canvas_snapping_edits() {
         editor_generation: 0,
         ssh_launcher: PathBuf::from("/usr/bin/ssh"),
         ssh_helper: std::env::current_exe().unwrap(),
-        ssh_prompt_root: fixture.root().to_owned(),
+        ssh_prompts: fixture.root().to_owned().into(),
         ssh_scope: None,
         ssh_releases: None,
         computer: Default::default(),
@@ -180,7 +180,7 @@ async fn saving_appearance_publishes_the_new_selection_and_restores_it_on_worker
             editor_generation: 0,
             ssh_launcher: PathBuf::from("/usr/bin/ssh"),
             ssh_helper: std::env::current_exe().unwrap(),
-            ssh_prompt_root: fixture.root().to_owned(),
+            ssh_prompts: fixture.root().to_owned().into(),
             ssh_scope: None,
             ssh_releases: None,
             computer: Default::default(),
@@ -254,7 +254,7 @@ async fn workspace_worker_closes_read_only_preview_before_returning_to_welcome()
                 editor_generation: 0,
                 ssh_launcher: PathBuf::from("/usr/bin/ssh"),
                 ssh_helper: std::env::current_exe().unwrap(),
-                ssh_prompt_root: fixture.root().to_owned(),
+                ssh_prompts: fixture.root().to_owned().into(),
                 ssh_scope: None,
                 ssh_releases: None,
                 computer: Default::default(),
@@ -403,7 +403,7 @@ async fn corrupt_workspace_history_keeps_welcome_and_fresh_local_open_available(
             editor_generation: 0,
             ssh_launcher: PathBuf::from("/usr/bin/ssh"),
             ssh_helper: std::env::current_exe().unwrap(),
-            ssh_prompt_root: fixture.root().to_owned(),
+            ssh_prompts: fixture.root().to_owned().into(),
             ssh_scope: None,
             ssh_releases: None,
             computer: Default::default(),
@@ -474,7 +474,7 @@ async fn an_idle_workspace_stops_without_a_question_and_starts_again_on_request(
         let (_drafts, drafts) = watch::channel(EditorDrafts::new());
         let (updates, mut snapshots) = watch::channel(Snapshot::starting());
         let (shutdown, closing) = watch::channel(false);
-        let mut owner = Owner { computer: Default::default(), incoming, demanded_canvas, presence_input: watch::channel(None).1, drafts, editor_generation: 0, ssh_launcher: PathBuf::from("/usr/bin/ssh"), ssh_helper: std::env::current_exe().unwrap(), ssh_prompt_root: fixture.root().to_owned(), ssh_scope: None, ssh_releases: None, exports: None, updates, closing, quit_blockers: Default::default() };
+        let mut owner = Owner { computer: Default::default(), incoming, demanded_canvas, presence_input: watch::channel(None).1, drafts, editor_generation: 0, ssh_launcher: PathBuf::from("/usr/bin/ssh"), ssh_helper: std::env::current_exe().unwrap(), ssh_prompts: fixture.root().to_owned().into(), ssh_scope: None, ssh_releases: None, exports: None, updates, closing, quit_blockers: Default::default() };
         let actions = tokio::spawn(async move {
             requests.send(Request::Open(paths.workspace().to_owned())).await.unwrap();
             let Screen::Trust { request, .. } = snapshots.wait_for(|s| matches!(s.screen, Screen::Trust { .. })).await.unwrap().screen.clone() else { unreachable!() };

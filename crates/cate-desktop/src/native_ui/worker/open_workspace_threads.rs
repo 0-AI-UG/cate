@@ -364,7 +364,7 @@ async fn threads_cover_a_shown_and_a_kept_workspace_with_real_agents() {
                 editor_generation: 0,
                 ssh_launcher: PathBuf::from("/usr/bin/ssh"),
                 ssh_helper: std::env::current_exe().unwrap(),
-                ssh_prompt_root: root.clone(),
+                ssh_prompts: root.clone().into(),
                 ssh_scope: None,
                 ssh_releases: None,
                 computer: Default::default(),

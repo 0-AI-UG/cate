@@ -127,7 +127,7 @@ fn new_folder_path(parent: &str, name: &str) -> io::Result<String> {
 pub(super) struct PickedMachine {
     pub workspace: DesktopWorkspace,
     pub machine: RemoteMachine,
-    pub scope: ssh_prompt::Scope,
+    pub scope: Arc<ssh_prompt::Scope>,
 }
 
 /// The work behind the machine folder dialog (legacy `MachineFolderDialog`):
@@ -144,7 +144,7 @@ struct ShownMachine<'a> {
     /// None for a computer that needs no setup from here.
     setup: Option<InstallFollower>,
     machine: Option<Arc<RemoteMachine>>,
-    scope: Option<ssh_prompt::Scope>,
+    scope: Option<Arc<ssh_prompt::Scope>>,
     pending: Option<Pin<Box<dyn Future<Output = MachineWork> + 'a>>>,
 }
 
@@ -276,9 +276,8 @@ impl Owner {
         ))
     }
 
-    fn bind_ssh_scope(&self, target: SshTarget) -> io::Result<ssh_prompt::Scope> {
-        ssh_prompt::Scope::bind(
-            &self.ssh_prompt_root,
+    fn bind_ssh_scope(&self, target: SshTarget) -> io::Result<Arc<ssh_prompt::Scope>> {
+        self.ssh_prompts.scope(
             self.ssh_helper.clone(),
             self.ssh_launcher.clone(),
             target,
@@ -287,10 +286,8 @@ impl Owner {
     }
 
     pub(super) async fn close_ssh_scope(&mut self) {
-        if let Some(scope) = self.ssh_scope.take()
-            && let Err(error) = scope.close().await
-        {
-            eprintln!("Closing the SSH prompt scope: {error}");
+        if let Some(scope) = self.ssh_scope.take() {
+            ssh_prompt::release(scope).await;
         }
     }
 
@@ -299,9 +296,8 @@ impl Owner {
             machine: Some((_, Some(scope))),
             ..
         }) = refused
-            && let Err(error) = scope.close().await
         {
-            eprintln!("Closing the SSH prompt scope: {error}");
+            ssh_prompt::release(scope).await;
         }
     }
 
