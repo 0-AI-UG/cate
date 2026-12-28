@@ -881,7 +881,10 @@ impl Views {
                 tab,
                 pinned: *pinned,
             }),
-            Op::NewTab => Some(BrowserTabOperation::Open { url: None }),
+            Op::NewTab => Some(BrowserTabOperation::Open {
+                opener: None,
+                url: None,
+            }),
             _ => None,
         };
         if let Op::Navigate { input, tab_id } = op {

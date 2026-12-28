@@ -45,8 +45,10 @@ const QUIET: &str = "new Promise(resolve => {
 })";
 
 const POLL: Duration = Duration::from_millis(100);
+const STILL_FOR: Duration = Duration::from_millis(50);
 /// Two rendered frames, or 50 ms where the page renders none, as Electron
-/// waits to see whether an element stays where it is.
+/// waits to see whether an element stays where it is. The page can fake both,
+/// so the two looks are also `STILL_FOR` apart on our clock.
 const NEXT_FRAMES: &str = "new Promise(resolve => {
     const timer = setTimeout(() => resolve(false), 50);
     requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(timer); resolve(true); }));
@@ -138,6 +140,7 @@ impl Page<'_> {
             };
             // As Electron, an element that still moves is not acted on.
             if reply.ok && call == "locate" {
+                let looked = Instant::now();
                 if let Err(outcome) = self
                     .source
                     .evaluate(self.launch, self.frame, NEXT_FRAMES.to_owned())
@@ -145,6 +148,7 @@ impl Page<'_> {
                 {
                     return Ok(Err(outcome));
                 }
+                tokio::time::sleep(STILL_FOR.saturating_sub(looked.elapsed())).await;
                 let settled = match self.call(call, arguments.clone()).await? {
                     Ok(settled) => settled,
                     Err(outcome) => return Ok(Err(outcome)),
@@ -372,12 +376,28 @@ pub(super) async fn remember(
 async fn settle(page: &Page<'_>) -> io::Result<Result<(), PageScrollOutcome>> {
     let deadline = Instant::now() + SETTLE_WAIT;
     loop {
-        if let Err(outcome) = page
+        let quiet = page
             .source
             .evaluate(page.launch, page.frame, QUIET.to_owned())
-            .await?
-        {
-            return Ok(Err(outcome));
+            .await?;
+        match quiet {
+            Ok(_) => {}
+            // It is going to another document.
+            Err(PageScrollOutcome::Unavailable) if Instant::now() < deadline => {
+                tokio::time::sleep(POLL).await;
+                continue;
+            }
+            // A page whose own timers never end the wait still answers.
+            Err(PageScrollOutcome::Busy) => {
+                let alive = page
+                    .source
+                    .evaluate(page.launch, page.frame, "1".to_owned())
+                    .await?;
+                if let Err(outcome) = alive {
+                    return Ok(Err(outcome));
+                }
+            }
+            Err(outcome) => return Ok(Err(outcome)),
         }
         let controls = match page.controls(PAGE_CONTROL_NETWORK).await? {
             Ok(controls) => controls,

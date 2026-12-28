@@ -123,6 +123,10 @@ Keys and text are real input: Enter submits forms, and rich editors (Lexical,
 ProseMirror, Slate) see typing like a user's. `fill` replaces a field's whole
 text; `type` inserts at the selection of the focused field.
 
+A page whose script never yields (an endless loop) fails every call with
+`browser-page-unresponsive`: `cate browser reload` restarts it. `goto` to the
+URL the tab already shows loads the page again.
+
 ## Tabs
 
 Tabs have short handles in their panel: `t1`, `t2`, never reused. Commands
@@ -134,14 +138,24 @@ cate browser tab list              # tabs of the target browser panel; * marks i
 cate browser tab new https://example.com   # opens a tab and switches to it
 cate browser tab select t2         # switch the panel to t2
 cate browser tab close             # the active tab, or: tab close t3
+cate browser tab close --mine      # every tab you opened with tab new
 ```
 
-Tab commands cover the target panel only; `cate panel list` finds others. The
-person shares the panel and can switch, open and close tabs too. Close the tabs
-you opened when you are done, unless the person should keep them.
+Tab commands cover the target panel only; `cate panel list` finds others.
+
+`tab list` says who opened each tab: `you`, another `agent`, the `person`,
+or `page in t1` for a popup. A link or script that opens a new window
+(`target=_blank`, `window.open`) opens a tab in the same panel and the panel
+shows it. The person shares the panel and can switch, open and close tabs
+too. Either way, the next command's output starts with what changed since
+your last call, for example `The page in t1 opened tab t2
+(https://login.example.com/); the panel shows it now, so commands act on
+it.` Read those lines before you act.
 
 `--tab t1` on a page command makes it fail with `browser-tab-changed` instead
-of acting on another tab if the panel does not show `t1`.
+of acting on another tab if the panel does not show `t1`. Close the tabs you
+opened when you are done (`tab close --mine`), unless the person should keep
+them.
 
 ## Files
 

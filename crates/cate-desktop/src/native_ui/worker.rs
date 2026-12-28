@@ -3743,7 +3743,8 @@ impl Owner {
                         Some(BrowserPageSource::Opened(id)) => {
                             if let cate_model::Operation::EditBrowser {
                                 id: panel,
-                                operation: cate_model::BrowserTabOperation::Open { url: Some(url) },
+                                operation:
+                                    cate_model::BrowserTabOperation::Open { url: Some(url), .. },
                             } = operation.as_ref()
                             {
                                 browser_pages.expect(connection, panel, url, id);

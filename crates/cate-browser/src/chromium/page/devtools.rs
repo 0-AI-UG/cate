@@ -1,7 +1,7 @@
 //! Questions to a page over Chromium's own channel inside this process. No
 //! port is open for it.
 use super::{Page, handlers::DevToolsAnswers};
-use cate_protocol::browser_host::{MAX_PAGE_CAPTURE_SIDE, ProbeFrameStatus};
+use cate_protocol::browser_host::{AWAITED_SCRIPT, MAX_PAGE_CAPTURE_SIDE, ProbeFrameStatus};
 use cef::{ImplBrowserHost, Registration};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -153,6 +153,7 @@ impl Page {
             "returnByValue": true,
             "timeout": 4000,
             "silent": true,
+            "awaitPromise": script.starts_with(AWAITED_SCRIPT),
         });
         if let Some(context) = context {
             params["contextId"] = context.into();

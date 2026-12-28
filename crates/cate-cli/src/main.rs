@@ -1,3 +1,4 @@
+use cate_model::BrowserTabOpener;
 use cate_protocol::{
     browser_data_rpc::{PageAction, PageResult},
     external_api as api, terminal_rpc as terminal,
@@ -18,6 +19,7 @@ mod terminal_input;
 
 const AGENT_HOOK_COMMAND: &str = "agent-hook";
 const BROWSER_TAB_ARG: &str = "tab";
+const BROWSER_MINE_ARG: &str = "mine";
 const BROWSER_URL_ARG: &str = "url";
 const BROWSER_TEXT_ARG: &str = "text";
 
@@ -603,109 +605,138 @@ impl Output {
             Self::CanvasSkillNamed(r) => println!("skillId  {}", r.skill.as_str()),
             Self::CanvasSkillList(rows) => println!("{}", canvas::skill_table(rows)),
             Self::AreaList(rows) => println!("{}", canvas::area_table(rows)),
-            Self::BrowserTabs(r) => match &r.outcome {
-                api::BrowserTabsOutcome::Listed {
-                    panel: p,
-                    active_tab,
-                    tabs,
-                    ..
-                } => {
-                    panel(p);
-                    for tab in tabs {
-                        let title: String = tab
-                            .title
-                            .as_deref()
-                            .unwrap_or_default()
-                            .chars()
-                            .map(|c| if c.is_control() { ' ' } else { c })
-                            .collect();
-                        println!(
-                            "{}t{}\t{}\t{}",
-                            if tab.id == *active_tab { "*" } else { " " },
-                            tab.id,
-                            tab.url,
-                            title
+            Self::BrowserTabs(r) => {
+                self.news();
+                match &r.outcome {
+                    api::BrowserTabsOutcome::Listed {
+                        panel: p,
+                        active_tab,
+                        tabs,
+                        ..
+                    } => {
+                        panel(p);
+                        for tab in tabs {
+                            let title: String = tab
+                                .title
+                                .as_deref()
+                                .unwrap_or_default()
+                                .chars()
+                                .map(|c| if c.is_control() { ' ' } else { c })
+                                .collect();
+                            let opener = match &tab.opener {
+                                None => "person".into(),
+                                Some(BrowserTabOpener::Page(page)) => format!("page in t{page}"),
+                                Some(BrowserTabOpener::Caller(caller)) => {
+                                    match *caller == r.caller.panel {
+                                        true => "you".into(),
+                                        false => "agent".into(),
+                                    }
+                                }
+                            };
+                            println!(
+                                "{}t{}\t{}\t{}\t{opener}",
+                                if tab.id == *active_tab { "*" } else { " " },
+                                tab.id,
+                                tab.url,
+                                title
+                            );
+                        }
+                    }
+                    api::BrowserTabsOutcome::Rejected { rejection } => rejected(rejection),
+                }
+            }
+            Self::BrowserEdit(r) => {
+                self.news();
+                match &r.outcome {
+                    api::BrowserEditOutcome::Applied {
+                        panel: p,
+                        tab,
+                        tabs,
+                        closed,
+                        ..
+                    } => {
+                        panel(p);
+                        if let Some(closed) = closed {
+                            let closed: Vec<_> =
+                                closed.iter().map(|tab| format!("t{tab}")).collect();
+                            match closed.is_empty() {
+                                true => println!("closed: none"),
+                                false => println!("closed: {}", closed.join(", ")),
+                            }
+                            return;
+                        }
+                        match tabs.iter().find(|stored| stored.id == *tab) {
+                            Some(stored) => println!(
+                                "t{}\t{}\tnavigation {} recorded; the driving client loads it",
+                                stored.id, stored.url, stored.navigation
+                            ),
+                            None => println!("t{tab}\tclosed"),
+                        }
+                    }
+                    api::BrowserEditOutcome::Refused { panel: p, reason } => {
+                        eprintln!(
+                            "cate: Browser panel {} refused the edit ({reason:?})",
+                            p.id.as_str()
                         );
                     }
+                    api::BrowserEditOutcome::Rejected { rejection } => rejected(rejection),
                 }
-                api::BrowserTabsOutcome::Rejected { rejection } => rejected(rejection),
-            },
-            Self::BrowserEdit(r) => match &r.outcome {
-                api::BrowserEditOutcome::Applied {
-                    panel: p,
-                    tab,
-                    tabs,
-                    ..
-                } => {
-                    panel(p);
-                    match tabs.iter().find(|stored| stored.id == *tab) {
-                        Some(stored) => println!(
-                            "t{}\t{}\tnavigation {} recorded; the driving client loads it",
-                            stored.id, stored.url, stored.navigation
-                        ),
-                        None => println!("t{tab}\tclosed"),
-                    }
-                }
-                api::BrowserEditOutcome::Refused { panel: p, reason } => {
-                    eprintln!(
-                        "cate: Browser panel {} refused the edit ({reason:?})",
-                        p.id.as_str()
-                    );
-                }
-                api::BrowserEditOutcome::Rejected { rejection } => rejected(rejection),
-            },
-            Self::BrowserDrive(r) => match &r.outcome {
-                api::BrowserDriveOutcome::Done {
-                    result: Some(result),
-                    ..
-                } => {
-                    if let Err(error) = browser_page::print_result(result, &store_output) {
-                        eprintln!("cate: {error}");
-                    }
-                }
-                api::BrowserDriveOutcome::Done {
-                    panel: p,
-                    tab,
-                    navigation,
-                    result: None,
-                    ..
-                } => {
-                    panel(p);
-                    println!("t{tab}\tnavigation {navigation}\tthe page accepted the input");
-                }
-                api::BrowserDriveOutcome::Failed {
-                    panel: p,
-                    tab,
-                    message,
-                } => {
-                    eprintln!(
-                        "cate: Browser panel {} tab t{tab}: {message}",
-                        p.id.as_str()
-                    );
-                }
-                api::BrowserDriveOutcome::Refused {
-                    panel: p,
-                    tab,
-                    reason,
-                } => {
-                    eprintln!(
-                        "cate: Browser panel {} tab t{tab} did not run the operation ({})",
-                        p.id.as_str(),
-                        match reason {
-                            api::BrowserDriveRefusal::NoDriver => "no client shows the tab",
-                            api::BrowserDriveRefusal::Stale => "the tab changed first",
-                            api::BrowserDriveRefusal::LeaseMoved =>
-                                "another client took over the tab",
-                            api::BrowserDriveRefusal::NoRenderer => "the page is not running",
-                            api::BrowserDriveRefusal::Refused =>
-                                "the page refused it or the point is outside the viewport",
-                            api::BrowserDriveRefusal::Timeout =>
-                                "the driving client did not answer",
+            }
+            Self::BrowserDrive(r) => {
+                self.news();
+                match &r.outcome {
+                    api::BrowserDriveOutcome::Done {
+                        result: Some(result),
+                        ..
+                    } => {
+                        if let Err(error) = browser_page::print_result(result, &store_output) {
+                            eprintln!("cate: {error}");
                         }
-                    );
+                    }
+                    api::BrowserDriveOutcome::Done {
+                        panel: p,
+                        tab,
+                        navigation,
+                        result: None,
+                        ..
+                    } => {
+                        panel(p);
+                        println!("t{tab}\tnavigation {navigation}\tthe page accepted the input");
+                    }
+                    api::BrowserDriveOutcome::Failed {
+                        panel: p,
+                        tab,
+                        message,
+                    } => {
+                        eprintln!(
+                            "cate: Browser panel {} tab t{tab}: {message}",
+                            p.id.as_str()
+                        );
+                    }
+                    api::BrowserDriveOutcome::Refused {
+                        panel: p,
+                        tab,
+                        reason,
+                    } => {
+                        eprintln!(
+                            "cate: Browser panel {} tab t{tab} did not run the operation ({})",
+                            p.id.as_str(),
+                            match reason {
+                                api::BrowserDriveRefusal::NoDriver => "no client shows the tab",
+                                api::BrowserDriveRefusal::Stale => "the tab changed first",
+                                api::BrowserDriveRefusal::LeaseMoved =>
+                                    "another client took over the tab",
+                                api::BrowserDriveRefusal::NoRenderer => "the page is not running",
+                                api::BrowserDriveRefusal::Refused =>
+                                    "the page refused it or the point is outside the viewport",
+                                api::BrowserDriveRefusal::Timeout =>
+                                    "the driving client did not answer",
+                            }
+                        );
+                    }
+                    api::BrowserDriveOutcome::Rejected { rejection } => rejected(rejection),
                 }
-                api::BrowserDriveOutcome::Rejected { rejection } => rejected(rejection),
-            },
+            }
             Self::Acted {
                 receipt,
                 action,
@@ -716,6 +747,17 @@ impl Output {
                         eprintln!("cate: {error}");
                     }
                 };
+                // Where the receipt is not printed, its news still is.
+                let quiet = match (receipt.as_ref(), action) {
+                    (Self::BrowserDrive(reply), Some(_)) => {
+                        matches!(reply.outcome, api::BrowserDriveOutcome::Done { .. })
+                    }
+                    (Self::BrowserDrive(_), None) => seen.is_some(),
+                    _ => false,
+                };
+                if quiet {
+                    receipt.news();
+                }
                 match (receipt.as_ref(), action) {
                     (Self::BrowserDrive(reply), Some((name, status))) => match &reply.outcome {
                         api::BrowserDriveOutcome::Done { result, .. } => {
@@ -735,6 +777,18 @@ impl Output {
                 }
             }
         }
+    }
+}
+impl Output {
+    /// What happened to the tabs since the caller's last command.
+    fn news(&self) {
+        let notices = match self {
+            Self::BrowserTabs(reply) => &reply.notices,
+            Self::BrowserEdit(reply) => &reply.notices,
+            Self::BrowserDrive(reply) => &reply.notices,
+            _ => return,
+        };
+        notices.iter().for_each(|notice| println!("{notice}"));
     }
 }
 fn prompt_state(state: cate_protocol::agent_rpc::PromptState) -> &'static str {
@@ -978,10 +1032,17 @@ fn commands() -> Command {
                             .required(true)
                             .help("Tab to make active"),
                     ),
-                    _ => command.arg(
-                        tab.long(None::<&str>)
-                            .help("Tab to close (default: the active one)"),
-                    ),
+                    _ => command
+                        .arg(
+                            tab.long(None::<&str>)
+                                .help("Tab to close (default: the active one)"),
+                        )
+                        .arg(
+                            Arg::new(BROWSER_MINE_ARG)
+                                .long(BROWSER_MINE_ARG)
+                                .action(ArgAction::SetTrue)
+                                .help("Close every tab you opened with tab new"),
+                        ),
                 };
             }
             api::ApiArguments::BrowserBack
@@ -1555,6 +1616,15 @@ fn main() -> ExitCode {
                 api::ApiArguments::BrowserSelectTab => api::BrowserEditAction::SelectTab {
                     tab: tab().expect("required tab"),
                 },
+                _ if args.get_flag(BROWSER_MINE_ARG) => {
+                    if tab().is_some() {
+                        eprintln!(
+                            "cate: browser-close-tab-or-mine: name a tab or pass --mine, not both"
+                        );
+                        return ExitCode::FAILURE;
+                    }
+                    api::BrowserEditAction::CloseOwnTabs
+                }
                 _ => api::BrowserEditAction::CloseTab { tab: tab() },
             };
             let request = api::BrowserEditRequest {
@@ -2246,6 +2316,7 @@ mod native {
         next: &mut u64,
         panel: String,
         full: bool,
+        news: &mut Vec<String>,
     ) -> Option<PageResult> {
         let request = api::BrowserDriveRequest {
             target: Some(panel),
@@ -2258,6 +2329,7 @@ mod native {
                 .await
                 .ok()
                 .filter(|reply| reply.matches(&request))?;
+            news.extend(reply.notices);
             match reply.outcome {
                 api::BrowserDriveOutcome::Done { result, .. } => return result,
                 // A key or a click can open a dialog; it says what to do.
@@ -2999,14 +3071,20 @@ mod native {
                                 _ => None,
                             })
                             .flatten();
-                        let reply = Output::BrowserEdit(reply);
+                        let mut reply = reply;
                         Ok(match gone_to {
-                            Some(panel) => Output::Acted {
-                                receipt: Box::new(reply),
-                                action: None,
-                                seen: observe(&mut read, &mut write, &mut next, panel, true).await,
-                            },
-                            None => reply,
+                            Some(panel) => {
+                                let news = &mut reply.notices;
+                                let seen =
+                                    observe(&mut read, &mut write, &mut next, panel, true, news)
+                                        .await;
+                                Output::Acted {
+                                    receipt: Box::new(Output::BrowserEdit(reply)),
+                                    action: None,
+                                    seen,
+                                }
+                            }
+                            None => Output::BrowserEdit(reply),
                         })
                     }
                     Input::BrowserDrive(request) => {
@@ -3035,14 +3113,20 @@ mod native {
                             }
                             _ => None,
                         };
-                        let reply = Output::BrowserDrive(reply);
+                        let mut reply = reply;
                         Ok(match acted_on {
-                            Some(panel) => Output::Acted {
-                                receipt: Box::new(reply),
-                                action,
-                                seen: observe(&mut read, &mut write, &mut next, panel, moved).await,
-                            },
-                            None => reply,
+                            Some(panel) => {
+                                let news = &mut reply.notices;
+                                let seen =
+                                    observe(&mut read, &mut write, &mut next, panel, moved, news)
+                                        .await;
+                                Output::Acted {
+                                    receipt: Box::new(Output::BrowserDrive(reply)),
+                                    action,
+                                    seen,
+                                }
+                            }
+                            None => Output::BrowserDrive(reply),
                         })
                     }
                     Input::BrowserDrives(requests) => {

@@ -43,6 +43,9 @@ pub struct BrowserTabsReply {
     pub sequence: u64,
     pub focus: PresenceCursor,
     pub outcome: BrowserTabsOutcome,
+    /// What happened to the tabs since the caller's last command.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notices: Vec<String>,
 }
 impl BrowserTabsReply {
     pub fn matches(&self, request: &BrowserTabsRequest) -> bool {
@@ -126,6 +129,8 @@ pub enum BrowserEditAction {
     CloseTab {
         tab: Option<u64>,
     },
+    /// Close every tab the caller opened.
+    CloseOwnTabs,
     /// Give the panel's place on its canvas this size.
     Resize {
         width: u32,
@@ -148,7 +153,9 @@ impl BrowserEditRequest {
             && match &self.action {
                 BrowserEditAction::Goto { url, .. } => valid_web_address(url),
                 BrowserEditAction::OpenTab { url } => url.as_deref().is_none_or(valid_web_address),
-                BrowserEditAction::SelectTab { .. } | BrowserEditAction::CloseTab { .. } => true,
+                BrowserEditAction::SelectTab { .. }
+                | BrowserEditAction::CloseTab { .. }
+                | BrowserEditAction::CloseOwnTabs => true,
                 BrowserEditAction::SetViewport { viewport } => viewport.valid(),
                 BrowserEditAction::Resize { width, height } => {
                     (1..=MAX_PANEL_SIDE).contains(width) && (1..=MAX_PANEL_SIDE).contains(height)
@@ -190,6 +197,9 @@ pub enum BrowserEditOutcome {
         tab: u64,
         active_tab: u64,
         tabs: Vec<BrowserTab>,
+        /// What `tab close --mine` closed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        closed: Option<Vec<u64>>,
     },
     Refused {
         panel: ApiPanel,
@@ -206,6 +216,9 @@ pub struct BrowserEditReply {
     pub sequence: u64,
     pub focus: PresenceCursor,
     pub outcome: BrowserEditOutcome,
+    /// What happened to the tabs since the caller's last command.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notices: Vec<String>,
 }
 impl BrowserEditReply {
     pub fn matches(&self, request: &BrowserEditRequest) -> bool {
@@ -219,6 +232,7 @@ impl BrowserEditReply {
                     tab,
                     active_tab,
                     tabs,
+                    closed,
                 } => {
                     let listed = BrowserTabsOutcome::Listed {
                         panel: panel.clone(),
@@ -250,6 +264,12 @@ impl BrowserEditReply {
                             }
                             BrowserEditAction::CloseTab { tab: wanted } => {
                                 wanted.is_none_or(|wanted| wanted == *tab) && changed.is_none()
+                            }
+                            BrowserEditAction::CloseOwnTabs => {
+                                *active_tab == *tab
+                                    && closed.as_ref().is_some_and(|closed| {
+                                        closed.iter().all(|id| tabs.iter().all(|t| t.id != *id))
+                                    })
                             }
                             BrowserEditAction::SetViewport { .. }
                             | BrowserEditAction::Resize { .. } => *active_tab == *tab,
@@ -340,6 +360,9 @@ pub struct BrowserDriveReply {
     pub sequence: u64,
     pub focus: PresenceCursor,
     pub outcome: BrowserDriveOutcome,
+    /// What happened to the tabs since the caller's last command.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notices: Vec<String>,
 }
 impl BrowserDriveReply {
     pub fn matches(&self, request: &BrowserDriveRequest) -> bool {

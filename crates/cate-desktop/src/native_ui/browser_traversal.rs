@@ -207,6 +207,7 @@ mod tests {
 
     fn tab(navigation: u64, url: &str) -> BrowserTab {
         BrowserTab {
+            opener: None,
             id: 1,
             navigation,
             url: url.into(),

@@ -5,7 +5,7 @@
 //! and waits for `browserData.reportPageOperation`. Nothing is queued for a
 //! tab without a driver, and an operation never moves to another client.
 use super::rpc_error;
-use crate::browser_passwords::PasswordStore;
+use crate::{browser_passwords::PasswordStore, caller_rpc::TabsSeen};
 use cate_protocol::{
     RpcError, RpcErrorCode,
     browser_data_rpc::{
@@ -79,6 +79,8 @@ struct Router {
     filled: Vec<(cate_model::PanelId, Zeroizing<String>)>,
     /// When a client that goes on last stopped showing a panel.
     left: BTreeMap<cate_model::PanelId, Instant>,
+    /// What each caller has seen of each Browser's tabs.
+    seen: BTreeMap<(cate_model::PanelId, cate_model::PanelId), TabsSeen>,
 }
 
 struct Driver {
@@ -150,6 +152,17 @@ impl Router {
 }
 
 impl PageOperationRouter {
+    /// Remembers what `caller` saw of the tabs; returns what it saw before.
+    pub(crate) fn saw_tabs(
+        &self,
+        caller: &cate_model::PanelId,
+        panel: &cate_model::PanelId,
+        now: TabsSeen,
+    ) -> Option<TabsSeen> {
+        let key = (caller.clone(), panel.clone());
+        self.0.lock().ok()?.seen.insert(key, now)
+    }
+
     /// Whether a client that goes on stopped showing `panel` within `within`.
     pub(crate) fn just_left(&self, panel: &cate_model::PanelId, within: Duration) -> bool {
         self.0.lock().is_ok_and(|router| {

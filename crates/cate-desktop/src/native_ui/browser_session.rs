@@ -276,7 +276,7 @@ pub(super) fn opens_address(address: &str, operation: &Operation) -> bool {
             panel.fields.get("url").and_then(|url| url.as_str())
         }
         Operation::EditBrowser {
-            operation: BrowserTabOperation::Open { url },
+            operation: BrowserTabOperation::Open { url, .. },
             ..
         } => url.as_deref(),
         _ => None,

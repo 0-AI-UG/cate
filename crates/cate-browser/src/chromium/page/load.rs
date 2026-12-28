@@ -10,6 +10,7 @@ use std::{cell::Cell, rc::Rc};
 
 /// A page that is being left and answers nothing for this long is ended.
 const LEAVING_DEADLINE_MS: i64 = 2_000;
+const AGAIN_AFTER_MS: i64 = 200;
 
 wrap_task! {
     struct EndIfHung {
@@ -88,14 +89,15 @@ impl Page {
                 } else if let Some(frame) = browser.main_frame() {
                     frame.load_url(Some(&url.into()));
                 }
-                self.leave();
+                self.leave(url);
             }
         }
     }
 
     /// The old page must make way for the load that is asked for. A script
     /// that never ends would keep it.
-    pub(super) fn leave(&self) {
+    pub(super) fn leave(&self, url: &str) {
+        self.state().next = url.to_owned();
         let answered = Rc::new(Cell::new(false));
         let answer = Rc::clone(&answered);
         self.call(
@@ -134,7 +136,7 @@ impl Page {
                 } else {
                     browser.reload();
                 }
-                self.leave();
+                self.leave(&url);
             }
             _ => {
                 self.state().address.clear();
@@ -192,7 +194,7 @@ impl Page {
     /// The first part of another document is there.
     pub(super) fn document_started(&self) {
         let mut state = self.state();
-        if state.halted == Some(PageLoad::Stopped) {
+        if state.halted == Some(PageLoad::Stopped) || state.ended {
             return;
         }
         state.awaiting = false;
@@ -226,7 +228,25 @@ impl Page {
     pub(super) fn failed(&self, error: Errorcode, url: &str) {
         let mut state = self.state();
         // An ended load gave way to another one, or became a download.
-        if state.halted.is_some() || error == Errorcode::ABORTED {
+        if state.ended || state.halted.is_some() || error == Errorcode::ABORTED {
+            return;
+        }
+        // The first load after Cate ended the page fails; the next one does
+        // not.
+        if std::mem::take(&mut state.again) {
+            // Until then the error page does not count as loaded.
+            state.ended = true;
+            drop(state);
+            let (key, url) = (self.key, url.to_owned());
+            super::super::post_later(AGAIN_AFTER_MS, move || {
+                let Some(page) = super::get(key) else {
+                    return;
+                };
+                page.state().ended = false;
+                if let Some(frame) = page.browser().and_then(|browser| browser.main_frame()) {
+                    frame.load_url(Some(&url.as_str().into()));
+                }
+            });
             return;
         }
         state.awaiting = false;
@@ -239,13 +259,13 @@ impl Page {
     pub(super) fn crashed(&self) {
         let again = {
             let mut state = self.state();
-            std::mem::take(&mut state.ended)
-                .then(|| state.wanted.as_ref().map(|wanted| wanted.url.clone()))
-                .flatten()
+            std::mem::take(&mut state.ended).then(|| state.next.clone())
         };
         if let Some(url) = again {
             // Cate ended it for the page that comes now.
             self.keys.borrow_mut().page_left();
+            self.expect();
+            self.state().again = true;
             if let Some(frame) = self.browser().and_then(|browser| browser.main_frame()) {
                 frame.load_url(Some(&url.as_str().into()));
             }

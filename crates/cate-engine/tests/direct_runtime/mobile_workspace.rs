@@ -945,7 +945,7 @@ async fn mobile_direct_reveal_stays_out_of_the_vault_after_a_browser_tab_and_pan
             },
             Operation::EditBrowser {
                 id: panel.clone(),
-                operation: BrowserTabOperation::Open { url: Some(url.into()) },
+                operation: BrowserTabOperation::Open { opener: None, url: Some(url.into()) },
             },
         ], None).await;
         let value = "private-native-login-fixture";

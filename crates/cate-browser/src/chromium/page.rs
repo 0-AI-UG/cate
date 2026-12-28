@@ -113,6 +113,10 @@ struct State {
     awaiting: bool,
     /// Cate ended its process for the load asked for.
     ended: bool,
+    /// What the page that is being left makes way for.
+    next: String,
+    /// The load after an ended page is tried once more if it fails.
+    again: bool,
     loading: bool,
     history: PageHistoryState,
     title: Option<String>,
@@ -156,6 +160,8 @@ impl Default for State {
             address: String::new(),
             awaiting: false,
             ended: false,
+            next: String::new(),
+            again: false,
             loading: false,
             history: PageHistoryState {
                 back: false,

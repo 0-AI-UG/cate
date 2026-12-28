@@ -11,6 +11,8 @@ mod canvas;
 mod editor_open;
 mod panels;
 mod store_output;
+mod tab_notices;
+pub(crate) use tab_notices::TabsSeen;
 mod terminal_read;
 
 #[derive(Clone)]
@@ -906,6 +908,7 @@ impl RpcService for CallerService {
                 {
                     return error(RpcErrorCode::Gone);
                 }
+                let mut notices = Vec::new();
                 let outcome = match api::resolve_panel(
                     &document.document,
                     &state.cursor.caller.panel,
@@ -920,6 +923,8 @@ impl RpcService for CallerService {
                         ) else {
                             return error(RpcErrorCode::Internal);
                         };
+                        let caller = &state.cursor.caller.panel;
+                        notices = self.tab_news(caller, &panel.id, &tabs, &tabs, true);
                         api::BrowserTabsOutcome::Listed {
                             panel,
                             source,
@@ -944,6 +949,7 @@ impl RpcService for CallerService {
                     sequence: document.sequence,
                     focus: focus.cursor,
                     outcome,
+                    notices,
                 };
                 if !reply.matches(&request) {
                     return error(RpcErrorCode::Internal);

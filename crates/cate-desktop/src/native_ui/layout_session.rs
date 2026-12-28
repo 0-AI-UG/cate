@@ -671,6 +671,7 @@ mod browser_tests {
             operation,
         };
         let open = edit(BrowserTabOperation::Open {
+            opener: None,
             url: Some("http://localhost:3000/".into()),
         });
         assert!(!browser_panel_operation(&document, &open));
