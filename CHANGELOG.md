@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+## [2.2.0-beta.12] - 2026-12-28
+
+Connection compatibility version is still 6; Cate Mobile 0.1.8 (builds 32 and 33) matches it.
+
+### Changed
+
+- **A short wait for a terminal** shows no spinner any more; one appears only after 200 ms. (#915)
+
+### Fixed
+
+- **Terminals** no longer jump when you restart one, or come back to one whose panel changed size while it was hidden. (#915)
+
+## [iOS 0.1.8 (33)] - 2026-12-28
+
+The same as build 32, with the terminal code of this beta.
+
 ## [2.2.0-beta.11] - 2026-12-27
 
 This beta makes agents on the phone clear to follow and fixes queued replies that never went out. Connection compatibility version is now 6; Cate Mobile 0.1.8 (build 32) matches it.
