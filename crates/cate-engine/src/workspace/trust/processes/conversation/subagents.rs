@@ -101,6 +101,8 @@ pub(super) fn chat(
     let mut own = plan.clone();
     own.parent = Some(plan.source.session.clone());
     own.source.session = id.to_owned();
+    // A proof that the session was archived says nothing of its subagents.
+    own.archive_proof = None;
     let messages = match plan.provider {
         AgentProvider::ClaudeCode => {
             if !safe(id) {
