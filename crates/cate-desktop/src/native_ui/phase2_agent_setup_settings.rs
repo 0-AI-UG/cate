@@ -594,7 +594,7 @@ async fn unknown_account_is_explained_while_a_missing_provider_can_still_install
 }
 
 #[tokio::test]
-async fn the_workspace_setup_rows_show_safe_plan_without_disclosing_identity_fields() {
+async fn the_setup_row_names_the_account_and_plan_and_debug_output_hides_the_account() {
     tokio::time::timeout(Duration::from_secs(15), async {
         let workspace = SetupWorkspace::open(&[AgentProvider::Codex], None).await;
         let setup = workspace.owner.screen().setups.as_ref().unwrap();
@@ -611,12 +611,10 @@ async fn the_workspace_setup_rows_show_safe_plan_without_disclosing_identity_fie
         let codex = workspace.setup(AgentProvider::Codex);
         assert_eq!(
             setup_line(codex).as_deref(),
-            Some("9.52.0 · Signed in (Pro)")
+            Some("9.52.0 · private-account@example.invalid · Pro")
         );
-        let response = serde_json::to_string(codex).unwrap();
-        assert!(
-            !response.contains("example.invalid") && !response.contains("Private fixture account")
-        );
+        let logged = format!("{codex:?}");
+        assert!(!logged.contains("example.invalid") && !logged.contains("Private fixture account"));
     })
     .await
     .expect("providers workspace identity deadline");
@@ -708,7 +706,7 @@ async fn one_runtime_roster_change_removes_the_launch_choice_and_labels_the_prov
             .map(|agents| agents.contains(&provider));
         assert_eq!(installed, Some(false));
         assert!(
-            status(installed, screen.hook_mode(provider)).contains("Not found on this workspace")
+            status(installed, screen.hook_mode(provider)).contains("Not found on this computer")
         );
         assert_eq!(
             setup_action(installed, Some(workspace.setup(provider))),
@@ -955,7 +953,7 @@ async fn hooks_that_are_on_report_an_unconfigured_workspace_when_codex_has_no_co
 
 #[tokio::test]
 async fn shared_native_agent_roster_keeps_codex_until_refresh_then_publishes_claude_code() {
-    tokio::time::timeout(Duration::from_secs(15), async {
+    tokio::time::timeout(Duration::from_secs(45), async {
         let codex = AgentProvider::Codex;
         let claude = AgentProvider::ClaudeCode;
         let mut workspace = SetupWorkspace::launch_runtime(&[codex], Discovery::TerminalPath).await;
@@ -981,6 +979,8 @@ async fn shared_native_agent_roster_keeps_codex_until_refresh_then_publishes_cla
             );
         }
 
+        // The computer's answer about a CLI may be 15 s old, as in Electron.
+        let mut asked = tokio::time::Instant::now();
         workspace.owner.refresh(&mut workspace.client);
         while workspace.owner.screen().agents.as_deref() != Some(&[claude][..])
             || !matches!(
@@ -988,6 +988,10 @@ async fn shared_native_agent_roster_keeps_codex_until_refresh_then_publishes_cla
                 AgentInstallation::Installed { .. }
             )
         {
+            if asked.elapsed() > Duration::from_secs(1) {
+                asked = tokio::time::Instant::now();
+                workspace.owner.refresh(&mut workspace.client);
+            }
             workspace.step().await;
         }
         assert_eq!(

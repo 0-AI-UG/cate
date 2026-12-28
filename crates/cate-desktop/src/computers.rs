@@ -3,6 +3,7 @@
 //! while it is wanted. Nothing here starts a daemon.
 use crate::{
     DesktopWorkspace, NetworkWorkspaceEndpoint,
+    machine_folders::{created, folder_failure, listed},
     this_machine::{MachineControl, MachineRoute},
 };
 use cate_client::{
@@ -12,7 +13,9 @@ use cate_client::{
 use cate_foundation::{FileLockMode, JsonStore, PrivateFileLock, retry_file_lock};
 use cate_protocol::VersionInfo;
 use cate_protocol::{
-    ClientDeclaration, runtime_rpc,
+    ClientDeclaration,
+    machine_folders::{FolderListing, FolderReply},
+    runtime_rpc,
     workspaces_rpc::{self as rpc, WorkspaceRefusal},
 };
 use std::{
@@ -50,8 +53,12 @@ impl DesktopWorkspace {
 
     /// The workspace a computer lists, as this device opens it.
     fn listed(target: &ComputerTarget, row: &ListedWorkspace) -> Option<Self> {
+        Self::listed_at(target, &row.id, &row.root)
+    }
+
+    fn listed_at(target: &ComputerTarget, id: &str, root: &str) -> Option<Self> {
         use cate_transport::machine::MachineTarget;
-        let folder = row.root.clone();
+        let folder = root.to_owned();
         Some(match target {
             ComputerTarget::This => Self::Local(folder.into()),
             ComputerTarget::Ssh { command } => Self::Remote {
@@ -66,7 +73,7 @@ impl DesktopWorkspace {
             },
             ComputerTarget::Paired { scope, .. } => Self::Direct {
                 scope: *scope,
-                workspace: Some(id_on_computer(&row.id).to_owned()),
+                workspace: Some(id_on_computer(id).to_owned()),
             },
         })
     }
@@ -85,6 +92,11 @@ pub(crate) fn machine_computer(
             distribution: distribution.clone(),
         },
     })
+}
+
+/// The key of the computer that `target` reaches, as the list names it.
+pub fn machine_key(target: &cate_transport::machine::MachineTarget) -> String {
+    machine_computer(target).map_or_else(|_| String::new(), |computer| computer.key())
 }
 
 /// How to reach the daemon of a computer.
@@ -338,6 +350,12 @@ impl ComputerList {
             })
     }
 
+    /// A connection of its own to a computer that is connected.
+    pub(crate) async fn connect(&self, key: &str) -> io::Result<MachineControl> {
+        let route = self.route(key)?;
+        Box::pin(route.connect(self.0.declaration.clone())).await
+    }
+
     async fn call<M: cate_protocol::RpcMethod>(
         &self,
         key: &str,
@@ -365,6 +383,41 @@ impl ComputerList {
             rpc::AddOutcome::Added { id } => Ok(workspace_id_on(key, &id)),
             rpc::AddOutcome::Refused { refusal } => Err(refusal),
         })
+    }
+
+    /// The folders under `directory` on a computer, else under its home.
+    pub async fn list_folders(
+        &self,
+        key: &str,
+        directory: Option<String>,
+    ) -> io::Result<FolderListing> {
+        let query = rpc::FolderQuery { directory };
+        match self.call::<rpc::ListFolders>(key, &query).await? {
+            FolderReply::Failed { kind } => Err(folder_failure(kind)),
+            reply => listed(reply),
+        }
+    }
+
+    /// Makes a folder on a computer and returns its path there.
+    pub async fn create_folder(&self, key: &str, directory: String) -> io::Result<String> {
+        let folder = rpc::NewFolder { directory };
+        match self.call::<rpc::CreateFolder>(key, &folder).await? {
+            FolderReply::Failed { kind } => Err(folder_failure(kind)),
+            reply => created(reply),
+        }
+    }
+
+    /// The workspace `id` of the computer `key` in `root`, as this device
+    /// opens it.
+    pub fn workspace_of(&self, key: &str, id: &str, root: &str) -> Option<DesktopWorkspace> {
+        let target = self.read(|list| {
+            let computers = &list.file().computers;
+            computers
+                .iter()
+                .find(|one| one.target.key() == key)
+                .map(|one| one.target.clone())
+        })?;
+        DesktopWorkspace::listed_at(&target, id, root)
     }
 
     /// Renames it for everyone, only while its computer is connected.

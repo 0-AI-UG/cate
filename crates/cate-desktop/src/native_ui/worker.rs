@@ -1,4 +1,5 @@
 use super::agent_spawn::{AgentSpawn, AgentSpawnScreen};
+use super::computer_settings::{self, ComputerIntent, ComputerIntents, ComputerScreen};
 use super::notifications;
 use super::saved_passwords::{SavedPasswordsIntent, SavedPasswordsOwner, SavedPasswordsScreen};
 use super::settings;
@@ -6,10 +7,8 @@ use super::skills::{SkillsIntent, SkillsOwner, SkillsScreen};
 use super::ssh_prompt;
 use super::workspace_list::{self, WorkspaceHistory};
 use super::workspace_power::{PowerIntent, PowerScreen, WorkspacePower};
-use super::workspace_settings::{
-    WorkspaceSettingsIntent, WorkspaceSettingsOwner, WorkspaceSettingsScreen,
-};
-use super::workspace_share::{ShareIntent, ShareScreen, WorkspaceShare};
+use super::workspace_settings::SettingsPort;
+use super::workspace_settings::{WorkspaceSettingsOwner, WorkspaceSettingsScreen};
 use super::workspace_usage::{UsageIntent, UsageScreen, WorkspaceUsage};
 use super::{
     browser_downloads::DownloadAction,
@@ -20,14 +19,12 @@ use super::{
     files::FilesAction,
     files_panels::{FilesPanels, FilesScreens},
     files_session::{FileClipboard, PdfFilesSnapshot},
-    github_account::{GitHubAccount, GitHubAccountIntent, GitHubAccountScreen},
     layout_session::{
         CanvasArrangementRequest, CanvasGeometryChange, CanvasSharedResize, LayoutEdits,
         LayoutWrites, PageZoom, arrange_canvas, change_canvas_geometry, change_shared_border,
         connect_new_surface, edit_dock, edit_items,
     },
     machine_folder::{MachineFolderAction, MachineFolderScreen, MachineInstall},
-    pull_requests::PullRequestsIntent,
     relation_session::{RelationChange, RelationReply, RelationWrites},
     repository::RepositoryAction,
     repository_session::{RepositoryScreen, RepositorySession},
@@ -111,7 +108,7 @@ mod lifecycle_test;
 mod presence;
 #[cfg(test)]
 mod presence_test;
-mod remote;
+pub(super) mod remote;
 #[cfg(test)]
 mod remote_test;
 #[cfg(test)]
@@ -267,7 +264,16 @@ pub(super) enum Request {
     PairComputer(zeroize::Zeroizing<String>),
     /// Show the machine folder dialog for an SSH machine and reach it.
     OpenMachineFolder(SshTarget),
+    /// Show the folder dialog for a computer of the list.
+    OpenComputerFolder(String),
     MachineFolder(u64, MachineFolderAction),
+    /// Make a folder of a computer a workspace there; `close` is the open
+    /// workspace that gives way first.
+    AddFolder {
+        computer: String,
+        root: String,
+        close: Option<String>,
+    },
     CloseMachineFolder,
     /// Forget a saved SSH machine; its workspaces stay listed.
     /// Leaves a computer and drops everything kept about it on this device.
@@ -459,17 +465,11 @@ pub(super) enum Request {
         folder: DesktopWorkspace,
         intent: PowerIntent,
     },
-    MachineSettings {
-        folder: DesktopWorkspace,
-        intent: WorkspaceSettingsIntent,
-    },
+    /// What the settings window and Share ask of a computer.
+    Computer(ComputerIntent),
     SavedPasswords {
         folder: DesktopWorkspace,
         intent: SavedPasswordsIntent,
-    },
-    Share {
-        folder: DesktopWorkspace,
-        intent: ShareIntent,
     },
     Skills {
         folder: DesktopWorkspace,
@@ -607,11 +607,6 @@ pub(super) enum Request {
         scope: cate_protocol::agent_rpc::ReviewPromptRequest,
         operation: Box<cate_model::Operation>,
     },
-    /// Settings › GitHub opened or closed, or one of its buttons.
-    GitHubAccount {
-        folder: DesktopWorkspace,
-        intent: GitHubAccountIntent,
-    },
     /// Settings › Providers opened or closed: keep agent setup current.
     WatchAgentSetup {
         folder: DesktopWorkspace,
@@ -722,6 +717,8 @@ pub(super) const STOPPED_STATUS: &str = "Workspace stopped";
 
 #[derive(Clone)]
 pub(super) struct Snapshot {
+    /// The computer the settings window or Share shows.
+    pub computer: Option<Arc<ComputerScreen>>,
     pub history: WorkspaceHistory,
     /// Concrete aliases discovered from the device's SSH config.
     pub ssh_config_hosts: Arc<[SshTarget]>,
@@ -738,6 +735,7 @@ pub(super) struct Snapshot {
     pub opening_connected: bool,
     /// A pairing code is being tried, or what came of the last one.
     pub pairing: Pairing,
+    pub added: remote::FolderAdded,
     pub canvas_snapping: bool,
     pub canvas_grid_style: cate_desktop::CanvasGridStyle,
     /// The image file behind the canvases.
@@ -769,6 +767,7 @@ pub(super) struct Snapshot {
 impl Snapshot {
     fn starting() -> Self {
         Self {
+            computer: None,
             history: WorkspaceHistory::default(),
             ssh_config_hosts: Arc::default(),
             screen: Screen::Starting,
@@ -779,6 +778,7 @@ impl Snapshot {
             updating: None,
             opening_connected: false,
             pairing: Pairing::default(),
+            added: Default::default(),
             canvas_snapping: false,
             canvas_grid_style: Default::default(),
             canvas_wallpaper: None,
@@ -836,14 +836,12 @@ pub(super) enum Screen {
         review: Arc<ReviewScreens>,
         repository: RepositoryScreen,
         worktree_lifecycle: Arc<WorktreeLifecycleScreen>,
-        github: Arc<GitHubAccountScreen>,
         /// What each canvas Files panel with a session shows.
         files: FilesScreens,
         browser: Arc<BrowserData>,
         power: Arc<PowerScreen>,
         workspace_settings: Arc<WorkspaceSettingsScreen>,
         saved_passwords: Arc<SavedPasswordsScreen>,
-        share: Arc<ShareScreen>,
         skills: Arc<SkillsScreen>,
         runtime_stop: Option<Arc<RuntimeStopControl>>,
         runtime_update: Option<Arc<RuntimeUpdateControl>>,
@@ -1284,6 +1282,7 @@ struct Owner {
     ssh_scope: Option<ssh_prompt::Scope>,
     ssh_releases: Option<Arc<DesktopSshReleaseConfig>>,
     exports: Option<super::file_export::FileExports>,
+    computer: ComputerIntents,
     updates: watch::Sender<Snapshot>,
     closing: watch::Receiver<bool>,
     quit_blockers: super::quit_blockers::QuitBlockers,
@@ -1303,6 +1302,17 @@ impl Owner {
         terminal_palette: Option<watch::Receiver<LaunchPalette>>,
     ) -> io::Result<()> {
         let observe = observe_device_settings(workspaces, self.updates.clone());
+        let intents = self.computer.incoming.take().unwrap_or_else(|| {
+            let fresh = ComputerIntents::default();
+            self.computer.sender = fresh.sender;
+            fresh.incoming.expect("a fresh channel")
+        });
+        let computers = computer_settings::run(
+            workspaces.computers().clone(),
+            own_device(workspaces),
+            intents,
+            self.updates.clone(),
+        );
         let mut open = KeptWorkspaces::new(workspaces.connection_hints().clone());
         let kept = kept::observe(open.subscribe(), self.updates.clone());
         let reconnect =
@@ -1312,6 +1322,7 @@ impl Owner {
             never = observe => match never {},
             never = kept => match never {},
             never = reconnect => match never {},
+            never = computers => match never {},
         };
         result.and(open.finish(self.quit_blockers.restarting()).await)
     }
@@ -1556,6 +1567,13 @@ impl Owner {
                             self.show(Screen::Welcome, None);
                         }
                         self.open_machine_folder(workspaces, &mut machine_folders, target);
+                        continue;
+                    }
+                    Request::OpenComputerFolder(key) => {
+                        if matches!(self.updates.borrow().screen, Screen::Opening { .. }) {
+                            self.show(Screen::Welcome, None);
+                        }
+                        self.open_computer_folder(workspaces, &mut machine_folders, key);
                         continue;
                     }
                     Request::MachineFolder(generation, action) => {
@@ -2287,7 +2305,6 @@ impl Owner {
         let mut repository = RepositorySession::default();
         let mut worktree_lifecycle = WorktreeLifecycle::default();
         let git_ended = Arc::new(Notify::new());
-        let mut github = GitHubAccount::default();
         let mut agent_spawn = AgentSpawn::default();
         let mut files = FilesPanels::new(workspaces.supports_native_pdf());
         let mut pending_file_mount: Option<super::terminal_file_link::PendingMount> = None;
@@ -2309,8 +2326,6 @@ impl Owner {
         let mut published_workspace_settings = Arc::new(WorkspaceSettingsScreen::default());
         let mut saved_passwords = SavedPasswordsOwner::default();
         let mut published_saved_passwords = Arc::new(SavedPasswordsScreen::default());
-        let mut share = WorkspaceShare::default();
-        let mut published_share = Arc::new(ShareScreen::default());
         let mut skills = SkillsOwner::default();
         let mut historical_usage = WorkspaceUsage::default();
         let mut published_skills = Arc::new(SkillsScreen::default());
@@ -2321,7 +2336,6 @@ impl Owner {
         let mut published_review = Arc::new(ReviewScreens::default());
         let mut published_repository = RepositoryScreen::default();
         let mut published_worktree_lifecycle = Arc::new(WorktreeLifecycleScreen::default());
-        let mut published_github = Arc::clone(github.screen());
         let mut review_watch_due = false;
         let mut published_notice = None;
         let mut published_recovery = None;
@@ -2496,10 +2510,12 @@ impl Owner {
             }
             repository.reconcile(connection.client());
             power.reconcile(connection.client_mut());
-            workspace_settings.reconcile(connection.client_mut());
+            workspace_settings.reconcile(
+                connection
+                    .client_mut()
+                    .map(|client| client as &mut dyn SettingsPort),
+            );
             saved_passwords.reconcile(connection.client_mut());
-            share.reconcile(connection.client_mut());
-            power.set_version(connection.client());
             if machine.reconcile(connection.client(), &git_ended) {
                 power.set_machine(machine.known());
             }
@@ -2591,12 +2607,7 @@ impl Owner {
             if let Some(client) = connection.client_mut() {
                 files.reconcile(client);
                 repository.reconcile_images(client);
-                // One of them asks about the sign-in at a time.
-                if !github.watched() {
-                    repository.reconcile_pull_requests(client);
-                } else if github.reconcile(client) && repository.active() {
-                    repository.act(RepositoryAction::PullRequests(PullRequestsIntent::Refresh));
-                }
+                repository.reconcile_pull_requests(client);
                 worktree_lifecycle.reconcile(client);
                 if worktree_lifecycle.drive(client, &git_ended) {
                     repository.refresh_after_git();
@@ -2736,13 +2747,11 @@ impl Owner {
                 || !Arc::ptr_eq(&published_terminals, terminals.panes())
                 || &published_repository != repository.screen()
                 || published_worktree_lifecycle.as_ref() != worktree_lifecycle.screen()
-                || &published_github != github.screen()
                 || *published_files != file_screens
                 || !Arc::ptr_eq(&published_browser, &browser_screen)
                 || published_power.as_ref() != power.screen()
                 || published_workspace_settings.as_ref() != workspace_settings.screen()
                 || published_saved_passwords.as_ref() != saved_passwords.screen()
-                || published_share.as_ref() != share.screen()
                 || published_skills.as_ref() != skills.screen()
                 || published_runtime_stop.as_deref() != runtime_stop.as_ref()
                 || published_runtime_update.as_ref() != runtime_update
@@ -2777,7 +2786,6 @@ impl Owner {
                 if published_worktree_lifecycle.as_ref() != worktree_lifecycle.screen() {
                     published_worktree_lifecycle = Arc::new(worktree_lifecycle.screen().clone());
                 }
-                published_github = Arc::clone(github.screen());
                 if *published_files != file_screens {
                     published_files = Arc::new(file_screens);
                 }
@@ -2790,9 +2798,6 @@ impl Owner {
                 }
                 if published_saved_passwords.as_ref() != saved_passwords.screen() {
                     published_saved_passwords = Arc::new(saved_passwords.screen().clone());
-                }
-                if published_share.as_ref() != share.screen() {
-                    published_share = Arc::new(share.screen().clone());
                 }
                 if published_skills.as_ref() != skills.screen() {
                     published_skills = Arc::new(skills.screen().clone());
@@ -2818,13 +2823,11 @@ impl Owner {
                         review: Arc::clone(&published_review),
                         repository: published_repository.clone(),
                         worktree_lifecycle: Arc::clone(&published_worktree_lifecycle),
-                        github: Arc::clone(&published_github),
                         files: Arc::clone(&published_files),
                         browser: published_browser.clone(),
                         power: Arc::clone(&published_power),
                         workspace_settings: Arc::clone(&published_workspace_settings),
                         saved_passwords: Arc::clone(&published_saved_passwords),
-                        share: Arc::clone(&published_share),
                         skills: Arc::clone(&published_skills),
                         runtime_stop: published_runtime_stop.clone(),
                         runtime_update: published_runtime_update.clone(),
@@ -2884,11 +2887,7 @@ impl Owner {
                     .retry_deadline()
                     .into_iter()
                     .chain(workspace_settings.retry_deadline())
-                    .chain(if github.watched() {
-                        github.deadline()
-                    } else {
-                        repository.pull_requests_deadline()
-                    })
+                    .chain(repository.pull_requests_deadline())
                     .min()
                     .filter(|_| connected);
                 let address_suggestion_deadline =
@@ -2957,8 +2956,7 @@ impl Owner {
                         if terminal_find_retry.is_some() => continue,
                     _ = tokio::time::sleep_until(agent_providers_retry.unwrap_or_else(tokio::time::Instant::now)),
                         if agent_providers_retry.is_some() => continue,
-                    _ = refresh.tick(), if !wanted.is_empty() || !wanted_review.is_empty() || repository.active() || browser.download_save_active() || share.screen().open || power.screen().open || stop_prompt.is_some() => {
-                        share.refresh();
+                    _ = refresh.tick(), if !wanted.is_empty() || !wanted_review.is_empty() || repository.active() || browser.download_save_active() || stop_prompt.is_some() => {
                         if let Some(question) = &mut stop_prompt
                             && let Some(client) = connection.client()
                         {
@@ -3226,12 +3224,6 @@ impl Owner {
                 }) if requested == folder => {
                     power.act(connection.client_mut(), intent);
                 }
-                Some(Request::MachineSettings {
-                    folder: requested,
-                    intent,
-                }) if requested == folder => {
-                    workspace_settings.act(connection.client_mut(), intent);
-                }
                 Some(Request::SavedPasswords {
                     folder: requested,
                     intent,
@@ -3241,12 +3233,6 @@ impl Owner {
                         DesktopWorkspaceConnection::Local(_)
                     ));
                     saved_passwords.act(connection.client_mut(), intent);
-                }
-                Some(Request::Share {
-                    folder: requested,
-                    intent,
-                }) if requested == folder => {
-                    share.act(connection.client_mut(), intent);
                 }
                 Some(Request::Skills {
                     folder: requested,
@@ -3905,6 +3891,9 @@ impl Owner {
                 Some(Request::OpenMachineFolder(target)) => {
                     self.open_machine_folder(workspaces, &mut machine_folders, target)
                 }
+                Some(Request::OpenComputerFolder(key)) => {
+                    self.open_computer_folder(workspaces, &mut machine_folders, key)
+                }
                 Some(Request::MachineFolder(generation, action)) => {
                     self.machine_folder_action(workspaces, &mut machine_folders, generation, action)
                 }
@@ -4193,10 +4182,6 @@ impl Owner {
                     folder: requested,
                     intent,
                 }) if folder == requested => worktree_lifecycle.act(intent),
-                Some(Request::GitHubAccount {
-                    folder: requested,
-                    intent,
-                }) if folder == requested => github.act(intent),
                 Some(Request::ImportCanvasDrop {
                     folder: requested,
                     canvas,
@@ -4546,6 +4531,14 @@ impl Owner {
                     Err(error) => Some(format!("Could not save notification settings. {error}")),
                 }
             }
+            Request::AddFolder {
+                computer,
+                root,
+                close,
+            } => {
+                self.add_folder(workspaces, computer, root, close);
+                None
+            }
             Request::PairComputer(code) => {
                 self.pair_computer(workspaces, &code);
                 None
@@ -4553,6 +4546,10 @@ impl Owner {
             Request::ForgetComputer(key) => self.forget_computer(workspaces, &key).await,
             Request::RenameWorkspace(workspace, name) => {
                 self.rename_workspace(workspaces, &workspace, &name).await
+            }
+            Request::Computer(intent) => {
+                let _ = self.computer.sender.send(intent);
+                None
             }
             Request::WakeComputer(key) => {
                 workspaces.computers().wake(&key);
@@ -4642,13 +4639,15 @@ impl Owner {
             .into_iter()
             .map(|saved| saved.target)
             .collect();
-        let mut history = WorkspaceHistory {
-            machines,
-            sidebar: workspaces.computers().sidebar(&own_device(workspaces)),
-            ..Default::default()
-        };
-        history.relist();
+        let own = own_device(workspaces);
         self.updates.send_if_modified(|snapshot| {
+            // Read here, so that it never replaces newer rows of the list.
+            let mut history = WorkspaceHistory {
+                machines,
+                sidebar: workspaces.computers().sidebar(&own),
+                ..Default::default()
+            };
+            history.relist();
             if snapshot.history == history {
                 return false;
             }

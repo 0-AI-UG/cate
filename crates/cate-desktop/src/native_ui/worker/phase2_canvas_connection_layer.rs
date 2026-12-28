@@ -124,6 +124,7 @@ async fn a_relation_waypoint_edit_is_undoable_without_losing_its_direction() {
             ssh_prompt_root: fixture.root().to_owned(),
             ssh_scope: None,
             ssh_releases: None,
+            computer: Default::default(),
             exports: None,
             updates,
             closing,

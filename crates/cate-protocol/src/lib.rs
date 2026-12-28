@@ -16,6 +16,7 @@ pub use engine_metadata::{
     EngineMetadataError, MACHINE_ENGINE_MISSING_EXIT, MACHINE_RUNTIME_MISSING_EXIT,
     MachineInstallStatus, cli_metadata_matches, verify_engine_metadata,
 };
+pub mod agent_notices;
 pub mod agent_rpc;
 pub mod cli_rpc;
 mod document;
@@ -57,7 +58,7 @@ pub use document::{
 pub use rpc::{Message, MethodScope, MethodSpec, Reply, RpcError, RpcErrorCode, RpcMethod};
 
 /// Compatibility for the native protocol. This is independent of product releases.
-pub const COMPATIBILITY_VERSION: u32 = 403;
+pub const COMPATIBILITY_VERSION: u32 = 440;
 /// The native protocol is separate from the TypeScript application's wire format.
 pub const PROTOCOL_NAME: &str = "cate-native";
 /// Identity marker in the engine executable's path-free metadata response.

@@ -11,6 +11,7 @@ use cate_client::{
 use cate_model::PanelId;
 use cate_protocol::{
     ClientDeclaration, Compatibility, VersionInfo,
+    push::{PushRegistration, PushStatus},
     rendezvous::ConnectService,
     runtime_rpc,
     workspaces_rpc::{self as rpc, WorkspaceEntry},
@@ -34,6 +35,7 @@ use tokio::{
 };
 
 const DOCUMENT: &str = "computers";
+const PUSH_RETRY: Duration = Duration::from_secs(15);
 /// Time to redeem a code, wherever its computer is.
 const PAIRING: Duration = Duration::from_secs(20);
 /// How long the app looks for a computer on this network.
@@ -136,6 +138,7 @@ pub(super) enum News {
         workspaces: Vec<WorkspaceEntry>,
     },
     Power(runtime_rpc::PowerSnapshot),
+    Push(PushStatus),
 }
 
 /// Who this phone is to a computer, and how it reaches one.
@@ -223,6 +226,10 @@ pub(super) struct Machines {
     followers: BTreeMap<String, Follower>,
     /// How each connected computer keeps itself awake.
     power: BTreeMap<String, runtime_rpc::PowerSnapshot>,
+    /// How this phone's pushes stand at each connected computer.
+    push: BTreeMap<String, PushStatus>,
+    /// Where this phone's pushes go, once the app said.
+    push_device: watch::Sender<Option<PushRegistration>>,
     /// Computers that speak a newer protocol than this app.
     newer: std::collections::BTreeSet<String>,
     dialer: Dialer,
@@ -248,6 +255,8 @@ impl Machines {
             list: Computers::new(file, false),
             followers: BTreeMap::new(),
             power: BTreeMap::new(),
+            push: BTreeMap::new(),
+            push_device: watch::Sender::new(None),
             newer: Default::default(),
             dialer,
             updates,
@@ -291,6 +300,32 @@ impl Machines {
             "busy": power.automatic,
             "holding": requested || power.automatic,
         }))
+    }
+
+    /// `PushStatus`, while connected.
+    pub(super) fn push(&self, key: &str) -> Option<Value> {
+        let push = self.push.get(key).filter(|_| self.live(key))?;
+        serde_json::to_value(push).ok()
+    }
+
+    /// Every computer is told, now and whenever it is connected again.
+    pub(super) fn set_push_device(&self, device: PushRegistration) {
+        self.push_device.send_replace(Some(device));
+    }
+
+    /// For what changes whether a computer can push.
+    pub(super) fn push_refresh(&self) -> watch::Sender<Option<PushRegistration>> {
+        self.push_device.clone()
+    }
+
+    /// A computer that is being forgotten sends nothing more.
+    pub(super) fn unregister_push(&self, key: &str) {
+        if let Ok(remote) = self.remote(key) {
+            tokio::spawn(async move {
+                // One that is gone drops the target when delivery fails.
+                let _ = remote.ask::<runtime_rpc::UnregisterDevicePush>(&()).await;
+            });
+        }
     }
 
     pub(super) fn remote(&self, key: &str) -> Result<Remote, String> {
@@ -356,6 +391,7 @@ impl Machines {
             self.declaration(),
             self.updates(),
             asked,
+            self.push_device.subscribe(),
         ));
         self.followers.insert(
             key.to_owned(),
@@ -439,6 +475,9 @@ impl Machines {
                 self.list
                     .set_state(key, Some(ComputerState::Incompatible { version }));
             }
+            News::Push(push) => {
+                self.push.insert(key.to_owned(), push);
+            }
             News::Power(power) => {
                 self.power.insert(key.to_owned(), power);
             }
@@ -494,6 +533,7 @@ async fn follow(
     declaration: ClientDeclaration,
     updates: mpsc::UnboundedSender<Update>,
     mut asked: watch::Receiver<()>,
+    device: watch::Receiver<Option<PushRegistration>>,
 ) {
     let tell = |news| {
         updates
@@ -516,6 +556,7 @@ async fn follow(
         let ended = tokio::select! {
             ended = watch_list(&endpoint, declaration.clone(), &tell, &mut last_seen) => ended,
             () = watch_power(&endpoint, declaration.clone(), &tell) => unreachable!(),
+            () = register_push(&endpoint, declaration.clone(), device.clone(), &tell) => unreachable!(),
         };
         let reached = last_seen != before;
         // A connection that worked answered what was asked while it lasted.
@@ -622,5 +663,43 @@ async fn watch_power(
     };
     // The list's connection says when the computer is gone.
     let _ = watched.await;
+    std::future::pending::<()>().await;
+}
+
+/// Registers this phone's pushes with a connected computer, and again while
+/// they are blocked: Cate Connect registers a moment after network access
+/// changes.
+async fn register_push(
+    endpoint: &NetworkWorkspaceEndpoint,
+    declaration: ClientDeclaration,
+    mut device: watch::Receiver<Option<PushRegistration>>,
+    tell: &impl Fn(News) -> bool,
+) {
+    let registered = async {
+        loop {
+            let wanted = device.borrow_and_update().clone();
+            let mut retry = false;
+            if let Some(wanted) = wanted {
+                let mut session = endpoint.dial(declaration.clone()).await?;
+                let (read, write) = (&mut session.read, &mut session.write);
+                let _ = call_method::<runtime_rpc::Leave>(read, write, 1, &()).await?;
+                let status =
+                    call_method::<runtime_rpc::RegisterDevicePush>(read, write, 2, &wanted).await?;
+                if let Some(status) = status {
+                    retry = status.blocked.is_some();
+                    if !tell(News::Push(status)) {
+                        break;
+                    }
+                }
+            }
+            tokio::select! {
+                changed = device.changed() => if changed.is_err() { break },
+                () = tokio::time::sleep(PUSH_RETRY), if retry => {}
+            }
+        }
+        Ok::<_, io::Error>(())
+    };
+    // The list's connection says when the computer is gone.
+    let _ = registered.await;
     std::future::pending::<()>().await;
 }

@@ -15,6 +15,7 @@ mod canvas_wallpaper;
 mod checkout_names;
 mod chrome_import;
 mod cli_settings;
+mod computer_settings;
 mod connect_computer;
 mod connection_blocker;
 mod connection_problem;
@@ -549,7 +550,10 @@ struct WorkspacesView {
     settings_scroll: gpui_kit::ScrollHandle,
     settings_scrolled: bool,
     /// The workspace observed for the settings window.
-    settings_observed: Option<DesktopWorkspace>,
+    /// The computer whose settings the worker observes.
+    settings_observed: Option<String>,
+    /// The computer picked in the settings window.
+    settings_computer: Option<String>,
     sidebar_hidden: bool,
     sidebar_width: f32,
     panel_rename: Option<sidebar_menu::PanelRename>,
@@ -634,6 +638,8 @@ struct WorkspacesView {
     /// "Connect to a computer", while it is open.
     connect: Option<connect_computer::ConnectComputer>,
     /// A dialog of it to open at the next frame.
+    /// The overlap a folder ran into, asked in the next frame.
+    overlap_question: Option<worker::remote::Overlap>,
     connect_request: Option<connect_computer::ConnectRequest>,
     machine_folder_inputs: Option<machine_folder::MachineFolderInputs>,
     ssh_prompt_input: Option<ssh_prompt::PromptInput>,
@@ -884,6 +890,7 @@ impl WorkspacesView {
             settings_scroll: Default::default(),
             settings_scrolled: false,
             settings_observed: None,
+            settings_computer: None,
             sidebar_hidden: false,
             panel_rename: None,
             card_menu: None,
@@ -939,6 +946,7 @@ impl WorkspacesView {
             trust_question: None,
             errors: Default::default(),
             connect: None,
+            overlap_question: None,
             connect_request: None,
             machine_folder_inputs: None,
             ssh_prompt_input: None,
@@ -1017,6 +1025,11 @@ impl WorkspacesView {
                 if !matches!(previous, Screen::Workspace { folder: shown, .. } if shown == folder)
         ) {
             self.close_workspace_picker();
+        }
+        if snapshot.added.done != self.snapshot.added.done
+            && let Some(added) = snapshot.added.added.clone()
+        {
+            self.folder_added(added, cx);
         }
         // Its workspaces are listed now, in the sidebar.
         if snapshot.pairing.done != self.snapshot.pairing.done {
@@ -1448,6 +1461,25 @@ impl WorkspacesView {
         cx.notify();
     }
 
+    /// A folder picked here becomes a workspace, unless an open one is in the
+    /// way.
+    fn add_picked(&mut self, request: Request, cx: &mut Context<Self>) {
+        match request {
+            Request::Open(path) => match path.into_os_string().into_string() {
+                Ok(root) => self.request(
+                    Request::AddFolder {
+                        computer: cate_client::THIS_COMPUTER.into(),
+                        root,
+                        close: None,
+                    },
+                    cx,
+                ),
+                Err(path) => self.request(Request::Open(path.into()), cx),
+            },
+            request => self.request(request, cx),
+        }
+    }
+
     fn choose_folder(&mut self, cx: &mut Context<Self>) {
         if self.picker_open || self.update_restart_requested {
             return;
@@ -1468,7 +1500,7 @@ impl WorkspacesView {
                     // leaves it.
                     Ok(Some(request)) => {
                         view.close_workspace_picker();
-                        view.request(request, cx)
+                        view.add_picked(request, cx)
                     }
                     Ok(None) => {}
                     Err(error) => view.show_error(error, cx),
@@ -1618,6 +1650,7 @@ impl Render for WorkspacesView {
             }
         };
         let machine_folder = self.machine_folder_dialog(window, cx);
+        self.follow_overlap(window, cx);
         let open_dialog = self.open_dialog(window, cx);
         let connect = self.connect_dialog(cx);
         self.focus_trust_question(window, cx);
@@ -1637,42 +1670,16 @@ impl Render for WorkspacesView {
         let status = self.cover_status().or_else(|| self.opening_status());
         self.follow_status_card(status.as_ref(), window, cx);
         let palette_sections = self.palette.is_some().then(|| self.palette_sections(cx));
+        let share = self.share_overlay(cx);
         let (overlay, main) = if let Screen::Workspace {
-            folder,
-            document,
-            share,
-            ..
+            folder, document, ..
         } = &self.snapshot.screen
         {
             let usage = self.snapshot.historical_usage.as_ref();
             let overlay = if let Some(page) = self.settings_page {
-                Some(self.settings_overlay(Some(folder), page, settings, cx))
-            } else if let Some(panel) = workspace_share::render(
-                &mut self.share_local,
-                share,
-                presence.as_deref(),
-                folder,
-                cx,
-            ) {
-                let title = format!("Share \"{}\"", self.snapshot.history.name(folder));
-                let folder = folder.clone();
-                Some(self.overlay(
-                    "share-overlay",
-                    title.into(),
-                    "Hide Share",
-                    move |view, cx| {
-                        view.request(
-                            Request::Share {
-                                folder: folder.clone(),
-                                intent: workspace_share::ShareIntent::Toggle,
-                            },
-                            cx,
-                        )
-                    },
-                    None,
-                    panel,
-                    cx,
-                ))
+                Some(self.settings_overlay(page, settings, cx))
+            } else if let Some(share) = share {
+                Some(share)
             } else if let Some((_, pane)) = &self.repository {
                 let folder = folder.clone();
                 Some(self.overlay(

@@ -4,6 +4,7 @@
 
 use super::{
     RepositoryIntent, WorkspacesView, app_updates, bind_button_action,
+    computer_settings::ComputerIntent,
     design::{
         self, ActiveCateTheme, Glyph,
         metrics::{
@@ -16,10 +17,11 @@ use super::{
     repository_session::RepositoryScreen,
     worker::Request,
     workspace_power::PowerIntent,
-    workspace_share::ShareIntent,
+    workspace_share::{self, ShareIntent},
     workspace_usage::UsageIntent,
 };
 use crate::native_ui::design::ui_px;
+use cate_client::THIS_COMPUTER;
 use gpui_kit::{
     AnyElement, Context, Div, IntoElement, MouseButton, MouseDownEvent, ParentElement, Role,
     SharedString, Styled, Window,
@@ -64,6 +66,79 @@ impl EmptyOverlay {
 }
 
 impl WorkspacesView {
+    pub(super) fn share_open(&self) -> bool {
+        self.snapshot
+            .computer
+            .as_ref()
+            .is_some_and(|computer| computer.share.open)
+    }
+
+    /// Share of the shown workspace's computer, else of this one.
+    pub(super) fn open_share(&mut self, cx: &mut Context<Self>) {
+        if self.share_open() {
+            return;
+        }
+        let key = match &self.snapshot.screen {
+            super::Screen::Workspace { folder, .. } => folder.computer_key(),
+            _ => THIS_COMPUTER.to_owned(),
+        };
+        let intent = ShareIntent::Toggle;
+        self.request(
+            Request::Computer(ComputerIntent::Share {
+                key: Some(key),
+                intent,
+            }),
+            cx,
+        );
+    }
+
+    pub(super) fn close_share(&mut self, cx: &mut Context<Self>) {
+        let intent = ShareIntent::Toggle;
+        self.request(
+            Request::Computer(ComputerIntent::Share { key: None, intent }),
+            cx,
+        );
+    }
+
+    /// Share of one computer, over whatever the window shows.
+    pub(super) fn share_overlay(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let Some(screen) = self.snapshot.computer.clone() else {
+            self.share_local = None;
+            return None;
+        };
+        let computer = self
+            .snapshot
+            .history
+            .sidebar
+            .iter()
+            .find(|one| one.computer.key == screen.key)
+            .map(|one| &one.computer);
+        let here = workspace_share::Here {
+            own: screen.device.clone(),
+            others: computer.map_or_else(Vec::new, |computer| {
+                computer
+                    .devices
+                    .iter()
+                    .map(|device| device.id.clone())
+                    .collect()
+            }),
+        };
+        let title = match computer {
+            Some(computer) if screen.key != THIS_COMPUTER => format!("Share {}", computer.name),
+            _ => "Share this computer".to_owned(),
+        };
+        let panel = workspace_share::render(&mut self.share_local, &screen.share, &here, cx)?;
+        Some(self.overlay(
+            "share-overlay",
+            title.into(),
+            "Hide Share",
+            |view, cx| view.close_share(cx),
+            None,
+            panel,
+            cx,
+        ))
+    }
+
     /// The draggable top strip of a main column without a canvas.
     pub(super) fn title_strip(&self, cx: &Context<Self>) -> Div {
         div()
@@ -302,7 +377,7 @@ impl WorkspacesView {
         if let Some(prompt) = self.snapshot.ssh_prompt.clone() {
             self.request(Request::CancelSshPrompt(prompt), cx);
         } else if self.snapshot.machine_folder.is_some() {
-            self.escape_machine_folder(cx);
+            self.escape_machine_folder(window, cx);
         } else if self.connect.is_some() {
             self.escape_connect(window, cx);
         } else if self.workspace_picker_open {
@@ -320,11 +395,8 @@ impl WorkspacesView {
                 }
                 _ => self.show_settings(None, cx),
             }
-        } else if let super::Screen::Workspace { folder, share, .. } = &self.snapshot.screen
-            && share.open
-        {
-            let (folder, intent) = (folder.clone(), ShareIntent::Toggle);
-            self.request(Request::Share { folder, intent }, cx);
+        } else if self.share_open() {
+            self.close_share(cx);
         } else if let Some((folder, _)) = &self.repository {
             let (folder, intent) = (folder.clone(), RepositoryIntent::Close);
             self.request(Request::Repository { folder, intent }, cx);
@@ -360,7 +432,7 @@ impl WorkspacesView {
     ) {
         use palette::{Entry, ShellCommand};
 
-        let super::Screen::Workspace { folder, share, .. } = &self.snapshot.screen else {
+        let super::Screen::Workspace { folder, .. } = &self.snapshot.screen else {
             match entry {
                 Entry::Command(ShellCommand::OpenFolder) => self.choose_folder(cx),
                 Entry::Command(ShellCommand::ConnectComputer) => {
@@ -372,6 +444,7 @@ impl WorkspacesView {
                 Entry::Command(ShellCommand::Settings) => {
                     self.show_settings(Some(self.first_settings_page()), cx)
                 }
+                Entry::Command(ShellCommand::ShareWorkspace) => self.open_share(cx),
                 Entry::Command(ShellCommand::OpenUsage) => {
                     self.empty_overlay = Some(EmptyOverlay::Usage);
                     cx.notify();
@@ -383,7 +456,6 @@ impl WorkspacesView {
             return;
         };
         let folder = folder.clone();
-        let share_open = share.open;
         match entry {
             Entry::Command(command) => match command {
                 ShellCommand::OpenRepository => {
@@ -392,13 +464,7 @@ impl WorkspacesView {
                 ShellCommand::OpenPullRequests => {
                     self.open_repository(&folder, RepositoryTab::PullRequests, cx)
                 }
-                ShellCommand::ShareWorkspace if !share_open => self.request(
-                    Request::Share {
-                        folder,
-                        intent: ShareIntent::Toggle,
-                    },
-                    cx,
-                ),
+                ShellCommand::ShareWorkspace => self.open_share(cx),
                 ShellCommand::OpenUsage if !self.snapshot.historical_usage.open => self.request(
                     Request::HistoricalUsage {
                         folder,
@@ -406,7 +472,7 @@ impl WorkspacesView {
                     },
                     cx,
                 ),
-                ShellCommand::ShareWorkspace | ShellCommand::OpenUsage => {}
+                ShellCommand::OpenUsage => {}
                 ShellCommand::Settings => self.show_settings(Some(self.first_settings_page()), cx),
                 ShellCommand::ToggleSidebar => self.toggle_sidebar(cx),
                 ShellCommand::OpenWorkspace => self.toggle_workspace_picker(window, cx),
@@ -611,12 +677,14 @@ impl WorkspacesView {
     /// The overlay over a screen without a canvas: this device's settings,
     /// Usage, which has nothing to count, or What's New.
     pub(super) fn device_overlay(
-        &self,
+        &mut self,
         settings: Vec<(SettingsPage, AnyElement)>,
-        cx: &Context<Self>,
+        cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if let Some(page) = self.settings_page {
-            Some(self.settings_overlay(None, page, settings, cx))
+            Some(self.settings_overlay(page, settings, cx))
+        } else if let Some(share) = self.share_overlay(cx) {
+            Some(share)
         } else if let Some(empty) = self.empty_overlay {
             let [id, title, hide, text] = empty.parts();
             Some(

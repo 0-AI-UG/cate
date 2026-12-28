@@ -5,6 +5,7 @@
 
 use super::{
     WorkspacesView, bind_button_action,
+    computer_settings::ComputerIntent,
     design::{self, ActiveCateTheme, Glyph, ui_px},
     pull_requests::GitHubClient,
     repository::RepositoryTab,
@@ -135,10 +136,6 @@ impl GitHubAccount {
         self.screen.watched
     }
 
-    pub fn deadline(&self) -> Option<Instant> {
-        self.sign_in.deadline()
-    }
-
     pub fn act(&mut self, intent: GitHubAccountIntent) {
         match intent {
             GitHubAccountIntent::Watch(watched) if watched == self.watched() => {}
@@ -228,40 +225,18 @@ pub(super) fn sign_in_text(login: &GitHubLoginState) -> String {
     )
 }
 
-/// Tells the worker whether the page shows. Repeats are ignored there.
-pub(super) fn watch(
-    view: &WorkspacesView,
-    screen: &GitHubAccountScreen,
-    shown: bool,
-    folder: &DesktopWorkspace,
-) {
-    if screen.watched != shown {
-        let _ = view.requests.try_send(Request::GitHubAccount {
-            folder: folder.clone(),
-            intent: GitHubAccountIntent::Watch(shown),
-        });
-    }
-}
-
 pub(super) fn render(
     screen: &GitHubAccountScreen,
-    folder: &DesktopWorkspace,
+    folder: Option<&DesktopWorkspace>,
     cx: &Context<WorkspacesView>,
 ) -> AnyElement {
     let theme = &cx.cate().app;
     let (text, muted, danger) = (theme.text_primary, theme.text_muted, theme.git_deleted);
     let intent = |intent: GitHubAccountIntent| {
-        let folder = folder.clone();
         move |view: &mut WorkspacesView,
               _: &mut gpui_kit::Window,
               cx: &mut Context<WorkspacesView>| {
-            view.request(
-                Request::GitHubAccount {
-                    folder: folder.clone(),
-                    intent,
-                },
-                cx,
-            );
+            view.request(Request::Computer(ComputerIntent::Github(intent)), cx);
         }
     };
     let pending = screen.login.status == GitHubLoginStatus::Pending;
@@ -272,9 +247,9 @@ pub(super) fn render(
     let action = screen
         .connection
         .as_ref()
-        .map(|connection| match connection.status {
-            GitHubConnectionStatus::Connected => {
-                let folder = folder.clone();
+        .and_then(|connection| match connection.status {
+            // Its pull requests are a workspace's.
+            GitHubConnectionStatus::Connected => folder.cloned().map(|folder| {
                 bind_button_action(
                     design::button("github-account-pull-requests", "Pull requests"),
                     cx,
@@ -283,18 +258,18 @@ pub(super) fn render(
                         view.open_repository(&folder, RepositoryTab::PullRequests, cx);
                     },
                 )
-            }
-            GitHubConnectionStatus::MissingCli => bind_button_action(
+            }),
+            GitHubConnectionStatus::MissingCli => Some(bind_button_action(
                 design::button("github-account-install", "Install GitHub CLI"),
                 cx,
                 |_, _, cx| cx.open_url(GITHUB_CLI_URL),
-            ),
+            )),
             GitHubConnectionStatus::SignedOut | GitHubConnectionStatus::Error => {
-                bind_button_action(
+                Some(bind_button_action(
                     design::button("github-account-sign-in", "Sign in to GitHub").disabled(pending),
                     cx,
                     intent(GitHubAccountIntent::SignIn),
-                )
+                ))
             }
         });
     let status = match &screen.connection {
@@ -377,7 +352,7 @@ pub(super) fn render(
             div()
                 .text_xs()
                 .text_color(muted)
-                .child("Uses the GitHub CLI account on the computer this workspace runs on."),
+                .child("Uses the computer's GitHub CLI account."),
         )
         .when(pending, |page| {
             let progress = sign_in_text(&screen.login);

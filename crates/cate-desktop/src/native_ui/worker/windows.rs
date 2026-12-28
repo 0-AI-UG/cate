@@ -133,6 +133,7 @@ impl DriverShared {
             ssh_prompt_root: self.ssh_prompt_root.clone(),
             ssh_scope: None,
             ssh_releases: None,
+            computer: Default::default(),
             exports: None,
             updates: ports.updates,
             closing: self.closing.clone(),

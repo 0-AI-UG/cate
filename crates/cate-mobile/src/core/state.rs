@@ -48,7 +48,7 @@ struct Machine {
     name: String,
     connection: words::Connection,
     power: Option<Value>,
-    push: Option<()>,
+    push: Option<Value>,
 }
 
 /// `MobileWorkspace`.
@@ -108,9 +108,9 @@ impl State {
             .map(|computer| Machine {
                 connection: computers.connection(&computer.key),
                 power: computers.power(&computer.key),
+                push: computers.push(&computer.key),
                 id: computer.key,
                 name: computer.name,
-                push: None,
             })
             .collect();
         agents.reading();

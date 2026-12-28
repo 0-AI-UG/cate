@@ -79,6 +79,7 @@ async fn recovered_workspace(starts_itself: bool) {
         ssh_prompt_root: fixture.root().to_owned(),
         ssh_scope: None,
         ssh_releases: None,
+        computer: Default::default(),
         exports: None,
         updates,
         closing,
@@ -397,6 +398,7 @@ async fn a_launch_keeps_the_workspaces_that_ran_on_and_starts_none() {
             ssh_prompt_root: fixture.root().to_owned(),
             ssh_scope: None,
             ssh_releases: None,
+            computer: Default::default(),
             exports: None,
             updates,
             closing,
@@ -457,7 +459,7 @@ async fn the_workspace_worker_starts_the_exact_runtime_published_on_its_stopped_
             editor_generation: 0, ssh_launcher: fixture.root().join("unused-ssh"),
             ssh_helper: std::env::current_exe().unwrap(), ssh_prompt_root: fixture.root().to_owned(),
             ssh_scope: None, ssh_releases: None, exports: None, updates, closing,
-            quit_blockers: Default::default(),
+            quit_blockers: Default::default(), computer: Default::default(),
         };
         let actions = async {
             snapshots.wait_for(|state| matches!(state.screen, Screen::Welcome)).await.unwrap();

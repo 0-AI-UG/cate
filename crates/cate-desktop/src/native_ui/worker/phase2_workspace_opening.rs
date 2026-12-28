@@ -1,5 +1,7 @@
 use super::*;
+use crate::native_ui::computer_settings::ComputerIntent;
 use crate::native_ui::files_session::FilesScreen;
+use crate::native_ui::workspace_share::ShareIntent;
 use cate_client::TrustState;
 use cate_desktop::LocalDocumentSession;
 use cate_model::{
@@ -145,6 +147,7 @@ where
         ssh_prompt_root: root.to_owned(),
         ssh_scope: None,
         ssh_releases: None,
+        computer: Default::default(),
         exports: None,
         updates,
         closing,
@@ -364,24 +367,20 @@ async fn welcome_keeps_listed_workspaces_without_selecting_one() {
         let mut device = open_fixture_device(data, engines).await;
         let listed = DesktopWorkspace::Local(folder.clone());
 
-        drive_opening_window(
-            &device,
-            fixture.root(),
-            folder,
-            None,
-            |mut window| async move {
-                let snapshot = window
-                    .snapshots
-                    .wait_for(|snapshot| {
-                        matches!(snapshot.screen, Screen::Welcome)
-                            && !snapshot.history.listed.is_empty()
-                    })
-                    .await
-                    .unwrap();
-                assert_eq!(snapshot.history.listed, [listed]);
-                assert!(snapshot.notice.is_none());
-            },
-        )
+        drive_opening_window(&device, fixture.root(), folder, None, |window| async move {
+            // All of it: without its requests the window counts as closed.
+            let mut window = window;
+            let snapshot = window
+                .snapshots
+                .wait_for(|snapshot| {
+                    matches!(snapshot.screen, Screen::Welcome)
+                        && !snapshot.history.listed.is_empty()
+                })
+                .await
+                .unwrap();
+            assert_eq!(snapshot.history.listed, [listed]);
+            assert!(snapshot.notice.is_none());
+        })
         .await;
         assert!(device.finish_exit().await.unwrap().is_empty());
     })
@@ -2190,27 +2189,28 @@ async fn a_joined_workspace_is_listed_by_the_name_of_its_computer_also_after_a_r
         host.open_and_accept().await;
         let folder = host.workspace();
         let share = |intent| {
-            host.requests.send(Request::Share {
-                folder: folder.clone(),
+            host.requests.send(Request::Computer(ComputerIntent::Share {
+                key: Some(folder.computer_key()),
                 intent,
-            })
+            }))
         };
         share(ShareIntent::Toggle).await.unwrap();
-        let shown = |share: &ShareScreen| {
-            share.open && share.network.as_ref().is_some_and(|it| it.can_change)
-        };
         let scope = {
             let state = host
                 .snapshots
                 .wait_for(|state| {
-                    matches!(&state.screen, Screen::Workspace { share, .. } if shown(share))
+                    state.computer.as_ref().is_some_and(|computer| {
+                        computer.share.open
+                            && computer
+                                .share
+                                .network
+                                .as_ref()
+                                .is_some_and(|it| it.can_change)
+                    })
                 })
                 .await
                 .unwrap();
-            let Screen::Workspace { share, .. } = &state.screen else {
-                unreachable!()
-            };
-            share.scope.clone()
+            state.computer.as_ref().unwrap().share.scope.clone()
         };
         share(ShareIntent::Invite {
             scope,
@@ -2222,13 +2222,14 @@ async fn a_joined_workspace_is_listed_by_the_name_of_its_computer_also_after_a_r
             let state = host
                 .snapshots
                 .wait_for(|state| {
-                    matches!(&state.screen, Screen::Workspace { share, .. } if share.code.is_some())
+                    state
+                        .computer
+                        .as_ref()
+                        .is_some_and(|computer| computer.share.code.is_some())
                 })
                 .await
                 .unwrap();
-            let Screen::Workspace { share, .. } = &state.screen else {
-                unreachable!()
-            };
+            let share = &state.computer.as_ref().unwrap().share;
             share.code.as_ref().unwrap().link()
         };
 

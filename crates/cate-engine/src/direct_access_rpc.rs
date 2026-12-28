@@ -1,4 +1,4 @@
-use crate::{DirectRuntimeAccess, PushRegistrationError, PushService, push::NoSender};
+use crate::{DirectRuntimeAccess, PushRegistrationError, PushService};
 use cate_model::EpochId;
 use cate_protocol::{
     Reply, RpcError, RpcErrorCode, RpcMethod, pairing::parse_direct_device_key, runtime_rpc as rpc,
@@ -31,13 +31,23 @@ impl DirectAccessService {
                     .expect("Direct network snapshot serializes"))
             }
             rpc::Call::SetDirectNetwork(request) => {
-                if !self.host_local {
+                // A paired device may turn Cate Connect on, and nothing else
+                // (Electron `push.useCateConnect`).
+                let turns_connect_on =
+                    self.device.is_some() && request.mode == rpc::DirectNetworkMode::Connect;
+                if !self.host_local && !turns_connect_on {
                     return Err(error(
                         RpcErrorCode::Unauthorized,
                         "Direct network policy requires a host session",
                     ));
                 }
                 self.require_epoch(&request.epoch)?;
+                let mut current = self.network.snapshot(self.host_local);
+                if !self.host_local && current.mode == request.mode {
+                    current.epoch = self.epoch.clone();
+                    return Ok(rpc::SetDirectNetwork::reply(&current)
+                        .expect("Direct network snapshot serializes"));
+                }
                 let mut request = request;
                 request.epoch = self.network.snapshot(self.host_local).epoch;
                 let mut snapshot = self.network.set(request).await?;
@@ -112,12 +122,15 @@ impl DirectAccessService {
                 Ok(rpc::RevokeDirectDevice::reply(&changed).expect("Direct revocation serializes"))
             }
             rpc::Call::DevicePushStatus(()) => {
-                let status = self.push(|push, device| Ok(push.status(device, NO_SENDER)))?;
+                let sender = self.network.push_sender();
+                let status =
+                    self.push(move |push, device| Ok(push.status(device, sender.as_ref())))?;
                 Ok(rpc::DevicePushStatus::reply(&status.await?).expect("push status serializes"))
             }
             rpc::Call::RegisterDevicePush(request) => {
+                let sender = self.network.push_sender();
                 let status = self.push(move |push, device| {
-                    push.register(device, &request.target, &request.key, NO_SENDER)
+                    push.register(device, &request.target, &request.key, sender.as_ref())
                         .map_err(|cause| match cause {
                             PushRegistrationError::InvalidTarget => {
                                 error(RpcErrorCode::InvalidRequest, "invalid push target")
@@ -135,8 +148,9 @@ impl DirectAccessService {
                 Ok(rpc::RegisterDevicePush::reply(&status.await?).expect("push status serializes"))
             }
             rpc::Call::UnregisterDevicePush(()) => {
-                let status = self.push(|push, device| {
-                    push.unregister(device, NO_SENDER)
+                let sender = self.network.push_sender();
+                let status = self.push(move |push, device| {
+                    push.unregister(device, sender.as_ref())
                         .map_err(|_| push_store_failed())
                 })?;
                 Ok(rpc::UnregisterDevicePush::reply(&status.await?)
@@ -183,8 +197,6 @@ impl DirectAccessService {
             .ok_or_else(|| error(RpcErrorCode::Gone, "Direct access is disabled"))
     }
 }
-
-const NO_SENDER: Option<&NoSender> = None;
 
 fn push_store_failed() -> RpcError {
     error(RpcErrorCode::Internal, "push registrations are unavailable")

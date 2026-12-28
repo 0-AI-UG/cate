@@ -5,6 +5,7 @@ mod actions;
 mod agents;
 mod ask;
 mod bridge;
+mod browser;
 mod buffers;
 mod computers;
 mod device;
@@ -13,10 +14,12 @@ mod map;
 mod map_ops;
 mod panel_ops;
 mod panels;
+mod review;
 mod session;
 mod skills;
 mod spots;
 mod state;
+mod streams;
 mod terminals;
 mod theme;
 mod views;
@@ -289,6 +292,7 @@ struct App {
     workspaces: Workspaces,
     agents: Agents,
     views: views::Views,
+    streams: streams::Streams,
     /// The terminals the app has open, by its name for each: the workspace
     /// and what it last said.
     terminals: BTreeMap<String, (String, Shown)>,
@@ -339,6 +343,7 @@ impl App {
             workspaces: Workspaces::default(),
             agents: Agents::new(bridge.clone()),
             views,
+            streams: streams::Streams::default(),
             terminals: BTreeMap::new(),
             link: None,
             spot: None,
@@ -406,6 +411,11 @@ impl App {
                     Action::KeepAwake(keep_awake(&power.duration)?),
                 )
             }
+            "push.useCateConnect" => {
+                let one: Machine = parse(method, params)?;
+                let refresh = self.machines.push_refresh();
+                (one.machine, Action::UseCateConnect(refresh))
+            }
             "workspaces.rename" => {
                 let rename: Rename = parse(method, params)?;
                 let action = Action::Rename {
@@ -445,9 +455,12 @@ impl App {
             }
             "panel.remove" => {
                 let one: Panel = parse(method, params)?;
-                let saver = self
-                    .views
-                    .saver(&self.workspaces, &one.workspace_id, &one.panel_id);
+                let saver = self.views.saver(
+                    &self.machines,
+                    &self.workspaces,
+                    &one.workspace_id,
+                    &one.panel_id,
+                );
                 let action = PanelAction::Remove {
                     panel: one.panel_id,
                     saver,
@@ -476,8 +489,68 @@ impl App {
                 self.change_panels(call.id, &pick.workspace_id, action);
                 return Ok(true);
             }
-            "panel.op" | "files.list" | "files.url" | "files.search" => {
-                return self.views.start(&self.workspaces, call.id, method, params);
+            "stream.open" => {
+                let open: streams::OpenStream = parse(method, params)?;
+                let workspace = self.workspaces.ask(&open.workspace_id);
+                self.streams.open(
+                    call.id,
+                    open,
+                    workspace.ok_or(ask::CLOSED)?,
+                    self.machines.declaration(),
+                    self.bridge.clone(),
+                    self.machines.updates(),
+                );
+                return Ok(true);
+            }
+            "stream.write" => {
+                let write = parse(method, params)?;
+                let updates = self.machines.updates();
+                self.streams.write(call.id, &write, &updates)?;
+                return Ok(true);
+            }
+            "panel.op"
+            | "files.list"
+            | "files.url"
+            | "files.search"
+            | "review.agents"
+            | "browser.passwordSuggestions"
+            | "browser.passwordForFill"
+            | "browser.passwordSaveDisposition"
+            | "browser.savePassword" => {
+                let open = self
+                    .views
+                    .workspace_of(params)
+                    .and_then(|workspace| self.opened(&workspace));
+                return self.views.start(
+                    &self.machines,
+                    &self.workspaces,
+                    open,
+                    call.id,
+                    method,
+                    params,
+                );
+            }
+            "review.openFile" => {
+                let (workspace, from, target) = self.views.review_file(params)?;
+                self.follow_link(call.id, workspace, Some(from), target);
+                return Ok(true);
+            }
+            "agents.review" => {
+                let one: Panel = parse(method, params)?;
+                let terminal = PanelId::new(one.panel_id).map_err(|error| error.to_string())?;
+                self.open_review(call.id, &one.workspace_id, move |document| {
+                    links::changes_of(document, terminal)
+                });
+                return Ok(true);
+            }
+            "canvas.reviewArea" => {
+                let one: ReviewArea = parse(method, params)?;
+                let area =
+                    cate_model::AreaId::new(one.area_id).map_err(|error| error.to_string())?;
+                self.open_review(call.id, &one.workspace_id, move |document| {
+                    links::changes_in(document, &area)
+                });
+                return Ok(true);
             }
             "terminal.openLink" => {
                 let link: OpenTerminalLink = parse(method, params)?;
@@ -600,6 +673,30 @@ impl App {
             }
             None => self.answer_null(call),
         }
+    }
+
+    /// Makes a review panel and answers the call with it.
+    fn open_review(
+        &mut self,
+        call: u64,
+        workspace: &str,
+        new: impl FnOnce(&cate_model::Document) -> Option<links::NewPanel>,
+    ) {
+        let Some(open) = self.opened(workspace) else {
+            return self.answer_null(call);
+        };
+        let Some(new) = new(&open.document) else {
+            return self.answer_null(call);
+        };
+        let updates = self.machines.updates();
+        tokio::spawn(async move {
+            let panel = open.create_linked(new, None).await;
+            let _ = updates.send(Update::Answer {
+                call,
+                result: Ok(json!(panel)),
+                closes: None,
+            });
+        });
     }
 
     /// What an action on the connected workspace works on.
@@ -776,8 +873,14 @@ impl App {
                 self.state.set_dark(dark);
                 Ok(Value::Null)
             }
+            "stream.close" => {
+                let close: streams::StreamData = parse(method, params)?;
+                self.streams.close(&close.stream_id);
+                Ok(Value::Null)
+            }
             "panel.open" | "panel.close" | "buffer.open" | "buffer.edit" | "buffer.text"
-            | "buffer.close" | "buffer.warm" => self
+            | "buffer.close" | "buffer.warm" | "browser.open" | "browser.navigated"
+            | "browser.loading" | "browser.title" | "loopback.port" => self
                 .views
                 .handle(&self.workspaces, method, params)
                 .unwrap_or(Ok(Value::Null)),
@@ -941,6 +1044,7 @@ impl App {
                 for id in self.workspaces.open_on(&one.machine) {
                     self.workspaces.close(&id);
                 }
+                self.machines.unregister_push(&one.machine);
                 let workspaces = self.machines.forget(&one.machine).await?;
                 self.workspaces.follow(&self.machines);
                 Ok(json!({ "workspaceIds": workspaces }))
@@ -954,6 +1058,10 @@ impl App {
             "machines.retryAll" => {
                 self.machines.wake_all();
                 self.workspaces.wake(&self.machines, None);
+                Ok(Value::Null)
+            }
+            "push.device" => {
+                self.machines.set_push_device(parse(method, params)?);
                 Ok(Value::Null)
             }
             // The Rust engine takes no update from a paired device.
@@ -1049,6 +1157,13 @@ struct CreatePanel {
 struct Panel {
     workspace_id: String,
     panel_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReviewArea {
+    workspace_id: String,
+    area_id: String,
 }
 
 #[derive(Deserialize)]

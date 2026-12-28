@@ -1008,6 +1008,12 @@ impl DesktopWorkspaces {
         Ok(())
     }
 
+    /// The list follows a computer this device reached from now on.
+    pub async fn list_machine(&self, reached: PreparedWorkspace<'_>) -> io::Result<()> {
+        let route = reached.machine.endpoint("", reached.data_root);
+        self.follow_machine(reached.machine.target(), route).await
+    }
+
     /// Lists a computer it runs commands on once it answered, and follows it.
     async fn follow_machine(
         &self,

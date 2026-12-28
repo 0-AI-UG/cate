@@ -37,6 +37,7 @@ async fn unsaved_editor_text_survives_showing_another_workspace_and_coming_back(
             ssh_prompt_root: fixture.root().to_owned(),
             ssh_scope: None,
             ssh_releases: None,
+            computer: Default::default(),
             exports: None,
             updates,
             closing,
