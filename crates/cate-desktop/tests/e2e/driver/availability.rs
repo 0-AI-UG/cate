@@ -69,11 +69,20 @@ fn keep_awake_is_switched_by_its_key_and_timed_from_the_canvas_button() {
     rest(&mut app, button);
     let switch = app.standing_still("AXMenuItem", "Keep screen on");
     assert!(app.find("AXMenuItem", "Run with lid closed").is_none());
+    let menu = |app: &mut App| {
+        let menu = app.find("AXMenu", MENU).expect("the menu");
+        (menu.x, menu.y, menu.width, menu.height)
+    };
+    let before = menu(&mut app);
     app.press_at(MouseButton::Left, switch);
     app.wait_for("the switch to be on", |app| {
         app.find("AXMenuItem", "Keep screen on")
             .filter(|switch| switch.value == "1")
     });
+    // A switch holds up nothing and moves nothing.
+    assert_eq!(menu(&mut app), before);
+    let item = app.find("AXMenuItem", "Keep awake unlimited");
+    assert!(item.is_some_and(|item| item.enabled));
     app.wait_element("AXMenu", MENU);
     let item = app.standing_still("AXMenuItem", "Keep awake unlimited");
     app.press_at(MouseButton::Left, item);
