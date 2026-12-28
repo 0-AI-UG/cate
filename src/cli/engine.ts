@@ -20,7 +20,7 @@ import { formatOutput, prepareOutput, resultNote } from './format'
 export const CLI_VERSION = '15'
 /** Extra time the CLI waits beyond the spec timeout, so the router's own
  *  timeout error arrives first. */
-const CLIENT_TIMEOUT_SLACK_MS = 2_000
+export const CLIENT_TIMEOUT_SLACK_MS = 2_000
 
 /** A command line cate cannot run. `command` or `prefix` say which help to
  *  point at; `hint` is a suggestion line. */
@@ -573,10 +573,9 @@ export interface CliDeps {
   stderr: (text: string) => void
   /** Opens the socket named by `CATE_SOCKET`, authenticated by `CATE_TOKEN`. */
   connect: (socketPath: string, token: string) => ApiCallPort
-  /** Saves a base64 PNG and returns its path, for human browser output. */
-  writeImage?: (base64: string, mimeType: unknown) => Promise<string>
-  /** Saves long text and returns its path, for human browser output. */
-  writeText?: (text: string) => Promise<string>
+  /** Stores what is too big or binary to print through the runtime (`data` is
+   *  base64) and returns its path. */
+  storeOutput: (port: ApiCallPort, name: string, data: string) => Promise<string>
   /** Commands that are not API methods, by first word (`serve`). */
   extraCommands?: Record<string, ExtraCommand>
   /** Help layout. Defaults to 80 columns without bold. */
@@ -648,7 +647,9 @@ export async function runCli(
     if (parsed.json) {
       deps.stdout(JSON.stringify(value ?? null))
     } else {
-      await prepareOutput(method.format, value, { image: deps.writeImage, text: deps.writeText })
+      const { storeOutput } = deps
+      const connected = port
+      await prepareOutput(method.format, value, (name, data) => storeOutput(connected, name, data))
       deps.stdout(formatOutput(method.format, value))
       const note = resultNote(method.format, value)
       if (note) deps.stderr(note)

@@ -113,16 +113,38 @@ export async function searchFileNames(
   return results.sort((a, b) => a.relativePath.length - b.relativePath.length)
 }
 
-/** A free name for `baseName` in `destDir`: "a copy.txt", "a copy 2.txt" when
- *  copying within one directory, otherwise "a (2).txt". */
-export async function nextAvailableName(destDir: string, baseName: string, intoSameDir: boolean): Promise<string> {
+/** The names a copy of `baseName` tries in turn: "a copy.txt", "a copy 2.txt"
+ *  when copying within one directory, otherwise "a.txt", "a (2).txt". */
+function* copyNames(baseName: string, intoSameDir: boolean): Generator<string, never> {
   const ext = path.extname(baseName)
   const stem = ext ? baseName.slice(0, -ext.length) : baseName
-  let candidate = intoSameDir ? `${stem} copy${ext}` : baseName
-  for (let n = 2; ; n++) {
-    const taken = await fs.lstat(path.join(destDir, candidate)).then(() => true, () => false)
-    if (!taken) return candidate
-    candidate = intoSameDir ? `${stem} copy ${n}${ext}` : `${stem} (${n})${ext}`
+  yield intoSameDir ? `${stem} copy${ext}` : baseName
+  for (let n = 2; ; n++) yield intoSameDir ? `${stem} copy ${n}${ext}` : `${stem} (${n})${ext}`
+}
+
+const lstatOrNull = (file: string) => fs.lstat(file).catch(() => null)
+
+/** A free name for `baseName` in `destDir` (`copyNames`). */
+export async function nextAvailableName(destDir: string, baseName: string, intoSameDir: boolean): Promise<string> {
+  const names = copyNames(baseName, intoSameDir)
+  for (;;) {
+    const name = names.next().value
+    if (!await lstatOrNull(path.join(destDir, name))) return name
+  }
+}
+
+/** Puts `bytes` into `destDir` under a free name, or finds the copy with these
+ *  bytes that is already there under one of them. */
+export async function storeOnce(destDir: string, baseName: string, bytes: Uint8Array): Promise<string> {
+  const names = copyNames(baseName, false)
+  for (;;) {
+    const file = path.join(destDir, names.next().value)
+    const info = await lstatOrNull(file)
+    if (!info) {
+      await writeAtomic(file, bytes)
+      return file
+    }
+    if (info.isFile() && info.size === bytes.length && (await fs.readFile(file)).equals(bytes)) return file
   }
 }
 

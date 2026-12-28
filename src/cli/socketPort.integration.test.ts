@@ -56,6 +56,7 @@ async function cli(argv: string[], env: Record<string, string | undefined>) {
     stdout: (t) => out.push(t),
     stderr: (t) => err.push(t),
     connect: (socketPath, token) => connectSocket(socketPath, token, RUNTIME_VERSION),
+    storeOutput: async (_port, name) => name,
   }
   const code = await runCli(argv, CATE_API, deps)
   return { code, out, err }

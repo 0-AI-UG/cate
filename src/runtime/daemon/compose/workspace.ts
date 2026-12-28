@@ -27,6 +27,7 @@ import {
   registerDocumentApi,
 } from '@workspace/document/runtime'
 import { fileCapability, searchCapability } from '@workspace/files/contract'
+import { fileApi } from '@workspace/files/contract/api'
 import {
   createFilesRuntime,
   ensureCateGitignore,
@@ -158,6 +159,13 @@ function composeWorkspace(deps: WorkspaceDeps, listed: () => ListedWorkspace, pa
     const checkout = (await checkoutKeys()).get(pathCompareKey(real))
     if (!checkout) throw new RpcError('rejected', `${cwd} is not a checkout of this workspace`)
     return checkout
+  }
+
+  /** `files.readable`, with the copy in the checkout `panelId` is in. */
+  const readableFor = (file: Parameters<typeof files.readable>[0], panelId?: string): Promise<string> => {
+    const { panels, worktrees } = document.get()
+    const worktreeId = panelId ? panels[panelId]?.worktreeId : undefined
+    return files.readable(file, worktreeId ? worktrees[worktreeId]?.path : undefined)
   }
 
   // Skills sync into new checkouts, so the repository reaches skills late.
@@ -321,7 +329,7 @@ function composeWorkspace(deps: WorkspaceDeps, listed: () => ListedWorkspace, pa
     snapshot: snapshotProcessTree,
     notify: (event) => notifications.publish(event),
     flushConnected: (panelId) => connectedEditors.flush(panelId),
-    readableFile: (file) => files.readable(file),
+    readableFile: readableFor,
     panelContent: async (panelId) => (await sessionOf(panelId)?.flowContent()) ?? null,
     skills,
     relationRole: (type) => relationRole(type),
@@ -362,6 +370,9 @@ function composeWorkspace(deps: WorkspaceDeps, listed: () => ListedWorkspace, pa
   ))
 
   offs.push(registerKernelApi(router))
+  offs.push(router.registerService(fileApi, {
+    store: async ({ name, data }, { caller }) => ({ path: await readableFor({ name, bytes: Buffer.from(data, 'base64') }, caller.panelId) }),
+  }))
   offs.push(router.registerService(agentApi, agentsRuntime.apiHandlers()))
 
   // ---- Panels -----------------------------------------------------------------

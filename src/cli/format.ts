@@ -254,21 +254,17 @@ export function formatOutput(format: string | undefined, value: unknown): string
   return notices.length ? [...notices, text].join('\n') : text
 }
 
-/** Where human output puts what is too big or binary to print. */
-export interface OutputFiles {
-  /** Saves a base64 image of `mimeType` and returns its path. */
-  image?: (base64: string, mimeType: unknown) => Promise<string>
-  /** Saves text and returns its path. */
-  text?: (text: string) => Promise<string>
-}
+/** Stores what is too big or binary to print (`data` is base64) and returns
+ *  its path. */
+export type StoreOutput = (name: string, data: string) => Promise<string>
 
 /** Text longer than this goes to a file; the output keeps its head. */
 const SPILL_CHARS = 12_000
 const SPILL_HEAD_CHARS = 6_000
 
-async function spill(text: string, files: OutputFiles): Promise<string> {
-  if (text.length <= SPILL_CHARS || !files.text) return text
-  const path = await files.text(text)
+async function spill(text: string, store: StoreOutput): Promise<string> {
+  if (text.length <= SPILL_CHARS) return text
+  const path = await store('page.txt', Buffer.from(text).toString('base64'))
   const cut = text.lastIndexOf('\n', SPILL_HEAD_CHARS)
   const head = text.slice(0, cut > 0 ? cut : SPILL_HEAD_CHARS)
   const more = text.split('\n').length - head.split('\n').length
@@ -277,12 +273,14 @@ async function spill(text: string, files: OutputFiles): Promise<string> {
 
 /** Saves browser images and long browser text to files, so the human output
  *  prints their paths. */
-export async function prepareOutput(format: string | undefined, value: unknown, files: OutputFiles): Promise<void> {
+export async function prepareOutput(format: string | undefined, value: unknown, store: StoreOutput): Promise<void> {
   if (format !== 'browserObservation') return
   const object = asObject(value)
   const observation = asObject(object?.observation) ?? (typeof object?.observationId === 'string' ? object : null)
   if (!observation) return
   const shot = asObject(observation.screenshot)
-  if (shot && typeof shot.data === 'string' && files.image) shot.path = await files.image(shot.data, shot.mimeType)
-  if (typeof observation.state === 'string') observation.state = await spill(observation.state, files)
+  if (shot && typeof shot.data === 'string') {
+    shot.path = await store(shot.mimeType === 'image/jpeg' ? 'screenshot.jpg' : 'screenshot.png', shot.data)
+  }
+  if (typeof observation.state === 'string') observation.state = await spill(observation.state, store)
 }

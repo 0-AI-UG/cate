@@ -83,8 +83,8 @@ export const agentsCapability = defineCapability('agents', {
      *  it is gone or shown by neither. Only while that conversation is watched. */
     preview: method<{ panelId: string; subagentId?: string; id: string }, AgentFilePreview | null>({ timeoutMs: 60_000 }),
     /** Where a file `preview` would show can be opened: its own path when it is
-     *  in the workspace, else that of a copy in the workspace's data. Rejects
-     *  in words when it cannot. */
+     *  in the workspace, else that of a copy in the `.cate/tmp` of the
+     *  panel's checkout. Rejects in words when it cannot. */
     openable: method<{ panelId: string; subagentId?: string; id: string }, { path: string }>({ mutates: true, timeoutMs: 60_000 }),
     /** The agent CLIs' usage in this workspace for a window, totalled per
      *  agent, model and period (a cold 90-day scan reads every transcript

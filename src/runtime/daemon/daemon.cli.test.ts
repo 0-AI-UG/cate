@@ -9,7 +9,7 @@ import { installLogSink } from '@kernel/log/contract'
 import { createCapabilityProxy } from '@kernel/rpc/client'
 import { settingsCapability } from '@kernel/settings/contract'
 import { sessionCapability } from '@panels/framework/contract'
-import { BRIDGE_READY } from '@runtime/daemon/contract'
+import { BRIDGE_READY, RUNTIME_VERSION } from '@runtime/daemon/contract'
 import { pairWithRuntime } from '@runtime/pairing/client'
 import { decodePairingUri, pairingCapability } from '@runtime/pairing/contract'
 import { generateKeyPair } from '@runtime/security/contract'
@@ -17,6 +17,7 @@ import { dialSameNetwork } from '@runtime/transports/client'
 import { nodeWebSocketFactory } from '@runtime/transports/node'
 import { presenceCapability } from '@workspace/document/contract'
 import { buildCliInstall, runCate, startCliDaemon, until, type CliDaemon, type CliResult } from '../../test/cliDaemon'
+import { connectSocket } from '../../cli/socketPort'
 import { envOutsideCate } from '../../test/outsideCate'
 
 interface Row { panelId: string; type: string; title: string; focused: boolean; filePath?: string; url?: string }
@@ -198,6 +199,21 @@ describe.skipIf(process.platform === 'win32')('cate CLI', () => {
       expect(await cate('panel', 'create', 'spreadsheet')).toEqual(failed('spreadsheet'))
       expect((await cate('panel', 'title', '')).code).toBe(2)
       expect(await panels()).toEqual(before)
+    }, 60_000)
+
+    it('stores what a command cannot print in .cate/tmp, the same bytes once', async () => {
+      const port = connectSocket(caller.CATE_SOCKET!, caller.CATE_TOKEN!, RUNTIME_VERSION)
+      const store = async (text: string) =>
+        (await port.call('cate.file.store', { name: 'page.txt', data: Buffer.from(text).toString('base64') }, 10_000) as { path: string }).path
+      try {
+        const first = await store('one')
+        expect(fs.realpathSync(first)).toBe(fs.realpathSync(file('.cate/tmp/page.txt')))
+        expect(await store('one')).toBe(first)
+        expect(path.basename(await store('two'))).toBe('page (2).txt')
+        expect(contents('.cate/tmp/page (2).txt')).toBe('two')
+      } finally {
+        port.close()
+      }
     }, 60_000)
 
     it('serves several commands at once', async () => {
