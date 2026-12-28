@@ -26,6 +26,18 @@ const HANDSHAKE: Duration = Duration::from_secs(5);
 /// The same over SSH.
 const REACH_BRIDGE: Duration = Duration::from_secs(60);
 
+/// The daemon said it stops on purpose.
+#[derive(Debug)]
+pub(crate) struct StoppedThere;
+
+impl std::fmt::Display for StoppedThere {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Cate was stopped there.")
+    }
+}
+
+impl std::error::Error for StoppedThere {}
+
 /// A connection on the machine itself.
 pub(crate) struct MachineControl {
     compatibility: Compatibility,
@@ -145,6 +157,10 @@ impl MachineControl {
             self.write.flush().await?;
             match self.read.next_frame().await? {
                 Some(Frame::Control(Message::Response { id: of, reply })) if of == id => Ok(reply),
+                Some(Frame::Control(Message::RuntimeStopped(_))) => Err(io::Error::new(
+                    io::ErrorKind::ConnectionAborted,
+                    StoppedThere,
+                )),
                 _ => Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     "the computer did not answer the request",

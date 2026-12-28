@@ -955,20 +955,49 @@ impl DesktopWorkspaces {
         let declaration = self.declaration.clone();
         let release_key = self.release_key;
         let selection = self.local_selection(None);
+        Arc::new(move |confirmed, restarting| {
+            let (host, data, declaration) = (host.clone(), data.clone(), declaration.clone());
+            let selected = selection();
+            Box::pin(async move {
+                let installed = selected.await?.selected_installation(release_key).await?;
+                host.update_computer(&data, &installed, declaration, confirmed, restarting)
+                    .await
+            })
+        })
+    }
+
+    /// Starts this computer's daemon again after it was stopped.
+    fn start_this(&self) -> crate::computers::ComputerStart {
+        let host = Arc::clone(&self.host);
+        let data = self.data.clone();
+        let declaration = self.declaration.clone();
+        let release_key = self.release_key;
+        let selection = self.local_selection(None);
         Arc::new(move || {
             let (host, data, declaration) = (host.clone(), data.clone(), declaration.clone());
             let selected = selection();
             Box::pin(async move {
                 let installed = selected.await?.selected_installation(release_key).await?;
-                host.update_computer(&data, &installed, declaration).await
+                host.start_computer(&data, &installed, declaration).await
             })
         })
+    }
+
+    /// The person agreed to update `computer`, ending what runs there.
+    pub fn update_computer(&self, computer: &str) {
+        if computer == cate_client::THIS_COMPUTER {
+            // A workspace that failed to start no longer stands for it.
+            held_slot(&self.launching).take();
+        }
+        self.computers.update_confirmed(computer);
     }
 
     /// The app has opened what it starts with: from now on the list updates
     /// this computer's daemon while nothing else holds it.
     pub fn settled(&self) {
-        held_slot(&self.launching).take();
+        if held_slot(&self.launching).take().is_some() {
+            self.computers.wake(cate_client::THIS_COMPUTER);
+        }
     }
 
     /// Follows this computer and the ones this device paired with. A computer
@@ -979,7 +1008,9 @@ impl DesktopWorkspaces {
         *held_slot(&self.launching) = Some(launching);
         self.computers.follow(
             cate_client::THIS_COMPUTER,
-            crate::ComputerRoute::local(self.data.machine_socket()).updated_by(self.update_this()),
+            crate::ComputerRoute::local(self.data.machine_socket())
+                .updated_by(self.update_this())
+                .started_by(self.start_this()),
         );
         let paired = self.computers.read(|list| {
             list.file()

@@ -59,6 +59,22 @@ impl ComputersFile {
     }
 }
 
+/// Where the update of a computer's daemon stands, as this device knows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UpdateState {
+    /// It runs the older version `from`, and replacing it ends running work
+    /// or other people use it: the person decides.
+    Waiting {
+        from: String,
+    },
+    Installing,
+    Restarting,
+    Failed {
+        from: String,
+        failure: String,
+    },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListedComputer {
     pub key: String,
@@ -73,6 +89,7 @@ pub struct ListedComputer {
     pub devices: Vec<rpc::DeviceInWorkspace>,
     /// Who the network lets reach it. None until it says.
     pub network: Option<DirectNetworkMode>,
+    pub update: Option<UpdateState>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -98,6 +115,7 @@ pub struct Computers {
     /// What each connected computer says.
     live: BTreeMap<String, Vec<rpc::WorkspaceEntry>>,
     reports: BTreeMap<String, (Vec<rpc::DeviceInWorkspace>, DirectNetworkMode)>,
+    updates: BTreeMap<String, UpdateState>,
     states: BTreeMap<String, ComputerState>,
     changed: bool,
 }
@@ -201,6 +219,14 @@ impl Computers {
         };
     }
 
+    /// Kept while the computer comes and goes: an update restarts it.
+    pub fn set_update(&mut self, key: &str, update: Option<UpdateState>) {
+        match update {
+            Some(update) => self.updates.insert(key.to_owned(), update),
+            None => self.updates.remove(key),
+        };
+    }
+
     /// The list a connected computer sent.
     pub fn received(&mut self, key: &str, workspaces: &[rpc::WorkspaceEntry]) {
         let Some(known) = self.stored_mut(key) else {
@@ -287,6 +313,7 @@ impl Computers {
                         .get(&key)
                         .map_or_else(Vec::new, |(devices, _)| devices.clone()),
                     network: self.reports.get(&key).map(|(_, network)| *network),
+                    update: self.updates.get(&key).cloned(),
                     key,
                 }
             })

@@ -77,6 +77,7 @@ mod tests {
 
     fn computer(kind: ComputerKind, live: bool, state: Option<ComputerState>) -> ListedComputer {
         ListedComputer {
+            update: None,
             key: "paired:ab".into(),
             kind,
             name: "Studio".into(),

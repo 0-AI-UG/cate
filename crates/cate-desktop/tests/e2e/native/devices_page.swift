@@ -51,7 +51,7 @@ struct DevicesPageProbe {
         if initial == "Trust and open" { try await press(initial, pid: hostPID, until: deadline) }
         // Access starts off: Create Invite turns on Nearby only first.
         try await openShare(hostPID, until: deadline)
-        _ = try await control("Host computer only", pid: hostPID, until: deadline)
+        _ = try await control("Off", pid: hostPID, until: deadline)
         let off = try await paint("Turns on same-network access first", pid: hostPID, until: deadline)
         let createRequiresListener = control("Create Invite", pid: hostPID) == nil
         try await press("Hide Share", pid: hostPID, until: deadline)
@@ -80,13 +80,13 @@ struct DevicesPageProbe {
         defer { stop(guest) }
         let guestPID = guest.processIdentifier
         try await activate(guestPID, until: deadline)
-        try await press("Join Workspace…", pid: guestPID, until: deadline)
+        try await press("Connect to a Computer…", pid: guestPID, until: deadline)
         try set(first, in: try await control("Pairing code", role: kAXTextFieldRole, pid: guestPID, until: deadline))
         try await press("Join workspace", pid: guestPID, until: deadline)
         _ = try await control("Open Workspace…", pid: guestPID, until: deadline)
         try await activate(hostPID, until: deadline)
         let remove = try await control(prefix: "Remove ", pid: hostPID, until: deadline)
-        let deviceList = try await paint("Devices with access", pid: hostPID, until: deadline)
+        let deviceList = try await paint("Devices", pid: hostPID, until: deadline)
         try await press(remove, pid: hostPID)
         _ = try await paint("can no longer open this workspace", pid: hostPID, until: deadline)
         try await press("Cancel", pid: hostPID, until: deadline)
@@ -96,7 +96,7 @@ struct DevicesPageProbe {
         try await activate(hostPID, until: deadline)
         try await press(try await control(prefix: "Remove ", pid: hostPID, until: deadline), pid: hostPID)
         try await press("Remove", pid: hostPID, until: deadline)
-        _ = try await paint("No device has opened this workspace", pid: hostPID, until: deadline)
+        _ = try await paint("No device has connected yet", pid: hostPID, until: deadline)
 
         // New code: the next code is confirmed again, and a pending one ends.
         try await press("New code", pid: hostPID, until: deadline)
@@ -112,7 +112,7 @@ struct DevicesPageProbe {
         _ = try await paint("Expired", pid: hostPID, until: expiry)
         let expiredCopy = control("Copy pairing code", pid: hostPID, enabled: false)
         // Narrower access asks first.
-        try await press("Host computer only", pid: hostPID, until: expiry)
+        try await press("Off", pid: hostPID, until: expiry)
         let narrowing = try await paint("Every paired device disconnects", pid: hostPID, until: expiry)
         try await press("Continue", pid: hostPID, until: expiry)
         _ = try await paint("Turns on same-network access first", pid: hostPID, until: expiry)
@@ -175,17 +175,17 @@ struct DevicesPageProbe {
         return process
     }
 
-    /// Runs File > Share Workspace… (Share has no sidebar button).
+    /// Runs File > Share Computer… (Share has no sidebar button).
     private static func openShare(_ pid: Int32, until deadline: ContinuousClock.Instant) async throws {
         let app = AXUIElementCreateApplication(pid)
         let item: AXUIElement = try await wait(until: min(deadline, clock.now.advanced(by: .seconds(10))),
-                                               "File > Share Workspace… is missing") {
+                                               "File > Share Computer… is missing") {
             guard let raw = attribute(app, kAXMenuBarAttribute), CFGetTypeID(raw) == AXUIElementGetTypeID() else {
                 return nil
             }
             for top in children(raw as! AXUIElement) where attribute(top, kAXTitleAttribute) as? String == "File" {
                 for list in children(top) {
-                    for entry in children(list) where attribute(entry, kAXTitleAttribute) as? String == "Share Workspace…"
+                    for entry in children(list) where attribute(entry, kAXTitleAttribute) as? String == "Share Computer…"
                         && attribute(entry, kAXEnabledAttribute) as? Bool != false {
                         return entry
                     }
@@ -195,7 +195,7 @@ struct DevicesPageProbe {
         }
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
               AXUIElementPerformAction(item, kAXPressAction as CFString) == .success else {
-            throw DevicesProbeError("private desktop did not run Share Workspace…")
+            throw DevicesProbeError("private desktop did not run Share Computer…")
         }
     }
 

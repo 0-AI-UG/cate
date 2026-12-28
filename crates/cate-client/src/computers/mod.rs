@@ -12,6 +12,7 @@ mod warnings;
 
 pub use list::{
     Computers, ComputersFile, ListedComputer, ListedWorkspace, StoredComputer, StoredWorkspace,
+    UpdateState,
 };
 pub use pairing::{NOT_A_PAIRING_CODE, pairing_invitation};
 pub use placement::{

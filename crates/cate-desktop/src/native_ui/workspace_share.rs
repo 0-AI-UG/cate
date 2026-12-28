@@ -59,6 +59,7 @@ impl PartialEq for ShareScope {
 
 /// The devices of the computer that are there now.
 pub(super) struct Here {
+    pub this_computer: bool,
     pub own: String,
     pub others: Vec<String>,
 }
@@ -72,12 +73,12 @@ pub(super) enum Access {
 }
 
 /// What narrower access asks first.
-const LEAVES_ALL: &str = "Every paired device disconnects, this one too if it reaches the workspace that way. Only someone on its machine can turn network access back on. Continue?";
-const LEAVES_DISTANT: &str = "Paired devices that are not on the same network disconnect, this one too if it reaches the workspace that way. Only someone on its machine can turn network access back on. Continue?";
+const LEAVES_ALL: &str = "Every paired device disconnects, this one too if it reaches the computer that way. Only someone on that computer can turn network access back on. Continue?";
+const LEAVES_DISTANT: &str = "Paired devices that are not on the same network disconnect, this one too if it reaches the computer that way. Only someone on that computer can turn network access back on. Continue?";
 
 impl Access {
     const ALL: [(Self, &'static str, &'static str); 3] = [
-        (Self::HostOnly, "Host computer only", ""),
+        (Self::HostOnly, "Off", "no paired devices"),
         (Self::Nearby, "Nearby", "same network"),
         (Self::Anywhere, "Anywhere", "any network"),
     ];
@@ -594,13 +595,7 @@ pub(super) struct ShareLocal {
     scope: ShareScope,
     ticker: Option<Task<()>>,
     qr: Option<(NonZeroU64, Option<Arc<QrCode>>)>,
-    copied: Option<(Copied, Instant)>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Copied {
-    Code,
-    Link,
+    copied: Option<Instant>,
 }
 
 type Send = Arc<dyn Fn(&mut WorkspacesView, ShareIntent, &mut Context<WorkspacesView>)>;
@@ -656,8 +651,7 @@ pub(super) fn render(
     let qr = state.qr.as_ref().and_then(|(_, qr)| qr.clone());
     let copied = state
         .copied
-        .filter(|(_, at)| at.elapsed() < Duration::from_secs(2))
-        .map(|(what, _)| what);
+        .is_some_and(|at| at.elapsed() < Duration::from_secs(2));
     let send: Send = Arc::new(|view, intent, cx| {
         view.request(
             Request::Computer(ComputerIntent::Share { key: None, intent }),
@@ -675,7 +669,7 @@ pub(super) fn render(
             .px_2()
             .pt_1()
             .pb_3()
-            .child(section("Who can join", None, cx))
+            .child(section("Who can connect", None, cx))
             .child(access_rows(screen, &send, cx))
             .children(
                 screen
@@ -740,7 +734,10 @@ pub(super) fn render(
                     .py_1()
                     .text_size(ui_px(11.0))
                     .text_color(theme.text_muted)
-                    .child("Invited devices can read files and run commands as you."),
+                    .child(format!(
+                        "A connected device can open every workspace on {} computer and use it as you.",
+                        if here.this_computer { "this" } else { "that" }
+                    )),
             )
             .child(devices(screen, here, &send, cx))
             .into_any_element(),
@@ -819,7 +816,7 @@ fn access_rows(screen: &ShareScreen, send: &Send, cx: &Context<WorkspacesView>) 
     div()
         .id("share-access")
         .role(Role::Group)
-        .aria_label("Who can join")
+        .aria_label("Who can connect")
         .flex()
         .flex_col()
         .gap_px()
@@ -949,7 +946,7 @@ fn invite_row(screen: &ShareScreen, send: &Send, cx: &Context<WorkspacesView>) -
         .mt_1()
         .aria_expanded(screen.invite)
         .child(bind_button_action(
-            row("share-invite-row", "Invite a device", "", false, cx)
+            row("share-invite-row", "Pair a device", "", false, cx)
                 .selected(screen.invite)
                 .disabled(
                     !(can_invite || screen.invite) || screen.busy || screen.narrowing.is_some(),
@@ -968,40 +965,31 @@ fn invite_row(screen: &ShareScreen, send: &Send, cx: &Context<WorkspacesView>) -
 fn pairing_code(
     screen: &ShareScreen,
     qr: Option<Arc<QrCode>>,
-    copied: Option<Copied>,
+    copied: bool,
     send: &Send,
     cx: &Context<WorkspacesView>,
 ) -> AnyElement {
     let theme = cx.cate().app.clone();
     let shown = screen.code.as_ref();
     let expired = shown.is_some_and(ShownCode::expired);
-    let copy = |what: Copied, shown: &ShownCode| {
-        let done = copied == Some(what);
-        let (id, label, glyph) = match what {
-            Copied::Code => ("share-copy-code", "Copy pairing code", Glyph::Files),
-            Copied::Link => ("share-copy-link", "Copy pairing link", Glyph::ExternalLink),
+    let copy = |shown: &ShownCode| {
+        let text = Zeroizing::new(shown.code.as_str().to_owned());
+        let label = if copied {
+            "Copied"
+        } else {
+            "Copy pairing code"
         };
-        let text = match what {
-            Copied::Code => Zeroizing::new(shown.code.as_str().to_owned()),
-            Copied::Link => shown.link(),
-        };
+        let glyph = if copied { Glyph::Check } else { Glyph::Files };
         bind_button_action(
             design::Tone::Muted
-                .of(
-                    design::icon_button(
-                        id,
-                        if done { Glyph::Check } else { glyph },
-                        if done { "Copied" } else { label },
-                    ),
-                    cx,
-                )
+                .of(design::icon_button("share-copy-code", glyph, label), cx)
                 .xsmall()
                 .disabled(expired),
             cx,
             move |view, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(text.as_str().to_owned()));
                 if let Some(local) = &mut view.share_local {
-                    local.copied = Some((what, Instant::now()));
+                    local.copied = Some(Instant::now());
                 }
                 cx.notify();
             },
@@ -1050,7 +1038,7 @@ fn pairing_code(
                             .text_size(ui_px(TEXT_XS))
                             .text_color(theme.text_secondary)
                             .child(if shown.is_some() {
-                                "Scan with your iPhone camera, or paste the code in Join Workspace on another computer"
+                                "Scan with your iPhone camera, or type the code in Connect to a Computer on another computer"
                             } else {
                                 "Creating a code…"
                             }),
@@ -1079,8 +1067,7 @@ fn pairing_code(
                                 .when(expired, |code| code.line_through())
                                 .child(code),
                         )
-                        .child(copy(Copied::Code, shown))
-                        .child(copy(Copied::Link, shown))
+                        .child(copy(shown))
                 }))
                 .children(screen.error.clone().map(|error| error_line(error, cx))),
         )
@@ -1308,9 +1295,9 @@ fn devices(
                 })
             };
             let consequence = if device.paired {
-                "It can no longer open this workspace until it pairs again."
+                "It can no longer connect until it pairs again with a new code."
             } else {
-                "It is disconnected, and comes back when it opens the workspace again as a user of this machine."
+                "It is disconnected, and comes back when it connects again as a user of the computer."
             };
             list = list.child(
                 div()
@@ -1341,7 +1328,7 @@ fn devices(
     div()
         .flex()
         .flex_col()
-        .child(section("Devices with access", Some(listed.len()), cx))
+        .child(section("Devices", Some(listed.len()), cx))
         .when(access.is_some() && listed.is_empty(), |section| {
             section.child(
                 div()
@@ -1349,7 +1336,7 @@ fn devices(
                     .py_1()
                     .text_size(ui_px(TEXT_XS))
                     .text_color(theme.text_muted)
-                    .child("No device has opened this workspace."),
+                    .child("No device has connected yet."),
             )
         })
         .child(list)

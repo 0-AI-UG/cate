@@ -1,6 +1,7 @@
 use crate::{
     DeviceEnginePins, DocumentTransportError, InstalledEngineVerifier, LocalReconnectSession,
     LocalRuntimeJobs, RuntimeJob, RuntimeJobEvent, RuntimeJobId,
+    computers::Updated,
     local_workspace::{
         LocalWorkspaceStart, check_workspace_stop, installed_runtime_command,
         open_installed_with_selection, overlap, reach_machine, runtime_environment,
@@ -214,7 +215,9 @@ impl LocalWorkspaceHost {
         data: &DataPaths,
         installed: &InstalledEngine,
         declaration: ClientDeclaration,
-    ) -> io::Result<bool> {
+        confirmed: bool,
+        restarting: impl FnOnce(),
+    ) -> io::Result<Updated> {
         let socket = data.machine_socket();
         let startup = self.startup_of(&socket)?;
         let _starting = startup.lock().await;
@@ -229,19 +232,29 @@ impl LocalWorkspaceHost {
                 && runtime_repair_order(&peer, &target) == RuntimeUpdateOrder::Replace
         };
         let build = installed.release().manifest().build.clone();
-        if !replaces || self.refuses(&build) {
+        if !replaces || (!confirmed && self.refuses(&build)) {
             machine.leave().await;
-            return Ok(false);
+            return Ok(Updated::Unchanged);
         }
         let readiness = if compatible {
             Some(machine.call::<rpc::UpdateReadiness>(&()).await?)
         } else {
             machine.try_call::<rpc::RepairReadiness>(&()).await?
         };
-        let Some(readiness) = readiness.filter(|one| one.readiness == rpc::Readiness::Idle) else {
+        let Some(readiness) = readiness else {
             machine.leave().await;
-            return Ok(false);
+            if confirmed {
+                return Err(io::Error::other(
+                    "This computer cannot be updated from here.",
+                ));
+            }
+            return Ok(Updated::Unchanged);
         };
+        let waits = kept_back(&readiness.readiness, compatible, confirmed);
+        if let Some(waits) = waits {
+            machine.leave().await;
+            return Ok(waits);
+        }
         let lease = self
             .verifier
             .verify_for_start(installed)
@@ -263,17 +276,20 @@ impl LocalWorkspaceHost {
         let commit = rpc::UpdateCommit {
             expected_epoch: readiness.epoch,
         };
-        let outcome = if compatible {
-            machine.call::<rpc::CommitIdleUpdate>(&commit).await?
-        } else {
-            match machine.try_call::<rpc::CommitIdleRepair>(&commit).await? {
-                Some(outcome) => outcome,
-                None => return Ok(false),
+        let outcome = match (compatible, confirmed) {
+            (true, false) => Some(machine.call::<rpc::CommitIdleUpdate>(&commit).await?),
+            (true, true) => Some(machine.call::<rpc::CommitConfirmedUpdate>(&commit).await?),
+            (false, false) => machine.try_call::<rpc::CommitIdleRepair>(&commit).await?,
+            (false, true) => {
+                machine
+                    .try_call::<rpc::CommitConfirmedRepair>(&commit)
+                    .await?
             }
         };
-        if outcome != rpc::UpdateOutcome::Committed {
-            return Ok(false);
+        if outcome != Some(rpc::UpdateOutcome::Committed) {
+            return Ok(Updated::Waiting);
         }
+        restarting();
         drop(machine);
         released(&socket, old_socket).await?;
         let stream = connect_or_launch_local(&socket, &mut command, &mut job)
@@ -284,7 +300,38 @@ impl LocalWorkspaceHost {
             .await?
             .leave()
             .await;
-        Ok(true)
+        Ok(Updated::Replaced)
+    }
+
+    /// Starts this computer's daemon, or reaches the one that runs.
+    pub(crate) async fn start_computer(
+        &self,
+        data: &DataPaths,
+        installed: &InstalledEngine,
+        declaration: ClientDeclaration,
+    ) -> io::Result<MachineControl> {
+        let socket = data.machine_socket();
+        let startup = self.startup_of(&socket)?;
+        let _starting = startup.lock().await;
+        let mut job = self.jobs.reserve_endpoint(socket.clone())?;
+        let lease = self
+            .verifier
+            .verify_for_start(installed)
+            .await
+            .map_err(io::Error::other)?;
+        let mut command = lease.detached_machine_command(&data.root)?;
+        runtime_environment(
+            &mut command,
+            self.bonjour_helper.as_deref(),
+            self.browser_passwords_keychain
+                .load(std::sync::atomic::Ordering::Relaxed),
+            (self.shell.lock())
+                .unwrap_or_else(|poison| poison.into_inner())
+                .as_deref(),
+        );
+        let stream = connect_or_launch_local(&socket, &mut command, &mut job).await?;
+        job.check_endpoint(&socket)?;
+        MachineControl::over(stream, declaration).await
     }
 
     pub fn tracked_jobs(&self) -> io::Result<usize> {
@@ -896,5 +943,32 @@ mod tests {
             if stopped.epoch == epoch)
         );
         assert!(startup.pid().unwrap().is_none());
+    }
+}
+
+/// Why a daemon is left as it is; None lets the update replace it.
+fn kept_back(readiness: &rpc::Readiness, compatible: bool, confirmed: bool) -> Option<Updated> {
+    match readiness {
+        rpc::Readiness::Idle => None,
+        rpc::Readiness::Busy => (!confirmed).then_some(Updated::Waiting),
+        // Others keep using a daemon this version still speaks with.
+        rpc::Readiness::Shared if compatible && !confirmed => Some(Updated::Unchanged),
+        rpc::Readiness::Shared => Some(Updated::Waiting),
+    }
+}
+
+#[cfg(test)]
+mod kept_back_tests {
+    use super::*;
+
+    #[test]
+    fn a_daemon_with_work_or_others_is_not_replaced_unasked() {
+        for compatible in [false, true] {
+            for readiness in [rpc::Readiness::Busy, rpc::Readiness::Shared] {
+                assert!(kept_back(&readiness, compatible, false).is_some());
+            }
+            assert_eq!(kept_back(&rpc::Readiness::Idle, compatible, false), None);
+            assert_eq!(kept_back(&rpc::Readiness::Busy, compatible, true), None);
+        }
     }
 }

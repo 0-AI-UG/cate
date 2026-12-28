@@ -205,9 +205,9 @@ fn a_workspace_is_shared_with_anywhere_in_the_share_dialog() {
 
     // Narrower access asks first, and says whom it cuts off.
     app.click("AXButton", "Nearby");
-    app.wait_text_shown("Paired devices that are not on the same network disconnect, this one too if it reaches the workspace that way. Only someone on its machine can turn network access back on. Continue?");
+    app.wait_text_shown("Paired devices that are not on the same network disconnect, this one too if it reaches the computer that way. Only someone on that computer can turn network access back on. Continue?");
     app.click("AXButton", "Cancel");
-    app.click("AXButton", "Host computer only");
+    app.click("AXButton", "Off");
     app.click("AXButton", "Continue");
     app.key("escape");
     app.wait_element("AXButton", "Share this computer");

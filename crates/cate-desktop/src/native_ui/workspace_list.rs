@@ -172,6 +172,7 @@ mod tests {
     fn this(live: bool, rows: &[&str]) -> SidebarComputer {
         SidebarComputer {
             computer: ListedComputer {
+                update: None,
                 key: "this".into(),
                 kind: ComputerKind::This,
                 name: "This computer".into(),

@@ -1483,6 +1483,7 @@ mod tests {
         let history = super::super::workspace_list::WorkspaceHistory {
             sidebar: vec![SidebarComputer {
                 computer: cate_client::ListedComputer {
+                    update: None,
                     key: shared.computer_key(),
                     kind: cate_client::ComputerKind::Paired,
                     name: "studio".into(),

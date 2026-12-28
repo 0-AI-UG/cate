@@ -26,10 +26,10 @@ pub use agent_conversation::{
 pub use computers::{
     ComputerKind, ComputerState, ComputerTarget, Computers, ComputersFile, LeaveVerb,
     ListedComputer, ListedWorkspace, NOT_A_PAIRING_CODE, Overlap, RECONNECT_GRACE, Redial,
-    StoppingWorkspace, StoredComputer, StoredWorkspace, THIS_COMPUTER, computer_of, forget_warning,
-    id_on_computer, lost, overlap_words, paired_key, paired_scope, pairing_invitation,
-    placement_changes_at, reachable, reconnecting, remove_warning, stop_warning, stopping_warning,
-    work_summary, workspace_id_on,
+    StoppingWorkspace, StoredComputer, StoredWorkspace, THIS_COMPUTER, UpdateState, computer_of,
+    forget_warning, id_on_computer, lost, overlap_words, paired_key, paired_scope,
+    pairing_invitation, placement_changes_at, reachable, reconnecting, remove_warning,
+    stop_warning, stopping_warning, work_summary, workspace_id_on,
 };
 mod agent_prompt;
 pub use agent_prompt::AgentPromptConnection;
