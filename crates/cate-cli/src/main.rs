@@ -112,7 +112,11 @@ enum Output {
     AgentTypes(Vec<api::AgentType>),
     AgentSent(api::AgentPromptReceipt),
     Agents(Vec<api::AgentRun>),
-    AgentConversation(cate_protocol::agent_rpc::ConversationPage),
+    /// With the prompts that did not go out yet.
+    AgentConversation(
+        cate_protocol::agent_rpc::ConversationPage,
+        Vec<api::AgentPromptEntry>,
+    ),
     AgentWait(api::AgentWaitReply),
     AgentPrompts(api::AgentPromptList),
     AgentInterrupted,
@@ -228,7 +232,12 @@ impl Output {
             Self::AgentTypes(r) => serde_json::to_string(r),
             Self::AgentSent(r) => serde_json::to_string(r),
             Self::Agents(r) => serde_json::to_string(r),
-            Self::AgentConversation(r) => serde_json::to_string(r),
+            Self::AgentConversation(page, prompts) => {
+                serde_json::to_value(page).and_then(|mut value| {
+                    value["prompts"] = serde_json::to_value(prompts)?;
+                    serde_json::to_string(&value)
+                })
+            }
             Self::AgentWait(r) => serde_json::to_string(r),
             Self::AgentPrompts(r) => serde_json::to_string(r),
             Self::AgentInterrupted => serde_json::to_string(&serde_json::json!({"ok": true})),
@@ -367,7 +376,7 @@ impl Output {
             }
             Self::AgentSent(receipt) => println!("{}", receipt.prompt_id),
             Self::Agents(runs) => agent_runs(runs),
-            Self::AgentConversation(page) => {
+            Self::AgentConversation(page, prompts) => {
                 use cate_protocol::agent_rpc::ConversationRole;
                 println!(
                     "{}\t{}",
@@ -389,6 +398,21 @@ impl Output {
                         println!("(message truncated)");
                     }
                 }
+                for entry in prompts {
+                    println!(
+                        "\n[prompt {} {}]\n{}",
+                        prompt_state(entry.state),
+                        entry.prompt_id,
+                        entry
+                            .prompt
+                            .chars()
+                            .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+                            .collect::<String>()
+                    );
+                    if let Some(error) = &entry.error {
+                        println!("({error})");
+                    }
+                }
             }
             Self::AgentWait(reply) => {
                 agent_runs(&reply.agents);
@@ -397,23 +421,19 @@ impl Output {
                 }
             }
             Self::AgentPrompts(queue) => {
-                use cate_protocol::agent_rpc::PromptState;
                 if queue.prompts.is_empty() {
                     println!("No pending prompts");
                 }
                 for entry in &queue.prompts {
-                    let state = match entry.state {
-                        PromptState::Queued => "queued",
-                        PromptState::Sending => "sending",
-                        PromptState::AwaitingConsumption => "awaiting consumption",
-                        PromptState::Failed => "failed",
-                    };
                     println!(
                         "{}\t{}\t{}",
                         entry.prompt_id,
-                        state,
+                        prompt_state(entry.state),
                         entry.prompt.escape_debug()
                     );
+                    if let Some(error) = &entry.error {
+                        println!("({error})");
+                    }
                 }
             }
             Self::AgentWithdrawn(entry) => println!("{}", entry.prompt),
@@ -717,6 +737,16 @@ impl Output {
         }
     }
 }
+fn prompt_state(state: cate_protocol::agent_rpc::PromptState) -> &'static str {
+    use cate_protocol::agent_rpc::PromptState;
+    match state {
+        PromptState::Queued => "queued",
+        PromptState::Sending => "sending",
+        PromptState::AwaitingConsumption => "awaiting consumption",
+        PromptState::Failed => "failed",
+    }
+}
+
 fn json_arg() -> Arg {
     Arg::new("json")
         .long("json")
@@ -2726,7 +2756,13 @@ mod native {
                             &mut read, &mut write, &mut next, &request,
                         )
                         .await?;
-                        Ok(Output::AgentConversation(page))
+                        // Without them the conversation is still worth reading.
+                        let prompts = call::<api::ListAgentPrompts>(
+                            &mut read, &mut write, &mut next, &request,
+                        )
+                        .await
+                        .map_or_else(|_| Vec::new(), |queue| queue.prompts);
+                        Ok(Output::AgentConversation(page, prompts))
                     }
                     Input::AgentWait(request) => {
                         let reply =

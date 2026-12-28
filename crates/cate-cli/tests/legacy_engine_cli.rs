@@ -1555,11 +1555,13 @@ mod caller {
                     prompt_id: "fixture-epoch:1:1".parse().unwrap(),
                     prompt: "Add a test".into(),
                     state: PromptState::Failed,
+                    error: None,
                 },
                 AgentPromptEntry {
                     prompt_id: "fixture-epoch:1:2".parse().unwrap(),
                     prompt: "Then docs".into(),
                     state: PromptState::Queued,
+                    error: None,
                 },
             ],
         };

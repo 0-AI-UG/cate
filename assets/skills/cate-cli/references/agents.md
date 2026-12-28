@@ -69,7 +69,8 @@ live agent) and `--wait-timeout` from 5000 to 60000 ms, and exits 1 when that
 passed: a long task needs several calls.
 
 `read` prints the conversation's user and assistant messages, from the agent
-CLI's own session store. Before the agent has reported a session, look with
+CLI's own session store, then the prompts that did not go out yet. Before the
+agent has reported a session it fails with `no-agent-session`: look with
 `cate terminal read`.
 
 `cate agent prompts <panel-id>` lists the prompts that did not go out yet, each
@@ -83,7 +84,7 @@ An agent that needs a person says why as its STATE in `list` (`blocked` with
 `cate terminal read --panel <id>`, and tell the person. Prompts it can still
 take stay queued.
 
-A prompt is `failed` when it was typed but no turn
+A prompt is `failed` (`agent-prompt-not-taken`) when it was typed but no turn
 started, usually because a dialog took the Enter. Its text may still be in the
 agent's input, so everything behind it waits. Tell the person; withdraw it
 only once its text is out of the input.

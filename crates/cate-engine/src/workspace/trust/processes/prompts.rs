@@ -823,8 +823,12 @@ fn prompt_entry(resource: &api::TerminalResource, prompt: &QueuedPrompt) -> api:
         prompt_id: prompt_id(resource, prompt.id),
         prompt: prompt.text.clone(),
         state: prompt.state,
+        error: (prompt.state == PromptState::Failed).then(|| PROMPT_NOT_TAKEN.into()),
     }
 }
+
+const PROMPT_NOT_TAKEN: &str = "agent-prompt-not-taken: the agent started no turn; it may be showing \
+     a dialog. Check its screen with cate terminal read";
 
 impl TrustHandle {
     pub(crate) fn agent_changes(&self) -> watch::Receiver<()> {

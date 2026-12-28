@@ -1747,7 +1747,16 @@ impl TrustHandle {
                 observed.clone(),
                 binding,
                 api::AGENT_READ,
-                |entry, target| shown_plan(entry, target),
+                |entry, target| {
+                    shown_plan(entry, target).map_err(|cause| match cause.code {
+                        Code::Gone => error(
+                            Code::Gone,
+                            "no-agent-session: the agent has not reported its conversation yet; \
+                             look with cate terminal read",
+                        ),
+                        _ => cause,
+                    })
+                },
             )
             .await?;
         let (messages, older) = self.read_conversation(initial.clone(), None).await?;
