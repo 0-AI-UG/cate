@@ -172,6 +172,40 @@ impl Open {
         new: NewPanel,
         placement: Option<Placement>,
     ) -> Option<String> {
+        let (operations, id) = self.planned(new, placement)?;
+        self.submit(operations).await.then_some(id)
+    }
+
+    /// The terminal panel an agent starts in, titled after its prompt.
+    pub(super) fn agent_terminal(
+        &self,
+        prompt: &str,
+        placement: Option<Placement>,
+    ) -> Option<(Vec<Operation>, String)> {
+        let title: String = prompt
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .chars()
+            .take(54)
+            .collect();
+        let new = NewPanel {
+            kind: PanelKind::Terminal,
+            fields: Default::default(),
+            title: Some(title).filter(|title| !title.is_empty()),
+            worktree: None,
+            from: None,
+            at: None,
+        };
+        self.planned(new, placement)
+    }
+
+    /// What makes `new` at `placement`, and its ID.
+    fn planned(
+        &self,
+        new: NewPanel,
+        placement: Option<Placement>,
+    ) -> Option<(Vec<Operation>, String)> {
         let kind = new.kind;
         let definition = kind.definition();
         let ids = NewPanelIds::new(definition, nonce()?);
@@ -204,7 +238,7 @@ impl Open {
         };
         operations.push(create);
         operations.extend(after);
-        self.submit(operations).await.then_some(id)
+        Some((operations, id))
     }
 
     pub(super) async fn submit(&self, operations: Vec<Operation>) -> bool {

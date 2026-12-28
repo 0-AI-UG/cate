@@ -41,7 +41,9 @@ struct ChatScrollFixture: View {
                         TextField("Mock reply", text: Bindable(input).text)
                             .textFieldStyle(.roundedBorder).padding(.horizontal)
                     }
-                    .background(.bar)
+                    .padding(.vertical, 8)
+                    .glassEffect(.regular, in: .rect(cornerRadius: 28))
+                    .padding(.horizontal, 12)
                 }
                 .task {
                     conversation.loadFixturePage = {
@@ -55,8 +57,78 @@ struct ChatScrollFixture: View {
                     // Exercise history arriving after the initially empty view.
                     try? await Task.sleep(for: .milliseconds(400))
                     conversation.showFixturePage(start: start)
+                    if ProcessInfo.processInfo.arguments.contains("--chat-perf") { await ChatPerfProbe().run(conversation) }
                 }
         }
+    }
+}
+
+/// Scrolls the fixture through a whole chat and streams a reply, counting
+/// frames that came late. Launch with --chat-scroll-fixture --chat-perf.
+@MainActor
+final class ChatPerfProbe: NSObject {
+    private var link: CADisplayLink?
+    private var last: CFTimeInterval = 0
+    private var frames = 0
+    private var late: [Int] = []
+    /// The main thread's own time per frame: a busy machine does not change it.
+    private var work: [Double] = []
+    private var worked = 0.0
+    private var step: (() -> Void)?
+
+    func run(_ conversation: AgentConversation) async {
+        conversation.showFixturePage(start: 0)
+        try? await Task.sleep(for: .seconds(4))
+        guard let list = Self.list(in: UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first) else { print("CHAT_PERF no list"); return }
+        let link = CADisplayLink(target: self, selector: #selector(tick))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+        link.add(to: .main, forMode: .common)
+        self.link = link
+        for (name, by) in [("up", -25.0), ("down", 25.0), ("up again", -25.0)] {
+            step = {
+                let end = list.contentSize.height - list.bounds.height + list.contentInset.bottom
+                list.contentOffset.y = min(end, max(-list.contentInset.top, list.contentOffset.y + by))
+            }
+            await measure("scroll \(name) height=\(Int(list.contentSize.height))", seconds: 5)
+        }
+        step = nil
+        for chunk in 0..<16 {
+            conversation.appendFixtureReply(chunk: chunk)
+            if chunk == 0 { reset() }
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+        report("stream")
+        link.invalidate()
+    }
+
+    private func reset() { frames = 0; late = []; work = []; last = 0 }
+    private func measure(_ name: String, seconds: Double) async {
+        reset()
+        try? await Task.sleep(for: .seconds(seconds))
+        report(name)
+    }
+    private func report(_ name: String) {
+        print("CHAT_PERF \(name): frames=\(frames) late=\(late.count) worst=\(late.max() ?? 0)ms sum=\(late.reduce(0, +))ms work=\(Int(work.reduce(0, +)))ms over8ms=\(work.count { $0 > 8 }) worstWork=\(Int(work.max() ?? 0))ms")
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        let now = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1_000_000
+        if last > 0 {
+            work.append(now - worked)
+            frames += 1
+            let ms = (link.timestamp - last) * 1000
+            // One frame, at whatever rate the display runs, and half another.
+            if ms > 1_500 * (link.targetTimestamp - link.timestamp) { late.append(Int(ms)) }
+        }
+        last = link.timestamp
+        worked = now
+        step?()
+    }
+
+    private static func list(in view: UIView?) -> UICollectionView? {
+        guard let view else { return nil }
+        if let list = view as? UICollectionView { return list }
+        return view.subviews.lazy.compactMap { Self.list(in: $0) }.first
     }
 }
 

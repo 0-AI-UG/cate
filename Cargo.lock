@@ -850,8 +850,10 @@ dependencies = [
  "cate-protocol",
  "cate-test-support",
  "cate-transport",
+ "jiff",
  "serde",
  "serde_json",
+ "sha2",
  "tokio",
  "url",
 ]

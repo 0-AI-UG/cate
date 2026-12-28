@@ -29,6 +29,35 @@ final class ChatScrollingUITests: XCTestCase {
     }
 
     @MainActor
+    func testOpeningStepsLeavesTheirRowInPlaceAndClosingComesBack() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--chat-scroll-fixture", "--chat-media-fixture"]
+        app.launch()
+        let steps = app.buttons.matching(NSPredicate(format: "label CONTAINS '13 steps'")).firstMatch
+        XCTAssertTrue(steps.waitForExistence(timeout: 15))
+        let reply = app.staticTexts["The header overlaps the list."]
+        XCTAssertTrue(reply.waitForExistence(timeout: 5))
+        // Folded, what still runs shows, and the last line says what works on.
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Start the dev server' AND value == 'running'")).firstMatch.exists)
+        XCTAssertTrue(app.staticTexts["1 agent and 1 command running in background"].waitForExistence(timeout: 5))
+        let row = steps.frame.minY
+        let below = reply.frame.minY
+        steps.tap()
+        let first = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Check part 1,' OR label CONTAINS 'npm run check-1'")).firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        XCTAssertEqual(steps.frame.minY, row, accuracy: 1, "Opening the steps moved their row")
+        // A step opens to its whole command and what came of it.
+        first.tap()
+        XCTAssertTrue(app.staticTexts["npm run check-1\nnpm run lint"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["All good"].exists)
+        steps.tap()
+        expectation(for: NSPredicate { _, _ in abs(reply.frame.minY - below) <= 1 }, evaluatedWith: nil)
+        waitForExpectations(timeout: 5)
+        XCTAssertEqual(steps.frame.minY, row, accuracy: 1, "Closing the steps moved their row")
+    }
+
+    @MainActor
     func testKeyboardKeepsNewestMessageVisible() {
         continueAfterFailure = false
         let app = XCUIApplication()

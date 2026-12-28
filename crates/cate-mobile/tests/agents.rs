@@ -4,6 +4,13 @@
 
 mod common;
 
+use cate_model::{
+    AgentProvider, Batch, Operation, Panel, PanelId, PanelKind, PlacementTarget, WindowId,
+};
+use cate_protocol::{
+    agent_rpc::{Start, StartRequest},
+    terminal_rpc::LaunchPalette,
+};
 use common::{Computer, Desk, Phone, Service, paired};
 use serde_json::{Value, json};
 use std::{fs, path::Path};
@@ -140,4 +147,95 @@ fn an_agent_that_waits_is_a_thread_with_what_it_asked_and_a_notification() {
     assert_eq!(agent(&phone)["attention"], Value::Null);
     phone.until("its thread", |phone| phone.state["threads"][0].is_object());
     step(&folder, "retire");
+}
+
+/// Stays until the computer stops.
+const IDLE_AGENT: &str = "exec /bin/sleep 600";
+
+#[test]
+fn a_started_agent_whose_prompt_fails_keeps_its_worktree_and_is_not_started_again() {
+    let service = Service::start();
+    let mut computer = Computer::with_agent(&service, IDLE_AGENT);
+    // A new worktree needs the Git of a login shell.
+    std::fs::create_dir(computer.root().join("shell-home")).unwrap();
+    computer.stop_daemon();
+    computer.start_daemon();
+    let added = computer.add("app");
+    let folder = computer.root().join("app");
+    for args in [
+        &["init", "-q"][..],
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "first",
+        ],
+    ] {
+        let status = std::process::Command::new("git")
+            .args(args)
+            .current_dir(&folder)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+    let mut phone = paired(&computer);
+    phone.until("the workspace", |phone| !workspace(phone).is_null());
+    let id = workspace(&phone)["id"].as_str().unwrap().to_owned();
+    phone
+        .call("workspaces.open", json!({ "workspaceId": id }))
+        .unwrap();
+    phone.until("the question of trust", |phone| {
+        !phone.state["trustPrompt"].is_null()
+    });
+    phone
+        .call("workspaces.answerTrust", json!({ "trusted": true }))
+        .unwrap();
+    phone.until("the open workspace", |phone| {
+        phone.state["trustPrompt"].is_null()
+    });
+
+    let mut desk = Desk::join(computer.socket(), &added);
+    let panel = PanelId::new("started").unwrap();
+    let request = StartRequest {
+        provider: AgentProvider::OpenCode,
+        prompt: "go".into(),
+        files: vec![folder.join("missing.png").to_str().unwrap().to_owned()],
+        new_worktree: Some("agent-go".into()),
+        palette: LaunchPalette {
+            ansi: [[10, 20, 30]; 16],
+            foreground: [232, 232, 232],
+            background: [23, 23, 23],
+            cursor: [222, 222, 222],
+        },
+        placement: Batch {
+            operations: vec![Operation::CreatePanel {
+                id: panel.clone(),
+                panel: Panel {
+                    kind: PanelKind::Terminal,
+                    title: "go".into(),
+                    canvas: None,
+                    worktree: None,
+                    fields: Default::default(),
+                },
+                target: PlacementTarget::window(WindowId::main()),
+            }],
+            discard: Default::default(),
+        },
+    };
+    let failed = desk.try_call::<Start>(&request).unwrap_err();
+    assert!(failed.message.contains("without its prompt"), "{failed:?}");
+    let kept = desk.document();
+    let worktree = kept.panels[&panel].worktree.clone().unwrap();
+    assert!(Path::new(&kept.worktrees[&worktree].path).is_dir());
+
+    assert_eq!(desk.call::<Start>(&request), panel);
+    let after = desk.document();
+    assert_eq!(after.worktrees.len(), kept.worktrees.len());
+    assert_eq!(after.panels.len(), kept.panels.len());
 }

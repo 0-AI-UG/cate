@@ -317,6 +317,13 @@ pub(super) async fn follow(
                         wire.push(Source::Asked, Message::Request { id, method, params });
                     }
                 }
+                Some(Command::Abandoned) => asked.retain(|id, done| {
+                    let gone = done.is_closed();
+                    if gone {
+                        wire.push(Source::Asked, Message::Cancel { id: *id });
+                    }
+                    !gone
+                }),
                 Some(Command::Resources { done }) => {
                     let _ = done.send((session.resources.clone(), lifetime.subscribe()));
                 }

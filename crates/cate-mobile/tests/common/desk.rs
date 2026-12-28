@@ -41,11 +41,14 @@ const CALLS: u64 = 1 << 32;
 impl Desk {
     /// Joins workspace `id` of the daemon listening at `socket`.
     pub fn join(socket: PathBuf, id: &str) -> Self {
+        Self::over(LocalAddress::workspace_of_machine(socket, id.to_owned()))
+    }
+
+    fn over(address: LocalAddress) -> Self {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .unwrap();
-        let address = LocalAddress::workspace_of_machine(socket, id.to_owned());
         let (read, write) = runtime.block_on(async {
             NegotiatedConnection::connect_client(
                 address.connect().await.unwrap(),
@@ -69,6 +72,14 @@ impl Desk {
     }
 
     pub fn call<M: RpcMethod>(&mut self, params: &M::Params) -> M::Output {
+        self.try_call::<M>(params)
+            .unwrap_or_else(|error| panic!("{}: {error:?}", M::SPEC.name))
+    }
+
+    pub fn try_call<M: RpcMethod>(
+        &mut self,
+        params: &M::Params,
+    ) -> Result<M::Output, cate_protocol::RpcError> {
         let id = self.next;
         self.next += 1;
         let request = Frame::Control(M::request(id, params).unwrap());
@@ -94,9 +105,17 @@ impl Desk {
             .unwrap()
         });
         match reply {
-            Reply::Ok(value) => M::decode_output(value).unwrap(),
-            Reply::Error(error) => panic!("{}: {error:?}", M::SPEC.name),
+            Reply::Ok(value) => Ok(M::decode_output(value).unwrap()),
+            Reply::Error(error) => Err(error),
         }
+    }
+
+    /// The document as the daemon holds it now, read over a connection of its
+    /// own.
+    pub fn document(&mut self) -> cate_model::Document {
+        let mut now = Self::over(self.address.clone());
+        now.follow();
+        now.document.projection().unwrap().visible().clone()
     }
 
     pub fn apply(&mut self, operations: Vec<Operation>) {

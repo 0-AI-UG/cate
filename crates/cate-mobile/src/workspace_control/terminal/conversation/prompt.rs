@@ -399,6 +399,7 @@ mod tests {
                     _ => PromptState::Queued,
                 },
                 files: 0,
+                paths: Vec::new(),
             })
             .collect();
         read_queue(&mut prompt, &queue);
@@ -456,6 +457,7 @@ mod tests {
             text: format!("Prompt {index}"),
             state,
             files: 1,
+            paths: Vec::new(),
         })
         .collect();
         read_queue(&mut prompt, &queue);
@@ -608,6 +610,7 @@ mod tests {
             text: text.into(),
             state: PromptState::Queued,
             files: 0,
+            paths: Vec::new(),
         });
         prompt.receive(
             Message::Response {

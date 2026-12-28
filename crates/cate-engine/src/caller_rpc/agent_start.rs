@@ -12,8 +12,8 @@ use cate_model::{
     canvas::{new_node_spot, nudge_to_free},
 };
 use cate_protocol::{
-    DocumentCommandError as CommandError, RpcError, RpcErrorCode as Code, external_api as api,
-    terminal_rpc as rpc,
+    DocumentCommandError as CommandError, RpcError, RpcErrorCode as Code, agent_rpc as agent,
+    external_api as api, terminal_rpc as rpc,
 };
 use std::{borrow::Cow, collections::BTreeMap};
 
@@ -52,21 +52,7 @@ impl CallerService {
             .sessions
             .as_ref()
             .ok_or_else(|| error(Code::Gone, "terminals are unavailable"))?;
-        let found = sessions
-            .agent_providers_after_login()
-            .await
-            .map_err(session_error)?;
-        // One is ready when it is on and in use: installed, or set up here.
-        let configured = self.configured_agents(None).await?;
-        Ok(AgentProvider::ALL
-            .into_iter()
-            .map(|agent_id| api::AgentType {
-                agent_id,
-                display_name: agent_id.definition().display_name.into(),
-                ready: self.trust.hooks_on(agent_id)
-                    && (found.contains(&agent_id) || configured.contains(&agent_id)),
-            })
-            .collect())
+        agent_types(&self.trust, sessions).await
     }
 
     async fn configured_agents(
@@ -358,6 +344,234 @@ struct Viewport {
     size: cate_protocol::terminal_screen::Size,
     history_lines: u16,
     palette: rpc::LaunchPalette,
+}
+
+/// The agent CLIs and whether each can start in this workspace.
+pub(crate) async fn agent_types(
+    trust: &crate::TrustHandle,
+    sessions: &crate::TerminalSessions,
+) -> Result<Vec<api::AgentType>, RpcError> {
+    let found = sessions
+        .agent_providers_after_login()
+        .await
+        .map_err(session_error)?;
+    // One is ready when it is on and in use: installed, or set up here.
+    let configured = trust
+        .configured_agents(None)
+        .await
+        .map_err(|_| error(Code::Gone, "the checkout is unavailable"))?;
+    Ok(AgentProvider::ALL
+        .into_iter()
+        .map(|agent_id| api::AgentType {
+            agent_id,
+            display_name: agent_id.definition().display_name.into(),
+            ready: trust.hooks_on(agent_id)
+                && (found.contains(&agent_id) || configured.contains(&agent_id)),
+        })
+        .collect())
+}
+
+/// Starts an agent on its prompt in the terminal panel a client places. A
+/// refused start leaves no worktree behind.
+pub(crate) async fn start_agent_for_client(
+    trust: &crate::TrustHandle,
+    document: &crate::DocumentHandle,
+    sessions: &crate::TerminalSessions,
+    request: agent::StartRequest,
+) -> Result<PanelId, RpcError> {
+    let invalid_start = || error(Code::InvalidRequest, "invalid agent start");
+    if !request.valid() {
+        return Err(invalid_start());
+    }
+    let mut created = None;
+    for operation in &request.placement.operations {
+        if let Operation::CreatePanel { id, panel, .. } = operation
+            && (panel.kind != PanelKind::Terminal || created.replace(id.clone()).is_some())
+        {
+            return Err(invalid_start());
+        }
+    }
+    let id = created.ok_or_else(invalid_start)?;
+    // Nothing runs from a workspace the person does not trust.
+    if !trust.current().trusted {
+        return Err(error(Code::Unauthorized, "the workspace is not trusted"));
+    }
+    let gone = || error(Code::Gone, "the workspace document is unavailable");
+    let before = document.snapshot().await.map_err(|_| gone())?;
+    // Asked again after a lost answer: the agent's panel is there already,
+    // and nothing more is made.
+    if before.document.panels.contains_key(&id) {
+        return Ok(id);
+    }
+    let agent_id = request.provider;
+    let found = sessions
+        .agent_providers_after_login()
+        .await
+        .map_err(session_error)?;
+    if !trust.hooks_on(agent_id) {
+        return Err(off(agent_id));
+    }
+    if !found.contains(&agent_id) {
+        return Err(error(Code::Gone, "that agent CLI is not installed here"));
+    }
+    let worktree = match &request.new_worktree {
+        Some(name) => Some(
+            crate::repository::start_agent_worktree(trust, document, sessions, name.clone())
+                .await?,
+        ),
+        None => None,
+    };
+    let started =
+        launch_for_client(document, sessions, &request, id, worktree.clone(), trust).await;
+    match started {
+        Ok(id) => Ok(id),
+        // Something may run there: it stays.
+        Err(Unstarted::Unclear(cause)) => Err(cause),
+        Err(Unstarted::Nothing(cause)) => {
+            // Only one this call made.
+            if let Some(worktree) =
+                worktree.filter(|made| !before.document.worktrees.contains_key(made))
+                && let Err(kept) =
+                    crate::repository::discard_agent_worktree(trust, document, sessions, worktree)
+                        .await
+            {
+                eprintln!(
+                    "The worktree of an agent that did not start was kept: {}",
+                    kept.message
+                );
+            }
+            Err(cause)
+        }
+    }
+}
+
+/// Why a client's start failed.
+enum Unstarted {
+    /// No terminal was started.
+    Nothing(RpcError),
+    /// The agent runs, or may run.
+    Unclear(RpcError),
+}
+
+async fn launch_for_client(
+    document: &crate::DocumentHandle,
+    sessions: &crate::TerminalSessions,
+    request: &agent::StartRequest,
+    id: PanelId,
+    worktree: Option<WorktreeId>,
+    trust: &crate::TrustHandle,
+) -> Result<PanelId, Unstarted> {
+    use Unstarted::{Nothing, Unclear};
+    let agent_id = request.provider;
+    let mut operations = request.placement.operations.clone();
+    let new = id.clone();
+    let created = document
+        .create_agent_panel(Box::new(move |document, _| {
+            if document.panels.contains_key(&new) {
+                return Err(invalid("the new panel ID is taken"));
+            }
+            for operation in &mut operations {
+                if let Operation::CreatePanel { id, panel, .. } = operation {
+                    panel.title = document.unique_title(&panel.title, id);
+                    if let Some(worktree) = &worktree {
+                        panel.worktree = Some(worktree.clone());
+                    }
+                }
+            }
+            Ok((new, operations))
+        }))
+        .await;
+    let gone = || error(Code::Gone, "the workspace document is unavailable");
+    let created = match created {
+        Ok(created) => created,
+        Err(CommandError::InvalidBatch(message)) => {
+            return Err(Nothing(RpcError {
+                code: Code::Conflict,
+                message,
+            }));
+        }
+        Err(_) => {
+            let absent = document
+                .snapshot()
+                .await
+                .is_ok_and(|now| !now.document.panels.contains_key(&id));
+            return Err(if absent {
+                Nothing(gone())
+            } else {
+                Unclear(gone())
+            });
+        }
+    };
+    let session = sessions.snapshot().ok().and_then(|sessions| {
+        sessions
+            .into_iter()
+            .find(|session| session.id.panel == created)
+            .map(|session| session.id)
+    });
+    let Some(session) = session else {
+        sessions.release_agent_reservation(&created);
+        return Err(Nothing(error(
+            Code::Gone,
+            "the agent terminal is unavailable",
+        )));
+    };
+    let prompt = request
+        .files
+        .is_empty()
+        .then(|| request.prompt.trim().to_owned());
+    let launched = sessions
+        .launch_configured_agent(rpc::AgentLaunchRequest {
+            provider: agent_id,
+            prompt,
+            terminal: rpc::ShellLaunchRequest {
+                session: session.clone(),
+                operation: 1,
+                size: cate_protocol::terminal_screen::Size {
+                    rows: 24,
+                    cols: 80,
+                    pixel_width: 0,
+                    pixel_height: 0,
+                },
+                history_lines: 256,
+                palette: request.palette.clone(),
+            },
+            setup: None,
+        })
+        .await;
+    // Either way the panel is an ordinary terminal from here on.
+    sessions.release_agent_reservation(&created);
+    let terminal = match launched
+        .map_err(|cause| Unclear(session_error(cause)))?
+        .outcome
+    {
+        rpc::LaunchOutcome::Started { terminal } => terminal,
+        rpc::LaunchOutcome::Rejected {
+            reason: rpc::LaunchRejection::AgentHooksOff,
+        } => return Err(Nothing(off(agent_id))),
+        rpc::LaunchOutcome::Rejected { .. } => {
+            return Err(Nothing(error(Code::Conflict, "the agent could not start")));
+        }
+    };
+    // Files are queued for it once it runs; the queue holds the prompt.
+    if !request.files.is_empty() {
+        trust
+            .change_terminal_prompt(agent::TerminalPromptChange {
+                terminal: cate_protocol::external_api::TerminalResource { session, terminal },
+                expected_revision: 0,
+                action: agent::PromptAction::EnqueueWithFiles {
+                    text: request.prompt.trim().to_owned(),
+                    files: request.files.clone(),
+                },
+            })
+            .await
+            .map_err(|cause| {
+                Unclear(RpcError {
+                    code: cause.code,
+                    message: format!("The agent started without its prompt: {}", cause.message),
+                })
+            })?;
+    }
+    Ok(created)
 }
 
 /// Refuse a terminal that starts, or that runs an agent or a program.

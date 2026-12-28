@@ -1,0 +1,388 @@
+//! An agent chat as the app shows it (Electron's `chatTimeline.ts` and
+//! `agentStepGroups`): one list of items with ids that stay while the
+//! conversation grows, whether a turn is open, and the prompts on their way.
+
+use cate_model::{AgentStatus, AgentStep, AgentWork};
+use cate_protocol::agent_rpc::{ConversationMessage, ConversationRole, PromptState, QueuedPrompt};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+
+/// How coarsely a CLI's store may date a prompt, in seconds.
+const STORE_PRECISION: i64 = 60;
+const NOT_TAKEN: &str = "The agent did not take it. It may still be in its terminal's input.";
+
+/// What the runtime says of one agent right now.
+#[derive(Default)]
+pub(super) struct Conversation {
+    /// None while the panel hosts no agent.
+    pub(super) status: Option<AgentStatus>,
+    /// What it asks while it waits for the person's answer.
+    pub(super) asking: Option<String>,
+    /// The number of `messages[0]`.
+    pub(super) start: u64,
+    /// The runtime left earlier messages out.
+    pub(super) earlier: bool,
+    pub(super) messages: Vec<ConversationMessage>,
+    pub(super) steps: Vec<AgentStep>,
+    pub(super) steps_since: Option<String>,
+    pub(super) activity: Option<AgentWork>,
+    pub(super) prompts: Vec<QueuedPrompt>,
+}
+
+/// What `MobileChat` holds beside the items.
+pub(super) struct Chat {
+    pub(super) head: Value,
+    pub(super) items: Vec<Value>,
+}
+
+struct Held {
+    id: u64,
+    text: String,
+    from: u64,
+}
+
+/// Keeps what is on screen steady while the agent's state and its messages
+/// arrive at their own pace.
+#[derive(Default)]
+pub(super) struct Timeline {
+    /// A new agent's first prompt, on its way with the agent.
+    first: Option<String>,
+    /// The number of messages before which each step shows.
+    anchors: BTreeMap<String, u64>,
+    held: Option<Held>,
+}
+
+fn seconds(at: Option<&str>) -> Option<i64> {
+    let time: jiff::Timestamp = at?.parse().ok()?;
+    Some(time.as_second())
+}
+
+/// A step under its message: before which, and none for a ghost.
+struct Group<'a> {
+    before: u64,
+    steps: Vec<(String, &'a AgentStep)>,
+    ghost: bool,
+}
+
+/// Where a chat shows its steps: each under the turn it ran in, between the
+/// replies it came between; an answered turn from before the runtime kept
+/// steps shows a ghost.
+fn step_groups(conversation: &Conversation) -> Vec<Group<'_>> {
+    let Conversation {
+        messages, start, ..
+    } = conversation;
+    let time = |message: &ConversationMessage| seconds(message.timestamp.as_deref());
+    // (index into messages or -1, the turn's time, a ghost's own time)
+    let mut turns: Vec<(isize, i64, Option<i64>)> = Vec::new();
+    let mut last = i64::MIN;
+    if conversation.earlier
+        && let Some(first) = messages.first()
+        && first.role == ConversationRole::Assistant
+    {
+        turns.push((-1, last, Some(time(first).unwrap_or(i64::MAX))));
+    }
+    for (index, message) in messages.iter().enumerate() {
+        if message.role == ConversationRole::User {
+            last = last.max(time(message).unwrap_or(last));
+            turns.push((index as isize, last, None));
+        }
+    }
+    if turns.is_empty() {
+        turns.push((-1, i64::MIN, Some(i64::MAX)));
+    }
+    let mut steps_of: Vec<Vec<(String, &AgentStep)>> = turns.iter().map(|_| Vec::new()).collect();
+    let mut same: BTreeMap<&str, u32> = BTreeMap::new();
+    for step in &conversation.steps {
+        let number = same.entry(&step.at).or_default();
+        *number += 1;
+        let Some(at) = seconds(Some(&step.at)) else {
+            continue;
+        };
+        if let Some(turn) = turns.iter().rposition(|turn| turn.1 <= at) {
+            steps_of[turn].push((format!("{}-{number}", step.at), step));
+        }
+    }
+    let since = seconds(conversation.steps_since.as_deref()).unwrap_or(i64::MIN);
+    let mut groups: Vec<Group<'_>> = Vec::new();
+    for (i, steps) in steps_of.into_iter().enumerate() {
+        let turn = turns[i];
+        let end = turns
+            .get(i + 1)
+            .map_or(messages.len(), |next| next.0.max(0) as usize);
+        let running = i + 1 == turns.len() && conversation.status == Some(AgentStatus::Running);
+        let after = (turn.0 + 1) as usize;
+        let reply = (after..end)
+            .rev()
+            .find(|&index| messages[index].role == ConversationRole::Assistant);
+        let fallback = match reply {
+            Some(reply) if !running => reply,
+            _ => end,
+        };
+        if steps.is_empty() {
+            if !running
+                && reply.is_some()
+                && turn.2.unwrap_or(turn.1) < since.saturating_sub(STORE_PRECISION)
+            {
+                groups.push(Group {
+                    before: start + fallback as u64,
+                    steps: Vec::new(),
+                    ghost: true,
+                });
+            }
+            continue;
+        }
+        for (key, step) in steps {
+            let at = seconds(Some(&step.at)).unwrap_or(i64::MAX);
+            let before = (after..end)
+                .find(|&index| {
+                    messages[index].role == ConversationRole::Assistant
+                        && time(&messages[index]).is_some_and(|reply| reply > at)
+                })
+                .unwrap_or(fallback);
+            let before = start + before as u64;
+            match groups.last_mut() {
+                Some(group) if group.before == before && !group.ghost => {
+                    group.steps.push((key, step));
+                }
+                _ => groups.push(Group {
+                    before,
+                    steps: vec![(key, step)],
+                    ghost: false,
+                }),
+            }
+        }
+    }
+    groups
+}
+
+fn step_value(key: &str, step: &AgentStep) -> Value {
+    let mut value = json!({
+        "id": key,
+        "state": if step.failed { "failed" } else { "done" },
+        "tool": step.tool,
+        "at": step.at,
+    });
+    if let Some(subject) = &step.subject {
+        value["subject"] = json!(subject);
+    }
+    value
+}
+
+/// What the chat's last line says.
+fn now(conversation: &Conversation, turn: Option<&str>) -> Option<Value> {
+    let line = |kind: &str, text: String| Some(json!({ "kind": kind, "text": text }));
+    let activity = conversation.activity.as_ref();
+    match turn {
+        Some("starting") => line("starting", "Starting".into()),
+        Some("sending") => line("sending", "Sending".into()),
+        Some(_) => match activity {
+            Some(AgentWork::Compacting) => line("compacting", "Compacting context".into()),
+            Some(AgentWork::Tool { tool, subject }) => line(
+                "tool",
+                match subject {
+                    Some(subject) => format!("{tool} · {subject}"),
+                    None => tool.clone(),
+                },
+            ),
+            _ => line("thinking", "Thinking".into()),
+        },
+        None => match (&conversation.asking, activity) {
+            (Some(message), _) => line("asking", message.clone()),
+            (None, Some(AgentWork::Failed { message })) => line("failed", message.clone()),
+            (None, Some(AgentWork::Interrupted)) => line("interrupted", "Interrupted".into()),
+            _ => None,
+        },
+    }
+}
+
+fn status_name(status: AgentStatus) -> &'static str {
+    match status {
+        AgentStatus::Running => "running",
+        AgentStatus::AwaitingApproval => "waitingForInput",
+        AgentStatus::Idle => "finished",
+        AgentStatus::Unknown | AgentStatus::Exited => "notRunning",
+    }
+}
+
+impl Timeline {
+    pub(super) fn new(first: Option<String>) -> Self {
+        Self {
+            first,
+            ..Self::default()
+        }
+    }
+
+    /// The conversation was cleared or replaced.
+    pub(super) fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    /// The items from message number `from` on.
+    pub(super) fn update(&mut self, conversation: &Conversation, from: u64) -> Chat {
+        let messages = &conversation.messages;
+        let offset = conversation.start;
+        let count = offset + messages.len() as u64;
+        let from = from.max(offset);
+        let prompts = &conversation.prompts;
+        let user = |message: &ConversationMessage| message.role == ConversationRole::User;
+        if conversation.earlier || messages.iter().any(user) {
+            self.first = None;
+        }
+        let sending = prompts.iter().find(|prompt| {
+            matches!(
+                prompt.state,
+                PromptState::Sending | PromptState::AwaitingConsumption
+            )
+        });
+        if let Some(sending) = sending {
+            if self.held.as_ref().is_none_or(|held| held.id != sending.id) {
+                self.held = Some(Held {
+                    id: sending.id,
+                    text: sending.text.clone(),
+                    from: count,
+                });
+            }
+        } else if self.held.as_ref().is_some_and(|held| {
+            // Not taken, or shown in the conversation. A slash command may
+            // finish without a message.
+            prompts.iter().any(|prompt| prompt.id == held.id)
+                || count < held.from
+                || offset > held.from
+                || messages[(held.from - offset) as usize..].iter().any(user)
+                || held.text.trim_start().starts_with('/')
+        }) {
+            self.held = None;
+        }
+
+        let mut anchors = BTreeMap::new();
+        let mut by_anchor: BTreeMap<u64, Vec<Value>> = BTreeMap::new();
+        let mut ghosts = std::collections::BTreeSet::new();
+        for group in step_groups(conversation) {
+            if group.ghost {
+                ghosts.insert(group.before);
+                continue;
+            }
+            for (key, step) in group.steps {
+                // Where it first showed, unless its own prompt was recorded since.
+                let first = self.anchors.get(&key).copied().unwrap_or(group.before);
+                let late = first < group.before
+                    && (first.max(offset)..group.before)
+                        .any(|index| user(&messages[(index - offset) as usize]));
+                let before = if late { group.before } else { first }.min(count);
+                if before >= from {
+                    by_anchor
+                        .entry(before)
+                        .or_default()
+                        .push(step_value(&key, step));
+                }
+                anchors.insert(key, before);
+            }
+        }
+        self.anchors = anchors;
+
+        let mut items = Vec::new();
+        let mut steps_at = |items: &mut Vec<Value>, before: u64| {
+            let steps = by_anchor.remove(&before);
+            let ghost = steps.is_none() && ghosts.contains(&before);
+            if steps.is_some() || ghost {
+                items.push(json!({
+                    "kind": "steps",
+                    "id": format!("s{before}"),
+                    "steps": steps.unwrap_or_default(),
+                    "ghost": ghost,
+                }));
+            }
+        };
+        for index in from..count {
+            let message = &messages[(index - offset) as usize];
+            steps_at(&mut items, index);
+            let mut item = json!({
+                "kind": if user(message) { "prompt" } else { "reply" },
+                "id": format!("m{index}"),
+                "text": message.text,
+            });
+            if user(message) {
+                item["sent"] = json!(true);
+            } else if let Some(at) = &message.timestamp {
+                item["createdAt"] = json!(at);
+            }
+            items.push(item);
+        }
+        steps_at(&mut items, count);
+        let outgoing = self
+            .held
+            .as_ref()
+            .map(|held| &held.text)
+            .or(self.first.as_ref());
+        if let Some(text) = outgoing {
+            items.push(
+                json!({ "kind": "prompt", "id": format!("m{count}"), "text": text, "sent": false }),
+            );
+        }
+
+        let status = conversation.status;
+        let running = status == Some(AgentStatus::Running);
+        let state = match status {
+            _ if running => "working",
+            None | Some(AgentStatus::Unknown | AgentStatus::Exited) => "starting",
+            _ => "sending",
+        };
+        let turn = (outgoing.is_some() || running).then_some(state);
+        let listed =
+            |wanted: PromptState| prompts.iter().filter(move |prompt| prompt.state == wanted);
+        let queued: Vec<Value> = listed(PromptState::Queued)
+            .map(|prompt| json!({ "id": prompt.id.to_string(), "text": prompt.text }))
+            .collect();
+        let failed: Vec<Value> = listed(PromptState::Failed)
+            .map(|prompt| {
+                json!({ "id": prompt.id.to_string(), "text": prompt.text, "message": NOT_TAKEN })
+            })
+            .collect();
+        let mut head = json!({
+            "status": status.map(status_name),
+            "canReceivePrompt": status == Some(AgentStatus::Idle),
+            "queued": queued,
+            "failed": failed,
+            "turn": turn.map(|state| json!({ "state": state })),
+        });
+        head["now"] = json!(now(conversation, turn));
+        Chat { head, items }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_prompt_stays_on_screen_from_sending_until_the_conversation_has_it() {
+        let prompt = |state| QueuedPrompt {
+            id: 1,
+            text: "go".into(),
+            state,
+            files: 0,
+            paths: Vec::new(),
+        };
+        let mut conversation = Conversation {
+            status: Some(AgentStatus::Idle),
+            prompts: vec![prompt(PromptState::Sending)],
+            ..Conversation::default()
+        };
+        let mut timeline = Timeline::default();
+        let shown = |chat: Chat| {
+            chat.items
+                .iter()
+                .filter(|item| item["text"] == "go")
+                .count()
+        };
+        assert_eq!(shown(timeline.update(&conversation, 0)), 1);
+        // Taken by the agent, not yet in its session store.
+        conversation.prompts.clear();
+        assert_eq!(shown(timeline.update(&conversation, 0)), 1);
+        // Not taken: it is listed as failed instead.
+        conversation.prompts = vec![prompt(PromptState::Failed)];
+        let chat = timeline.update(&conversation, 0);
+        assert_eq!(chat.head["failed"][0]["text"], "go");
+        assert_eq!(shown(chat), 0);
+    }
+}
