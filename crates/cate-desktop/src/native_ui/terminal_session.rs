@@ -341,8 +341,9 @@ pub(super) struct TerminalViews {
     typed_ahead: VecDeque<TypedAhead>,
     /// Grids the connection has no room for yet.
     fits: BTreeMap<PanelId, TerminalFit>,
-    /// Terminals whose last asked grid the runtime refused.
-    refused_fits: BTreeSet<u64>,
+    /// Terminals whose last asked grid the runtime refused. Their numbers
+    /// count anew in another epoch.
+    refused_fits: BTreeSet<(cate_model::EpochId, u64)>,
 }
 
 /// The grid one panel holds for a terminal.
@@ -473,7 +474,10 @@ impl TerminalViews {
             };
             pane.pending = pending.as_ref() == Some(&pane.session.id);
             pane.launch_failed = self.failed_starts.contains(&pane.session.id);
-            pane.fit_refused = info_terminal.is_some_and(|id| self.refused_fits.contains(&id));
+            pane.fit_refused = info_terminal.is_some_and(|terminal| {
+                let terminal = (pane.session.id.epoch.clone(), terminal);
+                self.refused_fits.contains(&terminal)
+            });
             if let Some(entry) = catalog_entry(client, &pane.session) {
                 pane.foreground = entry
                     .foreground
@@ -1179,14 +1183,16 @@ impl TerminalViews {
 
     /// Sizes the panel's terminal. The last fit of any client decides.
     pub fn fit(&mut self, client: &mut LocalReconnectSession, panel: PanelId, fit: TerminalFit) {
-        self.refused_fits.remove(&fit.terminal);
+        self.refused_fits.remove(&(fit.epoch.clone(), fit.terminal));
         self.fits.insert(panel, fit);
         self.want_grids(client);
     }
 
     /// The runtime will not give `terminal` the grid that was asked for.
     pub fn fit_refused(&mut self, terminal: u64) {
-        self.refused_fits.insert(terminal);
+        let asked = self.fits.values().filter(|fit| fit.terminal == terminal);
+        self.refused_fits
+            .extend(asked.map(|fit| (fit.epoch.clone(), fit.terminal)));
     }
 
     /// The grid a shell or agent of this panel starts with, so nothing is
