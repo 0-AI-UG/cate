@@ -50,6 +50,7 @@ fn typing_survives_the_computer_going_away_and_a_save_never_covers_a_change_on_d
         let params = json!({ "viewId": "panel", "op": op });
         phone.call("panel.op", params).unwrap()
     };
+    let opened = std::cell::RefCell::new(Value::Null);
     // An editor panel with its view, showing the file.
     let editor = |phone: &mut Phone| {
         let create = json!({ "workspaceId": id, "type": "editor" });
@@ -57,6 +58,7 @@ fn typing_survives_the_computer_going_away_and_a_save_never_covers_a_change_on_d
         let view = json!({ "viewId": "panel", "workspaceId": id, "panelId": made });
         phone.views.retain(|(view, _)| view != "panel");
         phone.call("panel.open", view).unwrap();
+        *opened.borrow_mut() = made.clone();
         phone.until("the panel", |phone| shown(phone)["checkout"] == ".");
         let show = json!({ "kind": "openFile", "path": "notes.txt" });
         assert_eq!(op(phone, show)["ok"], true);
@@ -97,4 +99,58 @@ fn typing_survives_the_computer_going_away_and_a_save_never_covers_a_change_on_d
         .call("buffer.text", json!({ "viewId": "text" }))
         .unwrap();
     assert_eq!(held["text"], "mine\none\ntwo\nthree\n");
+
+    // Keeping the draft saves over what is on disk, reloading gives it up.
+    let resolve = |phone: &mut Phone, how: &str| {
+        let resolve = json!({ "kind": "resolveConflict", "resolution": how });
+        assert_eq!(op(phone, resolve)["ok"], true);
+        phone.until("no conflict", |phone| shown(phone)["conflict"].is_null());
+    };
+    let save = |phone: &mut Phone| assert_eq!(op(phone, json!({ "kind": "save" }))["ok"], true);
+    let held = |phone: &mut Phone| {
+        let view = json!({ "viewId": "text" });
+        phone.call("buffer.text", view).unwrap()["text"].clone()
+    };
+    resolve(&mut phone, "keep");
+    save(&mut phone);
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        "mine\none\ntwo\nthree\n"
+    );
+
+    typed(&mut phone, 0, "lost\n");
+    fs::write(&file, "newer\n").unwrap();
+    phone.until("the next conflict", |phone| {
+        shown(phone)["conflict"] == "changed"
+    });
+    resolve(&mut phone, "reload");
+    assert_eq!(held(&mut phone), "newer\n");
+
+    typed(&mut phone, 0, "still here\n");
+    fs::remove_file(&file).unwrap();
+    phone.until("the deletion", |phone| {
+        shown(phone)["conflict"] == "deleted"
+    });
+    assert_eq!(op(&mut phone, json!({ "kind": "save" }))["ok"], false);
+    assert!(!file.exists());
+    resolve(&mut phone, "keep");
+    save(&mut phone);
+    assert_eq!(fs::read_to_string(&file).unwrap(), "still here\nnewer\n");
+
+    typed(&mut phone, 0, "last\n");
+    let panels = |phone: &Phone| workspace(phone)["panels"].as_array().unwrap().len();
+    let open = panels(&phone);
+    phone.picks = Some(json!("save"));
+    let panel = opened.borrow().clone();
+    let close = json!({ "workspaceId": id, "panelId": panel });
+    assert_eq!(phone.call("panel.remove", close).unwrap(), true);
+    assert_eq!(
+        phone.questions.last().unwrap()["saveLabel"],
+        "Save and Close"
+    );
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        "last\nstill here\nnewer\n"
+    );
+    phone.until("the panel gone", |phone| panels(phone) < open);
 }

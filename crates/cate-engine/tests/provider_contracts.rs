@@ -21,6 +21,8 @@ mod native_live_agent;
 mod pre_hook_identity;
 #[path = "provider_contracts/prompt_context_capability.rs"]
 mod prompt_context_capability;
+#[path = "provider_contracts/queued_replies.rs"]
+mod queued_replies;
 #[path = "provider_contracts/responses.rs"]
 mod responses;
 #[path = "provider_contracts/resume.rs"]

@@ -163,6 +163,8 @@ impl Entry {
         if ended.is_none() || agent.activity.in_turn() {
             return changed;
         }
+        // The next turn begins anew, so its first second is left alone too.
+        agent.note_running();
         agent.confirm_interrupt = None;
         agent.settle_steps();
         true
