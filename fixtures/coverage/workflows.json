@@ -11061,7 +11061,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/worker/share_test.rs",
-          "test": "the_desktop_share_request_opens_private_workspace_controls_without_switching_workspace"
+          "test": "the_desktop_share_request_opens_this_computers_controls_without_switching_workspace"
         },
         {
           "source": {
