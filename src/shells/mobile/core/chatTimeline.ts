@@ -189,7 +189,7 @@ export function createChatTimeline(first: string | null = null): ChatTimeline {
         loaded: conversation !== null,
         status,
         canReceivePrompt: conversation?.canReceivePrompt ?? false,
-        queued: prompts.filter((prompt) => prompt.state === 'queued').map((prompt) => ({ id: prompt.id, text: promptText(prompt) })),
+        queued: prompts.filter((prompt) => prompt.state === 'queued').map((prompt) => ({ id: prompt.id, text: promptText(prompt), ...(prompt.now ? { now: true as const } : {}) })),
         failed: prompts.filter((prompt) => prompt.state === 'failed')
           .map((prompt) => ({ id: prompt.id, text: promptText(prompt), message: PROMPT_NOT_TAKEN })),
         turn: open ? { state } : null,

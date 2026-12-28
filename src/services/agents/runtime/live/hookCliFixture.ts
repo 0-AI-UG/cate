@@ -121,3 +121,19 @@ export async function configureHookCli(agentId: AgentId, directory: string, cwd:
     }
   }
 }
+
+/** Makes the CLI ask the person before it runs a command. Claude does by its
+ *  permission mode, and Codex when its model asks to leave the sandbox. */
+export async function askFirst(agentId: AgentId, cwd: string): Promise<void> {
+  if (agentId === 'opencode') {
+    const file = path.join(cwd, 'opencode.json')
+    await writeFile(file, JSON.stringify({ ...JSON.parse(await readFile(file, 'utf8')), permission: { bash: 'ask' } }))
+  } else if (agentId === 'pi') {
+    // Pi has no permissions of its own: extensions ask.
+    await writeFile(path.join(cwd, '.pi/extensions/cate-fixture.ts'), `export default function (pi) {
+      pi.on("tool_call", async (event, ctx) => {
+        if (event.toolName === "bash" && !await ctx.ui.confirm("Allow command?", event.input.command)) return { block: true, reason: "Denied by user" }
+      })
+    }`)
+  }
+}

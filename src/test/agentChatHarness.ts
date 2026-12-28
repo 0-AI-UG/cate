@@ -35,6 +35,8 @@ export interface AgentChatHarness {
   type(data: string): void
   /** A prompt sent from a client, which waits its turn (prompts.ts). */
   send(prompt: string): void
+  /** One sent now: a running turn is interrupted for it. */
+  sendNow(prompt: string): void
   /** Every prompt submitted in the stand-in's terminal; `onPrompt` answers
    *  one as the CLI would. */
   typed: string[]
@@ -212,6 +214,7 @@ export async function createAgentChatHarness(agentId: AgentId, directory: string
     prompt: (text) => { messages.push({ role: 'user', text, createdAt: new Date().toISOString() }) },
     type: (data) => terminal.write(TERMINAL, data),
     send: (prompt) => { core.send(PANEL, prompt) },
+    sendNow: (prompt) => { core.send(PANEL, prompt, [], true) },
     present,
     output: (data) => { for (const listener of outputs) listener(TERMINAL, data) },
     async dispose() {

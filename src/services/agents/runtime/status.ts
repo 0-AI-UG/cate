@@ -170,6 +170,9 @@ export interface AgentStatusMachine {
   /** At its normal prompt: proven by a hook, or booted with no hook yet.
    *  Excludes a mid-turn permission prompt even though both show as waiting. */
   canReceivePrompt(terminalId: string): boolean
+  /** What an interrupt would stop; null while it is at its prompt, starts or
+   *  only compacts. */
+  interruptible(terminalId: string): 'turn' | 'question' | null
   forget(terminalId: string): void
 }
 
@@ -409,7 +412,9 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
         break
       case 'turn-start':
         t.sessionId = event.sessionId
-        t.activeTurnId = event.turnId ?? null
+        // Claude names a prompt entered as a turn ends after that turn: its own
+        // has an id not known yet, and any end is its.
+        t.activeTurnId = event.turnId && event.turnId !== t.endedTurnId ? event.turnId : null
         t.endedTurnId = null
         t.turnActive = true
         if (!t.askedBy) t.permission = null
@@ -585,6 +590,13 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
       if (!t?.present || t.turnActive || t.compacting || (t.permission && (!t.askedBy || waits(t)))) return false
       if (t.sessionReportedAt !== undefined && now() - t.sessionReportedAt < AGENT_BOOT_MS) return false
       return t.lifecycleKnown || booted(t)
+    },
+
+    interruptible(terminalId) {
+      const t = trackers.get(terminalId)
+      if (!t?.present) return null
+      if (waits(t)) return 'question'
+      return t.turnActive && !t.compacting && !t.onlyCompacts ? 'turn' : null
     },
 
     forget(terminalId) {

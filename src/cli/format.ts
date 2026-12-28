@@ -234,6 +234,19 @@ function splitNotices(value: unknown): { value: unknown; notices: string[] } {
   return { value: keys.length === 1 && keys[0] === 'value' ? rest.value : rest, notices: notices as string[] }
 }
 
+const SENT_PROMPT: Record<string, string> = {
+  sent: 'sent: the agent takes it now.',
+  interrupting: 'interrupting: what the agent does now is stopped, then it takes this.',
+  queued: 'queued: the agent has NOT seen it. It runs as a turn of its own once the agent is done with what it does now. '
+    + 'If it cannot wait, withdraw it and send it with --now, which interrupts the agent.',
+}
+
+/** What to say beside a result, on stderr, so stdout stays the value a script
+ *  takes: agents take a queued prompt for one that runs. */
+export function resultNote(format: string | undefined, value: unknown): string | undefined {
+  return format === 'promptId' ? SENT_PROMPT[text(asObject(value)?.state)] : undefined
+}
+
 export function formatOutput(format: string | undefined, value: unknown): string {
   const { value: shown, notices } = splitNotices(value)
   const formatter = format ? FORMATTERS[format] : undefined

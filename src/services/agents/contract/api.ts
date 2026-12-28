@@ -5,6 +5,7 @@
 import {
   ArgError,
   arr,
+  bool,
   defineCateApi,
   num,
   obj,
@@ -98,10 +99,11 @@ export const agentApi = defineCateApi(
     send: {
       access: 'control',
       handler: 'service',
-      summary: 'Send a prompt to an agent panel: it goes out once the agent can take one, after those before it; prints its id',
+      summary: 'Send a prompt to an agent panel: to a busy agent it is queued and runs as a turn of its own after the current one, unless --now; prints its id and which it was',
       args: {
         targetPanelId: panel().pos('panelId').flag('panel').help('Agent panel id or unique prefix, from cate agent list'),
         prompt: str.nonEmpty().rest('prompt').help('The prompt'),
+        now: opt(bool).help('Do not wait for the turn: interrupt what the agent does and send this next'),
       },
       format: 'promptId',
     },

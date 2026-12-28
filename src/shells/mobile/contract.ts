@@ -498,6 +498,8 @@ export interface MobileOutgoingPrompt {
   id: string
   text: string
   message?: string
+  /** The agent is interrupted for it: it is about to go, not waiting. */
+  now?: true
 }
 
 /** An agent chat as the app shows it (`chatTimeline.ts`). */

@@ -182,7 +182,7 @@ describe('mobile actions', () => {
       })
 
       await expect(actions['agents.send']({ workspaceId: 'ws', panelId: 'p1', prompt: 'go' })).resolves.toEqual({ ok: true })
-      expect(send).toHaveBeenCalledWith({ panelId: 'p1', prompt: 'go' })
+      expect(send).toHaveBeenCalledWith({ panelId: 'p1', prompt: 'go', now: true })
       // The runtime says it is on its way.
       conversation.emit({ kind: 'change', rev: 1, change: { prompts: [{ id: 'a', text: 'go', attachments: [], state: 'sending' }] } })
       expect(events.at(-1)).toMatchObject({ turn: { state: 'sending' }, from: 2, items: [{ kind: 'prompt', id: 'm2', text: 'go', sent: false }] })
@@ -201,15 +201,16 @@ describe('mobile actions', () => {
       conversation.emit({ kind: 'change', rev: 3, change: { stepsFrom: 0, steps: [step] } })
       expect(events.at(-1)).toMatchObject({ from: 3, items: [{ kind: 'steps', id: 's3', steps: [step], ghost: false }] })
 
-      // Sent while it works: the runtime keeps it queued and shows it to every chat.
+      // Sent while it works: the runtime interrupts the agent for it, and shows
+      // every chat what goes now and what an agent queued.
       await expect(actions['agents.send']({ workspaceId: 'ws', panelId: 'p1', prompt: 'later', attachments: ['/data/photo.jpg'] }))
         .resolves.toEqual({ ok: true })
-      expect(send).toHaveBeenLastCalledWith({ panelId: 'p1', prompt: 'later', attachments: ['/data/photo.jpg'] })
+      expect(send).toHaveBeenLastCalledWith({ panelId: 'p1', prompt: 'later', now: true, attachments: ['/data/photo.jpg'] })
       conversation.emit({ kind: 'change', rev: 4, change: { prompts: [
-        { id: 'q1', text: 'later', attachments: ['/data/photo.jpg'], state: 'queued' },
+        { id: 'q1', text: 'later', attachments: ['/data/photo.jpg'], state: 'queued', now: true },
         { id: 'q2', text: '', attachments: ['/data/photo.jpg'], state: 'queued' },
       ] } })
-      expect(events.at(-1)).toMatchObject({ queued: [{ id: 'q1', text: 'later' }, { id: 'q2', text: 'See the attached files.' }], from: 4, items: [] })
+      expect(events.at(-1)).toMatchObject({ queued: [{ id: 'q1', text: 'later', now: true }, { id: 'q2', text: 'See the attached files.' }], from: 4, items: [] })
       await expect(actions['agents.withdraw']({ workspaceId: 'ws', panelId: 'p1', promptId: 'q1' }))
         .resolves.toEqual({ prompt: 'later', attachments: ['/data/photo.jpg'] })
       expect(withdraw).toHaveBeenCalledWith({ panelId: 'p1', promptId: 'q1' })

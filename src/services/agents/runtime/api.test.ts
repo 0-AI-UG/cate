@@ -21,6 +21,7 @@ function fakeTerminals() {
     panelIds: () => states.keys(),
     send: vi.fn(async () => ({ ok: true as const })),
     interrupt: vi.fn(async () => ({ ok: true as const })),
+    interruptible: (panelId) => states.get(panelId)?.status === 'running' ? 'turn' : null,
     conversation: vi.fn(async (panelId: string) => {
       const session = states.get(panelId)?.session
       return session ? { session, messages: [{ role: 'user' as const, text: 'hello' }] } : null
@@ -120,7 +121,7 @@ describe('cate.agent.*', () => {
       { panelId: 'term', title: 'Backend', agentId: 'codex', agentName: 'Codex', state: 'starting', canReceivePrompt: false, prompts: [] },
     ])
     const waiting = handlers.wait({ panelIds: ['term'], timeoutSeconds: 5 }, ctx())
-    await expect(handlers.send({ targetPanelId: 'term', prompt: 'go' }, ctx())).resolves.toEqual({ promptId: expect.any(String) })
+    await expect(handlers.send({ targetPanelId: 'term', prompt: 'go' }, ctx())).resolves.toEqual({ promptId: expect.any(String), state: 'queued' })
     terminal.set('term', { status: 'waitingForInput', present: true, canReceivePrompt: true })
     await vi.waitFor(() => expect(terminal.terminals.send).toHaveBeenCalledWith('term', 'go', []))
     terminal.set('term', { status: 'running', canReceivePrompt: false })
@@ -167,10 +168,21 @@ describe('cate.agent.*', () => {
     const impl = agentsCapabilityImpl(agents, starter, {} as never)
     const fromCli = await handlers.send({ targetPanelId: 'term', prompt: 'one' }, ctx()) as { promptId: string }
     const fromClient = await impl.send({ panelId: 'term', prompt: 'two' }, {} as never)
-    expect(Object.keys(fromCli)).toEqual(['promptId'])
-    expect(Object.keys(fromClient)).toEqual(['promptId'])
+    expect(fromCli).toEqual({ promptId: expect.any(String), state: 'queued' })
+    expect(fromClient).toEqual({ promptId: expect.any(String), state: 'queued' })
     expect(agents.prompts.of('term').map((prompt) => [prompt.id, prompt.text, prompt.state]))
       .toEqual([[fromCli.promptId, 'one', 'queued'], [fromClient.promptId, 'two', 'queued']])
+  })
+
+  it('says whether a prompt was sent, waits for the turn, or interrupts it', async () => {
+    terminal.set('term', { status: 'running', canReceivePrompt: false })
+    await expect(handlers.send({ targetPanelId: 'term', prompt: 'later' }, ctx())).resolves.toMatchObject({ state: 'queued' })
+    expect(terminal.terminals.interrupt).not.toHaveBeenCalled()
+    await expect(handlers.send({ targetPanelId: 'term', prompt: 'stop', now: true }, ctx())).resolves.toMatchObject({ state: 'interrupting' })
+    expect(terminal.terminals.interrupt).toHaveBeenCalledWith('term')
+    expect(agents.prompts.of('term').map(({ text }) => text)).toEqual(['stop', 'later'])
+    terminal.set('idle', { status: 'waitingForInput', canReceivePrompt: true })
+    await expect(handlers.send({ targetPanelId: 'idle', prompt: 'go' }, ctx())).resolves.toMatchObject({ state: 'sent' })
   })
 
   it('takes a prompt back from the CLI and from a client through the same function', async () => {

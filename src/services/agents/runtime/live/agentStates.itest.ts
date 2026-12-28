@@ -3,18 +3,11 @@
 // provider. Opt in with CATE_LIVE_AGENT_CLIS=1; CATE_HOOK_SMOKE_AGENTS picks
 // CLIs.
 
-import { appendFile, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
-import path from 'node:path'
-import { tmpdir } from 'node:os'
 import { describe, expect, test, vi } from 'vitest'
-import { AGENT_DEFS, AGENT_INTERRUPT_INPUT, type AgentId } from '../../contract'
-import { createAgentChatHarness, type AgentChatHarness } from '../../../../test/agentChatHarness'
-import { runLiveCli, runLiveTui } from '../changes/liveHarness'
-import { cleanHookEnv, configureHookCli, relocatedStore } from './hookCliFixture'
-import { createHookMockProvider, type MockHookReply } from './hookMockProvider'
+import type { AgentId } from '../../contract'
 import { selectHookSmokeAgents } from './hookSmoke.config'
+import { pause, PROMPT, withAgent } from './liveChatFixture'
 
-const PROMPT = 'CATE_STATE: go.'
 /** How each CLI asks its model to compact. */
 const COMPACTION = /detailed summary|compact the conversation|context checkpoint|context summarization|anchored summary/i
 const QUESTION = { question: 'Which color?', header: 'Color', multiSelect: false, id: 'color', options: [{ label: 'Red', description: 'r' }, { label: 'Blue', description: 'b' }] }
@@ -36,91 +29,6 @@ const SPAWN: Partial<Record<AgentId, { name: string; namespace?: string; argumen
   opencode: { name: 'task', arguments: { description: 'Look around', prompt: 'SUBTASK: look', subagent_type: 'general' } },
 }
 const ASK: Partial<Record<AgentId, string>> = { 'claude-code': 'AskUserQuestion', codex: 'request_user_input', opencode: 'question' }
-
-interface Session {
-  chat: AgentChatHarness
-  /** Waits until the chat matches and the screen shows `onScreen`. */
-  shows(expected: object, onScreen?: string | RegExp): Promise<void>
-  type(text: string): Promise<void>
-  interrupt(): Promise<void>
-  answer: string
-}
-
-const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
-
-async function withAgent(agentId: AgentId, reply: (request: string) => MockHookReply | undefined, run: (session: Session) => Promise<void>): Promise<void> {
-  const directory = await realpath(await mkdtemp(path.join(process.platform === 'darwin' ? '/tmp' : tmpdir(), `cate-states-${agentId}-`)))
-  const cwd = path.join(directory, 'repo')
-  const homeDir = path.join(directory, 'store-home')
-  const provider = await createHookMockProvider({ reply: (input) => reply(JSON.stringify(input)) ?? { type: 'text' } })
-  let write: (data: string) => void = () => {}
-  let args: string[] = []
-  let screen = '', done = false
-  let chat: AgentChatHarness | undefined
-  let running: Promise<void> | undefined
-  try {
-    await mkdir(cwd)
-    await runLiveCli('git', ['init', '-q'], { cwd, env: cleanHookEnv() })
-    chat = await createAgentChatHarness(agentId, directory, {
-      cwd, homeDir,
-      write: (data) => write(data),
-      configure: async () => {
-        const env = cleanHookEnv()
-        args = (await configureHookCli(agentId, directory, cwd, env, provider, PROMPT)).args
-        if (agentId === 'claude-code') args.unshift('--permission-mode', 'default', '--allowedTools', 'Bash(sleep:*),Bash(echo:*),Agent')
-        if (agentId === 'codex') await appendFile(path.join(env.CODEX_HOME, 'config.toml'), '\n[features]\nmulti_agent_v2 = true\n')
-        if (agentId === 'pi') {
-          // Keep almost nothing, so a short session has something to compact.
-          const file = path.join(env.PI_CODING_AGENT_DIR, 'settings.json')
-          await writeFile(file, JSON.stringify({ ...JSON.parse(await readFile(file, 'utf8')), compaction: { keepRecentTokens: 1 } }))
-        }
-        // The production store readers look under a home; the CLI's own env
-        // put its store elsewhere.
-        const [at, store] = relocatedStore(agentId, env)!
-        await mkdir(store, { recursive: true })
-        await mkdir(path.dirname(path.join(homeDir, at)), { recursive: true })
-        await symlink(store, path.join(homeDir, at))
-        return env
-      },
-    })
-    const harness = chat
-    running = runLiveTui(AGENT_DEFS[agentId].command, args, {
-      cwd, env: harness.env, renderScreen: true, timeout: 120_000,
-      onSpawn: (terminal) => { write = terminal.write; harness.present(terminal.pid) },
-      onData: (data) => harness.output(data),
-      complete: (current) => { screen = current; return done },
-    })
-    // Said by the awaits below; handled here so an early exit is not unhandled.
-    running.catch(() => {})
-    await run({
-      chat: harness,
-      answer: provider.answer,
-      shows: (expected, onScreen) => vi.waitFor(() => {
-        expect(harness.chat()).toMatchObject(expected)
-        if (onScreen) expect(screen).toMatch(onScreen)
-      }, { timeout: 45_000, interval: 100 }).catch((error) => { throw new Error(`${error.message}\nchat: ${JSON.stringify(harness.chat())}\nscreen:\n${screen.trimEnd()}`) }),
-      async type(text) {
-        harness.type(text)
-        await pause(700)
-        harness.type('\r')
-      },
-      async interrupt() {
-        for (const key of AGENT_DEFS[agentId].interruptKeys) {
-          harness.type(AGENT_INTERRUPT_INPUT[key])
-          await pause(500)
-        }
-      },
-    })
-    done = true
-    await running
-  } finally {
-    done = true
-    await running?.catch(() => {})
-    await chat?.dispose()
-    await provider.close()
-    await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
-  }
-}
 
 const agents = selectHookSmokeAgents(process.env.CATE_HOOK_SMOKE_AGENTS)
 

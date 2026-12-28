@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+### Added
+
+- **`cate agent send --now`** interrupts what an agent does and sends the prompt next, before what is queued. It works the same for Claude Code, Codex, OpenCode and Pi, also while a permission dialog is open, which it dismisses without allowing the command.
+
+### Changed
+
+- **Writing to a working agent from the phone** interrupts it instead of waiting for its turn to end. Needs the next Cate Mobile build.
+- **`cate agent send`** says on stderr whether the prompt was sent, is queued or interrupts the agent, so an agent no longer takes a queued prompt for one that runs. The cate-cli skill explains when to use which.
+
+### Fixed
+
+- **Claude Code** no longer shows as running forever when a prompt was entered just as its turn before ended.
+
 ## [2.2.0-beta.12] - 2026-12-28
 
 Connection compatibility version is still 6; Cate Mobile 0.1.8 (builds 32 and 34) matches it.

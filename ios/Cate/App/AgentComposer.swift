@@ -6,8 +6,8 @@
 // machine and its path goes with the prompt, which every agent CLI reads the
 // same way. `@` names a file of the agent's checkout. The picker on the right
 // picks the agent CLI that runs it in a terminal; the last choice is
-// remembered on this device. While the agent works, a prompt is queued until
-// it can take it, and with nothing typed the send button is its stop button.
+// remembered on this device. While the agent works, sending interrupts it,
+// and with nothing typed the send button is its stop button.
 
 import PhotosUI
 import SwiftUI
@@ -140,7 +140,7 @@ struct AgentComposer: View {
     @Environment(CoreHost.self) private var core
     @Binding var text: String
     let placeholder: String
-    /// The agent can take a prompt now (or queue one).
+    /// An agent is there to take a prompt, at work or not.
     let canSend: Bool
     let sending: Bool
     let workspaceId: String

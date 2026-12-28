@@ -6,7 +6,7 @@ import { gunzipSync } from 'node:zlib'
 /** Only the model transport is fake. The installed CLI owns the session,
  * terminal environment and hook execution; this server never posts a hook. */
 export type MockHookReply =
-  | { type: 'text'; hold?: boolean; text?: string; promptTokens?: number }
+  | { type: 'text'; /** Keeps the reply streaming: for good, or until it resolves. */ hold?: boolean | Promise<void>; text?: string; promptTokens?: number }
   | { type: 'tool'; name: string; arguments: Record<string, unknown> | string; id?: string; /** Codex groups some of its tools. */ namespace?: string }
   | { type: 'error'; status?: number; message?: string }
 
@@ -23,7 +23,7 @@ export async function createHookMockProvider(options: {
   const server = createServer((req, res) => {
     const chunks: Buffer[] = []
     req.on('data', (chunk: Buffer) => { chunks.push(chunk) })
-    req.on('end', () => {
+    req.on('end', () => { void (async () => {
       const bytes = req.headers['content-encoding'] === 'gzip' ? gunzipSync(Buffer.concat(chunks)) : Buffer.concat(chunks)
       const body = bytes.toString('utf8')
       const route = new URL(req.url ?? '/', 'http://localhost').pathname
@@ -61,7 +61,8 @@ export async function createHookMockProvider(options: {
         sse({ type: 'message_start', message: { ...message, content: [], stop_reason: null } }, 'message_start')
         sse({ type: 'content_block_start', index: 0, content_block: call ? { type: 'tool_use', id: call.id, name: call.name, input: {} } : { type: 'text', text: '' } }, 'content_block_start')
         sse({ type: 'content_block_delta', index: 0, delta: call ? { type: 'input_json_delta', partial_json: JSON.stringify(call.arguments) } : { type: 'text_delta', text: replyText } }, 'content_block_delta')
-        if (hold) return
+        if (hold === true) return
+        if (hold) await hold
         sse({ type: 'content_block_stop', index: 0 }, 'content_block_stop')
         sse({ type: 'message_delta', delta: { stop_reason: call ? 'tool_use' : 'end_turn', stop_sequence: null }, usage: { output_tokens: 3 } }, 'message_delta')
         sse({ type: 'message_stop' }, 'message_stop')
@@ -80,7 +81,8 @@ export async function createHookMockProvider(options: {
         res.writeHead(200, { 'content-type': 'text/event-stream' })
         const delta = toolCalls ? { role: 'assistant', tool_calls: toolCalls.map((tool) => ({ index: 0, ...tool })) } : message
         sse({ ...base, object: 'chat.completion.chunk', choices: [{ index: 0, delta, finish_reason: null }] })
-        if (hold) return
+        if (hold === true) return
+        if (hold) await hold
         sse({ ...base, object: 'chat.completion.chunk', choices: [{ index: 0, delta: {}, finish_reason: reason }], usage: { prompt_tokens: promptTokens, completion_tokens: 3, total_tokens: promptTokens + 3 } })
         res.end('data: [DONE]\n\n')
       } else if (route.endsWith('/responses')) {
@@ -110,7 +112,8 @@ export async function createHookMockProvider(options: {
         }
         send('response.content_part.added', { item_id: item.id, output_index: 0, content_index: 0, part: { ...part, text: '' } })
         send('response.output_text.delta', { item_id: item.id, output_index: 0, content_index: 0, delta: replyText })
-        if (hold) return
+        if (hold === true) return
+        if (hold) await hold
         send('response.output_text.done', { item_id: item.id, output_index: 0, content_index: 0, text: replyText })
         send('response.content_part.done', { item_id: item.id, output_index: 0, content_index: 0, part })
         send('response.output_item.done', { output_index: 0, item })
@@ -120,7 +123,7 @@ export async function createHookMockProvider(options: {
         res.writeHead(404, { 'content-type': 'application/json' })
         res.end(JSON.stringify({ error: `Unexpected mock provider route: ${route}` }))
       }
-    })
+    })() })
   })
   await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve) })
   return {
