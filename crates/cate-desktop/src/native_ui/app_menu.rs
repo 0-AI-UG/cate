@@ -520,6 +520,11 @@ impl WorkspacesView {
                             "You’re up to date",
                             format!("Cate {} is the newest version.", env!("CARGO_PKG_VERSION")),
                         ),
+                        Some(app_updates::CheckOutcome::TryLater) => (
+                            PromptLevel::Info,
+                            "A new version is on its way",
+                            "It is still being published. Check again in a few minutes.".to_owned(),
+                        ),
                         Some(app_updates::CheckOutcome::Failed(error)) => (
                             PromptLevel::Warning,
                             "Could not check for updates. Try again.",

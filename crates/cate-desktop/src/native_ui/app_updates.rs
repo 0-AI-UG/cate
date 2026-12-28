@@ -7,7 +7,7 @@ use cate_desktop::{
 };
 use cate_foundation::{
     EngineReleaseChannel,
-    macos_app_update::{DesktopLaunchProfile, UpToDate},
+    macos_app_update::{DesktopLaunchProfile, NotYetPublished, UpToDate},
     paths::DataPaths,
     prepare_private_directory,
 };
@@ -87,6 +87,8 @@ pub(super) enum CheckOutcome {
     /// A newer release was staged; its restart dialog shows.
     Staged,
     UpToDate,
+    /// The release is being replaced just now.
+    TryLater,
     Failed(String),
 }
 
@@ -342,6 +344,8 @@ async fn drive(
 fn check_outcome(error: &(dyn std::error::Error + 'static)) -> CheckOutcome {
     if error.downcast_ref::<UpToDate>().is_some() {
         CheckOutcome::UpToDate
+    } else if error.downcast_ref::<NotYetPublished>().is_some() {
+        CheckOutcome::TryLater
     } else {
         CheckOutcome::Failed(error.to_string())
     }
@@ -352,7 +356,11 @@ fn load(executable: &Path) -> io::Result<Option<(DesktopAppUpdateConfig, LaunchP
     let Some(installation) = executable.ancestors().nth(4) else {
         return Ok(None);
     };
-    if executable != installation.join("Cate.app/Contents/MacOS/cate-desktop") {
+    if executable
+        != installation
+            .join(cate_foundation::APP_BUNDLE)
+            .join("Contents/MacOS/cate-desktop")
+    {
         return Ok(None);
     }
     let Some(data) = settings::data_root()? else {
@@ -491,7 +499,7 @@ mod legacy_availability_tests {
         fs::create_dir(&data).unwrap();
         let executable = fixture
             .root()
-            .join("installed/Cate.app/Contents/MacOS/cate-desktop");
+            .join("installed/Cate Beta.app/Contents/MacOS/cate-desktop");
         fs::create_dir_all(executable.parent().unwrap()).unwrap();
         fs::write(&executable, b"private packaged layout marker").unwrap();
 
