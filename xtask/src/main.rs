@@ -74,12 +74,19 @@ fn test_target(
         .envs(fixture_env))
 }
 
+/// The engine release key, which only the packaging step itself may see.
+const RELEASE_KEY_ENV: &str = "CATE_ENGINE_RELEASE_KEY";
 fn cargo() -> Command {
-    Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
+    let mut command = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
+    command.env_remove(RELEASE_KEY_ENV);
+    command
 }
 fn run(command: &mut Command) -> Result {
     eprintln!("+ {command:?}");
-    let status = command.current_dir(root()).status()?;
+    let status = command
+        .current_dir(root())
+        .env_remove(RELEASE_KEY_ENV)
+        .status()?;
     if !status.success() {
         return Err(format!("command failed ({status}): {command:?}").into());
     }
@@ -302,7 +309,10 @@ fn help() {
                                 and canvas state survive restarts (never HOME); clean --run 00000000 resets it\n\
   stop-dev --run <id>           Request an ordered stop of one owned development run\n\
   clean --run <id>              Remove one stopped development run\n\
-  package --output-root <dir> (--derive-build-id | --build-id <id>) [--local]  Build a signed-for-testing macOS release candidate, or with --local an app with the Browser for this Mac\n\
+  package --output-root <dir> (--derive-build-id | --build-id <id>) [--local] [--previous-app <archive>]  Build the macOS beta, or with --local an app with the Browser for this Mac\n\
+  release-key [--replace]       Pipe a new engine release key into a secret store and pin its public half\n\
+  beta-check <dir> [--launch]   Verify a downloaded signed beta\n\
+  beta-publish <dir> [--publish]  List, or with --publish upload, a beta into the rust-beta pre-release\n\
   release-gate <candidate>      Verify a candidate and require Developer ID, notarization, production key and publication\n\
   prepare-engine-release        Stage native engine assets for offline signing; see CONTRIBUTING.md\n\
   archive-engine-release        Assemble the native engine archive for offline signing\n\
@@ -514,6 +524,12 @@ fn dispatch(task: &str, native_args: &[OsString]) -> Result {
         "perf" => testing::terminal_performance(args),
         "package" => release::package(args),
         "release-gate" => release::release_gate(args),
+        #[cfg(target_os = "macos")]
+        "release-key" => release::beta::release_key(args),
+        #[cfg(target_os = "macos")]
+        "beta-check" => release::beta::check(args),
+        #[cfg(target_os = "macos")]
+        "beta-publish" => release::beta::publish(args),
         "assets" if args == ["--check"] || args == ["--check", "--require-complete"] => {
             assets::check(args.len() == 2)
         }

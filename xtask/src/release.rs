@@ -2,6 +2,8 @@ use crate::Result;
 use std::ffi::OsString;
 
 #[cfg(target_os = "macos")]
+pub(crate) mod beta;
+#[cfg(target_os = "macos")]
 mod candidate;
 #[cfg(target_os = "macos")]
 pub(crate) use candidate::{package, release_gate};

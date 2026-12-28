@@ -1,10 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  Hardened-runtime entitlements for Cate.app and its nested helpers. The native
-  desktop needs no runtime exceptions. Release signing adds Apple's browser
-  passkey entitlement only from a validated provisioning profile.
+  Hardened-runtime entitlements for the app itself. Programs a person starts in
+  a terminal (voice input) may only reach the microphone if Cate may, as in the
+  Electron app. Nested programs carry none, except Chromium's renderer and GPU
+  helpers. Release signing adds Apple's browser passkey entitlement only from a
+  validated provisioning profile.
 -->
 <plist version="1.0">
-<dict/>
+<dict>
+  <key>com.apple.security.device.audio-input</key>
+  <true/>
+</dict>
 </plist>
