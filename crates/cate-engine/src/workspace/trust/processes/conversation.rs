@@ -1879,12 +1879,20 @@ impl TrustHandle {
             if !shown {
                 return Err(error(Code::Gone, "the conversation shows no such file"));
             }
+            let agent_files = agent.files.clone();
             let (plan, _) = shown_plan(entry, terminal)?;
             let source = if id.starts_with('/') {
-                files::Source::Path {
-                    file: id.into(),
-                    roots: vec![plan.checkout.clone(), workspace],
+                let attached = lock_files(&agent_files).attached_folder(&id);
+                let mut file = PathBuf::from(&id);
+                let mut roots = vec![plan.checkout.clone(), workspace];
+                if let Some(folder) = attached
+                    && let Some(name) = file.file_name()
+                    && !roots.iter().any(|root| file.starts_with(root))
+                {
+                    file = folder.join(name);
+                    roots.push(folder);
                 }
+                files::Source::Path { file, roots }
             } else {
                 files::Source::Stored {
                     plan: Box::new(plan.clone()),

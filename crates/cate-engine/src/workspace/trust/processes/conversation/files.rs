@@ -123,6 +123,19 @@ impl Files {
         self.shown.iter().any(|shown| shown == id)
     }
 
+    /// The folder of an image the person sent with a prompt, wherever it
+    /// lies: a pasted one is a temporary file of its own.
+    pub(in crate::workspace::trust::processes) fn attached_folder(
+        &self,
+        id: &str,
+    ) -> Option<PathBuf> {
+        let image = preview_type_of(id).is_some_and(|kind| kind.starts_with("image/"));
+        let sent = self.sent.iter().flat_map(|sent| &sent.files);
+        (image && sent.clone().any(|file| file == id))
+            .then(|| Path::new(id).parent()?.canonicalize().ok())
+            .flatten()
+    }
+
     /// Another conversation: nothing of the last one is shown.
     pub(in crate::workspace::trust::processes) fn reset(&mut self) {
         self.sent.clear();
@@ -445,5 +458,20 @@ mod tests {
         assert!(files.shows(checkout.join("notes.md").to_str().unwrap()));
         assert_eq!(messages[0].files.len(), 2);
         assert!(!files.shows("/etc/hosts"));
+    }
+
+    #[test]
+    fn only_an_image_the_person_sent_is_found_wherever_it_lies() {
+        let run = cate_test_support::TestRun::new_in(Path::new("/tmp")).unwrap();
+        let base = run.root().canonicalize().unwrap();
+        let path = |name: &str| base.join(name).to_str().unwrap().to_owned();
+        let mut files = Files::default();
+        files.sent("look".into(), vec![path("pasted.png"), path("notes.md")]);
+        assert_eq!(
+            files.attached_folder(&path("pasted.png")),
+            Some(base.clone())
+        );
+        assert_eq!(files.attached_folder(&path("notes.md")), None);
+        assert_eq!(files.attached_folder(&path("other.png")), None);
     }
 }
