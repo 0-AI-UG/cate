@@ -212,6 +212,15 @@ impl BrowserSurface {
 
 // The workspace view can replace its canvas without a new attachment.
 static NEXT_BROWSER_GENERATION: AtomicU64 = AtomicU64::new(1);
+/// A new demand of a page, also of one no canvas lays out.
+pub(in crate::native_ui) fn next_browser_generation() -> u64 {
+    NEXT_BROWSER_GENERATION
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+            value.checked_add(1)
+        })
+        .expect("browser demand generation")
+}
+
 static NEXT_BROWSER_OPEN_INTENT: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Default)]
@@ -359,11 +368,7 @@ impl BrowserVisual {
                 panel: target.panel.clone(),
                 tab: target.tab,
                 navigation: target.navigation,
-                generation: NEXT_BROWSER_GENERATION
-                    .try_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
-                        value.checked_add(1)
-                    })
-                    .expect("browser demand generation"),
+                generation: next_browser_generation(),
                 width: page.width,
                 height: page.height,
                 scale: page.scale,

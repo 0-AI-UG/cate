@@ -13,6 +13,7 @@ async fn replacing_the_driver_cancels_an_undelivered_click_and_accepts_a_fresh_o
     };
     let pages = || DrivenPages {
         pages: vec![page.clone()],
+        parked: Vec::new(),
     };
     let first = Arc::new(());
     let owner = Arc::new(());
@@ -33,7 +34,7 @@ async fn replacing_the_driver_cancels_an_undelivered_click_and_accepts_a_fresh_o
     assert!(timeout(tick, router.next(&owner, pages())).await.is_err());
     assert_eq!(stale.await, Err(Refusal::LeaseMoved));
     assert!(
-        timeout(tick, router.next(&first, DrivenPages { pages: Vec::new() }))
+        timeout(tick, router.next(&first, DrivenPages::default()))
             .await
             .is_err()
     );
@@ -71,6 +72,7 @@ async fn cancelling_a_queued_click_does_not_deliver_it_to_the_same_driver() {
     };
     let declaration = || DrivenPages {
         pages: vec![page.clone()],
+        parked: Vec::new(),
     };
     let tick = Duration::from_millis(1);
     assert!(

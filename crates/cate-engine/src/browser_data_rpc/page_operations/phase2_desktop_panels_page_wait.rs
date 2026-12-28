@@ -43,6 +43,7 @@ async fn a_request_waiting_for_a_mount_reaches_the_exact_newly_declared_page() {
                 &owner,
                 DrivenPages {
                     pages: vec![page.clone()],
+                    parked: Vec::new(),
                 },
             )
             .await

@@ -1315,7 +1315,10 @@ impl Owner {
             intents,
             self.updates.clone(),
         );
-        let mut open = KeptWorkspaces::new(workspaces.connection_hints().clone());
+        let mut open = KeptWorkspaces::new(
+            workspaces.connection_hints().clone(),
+            workspaces.page_hosts(),
+        );
         let kept = kept::observe(open.subscribe(), self.updates.clone());
         let reconnect =
             kept::reconnect_running(open.connections(), workspaces, self.updates.subscribe());

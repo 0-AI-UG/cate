@@ -3,7 +3,9 @@
 
 use super::super::workspace_sections::placement_changes_at;
 use super::{super::leaving::StoppingWorkspace, *};
-use cate_desktop::{ConnectionHints, OpenConnection, OpenWorkspace, OpenWorkspaces};
+use cate_desktop::{
+    BrowserPageHosts, ConnectionHints, OpenConnection, OpenWorkspace, OpenWorkspaces,
+};
 use tokio::sync::oneshot;
 
 pub(super) struct KeptWorkspaces {
@@ -86,9 +88,13 @@ impl KeptWorkspaces {
         self.open.clone()
     }
 
-    pub fn new(hints: ConnectionHints) -> Self {
+    pub fn new(hints: ConnectionHints, pages: BrowserPageHosts) -> Self {
+        let mut open = OpenWorkspaces::new(hints);
+        if pages.available() {
+            open = open.with_pages(Arc::new(browser_page::KeptPages(pages)));
+        }
         Self {
-            open: OpenWorkspaces::new(hints),
+            open,
             scopes: Vec::new(),
         }
     }

@@ -29,6 +29,7 @@ async fn route(
 ) -> u64 {
     assert!(driver.declare_driven_browser_pages(DrivenPages {
         pages: vec![page.clone()],
+        parked: Vec::new(),
     }));
     let action = PageAction::Type { text: text.into() };
     let request = api::BrowserDriveRequest {

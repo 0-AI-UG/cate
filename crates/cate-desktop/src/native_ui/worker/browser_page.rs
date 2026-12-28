@@ -7,8 +7,9 @@ use cate_client::{DocumentConnectionId, LocalEditId};
 use cate_desktop::{
     BrowserDownloadFile, BrowserPagePull, DesktopBrowserPageSource, DesktopPdfPreview,
     DesktopWorkspaceConnection, DesktopWorkspaces, FrameDemand, LoopbackDial, MacosPageImport,
-    PageConnector, PageLaunch, PageNews, PageScrollOutcome, PageSetup, PdfInteractionOutcome,
-    PdfPageAction, SavedByPage, browser_page_error_context, prepare_browser_download_file,
+    PageConnector, PageLaunch, PageNews, PageScrollOutcome, PageSetup, PageSources,
+    PdfInteractionOutcome, PdfPageAction, SavedByPage, browser_page_error_context,
+    prepare_browser_download_file,
 };
 use cate_model::{
     BrowserPanelState, BrowserTabOperation, Document, EpochId, MAX_BROWSER_VIEWPORT_SIDE,
@@ -253,6 +254,8 @@ pub(super) struct BrowserPages {
     agent_clipboard: driven_press::AgentClipboard,
     /// Page operations whose page is not drawn yet, and until when they wait.
     held: Vec<(cate_protocol::browser_data_rpc::PageOperation, Instant)>,
+    /// Pages loaded because an agent asked, without a window laying them out.
+    woken: Vec<BrowserCanvasDemand>,
     /// Settled page operations waiting to be reported.
     reports: Vec<(u64, PageOperationOutcome)>,
     /// Results of reading page operations waiting to be reported.
@@ -284,6 +287,8 @@ struct Behind {
 
 #[derive(Default)]
 struct PageWork {
+    /// The document of the demanded page has loaded.
+    loaded: bool,
     refresh: RefreshSchedule,
     wheel: Option<Wheel>,
     mouse: VecDeque<QueuedMouse>,
@@ -430,6 +435,7 @@ impl NavigationEdit {
         &self,
         demand: Option<&BrowserCanvasDemand>,
         focus: Option<&NavigationFocus>,
+        agent: bool,
     ) -> bool {
         // The active canvas can clear the prior focus and retire the old
         // surface before measuring the replacement for this submitted edit.
@@ -446,7 +452,7 @@ impl NavigationEdit {
                             .as_ref()
                             .is_none_or(|panel| panel == &self.before.demand.panel)
                 });
-        if !self.before.foreground(focus) && !visible_handoff {
+        if !agent && !self.before.foreground(focus) && !visible_handoff {
             return false;
         }
         let Some(demand) = demand else {
@@ -845,6 +851,11 @@ pub(super) enum Event {
 }
 
 impl PageWork {
+    /// An agent used this page just now.
+    fn agent_works(&self, now: Instant) -> bool {
+        self.driven.is_some() || self.automation_draw_until.is_some_and(|until| now < until)
+    }
+
     fn observe_drawing(&mut self, visible: bool, now: Instant) {
         if self.driven.is_some() {
             self.automation_draw_until = Some(now + AUTOMATION_DRAW_GRACE);
@@ -859,7 +870,11 @@ impl PageWork {
     fn observe(&mut self, active: Option<(&BrowserCanvasDemand, &str)>, now: Instant) {
         if self.refresh.demand.as_ref() != active.map(|(demand, _)| demand) {
             self.arriving = self.refresh.demand.is_some();
-            self.automation_draw_until = None;
+            self.loaded = false;
+            let tab = |page: &BrowserCanvasDemand| (page.panel.clone(), page.tab);
+            if self.refresh.demand.as_ref().map(tab) != active.map(|(page, _)| tab(page)) {
+                self.automation_draw_until = None;
+            }
             self.autofill_offer = None;
             self.autofill = None;
         }
@@ -1065,7 +1080,7 @@ impl PageWork {
             Some(Navigation::Offered(before, target)) => {
                 let rejection = if demand != Some(&before.demand) {
                     Some("page demand changed")
-                } else if !before.foreground(focus) {
+                } else if !self.agent_works(Instant::now()) && !before.foreground(focus) {
                     before.trace_foreground(focus);
                     Some("foreground changed")
                 } else if document_owner(connection).as_ref() != Some(&before.owner) {
@@ -1132,7 +1147,8 @@ impl PageWork {
                         .trace(format_args!("navigation edit lost its document owner"));
                     return NavigationStep::Continue;
                 };
-                if !navigation.tracks(demand, focus) {
+                let agent = self.agent_works(Instant::now());
+                if !navigation.tracks(demand, focus, agent) {
                     navigation.before.trace_foreground(focus);
                     navigation.before.demand.trace(format_args!(
                         "navigation edit withdrawn foreground={} demand_present={}",
@@ -1253,34 +1269,45 @@ impl BrowserPages {
         }
     }
 
-    async fn ensure_host(
-        &mut self,
-        workspaces: &DesktopWorkspaces,
+    /// Starts the window's browser host if it has none. The future holds
+    /// nothing of the connection, which lets it run in a kept workspace.
+    fn ensure_host<'a>(
+        &'a mut self,
+        workspaces: &dyn PageSources,
         connection: &DesktopWorkspaceConnection,
-    ) -> io::Result<()> {
-        if let Some(host) = &self.host {
-            return host
+    ) -> impl Future<Output = io::Result<()>> + use<'a> {
+        let prepared = match &self.host {
+            Some(host) => host
                 .source
                 .matches(connection)
-                .then_some(())
+                .then_some(None)
                 .ok_or_else(|| {
                     io::Error::new(io::ErrorKind::NotConnected, "browser attachment changed")
-                });
+                }),
+            None => workspaces
+                .browser_page_source(connection)
+                .and_then(|source| {
+                    source.map(Some).ok_or_else(|| {
+                        io::Error::new(
+                            io::ErrorKind::Unsupported,
+                            "browser renderer is unavailable",
+                        )
+                    })
+                }),
+        };
+        async move {
+            let Some(source) = prepared? else {
+                return Ok(());
+            };
+            let generation = self
+                .generation
+                .checked_add(1)
+                .ok_or_else(|| io::Error::other("browser host generation exhausted"))?;
+            let connector = source.page_connector().await?;
+            self.host = Some(Host { source, connector });
+            self.generation = generation;
+            Ok(())
         }
-        let source = workspaces.browser_page_source(connection)?.ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::Unsupported,
-                "browser renderer is unavailable",
-            )
-        })?;
-        let generation = self
-            .generation
-            .checked_add(1)
-            .ok_or_else(|| io::Error::other("browser host generation exhausted"))?;
-        let connector = source.page_connector().await?;
-        self.host = Some(Host { source, connector });
-        self.generation = generation;
-        Ok(())
     }
 
     pub(super) fn track_history(&mut self, navigation: HistoryNavigation) {
@@ -1693,7 +1720,7 @@ impl BrowserPages {
     #[expect(clippy::too_many_arguments)]
     pub(super) async fn reconcile(
         &mut self,
-        workspaces: &DesktopWorkspaces,
+        workspaces: &dyn PageSources,
         connection: &mut DesktopWorkspaceConnection,
         demands: &[BrowserCanvasDemand],
         visible: &BTreeSet<PanelId>,
@@ -1717,6 +1744,7 @@ impl BrowserPages {
         let pdf_demand = pdf_demand
             .filter(|demand| frames.is_some() && self.pdf.is_some() && valid_dimensions(demand));
         self.pdf_demand = pdf_demand.cloned();
+        let demands = &self.wake(connection, demands)[..];
         let mut active = Vec::new();
         if frames.is_some() {
             if let Some(preview) = &self.pdf {
@@ -1769,7 +1797,13 @@ impl BrowserPages {
         self.observe_behind(connection, &active);
         self.route_operations(connection, &active).await;
         for (demand, _) in &active {
-            let drawing = pdf_demand.is_some() || visible.contains(&demand.panel);
+            // A page an operation waits for is drawn until it has it.
+            let drawing = pdf_demand.is_some()
+                || visible.contains(&demand.panel)
+                || self
+                    .held
+                    .iter()
+                    .any(|(held, _)| held.page.panel == demand.panel);
             let at = (demand.tab, demand.navigation);
             let moved = self.went.insert(demand.panel.clone(), at);
             let work = self
@@ -1893,6 +1927,7 @@ impl BrowserPages {
             let frame = demand.frame(self.generation);
             let pdf = pdf_demand.and_then(|_| self.pdf.clone());
             let url = url.clone();
+            let headless = self.is_woken(&demand);
             let zoom = confirmed_zoom(connection, &demand);
             // The page is laid out at this scale and drawn at the
             // frame's size.
@@ -1917,6 +1952,7 @@ impl BrowserPages {
                         owner,
                         focus,
                     };
+                    let frames = (frames, headless);
                     pull(source, launch, frame, page, frames, mode, pdf, setup).await
                 }),
             });
@@ -1977,6 +2013,7 @@ impl BrowserPages {
         current: &[BrowserCanvasDemand],
         current_pdf: Option<&BrowserCanvasDemand>,
     ) {
+        let current = &[current, &self.woken].concat()[..];
         match event {
             Event::Dial(dial) => {
                 if self.pdf.is_none()
@@ -2038,6 +2075,12 @@ impl BrowserPages {
                     .filter(|demand| self.is_current(demand, current, current_pdf));
                 match result {
                     Ok(JobOutcome::Pulled(outcome, loaded)) => {
+                        if let Some((page, _)) = &loaded
+                            && let Some(work) = self.pages.get_mut(&page.demand.panel)
+                            && work.refresh.demand.as_ref() == Some(&page.demand)
+                        {
+                            work.loaded = true;
+                        }
                         if let Some((page, title)) = loaded
                             && demand == Some(&page.demand)
                             && self
@@ -2591,10 +2634,13 @@ mod phase2_browser_url_errors;
 #[cfg(test)]
 mod phase2_surface_registry;
 
+pub(super) use kept_pages::KeptPages;
 mod driven;
 mod driven_press;
+mod kept_pages;
 mod login_form;
 mod semantic;
+mod woken;
 
 fn selected_url<'a>(state: &'a BrowserPanelState, demand: &BrowserCanvasDemand) -> Option<&'a str> {
     let tab = state
@@ -2611,7 +2657,8 @@ async fn pull(
     launch: PageLaunch,
     frame: FrameDemand,
     page: PagePull,
-    frames: mpsc::Sender<BrowserUpdate>,
+    // Where the picture goes; no window takes that of a headless page.
+    (frames, headless): (mpsc::Sender<BrowserUpdate>, bool),
     mode: PullMode,
     pdf: Option<Arc<DesktopPdfPreview>>,
     setup: PageSetup,
@@ -2710,6 +2757,14 @@ async fn pull(
     };
     let document_loaded = pdf.is_none() && import.document_loaded();
     let title = import.document_title().map(str::to_owned);
+    if headless {
+        drop(import);
+        observe_web_page(&source, &launch, &frame, &page, &frames).await?;
+        return Ok(JobOutcome::Pulled(
+            PullOutcome::Frame,
+            document_loaded.then_some((page, title)),
+        ));
+    }
     let shown = timeout(SHOW_DEADLINE, async {
         let (reply, shown) = oneshot::channel();
         frames
@@ -3101,50 +3156,54 @@ mod tests {
             ..original.clone()
         };
         assert!(navigation.before.foreground(Some(&focus)));
-        assert!(navigation.tracks(Some(&next), Some(&browser_focus)));
-        assert!(!navigation.tracks(Some(&next), Some(&other_focus)));
+        assert!(navigation.tracks(Some(&next), Some(&browser_focus), false));
+        assert!(!navigation.tracks(Some(&next), Some(&other_focus), false));
         navigation.before.focus = Some(browser_focus.clone());
-        assert!(navigation.tracks(Some(&next), Some(&focus)));
-        assert!(!navigation.tracks(Some(&next), Some(&other_focus)));
+        assert!(navigation.tracks(Some(&next), Some(&focus), false));
+        assert!(!navigation.tracks(Some(&next), Some(&other_focus), false));
         navigation.before.focus = Some(other_focus);
         assert!(!navigation.before.foreground(Some(&focus)));
-        assert!(navigation.tracks(Some(&original), Some(&focus)));
-        assert!(navigation.tracks(Some(&next), Some(&focus)));
-        assert!(navigation.tracks(Some(&next), Some(&browser_focus)));
-        assert!(navigation.tracks(None, Some(&focus)));
+        assert!(navigation.tracks(Some(&original), Some(&focus), false));
+        assert!(navigation.tracks(Some(&next), Some(&focus), false));
+        assert!(navigation.tracks(Some(&next), Some(&browser_focus), false));
+        assert!(navigation.tracks(None, Some(&focus), false));
         assert!(!navigation.tracks(
             None,
             Some(&NavigationFocus {
                 viewed: BTreeSet::new(),
                 ..focus.clone()
-            })
+            }),
+            false
         ));
         navigation.before.focus = Some(focus.clone());
         assert!(!navigation.before.foreground(None));
-        assert!(navigation.tracks(Some(&original), Some(&focus)));
-        assert!(navigation.tracks(None, Some(&focus)));
-        assert!(navigation.tracks(Some(&next), Some(&focus)));
-        assert!(!navigation.tracks(None, None));
+        assert!(navigation.tracks(Some(&original), Some(&focus), false));
+        assert!(navigation.tracks(None, Some(&focus), false));
+        assert!(navigation.tracks(Some(&next), Some(&focus), false));
+        assert!(!navigation.tracks(None, None, false));
         assert!(!navigation.tracks(
             None,
             Some(&NavigationFocus {
                 viewed: BTreeSet::new(),
                 ..focus.clone()
-            })
+            }),
+            false
         ));
         assert!(!navigation.tracks(
             None,
             Some(&NavigationFocus {
                 attachment: original.attachment + 1,
                 ..focus.clone()
-            })
+            }),
+            false
         ));
         assert!(!navigation.tracks(
             Some(&BrowserCanvasDemand {
                 tab: next.tab + 1,
                 ..next.clone()
             }),
-            Some(&focus)
+            Some(&focus),
+            false
         ));
 
         let mut state = BrowserPanelState::from_panel(&panel).unwrap();

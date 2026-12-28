@@ -28,7 +28,7 @@ use std::{
 use tokio::time::{Instant, timeout, timeout_at};
 
 /// How long an operation waits for its page to be drawn.
-const DRAWN_WAIT: Duration = Duration::from_secs(3);
+pub(super) const DRAWN_WAIT: Duration = Duration::from_secs(3);
 const UPLOAD_PREPARE_TIMEOUT: Duration = Duration::from_secs(6);
 const UPLOAD_ACTION_TIMEOUT: Duration = Duration::from_secs(9);
 
@@ -129,24 +129,26 @@ impl BrowserPages {
         connection: &mut DesktopWorkspaceConnection,
         active: &[(&BrowserCanvasDemand, String)],
     ) {
-        let Some(client) = connection.client_mut() else {
+        if connection.client_mut().is_none() {
             return;
-        };
+        }
         let shown: &[(&BrowserCanvasDemand, String)] =
             if self.pdf.is_some() { &[] } else { active };
-        client.declare_driven_browser_pages(DrivenPages {
-            pages: shown
-                .iter()
-                .take(MAX_DRIVEN_PAGES)
-                .map(|(demand, _)| driven_page(demand))
-                .collect(),
-        });
+        let pages: Vec<_> = shown
+            .iter()
+            .filter(|(demand, _)| !self.is_woken(demand))
+            .take(MAX_DRIVEN_PAGES)
+            .map(|(demand, _)| driven_page(demand))
+            .collect();
+        let parked = match self.pdf {
+            Some(_) => Vec::new(),
+            None => self.parked(connection, &pages),
+        };
+        if let Some(client) = connection.client_mut() {
+            client.declare_driven_browser_pages(DrivenPages { pages, parked });
+        }
         let now = Instant::now();
-        let mut queued = std::mem::take(&mut self.held);
-        queued.extend(std::iter::from_fn(|| {
-            let operation = connection.client_mut()?.take_browser_page_operation()?;
-            Some((operation, now + DRAWN_WAIT))
-        }));
+        let queued = std::mem::take(&mut self.held);
         for (operation, drawn_by) in queued {
             let id = operation.id;
             let Some((demand, url)) = shown
@@ -158,6 +160,10 @@ impl BrowserPages {
             };
             if driven_page(demand) != operation.page {
                 self.reports.push((id, PageOperationOutcome::Stale));
+                continue;
+            }
+            if self.loading(demand, drawn_by, now) {
+                self.held.push((operation, drawn_by));
                 continue;
             }
             let Some(work) = self.pages.get_mut(&demand.panel) else {

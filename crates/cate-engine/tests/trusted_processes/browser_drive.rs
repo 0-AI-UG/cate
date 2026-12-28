@@ -157,6 +157,7 @@ fn page_operations_need_browser_control_and_reach_only_the_declaring_driver() {
                 tab: 1,
                 navigation,
             }],
+            parked: Vec::new(),
         };
         assert!(matches!(
             webview.call::<NextPageOperation>(&page(1)).await,

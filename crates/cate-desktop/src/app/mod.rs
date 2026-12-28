@@ -18,7 +18,7 @@ mod device;
 #[cfg(target_os = "macos")]
 pub use device::DesktopBonjourConfig;
 #[cfg(all(target_os = "macos", feature = "native-ui"))]
-pub use device::DesktopBrowserPageSource;
+pub use device::{BrowserPageHosts, DesktopBrowserPageSource, PageSources};
 pub use device::{
     DesktopBrowserHostConfig, DesktopBundledEngineConfig, DesktopBusyUpdate, DesktopDevice,
     DesktopDeviceConfig, DesktopDiagramPreview, DesktopFeedConfig, DesktopMarkdownDiagram,
@@ -39,7 +39,10 @@ mod connection_hints;
 pub use connection_hints::{ConnectionHints, DeviceLook};
 
 mod open_workspaces;
-pub use open_workspaces::{OpenConnection, OpenSharing, OpenWorkspace, OpenWorkspaces};
+pub use open_workspaces::{
+    OpenConnection, OpenSharing, OpenWorkspace, OpenWorkspaces, PagesFuture, UnshownPages,
+    UnshownWorkspacePages,
+};
 
 mod opening;
 pub use opening::{

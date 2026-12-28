@@ -50,7 +50,7 @@ fn parking_one_workspace_retires_its_browser_route_without_borrowing_another_dri
             async {
                 let operation = read_operation(&mut source_driver, source_poll, &source.page).await;
                 let id = source_driver
-                    .send::<NextPageOperation>(&DrivenPages { pages: vec![] })
+                    .send::<NextPageOperation>(&DrivenPages::default())
                     .await;
                 assert!(id > source_poll);
                 let mut report = report_presence_request(None);
@@ -219,6 +219,7 @@ impl Workspace {
     fn pages(&self) -> DrivenPages {
         DrivenPages {
             pages: vec![self.page.clone()],
+            parked: Vec::new(),
         }
     }
 

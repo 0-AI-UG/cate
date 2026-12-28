@@ -44,8 +44,8 @@ impl Default for PageOperationConnection {
         Self {
             attached: false,
             next: 0,
-            declared: DrivenPages { pages: Vec::new() },
-            sent: DrivenPages { pages: Vec::new() },
+            declared: DrivenPages::default(),
+            sent: DrivenPages::default(),
             poll: Poll::Idle,
             report: None,
             reports: VecDeque::new(),
@@ -62,7 +62,7 @@ impl PageOperationConnection {
     }
 
     pub fn connection_lost(&mut self) {
-        let declared = std::mem::replace(&mut self.declared, DrivenPages { pages: Vec::new() });
+        let declared = std::mem::take(&mut self.declared);
         *self = Self {
             next: self.next,
             declared,
@@ -74,6 +74,7 @@ impl PageOperationConnection {
     /// older declaration is canceled and sent again.
     pub fn declare(&mut self, mut pages: DrivenPages) -> bool {
         pages.pages.sort();
+        pages.parked.sort();
         if !pages.valid() {
             return false;
         }
@@ -130,7 +131,9 @@ impl PageOperationConnection {
                 Queued::Result(report) => ReportPageResult::request(id, &report).ok(),
             };
         }
-        let wanted = !self.declared.pages.is_empty() || self.declared != self.sent;
+        let wanted = !self.declared.pages.is_empty()
+            || !self.declared.parked.is_empty()
+            || self.declared != self.sent;
         if matches!(self.poll, Poll::Idle) && wanted && self.operations.len() < MAX_HELD {
             let id = self.next.checked_add(1)?;
             let message = NextPageOperation::request(id, &self.declared).ok()?;
@@ -158,7 +161,9 @@ impl PageOperationConnection {
             Reply::Ok(value) => match NextPageOperation::decode_output(value) {
                 Ok(None) => Poll::Idle,
                 Ok(Some(operation))
-                    if operation.valid() && declared.pages.contains(&operation.page) =>
+                    if operation.valid()
+                        && (declared.pages.contains(&operation.page)
+                            || declared.parked.contains(&operation.page)) =>
                 {
                     self.operations.push_back(operation);
                     Poll::Idle
@@ -193,6 +198,7 @@ mod tests {
                 tab: 1,
                 navigation,
             }],
+            parked: Vec::new(),
         }
     }
 
@@ -264,7 +270,7 @@ mod tests {
         );
         let second = poll_id(connection.take_request().unwrap(), &pages(3));
         connection.receive(first, NextPageOperation::reply(&None).unwrap());
-        let empty = DrivenPages { pages: Vec::new() };
+        let empty = DrivenPages::default();
         connection.declare(empty.clone());
         assert_eq!(
             connection.take_request(),

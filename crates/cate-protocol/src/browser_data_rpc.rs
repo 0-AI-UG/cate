@@ -342,6 +342,8 @@ fn valid_download_metadata(url: &str, filename: &str) -> bool {
 
 /// At most this many pages per driving connection.
 pub const MAX_DRIVEN_PAGES: usize = 8;
+/// At most this many tabs a driving connection could render when asked.
+pub const MAX_PARKED_PAGES: usize = 64;
 /// `cate browser type` text bound. The desktop sends it in host-sized chunks.
 pub const MAX_PAGE_TYPE_BYTES: usize = 4096;
 /// How long the runtime holds `browserData.nextPageOperation` open.
@@ -358,19 +360,24 @@ pub struct DrivenPage {
 
 /// The pages this connection renders now. Each poll replaces the previous
 /// declaration; the runtime then routes page operations for them here.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// `parked` are tabs it does not render but loads for an operation; a tab
+/// another connection renders goes to that one.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DrivenPages {
     pub pages: Vec<DrivenPage>,
+    pub parked: Vec<DrivenPage>,
 }
 
 impl DrivenPages {
     pub fn valid(&self) -> bool {
         let mut panels = BTreeSet::new();
         self.pages.len() <= MAX_DRIVEN_PAGES
+            && self.parked.len() <= MAX_PARKED_PAGES
             && self
                 .pages
                 .iter()
+                .chain(&self.parked)
                 .all(|page| page.tab != 0 && panels.insert(&page.panel))
     }
 }

@@ -14,6 +14,7 @@ fn page() -> DrivenPage {
 fn pages() -> DrivenPages {
     DrivenPages {
         pages: vec![page()],
+        parked: Vec::new(),
     }
 }
 
