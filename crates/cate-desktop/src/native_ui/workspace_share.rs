@@ -974,7 +974,11 @@ fn pairing_code(
     let expired = shown.is_some_and(ShownCode::expired);
     let copy = |shown: &ShownCode| {
         let text = Zeroizing::new(shown.code.as_str().to_owned());
-        let label = if copied { "Copied" } else { "Copy pairing code" };
+        let label = if copied {
+            "Copied"
+        } else {
+            "Copy pairing code"
+        };
         let glyph = if copied { Glyph::Check } else { Glyph::Files };
         bind_button_action(
             design::Tone::Muted
