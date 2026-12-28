@@ -92,12 +92,15 @@ pub const CAPTURE_PAGE: u8 = 32;
 /// primary pointer there, or press or release it. Replies with one frame
 /// status byte. Part of the page controls level.
 pub const POINTER_PAGE: u8 = 33;
-/// Web navigation and a clear byte. Ok is followed by a big-endian u32 length
-/// and UTF-8 JSON: `{"control": null | {"kind": "alert"|"confirm"|"prompt",
-/// "message", "default"} | {"kind": "files", "multiple", "accept": [..]},
-/// "console": [{"level", "text"}, ..]}`, the newest
-/// `MAX_PAGE_CONSOLE_MESSAGES` console messages of the document. Clear byte 1
-/// forgets them after the reply. Part of the page controls level.
+/// Web navigation and a flags byte (`PAGE_CONTROL_*`). Ok is followed by a
+/// big-endian u32 length and UTF-8 JSON: `{"control": null | {"kind":
+/// "alert"|"confirm"|"prompt", "message", "default"} | {"kind": "files",
+/// "multiple", "accept": [..]}, "console": [{"at", "level", "text",
+/// "source"}, ..], "network": null | [{"at", "method", "url", "type",
+/// "status", "error", "durationMs"}, ..]}`, the newest
+/// `MAX_PAGE_CONSOLE_MESSAGES` of each that the page kept since it started.
+/// The clear flags forget them after the reply. Part of the page controls
+/// level.
 pub const PAGE_CONTROL: u8 = 34;
 /// Web navigation, an accept byte (1 OK, 0 Cancel), a big-endian u32 length
 /// and the UTF-8 prompt answer (length `u32::MAX` keeps the default).
@@ -114,8 +117,14 @@ pub const ANSWER_PAGE_FILES: u8 = 36;
 /// press: a big-endian u32 length (`u32::MAX` for none) and UTF-8 bytes.
 /// Every bootstrap version 5 host with page keyboard input takes it.
 pub const PRESS_PAGE_KEY: u8 = 37;
-/// Console messages a page keeps for `PAGE_CONTROL`.
+/// Console messages, and requests, a page keeps for `PAGE_CONTROL`.
 pub const MAX_PAGE_CONSOLE_MESSAGES: usize = 500;
+/// The longest text of one of them.
+pub const MAX_PAGE_LOG_TEXT_CHARS: usize = 2000;
+pub const PAGE_CONTROL_CLEAR_CONSOLE: u8 = 1;
+/// Ask for the requests too.
+pub const PAGE_CONTROL_NETWORK: u8 = 2;
+pub const PAGE_CONTROL_CLEAR_NETWORK: u8 = 4;
 /// Files and total bytes one `ANSWER_PAGE_FILES` may carry.
 pub const MAX_PAGE_FILES: usize = 16;
 pub const MAX_PAGE_FILES_BYTES: usize = 32 * 1024 * 1024;

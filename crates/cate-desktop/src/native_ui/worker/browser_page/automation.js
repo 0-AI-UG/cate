@@ -9,7 +9,6 @@ const A =
     const ids = new WeakMap();
     const elements = new Map();
     const observations = [];
-    let networkSince = 0;
     let nextId = 1;
     let nextObservation = 1;
     const MAX_NODES = 6000;
@@ -482,18 +481,6 @@ const A =
         const control = element.tagName === "LABEL" && element.control ? element.control : element;
         const input = control.tagName === "INPUT" && control.type === "file";
         return ok({ text: input ? "input" : "opener", id: idOf(control) });
-      },
-      network({ failed, filter, limit, clear }) {
-        const entries = performance.getEntriesByType("navigation")
-          .concat(performance.getEntriesByType("resource"))
-          .filter((entry) => entry.startTime >= networkSince)
-          .filter((entry) => !filter || entry.name.includes(filter))
-          .filter((entry) => !failed || entry.responseStatus >= 400);
-        if (clear) networkSince = performance.now();
-        const lines = entries.slice(-limit).map((entry) =>
-          (entry.responseStatus ? entry.responseStatus : "-") + " " + (entry.initiatorType || "navigation") +
-          " " + entry.name + " " + Math.round(entry.duration) + "ms");
-        return ok({ text: lines.length ? lines.join("\n") : "No requests recorded." });
       },
       selectText({ target, text, prefix, suffix }) {
         const { element, message } = resolve(target);

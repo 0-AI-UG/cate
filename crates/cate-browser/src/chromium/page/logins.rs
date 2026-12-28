@@ -234,10 +234,16 @@ impl Page {
                     self.logins.borrow_mut().parents.remove(frame);
                 }
             }
+            _ if method.starts_with("Network.") => {
+                self.log
+                    .borrow_mut()
+                    .network(session.as_deref(), method, params);
+            }
             "Target.attachedToTarget" => {
                 if params["targetInfo"]["type"] == "iframe"
                     && let Some(child) = params["sessionId"].as_str()
                 {
+                    self.watch_requests(Some(child));
                     self.watch_logins(Some(child));
                 }
             }

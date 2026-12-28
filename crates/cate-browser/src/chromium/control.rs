@@ -309,8 +309,8 @@ impl crate::Pages for Pages {
             }
             PAGE_CONTROL => {
                 let navigation = number(input)?;
-                let clear = byte(input)? == 1;
-                let json = self.on_page(move |page| page.controls(navigation, clear))?;
+                let flags = byte(input)?;
+                let json = self.on_page(move |page| page.controls(navigation, flags))?;
                 reply_long(output, json.map(String::into_bytes))
             }
             ANSWER_PAGE_DIALOG => {

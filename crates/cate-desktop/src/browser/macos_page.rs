@@ -439,7 +439,7 @@ pub(crate) enum PageQuery {
     Capture,
     /// The pending dialog or file chooser and the console messages, as
     /// JSON; with `true` the host forgets the messages after the reply.
-    Controls(bool),
+    Controls(u8),
 }
 
 pub(crate) enum PageAnswer {
@@ -1146,8 +1146,8 @@ impl BrowserHost {
                         pixels,
                     })
             }
-            PageQuery::Controls(clear) => control
-                .page_controls(navigation, clear)
+            PageQuery::Controls(flags) => control
+                .page_controls(navigation, flags)
                 .await?
                 .map(PageAnswer::Json),
         })

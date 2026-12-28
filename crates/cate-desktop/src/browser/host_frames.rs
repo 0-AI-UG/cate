@@ -443,11 +443,11 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, T> BrowserFrameProbe<R, W, T> 
     pub(crate) async fn page_controls(
         &mut self,
         navigation: u64,
-        clear: bool,
+        flags: u8,
     ) -> io::Result<Result<String, PageScrollOutcome>> {
         let mut record = [cate_protocol::browser_host::PAGE_CONTROL; 10];
         record[1..9].copy_from_slice(&navigation.to_be_bytes());
-        record[9] = u8::from(clear);
+        record[9] = flags;
         self.page_json(&record, MAX_PAGE_SCRIPT_RESULT_BYTES).await
     }
 

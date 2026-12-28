@@ -21,6 +21,7 @@ mod files;
 mod handlers;
 mod input;
 mod load;
+mod log;
 mod logins;
 mod opened;
 mod pdf;
@@ -79,6 +80,7 @@ pub(super) struct Page {
     pictures: RefCell<Option<Pictures>>,
     state: RefCell<State>,
     requests: RefCell<requests::Requests>,
+    log: RefCell<log::PageLog>,
     devtools: RefCell<devtools::DevTools>,
     logins: RefCell<logins::Logins>,
     keys: RefCell<input::Keys>,
@@ -188,6 +190,7 @@ pub(super) fn page(key: u64) -> Rc<Page> {
                     pictures: RefCell::default(),
                     state: RefCell::default(),
                     requests: RefCell::default(),
+                    log: RefCell::default(),
                     devtools: RefCell::default(),
                     logins: RefCell::default(),
                     keys: RefCell::default(),
@@ -562,6 +565,7 @@ impl Page {
                     host.was_hidden(1);
                 }
                 self.listen();
+                self.watch_requests(None);
                 self.watch_logins(None);
             }
         }
