@@ -1,85 +1,71 @@
 ---
 name: cate-cli
-description: Read this skill before the first `cate` command, the CLI on PATH in every Cate terminal (CATE_SOCKET and CATE_TOKEN are set) that drives the workspace the terminal belongs to. Use it whenever a task in a Cate terminal needs Cate itself, even if the person never mentions the CLI, such as looking at or testing a web page in Cate's browser panel, taking a screenshot, reading or typing into another terminal, opening a file or panel for the person, or starting other coding agents in their own panels or worktrees and waiting for their answers. It covers targeting panels, CLI permissions, and the browser and agent workflows. It is not for working on Cate's own source code, and not for theming Cate, which has the cate-theme skill.
+description: Read this skill before the first `cate` command, the CLI on PATH in every Cate terminal (CATE_SOCKET and CATE_TOKEN are set) that drives the workspace the terminal belongs to. Use it whenever a task in a Cate terminal needs Cate itself, even if the person never mentions the CLI, such as looking at, testing or signing in to a web page in Cate's browser panel, taking a screenshot, reading or typing into another terminal, opening a file or panel for the person, or starting other coding agents in their own panels or worktrees and waiting for their answers. It covers targeting panels, CLI permissions, and the browser and agent workflows. It is not for working on Cate's own source code, and not for theming Cate, which has the cate-theme skill.
 ---
 
 # Cate CLI
 
-`cate` talks to the workspace's runtime over the local socket named by
-`CATE_SOCKET`, authenticated by `CATE_TOKEN`, a per-terminal token that also
-names the calling panel. Keep the token private. If either variable is
-missing, `cate` exits 3 and says so: you are not in a Cate terminal, so this
-skill does not apply.
+`cate` drives the Cate workspace this terminal belongs to, also when the
+workspace lives on another machine. Exit code 3 means you are not in a Cate
+terminal, so this skill does not apply.
 
 ## Reference files
 
 Read the one for your task before its first command:
 
-- `references/browser.md`: the browser panel. Snapshots and element ids,
-  clicking and typing, tabs, uploads, dialogs, console and network logs,
-  screenshots.
-- `references/agents.md`: starting other coding agents, sending them
-  prompts, waiting for and reading their answers, and typing into terminals
-  that have no agent.
-
-Panels, terminals and editors are covered below.
+- `references/browser.md`: looking at and using web pages, logins, console and
+  network logs, screenshots.
+- `references/agents.md`: starting, prompting and reading other coding agents,
+  and typing into terminals.
 
 ## Permissions
 
-The workspace's Settings, CLI section, has the switch "Agents can control
-Cate", which every call needs, and "Agents can use saved passwords", off by
-default, which every command that uses a saved password needs on top. A
-denied call fails with an error naming the setting: tell the person which one
-to turn on instead of working around it.
+Settings → Agents has the switch "Agents can control Cate", which every call
+needs, and "Agents can use saved passwords", off by default, which
+`cate browser login` and `signup` need on top. A denied
+call fails with an error naming the setting: tell the person which one to
+turn on instead of working around it.
 
 ## Help, output and exit codes
 
-The CLI's own help is the reference for exact syntax. Check it before
-guessing a flag:
+Check the CLI's own help before guessing a flag: `cate --help`,
+`cate panel --help`, `cate browser click --help`. Add `--json` when you parse a
+result or need full ids. Errors say what to do next.
 
-```bash
-cate --help                  # command groups
-cate panel --help            # the commands of one group
-cate browser click --help    # one command: arguments, flags and defaults
-```
-
-Add `--json` after the command when you parse the result.
-
-Exit codes: 0 ok, 1 the call failed, 2 usage error (Cate was not contacted),
-3 not connected to Cate.
+Exit codes: 0 ok, 1 the call failed, 2 usage error, 3 not connected to Cate.
 
 ## Panels and targets
 
 ```bash
-cate panel list              # --json adds files, URLs and worktree ids
+cate panel list
 ```
 
-Any unique prefix of a panel id works.
+```
+   ID        TYPE      TITLE
+*  1a2b3c4d  terminal  zsh
+   5e6f7a8b  browser   https://example.com
+```
 
-The `browser` commands, `terminal read` and `editor active` act on, in order:
-`--panel <id>` (one command only), the panel you selected for this terminal
-with `cate panel set <id>`, or Cate's automatic choice. The selection belongs
-to your terminal, so other agents keep their own:
+`*` marks the focused panel. Any unique id prefix works; `--json` adds each
+panel's `worktreeId`.
+
+Which panel a command acts on:
+
+- `browser` commands, `terminal read` and `editor active`: `--panel <id>`, else
+  the panel you selected, else Cate's automatic choice, which prefers panels
+  next to yours.
+- `terminal type` and `terminal press`: `--panel` or your selection, never a
+  guess.
+- `panel close` and the `agent` commands for one agent: always an explicit id.
+- `panel title`: your own panel, unless you pass `--panel`.
 
 ```bash
-cate panel set 5e6f7a8b
+cate panel set 5e6f7a8b      # select for this terminal only
 cate panel current
 cate panel clear             # back to the automatic choice
 ```
 
-A command refuses a selected panel of the wrong type instead of acting on
-another one. If the selected panel was closed, select another.
-`cate terminal type` and `cate terminal press` never guess: they need
-`--panel` or a selection.
-
-`cate panel close`, `cate panel set` and the single-agent commands
-(`cate agent read`, `cate agent send`, `cate agent withdraw`,
-`cate agent interrupt`) require an explicit panel id; they do not use the
-selected panel. `cate panel title` renames the calling panel unless you pass
-`--panel <id>`.
-
-There is no command that focuses a panel: focus belongs to each person's
-window, not to the workspace.
+There is no command to focus a panel: focus belongs to each person's window.
 
 ## Panels and editors
 
@@ -92,12 +78,12 @@ cate panel title "API tests"             # rename the calling panel (or --panel 
 cate panel close <id>                    # fails with dirty on unsaved work or a running program
 cate panel close <id> --discard          # drops unsaved work, stops the program
 cate editor open src/app.tsx:42          # reuses an editor that already shows the file
-cate editor active                       # which file the target editor shows, and whether it is saved
+cate editor active                       # which file the target editor shows
 ```
 
-`cate panel create` and `cate editor open` print the panel's id. New panels
-open near the calling terminal. Only pass `--discard` when the person agreed
-to lose that work.
+`panel create` and `editor open` print the new panel's short id. New panels
+open next to the calling terminal. Only pass `--discard` when the person
+agreed to lose that work.
 
 ## Canvas areas, notes and skills
 
@@ -135,14 +121,8 @@ note for a decision or finding people should keep in mind; do not narrate routin
 cate terminal read --lines 40            # another terminal's screen
 ```
 
-Typing into a terminal is in `references/agents.md`.
-
 ## Review panels
 
-Review panels have no CLI commands beyond `cate panel create review`. Use
-`cate agent read`, `cate agent send` and `cate agent wait` to collaborate with
-reviewers. For diffs, staging, commits and pull requests, use `git` and `gh`
-directly.
-
-`cate version` prints the CLI's version and protocol compatibility without
-connecting.
+Review panels show the edits agents recorded, not today's Git diff. They have
+no commands of their own: talk to a reviewer with `cate agent read` and `send`,
+and use `git` and `gh` for diffs, commits and pull requests.

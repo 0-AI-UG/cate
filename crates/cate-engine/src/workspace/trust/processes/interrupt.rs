@@ -103,6 +103,7 @@ impl Entry {
         // sends them.
         if matches!(written, b"\x1b" | b"\x03" | b"\x1b[27u" | b"\x1b[99;5u") {
             agent.activity.input_cancelled();
+            agent.note_running();
         }
     }
 
