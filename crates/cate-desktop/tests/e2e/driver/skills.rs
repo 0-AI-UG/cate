@@ -377,8 +377,7 @@ fn uninstalling_asks_and_takes_the_skill_off_the_canvas() {
     for answer in ["Cancel", "Uninstall"] {
         app.skills_menu();
         let row = app.menu_row("release-notes").center();
-        app.point_at(row);
-        app.click("AXButton", "release-notes actions");
+        app.press_at(MouseButton::Right, row);
         app.click_at_rest("AXMenuItem", "Uninstall\u{2026}");
         app.wait_for("the question", |app| {
             let first = app.find("AXButton", "Uninstall")?;

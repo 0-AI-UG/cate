@@ -5,7 +5,9 @@
 
 use super::{WorkspaceCanvas, skill_drag::PickedSkill, skills_catalog::Adding};
 use crate::native_ui::{
-    design::{Glyph, MenuList, MenuRow, MenuView, Picked, RowIcon, Tip, icon_button, ui_px},
+    design::{
+        Glyph, MenuList, MenuRow, MenuView, Picked, RowIcon, Tip, excerpt, icon_button, ui_px,
+    },
     skills::{SkillsIntent, SkillsScreen, uninstall_question},
     worker::Request,
 };
@@ -54,6 +56,31 @@ pub(super) fn off(state: &SkillState) -> Option<(&'static str, bool)> {
         SkillState::Missing => Some(("Not installed", false)),
         SkillState::Installed | SkillState::Installing => None,
     }
+}
+
+/// Of a description a hover label shows at most about three lines.
+const DESCRIBED: usize = 130;
+/// Of why a skill failed, all a person can act on.
+const CAUSE: usize = 500;
+
+/// What a skill says on hover, wherever it is listed: its name, and the start
+/// of its description or why it failed. All of it describes the control.
+pub(super) fn skill_tip(name: &str, skill: Option<&WorkspaceSkill>) -> Tip {
+    let (more, most) = match skill {
+        Some(skill) => match &skill.state {
+            SkillState::Failed(cause) => (cause.clone(), CAUSE),
+            _ => {
+                let words: Vec<_> = skill.description.split_whitespace().collect();
+                (words.join(" "), DESCRIBED)
+            }
+        },
+        None => (String::new(), 0),
+    };
+    if more.is_empty() {
+        return Tip::new(name.to_owned());
+    }
+    let shown = excerpt(&more, most);
+    Tip::new(format!("{name}\n\n{shown}")).describing(format!("{name}\n\n{more}"))
 }
 
 impl SkillsMenu {
@@ -140,11 +167,9 @@ impl SkillsMenu {
         let picked = PickedSkill::of_workspace(skill);
         let canvas = self.canvas.clone();
         let mut row = MenuRow::handle(id, skill.title.clone())
+            .bare()
             .beside(origin.map(|origin| origin.source.repo.clone()))
-            .tipped(match &skill.state {
-                SkillState::Failed(cause) => cause.clone(),
-                _ => skill.description.clone(),
-            })
+            .tipped(skill_tip(&skill.title, Some(skill)))
             .busy(working.then(|| format!("Installing {}", skill.title)))
             .drag(move |event, window, cx| {
                 let _ = canvas.update(cx, |canvas, cx| {

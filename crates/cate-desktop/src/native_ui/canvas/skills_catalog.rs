@@ -299,6 +299,7 @@ impl SkillsMenu {
             let id = format!("{place}:{}", shelf.repo);
             MenuRow::group(id, shelf.repo.to_owned(), narrowed, entries)
                 .state(thousands(shelf.count), false)
+                .bare()
                 .menu(self.repository_menu(shelf.repo, false, cx))
         }));
         if left > 0 {
@@ -347,6 +348,7 @@ impl SkillsMenu {
                 let (id, why) = (format!("repo:{repo}"), MenuRow::note(why));
                 MenuRow::group(id, repo.clone(), false, vec![why])
                     .state(if failed { "Failed" } else { "0" }, failed)
+                    .bare()
                     .menu(self.repository_menu(repo, failed, cx))
             })
             .collect()

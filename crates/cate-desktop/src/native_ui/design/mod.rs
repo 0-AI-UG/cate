@@ -33,7 +33,7 @@ pub(super) use theme::{
     ActiveCateTheme, CateTheme, Palette, SYSTEM, export_theme, follow_system, import_custom_themes,
     install, is_custom, remove_custom_theme, selected, themes, ui_scale, write_theme_export,
 };
-pub(super) use tip::{Tip, Tipped};
+pub(super) use tip::{Tip, Tipped, excerpt};
 #[allow(unused_imports, reason = "only the sample menus use them so far")]
 pub(super) use {controls::slider, menu::MenuView};
 

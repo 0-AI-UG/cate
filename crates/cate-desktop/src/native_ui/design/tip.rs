@@ -25,6 +25,32 @@ use std::{cell::RefCell, rc::Rc, time::Duration};
 const DELAY: Duration = Duration::from_millis(250);
 /// Kept free towards the window's edges.
 const MARGIN: f32 = 8.0;
+/// How wide a label gets before its text wraps.
+const WIDTH: f32 = 320.0;
+/// The most a label draws, so no text from a file or the network covers the
+/// window.
+const MOST_CHARS: usize = 600;
+const MOST_LINES: usize = 10;
+
+/// `text` as far as `most` characters and ten lines, cut at a word.
+pub(in crate::native_ui) fn excerpt(text: &str, most: usize) -> SharedString {
+    let mut lines = 1;
+    let over = text.char_indices().enumerate().find(|(count, (_, next))| {
+        lines += usize::from(*next == '\n');
+        *count >= most || lines > MOST_LINES
+    });
+    let Some((_, (end, next))) = over else {
+        return SharedString::from(text.to_owned());
+    };
+    let mut head = &text[..end];
+    // One word longer than the label is cut within.
+    if !next.is_whitespace()
+        && let Some(space) = head.rfind(char::is_whitespace)
+    {
+        head = &head[..space];
+    }
+    format!("{}\u{2026}", head.trim_end()).into()
+}
 
 /// Where a label goes while it fits there.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -42,6 +68,8 @@ type Draw = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 #[derive(Clone)]
 pub(in crate::native_ui) struct Tip {
     text: SharedString,
+    /// What describes the control where the label shows only part of it.
+    full: Option<SharedString>,
     keys: Option<Keys>,
     side: Side,
     suppressed: bool,
@@ -53,6 +81,7 @@ impl<T: Into<SharedString>> From<T> for Tip {
     fn from(text: T) -> Self {
         Self {
             text: text.into(),
+            full: None,
             keys: None,
             side: Side::default(),
             suppressed: false,
@@ -64,6 +93,12 @@ impl<T: Into<SharedString>> From<T> for Tip {
 impl Tip {
     pub fn new(text: impl Into<SharedString>) -> Self {
         text.into().into()
+    }
+
+    /// Describes the control with `full`, of which the label shows its text.
+    pub fn describing(mut self, full: impl Into<SharedString>) -> Self {
+        self.full = Some(full.into());
+        self
     }
 
     /// Shows the key that runs `action`, as it is bound now.
@@ -191,7 +226,7 @@ pub(in crate::native_ui) trait Tipped: InteractiveElement + Sized {
             }
         });
         let _ = Held(&mut self)
-            .aria_description(tip.text.clone())
+            .aria_description(tip.full.clone().unwrap_or_else(|| tip.text.clone()))
             .track_scroll(&control.drawn);
         if tip.suppressed {
             // Without a builder GPUI takes a label that already shows away.
@@ -337,12 +372,13 @@ fn label(window: &mut Window, cx: &mut App) -> Option<Placed> {
     let keys = tip.keys.as_ref().map(|keys| keys.parts(cx));
     let keys = keys.filter(|keys| !keys.is_empty());
     let custom = content.is_some();
+    let text = excerpt(&tip.text, MOST_CHARS);
     let card = div()
         .id("tooltip")
         .role(Role::Tooltip)
         .aria_label(match &keys {
-            Some(keys) => format!("{} {}", tip.text, keys.join(" ")).into(),
-            None => tip.text.clone(),
+            Some(keys) => format!("{text} {}", keys.join(" ")).into(),
+            None => text.clone(),
         })
         .flex()
         .items_center()
@@ -362,7 +398,8 @@ fn label(window: &mut Window, cx: &mut App) -> Option<Placed> {
         .map(|card| match content {
             Some(content) => card.child(content),
             None => card
-                .child(div().min_w_0().child(tip.text.clone()))
+                .max_w(ui_px(WIDTH))
+                .child(div().min_w_0().child(text))
                 .children(keys.map(|keys| {
                     div()
                         .flex()
