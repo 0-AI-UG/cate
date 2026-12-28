@@ -1243,7 +1243,7 @@
     },
     {
       "path": "assets/skills/cate-cli/references/agents.md",
-      "sha256": "abf2ecc3c6bd8638bdd537adef5ccd3b5494b523392ec61c7009bebeef65a094",
+      "sha256": "dfa7112bcc857487151bcf2599dc28e7eb0390ed9438ed591f1a03063d2726f9",
       "source": "https://raw.githubusercontent.com/0-AI-UG/cate/2240c49aa8d0a1532a4e0a12f1422bea24866a1e/skills/cate-cli/references/agents.md",
       "license": "MIT",
       "license_file": "assets/licenses/cate-cli-MIT.txt",
@@ -1251,7 +1251,7 @@
     },
     {
       "path": "assets/skills/cate-cli/references/browser.md",
-      "sha256": "6caf88387f8b3e92888658fdfd218cb3bf6730658fa4792156d30a66a1eefca1",
+      "sha256": "a1b758251c803f11cf1474ae16efcc1be886913f4a4460df91c3890c3114db88",
       "source": "https://raw.githubusercontent.com/0-AI-UG/cate/c9cca4d57f50a2bdfc3754471523b5466cf2a1d3/skills/cate-cli/references/browser.md",
       "license": "MIT",
       "license_file": "assets/licenses/cate-cli-MIT.txt",
