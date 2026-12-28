@@ -9,7 +9,7 @@ import { errorMessage } from '@kernel/interaction'
 import { openAgentChanges } from '@panels/review/client'
 import type { Point } from '@workspace/canvas/contract'
 import type { PlaceTarget } from '@workspace/document/contract'
-import { fsClient } from '@workspace/files/client'
+import { fileRefs } from '@workspace/files/client'
 import { base64ToBytes } from '@workspace/files/contract'
 import type { MobileCoreMethods } from '../contract'
 import { attempt } from './attempt'
@@ -59,11 +59,10 @@ export function createActionHandlers(conversations: MobileConversations): Handle
     async 'agents.withdraw'({ workspaceId, panelId, promptId }) {
       return runtimeFor(workspaceId).agents.withdraw({ panelId, promptId }).catch(() => null)
     },
-    async 'agents.attach'({ workspaceId, name, kind, data }) {
+    async 'agents.attach'({ workspaceId, near, name, data }) {
       try {
-        const files = fsClient(workspaceId)
         const bytes = base64ToBytes(data)
-        const { path } = kind === 'image' ? await files.storeScreenshot(name, bytes) : await files.storeDownload(name, bytes)
+        const [path] = await fileRefs.upload([{ path: name, kind: 'file', size: bytes.length, bytes: async () => bytes }], { workspaceId, near })
         return { ok: true, path }
       } catch (error) {
         return { ok: false, message: errorMessage(error) }

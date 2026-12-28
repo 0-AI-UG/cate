@@ -785,11 +785,12 @@ export interface MobileCoreMethods {
   /** Takes back a queued or failed prompt, for the composer; null when it
    *  is gone. */
   'agents.withdraw': { params: { workspaceId: string; panelId: string; promptId: string }; result: { prompt: string; attachments: string[] } | null }
-  /** Stores a photo (`image`) or another file in the workspace's data on the
-   *  runtime's machine, for a prompt's `attachments`; `data` is base64.
-   *  Answers with its path there. */
+  /** Uploads a photo or another file for a prompt's `attachments`, like a file
+   *  dropped on the desktop: into the `.cate/tmp` of the checkout holding
+   *  `near` (the workspace root's when omitted). `data` is base64. Answers
+   *  with its path there. */
   'agents.attach': {
-    params: { workspaceId: string; name: string; kind: 'image' | 'file'; data: string }
+    params: { workspaceId: string; near?: string; name: string; data: string }
     result: { ok: true; path: string } | { ok: false; message: string }
   }
   /** Stops the agent's turn (Esc, Ctrl-C); the agent stays. */

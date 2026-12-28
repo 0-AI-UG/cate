@@ -71,9 +71,9 @@ export interface AgentsCoreDeps {
   flushConnected?(panelId: string): Promise<void>
   /** What a panel gives as context, from its session. */
   panelContent(panelId: string): Promise<FlowContent | null>
-  /** Where clients can read a file a conversation shows (the workspace's
-   *  files: `readable`). */
-  readableFile(file: string | { name: string; bytes: Uint8Array }): Promise<string>
+  /** Where clients can open a file the panel's conversation shows (the
+   *  workspace's files: `readable`). */
+  readableFile(file: string | { name: string; bytes: Uint8Array }, panelId: string): Promise<string>
   /** The workspace's skills, for prompt context. */
   skills: PromptSkills
   /** Each panel type's relation role, for prompt context. */
@@ -287,7 +287,7 @@ export function createAgentsCore(deps: AgentsCoreDeps, createTerminals: (base: A
       const file = await conversations.file(panelId, id, subagentId)
       if (!file) throw new RpcError('rejected', 'The conversation does not show this file any more.')
       return { path: await deps.readableFile('path' in file ? file.path
-        : { name: `pasted.${file.type.replace(/^image\//, '').replace('jpeg', 'jpg')}`, bytes: file.bytes }) }
+        : { name: `pasted.${file.type.replace(/^image\//, '').replace('jpeg', 'jpg')}`, bytes: file.bytes }, panelId) }
     },
     async interrupt(panelId) {
       deps.trust.requireTrusted()

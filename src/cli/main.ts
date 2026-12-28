@@ -1,24 +1,17 @@
 // Entry of the `cate` CLI.
 
-import { mkdtemp, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { EXIT_ENV, runCli, type CliDeps, type HelpStyle } from './engine'
+import { cateApiTimeoutMs } from '@kernel/api/contract'
+import { fileApi } from '@workspace/files/contract/api'
+import { CLIENT_TIMEOUT_SLACK_MS, EXIT_ENV, runCli, type CliDeps, type HelpStyle } from './engine'
 import { serveCommand, SERVE_SUMMARY } from './serve'
 import { connectSocket } from './socketPort'
 import { CATE_API } from '@panels/api'
 import { RUNTIME_VERSION } from '@runtime/daemon/contract'
 
-async function writeImage(base64: string, mimeType: unknown): Promise<string> {
-  const path = join(await mkdtemp(join(tmpdir(), 'cate-browser-')), mimeType === 'image/jpeg' ? 'screenshot.jpg' : 'screenshot.png')
-  await writeFile(path, Buffer.from(base64, 'base64'), { mode: 0o600 })
-  return path
-}
-
-async function writeText(text: string): Promise<string> {
-  const path = join(await mkdtemp(join(tmpdir(), 'cate-browser-')), 'page.txt')
-  await writeFile(path, text, { mode: 0o600 })
-  return path
+const storeOutput: CliDeps['storeOutput'] = async (port, name, data) => {
+  const { store } = fileApi.methods
+  const stored = await port.call(store.method, { name, data }, cateApiTimeoutMs(store, {}) + CLIENT_TIMEOUT_SLACK_MS)
+  return (stored as { path: string }).path
 }
 
 const stdout = (text: string) => { process.stdout.write(`${text}\n`) }
@@ -49,8 +42,7 @@ export function main(argv: string[], extraCommands: CliDeps['extraCommands'] = E
     stdout,
     stderr,
     connect: (socketPath, token) => connectSocket(socketPath, token, RUNTIME_VERSION),
-    writeImage,
-    writeText,
+    storeOutput,
     extraCommands,
     style: helpStyle(),
   })

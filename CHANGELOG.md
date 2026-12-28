@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+### Fixed
+
+- **Images and files outside the project** open from an agent's chat on the phone again. They, and what you attach on the phone, are copied into the checkout's `.cate/tmp`, like files dropped on the desktop.
+- **Screenshots and long page text from `cate browser`** are saved in the checkout's `.cate/tmp` too, so every panel can open them.
+
 ## [2.2.0-beta.12] - 2026-12-28
 
 Connection compatibility version is still 6; Cate Mobile 0.1.8 (builds 32 and 34) matches it.

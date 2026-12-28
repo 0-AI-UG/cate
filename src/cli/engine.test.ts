@@ -228,6 +228,7 @@ describe('runCli', () => {
       stdout: (t) => out.push(t),
       stderr: (t) => err.push(t),
       connect,
+      storeOutput: async (_port, name) => `/tmp/${name}`,
       ...overrides,
     }
     return { d, out, err, connect }
@@ -272,18 +273,18 @@ describe('runCli', () => {
     await runCli(['browser', 'attr', '1', 'href'], CATE_API, attr.d)
     expect(attr.out).toEqual(['Closed: tab t2.\n(none)'])
 
-    const writeImage = vi.fn(async () => '/tmp/shot.png')
-    const shot = deps({ call: async () => ({ ...observation, kind: 'image', state: '', screenshot: { mimeType: 'image/png', data: 'AAAA', width: 1, height: 1 } }) }, { writeImage })
+    const storeOutput = vi.fn(async (_port: ApiCallPort, name: string, _data: string) => `/repo/.cate/tmp/${name}`)
+    const shot = deps({ call: async () => ({ ...observation, kind: 'image', state: '', screenshot: { mimeType: 'image/png', data: 'AAAA', width: 1, height: 1 } }) }, { storeOutput })
     await runCli(['browser', 'screenshot'], CATE_API, shot.d)
-    expect(shot.out[0]).toContain('Screenshot: /tmp/shot.png')
+    expect(shot.out[0]).toContain('Screenshot: /repo/.cate/tmp/screenshot.png')
+    expect(storeOutput).toHaveBeenLastCalledWith(expect.anything(), 'screenshot.png', 'AAAA')
 
     const tree = Array.from({ length: 2000 }, (_, i) => `- link "Article ${i}" [id=${i}]`).join('\n')
-    const writeText = vi.fn(async () => '/tmp/page.txt')
-    const long = deps({ call: async () => ({ ...observation, state: tree }) }, { writeText })
+    const long = deps({ call: async () => ({ ...observation, state: tree }) }, { storeOutput })
     await runCli(['browser', 'snapshot'], CATE_API, long.d)
-    expect(writeText).toHaveBeenCalledWith(tree)
+    expect(storeOutput).toHaveBeenLastCalledWith(expect.anything(), 'page.txt', Buffer.from(tree).toString('base64'))
     expect(long.out[0].length).toBeLessThan(7_000)
-    expect(long.out[0]).toMatch(/more lines\. The full text is in \/tmp\/page\.txt/)
+    expect(long.out[0]).toMatch(/more lines\. The full text is in \/repo\/\.cate\/tmp\/page\.txt/)
   })
 
     it('exits 1 on API errors and isError results', async () => {

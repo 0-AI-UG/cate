@@ -5,7 +5,6 @@
 
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { createHash, randomUUID } from 'node:crypto'
 import { RpcError } from '@kernel/rpc/contract'
 import type { CapabilityImpl, StreamSink } from '@kernel/rpc/runtime'
 import { KeyedLock } from '@kernel/state/contract'
@@ -38,7 +37,7 @@ import { createWatchPool, type WatchPool, type WatchPoolDeps } from './watchPool
 import { createBufferService, type BufferService } from './buffers'
 import { ByteInput } from './byteInput'
 import { createFileServer } from './fileServer'
-import { copyInto, moveToTrash, nextAvailableName, readBytesOrNull, readDir, removeEntry, searchFileNames, statEntry, writeAtomic } from './fileOps'
+import { copyInto, moveToTrash, nextAvailableName, readBytesOrNull, readDir, removeEntry, searchFileNames, statEntry, storeOnce, writeAtomic } from './fileOps'
 import { runRipgrepSearch, type SearchCallbacks, type SearchHandle } from './search/engine'
 
 export interface FilesRuntimeDeps {
@@ -100,10 +99,11 @@ export interface FilesRuntime {
   downloadsDir(): string
   /** Where screenshots are stored. */
   screenshotsDir(): string
-  /** Where clients can read a file the runtime decided to show them: `file`
-   *  itself in the workspace, else a copy in the workspace's data. The same
-   *  file, or bytes, is kept once. */
-  readable(file: string | { name: string; bytes: Uint8Array }): Promise<string>
+  /** Where clients can open a file the runtime decided to show them: `file`
+   *  itself in the workspace, else a copy in `tempDir(near)`. Cate's own data
+   *  is copied too, since `serveUrl` refuses it. The same bytes under the same
+   *  name are kept once. */
+  readable(file: string | { name: string; bytes: Uint8Array }, near?: string): Promise<string>
   setExclusions(names: readonly string[]): Promise<void>
   dispose(): Promise<void>
 }
@@ -161,6 +161,14 @@ export function createFilesRuntime(deps: FilesRuntimeDeps): FilesRuntime {
     })
   }
 
+  const tempDir: FilesRuntime['tempDir'] = async (near = paths.root) => {
+    const checkout = paths.checkoutOf(await paths.destination(near))!
+    await ensureCateGitignore(checkout)
+    const dir = await paths.forCreation(cateTempDir(checkout))
+    await fs.mkdir(dir, { recursive: true })
+    return dir
+  }
+
   return {
     paths,
     buffers,
@@ -214,13 +222,7 @@ export function createFilesRuntime(deps: FilesRuntimeDeps): FilesRuntime {
     async copy(p, destDir) {
       return { path: await copyInto(await paths.strict(p), await paths.destination(destDir)) }
     },
-    async tempDir(near = paths.root) {
-      const checkout = paths.checkoutOf(await paths.destination(near))!
-      await ensureCateGitignore(checkout)
-      const dir = await paths.forCreation(cateTempDir(checkout))
-      await fs.mkdir(dir, { recursive: true })
-      return dir
-    },
+    tempDir,
     serveUrl: (p) => server.urlFor(p),
     servedPath: (url) => server.pathOf(url),
     watch(p, onChange) {
@@ -258,29 +260,16 @@ export function createFilesRuntime(deps: FilesRuntimeDeps): FilesRuntime {
     },
     downloadsDir: () => deps.dataPaths.downloads,
     screenshotsDir: () => deps.dataPaths.screenshots,
-    async readable(file) {
-      const name = path.basename(typeof file === 'string' ? file : file.name)
-      const info = typeof file === 'string' ? await fs.stat(file).catch(() => null) : null
+    async readable(file, near) {
       if (typeof file === 'string') {
-        if (!info?.isFile()) throw new RpcError('rejected', `${name} is no longer there.`)
-        if (paths.contains(await realpathAllowingMissing(file))) return file
+        const info = await fs.stat(file).catch(() => null)
+        if (!info?.isFile()) throw new RpcError('rejected', `${path.basename(file)} is no longer there.`)
+        const real = await realpathAllowingMissing(file)
+        if (paths.contains(real) && !paths.isCateData(real)) return file
       }
-      const key = createHash('sha256').update(typeof file === 'string' ? `${file}\0${info!.mtimeMs}\0${info!.size}` : file.bytes).digest('hex').slice(0, 16)
-      const dir = deps.dataPaths.screenshots
-      const target = path.join(dir, `${key}-${name}`)
-      if (await fs.stat(target).then(() => true, () => false)) return target
-      await fs.mkdir(dir, { recursive: true })
-      // Whole or not there: another client may open it at the same time.
-      const partial = `${target}.${randomUUID()}.partial`
-      try {
-        if (typeof file === 'string') await fs.copyFile(file, partial)
-        else await fs.writeFile(partial, file.bytes)
-        await fs.rename(partial, target)
-      } catch (error) {
-        await fs.rm(partial, { force: true })
-        throw error
-      }
-      return target
+      const { name, bytes } = typeof file === 'string' ? { name: file, bytes: await fs.readFile(file) } : file
+      const dir = await tempDir(near)
+      return locked(dir, () => storeOnce(dir, path.basename(name), bytes))
     },
     async setExclusions(names) {
       exclusions.clear()
