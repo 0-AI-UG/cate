@@ -62,6 +62,8 @@ fn start(name: &'static str) -> App {
     fs::create_dir(&docs).unwrap();
     fs::write(docs.join("note.txt"), "note\n").unwrap();
     app.click("AXButton", "Files");
+    // The new panel's draft takes the keyboard when it arrives.
+    app.wait_draft();
     app.wait_element("AXButton", "docs");
     app
 }
