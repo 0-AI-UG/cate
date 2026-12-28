@@ -175,6 +175,7 @@ impl Processes {
                 typed: None,
                 folder_of: None,
                 files: Default::default(),
+                nested: Default::default(),
             });
         }
     }

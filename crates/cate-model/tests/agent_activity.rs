@@ -367,3 +367,47 @@ fn turns_without_ids_are_numbered_by_their_start() {
     assert_eq!(hook("UserPromptSubmit"), 2);
     assert_eq!(hook("PostToolUse"), 2);
 }
+
+/// The hooks of a turn can be lost, late or about an agent it started: what is
+/// queued goes out once it is over.
+#[test]
+fn an_ended_turn_stays_ready_for_prompts_whatever_comes_late() {
+    let mut activity = AgentActivity::new(AgentProvider::ClaudeCode);
+    let mut report = |name: &str, extra: serde_json::Value| {
+        let mut payload = json!({"hook_event_name": name, "session_id": "s", "prompt_id": "t1"});
+        payload
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        activity.observe(
+            normalize_agent_hook(AgentProvider::ClaudeCode, &payload).unwrap(),
+            AgentApprovalMode::Unknown,
+        );
+        activity.status()
+    };
+    let tool = json!({"tool_use_id": "a", "tool_name": "Bash", "tool_input": {}});
+    report("UserPromptSubmit", json!({}));
+    assert_eq!(report("Stop", json!({})), AgentStatus::Idle);
+    assert_eq!(report("PostToolUse", tool.clone()), AgentStatus::Idle);
+    // A stop hook of the person's sent it on.
+    assert_eq!(report("PreToolUse", tool.clone()), AgentStatus::Running);
+    assert_eq!(report("Stop", json!({})), AgentStatus::Idle);
+    // A sub-agent's permission check is no question yet; a confirmed one is,
+    // until that sub-agent goes on. Neither starts the turn again.
+    let child = |mut value: serde_json::Value| {
+        value["agent_id"] = "child".into();
+        value
+    };
+    assert_eq!(
+        report("PermissionRequest", child(tool.clone())),
+        AgentStatus::Idle
+    );
+    assert_eq!(
+        report(
+            "Notification",
+            json!({"notification_type": "permission_prompt", "message": "Run?"})
+        ),
+        AgentStatus::AwaitingApproval
+    );
+    assert_eq!(report("PostToolUse", child(tool)), AgentStatus::Idle);
+}

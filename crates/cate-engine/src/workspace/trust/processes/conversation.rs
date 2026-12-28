@@ -411,10 +411,11 @@ impl Transcript {
     pub(super) fn watch_interrupt(&mut self, turn: Option<&str>) {
         self.interrupt_watch = self.source.as_ref().and_then(|source| {
             let witness = match self.provider {
-                AgentProvider::ClaudeCode => claude::Witness::ClaudeInterrupt {
+                AgentProvider::ClaudeCode => claude::Witness::ClaudeEnd {
                     session: source.session.clone(),
+                    since: jiff::Timestamp::now(),
                 },
-                AgentProvider::Codex => claude::Witness::CodexFailure {
+                AgentProvider::Codex => claude::Witness::CodexEnd {
                     turn: turn.map(str::to_owned),
                 },
                 AgentProvider::OpenCode | AgentProvider::Pi => return None,
