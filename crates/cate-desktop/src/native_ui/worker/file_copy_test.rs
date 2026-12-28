@@ -94,7 +94,7 @@ async fn workspace_worker_copies_binary_file_between_selected_workspaces() {
                 editor_generation: 0,
                 ssh_launcher: PathBuf::from("/usr/bin/ssh"),
                 ssh_helper: std::env::current_exe().unwrap(),
-                ssh_prompt_root: fixture.root().to_owned(),
+                ssh_prompts: fixture.root().to_owned().into(),
                 ssh_scope: None,
                 ssh_releases: None,
                 computer: Default::default(),

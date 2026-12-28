@@ -1110,7 +1110,7 @@ impl Worker {
         let shared = windows::DriverShared {
             ssh_launcher: settings::ssh_launcher()?,
             ssh_helper: std::env::current_exe()?,
-            ssh_prompt_root: settings::ssh_prompt_root()?,
+            ssh_prompts: settings::ssh_prompt_root()?.into(),
             closing,
             quit_blockers: quit_blockers.clone(),
         };
@@ -1174,7 +1174,7 @@ struct Refused {
     /// How many more tries follow quickly.
     quick: u8,
     /// The machine it is on, so that no try asks for a password again.
-    machine: Option<(Arc<RemoteMachine>, Option<ssh_prompt::Scope>)>,
+    machine: Option<(Arc<RemoteMachine>, Option<Arc<ssh_prompt::Scope>>)>,
     /// The person already asked to start it after it was stopped.
     start: Option<WorkspaceStopped>,
 }
@@ -1182,7 +1182,7 @@ struct Refused {
 impl Refused {
     fn new(
         quick: u8,
-        machine: Option<(Arc<RemoteMachine>, Option<ssh_prompt::Scope>)>,
+        machine: Option<(Arc<RemoteMachine>, Option<Arc<ssh_prompt::Scope>>)>,
         start: Option<WorkspaceStopped>,
     ) -> Self {
         let wait = if quick > 0 {
@@ -1280,8 +1280,8 @@ struct Owner {
     editor_generation: u64,
     ssh_launcher: PathBuf,
     ssh_helper: PathBuf,
-    ssh_prompt_root: PathBuf,
-    ssh_scope: Option<ssh_prompt::Scope>,
+    ssh_prompts: ssh_prompt::Prompts,
+    ssh_scope: Option<Arc<ssh_prompt::Scope>>,
     ssh_releases: Option<Arc<DesktopSshReleaseConfig>>,
     exports: Option<super::file_export::FileExports>,
     computer: ComputerIntents,
@@ -2669,7 +2669,13 @@ impl Owner {
                 }
                 // Input that did not arrive, a size or colors of a shell that
                 // ended: nothing the person has to answer.
-                while client.take_terminal_result().is_some() {}
+                while let Some(result) = client.take_terminal_result() {
+                    if result.kind == cate_client::TerminalIntentKind::Resize
+                        && result.result.is_err()
+                    {
+                        terminals.fit_refused(result.terminal);
+                    }
+                }
                 if let Some(palette) = terminal_palette {
                     terminals.set_launch_palette(palette.borrow().clone());
                 }

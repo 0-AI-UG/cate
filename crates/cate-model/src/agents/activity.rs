@@ -25,7 +25,7 @@ pub enum AgentApprovalMode {
 }
 
 /// What a panel's agent does beyond its status, the same for every CLI. None
-/// while it only thinks, waits for a prompt, or waits for the person's answer.
+/// while it only thinks or waits for a prompt.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum AgentWork {
@@ -36,6 +36,10 @@ pub enum AgentWork {
         subject: Option<String>,
     },
     Compacting,
+    /// It, or an agent it started, waits for the person's answer.
+    Asking {
+        message: String,
+    },
     /// How its last turn or compaction ended.
     Failed {
         message: String,
@@ -61,6 +65,7 @@ impl AgentWork {
                         .is_none_or(|subject| line(subject, super::MAX_STEP_SUBJECT_CHARS))
             }
             Self::Failed { message } => line(message, MAX_FAILURE_CHARS),
+            Self::Asking { message } => line(message, PERMISSION_DETAIL_CHARS),
             Self::Compacting | Self::Interrupted => true,
         }
     }
@@ -114,6 +119,16 @@ pub struct AgentActivity {
     started_turns: u64,
     waiting_after_completion: bool,
     session_fence: Option<SessionFence>,
+    /// What an agent this one started asks the person.
+    asked: Option<Asked>,
+}
+
+/// A question of a sub-agent. It neither makes the turn run nor ends it.
+struct Asked {
+    by: String,
+    /// A person answers it: confirmed, or a check of a CLI that says so.
+    waits: bool,
+    detail: Option<String>,
 }
 
 impl AgentActivity {
@@ -136,6 +151,7 @@ impl AgentActivity {
             started_turns: 0,
             waiting_after_completion: false,
             session_fence: None,
+            asked: None,
         }
     }
 
@@ -145,6 +161,12 @@ impl AgentActivity {
 
     pub fn status(&self) -> AgentStatus {
         match self.status {
+            status
+                if status != AgentStatus::Exited
+                    && self.asked.as_ref().is_some_and(|asked| asked.waits) =>
+            {
+                AgentStatus::AwaitingApproval
+            }
             AgentStatus::Unknown | AgentStatus::Idle if self.compacting => AgentStatus::Running,
             status => status,
         }
@@ -153,7 +175,7 @@ impl AgentActivity {
     /// What it does, with paths as they are named inside `checkouts`.
     pub fn work(&self, checkouts: &[&str]) -> Option<AgentWork> {
         // The question is what the person sees, not what runs under it.
-        if self.permission_check || self.status == AgentStatus::AwaitingApproval {
+        if self.permission_check || self.status() == AgentStatus::AwaitingApproval {
             return None;
         }
         if self.compacting || self.only_compacts {
@@ -184,9 +206,11 @@ impl AgentActivity {
     /// What the agent awaiting approval asks to do (legacy `permissionBody`),
     /// at most `PERMISSION_DETAIL_CHARS` characters.
     pub fn permission(&self) -> Option<&str> {
-        self.permission
-            .as_deref()
-            .filter(|_| self.status == AgentStatus::AwaitingApproval)
+        if self.status == AgentStatus::AwaitingApproval {
+            return self.permission.as_deref();
+        }
+        let asked = self.asked.as_ref().filter(|asked| asked.waits)?;
+        asked.detail.as_deref()
     }
 
     /// Which turn of this process the agent is in or ended last, from 1.
@@ -267,12 +291,30 @@ impl AgentActivity {
             }
             self.clear_turn();
             self.clear_work();
+            self.asked = None;
             self.status = Status::Idle;
         }
         if self.session_id.is_none() {
             self.session_id = event.session_id.map(str::to_owned);
         }
 
+        // What a sub-agent says, and the CLI confirming its question, are
+        // no turn edges.
+        if let Some(child) = event.subagent {
+            self.note_subagent(event, child, approvals);
+            return Some(different_session || event.conversation_reset);
+        }
+        if event.kind == Hook::PermissionWait
+            && let Some(asked) = &mut self.asked
+        {
+            asked.waits = true;
+            if asked.detail.is_none() {
+                asked.detail = event
+                    .permission
+                    .map(|text| shown(text, PERMISSION_DETAIL_CHARS));
+            }
+            return Some(different_session || event.conversation_reset);
+        }
         if event.kind != Hook::SessionStart
             && !event.conversation_reset
             && !self.accepts_turn(event)
@@ -282,9 +324,23 @@ impl AgentActivity {
         if event.kind == Hook::SessionStart {
             self.session_fence = None;
         }
+        // Opened again.
+        if event.turn_id.is_some() && event.turn_id == self.retired_turn.as_deref() {
+            self.retired_turn = None;
+        }
         // What the turn does, ahead of the edge it may bring with it.
         match event.kind {
-            Hook::TurnStart if !self.turn_active() => self.clear_work(),
+            // A CLI may say again that a running turn runs. Another turn: the
+            // end of the last one never came.
+            Hook::TurnStart
+                if !self.turn_active()
+                    || event
+                        .turn_id
+                        .zip(self.active_turn.as_deref())
+                        .is_some_and(|(new, old)| new != old) =>
+            {
+                self.clear_work()
+            }
             Hook::TurnResume | Hook::PermissionWait => {
                 self.failure = None;
                 self.interrupted = false;
@@ -307,6 +363,7 @@ impl AgentActivity {
                 if event.kind == Hook::SessionEnd {
                     self.waiting_after_completion = false;
                     self.clear_work();
+                    self.asked = None;
                     if exact_session_end {
                         self.session_fence = Some(if event.conversation_reset {
                             SessionFence::ClaudeClear
@@ -322,6 +379,14 @@ impl AgentActivity {
                     self.compacting = false;
                     self.only_compacts = false;
                     if !self.turn_active() {
+                        // Ended all the same: what comes late of it is old.
+                        if let Some(ended) = self
+                            .active_turn
+                            .take()
+                            .or_else(|| event.turn_id.map(str::to_owned))
+                        {
+                            self.retired_turn = Some(ended);
+                        }
                         self.status = Status::Idle;
                         return Some(different_session || event.conversation_reset);
                     }
@@ -359,6 +424,7 @@ impl AgentActivity {
             }
             Hook::PermissionCheck => {
                 self.adopt_turn(event.turn_id);
+                self.asked = None;
                 self.permission_check = true;
                 // A question already asked in its own words stays.
                 let asked = self.status == Status::AwaitingApproval
@@ -404,6 +470,10 @@ impl AgentActivity {
         if self.permission_check || self.status == AgentStatus::AwaitingApproval {
             self.resume();
         }
+        // The answer to a sub-agent's question leaves the turn as it was.
+        if self.asked.as_ref().is_some_and(|asked| asked.waits) {
+            self.asked = None;
+        }
     }
 
     /// Esc or Ctrl-C alone ends a compaction no hook ends; a turn's interrupt
@@ -424,12 +494,19 @@ impl AgentActivity {
         self.retired_turn = None;
         self.waiting_after_completion = false;
         self.session_fence = None;
+        self.asked = None;
         self.status = AgentStatus::Exited;
     }
 
     fn accepts_turn(&self, event: AgentHookEvent<'_>) -> bool {
         if let Some(turn) = event.turn_id {
-            if self.retired_turn.as_deref() == Some(turn) {
+            // Only a tool that starts in an ended turn opens it again (a stop
+            // hook of the person's sent the agent on), never after an
+            // interrupt.
+            let goes_on = event.kind == AgentHookKind::TurnResume
+                && event.tool.is_some_and(|tool| !tool.done)
+                && !self.interrupted;
+            if self.retired_turn.as_deref() == Some(turn) && !goes_on {
                 return false;
             }
             if event.kind != AgentHookKind::TurnStart
@@ -442,6 +519,38 @@ impl AgentActivity {
             }
         }
         true
+    }
+
+    fn note_subagent(
+        &mut self,
+        event: AgentHookEvent<'_>,
+        child: super::AgentHookSubagent<'_>,
+        approvals: AgentApprovalMode,
+    ) {
+        if event.kind == AgentHookKind::PermissionCheck {
+            // One question at a time is on the screen.
+            if self.asked.is_none()
+                && !self.permission_check
+                && self.status != AgentStatus::AwaitingApproval
+            {
+                self.asked = Some(Asked {
+                    by: child.id.to_owned(),
+                    waits: self.provider == AgentProvider::Codex
+                        && approvals == AgentApprovalMode::Manual,
+                    detail: event
+                        .request
+                        .and_then(|(tool, input)| tool_request(tool, input))
+                        .map(|text| shown(&text, PERMISSION_DETAIL_CHARS)),
+                });
+            }
+        } else if self
+            .asked
+            .as_ref()
+            .is_some_and(|asked| asked.by == child.id)
+        {
+            // It goes on, or ended: its question was answered.
+            self.asked = None;
+        }
     }
 
     fn adopt_turn(&mut self, turn: Option<&str>) {

@@ -152,15 +152,8 @@ fn a_failed_ssh_open_says_why_and_tries_again_from_the_keyboard() {
     app.key("enter");
     app.wait_for("another try", |_| (asked() > before).then_some(()));
     app.wait_element("AXGroup", "Could not start");
-    // The second row closes the workspace; its computer still lists it.
-    app.key("2");
-    app.wait_gone("AXGroup", "Could not start");
-    app.wait_for("the row to stay", |app| {
-        app.elements()
-            .iter()
-            .any(|e| e.label.contains("/srv/shop"))
-            .then_some(())
-    });
+    // A listed workspace stays: its card offers nothing that closes it.
+    assert!(app.find("AXButton", "Close Workspace").is_none());
     fs::write(&ssh, TOOL).unwrap();
 }
 

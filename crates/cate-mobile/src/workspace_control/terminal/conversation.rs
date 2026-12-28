@@ -339,6 +339,7 @@ mod tests {
             reply: rpc::PollConversation::reply(&rpc::ConversationUpdate::Snapshot {
                 revision,
                 snapshot: rpc::ConversationSnapshot {
+                    background: Default::default(),
                     terminal: target.clone(),
                     provider: AgentProvider::Codex,
                     state,
@@ -513,6 +514,8 @@ mod tests {
             traversal: None,
         };
         let page = rpc::ConversationPage {
+            activity: None,
+            steps: Vec::new(),
             terminal: target.clone(),
             provider: AgentProvider::Codex,
             provider_session: "session".into(),
@@ -524,6 +527,7 @@ mod tests {
         let latest = rpc::ConversationUpdate::Snapshot {
             revision: 1,
             snapshot: rpc::ConversationSnapshot {
+                background: Default::default(),
                 terminal: target.clone(),
                 provider: page.provider,
                 state: page.state,
@@ -691,6 +695,7 @@ mod tests {
             &mut conversation,
             2,
             rpc::ConversationDelta {
+                background: Default::default(),
                 terminal: agent_target(),
                 generation: 1,
                 state: AgentStatus::Idle,
@@ -730,6 +735,7 @@ mod tests {
             &mut conversation,
             1,
             rpc::ConversationDelta {
+                background: Default::default(),
                 terminal: agent_target(),
                 generation: 1,
                 state: AgentStatus::Idle,
@@ -838,6 +844,7 @@ mod tests {
             &mut conversation,
             4,
             rpc::ConversationDelta {
+                background: Default::default(),
                 terminal: agent_target(),
                 generation: 4,
                 state: AgentStatus::Idle,
@@ -886,6 +893,8 @@ mod tests {
         older: Option<rpc::ConversationCursor>,
     ) -> rpc::ConversationPage {
         rpc::ConversationPage {
+            activity: None,
+            steps: Vec::new(),
             terminal: agent_target(),
             provider: AgentProvider::Codex,
             provider_session: format!("session-{generation}"),
@@ -950,6 +959,7 @@ mod tests {
             reply: rpc::PollConversation::reply(&rpc::ConversationUpdate::Snapshot {
                 revision,
                 snapshot: rpc::ConversationSnapshot {
+                    background: Default::default(),
                     terminal: page.terminal.clone(),
                     provider: page.provider,
                     state: page.state,

@@ -135,6 +135,7 @@ impl Entry {
         match &end {
             Unreported::Interrupted => ending.interrupted = true,
             Unreported::Failed(message) => ending.error = Some(message),
+            Unreported::Finished => {}
         }
         let ended = agent
             .activity

@@ -24,25 +24,57 @@ const SUBJECT_FIELDS: [&str; 12] = [
 const PATH_FIELDS: [&str; 5] = ["file_path", "filePath", "filepath", "path", "target_file"];
 pub const MAX_STEP_SUBJECT_CHARS: usize = 160;
 pub const MAX_STEP_TOOL_CHARS: usize = 64;
+pub const MAX_STEP_ID_BYTES: usize = 256;
+pub const MAX_STEP_DETAIL_CHARS: usize = 2000;
+pub const MAX_STEP_OUTPUT_CHARS: usize = 1200;
 
-/// One reported tool call.
+/// A tool call of the agent, from its start on, as its hooks reported it.
+/// Kept only in the runtime's memory.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AgentStep {
+    /// The CLI's id for the call. With `at` it names the step: some CLIs
+    /// count their calls from the start each turn.
+    pub id: String,
+    pub state: AgentStepState,
+    /// It runs, or ran, on beside the turn.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub background: bool,
     /// The tool's name as the CLI calls it.
     pub tool: String,
     /// What it worked on (a command, a path, a pattern), one line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subject: Option<String>,
+    /// What for, in the agent's words, one line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// All of what it was asked (a script, a task) when that is more. May
+    /// hold line breaks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    /// The end of what it returned. May hold line breaks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
     /// The file it made or looked at that a chat previews: an absolute path,
     /// as in a message's files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
-    /// When the runtime received it (RFC 3339, UTC).
+    /// When it started (RFC 3339, UTC).
     pub at: String,
-    /// The CLI reported the call as failed (not every CLI can tell).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub failed: bool,
+    /// When it ended; absent while it runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AgentStepState {
+    /// Its end was not reported, also while it goes on in the background.
+    Running,
+    Done,
+    Failed,
+    /// The turn or the agent ended first.
+    Stopped,
 }
 
 impl AgentStep {
@@ -50,13 +82,30 @@ impl AgentStep {
         let line = |text: &str, max: usize| {
             !text.is_empty() && text.chars().count() <= max && !text.chars().any(char::is_control)
         };
-        line(&self.tool, MAX_STEP_TOOL_CHARS)
+        let block = |text: &str, max: usize| {
+            text.chars().count() <= max
+                && !text
+                    .chars()
+                    .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
+        };
+        !self.id.is_empty()
+            && self.id.len() <= MAX_STEP_ID_BYTES
+            && line(&self.tool, MAX_STEP_TOOL_CHARS)
+            && [&self.subject, &self.description]
+                .into_iter()
+                .flatten()
+                .all(|text| line(text, MAX_STEP_SUBJECT_CHARS))
             && self
-                .subject
+                .detail
                 .as_deref()
-                .is_none_or(|subject| line(subject, MAX_STEP_SUBJECT_CHARS))
+                .is_none_or(|text| block(text, MAX_STEP_DETAIL_CHARS))
+            && self
+                .output
+                .as_deref()
+                .is_none_or(|text| block(text, MAX_STEP_OUTPUT_CHARS))
             && self.file.as_deref().is_none_or(valid_file_id)
             && line(&self.at, 64)
+            && self.ended_at.as_deref().is_none_or(|at| line(at, 64))
     }
 }
 
@@ -366,12 +415,26 @@ pub fn agent_step_of_hook(
         .filter_map(Value::as_str)
         .chain(workspace)
         .collect();
+    let failed = failed || marked_failed(payload, output);
+    let id = super::agent_tool_call(provider, payload)
+        .and_then(|call| call.call_id)
+        .unwrap_or(name);
     Some(AgentStep {
+        id: id.chars().take(MAX_STEP_ID_BYTES / 4).collect(),
+        state: if failed {
+            AgentStepState::Failed
+        } else {
+            AgentStepState::Done
+        },
+        background: false,
+        description: None,
+        detail: None,
+        output: None,
+        ended_at: Some(at.clone()),
         file: preview_of(&tool, input, &checkouts),
         tool,
         subject: subject_of(input, &checkouts),
         at,
-        failed: failed || marked_failed(payload, output),
     })
 }
 
@@ -508,7 +571,8 @@ mod tests {
 
     #[test]
     fn failed_calls_are_marked_for_every_way_a_cli_reports_them() {
-        let failed = |provider, payload| step(provider, payload).unwrap().failed;
+        let failed =
+            |provider, payload| step(provider, payload).unwrap().state == AgentStepState::Failed;
         assert!(failed(
             AgentProvider::ClaudeCode,
             json!({"hook_event_name": "PostToolUseFailure", "tool_name": "Bash",
@@ -539,7 +603,7 @@ mod tests {
             json!({"type": "tool_execution_end", "toolName": "bash", "input": {}, "isError": false}),
         )
         .unwrap();
-        assert!(!ok.failed);
+        assert!(ok.state == AgentStepState::Done);
         // Old peers' steps carry no flag.
         let encoded = serde_json::to_value(&ok).unwrap();
         assert!(encoded.get("failed").is_none());

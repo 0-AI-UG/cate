@@ -2,7 +2,7 @@
 //! `agentStepGroups`): one list of items with ids that stay while the
 //! conversation grows, whether a turn is open, and the prompts on their way.
 
-use cate_model::{AgentStatus, AgentStep, AgentSubagent, AgentWork};
+use cate_model::{AgentStatus, AgentStep, AgentStepState, AgentSubagent, AgentWork};
 use cate_protocol::agent_rpc::{ConversationMessage, ConversationRole, PromptState, QueuedPrompt};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -168,7 +168,12 @@ fn step_groups(conversation: &Conversation) -> Vec<Group<'_>> {
 fn step_value(key: &str, step: &AgentStep) -> Value {
     let mut value = json!({
         "id": key,
-        "state": if step.failed { "failed" } else { "done" },
+        "state": match step.state {
+            AgentStepState::Running => "running",
+            AgentStepState::Done => "done",
+            AgentStepState::Failed => "failed",
+            AgentStepState::Stopped => "stopped",
+        },
         "tool": step.tool,
         "at": step.at,
     });

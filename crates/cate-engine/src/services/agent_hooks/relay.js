@@ -5,9 +5,8 @@ const enabled = [undefined, "", provider].includes(process.env.CATE_AGENT_PROVID
   && Boolean(process.env.CATE_SOCKET && process.env.CATE_TOKEN);
 let delivery = Promise.resolve();
 
-function post(payload, capture = false) {
-  if (!enabled) return delivery;
-  delivery = delivery.then(() => new Promise(resolve => {
+function run(payload, capture) {
+  return new Promise(resolve => {
     const child = spawn(bridge, ["agent-hook"], {
       env: { ...process.env, CATE_HOOK_PROVIDER: provider },
       stdio: ["pipe", capture ? "pipe" : "ignore", "ignore"],
@@ -23,17 +22,29 @@ function post(payload, capture = false) {
     const timer = setTimeout(() => child.kill(), 5000);
     child.once("error", () => {
       clearTimeout(timer);
-      resolve();
+      resolve([true]);
     });
     child.once("close", code => {
       clearTimeout(timer);
-      resolve(capture && code === 0 && bytes <= limit
+      resolve([code === 0, capture && code === 0 && bytes <= limit
         ? Buffer.concat(chunks).toString("utf8")
-        : undefined);
+        : undefined]);
     });
     child.stdin.on("error", () => {});
     child.stdin.end(JSON.stringify(payload));
-  })).catch(() => {});
+  });
+}
+
+function post(payload, capture = false) {
+  if (!enabled) return delivery;
+  // Again when it did not get through: a lost post would leave the agent's
+  // state wrong.
+  delivery = delivery.then(async () => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const [ok, reply] = await run(payload, capture);
+      if (ok) return reply;
+    }
+  }).catch(() => {});
   return delivery;
 }
 

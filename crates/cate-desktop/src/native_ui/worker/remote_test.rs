@@ -88,7 +88,7 @@ exec /usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME="$home" /bin/sh -c 
         let (shutdown, closing) = watch::channel(false);
         let mut owner = Owner {
             incoming, demanded_canvas, presence_input: watch::channel(None).1, drafts, editor_generation: 0, ssh_launcher: launcher,
-            ssh_helper: std::env::current_exe().unwrap(), ssh_prompt_root: root.clone(), ssh_scope: None,
+            ssh_helper: std::env::current_exe().unwrap(), ssh_prompts: root.clone().into(), ssh_scope: None,
             exports: None,
             // Even an unusable catalog entry cannot supersede a same-target pin.
             ssh_releases: Some(Arc::new(DesktopSshReleaseConfig {
@@ -232,7 +232,7 @@ async fn remote_repository_hands_off_external_worktree_to_the_same_ssh_machine()
             editor_generation: 0,
             ssh_launcher: launcher,
             ssh_helper: std::env::current_exe().unwrap(),
-            ssh_prompt_root: root.clone(),
+            ssh_prompts: root.clone().into(),
             ssh_scope: None,
             exports: None,
             ssh_releases: None,

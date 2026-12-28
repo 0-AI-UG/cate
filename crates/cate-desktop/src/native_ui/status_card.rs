@@ -241,7 +241,46 @@ impl WorkspacesView {
     pub(super) fn status_card(&self, status: &Status, cx: &Context<Self>) -> AnyElement {
         let theme = cx.cate().app.clone();
         let card = &self.status_card;
-        let actions = Rc::new(status.actions.clone());
+        // One list: the remedies, then what can be done with the details.
+        let details = status
+            .details
+            .as_ref()
+            .filter(|_| !status.compact || card.expanded);
+        let remedies = status.actions.len();
+        let mut listed = status.actions.clone();
+        if let Some(details) = details {
+            let copied = details.clone();
+            let label = if card.copied {
+                "Copied"
+            } else {
+                "Copy diagnostic"
+            };
+            listed.push(StatusAction::new(
+                "copy-connection-diagnostic",
+                label,
+                move |view, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+                    view.status_card.copied = true;
+                    cx.notify();
+                },
+            ));
+            if !status.compact {
+                let label = if card.expanded {
+                    "Hide full text"
+                } else {
+                    "Show full text"
+                };
+                listed.push(StatusAction::new(
+                    "connection-technical-details",
+                    label,
+                    |view, _, cx| view.toggle_details(cx),
+                ));
+            }
+        }
+        let actions = Rc::new(listed);
+        let full = details
+            .filter(|_| card.expanded)
+            .map(|details| self.status_details(details.clone(), cx));
         let enabled = vec![true; actions.len()];
         let rows = actions.iter().enumerate().map(|(index, action)| {
             let run = Rc::clone(&action.run);
@@ -260,17 +299,26 @@ impl WorkspacesView {
                 }))
                 .children(digit.map(|digit| kbd(digit.to_string(), cx)))
         });
+        let mut rows: Vec<AnyElement> = rows.map(IntoElement::into_any_element).collect();
+        if rows.len() > remedies {
+            rows.insert(
+                remedies,
+                div()
+                    .px(ui_px(10.0))
+                    .pt_2()
+                    .pb_1()
+                    .text_size(ui_px(TEXT_XS))
+                    .text_color(theme.text_muted)
+                    .child("Technical details")
+                    .into_any_element(),
+            );
+        }
         let rows = div()
             .flex()
             .flex_col()
             .gap(px(1.0))
             .children(rows)
             .into_any_element();
-        let details = status
-            .details
-            .clone()
-            .filter(|_| !status.compact || card.expanded)
-            .map(|details| self.status_details(details, status.compact, cx));
         let content = if status.compact {
             let more = status.details.is_some().then(|| {
                 design::icon_button(
@@ -296,7 +344,7 @@ impl WorkspacesView {
                     more,
                     cx,
                 ))
-                .children(details)
+                .children(full)
                 .child(rows)
         } else {
             surface(380.0, cx)
@@ -367,7 +415,7 @@ impl WorkspacesView {
                         .px(ui_px(6.0))
                         .pb(ui_px(6.0))
                         .child(rows)
-                        .children(details),
+                        .children(full),
                 )
                 .children((!actions.is_empty()).then(|| hints(actions.len(), status.note, cx)))
         };
@@ -425,79 +473,25 @@ impl WorkspacesView {
         cx.notify();
     }
 
-    fn status_details(&self, details: String, compact: bool, cx: &Context<Self>) -> AnyElement {
+    /// The full text of the diagnostic.
+    fn status_details(&self, details: String, cx: &Context<Self>) -> AnyElement {
         let theme = &cx.cate().app;
-        let card = &self.status_card;
-        let copied = details.clone();
-        let copy = self
-            .status_row(
-                "copy-connection-diagnostic",
-                if card.copied {
-                    "Copied"
-                } else {
-                    "Copy diagnostic"
-                }
-                .into(),
-                false,
-                cx,
-            )
-            .on_click(cx.listener(move |view, _, _, cx| {
-                cx.stop_propagation();
-                cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
-                view.status_card.copied = true;
-                cx.notify();
-            }));
-        let full = card.expanded.then(|| {
-            div()
-                .id("connection-diagnostic")
-                .role(Role::Label)
-                .aria_label(details.clone())
-                .mx(ui_px(10.0))
-                .my_1()
-                .max_h(ui_px(160.0))
-                .overflow_y_scroll()
-                .rounded(ui_px(RADIUS))
-                .bg(theme.text_primary.opacity(0.04))
-                .p(ui_px(10.0))
-                .font_family(cx.theme().mono_font_family.clone())
-                .text_size(ui_px(11.0))
-                .text_color(theme.text_secondary)
-                .whitespace_normal()
-                .child(details)
-        });
-        let section = div().flex().flex_col().gap(px(1.0));
-        if compact {
-            return section.child(copy).children(full).into_any_element();
-        }
-        section
-            .child(
-                div()
-                    .px(ui_px(10.0))
-                    .pt_2()
-                    .pb_1()
-                    .text_size(ui_px(TEXT_XS))
-                    .text_color(theme.text_muted)
-                    .child("Technical details"),
-            )
-            .child(copy)
-            .child(
-                self.status_row(
-                    "connection-technical-details",
-                    if card.expanded {
-                        "Hide full text"
-                    } else {
-                        "Show full text"
-                    }
-                    .into(),
-                    false,
-                    cx,
-                )
-                .on_click(cx.listener(|view, _, _, cx| {
-                    cx.stop_propagation();
-                    view.toggle_details(cx);
-                })),
-            )
-            .children(full)
+        div()
+            .id("connection-diagnostic")
+            .role(Role::Label)
+            .aria_label(details.clone())
+            .mx(ui_px(10.0))
+            .my_1()
+            .max_h(ui_px(160.0))
+            .overflow_y_scroll()
+            .rounded(ui_px(RADIUS))
+            .bg(theme.text_primary.opacity(0.04))
+            .p(ui_px(10.0))
+            .font_family(cx.theme().mono_font_family.clone())
+            .text_size(ui_px(11.0))
+            .text_color(theme.text_secondary)
+            .whitespace_normal()
+            .child(details)
             .into_any_element()
     }
 }

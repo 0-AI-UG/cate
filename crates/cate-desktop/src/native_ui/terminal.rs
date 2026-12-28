@@ -39,6 +39,8 @@ pub(super) fn screen(
     // The painted space of the screen with the agent status line.
     area: Rc<LocalCell<Bounds<Pixels>>>,
     fitted: impl Fn(Size, &mut App) + 'static,
+    // Whether to draw it yet, told whether its grid is the panel's.
+    reveal: impl Fn(bool, &mut Window, &mut App) -> bool + 'static,
     // The columns and rows the panel's size gives it on a canvas.
     panel_grid: Option<(u16, u16)>,
     // The canvas focus while this is its focused terminal.
@@ -74,8 +76,27 @@ pub(super) fn screen(
                 }
                 None => fit,
             });
+            let shown = reveal(
+                fit.is_none_or(|fit| (fit.cols, fit.rows) == (frame.size.cols, frame.size.rows)),
+                window,
+                cx,
+            );
             if let Some(fit) = fit {
                 fitted(fit, cx);
+            }
+            if !shown {
+                window.paint_quad(gpui_kit::fill(
+                    bounds,
+                    color(frame.metadata.palette[BACKGROUND]),
+                ));
+                geometry.set(None);
+                // Typing and composing reach it already.
+                install_input(
+                    Bounds::new(bounds.origin, size(glyphs.advance, px(glyphs.row_height))),
+                    window,
+                    cx,
+                );
+                return;
             }
             // A grid larger than the panel (another client's size) shrinks to
             // fit it, as the legacy view did.
