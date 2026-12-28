@@ -2658,6 +2658,12 @@ fn approved_busy_update_restarts_the_selected_build_and_decline_keeps_running() 
         let client = workspace.client_mut().unwrap();
         client.decide_trust(true).unwrap();
         live(client).await;
+        // An edit that only this runtime of the folder holds.
+        let draft_path = paths.workspace().join("kept.txt");
+        std::fs::write(&draft_path, b"base").unwrap();
+        let folder = cate_transport::LocalAddress::from(paths.socket());
+        let draft = edit_draft(&folder, None, |buffer| raw_edit(buffer, 4, 0, " draft")).await;
+        assert!(draft.dirty);
         let panel = PanelId::new("active-terminal-at-update").unwrap();
         client
             .submit(cate_model::Batch {
@@ -2786,6 +2792,20 @@ fn approved_busy_update_restarts_the_selected_build_and_decline_keeps_running() 
         let snapshot = client.session().core().projection().unwrap().confirmed();
         assert_ne!(snapshot.epoch, epoch);
         assert!(snapshot.document.panels.contains_key(&panel));
+        // The daemon took the folder over, with the edit and not the file.
+        assert!(
+            cate_transport::connect_local(&paths.socket())
+                .await
+                .is_err()
+        );
+        let daemon = cate_transport::LocalAddress::workspace_of_machine(
+            cate_foundation::prepare_machine_socket(paths.data_root()).unwrap(),
+            paths.runtime_id().to_owned(),
+        );
+        assert_eq!(std::fs::read(&draft_path).unwrap(), b"base");
+        // Taken back, so that only the programs below keep it busy.
+        let kept = edit_draft(&daemon, Some(&draft), |buffer| raw_edit(buffer, 4, 6, "")).await;
+        assert!(!kept.dirty);
         // Work that starts between the click and the stop is not ended unasked.
         let idle = Box::pin(workspace.request_runtime_stop(&mut navigation, window))
             .await
@@ -2813,6 +2833,120 @@ fn approved_busy_update_restarts_the_selected_build_and_decline_keeps_running() 
         wait_for_runtime_reaping(&initial.0).await;
         assert!(desktop.finish_exit().await.unwrap().is_empty());
     }));
+}
+
+fn raw_edit(
+    open: &cate_protocol::file_rpc::text::Head,
+    start: u32,
+    delete_bytes: u32,
+    insert: &str,
+) -> cate_protocol::file_rpc::text::Edit {
+    cate_protocol::file_rpc::text::Edit {
+        buffer: open.buffer.clone(),
+        edit: cate_model::TextEdit {
+            expected: open.version.clone(),
+            start,
+            delete_bytes,
+            insert: insert.into(),
+        },
+    }
+}
+
+/// Edits a text draft as another device of the workspace would, then leaves:
+/// a new one of `kept.txt`, or the one `held`, which must still be as it was.
+async fn edit_draft(
+    address: &cate_transport::LocalAddress,
+    held: Option<&cate_protocol::file_rpc::text::Head>,
+    edit: impl FnOnce(&cate_protocol::file_rpc::text::Head) -> cate_protocol::file_rpc::text::Edit,
+) -> cate_protocol::file_rpc::text::Head {
+    use cate_protocol::{Message, Reply, RpcMethod, VersionInfo, file_rpc, runtime_rpc as rpc};
+    use cate_transport::{Frame, NegotiatedConnection};
+
+    let stream = cate_transport::connect_local(address.socket())
+        .await
+        .unwrap();
+    let declaration = ClientDeclaration {
+        kind: Default::default(),
+        public_key: vec![161],
+        name: "drafting device".into(),
+        features: vec![],
+    };
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    let version = VersionInfo::default();
+    let peer = match address.workspace() {
+        Some(workspace) => {
+            let workspace = workspace.to_owned();
+            NegotiatedConnection::connect_workspace(
+                stream,
+                version,
+                declaration,
+                workspace,
+                deadline,
+            )
+            .await
+        }
+        None => NegotiatedConnection::connect_client(stream, version, declaration, deadline).await,
+    }
+    .unwrap();
+    let (mut read, mut write) = peer.into_parts();
+    // A connection's requests are numbered anew each.
+    let mut last = 0;
+    macro_rules! call {
+        ($method:ty, $input:expr) => {{
+            last += 1;
+            write
+                .enqueue(&Frame::Control(<$method>::request(last, $input).unwrap()))
+                .unwrap();
+            write.flush().await.unwrap();
+            loop {
+                let frame = timeout(Duration::from_secs(20), read.next_frame())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap_or_else(|| panic!("hung up at {}", <$method>::SPEC.name));
+                if let Frame::Control(Message::Response { id, reply }) = frame
+                    && id == last
+                {
+                    let Reply::Ok(value) = reply else {
+                        panic!("refused: {reply:?}");
+                    };
+                    break <$method>::decode_output(value).unwrap();
+                }
+            }
+        }};
+    }
+    let head = match held {
+        Some(held) => {
+            let head = call!(
+                file_rpc::TextHead,
+                &file_rpc::text::Buffer {
+                    buffer: held.buffer.clone()
+                }
+            );
+            assert!(head.dirty);
+            assert_eq!(head.version, held.version);
+            head
+        }
+        None => call!(
+            file_rpc::OpenText,
+            &file_rpc::text::Open {
+                path: file_rpc::FilePath::Utf8("kept.txt".into())
+            }
+        ),
+    };
+    let edited = call!(file_rpc::EditText, &edit(&head));
+    // Said, so that this device is not counted on; the runtime may hang up
+    // without an answer.
+    write
+        .enqueue(&Frame::Control(rpc::Leave::request(last + 1, &()).unwrap()))
+        .unwrap();
+    write.flush().await.unwrap();
+    while let Ok(Ok(Some(frame))) = timeout(Duration::from_secs(5), read.next_frame()).await {
+        if matches!(frame, Frame::Control(Message::Response { id, .. }) if id == last + 1) {
+            break;
+        }
+    }
+    edited
 }
 
 async fn launch_busy_terminal(client: &mut LocalReconnectSession) -> cate_model::EpochId {

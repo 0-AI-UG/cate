@@ -1002,6 +1002,8 @@ mod kept_back_tests {
             }
             assert_eq!(kept_back(&rpc::Readiness::Idle, compatible, false), None);
             assert_eq!(kept_back(&rpc::Readiness::Busy, compatible, true), None);
+            // Others use it: the person's yes does not end their work.
+            assert!(kept_back(&rpc::Readiness::Shared, compatible, true).is_some());
         }
     }
 }
