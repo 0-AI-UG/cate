@@ -367,6 +367,7 @@ async fn threads_cover_a_shown_and_a_kept_workspace_with_real_agents() {
                 ssh_prompt_root: root.clone(),
                 ssh_scope: None,
                 ssh_releases: None,
+                computer: Default::default(),
                 exports: None,
                 updates,
                 closing,

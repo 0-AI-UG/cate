@@ -41,6 +41,7 @@ async fn workspace_worker_creates_entries_and_refreshes_their_displayed_parent()
             ssh_prompt_root: fixture.root().to_owned(),
             ssh_scope: None,
             ssh_releases: None,
+            computer: Default::default(),
             exports: None,
             updates,
             closing,

@@ -47,6 +47,7 @@ async fn closing_the_window_worker_preserves_the_frame_and_replays_its_workspace
             ssh_prompt_root: fixture.root().to_owned(),
             ssh_scope: None,
             ssh_releases: None,
+            computer: Default::default(),
             exports: None,
             updates,
             closing,

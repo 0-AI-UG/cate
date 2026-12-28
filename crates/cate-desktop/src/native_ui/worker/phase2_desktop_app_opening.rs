@@ -171,6 +171,7 @@ async fn each_workspace_opens_only_after_the_matching_trust_question_is_answered
             ssh_prompt_root: fixture.root().to_owned(),
             ssh_scope: None,
             ssh_releases: None,
+            computer: Default::default(),
             exports: None,
             updates,
             closing,

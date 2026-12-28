@@ -114,6 +114,7 @@ async fn a_close_answers_for_the_last_typed_text_and_refuses_newer_text() {
             ssh_prompt_root: fixture.root().to_owned(),
             ssh_scope: None,
             ssh_releases: None,
+            computer: Default::default(),
             exports: None,
             updates,
             closing,

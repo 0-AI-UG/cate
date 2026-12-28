@@ -267,9 +267,9 @@ fn the_footer_shares_this_computer_and_a_row_says_that_it_lost_its_runtime() {
     assert!(app.find("AXButton", "Share this workspace").is_none());
     app.click("AXButton", "Share this computer");
     app.wait_open(&project);
-    app.wait_element("AXWindow", "Share \"project\"");
+    app.wait_element("AXWindow", "Share this computer");
     app.key("escape");
-    app.wait_gone("AXWindow", "Share \"project\"");
+    app.wait_gone("AXWindow", "Share this computer");
 
     let row = App::row(&beside.folder);
     drop(beside.engine);
@@ -323,9 +323,9 @@ fn a_rows_menu_and_the_palette_act_on_an_open_workspace() {
     app.click_row(&project);
     app.wait_open(&project);
     app.key("cmd-shift-s");
-    app.wait_element("AXWindow", "Share \"project\"");
+    app.wait_element("AXWindow", "Share this computer");
     app.key("escape");
-    app.wait_gone("AXWindow", "Share \"project\"");
+    app.wait_gone("AXWindow", "Share this computer");
 
     app.key("cmd-k");
     app.wait_active(

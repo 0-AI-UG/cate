@@ -46,6 +46,7 @@ async fn workspace_worker_imports_local_drops_into_displayed_folders_and_rows() 
             ssh_prompt_root: fixture.root().to_owned(),
             ssh_scope: None,
             ssh_releases: None,
+            computer: Default::default(),
             exports: None,
             updates,
             closing,

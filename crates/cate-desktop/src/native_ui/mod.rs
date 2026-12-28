@@ -15,6 +15,7 @@ mod canvas_wallpaper;
 mod checkout_names;
 mod chrome_import;
 mod cli_settings;
+mod computer_settings;
 mod connect_computer;
 mod connection_blocker;
 mod connection_problem;
@@ -549,7 +550,10 @@ struct WorkspacesView {
     settings_scroll: gpui_kit::ScrollHandle,
     settings_scrolled: bool,
     /// The workspace observed for the settings window.
-    settings_observed: Option<DesktopWorkspace>,
+    /// The computer whose settings the worker observes.
+    settings_observed: Option<String>,
+    /// The computer picked in the settings window.
+    settings_computer: Option<String>,
     sidebar_hidden: bool,
     sidebar_width: f32,
     panel_rename: Option<sidebar_menu::PanelRename>,
@@ -886,6 +890,7 @@ impl WorkspacesView {
             settings_scroll: Default::default(),
             settings_scrolled: false,
             settings_observed: None,
+            settings_computer: None,
             sidebar_hidden: false,
             panel_rename: None,
             card_menu: None,
@@ -1665,42 +1670,16 @@ impl Render for WorkspacesView {
         let status = self.cover_status().or_else(|| self.opening_status());
         self.follow_status_card(status.as_ref(), window, cx);
         let palette_sections = self.palette.is_some().then(|| self.palette_sections(cx));
+        let share = self.share_overlay(cx);
         let (overlay, main) = if let Screen::Workspace {
-            folder,
-            document,
-            share,
-            ..
+            folder, document, ..
         } = &self.snapshot.screen
         {
             let usage = self.snapshot.historical_usage.as_ref();
             let overlay = if let Some(page) = self.settings_page {
-                Some(self.settings_overlay(Some(folder), page, settings, cx))
-            } else if let Some(panel) = workspace_share::render(
-                &mut self.share_local,
-                share,
-                presence.as_deref(),
-                folder,
-                cx,
-            ) {
-                let title = format!("Share \"{}\"", self.snapshot.history.name(folder));
-                let folder = folder.clone();
-                Some(self.overlay(
-                    "share-overlay",
-                    title.into(),
-                    "Hide Share",
-                    move |view, cx| {
-                        view.request(
-                            Request::Share {
-                                folder: folder.clone(),
-                                intent: workspace_share::ShareIntent::Toggle,
-                            },
-                            cx,
-                        )
-                    },
-                    None,
-                    panel,
-                    cx,
-                ))
+                Some(self.settings_overlay(page, settings, cx))
+            } else if let Some(share) = share {
+                Some(share)
             } else if let Some((_, pane)) = &self.repository {
                 let folder = folder.clone();
                 Some(self.overlay(

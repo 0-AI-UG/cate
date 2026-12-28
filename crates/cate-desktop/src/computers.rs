@@ -350,6 +350,12 @@ impl ComputerList {
             })
     }
 
+    /// A connection of its own to a computer that is connected.
+    pub(crate) async fn connect(&self, key: &str) -> io::Result<MachineControl> {
+        let route = self.route(key)?;
+        Box::pin(route.connect(self.0.declaration.clone())).await
+    }
+
     async fn call<M: cate_protocol::RpcMethod>(
         &self,
         key: &str,

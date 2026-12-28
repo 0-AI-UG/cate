@@ -48,6 +48,7 @@ async fn connected_editor(opened: Option<&str>) {
             ssh_prompt_root: fixture.root().to_owned(),
             ssh_scope: None,
             ssh_releases: None,
+            computer: Default::default(),
             exports: None,
             updates,
             closing,

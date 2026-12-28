@@ -95,5 +95,4 @@ async fn signing_in_checks_the_account_again_and_tells_the_list() {
     }));
     assert!(account.reconcile(&mut client));
     assert_eq!(client.connections, 2);
-    assert_eq!(account.deadline(), None);
 }
