@@ -30,6 +30,8 @@ use gpui_kit::{
 };
 use std::{collections::BTreeMap, ops::Range, sync::Arc};
 
+mod selection;
+
 /// What the canvas keeps for a Review panel beside its session's screen.
 pub(super) struct ReviewView<'a> {
     pub display: ReviewDisplay,
@@ -983,6 +985,7 @@ fn render_diff(
         word: cx.theme().foreground.opacity(0.15),
     };
     let mut lines = Vec::new();
+    let mut texts = Vec::new();
     for (header, rows) in review_hunks(rows.page(0).rows, &diff.sections) {
         lines.extend(header.map(|header| {
             div()
@@ -1003,6 +1006,7 @@ fn render_diff(
                         shown(Some(*new), None, Sign::Context, None),
                         display,
                         &colors,
+                        &mut texts,
                     )
                     .border_color(border),
                 ),
@@ -1010,6 +1014,7 @@ fn render_diff(
                     shown(Some(*old), Some(*new), Sign::Context, None),
                     display,
                     &colors,
+                    &mut texts,
                 )),
                 DiffBlock::Change { removed, added } if display.split => {
                     for index in 0..removed.len().max(added.len()) {
@@ -1027,6 +1032,7 @@ fn render_diff(
                                 line(new, old, Sign::Added),
                                 display,
                                 &colors,
+                                &mut texts,
                             )
                             .border_color(border),
                         );
@@ -1039,6 +1045,7 @@ fn render_diff(
                             shown(Some(*line), None, Sign::Removed, other),
                             display,
                             &colors,
+                            &mut texts,
                         ));
                     }
                     for (index, line) in added.iter().enumerate() {
@@ -1047,6 +1054,7 @@ fn render_diff(
                             shown(None, Some(*line), Sign::Added, other),
                             display,
                             &colors,
+                            &mut texts,
                         ));
                     }
                 }
@@ -1058,14 +1066,18 @@ fn render_diff(
     div()
         .flex()
         .flex_col()
-        .child(
-            div()
+        .child(selection::SelectableDiff {
+            id: ("review-diff-text", Arc::as_ptr(diff) as usize).into(),
+            split: display.split,
+            lines: texts,
+            content: div()
                 .id(("review-diff", Arc::as_ptr(diff) as usize))
                 .flex()
                 .flex_col()
                 .when(!display.wrap, |rows| rows.overflow_x_scroll())
-                .children(lines),
-        )
+                .children(lines)
+                .into_any_element(),
+        })
         .when(pages > 1, |view| {
             let turn = |page: usize| {
                 let edit = edit.clone();
@@ -1286,7 +1298,13 @@ struct LineColors {
     word: gpui_kit::Hsla,
 }
 
-fn line_body(line: &ShownLine<'_>, display: ReviewDisplay, colors: &LineColors) -> gpui_kit::Div {
+fn line_body(
+    line: &ShownLine<'_>,
+    display: ReviewDisplay,
+    colors: &LineColors,
+    texts: &mut Vec<selection::Line>,
+    side: usize,
+) -> gpui_kit::Div {
     let number = |number: Option<usize>| {
         div()
             .w(ui_px(44.0))
@@ -1305,12 +1323,12 @@ fn line_body(line: &ShownLine<'_>, display: ReviewDisplay, colors: &LineColors) 
         Sign::Removed => "-",
         Sign::Added => "+",
     };
-    let text = line.text.unwrap_or_default().to_owned();
+    let text = gpui_kit::SharedString::from(line.text.unwrap_or_default().to_owned());
     let highlight = line
         .other
         .filter(|_| display.word_diff && line.sign != Sign::Context)
         .and_then(|other| changed_middle(&text, other));
-    let styled = gpui_kit::StyledText::new(text).with_highlights(highlight.map(|range| {
+    let styled = gpui_kit::StyledText::new(text.clone()).with_highlights(highlight.map(|range| {
         (
             range,
             gpui_kit::HighlightStyle {
@@ -1319,6 +1337,13 @@ fn line_body(line: &ShownLine<'_>, display: ReviewDisplay, colors: &LineColors) 
             },
         )
     }));
+    if line.text.is_some() {
+        texts.push(selection::Line {
+            side,
+            text,
+            layout: styled.layout().clone(),
+        });
+    }
     div()
         .flex()
         .min_h(ui_px(20.0))
@@ -1343,8 +1368,13 @@ fn line_body(line: &ShownLine<'_>, display: ReviewDisplay, colors: &LineColors) 
         )
 }
 
-fn unified_line(line: ShownLine<'_>, display: ReviewDisplay, colors: &LineColors) -> gpui_kit::Div {
-    line_body(&line, display, colors).flex_none()
+fn unified_line(
+    line: ShownLine<'_>,
+    display: ReviewDisplay,
+    colors: &LineColors,
+    texts: &mut Vec<selection::Line>,
+) -> gpui_kit::Div {
+    line_body(&line, display, colors, texts, 0).flex_none()
 }
 
 fn split_row(
@@ -1352,8 +1382,9 @@ fn split_row(
     new: ShownLine<'_>,
     display: ReviewDisplay,
     colors: &LineColors,
+    texts: &mut Vec<selection::Line>,
 ) -> gpui_kit::Div {
-    let side = |line: ShownLine<'_>| {
+    let mut side = |line: ShownLine<'_>, index: usize| {
         let number = line.old.or(line.new);
         let line = ShownLine {
             old: number,
@@ -1363,14 +1394,16 @@ fn split_row(
         if line.text.is_none() {
             div().flex_1().min_w_0().min_h(ui_px(20.0))
         } else {
-            line_body(&line, display, colors).flex_1().min_w_0()
+            line_body(&line, display, colors, texts, index)
+                .flex_1()
+                .min_w_0()
         }
     };
     div()
         .flex()
         .flex_none()
-        .child(side(old).border_r_1())
-        .child(side(new))
+        .child(side(old, 0).border_r_1())
+        .child(side(new, 1))
 }
 
 fn action(

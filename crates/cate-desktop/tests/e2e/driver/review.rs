@@ -267,6 +267,46 @@ fn review_shows_edits_by_terminal_file_and_edit() {
 }
 
 #[test]
+fn the_text_of_a_diff_is_selected_and_copied() {
+    let files = [("a.txt", "one\n\nthree\n")];
+    let mut app = App::start_for_review("review-copy", &files);
+    let mut agent = app.start_agent(1);
+    agent.edit(&mut app, "a.txt", "three\n", "3\n");
+    app.open_review();
+    let terminal = ("Collapse Claude Code", "");
+    app.wait_review_rows(&[terminal, ("Expand a.txt", "Uncommitted +1 −1")]);
+    app.press_review_row(1);
+    app.wait_for("the file to open", |app| {
+        (app.review_rows()[1].label == "Collapse a.txt").then_some(())
+    });
+
+    // From above the first line of the diff to below its last.
+    std::thread::sleep(Duration::from_secs(1));
+    let row = app.review_rows().remove(1);
+    let from = (row.x + 4.0, row.y + row.height + 4.0);
+    let to = (row.x + row.width - 4.0, row.y + row.height + 200.0);
+    app.mouse(MousePhase::Move, MouseButton::Left, from, 0);
+    app.mouse(MousePhase::Down, MouseButton::Left, from, 1);
+    app.mouse(MousePhase::Drag, MouseButton::Left, to, 1);
+    app.mouse(MousePhase::Up, MouseButton::Left, to, 1);
+    std::thread::sleep(Duration::from_millis(300));
+    app.key("cmd-c");
+
+    // The lines with their breaks, without numbers and signs.
+    app.click("AXButton", "Reveal Claude Code");
+    std::thread::sleep(Duration::from_secs(1));
+    let asked = agent.folder.join("asked");
+    fs::write(&asked, "").unwrap();
+    app.key("cmd-v");
+    app.wait_for("the copied lines", |_| {
+        fs::read_to_string(&asked)
+            .ok()?
+            .contains("one\n\nthree\n3")
+            .then_some(())
+    });
+}
+
+#[test]
 fn review_lists_its_whole_history() {
     let files = [("a.txt", "0\n"), ("b.txt", "first\n")];
     let mut app = App::start_for_review("review-history", &files);
