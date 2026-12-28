@@ -1127,20 +1127,24 @@ fn pairing_code(
                 .gap_1p5()
                 .map(|column| match again {
                     Some(again) => column.child(div().flex().child(own_keys(again))),
-                    None => column.child(
-                        div()
-                            .text_size(ui_px(TEXT_XS))
-                            .text_color(theme.text_secondary)
-                            .child(match shown {
-                                None => "Creating a code…",
-                                Some(_) if screen.has_connect() => {
-                                    "Scan with your iPhone camera, or type the code in Connect to a Computer on another computer"
-                                }
-                                Some(_) => {
-                                    "Type the code in Connect to a Computer on another computer"
-                                }
-                            }),
-                    ),
+                    None => {
+                        let hint = match shown {
+                            None => "Creating a code…",
+                            Some(_) if screen.has_connect() => {
+                                "Scan with your iPhone camera, or type the code in Connect to a Computer on another computer"
+                            }
+                            Some(_) => "Type the code in Connect to a Computer on another computer",
+                        };
+                        column.child(
+                            div()
+                                .id("share-code-hint")
+                                .role(Role::Label)
+                                .aria_label(hint)
+                                .text_size(ui_px(TEXT_XS))
+                                .text_color(theme.text_secondary)
+                                .child(hint),
+                        )
+                    }
                 })
                 .children(shown.map(|shown| {
                     let code = shown.code.as_str().to_owned();
