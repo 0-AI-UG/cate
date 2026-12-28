@@ -11,9 +11,7 @@ use std::{
 };
 
 pub(crate) mod browser_engine;
-#[cfg(target_os = "macos")]
 mod notices;
-#[cfg(target_os = "macos")]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BuildScope {
     Workspace,

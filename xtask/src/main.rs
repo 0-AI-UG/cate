@@ -191,10 +191,17 @@ fn setup() -> Result {
     let revision = tools["advisory_db"]["revision"]
         .as_str()
         .ok_or("missing advisory revision")?;
-    run(Command::new("git")
-        .arg("-C")
-        .arg(advisory_dir()?)
-        .args(["checkout", "--detach", revision]))?;
+    // cargo-deny clones shallowly: ask for the pinned commit, which is no
+    // longer the tip once the database moves on.
+    for args in [
+        &["fetch", "--depth", "1", "origin", revision][..],
+        &["checkout", "--detach", revision],
+    ] {
+        run(Command::new("git")
+            .arg("-C")
+            .arg(advisory_dir()?)
+            .args(args))?;
+    }
     verify_advisories()?;
     assets::check(false)?;
     vendor::check()?;
