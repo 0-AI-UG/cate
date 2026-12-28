@@ -385,10 +385,10 @@ pub(crate) async fn start_agent_for_client(
     }
     let mut created = None;
     for operation in &request.placement.operations {
-        if let Operation::CreatePanel { id, panel, .. } = operation {
-            if panel.kind != PanelKind::Terminal || created.replace(id.clone()).is_some() {
-                return Err(invalid_start());
-            }
+        if let Operation::CreatePanel { id, panel, .. } = operation
+            && (panel.kind != PanelKind::Terminal || created.replace(id.clone()).is_some())
+        {
+            return Err(invalid_start());
         }
     }
     let id = created.ok_or_else(invalid_start)?;
