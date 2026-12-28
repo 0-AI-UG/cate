@@ -18,6 +18,7 @@ use std::{
 mod devtools;
 mod downloads;
 mod files;
+mod frames;
 mod handlers;
 mod input;
 mod load;
@@ -81,6 +82,7 @@ pub(super) struct Page {
     state: RefCell<State>,
     requests: RefCell<requests::Requests>,
     log: RefCell<log::PageLog>,
+    frames: RefCell<frames::Frames>,
     devtools: RefCell<devtools::DevTools>,
     logins: RefCell<logins::Logins>,
     keys: RefCell<input::Keys>,
@@ -191,6 +193,7 @@ pub(super) fn page(key: u64) -> Rc<Page> {
                     state: RefCell::default(),
                     requests: RefCell::default(),
                     log: RefCell::default(),
+                    frames: RefCell::default(),
                     devtools: RefCell::default(),
                     logins: RefCell::default(),
                     keys: RefCell::default(),

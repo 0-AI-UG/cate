@@ -117,6 +117,17 @@ pub const ANSWER_PAGE_FILES: u8 = 36;
 /// press: a big-endian u32 length (`u32::MAX` for none) and UTF-8 bytes.
 /// Every bootstrap version 5 host with page keyboard input takes it.
 pub const PRESS_PAGE_KEY: u8 = 37;
+/// Web navigation, a big-endian u32 frame number from `PAGE_FRAMES`, then as
+/// `EVALUATE_PAGE_SCRIPT`, run in that frame's document. Part of the page
+/// controls level.
+pub const EVALUATE_FRAME_SCRIPT: u8 = 52;
+/// Web navigation, a big-endian u32 length and a JavaScript function, which
+/// is called on the element of every child frame, in the document holding it,
+/// with that document's frame number (0 for the main frame). Ok is followed
+/// by a big-endian u32 length and `[{"frame", "parent", "owner": <what the
+/// function returned>}, ..]`, parents before their frames. Part of the page
+/// controls level.
+pub const PAGE_FRAMES: u8 = 53;
 /// Console messages, and requests, a page keeps for `PAGE_CONTROL`.
 pub const MAX_PAGE_CONSOLE_MESSAGES: usize = 500;
 /// The longest text of one of them.

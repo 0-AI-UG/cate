@@ -149,6 +149,10 @@ impl Logins {
         self.focus.take().is_some()
     }
 
+    pub(super) fn parent_of(&self, frame: &str) -> Option<&str> {
+        self.parents.get(frame).map(String::as_str)
+    }
+
     pub(super) fn focus(&self) -> Option<PageLogin> {
         self.focus.clone()
     }
@@ -189,6 +193,7 @@ impl Page {
 
     /// What Chromium tells on the channel about frames.
     pub(super) fn frame_news(&self, session: Option<&str>, method: &str, params: &Value) {
+        self.frames.borrow_mut().heard(session, method, params);
         let session: Session = session.map(str::to_owned);
         let text = |value: &Value| value.as_str().map(str::to_owned);
         match method {
@@ -409,7 +414,12 @@ impl Page {
     }
 
     /// The element that holds `frame`, in the session of its parent.
-    fn owner_of(&self, session: Session, frame: String, then: impl FnOnce(Option<i64>) + 'static) {
+    pub(super) fn owner_of(
+        &self,
+        session: Session,
+        frame: String,
+        then: impl FnOnce(Option<i64>) + 'static,
+    ) {
         let key = self.key;
         self.call_in(
             session.clone().as_deref(),

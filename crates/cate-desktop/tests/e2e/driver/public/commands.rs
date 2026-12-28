@@ -195,6 +195,40 @@ fn an_agent_drives_a_browser_that_was_never_drawn() {
 }
 
 #[test]
+fn an_agent_reads_and_uses_the_frame_of_another_site() {
+    let hosts = ["agent.example", "other.example"];
+    let mut public = Public::open("public-frames", &hosts, |request| {
+        Answer::Page(match request.path.as_str() {
+            "/inner" => "<button onclick=\"this.textContent='Inner pressed'\">Inner press</button>\
+                <input aria-label='Inner name' oninput=\"out.textContent='typed '+this.value\">\
+                <p id=out></p>"
+                .into(),
+            _ => "<button>Outer</button><div style='height:900px'></div>\
+                <iframe title=Inner src='http://other.example/inner' width=400 height=300></iframe>"
+                .into(),
+        })
+    });
+    public.open_reader();
+    public.app.click("AXTextField", "Web address");
+    public
+        .app
+        .wait_for("the address to take the keyboard", |app| {
+            app.find("AXTextField", "Web address")
+                .filter(|address| address.focused)
+        });
+    public.go_to("http://agent.example/");
+    public.read("Inner press");
+    public.does("find --role button --name 'Inner press'", "Inner press");
+    public.does("click --role button --name 'Inner press'", "accepted");
+    public.says("Inner pressed");
+    public.does("fill --role textbox --name 'Inner name' ada", "accepted");
+    public.says("typed ada");
+    let id = public.id("--role textbox --name 'Inner name'");
+    public.does(&format!("attr {id} value"), "ada");
+    public.does(&format!("snapshot {id}"), "Inner name");
+}
+
+#[test]
 fn an_agent_shows_its_pointer_and_stops_when_the_person_uses_the_page() {
     let mut public = Public::open("public-takeover", &["agent.example"], |_| {
         Answer::Page(PAGE.into())

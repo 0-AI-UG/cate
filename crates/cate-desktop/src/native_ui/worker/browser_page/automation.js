@@ -1,7 +1,8 @@
 // Cate Browser automation, run in the page by `cate browser` page operations.
 // The desktop appends one call, `return A.<operation>(<JSON arguments>)`, and
 // wraps the whole in a function. Every operation returns a JSON string:
-// {ok: true, ...} or {ok: false, message}.
+// {ok: true, ...} or {ok: false, message}. CATE_FRAME is the number of the
+// frame it runs in, 0 for the page's own.
 const KEY = Symbol.for("cate.automation.v1");
 const A =
   globalThis[KEY] ||
@@ -9,7 +10,8 @@ const A =
     const ids = new WeakMap();
     const elements = new Map();
     const observations = [];
-    let nextId = 1;
+    // An id names its frame too.
+    let nextId = CATE_FRAME * 1000000 + 1;
     let nextObservation = 1;
     const MAX_NODES = 6000;
     const MAX_TEXT = 512 * 1024 - 4096;
@@ -229,8 +231,10 @@ const A =
       step(root, 0, false);
       return count >= MAX_NODES;
     };
-    const tree = (root) => {
+    // `frames` are the lines of the child frames, by the id of their element.
+    const tree = (root, frames = []) => {
       const lines = [];
+      const inside = new Map(frames.map((frame) => [frame.owner, frame.lines]));
       const truncated = walk(root, (node, kind, depth) => {
         const indent = "  ".repeat(depth);
         if (kind === "text") {
@@ -239,6 +243,7 @@ const A =
           return;
         }
         lines.push(indent + line(node, kind));
+        for (const inner of inside.get(ids.get(node)) || []) lines.push(indent + "  " + inner);
       });
       if (truncated) lines.push("(the page has more elements than a snapshot lists)");
       return lines;
@@ -317,14 +322,41 @@ const A =
     };
 
     return {
-      snapshot({ element, baseline }) {
+      // The content box of a frame's element, in this document's viewport.
+      frameOwner(element) {
+        const rect = element.getBoundingClientRect();
+        const style = getComputedStyle(element);
+        const x = rect.left + element.clientLeft + parseFloat(style.paddingLeft);
+        const y = rect.top + element.clientTop + parseFloat(style.paddingTop);
+        return { id: idOf(element), x, y, shown: visible(element) };
+      },
+      // Whether the element of this id is what a click at x,y reaches.
+      reaches({ id, x, y }) {
+        const element = byId(id);
+        if (!element) return fail("the frame left the page", true);
+        const top = document.elementFromPoint(x, y);
+        if (top && top !== element) {
+          return fail("the frame is covered by " + describeElement(top) +
+            "; close or dismiss it (a dialog, banner or menu), then retry", true);
+        }
+        return ok({ width: innerWidth });
+      },
+      frameLines({ element, frames }) {
+        const root = element == null ? document.body || document.documentElement : byId(element);
+        if (!root) return fail("element " + element + " is not in the page; take a new snapshot");
+        return ok({ lines: tree(root, frames) });
+      },
+      matching({ locator }) {
+        return ok({ lines: matches(locator).map(([node, kind]) => line(node, kind)) });
+      },
+      snapshot({ element, baseline, frames }) {
         let root = document.documentElement;
         if (element != null) {
           root = byId(element);
           if (!root) return fail("element " + element + " is not in the page; take a new snapshot");
         }
-        const lines = tree(root);
-        const id = "o" + nextObservation++;
+        const lines = tree(root, frames);
+        const id = "o" + (CATE_FRAME ? CATE_FRAME + "-" : "") + nextObservation++;
         observations.push([id, lines]);
         if (observations.length > 8) observations.shift();
         let text = "Observation " + id + "\nPage " + quote(clean(document.title)) + " " + location.href +

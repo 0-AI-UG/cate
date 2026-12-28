@@ -338,6 +338,41 @@ impl<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, T> BrowserFrameProbe<R, W, T> 
         header[1..9].copy_from_slice(&navigation.to_be_bytes());
         header[9..].copy_from_slice(&(script.len() as u32).to_be_bytes());
         let record = [header.as_slice(), script.as_bytes()].concat();
+        self.script_exchange(record).await
+    }
+
+    /// `script` in the frame of this number, or `function` on the elements of
+    /// the frames without one.
+    #[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
+    pub(crate) async fn frame_script(
+        &mut self,
+        navigation: u64,
+        frame: Option<u32>,
+        script: &str,
+    ) -> io::Result<Result<String, PageScrollOutcome>> {
+        use cate_protocol::browser_host::{EVALUATE_FRAME_SCRIPT, PAGE_FRAMES};
+        if !(1..=MAX_PAGE_SCRIPT_BYTES).contains(&script.len()) {
+            return Err(invalid("invalid browser page script"));
+        }
+        if self.pending.is_some() {
+            return Ok(Err(PageScrollOutcome::Busy));
+        }
+        let mut record = vec![match frame {
+            Some(_) => EVALUATE_FRAME_SCRIPT,
+            None => PAGE_FRAMES,
+        }];
+        record.extend(navigation.to_be_bytes());
+        record.extend(frame.iter().flat_map(|frame| frame.to_be_bytes()));
+        record.extend((script.len() as u32).to_be_bytes());
+        record.extend(script.as_bytes());
+        self.script_exchange(record).await
+    }
+
+    #[cfg(any(test, all(target_os = "macos", feature = "native-ui")))]
+    async fn script_exchange(
+        &mut self,
+        record: Vec<u8>,
+    ) -> io::Result<Result<String, PageScrollOutcome>> {
         self.exchange(
             DEADLINE,
             "browser page script deadline",

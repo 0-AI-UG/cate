@@ -27,6 +27,8 @@ use std::{
 const AUTOMATION: &str = include_str!("automation.js");
 /// How long an action waits for its element to appear, enable and uncover.
 const ACTION_WAIT: Duration = Duration::from_secs(5);
+mod frames;
+
 const POLL: Duration = Duration::from_millis(100);
 /// Two rendered frames, or 50 ms where the page renders none, as Electron
 /// waits to see whether an element stays where it is.
@@ -61,11 +63,7 @@ pub(super) fn is_semantic(action: &PageAction) -> bool {
     )
 }
 
-fn script(call: &str, arguments: &Value) -> String {
-    format!("(() => {{\n{AUTOMATION}\nreturn A.{call}({arguments});\n}})()")
-}
-
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 struct Reply {
     ok: bool,
     #[serde(default)]
@@ -78,6 +76,7 @@ struct Reply {
     width: Option<f64>,
     empty: Option<bool>,
     id: Option<u32>,
+    lines: Option<Vec<String>>,
 }
 
 fn moved(before: &Reply, after: &Reply) -> bool {
@@ -106,23 +105,6 @@ struct Page<'a> {
 type Answer = io::Result<Result<PageOperationResult, PageScrollOutcome>>;
 
 impl Page<'_> {
-    async fn call(
-        &self,
-        call: &str,
-        arguments: Value,
-    ) -> io::Result<Result<Reply, PageScrollOutcome>> {
-        Ok(
-            match self
-                .source
-                .evaluate(self.launch, self.frame, script(call, &arguments))
-                .await?
-            {
-                Ok(json) => Ok(parse(&json)?),
-                Err(outcome) => Err(outcome),
-            },
-        )
-    }
-
     /// Repeats a retryable failure until it succeeds or `within` passes.
     async fn until(
         &self,
@@ -1135,7 +1117,7 @@ mod tests {
 
     #[test]
     fn the_script_calls_one_operation_and_fits_the_host_bound() {
-        let script = script("find", &json!({ "locator": { "role": "button" } }));
+        let script = frames::script(0, "find", &json!({ "locator": { "role": "button" } }));
         assert!(script.ends_with("return A.find({\"locator\":{\"role\":\"button\"}});\n})()"));
         assert!(script.len() < cate_protocol::browser_host::MAX_PAGE_SCRIPT_BYTES - 8192);
     }
