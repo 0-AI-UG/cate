@@ -156,6 +156,10 @@ const IDLE_AGENT: &str = "exec /bin/sleep 600";
 fn a_started_agent_whose_prompt_fails_keeps_its_worktree_and_is_not_started_again() {
     let service = Service::start();
     let mut computer = Computer::with_agent(&service, IDLE_AGENT);
+    // A new worktree needs the Git of a login shell.
+    std::fs::create_dir(computer.root().join("shell-home")).unwrap();
+    computer.stop_daemon();
+    computer.start_daemon();
     let added = computer.add("app");
     let folder = computer.root().join("app");
     for args in [
