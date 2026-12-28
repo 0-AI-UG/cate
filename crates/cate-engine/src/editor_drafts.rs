@@ -5,7 +5,7 @@
 use crate::{
     DocumentHandle, TextBuffers,
     panels::buffer_path,
-    repository::worktrees::editor::{create_file, write_draft},
+    repository::worktrees::editor::{create_file, ready, write_draft},
 };
 use cate_model::{Document, PanelId, PanelKind, is_editor_draft};
 use std::{
@@ -59,8 +59,15 @@ async fn keep(
             continue;
         };
         if is_editor_draft(&file) {
-            // A panel that is back after its close may have lost its file.
-            if !workspace.join(&path).exists() && !texts.unsaved().contains_key(&path) {
+            // A panel that is back after its close, or after a restart, may
+            // have lost its file. Never in a checkout that is gone, and not
+            // while the panel stays: discarding a worktree removes the
+            // checkout before its panels.
+            if !drafts.contains(&path)
+                && ready(document, panel)
+                && !workspace.join(&path).exists()
+                && !texts.unsaved().contains_key(&path)
+            {
                 let _ = create_file(workspace, texts, path.clone(), String::new()).await;
             }
             drafts.insert(path.clone());

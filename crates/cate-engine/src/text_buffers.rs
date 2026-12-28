@@ -1057,7 +1057,7 @@ impl TextBuffers {
         self.work(move |inner, _| {
             let plan = inner
                 .writer
-                .prepare_new_file(&path, text.as_bytes(), true)?;
+                .prepare_new_file(&path, text.as_bytes(), false)?;
             inner
                 .writer
                 .publish_prepared_new_file(&plan, text.as_bytes())?;
