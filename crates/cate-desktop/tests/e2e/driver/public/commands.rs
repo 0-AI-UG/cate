@@ -235,6 +235,42 @@ fn an_agent_reads_and_uses_the_frame_of_another_site() {
 }
 
 #[test]
+fn an_idle_page_is_released_and_typed_text_is_not() {
+    let mut public = Public::open("public-idle", &["agent.example"], |_| {
+        Answer::Page("<input aria-label='Name'>".into())
+    });
+    public.app.click("AXTextField", "Web address");
+    public
+        .app
+        .wait_for("the address to take the keyboard", |app| {
+            app.find("AXTextField", "Web address")
+                .filter(|address| address.focused)
+        });
+    public.go_to("http://agent.example/");
+    public.hear("agent.example/");
+    public.app.wait_element("AXGroup", "Browser page");
+    let away = |public: &mut Public| {
+        public.app.key("cmd-t");
+        std::thread::sleep(std::time::Duration::from_secs(5));
+        public.app.click("AXRadioButton", "Browser");
+        std::thread::sleep(std::time::Duration::from_secs(2));
+    };
+    away(&mut public);
+    // Released, so shown again it asks the site once more.
+    public.hear("agent.example/");
+    public.app.click("AXGroup", "Browser page");
+    public.app.key("tab");
+    public.app.text("kept");
+    public.web.heard();
+    away(&mut public);
+    let again = public.web.heard();
+    assert!(
+        !again.iter().any(|said| said == "agent.example/"),
+        "{again:?}"
+    );
+}
+
+#[test]
 fn an_agent_shows_its_pointer_and_stops_when_the_person_uses_the_page() {
     let mut public = Public::open("public-takeover", &["agent.example"], |_| {
         Answer::Page(PAGE.into())
