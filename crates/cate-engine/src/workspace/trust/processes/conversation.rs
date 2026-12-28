@@ -46,9 +46,8 @@ mod phase4_legacy_hook_contract;
 mod pi;
 mod stream;
 mod subagents;
-mod subagents;
 pub(super) use claude::Unreported;
-pub(super) use files::{Files, SharedFiles, lock as lock_files};
+pub(super) use files::{SharedFiles, lock as lock_files};
 pub(crate) use live::ConversationFeeds;
 
 pub(super) struct Transcript {
@@ -126,7 +125,7 @@ struct Source {
 }
 
 #[derive(Clone, PartialEq, Eq)]
-struct ReadPlan {
+pub(crate) struct ReadPlan {
     target: api::TerminalResource,
     provider: AgentProvider,
     root: PathBuf,

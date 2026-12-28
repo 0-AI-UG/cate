@@ -171,6 +171,7 @@ impl Observation {
             && self.state == other.state
             && self.activity == other.activity
             && self.steps == other.steps
+            && self.subagents == other.subagents
             && self.steps_since == other.steps_since
             && self.content.provider_title == other.content.provider_title
             && match (&self.content.file, &other.content.file) {
@@ -212,7 +213,8 @@ impl Observation {
             return None;
         }
         Some(rpc::ConversationDelta {
-            subagents: (old.subagents != new.subagents).then(|| new.subagents.as_ref().clone()),
+            subagents: (self.subagents != previous.subagents)
+                .then(|| self.subagents.as_ref().clone()),
             terminal: self.plan.terminal.clone(),
             generation: self.plan.generation,
             state: self.state,

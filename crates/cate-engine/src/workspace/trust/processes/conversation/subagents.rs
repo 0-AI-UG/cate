@@ -34,7 +34,7 @@ fn safe(id: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
-fn title(text: &str, otherwise: &str) -> String {
+pub(super) fn title(text: &str, otherwise: &str) -> String {
     let line = text.trim().lines().next().unwrap_or_default();
     let line = if line.is_empty() { otherwise } else { line };
     line.chars()
@@ -229,7 +229,7 @@ impl PiAgent {
     /// Its task, what it said and why it failed.
     fn messages(&self) -> Vec<rpc::ConversationMessage> {
         use rpc::ConversationRole::{Assistant, User};
-        let started = Value::from(serde_json::json!({ "timestamp": self.shown.started_at }));
+        let started = serde_json::json!({ "timestamp": self.shown.started_at });
         let mut messages = vec![bounded_message(User, self.task.trim(), &started)];
         for message in &self.messages {
             // The task is its first message already.
