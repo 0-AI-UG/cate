@@ -72,7 +72,7 @@ impl DirectAccessCommand {
 }
 
 #[derive(Default)]
-pub(super) struct DirectAccessRequests {
+pub(crate) struct DirectAccessRequests {
     next: u64,
     queued: Option<(Message, ReplyKind)>,
     pending: Option<(u64, ReplyKind)>,
@@ -81,7 +81,7 @@ pub(super) struct DirectAccessRequests {
 }
 
 impl DirectAccessRequests {
-    pub(super) fn queue(&mut self, command: DirectAccessCommand, epoch: &EpochId) -> bool {
+    pub(crate) fn queue(&mut self, command: DirectAccessCommand, epoch: &EpochId) -> bool {
         if self.queued.is_some() || self.pending.is_some() || self.result.is_some() {
             return false;
         }
@@ -96,7 +96,7 @@ impl DirectAccessRequests {
         true
     }
 
-    pub(super) fn take_request(&mut self) -> Option<Message> {
+    pub(crate) fn take_request(&mut self) -> Option<Message> {
         if let Some(id) = self.cancel.take() {
             return Some(Message::Cancel { id });
         }
@@ -108,11 +108,11 @@ impl DirectAccessRequests {
         Some(message)
     }
 
-    pub(super) fn take_result(&mut self) -> Option<Result<DirectAccessResponse, RpcError>> {
+    pub(crate) fn take_result(&mut self) -> Option<Result<DirectAccessResponse, RpcError>> {
         self.result.take()
     }
 
-    pub(super) fn cancel(&mut self) {
+    pub(crate) fn cancel(&mut self) {
         self.queued = None;
         self.result = None;
         if let Some((id, _)) = self.pending.take() {
@@ -120,7 +120,7 @@ impl DirectAccessRequests {
         }
     }
 
-    pub(super) fn receive(&mut self, id: u64, reply: Reply) {
+    pub(crate) fn receive(&mut self, id: u64, reply: Reply) {
         if !matches!(self.pending, Some((pending, _)) if pending == id) {
             return;
         }

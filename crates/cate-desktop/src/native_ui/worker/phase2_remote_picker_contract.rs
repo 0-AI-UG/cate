@@ -27,6 +27,7 @@ fn picker_worker(root: &Path, launcher: PathBuf) -> (Owner, PickerHarness) {
         ssh_prompt_root: root.to_owned(),
         ssh_scope: None,
         ssh_releases: None,
+        computer: Default::default(),
         exports: None,
         updates,
         closing,

@@ -36,6 +36,7 @@ async fn a_canvas_drop_answers_own_files_as_they_are_and_copies_the_rest() {
                 ssh_prompt_root: fixture.root().to_owned(),
                 ssh_scope: None,
                 ssh_releases: None,
+                computer: Default::default(),
                 exports: None,
                 updates,
                 closing,

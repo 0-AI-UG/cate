@@ -1,13 +1,13 @@
 //! Settings → Agents, the cate CLI rows: whether agents can control Cate, and the opt-ins a command
-//! declares. They are workspace settings and apply for everyone in the
-//! workspace.
+//! declares. They are the computer's settings.
 
 use super::{
-    WorkspacesView, design,
+    WorkspacesView,
+    computer_settings::ComputerIntent,
+    design,
     worker::Request,
     workspace_settings::{WorkspaceSettingsIntent, WorkspaceSettingsScreen},
 };
-use cate_desktop::DesktopWorkspace;
 use cate_protocol::{
     cli_rpc::{ApiOptIn, CliPolicy},
     external_api::COMMANDS,
@@ -51,15 +51,11 @@ fn rows(policy: &CliPolicy, passwords: bool) -> Vec<Row> {
     rows
 }
 
-pub(super) fn render(
-    screen: &WorkspaceSettingsScreen,
-    folder: &DesktopWorkspace,
-    cx: &Context<WorkspacesView>,
-) -> AnyElement {
+pub(super) fn render(screen: &WorkspaceSettingsScreen, cx: &Context<WorkspacesView>) -> AnyElement {
     let Some(values) = screen.values() else {
         return div()
             .text_sm()
-            .child(screen.error().unwrap_or("Waiting for workspace settings…"))
+            .child(screen.error().unwrap_or("Loading…"))
             .into_any_element();
     };
     let passwords = COMMANDS
@@ -73,19 +69,17 @@ pub(super) fn render(
                 .into_iter()
                 .map(|row| {
                     let entity = cx.entity().downgrade();
-                    let folder = folder.clone();
                     let switch = Switch::new(row.key)
                         .checked(row.checked)
                         .disabled(row.disabled || screen.saving())
                         .accessibility_label(row.label)
                         .on_click(move |checked, _, cx| {
-                            let request = Request::MachineSettings {
-                                folder: folder.clone(),
-                                intent: WorkspaceSettingsIntent::Set {
+                            let request = Request::Computer(ComputerIntent::Settings(
+                                WorkspaceSettingsIntent::Set {
                                     key: row.key,
                                     value: json!(checked),
                                 },
-                            };
+                            ));
                             let _ = entity.update(cx, |view, cx| view.request(request, cx));
                         });
                     design::setting_row(row.label, Some(row.detail.into()), switch, cx)

@@ -43,6 +43,7 @@ async fn request_overlap(enclosing: bool) -> OverlapRun {
             ssh_prompt_root: fixture.root().to_owned(),
             ssh_scope: None,
             ssh_releases: None,
+            computer: Default::default(),
             exports: None,
             updates,
             closing,

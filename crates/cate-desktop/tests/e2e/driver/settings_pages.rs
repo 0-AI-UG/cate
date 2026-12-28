@@ -217,22 +217,20 @@ fn the_warn_before_quit_switch_makes_command_q_ask() {
 
 /// The pages of a workspace need one, as in Electron.
 #[test]
-fn settings_without_a_workspace_shows_only_the_pages_of_the_device() {
+fn settings_without_a_workspace_change_this_computer() {
+    const CLI: &str = "Agents can control Cate";
     let mut app = App::start("settings-welcome", &[], None);
     app.open_second_window();
     app.wait_element("AXList", "Open a workspace");
-    app.key("cmd-,");
-    app.wait_element("AXWindow", "Settings");
-    app.wait_in_dialog("Settings", "AXButton", "General");
-    for page in ["Agents", "Source control", "Tools", "Sharing"] {
-        assert!(app.find("AXButton", page).is_none(), "{page}");
-    }
-    // The page of the agents is not found either.
-    app.click(SEARCH.0, SEARCH.1);
-    app.wait_active(SEARCH.0, SEARCH.1);
-    app.text("providers");
-    app.wait_text_shown("No settings match");
-    assert!(app.find("AXButton", "Agents").is_none());
+    app.open_settings("Agents");
+    app.wait_switches(&[(CLI, true, true)]);
+    app.reach_in_settings("AXCheckBox", CLI);
+    app.click("AXCheckBox", CLI);
+    app.wait_switches(&[(CLI, false, true)]);
+    // Install and sign-in run in a terminal, so they wait for a workspace.
+    app.wait_text_shown(
+        "Open a workspace on the computer to install an agent or sign in: both run in a terminal there.",
+    );
 }
 
 #[test]

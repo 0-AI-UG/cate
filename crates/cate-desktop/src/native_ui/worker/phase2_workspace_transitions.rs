@@ -272,6 +272,7 @@ async fn warm_switches_of_two_mixed_workspaces_preserve_all_sixteen_native_ptys(
             ssh_prompt_root: fixture.root().to_owned(),
             ssh_scope: None,
             ssh_releases: None,
+            computer: Default::default(),
             exports: None,
             updates,
             closing,

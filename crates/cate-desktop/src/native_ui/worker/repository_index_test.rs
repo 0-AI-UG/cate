@@ -236,6 +236,7 @@ async fn review_stages_and_unstages_the_displayed_file_through_the_real_engine()
                 ssh_prompt_root: fixture.root().to_owned(),
                 ssh_scope: None,
                 ssh_releases: None,
+                computer: Default::default(),
                 exports: Some(FileExports::new(&data_root).with_opener(opener)),
                 updates,
                 closing,

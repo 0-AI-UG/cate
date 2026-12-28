@@ -66,6 +66,7 @@ where
                 ssh_prompt_root: run.root().to_owned(),
                 ssh_scope: None,
                 ssh_releases: None,
+                computer: Default::default(),
                 exports: None,
                 updates,
                 closing,
