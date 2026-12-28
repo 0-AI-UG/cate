@@ -312,6 +312,22 @@ impl DeviceEnginePins {
             .await
     }
 
+    /// Whether this app can start the selected engine. One it cannot verify,
+    /// of another wire version or of an older release, as after an update of
+    /// the app, gives way to the engine the app brings.
+    fn selection_fits(&self, state: &Stored, key: &[u8; 44], app: &VersionInfo) -> bool {
+        let Some(current) = &state.current else {
+            return false;
+        };
+        InstalledEngine::open(&self.root, key, current, &self.scope.target).is_ok_and(|installed| {
+            let engine = crate::workspace_host::installed_version(&installed);
+            engine.compatibility_with(app) == Some(cate_protocol::Compatibility::Compatible)
+                && !runtime_release_is_older(&engine, app)
+        })
+    }
+
+    /// Install and select the engine the app brings, unless the selected one
+    /// fits the app.
     pub(crate) async fn seed_bundled_archive(
         &self,
         paths: Option<WorkspacePaths>,
@@ -331,14 +347,14 @@ impl DeviceEnginePins {
                 .saturating_duration_since(Instant::now())
                 .min(STARTUP_LOCK_WAIT);
             self.run_locked(permit, lock_wait, move |owner, store, state| {
-                if state.current.is_some() {
+                let expected = VersionInfo::default();
+                if owner.selection_fits(&state, &key, &expected) {
                     return Ok(());
                 }
                 archive_selection_time(deadline)?;
                 if let Some(paths) = &paths {
                     paths.external_data_directory(&owner.root)?;
                 }
-                let expected = VersionInfo::default();
                 let build = expected
                     .build
                     .as_ref()
