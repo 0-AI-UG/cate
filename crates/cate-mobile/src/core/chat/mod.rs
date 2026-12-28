@@ -3,7 +3,10 @@
 //! app what changed as `chat` view events. A chat opens with its latest
 //! messages; earlier ones are added as the person scrolls up.
 
+mod files;
 mod timeline;
+
+pub(super) use files::open_file;
 
 use super::{
     ask::{CLOSED, Workspace},
@@ -13,11 +16,12 @@ use super::{
 use cate_client::{AgentConversationFeed, panel_agent_entry};
 use cate_model::{AgentStatus, PanelId};
 use cate_protocol::{
+    ClientDeclaration,
     agent_rpc::{self as rpc, ConversationMessage},
     external_api::TerminalResource,
 };
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, future::Future, pin::Pin, time::Duration};
+use std::{collections::BTreeMap, future::Future, pin::Pin, sync::Arc, time::Duration};
 use timeline::{Conversation, Timeline};
 use tokio::{
     sync::{mpsc, watch},
@@ -75,6 +79,9 @@ impl Drop for Watch {
 #[derive(Default)]
 pub(super) struct Chats {
     watches: BTreeMap<String, Watch>,
+    /// The number of the last file read; the runtime takes one at a time, each
+    /// with a higher number.
+    reads: Arc<tokio::sync::Mutex<u64>>,
 }
 
 impl Chats {
@@ -84,11 +91,12 @@ impl Chats {
         view: String,
         workspace: String,
         panel: PanelId,
+        subagent: Option<String>,
         pending: Option<String>,
     ) {
         let (input, inputs) = watch::channel(Input::default());
         let (more, mores) = mpsc::unbounded_channel();
-        let chat = Reading::new(bridge, view.clone(), pending);
+        let chat = Reading::new(bridge, view.clone(), subagent, pending);
         let task = tokio::spawn(chat.run(inputs, mores)).abort_handle();
         let watch = Watch {
             workspace,
@@ -109,6 +117,42 @@ impl Chats {
                 let input = watch.input.borrow();
                 Some(input.target.as_ref()?.terminal.clone())
             })
+    }
+
+    /// The preview of a file the panel's chat shows; null when it has none.
+    pub(super) fn preview(
+        &self,
+        link: Option<Workspace>,
+        declaration: ClientDeclaration,
+        workspace: &str,
+        panel: &PanelId,
+        id: String,
+        subagent: Option<String>,
+    ) -> impl Future<Output = Value> + Send + use<> {
+        let terminal = self.shown(workspace, panel);
+        let reads = self.reads.clone();
+        async move {
+            let (Some(link), Some(terminal)) = (link, terminal) else {
+                return Value::Null;
+            };
+            files::preview(link, declaration, reads, terminal, id, subagent).await
+        }
+    }
+
+    /// What `agents.openFile` asks the computer; none without the chat.
+    pub(super) fn openable(
+        &self,
+        workspace: &str,
+        panel: &PanelId,
+        id: String,
+        subagent: Option<String>,
+    ) -> Option<rpc::OpenableRequest> {
+        let terminal = self.shown(workspace, panel)?;
+        Some(rpc::OpenableRequest {
+            terminal,
+            id,
+            subagent,
+        })
     }
 
     pub(super) fn unwatch(&mut self, view: &str) {
@@ -204,6 +248,12 @@ fn renumber(first: u64, held: &[ConversationMessage], now: &[ConversationMessage
 struct Reading {
     bridge: Bridge,
     view: String,
+    /// The agent the panel's agent started whose chat this is.
+    subagent: Option<String>,
+    /// That agent still works, as far as its parent's conversation says.
+    working: bool,
+    /// Its chat was read after it finished: nothing more will come.
+    complete: bool,
     input: Input,
     timeline: Timeline,
     feed: Option<AgentConversationFeed>,
@@ -219,10 +269,18 @@ struct Reading {
 }
 
 impl Reading {
-    fn new(bridge: Bridge, view: String, pending: Option<String>) -> Self {
+    fn new(
+        bridge: Bridge,
+        view: String,
+        subagent: Option<String>,
+        pending: Option<String>,
+    ) -> Self {
         Self {
             bridge,
             view,
+            subagent,
+            working: true,
+            complete: false,
             input: Input::default(),
             timeline: Timeline::new(pending),
             feed: None,
@@ -247,7 +305,10 @@ impl Reading {
         let mut poll: Ask<rpc::ConversationUpdate> = None;
         let mut older: Ask<(rpc::ConversationRequest, rpc::ConversationPage)> = None;
         let mut prompts: Ask<rpc::TerminalPromptQueue> = None;
+        // With whether the agent had finished when it was asked.
+        let mut own: Ask<(bool, Result<rpc::ConversationPage, String>)> = None;
         let (mut poll_wait, mut prompt_wait) = (Duration::ZERO, Duration::ZERO);
+        let mut own_wait = Duration::ZERO;
         loop {
             if let (Some(link), Some(target)) = (&self.input.link, &self.input.target) {
                 if poll.is_none()
@@ -260,7 +321,22 @@ impl Reading {
                         link.call::<rpc::PollConversation>(&request).await
                     }));
                 }
-                if prompts.is_none() {
+                if let Some(id) = &self.subagent
+                    && own.is_none()
+                    && !self.complete
+                {
+                    let request = rpc::SubagentConversationRequest {
+                        terminal: target.terminal.clone(),
+                        id: id.clone(),
+                    };
+                    let (link, wait, finished) = (link.clone(), own_wait, !self.working);
+                    own = Some(Box::pin(async move {
+                        sleep(wait).await;
+                        let page = link.call::<rpc::SubagentConversation>(&request).await;
+                        Ok((finished, page))
+                    }));
+                }
+                if self.subagent.is_none() && prompts.is_none() {
                     let (link, terminal) = (link.clone(), target.terminal.clone());
                     let wait = prompt_wait;
                     prompts = Some(Box::pin(async move {
@@ -286,6 +362,7 @@ impl Reading {
                         poll = None;
                         older = None;
                         prompts = None;
+                        own = None;
                     } else if relinked {
                         self.feed = self.feed.take().map(|feed| {
                             AgentConversationFeed::new(feed.request().terminal)
@@ -293,12 +370,14 @@ impl Reading {
                         poll = None;
                         older = None;
                         prompts = None;
+                        own = None;
+                        self.complete = false;
                     }
                     self.show();
                 }
                 update = answer(&mut poll) => {
                     poll_wait = Duration::ZERO;
-                    self.loaded = true;
+                    self.loaded |= self.subagent.is_none();
                     match update {
                         Ok(update) => {
                             let Some(feed) = &mut self.feed else { continue };
@@ -317,6 +396,23 @@ impl Reading {
                             if message == CLOSED {
                                 self.input.link = None;
                             }
+                        }
+                    }
+                    self.show();
+                }
+                read = answer(&mut own) => {
+                    own_wait = RETRY;
+                    let Ok((finished, page)) = read else { continue };
+                    match page {
+                        Ok(page) => {
+                            self.loaded = true;
+                            self.complete = finished;
+                            self.take_own(page);
+                        }
+                        Err(message) if message == CLOSED => self.input.link = None,
+                        Err(_) => {
+                            self.loaded = true;
+                            self.complete = finished;
                         }
                     }
                     self.show();
@@ -374,23 +470,23 @@ impl Reading {
             ..Conversation::default()
         };
         self.loaded = false;
+        self.working = true;
+        self.complete = false;
         self.provider = None;
         self.from = 0;
         self.reading_earlier = false;
         self.shown = None;
     }
 
-    /// Takes what the feed now holds.
-    fn take(&mut self) {
-        let Some(feed) = &self.feed else { return };
-        let Some(snapshot) = feed.snapshot() else {
-            return;
-        };
-        // The CLI cleared or switched its conversation.
-        if self
-            .provider
-            .is_some_and(|held| held != snapshot.generation)
-        {
+    /// Takes the latest messages of the agent this chat is of.
+    fn take_own(&mut self, page: rpc::ConversationPage) {
+        self.restart_on(page.generation);
+        self.hold(page.messages);
+    }
+
+    /// The CLI cleared or switched its conversation.
+    fn restart_on(&mut self, generation: u64) {
+        if self.provider.is_some_and(|held| held != generation) {
             self.generation += 1;
             self.timeline.reset();
             self.conversation.messages.clear();
@@ -399,17 +495,44 @@ impl Reading {
             self.reading_earlier = false;
             self.shown = None;
         }
-        self.provider = Some(snapshot.generation);
-        let messages: Vec<_> = feed.messages().cloned().collect();
+        self.provider = Some(generation);
+    }
+
+    fn hold(&mut self, messages: Vec<ConversationMessage>) {
         let conversation = &mut self.conversation;
         if !conversation.messages.is_empty() {
             conversation.start = renumber(conversation.start, &conversation.messages, &messages);
         }
         conversation.messages = messages;
-        conversation.earlier = feed.older_request().is_some() || feed.history_limit_reached();
-        conversation.steps = snapshot.steps.clone();
-        conversation.steps_since = snapshot.steps_since.clone();
-        conversation.activity = snapshot.activity.clone();
+    }
+
+    /// Takes what the feed now holds.
+    fn take(&mut self) {
+        let Some(feed) = &self.feed else { return };
+        let Some(snapshot) = feed.snapshot() else {
+            return;
+        };
+        if let Some(id) = &self.subagent {
+            // Gone from the list is finished too.
+            self.working = snapshot
+                .subagents
+                .iter()
+                .any(|subagent| subagent.id == *id && !subagent.finished);
+            return;
+        }
+        let generation = snapshot.generation;
+        let messages: Vec<_> = feed.messages().cloned().collect();
+        let earlier = feed.older_request().is_some() || feed.history_limit_reached();
+        let (steps, steps_since) = (snapshot.steps.clone(), snapshot.steps_since.clone());
+        let (activity, subagents) = (snapshot.activity.clone(), snapshot.subagents.clone());
+        self.restart_on(generation);
+        self.hold(messages);
+        let conversation = &mut self.conversation;
+        conversation.earlier = earlier;
+        conversation.steps = steps;
+        conversation.steps_since = steps_since;
+        conversation.activity = activity;
+        conversation.subagents = subagents;
     }
 
     /// Shows an earlier page too; asks the runtime for it when not held.
@@ -426,7 +549,7 @@ impl Reading {
         }
         self.reading_earlier = true;
         self.from = shown.saturating_sub(PAGE);
-        if self.from >= start {
+        if self.from >= start || self.subagent.is_some() {
             return None;
         }
         self.feed.as_ref()?.older_request()
@@ -441,9 +564,14 @@ impl Reading {
         // The state that arrives with the messages, so a turn that ended
         // shows with its reply.
         let snapshot = self.feed.as_ref().and_then(AgentConversationFeed::snapshot);
-        self.conversation.status =
-            target.map(|target| snapshot.map_or(target.status, |snapshot| snapshot.state));
-        self.conversation.asking = target.and_then(|target| target.asking.clone());
+        self.conversation.status = target.map(|target| match &self.subagent {
+            Some(_) if self.working => AgentStatus::Running,
+            Some(_) => AgentStatus::Idle,
+            None => snapshot.map_or(target.status, |snapshot| snapshot.state),
+        });
+        self.conversation.asking = target
+            .filter(|_| self.subagent.is_none())
+            .and_then(|target| target.asking.clone());
         let start = self.conversation.start;
         let count = start + self.conversation.messages.len() as u64;
         // History shrank past the page: reopen at its latest.
@@ -458,6 +586,9 @@ impl Reading {
         chat.head["generation"] = json!(self.generation);
         chat.head["loaded"] = json!(self.loaded || target.is_none());
         chat.head["earlier"] = json!(from > start || self.conversation.earlier);
+        if self.subagent.is_some() {
+            chat.head["canReceivePrompt"] = json!(false);
+        }
         let changed = match &self.shown {
             Some((head, items)) => {
                 let changed = items

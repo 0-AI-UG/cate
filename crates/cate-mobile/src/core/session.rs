@@ -17,7 +17,7 @@ use cate_protocol::{
     repository_rpc::{CheckoutsWatch, WatchCheckouts},
     runtime_rpc, trust_rpc as trust,
 };
-use cate_transport::{BulkTransferLimits, Frame, NetworkSession};
+use cate_transport::{BulkTransferLimits, Frame, NetworkResources, NetworkSession};
 use std::{
     collections::{BTreeMap, VecDeque},
     io,
@@ -188,7 +188,7 @@ pub(super) async fn follow(
             writing = true;
         }
         if let Some(fetch) = document.take_bulk_fetch() {
-            match download(session, &declaration, fetch.handle.clone()).await {
+            match download(&session.resources, &declaration, fetch.handle.clone()).await {
                 Some(bytes) => {
                     let _ = document.complete_bulk_fetch(&fetch, &bytes);
                 }
@@ -197,7 +197,7 @@ pub(super) async fn follow(
             continue;
         }
         if let Some(fetch) = terminals.take_bulk_fetch() {
-            let bytes = download(session, &declaration, fetch.handle.clone()).await;
+            let bytes = download(&session.resources, &declaration, fetch.handle.clone()).await;
             terminals.fetched(&fetch, bytes);
             continue;
         }
@@ -328,7 +328,7 @@ pub(super) async fn follow(
                     let _ = done.send((session.resources.clone(), lifetime.subscribe()));
                 }
                 Some(Command::Download { handle, done }) => {
-                    let _ = done.send(download(session, &declaration, handle).await);
+                    let _ = done.send(download(&session.resources, &declaration, handle).await);
                 }
                 Some(Command::Submit { batch, done }) => {
                     let taken = document.submit(batch).is_ok();
@@ -364,14 +364,13 @@ pub(super) async fn follow(
     }
 }
 
-async fn download(
-    session: &mut NetworkSession,
+pub(super) async fn download(
+    resources: &NetworkResources,
     declaration: &ClientDeclaration,
     handle: BulkHandle,
 ) -> Option<Vec<u8>> {
     let fetched = timeout(FETCH, async {
-        let channel = session
-            .resources
+        let channel = resources
             .bulk(
                 declaration.clone(),
                 handle.clone(),

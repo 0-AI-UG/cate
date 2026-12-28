@@ -421,6 +421,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_copy_of_a_file_from_outside_is_served_like_any_other() {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let root = fixture.root().canonicalize().unwrap().join("checkout");
+        fs::create_dir(&root).unwrap();
+        let copy = crate::checkout_copies::keep(&root, "shot.png", b"picture").unwrap();
+        let server = Arc::new(PageServer::open(fixture.root()));
+        let directory = Arc::new(ConfinedDirectory::open(&root).unwrap());
+        let running = server.clone();
+        let task = tokio::spawn(async move { running.run(directory, || true).await });
+        let inside = Path::new(&copy).strip_prefix(&root).unwrap();
+        let url = server.url(inside).await.unwrap();
+        let reply = get(&url, "").await;
+        assert!(
+            reply.contains("image/png") && reply.ends_with("picture"),
+            "{reply}"
+        );
+        task.abort();
+    }
+
+    #[tokio::test]
     async fn a_token_reaches_only_its_folder_and_an_untrusted_page_is_text() {
         let fixture = TestRun::new().unwrap();
         let root = fixture.root().join("w");

@@ -65,6 +65,8 @@ final class ComposerAttachments {
     }
 
     private(set) var items: [Item] = []
+    /// The agent's panel, whose checkout the files go to.
+    var panelId: String?
 
     var isEmpty: Bool { items.isEmpty }
     /// Every item is stored (or failed and can be removed).
@@ -111,9 +113,10 @@ final class ComposerAttachments {
         items.append(item)
         let id = item.id
         Task {
-            let params: [String: Any] = [
+            var params: [String: Any] = [
                 "workspaceId": workspaceId, "name": item.name, "kind": kind, "data": data.base64EncodedString(),
             ]
+            if let panelId { params["panelId"] = panelId }
             let result = (try? await core.call("agents.attach", params, as: AttachResult.self))
                 ?? AttachResult(ok: false, path: nil, message: "It could not be stored.")
             guard let index = items.firstIndex(where: { $0.id == id }) else { return }

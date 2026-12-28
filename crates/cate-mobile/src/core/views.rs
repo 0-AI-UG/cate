@@ -661,10 +661,12 @@ impl Views {
                 self.next += 1;
                 let (updates, number, method) =
                     (self.updates.clone(), self.next, method.to_owned());
+                let root = machines.list().get(&ask.workspace_id);
+                let root = root.map(|row| row.root).unwrap_or_default();
                 tokio::spawn(async move {
                     let result = match method.as_str() {
                         "files.list" => list(&workspace, number, ask.path).await,
-                        "files.url" => url(&workspace, ask.path).await,
+                        "files.url" => url(&workspace, &root, ask.path).await,
                         _ => find(&workspace, ask.query, ask.root).await,
                     };
                     answer(&updates, call, result);
@@ -1058,8 +1060,14 @@ async fn find(
 /// What a web view loads for a picture or document: its bytes, in the URL.
 /// Where the computer serves a workspace file, on its own loopback: the app
 /// reaches it through `stream.*`, with what lies next to it.
-async fn url(workspace: &Workspace, path: Option<String>) -> Result<Value, String> {
+async fn url(workspace: &Workspace, root: &str, path: Option<String>) -> Result<Value, String> {
     let path = path.ok_or("No file is named.")?;
+    // A chat names its files from the computer's root.
+    let path = path
+        .strip_prefix(root.trim_end_matches('/'))
+        .and_then(|inside| inside.strip_prefix('/'))
+        .map(str::to_owned)
+        .unwrap_or(path);
     let served = workspace.call::<rpc::ServeUrl>(&file_path(&path)).await?;
     Ok(served.into())
 }

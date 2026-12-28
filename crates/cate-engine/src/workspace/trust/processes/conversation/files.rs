@@ -261,7 +261,7 @@ fn read_path(file: &Path, roots: &[PathBuf]) -> Result<Vec<u8>, RpcError> {
     .map_err(|_| unavailable())
 }
 
-fn read_stored(plan: &ReadPlan, id: &str) -> Result<Vec<u8>, RpcError> {
+pub(super) fn read_stored(plan: &ReadPlan, id: &str) -> Result<Vec<u8>, RpcError> {
     let data = if plan.provider == AgentProvider::OpenCode {
         read_with_archive_retry(plan, |directory, plan, _| {
             opencode::image(directory, plan, id)

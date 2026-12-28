@@ -493,6 +493,39 @@ impl App {
                 self.change_panels(call.id, &pick.workspace_id, action);
                 return Ok(true);
             }
+            "agents.preview" => {
+                let file: ChatFile = parse(method, params)?;
+                let panel = PanelId::new(file.panel_id).map_err(|error| error.to_string())?;
+                let preview = self.chats.preview(
+                    self.workspaces.ask(&file.workspace_id),
+                    self.machines.declaration(),
+                    &file.workspace_id,
+                    &panel,
+                    file.id,
+                    file.subagent_id,
+                );
+                self.answer_later(call.id, preview);
+                return Ok(true);
+            }
+            "agents.openFile" => {
+                let file: ChatFile = parse(method, params)?;
+                let from = PanelId::new(file.panel_id).map_err(|error| error.to_string())?;
+                let Some(open) = self.opened(&file.workspace_id) else {
+                    return Err(ask::CLOSED.into());
+                };
+                let request =
+                    self.chats
+                        .openable(&file.workspace_id, &from, file.id, file.subagent_id);
+                tokio::spawn(chat::open_file(
+                    open,
+                    call.id,
+                    file.workspace_id,
+                    from,
+                    request,
+                    self.machines.updates(),
+                ));
+                return Ok(true);
+            }
             "agents.send" => {
                 let send: prompts::Send = parse(method, params)?;
                 let asked = self.answering(&send.workspace_id, &send.panel_id)?;
@@ -986,6 +1019,7 @@ impl App {
                     watch.view_id,
                     watch.workspace_id,
                     panel,
+                    watch.subagent_id,
                     watch.pending,
                 );
                 Ok(Value::Null)
@@ -1277,7 +1311,18 @@ struct WatchChat {
     view_id: String,
     workspace_id: String,
     panel_id: String,
+    subagent_id: Option<String>,
     pending: Option<String>,
+}
+
+/// A file a chat shows.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ChatFile {
+    workspace_id: String,
+    panel_id: String,
+    subagent_id: Option<String>,
+    id: String,
 }
 
 #[derive(Deserialize)]

@@ -49,6 +49,8 @@ pub(super) struct Withdraw {
 #[serde(rename_all = "camelCase")]
 pub(super) struct Attach {
     pub(super) workspace_id: String,
+    /// The agent's panel, once there is one.
+    panel_id: Option<String>,
     name: String,
     kind: String,
     data: String,
@@ -218,6 +220,9 @@ pub(super) async fn attach(
         operation: (operation as u64).max(1),
         name: attach.name,
         image: attach.kind == "image",
+        panel: attach
+            .panel_id
+            .and_then(|panel| cate_model::PanelId::new(panel).ok()),
         length: bytes.len() as u64,
         sha256: Sha256::digest(&bytes).into(),
     };

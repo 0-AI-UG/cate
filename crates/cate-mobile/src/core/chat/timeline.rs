@@ -2,7 +2,7 @@
 //! `agentStepGroups`): one list of items with ids that stay while the
 //! conversation grows, whether a turn is open, and the prompts on their way.
 
-use cate_model::{AgentStatus, AgentStep, AgentWork};
+use cate_model::{AgentStatus, AgentStep, AgentSubagent, AgentWork};
 use cate_protocol::agent_rpc::{ConversationMessage, ConversationRole, PromptState, QueuedPrompt};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -26,6 +26,7 @@ pub(super) struct Conversation {
     pub(super) steps: Vec<AgentStep>,
     pub(super) steps_since: Option<String>,
     pub(super) activity: Option<AgentWork>,
+    pub(super) subagents: Vec<AgentSubagent>,
     pub(super) prompts: Vec<QueuedPrompt>,
 }
 
@@ -165,7 +166,66 @@ fn step_value(key: &str, step: &AgentStep) -> Value {
     if let Some(subject) = &step.subject {
         value["subject"] = json!(subject);
     }
+    if let Some(file) = &step.file {
+        value["file"] = json!(file);
+    }
     value
+}
+
+/// Where each agent it started shows: before the first message dated after its
+/// start.
+fn subagents_by_place(conversation: &Conversation) -> BTreeMap<u64, Vec<&AgentSubagent>> {
+    let messages = &conversation.messages;
+    let mut places: BTreeMap<u64, Vec<&AgentSubagent>> = BTreeMap::new();
+    for subagent in &conversation.subagents {
+        let started = seconds(Some(&subagent.started_at));
+        let next = messages.iter().position(|message| {
+            let at = seconds(message.timestamp.as_deref());
+            matches!((at, started), (Some(at), Some(started)) if at > started)
+        });
+        let place = conversation.start + next.unwrap_or(messages.len()) as u64;
+        places.entry(place).or_default().push(subagent);
+    }
+    places
+}
+
+/// Without the pictures it shows from this computer's files: they are
+/// previewed under it.
+fn without_local_images(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("![") {
+        let image = &rest[start..];
+        let local = image.find(']').and_then(|alt| {
+            let target = image[alt + 1..].strip_prefix('(')?;
+            let end = target.find([')', '\n'])?;
+            if !target[end..].starts_with(')') {
+                return None;
+            }
+            let url = target[..end].trim_start_matches('<');
+            let url = url.split([' ', '>']).next().unwrap_or_default();
+            // A scheme has two letters or more; one is a drive.
+            let scheme = url.split_once(':').is_some_and(|(scheme, _)| {
+                scheme.len() > 1
+                    && scheme
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || b"+.-".contains(&byte))
+            });
+            (!url.is_empty() && !scheme).then_some(alt + 2 + end + 1)
+        });
+        match local {
+            Some(length) => {
+                out.push_str(&rest[..start]);
+                rest = &image[length..];
+            }
+            None => {
+                out.push_str(&rest[..start + 2]);
+                rest = &image[2..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out.trim().to_owned()
 }
 
 /// What the chat's last line says.
@@ -281,6 +341,7 @@ impl Timeline {
         self.anchors = anchors;
 
         let mut items = Vec::new();
+        let mut subagents = subagents_by_place(conversation);
         let mut steps_at = |items: &mut Vec<Value>, before: u64| {
             let steps = by_anchor.remove(&before);
             let ghost = steps.is_none() && ghosts.contains(&before);
@@ -292,15 +353,30 @@ impl Timeline {
                     "ghost": ghost,
                 }));
             }
+            if let Some(started) = subagents.remove(&before) {
+                items.push(json!({
+                    "kind": "subagents",
+                    "id": format!("a{before}"),
+                    "subagents": started,
+                }));
+            }
         };
         for index in from..count {
             let message = &messages[(index - offset) as usize];
             steps_at(&mut items, index);
+            let text = if user(message) || message.files.is_empty() {
+                message.text.clone()
+            } else {
+                without_local_images(&message.text)
+            };
             let mut item = json!({
                 "kind": if user(message) { "prompt" } else { "reply" },
                 "id": format!("m{index}"),
-                "text": message.text,
+                "text": text,
             });
+            if !message.files.is_empty() {
+                item["files"] = json!(message.files);
+            }
             if user(message) {
                 item["sent"] = json!(true);
             } else if let Some(at) = &message.timestamp {

@@ -140,7 +140,8 @@ impl TrustService {
                 agent::Call::Types(())
                 | agent::Call::Start(_)
                 | agent::Call::Attach(_)
-                | agent::Call::CommitAttach(_),
+                | agent::Call::CommitAttach(_)
+                | agent::Call::Openable(_),
             ) => failure(TrustError::Work),
             Err(error) => Reply::Error(error),
         }

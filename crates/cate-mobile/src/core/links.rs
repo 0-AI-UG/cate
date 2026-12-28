@@ -26,6 +26,8 @@ pub(super) enum Target {
     TerminalFile(String, Option<LinkPosition>),
     /// A workspace file, relative to the checkout of the panel it was in.
     File(String),
+    /// A file of one checkout, relative to it.
+    Checkout(String, Option<WorktreeId>),
 }
 
 /// The panel a link opens in, which has no place yet.
@@ -116,6 +118,24 @@ pub(super) fn markdown_target(href: &str, file: Option<&str>, root: &str) -> Opt
         }
     }
     (!segments.is_empty()).then(|| Target::File(segments.join("/")))
+}
+
+/// The absolute `path` as a file of the checkout it lies in, the innermost
+/// one; nothing for a path outside them all.
+pub(super) fn in_checkout(document: &Document, root: &str, path: &str) -> Option<Target> {
+    let inside = |folder: &str| {
+        let folder = folder.trim_end_matches('/');
+        let rest = path.strip_prefix(folder)?.strip_prefix('/')?;
+        let plain = rest.split('/').all(|part| !matches!(part, "" | "." | ".."));
+        (!folder.is_empty() && plain).then(|| (folder.len(), rest.to_owned()))
+    };
+    document
+        .worktrees
+        .iter()
+        .filter_map(|(id, worktree)| inside(&worktree.path).map(|found| (found, Some(id.clone()))))
+        .chain(inside(root).map(|found| (found, None)))
+        .max_by_key(|((length, _), _)| *length)
+        .map(|((_, rest), worktree)| Target::Checkout(rest, worktree))
 }
 
 fn decoded(path: &str) -> String {
@@ -255,6 +275,7 @@ async fn resolve(open: &Open, from: Option<&PanelId>, target: Target) -> Option<
             return Some(Found::New(new(opener(PanelOpen::Url)?, fields, None, None)));
         }
         Target::TerminalFile(path, _) => resolve_terminal_file(open, from?, path).await?,
+        Target::Checkout(path, worktree) => (FilePath::Utf8(path), worktree),
         Target::File(path) => {
             let worktree = from
                 .and_then(|from| open.document.panels.get(from))

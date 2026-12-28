@@ -40,6 +40,7 @@ mod claude;
 mod codex;
 mod files;
 mod live;
+mod openable;
 mod opencode;
 #[cfg(test)]
 mod phase4_legacy_hook_contract;

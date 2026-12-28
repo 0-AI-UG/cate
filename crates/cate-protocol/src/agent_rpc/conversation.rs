@@ -47,6 +47,19 @@ pub struct SubagentConversationRequest {
     pub id: String,
 }
 
+/// A file a conversation shows, to open in a file panel: answered with its
+/// path, that of a copy in the checkout's `.cate/tmp` for one outside it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OpenableRequest {
+    pub terminal: TerminalResource,
+    /// From a message's files or a step's file.
+    pub id: String,
+    /// The subagent whose chat shows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subagent: Option<String>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ConversationRole {

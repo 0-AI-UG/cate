@@ -275,7 +275,7 @@ impl Workspace {
             .filter(|path| cate_protocol::machine_folders::canonical_machine_path(path))
             .map(str::to_owned);
         let machine = crate::workspace::this_machine();
-        let data_folder = endpoint.paths().directory().to_path_buf();
+        let checkout_root = endpoint.paths().workspace().to_path_buf();
         let factory = move |client: Option<LocalClient>, scope: Option<BulkSession>| {
             let scope = scope.map(Arc::new);
             let viewer_connection = service_trust.holders().connect();
@@ -334,7 +334,7 @@ impl Workspace {
                     service_sessions.clone(),
                     scope.clone(),
                     client.is_some(),
-                    data_folder.clone(),
+                    checkout_root.clone(),
                 ),
                 project_trust: service_trust.clone(),
                 github_credential: github_credential.clone(),

@@ -89,6 +89,20 @@ fn an_agent_that_waits_is_a_thread_with_what_it_asked_and_a_notification() {
     assert_eq!(agent(&phone)["attention"], Value::Null);
     assert_eq!(phone.state["threads"], json!([]));
 
+    // A file the conversation never showed is not opened, wherever it lies.
+    phone
+        .call(
+            "agents.watch",
+            json!({ "viewId": "chat", "workspaceId": id, "panelId": "agent" }),
+        )
+        .unwrap();
+    fs::write(folder.join("unshown.md"), "no").unwrap();
+    let refused = phone.call(
+        "agents.openFile",
+        json!({ "workspaceId": id, "panelId": "agent", "id": folder.join("unshown.md") }),
+    );
+    assert_eq!(refused.unwrap_err(), "the conversation shows no such file",);
+
     step(&folder, "ask");
     phone.until("the banner", |phone| !phone.notifications.is_empty());
     assert_eq!(agent(&phone)["phase"], "blocked");

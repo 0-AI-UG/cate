@@ -22,6 +22,7 @@ crate::rpc::methods! {
     Interrupt, INTERRUPT, "agent.interrupt", crate::external_api::TerminalResource => (), Workspace, 5000;
     Conversation, CONVERSATION, "agent.conversation", ConversationRequest => ConversationPage, Workspace, 5000;
     SubagentConversation, SUBAGENT_CONVERSATION, "agent.subagentConversation", SubagentConversationRequest => ConversationPage, Workspace, 5000;
+    Openable, OPENABLE, "agent.openable", OpenableRequest => String, Workspace, 30000;
     PollConversation, POLL_CONVERSATION, "agent.pollConversation", ConversationPoll => ConversationUpdate, Workspace, 30000;
     LiveUsage, LIVE_USAGE, "agent.liveUsage", TerminalResource => LiveUsageSnapshot, Workspace, 5000;
     HistoricalUsage, HISTORICAL_USAGE, "agent.historicalUsage", HistoricalUsageRequest => HistoricalUsageReply, Workspace, 10000;
@@ -84,6 +85,10 @@ pub struct AttachRequest {
     /// Only its last part is kept.
     pub name: String,
     pub image: bool,
+    /// The agent's panel, whose checkout the file goes to; none for an agent
+    /// still to start: the workspace folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub panel: Option<cate_model::PanelId>,
     pub length: u64,
     pub sha256: [u8; 32],
 }
