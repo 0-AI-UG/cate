@@ -782,7 +782,7 @@ async fn a_sent_prompt_waits_for_connected_editors_and_a_conflict_does_not_stop_
             peer.call::<agent::ChangeTerminalPrompt>(&agent::TerminalPromptChange {
                 terminal: target.clone(),
                 expected_revision: queue.revision,
-                action: agent::PromptAction::Enqueue { text: text.into() },
+                action: agent::PromptAction::Enqueue { text: text.into(), now: false },
             }).await;
         }
 
@@ -934,6 +934,7 @@ async fn a_connected_browser_is_not_an_agent_prompt_target() {
             expected_revision: 0,
             action: agent::PromptAction::Enqueue {
                 text: "Fixture prompt".into(),
+                now: false,
             },
         },
     )

@@ -45,6 +45,7 @@ fn observing_authoritative_prompt_transitions_never_sends_a_queue_mutation() {
                 state,
                 files: 0,
                 paths: Vec::new(),
+                now: false,
             })
             .collect::<Vec<_>>();
         observation.receive(

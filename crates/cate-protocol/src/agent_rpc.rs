@@ -279,6 +279,9 @@ pub struct QueuedPrompt {
     /// Where those files are, to take the prompt back with them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub paths: Vec<String>,
+    /// It does not wait for the turn: the turn is interrupted for it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub now: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -301,10 +304,26 @@ pub struct PromptChange {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum PromptAction {
-    Enqueue { text: String },
-    EnqueueWithFiles { text: String, files: Vec<String> },
-    Edit { id: u64, text: String },
-    Withdraw { id: u64 },
+    /// `now`: a running turn is interrupted for it, and it goes before what
+    /// is queued.
+    Enqueue {
+        text: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        now: bool,
+    },
+    EnqueueWithFiles {
+        text: String,
+        files: Vec<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        now: bool,
+    },
+    Edit {
+        id: u64,
+        text: String,
+    },
+    Withdraw {
+        id: u64,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

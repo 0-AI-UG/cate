@@ -121,7 +121,7 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact pi_automatic_
         assert!(empty.prompts.is_empty());
         let queued = owner.request::<agent::ChangeTerminalPrompt>(&agent::TerminalPromptChange {
             terminal: target.clone(), expected_revision: empty.revision,
-            action: agent::PromptAction::Enqueue { text: QUEUED.into() },
+            action: agent::PromptAction::Enqueue { text: QUEUED.into(), now: false },
         }).await;
         let [head] = queued.prompts.as_slice() else { panic!("expected one queued native prompt"); };
         assert_eq!(head.state, agent::PromptState::Queued);

@@ -354,7 +354,13 @@ impl RpcService for CallerService {
                 };
                 agent_reply::<api::SendAgentPrompt>(
                     self.trust
-                        .caller_send_agent_prompt(&self.token, observed, binding, request.prompt)
+                        .caller_send_agent_prompt(
+                            &self.token,
+                            observed,
+                            binding,
+                            request.prompt,
+                            request.now,
+                        )
                         .await,
                 )
             }

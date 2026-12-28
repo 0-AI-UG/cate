@@ -283,8 +283,7 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact prompt_delive
                 id, &agent::TerminalPromptChange {
                     terminal: target.clone(), expected_revision: queue.revision,
                     action: agent::PromptAction::EnqueueWithFiles {
-                        text: String::new(), files: vec!["prompt-attachment.txt".into()],
-                    },
+                        text: String::new(), files: vec!["prompt-attachment.txt".into()], now: false },
                 }).await;
             if let Reply::Error(error) = &reply {
                 assert_eq!(error.code, RpcErrorCode::InvalidRequest);
@@ -300,10 +299,9 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact prompt_delive
                 assert!(queue.text_files);
                 agent::PromptAction::EnqueueWithFiles {
                     text: text.into(),
-                    files: vec!["prompt-attachment.txt".into()],
-                }
+                    files: vec!["prompt-attachment.txt".into()], now: false }
             } else {
-                agent::PromptAction::Enqueue { text: text.into() }
+                agent::PromptAction::Enqueue { text: text.into(), now: false }
             };
             let queued = peer.request::<agent::ChangeTerminalPrompt>(&agent::TerminalPromptChange {
                 terminal: target.clone(), expected_revision: queue.revision, action,
@@ -523,7 +521,7 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact prompt_delive
         let changed = peer.request::<agent::ChangeTerminalPrompt>(&agent::TerminalPromptChange {
             terminal: target.clone(),
             expected_revision: queue.revision,
-            action: agent::PromptAction::Enqueue { text: "line one\nline two".into() },
+            action: agent::PromptAction::Enqueue { text: "line one\nline two".into(), now: false },
         }).await;
         assert_eq!(changed.prompts.len(), 1);
         assert_eq!(changed.prompts[0].state, agent::PromptState::Queued);

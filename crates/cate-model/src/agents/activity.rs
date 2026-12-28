@@ -111,6 +111,14 @@ enum SessionFence {
     ClaudeClear,
 }
 
+/// What an interrupt would stop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Interruptible {
+    Turn,
+    /// A question the agent waits on, its own or a sub-agent's.
+    Question,
+}
+
 /// Turn state for one verified provider process. The caller owns verification,
 /// ordering of hook and terminal input events, and invalidation on process exit.
 pub struct AgentActivity {
@@ -314,6 +322,16 @@ impl AgentActivity {
         self.session_id.as_deref()
     }
 
+    /// `None` while it is at its prompt, starts or only compacts.
+    pub fn interruptible(&self) -> Option<Interruptible> {
+        match self.status() {
+            AgentStatus::Exited => None,
+            AgentStatus::AwaitingApproval => Some(Interruptible::Question),
+            _ => (self.turn_active() && !self.compacting && !self.only_compacts)
+                .then_some(Interruptible::Turn),
+        }
+    }
+
     pub fn can_receive_prompt(&self) -> bool {
         self.status() == AgentStatus::Idle && self.session_fence.is_none()
     }
@@ -342,6 +360,17 @@ impl AgentActivity {
 
         if event.provider != self.provider || self.status == Status::Exited {
             return None;
+        }
+        // Claude names a prompt entered as a turn ends after that turn: its
+        // own has an id not known yet, and any end is its.
+        let mut event = event;
+        if self.provider == AgentProvider::ClaudeCode
+            && event.kind == Hook::TurnStart
+            && !self.turn_active()
+            && event.turn_id.is_some()
+            && event.turn_id == self.retired_turn.as_deref()
+        {
+            event.turn_id = None;
         }
         let beginning = matches!(event.kind, Hook::SessionStart | Hook::TurnStart);
         let different_session = self

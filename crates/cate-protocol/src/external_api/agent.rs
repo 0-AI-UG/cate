@@ -58,6 +58,10 @@ impl From<AgentPromptId> for String {
 pub struct AgentPromptSend {
     pub target_panel_id: String,
     pub prompt: String,
+    /// Do not wait for the turn: interrupt what the agent does and send this
+    /// next.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub now: bool,
 }
 impl AgentPromptSend {
     pub fn valid(&self) -> bool {
@@ -68,6 +72,18 @@ impl AgentPromptSend {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AgentPromptReceipt {
     pub prompt_id: AgentPromptId,
+    pub state: PromptSent,
+}
+/// What became of a prompt as it was sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PromptSent {
+    /// It is being typed.
+    Sent,
+    /// The agent cannot take it yet; it goes as a turn of its own.
+    Queued,
+    /// The turn is being stopped, and it goes next.
+    Interrupting,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -277,7 +293,7 @@ pub const AGENT_WAIT: ApiCommand = ApiCommand {
 pub const AGENT_SEND: ApiCommand = ApiCommand {
     method: SendAgentPrompt::SPEC,
     words: ["agent", "send"],
-    help: "Queue a prompt for an agent panel and print its prompt ID",
+    help: "Send a prompt to an agent panel: to a busy agent it is queued and runs as a turn of its own after the current one, unless --now; prints its prompt ID and which it was",
     access: ApiAccess::Control,
     opt_in: None,
     target: ApiTarget::Terminal,

@@ -834,8 +834,11 @@ fn commands() -> Command {
             api::ApiArguments::AgentSend => {
                 command = command
                     .override_usage(
-                        "cate agent send [--json] <PANEL> <PROMPT>...\n       cate agent send [--json] --panel <PANEL> <PROMPT>...",
+                        "cate agent send [--json] [--now] <PANEL> <PROMPT>...\n       cate agent send [--json] [--now] --panel <PANEL> <PROMPT>...",
                     )
+                    .arg(Arg::new("now").long("now").action(ArgAction::SetTrue).help(
+                        "Do not wait for the turn: interrupt what the agent does and send this next",
+                    ))
                     .arg(
                         Arg::new(api::AGENT_PANEL_ARG)
                             .long(api::AGENT_PANEL_ARG)
@@ -846,8 +849,7 @@ fn commands() -> Command {
                         Arg::new(api::TEXT_ARG)
                             .value_name("PANEL_OR_PROMPT")
                             .num_args(1..)
-                            .required(true)
-                            .trailing_var_arg(true),
+                            .required(true),
                     );
             }
             api::ApiArguments::NoteList
@@ -1176,6 +1178,18 @@ fn browser_tab_handle(value: &str) -> Result<u64, String> {
         .ok_or_else(|| format!("{value} is not a tab handle like t2"))
 }
 
+fn sent_note(state: api::PromptSent) -> &'static str {
+    match state {
+        api::PromptSent::Sent => "sent: the agent takes it now.",
+        api::PromptSent::Interrupting => {
+            "interrupting: what the agent does now is stopped, then it takes this."
+        }
+        api::PromptSent::Queued => {
+            "queued: the agent has NOT seen it. It runs as a turn of its own once the agent is done with what it does now. If it cannot wait, withdraw it and send it with --now, which interrupts the agent."
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let args = commands().get_matches();
     let (name, matches) = args.subcommand().expect("required command");
@@ -1403,6 +1417,7 @@ fn main() -> ExitCode {
             let request = api::AgentPromptSend {
                 target_panel_id,
                 prompt: words.collect::<Vec<_>>().join(" "),
+                now: args.get_flag("now"),
             };
             if !request.valid() {
                 eprintln!(
@@ -1778,6 +1793,11 @@ fn main() -> ExitCode {
                 println!("{}", output.json());
             } else {
                 output.text();
+            }
+            // Beside the result, so stdout stays the value a script takes:
+            // agents take a queued prompt for one that runs.
+            if let Output::AgentSent(receipt) = &output {
+                eprintln!("{}", sent_note(receipt.state));
             }
             if output.success() {
                 ExitCode::SUCCESS

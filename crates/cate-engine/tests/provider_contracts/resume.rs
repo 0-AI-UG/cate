@@ -986,6 +986,7 @@ async fn verify_prompt_replacement(peer: &mut Peer, retired: TerminalResource, r
         expected_revision: 0,
         action: PromptAction::Enqueue {
             text: "Prompt for the observed PTY only".into(),
+            now: false,
         },
     };
     reject::<agent::ChangeTerminalPrompt>(peer, &change, RpcErrorCode::Gone).await;

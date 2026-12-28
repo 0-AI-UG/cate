@@ -113,6 +113,7 @@ async fn change(
     }
 }
 
+/// A person who writes to an agent at work wants it to read that now.
 pub(super) async fn send(workspace: Workspace, terminal: TerminalResource, send: Send) -> Value {
     let Send {
         prompt,
@@ -134,11 +135,13 @@ pub(super) async fn send(workspace: Workspace, terminal: TerminalResource, send:
         Some(if attachments.is_empty() {
             PromptAction::Enqueue {
                 text: prompt.clone(),
+                now: true,
             }
         } else {
             PromptAction::EnqueueWithFiles {
                 text: prompt.clone(),
                 files: attachments.clone(),
+                now: true,
             }
         })
     })

@@ -8,7 +8,7 @@ mod tool_calls;
 mod tool_uses;
 
 pub use activity::{
-    AgentActivity, AgentApprovalMode, AgentStatus, AgentWork, MAX_FAILURE_CHARS,
+    AgentActivity, AgentApprovalMode, AgentStatus, AgentWork, Interruptible, MAX_FAILURE_CHARS,
     PERMISSION_DETAIL_CHARS,
 };
 pub use hooks::{

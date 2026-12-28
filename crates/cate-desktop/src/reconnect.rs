@@ -1815,7 +1815,10 @@ impl LocalReconnectSession {
             let change = TerminalPromptChange {
                 terminal: agent.clone(),
                 expected_revision: queue.revision,
-                action: PromptAction::Enqueue { text: text.clone() },
+                action: PromptAction::Enqueue {
+                    text: text.clone(),
+                    now: false,
+                },
             };
             let change = self
                 .session

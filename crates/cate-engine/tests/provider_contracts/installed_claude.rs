@@ -1116,6 +1116,7 @@ async fn verify_interruption(
             action: PromptAction::EnqueueWithFiles {
                 text: FOLLOW_UP.into(),
                 files: vec!["fixture.txt".into()],
+                now: false,
             },
         },
         "queueing the follow-up",

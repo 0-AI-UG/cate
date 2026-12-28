@@ -431,7 +431,11 @@ fn row_message(
     let visible = !text.text.trim().is_empty() || !images.is_empty();
     Ok(visible.then(|| ConversationMessage {
         role,
-        text: text.text,
+        // It keeps the line breaks around a prompt, which the other CLIs drop.
+        text: match role {
+            ConversationRole::User => text.text.trim().to_owned(),
+            ConversationRole::Assistant => text.text,
+        },
         timestamp: utc_millis(time_created as f64),
         truncated: text.truncated,
         files: images,

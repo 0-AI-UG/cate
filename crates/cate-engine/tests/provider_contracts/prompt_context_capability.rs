@@ -117,6 +117,7 @@ async fn check_file_capability(peer: &mut Peer, terminal: &TerminalResource, wor
         action: agent_rpc::PromptAction::EnqueueWithFiles {
             text: "Check the file".into(),
             files: vec!["context.txt".into()],
+            now: false,
         },
     };
     let receipt = peer.call::<agent_rpc::ChangeTerminalPrompt>(&change).await;

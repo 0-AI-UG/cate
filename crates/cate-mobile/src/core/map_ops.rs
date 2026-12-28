@@ -389,7 +389,10 @@ impl Open {
             let change = TerminalPromptChange {
                 terminal: agent.clone(),
                 expected_revision: queue.revision,
-                action: PromptAction::Enqueue { text: text.into() },
+                action: PromptAction::Enqueue {
+                    text: text.into(),
+                    now: false,
+                },
             };
             if self
                 .workspace

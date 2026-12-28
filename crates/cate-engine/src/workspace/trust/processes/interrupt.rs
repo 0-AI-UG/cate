@@ -7,6 +7,9 @@ use std::{
 };
 
 const CONFIRMATION_GAP: Duration = Duration::from_millis(500);
+/// A CLI says that a turn starts before it runs it: Claude takes an interrupt
+/// in between without ever saying that the turn ended.
+const BEGAN: Duration = Duration::from_secs(1);
 
 pub(super) struct Confirmation {
     key: u8,
@@ -94,6 +97,7 @@ impl Entry {
         };
         if written.contains(&b'\r') {
             agent.activity.input_submitted();
+            agent.note_running();
         }
         // Esc and Ctrl-C alone, as a terminal or the kitty keyboard protocol
         // sends them.
@@ -161,6 +165,33 @@ impl Entry {
         agent.confirm_interrupt = None;
         agent.settle_steps();
         true
+    }
+
+    /// Stops the turn, or dismisses the question, for a prompt sent now, with
+    /// the keys that interrupt and no others: nothing that could answer.
+    pub(super) fn drive_send_now(&mut self) {
+        let Some(agent) = &mut self.agent else { return };
+        let now = Instant::now();
+        if agent.can_receive_prompt() || !agent.prompts.interrupt_due(now) {
+            return;
+        }
+        let Some(stops) = agent.activity.interruptible() else {
+            agent.prompts.nothing_to_interrupt();
+            return;
+        };
+        if agent
+            .running_since
+            .is_some_and(|since| now.duration_since(since) < BEGAN)
+        {
+            return;
+        }
+        // Busy input: the next round tries again.
+        if self.interrupt_agent().is_ok() {
+            let question = stops == cate_model::Interruptible::Question;
+            if let Some(agent) = &mut self.agent {
+                agent.prompts.interrupted(question, now);
+            }
+        }
     }
 
     pub(super) fn drive_interrupt(&mut self) {

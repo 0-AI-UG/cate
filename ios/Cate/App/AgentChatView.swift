@@ -6,10 +6,10 @@
 // follows the agent; a conversation that takes a moment to load shows a
 // spinner in the middle, one shown before shows at once. Each turn's steps
 // show between the replies they came between. What you send while the agent
-// works waits in the runtime's queue until it can take it, even with this app
-// away; a prompt the agent did not take shows as failed, as it may still be
-// in its terminal's input, and holds the queue until a turn starts or it is
-// taken back. A permission or question is answered in the panel it runs in
+// works, or asks, interrupts it and goes next, even with this app away; what
+// other agents sent it waits for its turn and shows as queued. A prompt the
+// agent did not take shows as failed, as it may still be in its terminal's
+// input, and holds the others until a turn starts or it is taken back. A permission or question is answered in the panel it runs in
 // (the live terminal): the chat shows what the agent asks and opens it.
 // The header names the workspace and worktree. The changed-line counts open
 // the agent's filtered review, and Terminal opens its panel. The composer
@@ -248,7 +248,7 @@ struct AgentChatView: View {
         guard let agent else { return "Reply" }
         guard agent.present, conversation?.status != nil else { return "The agent is not running" }
         if conversation?.canReceivePrompt == true { return "Reply to \(agent.name)" }
-        return agent.needsYou ? "Queue a reply for after you answer" : "Queue a reply"
+        return agent.needsYou ? "Reply instead of answering" : "Interrupt \(agent.name)"
     }
 
     @ToolbarContentBuilder
@@ -318,8 +318,8 @@ struct AgentChatView: View {
         guard !prompt.isEmpty || !paths.isEmpty else { return }
         input.text = ""
         attachments.clear()
-        // The runtime sends it once the agent can take it and the chat shows
-        // where it is; back in the box only if no agent can take it.
+        // The runtime interrupts the agent for it and the chat shows where it
+        // is; back in the box only if no agent can take it.
         sending = true
         Task {
             let result = await core.action("agents.send", [
@@ -484,7 +484,7 @@ private struct ConversationList: View {
         let failed = conversation?.failed ?? []
         let footerRevision = ([starting ?? "", String(describing: tail), startFailure ?? "",
                                attention?.panelId ?? "", attention?.attention ?? "", attention?.name ?? ""]
-            + (queued + failed).map { "\($0.id):\($0.text):\($0.message ?? "")" }).joined(separator: "\u{0}")
+            + (queued + failed).map { "\($0.id):\($0.text):\($0.message ?? ""):\($0.now == true)" }).joined(separator: "\u{0}")
         rows.append(row("__tail__", revision: footerRevision) {
             VStack(alignment: .leading, spacing: 16) {
                 if let starting { UserBubble(text: starting) }
@@ -493,7 +493,7 @@ private struct ConversationList: View {
                     FailedBubble(prompt: prompt, edit: { withdraw(prompt.id, edit: true) }, dismiss: { withdraw(prompt.id, edit: false) })
                 }
                 ForEach(queued) { prompt in
-                    QueuedBubble(text: prompt.text) { withdraw(prompt.id, edit: true) }
+                    QueuedBubble(text: prompt.text, now: prompt.now == true) { withdraw(prompt.id, edit: true) }
                 }
                 if let startFailure {
                     Label(startFailure, systemImage: "exclamationmark.triangle")
@@ -780,17 +780,19 @@ private struct CopyButton: View {
     }
 }
 
-/// A prompt waiting for the agent to be at its prompt; it can be taken back.
+/// A prompt that did not go yet: it can be taken back. `now`: the agent is
+/// being interrupted for it; otherwise it waits for the turn to end.
 private struct QueuedBubble: View {
     let text: String
+    let now: Bool
     let unqueue: () -> Void
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 4) {
             UserBubble(text: text).opacity(0.55)
             HStack(spacing: 6) {
-                Image(systemName: "clock")
-                Text("Queued")
+                Image(systemName: now ? "arrow.up" : "clock")
+                Text(now ? "Sending" : "Queued")
                 Button("Edit", action: unqueue).buttonStyle(.borderless)
             }
             .font(.caption)

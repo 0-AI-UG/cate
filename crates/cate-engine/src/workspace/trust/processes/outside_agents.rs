@@ -164,6 +164,7 @@ impl Processes {
                 boot: boot::Boot::outside(provider),
                 receivable: (false, None),
                 confirm_interrupt: None,
+                running_since: None,
                 transcript: None,
                 resume_binding: None,
                 stamped: None,

@@ -211,10 +211,10 @@ impl AgentPromptConnection {
 
 fn valid_action(queue: &PromptQueue, action: &PromptAction) -> bool {
     match action {
-        PromptAction::Enqueue { text } => {
+        PromptAction::Enqueue { text, .. } => {
             queue.prompts.len() < MAX_QUEUED_PROMPTS && valid_prompt_text(text)
         }
-        PromptAction::EnqueueWithFiles { text, files } => {
+        PromptAction::EnqueueWithFiles { text, files, .. } => {
             queue.text_files
                 && queue.prompts.len() < MAX_QUEUED_PROMPTS
                 && valid_prompt_text(rpc::prompt_text_with_files(text))
@@ -239,7 +239,11 @@ fn valid_queue(queue: &PromptQueue) -> bool {
         .as_ref()
         .is_none_or(|path| queue.text_files && rpc::valid_prompt_attachment_checkout(path))
         && queue.prompts.len() <= MAX_QUEUED_PROMPTS
-        && queue.prompts.windows(2).all(|pair| pair[0].id < pair[1].id)
+        && queue.prompts.iter().enumerate().all(|(at, prompt)| {
+            queue.prompts[..at]
+                .iter()
+                .all(|other| other.id != prompt.id)
+        })
         && queue.prompts.iter().all(|prompt| {
             prompt.id != 0
                 && prompt.id <= queue.revision
@@ -255,14 +259,18 @@ fn valid_receipt(queue: &PromptQueue, change: &TerminalPromptChange) -> bool {
     }
     let item = |id| queue.prompts.iter().find(|prompt| prompt.id == id);
     match &change.action {
-        PromptAction::Enqueue { text } => item(queue.revision).is_some_and(|prompt| {
-            prompt.state == PromptState::Queued && &prompt.text == text && prompt.files == 0
+        PromptAction::Enqueue { text, now } => item(queue.revision).is_some_and(|prompt| {
+            prompt.state == PromptState::Queued
+                && &prompt.text == text
+                && prompt.files == 0
+                && prompt.now == *now
         }),
-        PromptAction::EnqueueWithFiles { text, files } => {
+        PromptAction::EnqueueWithFiles { text, files, now } => {
             item(queue.revision).is_some_and(|prompt| {
                 prompt.state == PromptState::Queued
                     && prompt.text == rpc::prompt_text_with_files(text)
                     && usize::from(prompt.files) == files.len()
+                    && prompt.now == *now
             })
         }
         PromptAction::Edit { id, text } => item(*id)
@@ -305,6 +313,7 @@ mod tests {
                     state: PromptState::Queued,
                     files: 0,
                     paths: Vec::new(),
+                    now: false,
                 })
                 .collect(),
         })
@@ -341,6 +350,7 @@ mod tests {
             matches!(connection.take_request(), Some(Message::Request { id: 2, method, .. }) if method == rpc::POLL_TERMINAL_PROMPTS)
         );
         let action = PromptAction::Enqueue {
+            now: false,
             text: "hello".into(),
         };
         assert!(!connection.change(&terminal(2), 0, action.clone()));
