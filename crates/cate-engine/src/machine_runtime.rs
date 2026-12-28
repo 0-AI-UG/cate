@@ -328,8 +328,7 @@ impl Machine {
         let DocumentTask { task, .. } = &mut workspace.document;
         let mut driven = Driven::default();
         let mut idle_failure = None;
-        let served = endpoint
-            .serve_resources(
+        let served = Box::pin(endpoint.serve_resources(
                 arrivals,
                 devices,
                 resources,
@@ -357,7 +356,7 @@ impl Machine {
                     }
                     None
                 },
-            )
+            ))
             .await;
         let power_stopped = match power {
             Some(power) => power.shutdown().await,

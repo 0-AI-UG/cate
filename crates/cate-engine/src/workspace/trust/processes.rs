@@ -382,8 +382,9 @@ struct AgentEntry {
     stamped: Option<conversation::AgentResumeEvidence>,
     stamp_due: bool,
     /// Tool calls its hooks reported, for the chat; runtime memory only.
-    steps: std::collections::VecDeque<cate_model::AgentStep>,
+    steps: cate_model::AgentStepLog,
     steps_since: String,
+    progress: conversation::PiProgress,
     /// A Codex agent with Cate's hooks in its checkout: how to ask Codex
     /// about its configuration.
     codex_hooks: Option<Arc<crate::terminal_sessions::CodexHookProbe>>,
@@ -399,6 +400,9 @@ struct AgentEntry {
     /// Which hooks come from an agent run inside it.
     nested: nested::Nested,
 }
+
+/// Running Pi `subagent` calls whose progress is kept.
+const MAX_PI_PROGRESS: usize = 16;
 
 /// The runtime's clock as conversation timestamps are written.
 fn step_time() -> String {
@@ -468,26 +472,77 @@ impl AgentEntry {
         transcript.start_in(folder.unwrap_or_else(|| checkout.to_owned()));
     }
 
-    /// Keep the tool call a hook reported as a chat step; true when kept.
-    fn record_step(
+    /// Takes what was said of tool calls into the chat's steps; true when
+    /// one changed.
+    fn note_tools(
+        &mut self,
+        uses: Vec<cate_model::AgentToolUse>,
+        at: &str,
+        checkouts: &[&Path],
+    ) -> bool {
+        let checkouts: Vec<&str> = checkouts.iter().filter_map(|path| path.to_str()).collect();
+        let mut changed = false;
+        for used in uses {
+            changed |= self.steps.apply(used, at, &checkouts);
+        }
+        changed
+    }
+
+    fn note_progress(&mut self, payload: &serde_json::Value) {
+        let Some(call) = payload["toolCallId"].as_str() else {
+            return;
+        };
+        let progress = Arc::make_mut(&mut self.progress);
+        if progress.len() == MAX_PI_PROGRESS && !progress.contains_key(call) {
+            progress.pop_first();
+        }
+        progress.insert(call.to_owned(), Arc::new(payload["details"].clone()));
+    }
+
+    /// A hook's tool calls: its steps, and the commands whose end only the
+    /// CLI's record says.
+    fn note_hook_tools(
         &mut self,
         provider: AgentProvider,
         payload: &serde_json::Value,
-        workspace: &std::path::Path,
+        at: &str,
+        workspace: &Path,
     ) -> bool {
-        let Some(step) =
-            cate_model::agent_step_of_hook(provider, payload, step_time(), workspace.to_str())
-                .filter(cate_model::AgentStep::valid)
-        else {
-            return false;
-        };
-        if self.steps.len() == cate_protocol::agent_rpc::MAX_CONVERSATION_STEPS {
-            self.steps.pop_front();
+        let uses = cate_model::agent_tool_uses(provider, payload);
+        if let Some(transcript) = &mut self.transcript {
+            transcript.watch_calls(&uses, payload);
         }
-        self.steps.push_back(step);
-        true
+        self.note_tools(uses, at, &[workspace])
+    }
+
+    /// The agents the CLI's store lists, as this process knows them: one
+    /// from before it, or that its hooks say ended, is finished, and a
+    /// working one says what it does.
+    fn subagents_now(
+        &self,
+        mut subagents: Vec<cate_model::AgentSubagent>,
+    ) -> Vec<cate_model::AgentSubagent> {
+        let time = |text: &str| text.parse::<jiff::Timestamp>().ok();
+        let since = time(&self.steps_since);
+        for subagent in &mut subagents {
+            let before = since
+                .zip(time(&subagent.started_at))
+                .is_some_and(|(since, at)| at.as_millisecond() < since.as_millisecond() - 1000);
+            subagent.finished |= before || self.activity.subagent_ended(&subagent.id);
+            subagent.doing = (!subagent.finished)
+                .then(|| self.steps.doing(&subagent.id))
+                .flatten();
+        }
+        subagents
+    }
+
+    /// Stops the steps of calls that no longer run.
+    fn settle_steps(&mut self) -> bool {
+        let running = self.activity.running_calls();
+        self.steps.settle(&running, &step_time())
     }
 }
+
 impl Entry {
     /// What another start needs to continue this agent's session.
     fn resume_stamp(&mut self) -> Option<(AgentProvider, resume::Stamp)> {
@@ -1069,6 +1124,7 @@ impl Inner {
                     stamp_due: false,
                     steps: Default::default(),
                     steps_since: step_time(),
+                    progress: Default::default(),
                     codex_hooks: None,
                     moved: None,
                     typed: None,
@@ -1462,6 +1518,29 @@ fn authorize_caller<'a>(
 
 /// The parent session of a sub-agent's hook payload. Claude Code and Codex
 /// mark a sub-agent with `agent_id`.
+/// What an agent reports of work beside its own turn: the parts of an
+/// OpenCode session it started, and a running Pi call's progress.
+fn works_beside(
+    provider: AgentProvider,
+    payload: &serde_json::Value,
+    active: Option<&str>,
+) -> bool {
+    let Some(active) = active else {
+        return false;
+    };
+    match provider {
+        AgentProvider::OpenCode => {
+            payload["type"] == "message.part.updated"
+                && payload["parentSessionID"] == active
+                && payload["sessionID"].as_str().is_some_and(|id| id != active)
+        }
+        AgentProvider::Pi => {
+            payload["type"] == "tool_execution_update" && payload["sessionId"] == active
+        }
+        _ => false,
+    }
+}
+
 fn child_agent_session(provider: AgentProvider, payload: &serde_json::Value) -> Option<&str> {
     match provider {
         AgentProvider::ClaudeCode | AgentProvider::Codex
@@ -1585,6 +1664,7 @@ fn open_typed_agent(
         stamp_due: false,
         steps: Default::default(),
         steps_since: step_time(),
+        progress: Default::default(),
         codex_hooks,
         moved: None,
         typed: Some(group),
@@ -1970,7 +2050,33 @@ impl TrustHandle {
                         return Ok((reply, relation_panel, root, introduce, moved));
                     }
                 }
-                if let Some(event) = cate_model::normalize_agent_hook(provider, &payload)
+                let beside = entry.agent.as_ref().is_some_and(|agent| {
+                    works_beside(provider, &payload, agent.activity.session_id())
+                });
+                if beside && let Some(agent) = &mut entry.agent {
+                    // A sub-agent's calls, or a running call's progress, are
+                    // chat steps and ask for a look at the checkout, without
+                    // changing activity or letting a tool event select a
+                    // session.
+                    if provider == AgentProvider::Pi {
+                        agent.note_progress(&payload);
+                        inner.agent_changes.send_replace(());
+                    }
+                    if agent.note_hook_tools(
+                        provider,
+                        &payload,
+                        &step_time(),
+                        inner._endpoint.paths().workspace(),
+                    ) {
+                        inner.agent_changes.send_replace(());
+                    }
+                    inner.edit_captures.observe(
+                        &agent.reporter(provider, &entry.launch_root),
+                        None,
+                        &payload,
+                        panels.as_deref(),
+                    );
+                } else if let Some(event) = cate_model::normalize_agent_hook(provider, &payload)
                     .filter(|event| event.subagent.is_none())
                 {
                     let agent = entry.agent.as_mut().expect("agent launch owns activity");
@@ -1983,7 +2089,13 @@ impl TrustHandle {
                     // first prompt may be that prompt's turn start.
                     let was_idle = agent.activity.can_receive_prompt()
                         || agent.activity.status() == cate_model::AgentStatus::Unknown;
-                    let before = agent.activity.work(&[]);
+                    let before = (
+                        agent.activity.work(&[]),
+                        agent.activity.background_commands(),
+                    );
+                    let now = step_time();
+                    let mut event = event;
+                    event.at = &now;
                     let Some(reset) = agent.activity.observe_hook(event, approvals) else {
                         return Ok((reply, relation_panel, root, introduce, moved));
                     };
@@ -2024,12 +2136,22 @@ impl TrustHandle {
                         agent.context.reset();
                         agent.prompts.introduced = false;
                         agent.steps.clear();
+                        agent.progress = Default::default();
                         conversation::lock_files(&agent.files).reset();
                         agent.steps_since = step_time();
                     }
-                    let stepped =
-                        agent.record_step(provider, &payload, inner._endpoint.paths().workspace());
-                    if stepped || agent.activity.work(&[]) != before {
+                    let stepped = agent.note_hook_tools(
+                        provider,
+                        &payload,
+                        &now,
+                        inner._endpoint.paths().workspace(),
+                    );
+                    let settled = agent.settle_steps();
+                    let after = (
+                        agent.activity.work(&[]),
+                        agent.activity.background_commands(),
+                    );
+                    if stepped || settled || after != before {
                         inner.agent_changes.send_replace(());
                     }
                     if reset || !agent.activity.in_turn() {
@@ -2081,35 +2203,6 @@ impl TrustHandle {
                         panels.as_deref(),
                     );
                     inner.process_activity_changed(state);
-                } else if provider == AgentProvider::OpenCode
-                    && payload["type"] == "message.part.updated"
-                    && let Some(session) = payload["sessionID"].as_str()
-                    && let Some(agent) = &mut entry.agent
-                    && let Some(active) = agent.activity.session_id()
-                    && (active == session || payload["parentSessionID"] == active)
-                {
-                    // A completed tool part is a chat step and asks for a look
-                    // at the checkout, without changing activity or allowing
-                    // the tool event to select a session. A sub-agent has its
-                    // own session and works in its parent's turn; what it
-                    // failed to do is no step of the chat.
-                    let failed_child =
-                        active != session && payload["part"]["state"]["status"] == "error";
-                    if !failed_child
-                        && agent.record_step(
-                            provider,
-                            &payload,
-                            inner._endpoint.paths().workspace(),
-                        )
-                    {
-                        inner.agent_changes.send_replace(());
-                    }
-                    inner.edit_captures.observe(
-                        &agent.reporter(provider, &entry.launch_root),
-                        None,
-                        &payload,
-                        panels.as_deref(),
-                    );
                 } else if let Some(session) = child_agent_session(provider, &payload)
                     && let Some(agent) = &mut entry.agent
                     && agent.activity.session_id() == Some(session)
@@ -2117,12 +2210,25 @@ impl TrustHandle {
                     // A sub-agent's hooks say nothing about the parent's turn,
                     // only that it asks the person, and its tool calls are
                     // that conversation's.
-                    if let Some(event) = cate_model::normalize_agent_hook(provider, &payload) {
-                        let before = agent.activity.status();
+                    let now = step_time();
+                    let before = agent.activity.status();
+                    if let Some(mut event) = cate_model::normalize_agent_hook(provider, &payload) {
+                        event.at = &now;
                         agent.activity.observe_hook(event, approvals);
-                        if agent.activity.status() != before {
-                            inner.agent_changes.send_replace(());
-                        }
+                    }
+                    let mut stepped = agent.note_hook_tools(
+                        provider,
+                        &payload,
+                        &now,
+                        inner._endpoint.paths().workspace(),
+                    );
+                    if payload["hook_event_name"] == "SubagentStop"
+                        && let Some(id) = payload["agent_id"].as_str()
+                    {
+                        stepped |= agent.steps.settle_subagent(id, &now);
+                    }
+                    if stepped || agent.activity.status() != before {
+                        inner.agent_changes.send_replace(());
                     }
                     inner.edit_captures.observe(
                         &agent.reporter(provider, &entry.launch_root),
@@ -3087,6 +3193,7 @@ impl TrustHandle {
                                 stamp_due: false,
                                 steps: Default::default(),
                                 steps_since: step_time(),
+                                progress: Default::default(),
                                 codex_hooks,
                                 moved: None,
                                 typed: None,

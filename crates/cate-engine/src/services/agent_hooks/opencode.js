@@ -123,14 +123,19 @@ export const CateHookBridge = async ({ client, serverUrl, directory }) => {
         const started = status === "running" && !runningCalls.has(part.callID);
         if (started) runningCalls.add(part.callID);
         if (ended) runningCalls.delete(part.callID);
-        // A sub-agent's calls count once they ran; what runs is its parent's.
-        if (!ended && (!started || parentSessionID)) return;
-        // A chat step: its name, what it worked on and whether it failed. It
+        if (!ended && !started) return;
+        // A chat step: its name, what it worked on and how it ended. It
         // also asks the runtime to look at what changed (cate-engine
         // agent_edits capture), which a failed call can have done too.
         await post({ type, sessionID, parentSessionID, directory, part: {
           type: part.type, tool: part.tool.slice(0, 64), callID: part.callID, sessionID: part.sessionID,
-          state: { status, input: stepInput(part.state.input) },
+          state: {
+            status, input: stepInput(part.state.input),
+            output: ended ? stepOutput(part.state.output) : undefined,
+            error: ended ? stepOutput(part.state.error) : undefined,
+            metadata: typeof part.state.metadata?.exit === "number"
+              ? { exit: part.state.metadata.exit } : undefined,
+          },
         } });
         return;
       }

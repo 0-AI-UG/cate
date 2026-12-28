@@ -400,13 +400,17 @@ pub(super) fn subagents(plan: &ReadPlan) -> Result<Vec<Child>, RpcError> {
     let checkpointed = database::checkpointed(&directory, file, initial)?;
     let db = database::connect(&home.join(file), checkpointed).map_err(database::query_error)?;
     let query = || -> rusqlite::Result<Vec<Child>> {
-        let mut statement = db.prepare(
-            "SELECT t.id, substr(t.rollout_path, 1, 4096), t.created_at,
-                    substr(t.title, 1, 400), substr(t.agent_nickname, 1, 400),
-                    substr(t.agent_role, 1, 400)
-             FROM thread_spawn_edges e JOIN threads t ON t.id = e.child_thread_id
-             WHERE e.parent_thread_id = ?1 ORDER BY t.created_at DESC, t.id DESC LIMIT ?2",
-        )?;
+        let prepare = |path: &str| {
+            db.prepare(&format!(
+                "SELECT t.id, substr(t.rollout_path, 1, 4096), t.created_at,
+                        substr(t.title, 1, 400), substr(t.agent_nickname, 1, 400),
+                        substr(t.agent_role, 1, 400), {path}
+                 FROM thread_spawn_edges e JOIN threads t ON t.id = e.child_thread_id
+                 WHERE e.parent_thread_id = ?1 ORDER BY t.created_at DESC, t.id DESC LIMIT ?2"
+            ))
+        };
+        // Older databases have no agent path.
+        let mut statement = prepare("substr(t.agent_path, 1, 400)").or_else(|_| prepare("NULL"))?;
         let limit = cate_model::MAX_SUBAGENTS as i64;
         let mut rows = statement.query(rusqlite::params![plan.source.session, limit])?;
         let mut children = Vec::new();
@@ -428,6 +432,14 @@ pub(super) fn subagents(plan: &ReadPlan) -> Result<Vec<Child>, RpcError> {
             };
             let role = text(5)?;
             let mut title = text(3)?;
+            if title.trim().is_empty() {
+                // The name Codex gave the task, then the agent's.
+                title = text(6)?
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or_default()
+                    .replace('_', " ");
+            }
             if title.trim().is_empty() {
                 title = text(4)?;
             }

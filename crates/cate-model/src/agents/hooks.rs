@@ -1,4 +1,4 @@
-use super::AgentProvider;
+use super::{AgentProvider, tool_uses::claude_task};
 use serde_json::Value;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,6 +46,16 @@ pub struct AgentHookEvent<'a> {
     /// The agent this hook is about, one this one started: its asking and its
     /// end say nothing about the turn.
     pub subagent: Option<AgentHookSubagent<'a>>,
+    /// turn-end: all that still runs in the background, when the CLI says
+    /// (Claude's `background_tasks`).
+    pub background: Option<&'a Value>,
+    /// The prompt a CLI submitted to itself to say what ended.
+    pub notification: Option<&'a str>,
+    /// turn-end: commands whose end the CLI did not report run on in the
+    /// background.
+    pub commands_run_on: bool,
+    /// The runtime's clock as it took the hook, empty when it gave none.
+    pub at: &'a str,
 }
 
 /// An agent the panel's agent started, as one of its hooks names it.
@@ -64,6 +74,9 @@ pub struct AgentHookTool<'a> {
     pub name: &'a str,
     pub input: &'a Value,
     pub done: bool,
+    /// With `done`: the call returned, its work runs on under this id; true
+    /// for an agent.
+    pub background: Option<(&'a str, bool)>,
 }
 
 impl<'a> AgentHookEvent<'a> {
@@ -86,6 +99,10 @@ impl<'a> AgentHookEvent<'a> {
             silent: false,
             automatic: false,
             subagent: None,
+            background: None,
+            notification: None,
+            commands_run_on: false,
+            at: "",
         }
     }
 }
@@ -113,6 +130,7 @@ fn snake_tool(payload: &Value, done: bool) -> Option<AgentHookTool<'_>> {
         name,
         input: &payload["tool_input"],
         done,
+        background: None,
     })
 }
 
@@ -158,10 +176,10 @@ fn snake_hook<'a>(event: &mut AgentHookEvent<'a>, payload: &'a Value) -> Option<
         "SessionStart" => SessionStart,
         "UserPromptSubmit" => {
             // What Claude submits itself when background work ends.
-            event.automatic = claude
-                && payload["prompt"]
-                    .as_str()
-                    .is_some_and(|prompt| prompt.contains("<task-notification>"));
+            event.notification = payload["prompt"]
+                .as_str()
+                .filter(|prompt| claude && prompt.contains("<task-notification>"));
+            event.automatic = event.notification.is_some();
             TurnStart
         }
         "PreToolUse" => {
@@ -186,21 +204,31 @@ fn snake_hook<'a>(event: &mut AgentHookEvent<'a>, payload: &'a Value) -> Option<
         }
         "PostToolUse" => {
             event.tool = snake_tool(payload, true);
+            if claude && let Some(tool) = &mut event.tool {
+                tool.background = claude_task(payload);
+            }
             TurnResume
         }
         "PostToolUseFailure" | "PermissionDenied" if claude => {
             event.tool = snake_tool(payload, true);
             TurnResume
         }
-        "Stop" => TurnEnd,
+        "Stop" => {
+            event.background = claude.then(|| &payload["background_tasks"]);
+            // A command Codex yielded from runs on.
+            event.commands_run_on = !claude;
+            TurnEnd
+        }
         "StopFailure" if claude => {
             event.error = words(&payload["last_assistant_message"])
                 .or_else(|| words(&payload["error"]))
                 .or(Some("The request failed."));
+            event.background = Some(&payload["background_tasks"]);
             TurnEnd
         }
         "Interrupt" => {
             event.interrupted = true;
+            event.commands_run_on = !claude;
             TurnEnd
         }
         "PreCompact" | "PostCompact" => {
@@ -325,6 +353,7 @@ fn opencode_hook<'a>(event: &mut AgentHookEvent<'a>, payload: &'a Value) -> Opti
                     name,
                     input: &part["state"]["input"],
                     done: status != "running",
+                    background: None,
                 });
                 Activity
             }
@@ -354,6 +383,7 @@ fn pi_hook<'a>(event: &mut AgentHookEvent<'a>, payload: &'a Value) -> Option<()>
             name: words(&payload["toolName"])?,
             input: if done { &NO_INPUT } else { &payload["input"] },
             done,
+            background: None,
         })
     };
     let ended = |event: &mut AgentHookEvent<'a>| {

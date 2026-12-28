@@ -347,16 +347,16 @@ impl LocalRuntime {
             shutdown.await;
             None
         };
-        machine
-            .serve(
-                workspace,
-                Arrivals::Socket,
-                None,
-                shutdown,
-                idle_grace,
-                None,
-            )
-            .await
+        // On the heap, as the start is: it carries every request's state.
+        Box::pin(machine.serve(
+            workspace,
+            Arrivals::Socket,
+            None,
+            shutdown,
+            idle_grace,
+            None,
+        ))
+        .await
     }
 
     /// Serve the connections the machine hands over, until it closes this

@@ -170,6 +170,7 @@ impl Processes {
                 stamp_due: false,
                 steps: Default::default(),
                 steps_since: step_time(),
+                progress: Default::default(),
                 codex_hooks: None,
                 moved: None,
                 typed: None,

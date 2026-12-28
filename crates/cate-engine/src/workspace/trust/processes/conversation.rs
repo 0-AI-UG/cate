@@ -49,6 +49,7 @@ mod subagents;
 pub(super) use claude::Unreported;
 pub(super) use files::{SharedFiles, lock as lock_files};
 pub(crate) use live::ConversationFeeds;
+pub(super) use subagents::PiProgress;
 
 pub(super) struct Transcript {
     provider: AgentProvider,
@@ -69,6 +70,8 @@ pub(super) struct Transcript {
     resume: Option<Arc<TranscriptProof>>,
     codex_archive: Option<codex::ArchiveProof>,
     interrupt_watch: Option<claude::InterruptWatch>,
+    /// Boxed: it pins a file, and this lies on many stacks.
+    call_watch: Option<Box<claude::CallWatch>>,
     /// Until when a verified Claude Code source may still supply its proof.
     resume_pending: Option<std::time::Instant>,
     cursor_key: [u8; 32],
@@ -202,6 +205,7 @@ impl Transcript {
             resume: None,
             codex_archive: None,
             interrupt_watch: None,
+            call_watch: None,
             resume_pending: None,
             cursor_key,
         })
@@ -424,6 +428,50 @@ impl Transcript {
         });
     }
 
+    /// Watches the commands a Codex hook announced for their end in the
+    /// rollout, which no hook may report.
+    pub(super) fn watch_calls(&mut self, uses: &[cate_model::AgentToolUse], payload: &Value) {
+        if self.provider != AgentProvider::Codex {
+            return;
+        }
+        // A sub-agent's calls are in a rollout of its own.
+        let relative = payload["transcript_path"]
+            .as_str()
+            .and_then(|path| Path::new(path).strip_prefix(&self.root).ok())
+            .map(Path::to_owned)
+            .or_else(|| self.source.as_ref().map(|source| source.relative.clone()));
+        let Some(relative) = relative else {
+            return;
+        };
+        for used in uses {
+            let Some(call) = &used.call_id else { continue };
+            let command = used
+                .name
+                .as_deref()
+                .is_some_and(cate_model::agent_tool_is_command);
+            if used.phase != cate_model::AgentToolPhase::Start {
+                if let Some(watch) = &mut self.call_watch {
+                    watch.returned(call);
+                }
+            } else if command {
+                if !self.call_watch.as_ref().is_some_and(|w| w.is(&relative)) {
+                    self.call_watch = claude::CallWatch::start(&self.root, &relative).map(Box::new);
+                }
+                if let Some(watch) = &mut self.call_watch {
+                    watch.started(call.clone(), used.subagent.clone());
+                }
+            }
+        }
+    }
+
+    pub(super) fn ended_calls(&mut self) -> Vec<cate_model::AgentToolUse> {
+        self.call_watch
+            .as_mut()
+            .filter(|watch| watch.waits())
+            .map(|watch| watch.ended())
+            .unwrap_or_default()
+    }
+
     /// Whether the process driver has transcript work: an interrupt watch
     /// or a Claude Code resume proof that its file has not supplied yet.
     pub(super) fn watches_interrupt(&self) -> bool {
@@ -431,7 +479,9 @@ impl Transcript {
     }
 
     pub(super) fn needs_drive(&self) -> bool {
-        self.interrupt_watch.is_some() || self.resume_pending.is_some()
+        self.interrupt_watch.is_some()
+            || self.resume_pending.is_some()
+            || self.call_watch.as_ref().is_some_and(|watch| watch.waits())
     }
 
     pub(super) fn stop_interrupt_watch(&mut self) {
@@ -1731,6 +1781,16 @@ impl TrustHandle {
         Ok(())
     }
 
+    async fn pi_progress(&self, target: api::TerminalResource) -> Result<PiProgress, RpcError> {
+        self.process_work(move |inner, state| {
+            let entry = prompts::live_agent(inner, state, &target.session, Some(target.terminal))?;
+            let agent = entry.agent.as_ref().expect("verified agent session");
+            Ok::<_, RpcError>(agent.progress.clone())
+        })
+        .await
+        .map_err(prompts::worker_error)?
+    }
+
     pub(crate) async fn subagent_conversation(
         &self,
         request: rpc::SubagentConversationRequest,
@@ -1748,15 +1808,31 @@ impl TrustHandle {
             .map_err(|_| error(Code::ResourceExhausted, "conversation readers are busy"))?;
         let read = initial.clone();
         let id = request.id;
+        let subagent = id.clone();
+        let progress = self.pi_progress(target.clone()).await?;
         let (_, messages) = tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            subagents::chat(&read, &id)
+            subagents::chat(&read, &id, &progress)
         })
         .await
         .map_err(|_| error(Code::Internal, "transcript read failed"))??;
-        let (current, state) = self.conversation_plan(target).await?;
+        let (current, state) = self.conversation_plan(target.clone()).await?;
         let mut page = Self::conversation_page(initial, current, state, messages, None)?;
         self.show_files(&mut page).await?;
+        (page.steps, page.activity) = self
+            .process_work(move |inner, state| {
+                let entry =
+                    prompts::live_agent(inner, state, &target.session, Some(target.terminal))?;
+                let steps = &entry.agent.as_ref().expect("verified agent session").steps;
+                Ok::<_, RpcError>((
+                    steps.steps(Some(&subagent), rpc::MAX_CONVERSATION_STEP_BYTES),
+                    steps
+                        .running_call(&subagent)
+                        .map(|(tool, subject)| cate_model::AgentWork::Tool { tool, subject }),
+                ))
+            })
+            .await
+            .map_err(prompts::worker_error)??;
         Ok(page)
     }
 
@@ -1769,14 +1845,17 @@ impl TrustHandle {
         subagent: Option<String>,
     ) -> Result<files::Source, RpcError> {
         let target = terminal.clone();
+        let progress = self.pi_progress(target.clone()).await?;
         let (source, plan) = self.shown_file(target, id).await?;
         // A stored image of a subagent's chat lies in its own session.
         match (source, subagent) {
             (files::Source::Stored { id, .. }, Some(subagent)) => {
-                let plan = tokio::task::spawn_blocking(move || subagents::chat(&plan, &subagent))
-                    .await
-                    .map_err(|_| error(Code::Internal, "transcript read failed"))??
-                    .0;
+                let plan = tokio::task::spawn_blocking(move || {
+                    subagents::chat(&plan, &subagent, &progress)
+                })
+                .await
+                .map_err(|_| error(Code::Internal, "transcript read failed"))??
+                .0;
                 Ok(files::Source::Stored {
                     plan: Box::new(plan),
                     id,
@@ -1796,11 +1875,7 @@ impl TrustHandle {
                 prompts::live_agent(inner, state, &terminal.session, Some(terminal.terminal))?;
             let workspace = inner._endpoint.paths().workspace().to_path_buf();
             let agent = entry.agent.as_ref().expect("verified agent session");
-            let shown = lock_files(&agent.files).shows(&id)
-                || agent
-                    .steps
-                    .iter()
-                    .any(|step| step.file.as_deref() == Some(id.as_str()));
+            let shown = lock_files(&agent.files).shows(&id) || agent.steps.shows_file(&id);
             if !shown {
                 return Err(error(Code::Gone, "the conversation shows no such file"));
             }

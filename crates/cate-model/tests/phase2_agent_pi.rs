@@ -1,5 +1,5 @@
 use cate_model::{
-    AgentActivity, AgentApprovalMode, AgentProvider, AgentStatus, agent_step_of_hook,
+    AgentActivity, AgentApprovalMode, AgentProvider, AgentStatus, agent_tool_uses,
     normalize_agent_hook,
 };
 use serde_json::{Value, json};
@@ -73,8 +73,7 @@ fn closing_an_idle_pi_extension_dialog_restores_the_prompt_without_a_turn() {
     assert_eq!(activity.status(), AgentStatus::Idle);
     assert_eq!(activity.waiting_completion(), None);
 
-    let unexecuted = json!({"type": "tool_execution_end", "toolName": "bash", "executed": false});
-    assert!(
-        agent_step_of_hook(AgentProvider::Pi, &unexecuted, "fixture time".into(), None).is_none()
-    );
+    let unexecuted = json!({"type": "tool_execution_end", "toolCallId": "call", "toolName": "bash",
+                            "executed": false});
+    assert!(agent_tool_uses(AgentProvider::Pi, &unexecuted).is_empty());
 }
