@@ -266,6 +266,25 @@ fn a_skill_on_the_canvas_is_connected_from_its_port() {
 }
 
 #[test]
+fn a_terminal_s_port_is_dragged_onto_a_skill_and_the_footer_names_it() {
+    let Skills {
+        mut app,
+        github: _g,
+    } = start("skills-port-terminal", None);
+    app.click("AXButton", "Add Terminal");
+    app.wait_element("AXButton", "Focus terminal");
+    app.zoom_to(100);
+    app.key("cmd-1");
+    app.put_skill("notes", &["release-notes"], (40.0, 40.0));
+    let item = app.standing_still("AXGroup", "Skill release-notes");
+    let port = app.standing_still("AXButton", "Connect panel");
+    app.grab(port, item);
+    app.drop_at(item);
+    app.wait_element("AXButton", "Insert reference to skill release-notes");
+    app.picture("skills-footer.png");
+}
+
+#[test]
 fn a_skill_is_added_from_the_catalog_and_goes_in_and_out_of_a_list() {
     let Skills {
         mut app,
