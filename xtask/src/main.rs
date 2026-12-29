@@ -226,7 +226,14 @@ fn check(target: Option<&str>) -> Result {
     let effective_target = target.map(str::to_owned).map(Ok).unwrap_or_else(host)?;
     for task in ["clippy", "check"] {
         let mut command = cargo();
-        command.args([task, "--locked", "--workspace", "--all-targets"]);
+        // One run names every broken target, not only the first.
+        command.args([
+            task,
+            "--keep-going",
+            "--locked",
+            "--workspace",
+            "--all-targets",
+        ]);
         if building::native_desktop_target(&effective_target) {
             command.args(["--features", building::NATIVE_UI]);
         }

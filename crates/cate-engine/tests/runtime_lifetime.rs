@@ -5,12 +5,18 @@ mod leaving;
 #[path = "runtime_lifetime/phase2_shared_connection.rs"]
 mod phase2_shared_connection;
 
-use cate_client::{DocumentConnectionIssue, ReconnectState};
-use cate_desktop::{DocumentTransportError, LocalDocumentSession, LocalReconnectSession};
+#[cfg(target_os = "macos")]
+use cate_client::DocumentConnectionIssue;
+use cate_client::ReconnectState;
+#[cfg(target_os = "macos")]
+use cate_desktop::DocumentTransportError;
+use cate_desktop::{LocalDocumentSession, LocalReconnectSession};
 use cate_engine::{EngineConfig, PanelDocumentGuard};
 use cate_model::ClientId;
+#[cfg(target_os = "macos")]
+use cate_protocol::RpcErrorCode;
 use cate_protocol::{
-    ClientDeclaration, Message, Reply, RpcErrorCode, RpcMethod, VersionInfo, runtime_rpc as rpc,
+    ClientDeclaration, Message, Reply, RpcMethod, VersionInfo, runtime_rpc as rpc,
 };
 use cate_test_support::TestRun;
 use cate_transport::{Frame, NegotiatedConnection, connect_local};
@@ -38,6 +44,7 @@ async fn desktop(config: &EngineConfig, key: u8) -> LocalReconnectSession {
     desktop
 }
 
+#[cfg(target_os = "macos")]
 async fn deliberate_stop(config: &EngineConfig) -> rpc::StopStatus {
     let connection = NegotiatedConnection::connect_client(
         connect_local(&config.runtime.socket()).await.unwrap(),
