@@ -39,8 +39,9 @@ pub(super) fn screen(
     // The painted space of the screen with the agent status line.
     area: Rc<LocalCell<Bounds<Pixels>>>,
     fitted: impl Fn(Size, &mut App) + 'static,
-    // Whether to draw it yet, told whether its grid is the panel's.
-    reveal: impl Fn(bool, &mut Window, &mut App) -> bool + 'static,
+    // How much of it to draw, none while it is not to be shown; told whether
+    // its grid is the panel's.
+    reveal: impl Fn(bool, &mut Window, &mut App) -> Option<f32> + 'static,
     // The columns and rows the panel's size gives it on a canvas.
     panel_grid: Option<(u16, u16)>,
     // The canvas focus while this is its focused terminal.
@@ -84,7 +85,7 @@ pub(super) fn screen(
             if let Some(fit) = fit {
                 fitted(fit, cx);
             }
-            if !shown {
+            let Some(shown) = shown else {
                 window.paint_quad(gpui_kit::fill(
                     bounds,
                     color(frame.metadata.palette[BACKGROUND]),
@@ -97,7 +98,7 @@ pub(super) fn screen(
                     cx,
                 );
                 return;
-            }
+            };
             // A grid larger than the panel (another client's size) shrinks to
             // fit it, as the legacy view did.
             let (across, down) = panel_scale(
@@ -111,6 +112,7 @@ pub(super) fn screen(
             glyphs.row_height *= down;
             glyphs.font_size *= down;
             let (advance, row_height) = (glyphs.advance, glyphs.row_height);
+            let background = color(frame.metadata.palette[BACKGROUND]);
             paint(
                 &frame,
                 (highlight.as_ref(), selection.as_ref()),
@@ -121,6 +123,10 @@ pub(super) fn screen(
                 window,
                 cx,
             );
+            // Fading in from its background.
+            if shown < 1.0 {
+                window.paint_quad(fill(bounds, background.opacity(1.0 - shown)));
+            }
             if geometry.get().is_some() {
                 let caret = &frame.metadata.caret;
                 let origin = bounds.origin

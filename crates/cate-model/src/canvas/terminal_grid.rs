@@ -2,34 +2,56 @@
 //! panel at the same size, so the grid is worked out from the size alone
 //! rather than measured: computers whose letters differ slightly still agree,
 //! and neither is ever in the other's way.
-use crate::{Dock, Document, PanelId};
+use super::dock_frames;
+use crate::{Dock, Document, PanelId, Rect};
 
-/// A character cell and a canvas panel's chrome (border, tab bar) in canvas
-/// units. A view fills the panel whatever its own cell measures.
+/// A character cell, a canvas panel's border, the tab bar of each of its panes
+/// and the strip a split one is grabbed by, in canvas units. A view fills its
+/// pane whatever its own cell measures.
 const CELL: (f64, f64) = (7.2, 14.0);
-const CHROME: (f64, f64) = (2.0, 28.0);
+const BORDER: f64 = 2.0;
+/// The tab bar of each pane of a canvas panel.
+pub const NODE_TAB_BAR: f64 = 26.0;
+/// The strip over a split canvas panel.
+pub const NODE_GRAB_STRIP: f64 = 22.0;
 
-/// The columns and rows of a terminal in a canvas panel of its own (tabs share
-/// it); none in a window or a split, where each view measures its own.
+/// The columns and rows of a terminal in a canvas panel, split or not (tabs
+/// share it); none in a window, where each view measures its own.
 pub fn canvas_grid(document: &Document, panel: &PanelId) -> Option<(u16, u16)> {
-    let node = document
+    let pane = document
         .canvases
         .values()
         .flat_map(|canvas| canvas.nodes.values())
-        .find(|node| matches!(&node.dock, Dock::Stack { panels, .. } if panels.contains(panel)))?;
-    let cells = |length: f64, chrome: f64, cell: f64| {
-        (((length - chrome) / cell + 1e-6).floor()).clamp(1.0, f64::from(u16::MAX)) as u16
+        .find_map(|node| {
+            let strip = match node.dock {
+                Dock::Split { .. } => NODE_GRAB_STRIP,
+                Dock::Stack { .. } => 0.0,
+            };
+            let inner = Rect {
+                x: 0.0,
+                y: 0.0,
+                width: (node.rect.width - BORDER).max(0.0),
+                height: (node.rect.height - BORDER - strip).max(0.0),
+            };
+            dock_frames(&node.dock, inner)
+                .stacks
+                .into_iter()
+                .find(|frame| frame.panels.contains(panel))
+                .map(|frame| frame.rect)
+        })?;
+    let cells = |length: f64, cell: f64| {
+        ((length / cell + 1e-6).floor()).clamp(1.0, f64::from(u16::MAX)) as u16
     };
     Some((
-        cells(node.rect.width, CHROME.0, CELL.0),
-        cells(node.rect.height, CHROME.1, CELL.1),
+        cells(pane.width, CELL.0),
+        cells(pane.height - NODE_TAB_BAR, CELL.1),
     ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Axis, Canvas, CanvasId, CanvasNode, DockId, NodeId, Rect};
+    use crate::{Axis, Canvas, CanvasId, CanvasNode, DockId, NodeId};
 
     fn document(dock: Dock) -> Document {
         let mut document = Document::default();
@@ -71,16 +93,31 @@ mod tests {
     }
 
     #[test]
-    fn is_left_to_each_view_in_a_split_panel() {
-        let split = Dock::Split {
+    fn follows_from_the_pane_in_a_split_panel() {
+        let panel = PanelId::new("p1").unwrap();
+        let beside = Dock::Split {
             id: DockId::new("x").unwrap(),
             axis: Axis::Horizontal,
-            ratios: vec![0.5, 0.5],
-            children: vec![stack("a", &["p1"]), stack("b", &["p2"])],
+            ratios: vec![0.25, 0.75],
+            children: vec![stack("a", &["p2"]), stack("b", &["p1"])],
         };
+        // 719 of 720 units are shared out, under the grab strip.
         assert_eq!(
-            canvas_grid(&document(split), &PanelId::new("p1").unwrap()),
-            None
+            canvas_grid(&document(beside.clone()), &panel),
+            Some((74, 28))
         );
+        let below = Dock::Split {
+            id: DockId::new("y").unwrap(),
+            axis: Axis::Vertical,
+            ratios: vec![0.5, 0.5],
+            children: vec![stack("c", &["p3"]), beside],
+        };
+        assert_eq!(canvas_grid(&document(below), &panel), Some((74, 13)));
+    }
+
+    #[test]
+    fn is_left_to_each_view_outside_a_canvas() {
+        let panel = PanelId::new("p1").unwrap();
+        assert_eq!(canvas_grid(&document(stack("s", &["p2"])), &panel), None);
     }
 }

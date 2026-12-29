@@ -270,8 +270,14 @@ impl WorkspaceCanvas {
             .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
             .on_scroll(|_, _, cx| cx.stop_propagation())
             .child(terminal_panel_fit::measure(&area))
-            .children(card)
-            .children(words)
+            .children(card.map(|card| {
+                let id = format!("terminal-held-card-{}", panel.as_str());
+                terminal_panel_fit::soft_fade_in(gpui_kit::SharedString::from(id), card)
+            }))
+            .children(words.map(|words| {
+                let id = format!("terminal-held-words-{}", panel.as_str());
+                terminal_panel_fit::soft_fade_in(gpui_kit::SharedString::from(id), words)
+            }))
     }
 }
 

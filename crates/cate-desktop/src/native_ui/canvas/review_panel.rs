@@ -177,8 +177,19 @@ impl WorkspaceCanvas {
     }
 
     pub(super) fn render_review(&self, panel: &PanelId, cx: &Context<Self>) -> AnyElement {
-        let fallback = ReviewScreen::idle(self.review.available);
-        let screen = self.review.panel(panel).unwrap_or(&fallback);
+        // Before its session: the panel's bar, and the wait where its changes
+        // go.
+        let waiting = ReviewScreen {
+            panel: self.review.available.then(|| panel.clone()),
+            layout_editable: self.review.layout_editable,
+            loading: self.review.available,
+            ..ReviewScreen::idle(self.review.available)
+        };
+        let screen = self
+            .review
+            .panel(panel)
+            .filter(|screen| screen.panel.as_ref() == Some(panel))
+            .unwrap_or(&waiting);
         let display = self.review_displays.get(panel);
         let search = self.review_search.get(panel).map(|search| &search.input);
         let mut trees = self.review_trees.borrow_mut();

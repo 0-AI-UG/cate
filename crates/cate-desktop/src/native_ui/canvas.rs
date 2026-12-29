@@ -1265,8 +1265,8 @@ impl WorkspaceCanvas {
             let fitted = self.terminal_fit_observer(id, &frame.cursor, cx);
             let panel_grid = cate_model::canvas::canvas_grid(&self.document, id);
             // It keeps the size it has.
-            let kept = pane.held.is_some() || pane.exit.is_some() || pane.fit_refused;
-            let reveal = self.terminal_reveal(id, kept, cx);
+            let kept = pane.exit.is_some() || pane.fit_refused;
+            let reveal = self.terminal_reveal(id, kept, pane.held.is_some(), cx);
             let settling = self
                 .terminal_fits
                 .borrow()
@@ -1406,6 +1406,9 @@ impl WorkspaceCanvas {
                 cate_protocol::terminal_rpc::SessionState::Stopped
                     | cate_protocol::terminal_rpc::SessionState::Exited
             );
+        if starting {
+            self.terminal_awaited(id);
+        }
         div()
             .flex()
             .flex_col()
@@ -1738,7 +1741,8 @@ impl WorkspaceCanvas {
         let mut demanded = dock.terminals;
         let mut demanded_review = dock.review;
         let mut demanded_browsers = dock.browsers;
-        let mut off_screen = BTreeSet::new();
+        // Terminals that are kept current but that nobody sees.
+        let mut off_screen = dock.covered;
         let mut preferred_browser = demanded_browsers.iter().next().cloned();
         let mut preferred_selected = preferred_browser.is_some();
         let canvas_panel = self.document.panels.iter().find_map(|(panel, record)| {
@@ -1883,6 +1887,7 @@ impl WorkspaceCanvas {
                     outline.unwrap_or(emphasis)
                 };
                 let mut terminals = BTreeSet::new();
+                let seen = !dock.canvas_covered && in_view(viewport, rect, width, height);
                 for panel in &shown {
                     if demanded.len() < cate_client::MAX_CLIENT_SCREENS
                         && self
@@ -1893,6 +1898,9 @@ impl WorkspaceCanvas {
                     {
                         demanded.push((*panel).clone());
                         terminals.insert((*panel).clone());
+                        if !seen {
+                            off_screen.insert((*panel).clone());
+                        }
                     }
                 }
                 viewed.extend(titles.iter().map(|(panel, _)| (*panel).clone()));
@@ -2080,6 +2088,20 @@ fn primary_canvas(document: &Document) -> Option<CanvasId> {
 fn canvas_bounds(canvas: &Canvas) -> Option<Rect> {
     let nodes = canvas.nodes.values().map(|node| node.rect);
     Rect::around(nodes.chain(canvas.items().map(|item| item.rect())))
+}
+
+/// Whether any of `rect` shows in a scene of `width` by `height`.
+fn in_view(viewport: CanvasViewport, rect: Rect, width: f64, height: f64) -> bool {
+    let from = viewport.canvas_to_screen(Point {
+        x: rect.x,
+        y: rect.y,
+    });
+    let to = viewport.canvas_to_screen(Point {
+        x: rect.x + rect.width,
+        y: rect.y + rect.height,
+    });
+    from.zip(to)
+        .is_some_and(|(from, to)| from.x < width && from.y < height && to.x > 0.0 && to.y > 0.0)
 }
 
 fn scene_rect(viewport: CanvasViewport, rect: Rect, width: f64, height: f64) -> Option<Rect> {
@@ -2393,6 +2415,29 @@ mod tests {
             encode_terminal_input(flags, release.as_event()).unwrap(),
             b"\x1b[99;5:3u"
         );
+    }
+
+    #[test]
+    fn a_node_panned_out_of_view_is_not_seen() {
+        let viewport = CanvasViewport::new(Point { x: 0.0, y: 0.0 }, 1.0, 200.0, 150.0).unwrap();
+        let at = |x, y| Rect {
+            x,
+            y,
+            width: 90.0,
+            height: 65.0,
+        };
+        for rect in [at(0.0, 0.0), at(-89.0, 0.0), at(199.0, 149.0)] {
+            assert!(in_view(viewport, rect, 200.0, 150.0));
+        }
+        // Just beside the scene, it is still drawn but nobody sees it.
+        for rect in [
+            at(-90.0, 0.0),
+            at(200.0, 0.0),
+            at(0.0, -65.0),
+            at(0.0, 150.0),
+        ] {
+            assert!(!in_view(viewport, rect, 200.0, 150.0));
+        }
     }
 
     #[test]

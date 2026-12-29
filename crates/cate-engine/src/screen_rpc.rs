@@ -560,6 +560,18 @@ impl ScreenService {
             _busy: busy,
         } = guard;
         let view = request.view;
+        // A screen that took the terminal meanwhile may have resized it: the
+        // viewer is told who has it before it gets that size.
+        if let Some(cursor) = &baseline {
+            let holding = holders.holding(slot.terminal, viewer);
+            if request.told != holding {
+                return Ok(rpc::ScreenReply::Held {
+                    view,
+                    cursor: cursor.clone(),
+                    holding,
+                });
+            }
+        }
         let input = PreparedInput {
             frame,
             position,

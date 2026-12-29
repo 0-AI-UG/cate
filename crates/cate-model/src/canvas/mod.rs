@@ -30,7 +30,7 @@ pub use placement::{
     RegionGrowth, Spot, best_spot, find_free_position, new_node_spot, nudge_to_free,
     plan_placement, recommend_placements,
 };
-pub use terminal_grid::canvas_grid;
+pub use terminal_grid::{NODE_GRAB_STRIP, NODE_TAB_BAR, canvas_grid};
 
 /// Distance between canvas grid lines, in canvas units.
 pub const CANVAS_GRID_SIZE: f64 = 20.0;

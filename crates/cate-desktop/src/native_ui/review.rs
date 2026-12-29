@@ -111,11 +111,7 @@ pub(super) fn render(
             .p_4()
             .text_xs()
             .text_color(muted)
-            .child(if screen.available {
-                "Loading recorded changes"
-            } else {
-                "Workspace trust is required to review agent edits."
-            })
+            .child("Workspace trust is required to review agent edits.")
             .into_any_element();
     }
     let scope = screen.source.as_ref().map(|source| {
@@ -298,10 +294,12 @@ pub(super) fn render(
                 div()
                     .id("review-status")
                     .role(Role::Status)
-                    .p_4()
-                    .text_xs()
-                    .text_color(muted)
-                    .child("Loading recorded changes"),
+                    .aria_label("Loading recorded changes")
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(Spinner::new().with_size(px(18.0)).color(muted)),
             )
         })
         .when_some(empty, |pane, empty| pane.child(empty))
