@@ -13,6 +13,7 @@ workspace = true
 signed-native-tests = []
 
 [dependencies]
+cate-foundation.workspace = true
 cate-protocol.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -21,7 +22,6 @@ syn.workspace = true
 toml.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-cate-foundation.workspace = true
 cate-model.workspace = true
 reqwest.workspace = true
 rustix = { workspace = true, features = ["fs"] }

@@ -369,6 +369,7 @@ fn binding_an_area_moves_its_panels_and_asks_once() {
         &["Switch", "Cancel"],
     );
     app.click("AXButton", "Cancel");
+    app.wait_gone("AXWindow", question);
     app.wait_canvas("a bound area", |canvas| {
         canvas.areas.values().all(|area| area.worktree.is_some())
     });

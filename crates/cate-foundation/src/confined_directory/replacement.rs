@@ -611,7 +611,8 @@ impl ConfinedFileWriter {
         boundary("replacement-written");
         fchmod(
             &file,
-            Mode::from_bits_truncate(plan.mode.try_into().map_err(|_| invalid())?),
+            // The kernel's mode is 16 bits wide on macOS and 32 on Linux.
+            Mode::from_bits_truncate(u64::from(plan.mode).try_into().map_err(|_| invalid())?),
         )?;
         file.sync_all()?;
         if plan.builds_parents() {

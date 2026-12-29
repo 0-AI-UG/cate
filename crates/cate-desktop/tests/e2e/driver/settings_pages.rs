@@ -45,13 +45,15 @@ impl App {
         self.wait_for(&format!("{role} {label} inside Settings"), |app| {
             let dialog = app.find("AXWindow", "Settings")?;
             let (_, y) = app.find(role, label)?.center();
-            let below = y - (dialog.y + dialog.height - 40.0);
-            if below <= 0.0 {
+            // A click beside the dialog closes it, and its header covers rows.
+            let (top, bottom) = (dialog.y + 80.0, dialog.y + dialog.height - 40.0);
+            let outside = y - y.clamp(top, bottom);
+            if outside == 0.0 {
                 return Some(());
             }
             let window = app.window()?.id;
             let (x, y) = dialog.center();
-            let dy = -(below.ceil() as i32);
+            let dy = -(outside.round() as i32 + outside.signum() as i32);
             let scroll = DriverRequest::Scroll {
                 window,
                 x,

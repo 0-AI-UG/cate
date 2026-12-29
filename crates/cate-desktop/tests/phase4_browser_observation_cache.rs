@@ -40,7 +40,8 @@ const PAGE: &str = r#"
 fn evaluate(body: &str) -> Value {
     // Execute the shipped page script against deterministic document data. These
     // cache checks do not require a Browser window or exercise layout rendering.
-    let script = format!("function run() {{\n{PAGE}\n{AUTOMATION}\n{body}\n}}");
+    let script =
+        format!("function run() {{\n{PAGE}\nconst CATE_FRAME = 0;\n{AUTOMATION}\n{body}\n}}");
     let output = Command::new("/usr/bin/osascript")
         .args(["-l", "JavaScript", "-e", &script])
         .env_clear()
