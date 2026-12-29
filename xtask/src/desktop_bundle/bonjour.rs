@@ -45,7 +45,6 @@ pub(crate) fn build_helper(
     if let Some((target, minimum)) = deployment {
         let arch = match target {
             "aarch64-apple-darwin" => "arm64",
-            "x86_64-apple-darwin" => "x86_64",
             _ => return Err("unsupported macOS target for the Bonjour helper".into()),
         };
         command.args(["-target", &format!("{arch}-apple-macosx{minimum}")]);

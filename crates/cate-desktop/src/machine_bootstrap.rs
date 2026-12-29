@@ -508,7 +508,6 @@ fn parse_probe(bytes: &[u8]) -> io::Result<MachineHostInfo> {
     }
     let target = match (*system, *architecture, *abi) {
         ("Darwin", "arm64", _) => Some("aarch64-apple-darwin"),
-        ("Darwin", "x86_64", _) => Some("x86_64-apple-darwin"),
         ("Linux", "aarch64", "gnu") => Some("aarch64-unknown-linux-gnu"),
         ("Linux", "x86_64", "gnu") => Some("x86_64-unknown-linux-gnu"),
         _ => None,
@@ -546,6 +545,17 @@ fn timed_out() -> io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_computer_of_another_system_has_no_engine_target() {
+        for system in [("Darwin", "x86_64"), ("FreeBSD", "arm64")] {
+            let reply = format!(
+                "{PROBE_MARK}\0{}\0{}\0\0/Users/fixture\0",
+                system.0, system.1
+            );
+            assert_eq!(parse_probe(reply.as_bytes()).unwrap().target, None);
+        }
+    }
 
     #[test]
     fn the_probe_reply_skips_a_leading_login_banner() {

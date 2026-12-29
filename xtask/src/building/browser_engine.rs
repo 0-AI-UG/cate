@@ -46,11 +46,6 @@ fn pin(target: &str) -> Result<Option<(String, Archive)>> {
     Ok(archive.map(|archive| (pin.source, archive)))
 }
 
-#[cfg(target_os = "macos")]
-pub(crate) fn pinned(target: &str) -> Result<bool> {
-    Ok(pin(target)?.is_some())
-}
-
 fn stage() -> PathBuf {
     root().join("target/cef")
 }

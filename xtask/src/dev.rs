@@ -181,7 +181,7 @@ async fn supervise(
         .flatten();
     #[cfg(target_os = "macos")]
     let browser = match desktop {
-        Some(_) => crate::desktop_bundle::browser_host::build_for_development()?,
+        Some(_) => Some(crate::desktop_bundle::browser_host::build_for_development()?),
         None => None,
     };
     #[cfg(target_os = "macos")]

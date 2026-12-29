@@ -453,11 +453,9 @@ async fn run_cross_target_machine_install(hold_upload: bool) {
     let build = "cross-target-fixture";
     let mut version = VersionInfo::default();
     let native = version.build.as_ref().unwrap().target.clone();
-    let (architecture, target) = if native == "aarch64-apple-darwin" {
-        ("x86_64", "x86_64-apple-darwin")
-    } else {
-        ("arm64", "aarch64-apple-darwin")
-    };
+    let (system, architecture, abi, target) =
+        ("Linux", "x86_64", "gnu", "x86_64-unknown-linux-gnu");
+    assert_ne!(native, target);
     let variant = version.build.as_mut().unwrap();
     variant.target = target.into();
     variant.id = Some(build.into());
@@ -525,8 +523,8 @@ shift 6
 [ "$#" -eq 4 ] && [ "$1" = -T ] && [ "$2" = -- ] && [ "$3" = fixture ] || exit 2
 home=${{0%/*}}
 case "$4" in
-    *cate-machine-probe-1*) printf '%s\000' cate-machine-probe-1 Darwin {architecture} '' "$home" ;;
-    *GNU_LIBC_VERSION*) printf '%s\000' Darwin {architecture} '' "$home" ;;
+    *cate-machine-probe-1*) printf '%s\000' cate-machine-probe-1 {system} {architecture} {abi} "$home" ;;
+    *GNU_LIBC_VERSION*) printf '%s\000' {system} {architecture} {abi} "$home" ;;
     *) exec /usr/bin/env -i PATH="$home/bin:/usr/bin:/bin:/usr/sbin:/sbin" HOME="$home" /bin/sh -c "$4" ;;
 esac
 "#

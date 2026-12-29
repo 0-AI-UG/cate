@@ -69,7 +69,6 @@ pub(crate) fn stage(contents: &Path, target: &str) -> Result<Value> {
 fn deployment_target(target: &str) -> Result<String> {
     let arch = match target {
         "aarch64-apple-darwin" => "arm64",
-        "x86_64-apple-darwin" => "x86_64",
         _ => return Err("unsupported macOS target for the browser broker".into()),
     };
     Ok(format!("{arch}-apple-macosx{MINIMUM}"))
@@ -115,9 +114,9 @@ mod tests {
     use cate_test_support::TestRun;
 
     #[test]
-    fn browser_broker_stage_matches_both_desktop_targets() {
+    fn browser_broker_stage_matches_the_desktop_target() {
         let fixture = TestRun::new().unwrap();
-        for target in ["aarch64-apple-darwin", "x86_64-apple-darwin"] {
+        for target in ["aarch64-apple-darwin"] {
             let app = fixture.root().join(target);
             let contents = app.join("Contents");
             fs::create_dir_all(&contents).unwrap();

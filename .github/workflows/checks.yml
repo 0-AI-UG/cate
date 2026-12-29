@@ -46,7 +46,7 @@ jobs:
         run: cargo xtask build-engine 2>&1 | tee reports/build-engine.log
       - name: Check all advertised target graphs
         run: |
-          for target in aarch64-apple-darwin x86_64-apple-darwin x86_64-pc-windows-msvc x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios; do
+          for target in aarch64-apple-darwin x86_64-pc-windows-msvc x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu aarch64-apple-ios aarch64-apple-ios-sim; do
             cargo xtask architecture --target "$target" 2>&1 | tee "reports/graph-$target.log"
           done
       - name: Retain reports

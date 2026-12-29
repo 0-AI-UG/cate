@@ -23,14 +23,9 @@ pub(crate) struct Built {
     pub(crate) helper: PathBuf,
 }
 
-/// The browser host of a development app, or `None` where Chromium is not
-/// pinned for this Mac.
-pub(crate) fn build_for_development() -> Result<Option<Built>> {
-    if building::browser_engine::pinned(&crate::host()?)? {
-        build(false).map(Some)
-    } else {
-        Ok(None)
-    }
+/// The browser host of a development app.
+pub(crate) fn build_for_development() -> Result<Built> {
+    build(false)
 }
 
 /// Builds the browser host with the pinned Chromium.
