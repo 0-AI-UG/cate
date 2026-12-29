@@ -384,6 +384,8 @@ pub enum LaunchRejection {
     InvalidCommand,
     /// A prompt for an agent whose Cate integration is off.
     AgentHooksOff,
+    /// An install or sign-in of this CLI runs already on the computer.
+    SetupRunning,
     Gone,
     Internal,
 }

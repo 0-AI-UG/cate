@@ -9,6 +9,9 @@ const RETRY_DELAY: Duration = Duration::from_secs(1);
 #[derive(Default, Clone, PartialEq, Eq)]
 pub(super) struct PowerScreen {
     snapshot: Option<Arc<PowerSnapshot>>,
+    /// What the computer said to the workspace shown before, until this one
+    /// is answered. It is the computer's state, not the workspace's.
+    before: Option<Arc<PowerSnapshot>>,
     updating: bool,
     /// A keep-awake request is under way.
     requesting: bool,
@@ -95,6 +98,17 @@ enum KeepAwakeToggle {
 }
 
 impl WorkspacePower {
+    /// Starts from what the computer last said.
+    pub(super) fn knowing(before: Option<Arc<PowerSnapshot>>) -> Self {
+        Self {
+            screen: PowerScreen {
+                before,
+                ..PowerScreen::default()
+            },
+            ..Self::default()
+        }
+    }
+
     pub(super) fn screen(&self) -> &PowerScreen {
         &self.screen
     }
@@ -142,7 +156,11 @@ impl WorkspacePower {
         let Some(client) =
             client.filter(|client| matches!(client.state(), ReconnectState::Live { .. }))
         else {
-            self.screen.snapshot = None;
+            // A connection that is lost says nothing any more; one still
+            // being made leaves what the computer last said.
+            if self.screen.snapshot.take().is_some() {
+                self.screen.before = None;
+            }
             self.screen.request_failed |=
                 self.toggle != KeepAwakeToggle::Idle || self.screen.updating;
             self.screen.updating = false;
@@ -164,10 +182,12 @@ impl WorkspacePower {
             match reply {
                 Ok(snapshot) => {
                     self.screen.snapshot = Some(Arc::new(snapshot));
+                    self.screen.before = None;
                 }
                 _ => {
                     self.screen.request_failed |= changing;
                     self.screen.snapshot = None;
+                    self.screen.before = None;
                     self.retry = Some(Instant::now() + RETRY_DELAY);
                 }
             }
@@ -254,17 +274,20 @@ impl PowerScreen {
         self.machine.as_ref()?.name()
     }
 
+    /// The computer's keep awake as far as it is known here.
+    pub(super) fn known(&self) -> Option<&Arc<PowerSnapshot>> {
+        self.snapshot.as_ref().or(self.before.as_ref())
+    }
+
     pub(super) fn keep_awake(&self) -> KeepAwakeStatus {
-        let snapshot = self.snapshot.as_deref();
+        let snapshot = self.known().map(Arc::as_ref);
         KeepAwakeStatus {
             screen: snapshot
                 .filter(|snapshot| snapshot.can_keep_screen_on)
                 .map(|snapshot| snapshot.keep_screen_on),
             lid: snapshot.and_then(|snapshot| snapshot.lid),
             refusal: snapshot.and_then(|snapshot| snapshot.lid_refusal.clone()),
-            state: self
-                .snapshot
-                .as_deref()
+            state: snapshot
                 .filter(|snapshot| snapshot.supported)
                 .map(|snapshot| (snapshot.mode, snapshot.expires_at_ms)),
             requesting: self.requesting,
@@ -442,6 +465,29 @@ mod tests {
         assert_eq!(requested(&snapshot, None).unwrap().mode, KeepAwake::Off);
         snapshot.supported = false;
         assert!(requested(&snapshot, Some(half_hour)).is_none());
+    }
+
+    #[test]
+    fn the_next_workspace_of_a_computer_shows_its_keep_awake_at_once() {
+        let known = Arc::new(PowerSnapshot {
+            epoch: EpochId::new("workspace-power-switch").unwrap(),
+            revision: 2,
+            supported: true,
+            mode: KeepAwake::UntilStopped,
+            expires_at_ms: None,
+            automatic: false,
+            keep_screen_on: false,
+            can_keep_screen_on: false,
+            lid: None,
+            lid_refusal: None,
+        });
+        let mut power = WorkspacePower::knowing(Some(known));
+        // Its connection is not there yet.
+        power.reconcile(None);
+        let status = power.screen().keep_awake();
+        assert_eq!(status.state, Some((KeepAwake::UntilStopped, None)));
+        assert!(!status.pending() && !status.failed);
+        assert_eq!(WorkspacePower::default().screen().keep_awake().state, None);
     }
 
     #[tokio::test]

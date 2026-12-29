@@ -1,12 +1,16 @@
 use super::*;
 use crate::native_ui::agent_settings::{
-    download_url, setup_action, setup_line, setup_progress, status,
+    download_url, setup_action, setup_line, setup_progress, shown_setup, status,
 };
 use cate_desktop::LocalDocumentSession;
 use cate_foundation::paths::{DataPaths, WorkspacePaths};
 use cate_model::{ClientId, Panel, PlacementTarget, WindowId};
 use cate_protocol::ClientDeclaration;
-use cate_protocol::terminal_rpc::{AgentInstallation, AgentSignIn, StopOutcome};
+use cate_protocol::runtime_rpc::{
+    AgentSetupRun, AgentSetupStatus, CancelAgentSetup, CancelAgentSetupRequest,
+    ComputerAgentsQuery, ComputerAgentsState,
+};
+use cate_protocol::terminal_rpc::{AgentInstallation, AgentSignIn};
 use cate_test_support::{FixtureProcess, TestRun};
 use serde_json::json;
 use std::{
@@ -333,9 +337,8 @@ impl SetupWorkspace {
         .await;
         assert!(
             started.is_ok(),
-            "setup panel {panel:?} did not start: {:?}; {:?}",
-            self.terminals.panes().get(panel).map(|pane| &pane.session),
-            self.owner.screen().setup
+            "setup panel {panel:?} did not start: {:?}",
+            self.terminals.panes().get(panel).map(|pane| &pane.session)
         );
     }
 
@@ -348,64 +351,96 @@ impl SetupWorkspace {
         .await;
         assert!(
             launched.is_ok(),
-            "{provider:?} did not record its native command: {:?}; {:?}",
-            self.owner.screen().setup,
-            self.owner.screen().setup_failed
+            "{provider:?} did not record its native command"
         );
     }
 
-    async fn wait_for_stop_reply(&mut self) -> StopOutcome {
+    /// The computer's record of `provider`'s install or sign-in.
+    async fn run_of(&mut self, provider: AgentProvider) -> Option<AgentSetupRun> {
+        let requests = self.client.repository_requests();
+        let query = ComputerAgentsQuery { refresh: false };
+        let call = requests.call::<ComputerAgentsState>(&query);
+        tokio::pin!(call);
+        loop {
+            tokio::select! {
+                answer = &mut call => {
+                    let mut runs = answer.unwrap().setups.into_iter();
+                    return runs.find(|run| run.provider == provider);
+                }
+                _ = self.step() => {}
+            }
+        }
+    }
+
+    async fn run_once(
+        &mut self,
+        provider: AgentProvider,
+        done: impl Fn(&AgentSetupRun) -> bool,
+    ) -> AgentSetupRun {
         tokio::time::timeout(Duration::from_secs(8), async {
             loop {
-                self.step().await;
-                if let Some(result) = self.client.take_terminal_action_result()
-                    && let cate_client::SessionActionOutcome::Stop(outcome) = result.result.unwrap()
+                if let Some(run) = self.run_of(provider).await
+                    && done(&run)
                 {
-                    return outcome;
+                    return run;
                 }
             }
         })
         .await
-        .expect("native stop did not return a receipt")
+        .expect("the computer did not record the setup")
     }
 
-    async fn wait_for_setup_to_clear(&mut self) {
-        tokio::time::timeout(Duration::from_secs(5), async {
-            while self.owner.screen().setup.is_some() {
-                self.step().await;
-            }
-        })
-        .await
-        .expect("Providers did not clear the completed setup");
-        assert!(self.owner.screen().setup_failed.is_none());
-    }
-
-    async fn cancel(&mut self, panel: &PanelId) -> StopOutcome {
+    /// Cancel on the row, and the terminal's command ending with it.
+    async fn cancel(&mut self, provider: AgentProvider, panel: &PanelId) {
         let session = self.terminals.panes()[panel].session.clone();
-        assert_eq!(session.stop_operation, 0);
-        self.owner
-            .cancel_setup(&mut self.client, &self.terminals)
-            .unwrap();
-        let reply = self.wait_for_stop_reply().await;
-        while self.terminals.panes()[panel].session.stop_operation == 0 {
-            self.step().await;
+        let run = self.run_of(provider).await.expect("a running setup");
+        let requests = self.client.repository_requests();
+        let request = CancelAgentSetupRequest {
+            epoch: {
+                let query = ComputerAgentsQuery { refresh: false };
+                let call = requests.call::<ComputerAgentsState>(&query);
+                tokio::pin!(call);
+                loop {
+                    tokio::select! {
+                        answer = &mut call => break answer.unwrap().epoch,
+                        _ = self.step() => {}
+                    }
+                }
+            },
+            id: run.id,
+        };
+        let call = requests.call::<CancelAgentSetup>(&request);
+        tokio::pin!(call);
+        loop {
+            tokio::select! {
+                answer = &mut call => { answer.unwrap(); break; }
+                _ = self.step() => {}
+            }
         }
+        self.until("the cancelled command's end", |workspace| {
+            workspace.terminals.panes()[panel].session.state != SessionState::Running
+                && workspace.terminals.panes()[panel].session.stop_operation == 1
+        })
+        .await;
         let terminal = &self.terminals.panes()[panel].session;
         assert_eq!(terminal.id, session.id);
         assert_eq!(terminal.terminal, session.terminal);
-        assert_eq!(terminal.stop_operation, 1);
-        reply
+        let run = self.run_of(provider).await.expect("the cancelled setup");
+        assert_eq!(run.status, AgentSetupStatus::Cancelled);
+        assert!(shown_setup(std::slice::from_ref(&run), provider).is_none());
     }
 
     async fn force_fixture_stop(&mut self, panel: &PanelId) {
         // This is cleanup of the private child, not part of Providers Cancel.
         loop {
             let session = self.terminals.panes()[panel].session.clone();
-            match self.client.stop_terminal(StopRequest {
-                session: session.id,
-                operation: session.stop_operation + 1,
-                discard: true,
-            }) {
+            match self
+                .client
+                .stop_terminal(cate_protocol::terminal_rpc::StopRequest {
+                    session: session.id,
+                    operation: session.stop_operation + 1,
+                    discard: true,
+                }) {
                 // The client takes no stop while it reads its terminals.
                 Err(cate_client::TerminalConnectionIssue::NotReady) => self.step().await,
                 sent => {
@@ -414,11 +449,48 @@ impl SetupWorkspace {
                 }
             }
         }
-        assert!(matches!(
-            self.wait_for_stop_reply().await,
-            StopOutcome::Stopped { .. }
-        ));
-        self.wait_for_setup_to_clear().await;
+        tokio::time::timeout(Duration::from_secs(8), async {
+            loop {
+                self.step().await;
+                if let Some(result) = self.client.take_terminal_action_result()
+                    && let cate_client::SessionActionOutcome::Stop(outcome) = result.result.unwrap()
+                {
+                    assert!(matches!(
+                        outcome,
+                        cate_protocol::terminal_rpc::StopOutcome::Stopped { .. }
+                    ));
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("native stop did not return a receipt");
+    }
+
+    async fn remove(&mut self, panel: &PanelId) {
+        self.client
+            .submit(cate_model::Batch {
+                operations: vec![cate_model::Operation::RemovePanel { id: panel.clone() }],
+                discard: [(panel.clone(), cate_model::Discard::Anything)].into(),
+            })
+            .unwrap();
+        while self
+            .client
+            .session()
+            .core()
+            .projection()
+            .unwrap()
+            .confirmed()
+            .document
+            .panels
+            .contains_key(panel)
+        {
+            self.step().await;
+        }
+        self.wanted.retain(|demanded| demanded != panel);
+        while self.terminals.panes().contains_key(panel) {
+            self.step().await;
+        }
     }
 }
 
@@ -430,9 +502,9 @@ async fn reopening_providers_preserves_the_exact_running_setup_and_its_cancel_ta
         let panel = workspace.start(provider, Some(AgentSetupAction::SignIn));
         workspace.wait_until_running(&panel).await;
         workspace.wait_for_launch(provider).await;
-        let first = workspace.owner.screen().setup.clone().unwrap();
-        assert_eq!(first.panel, panel);
-        assert!(first.running);
+        let first = workspace.run_of(provider).await.unwrap();
+        assert_eq!(first.panel.as_ref(), Some(&panel));
+        assert_eq!(first.status, AgentSetupStatus::Running);
         let terminal = workspace.terminals.panes()[&panel].session.terminal;
         assert!(terminal.is_some());
 
@@ -446,24 +518,14 @@ async fn reopening_providers_preserves_the_exact_running_setup_and_its_cancel_ta
             workspace.step().await;
         }
         assert!(workspace.owner.screen().setup_watched);
-        assert_eq!(workspace.owner.screen().setup.as_ref(), Some(&first));
-        assert_eq!(setup_progress(&first), "Signing in");
+        assert_eq!(workspace.run_of(provider).await.as_ref(), Some(&first));
+        assert_eq!(setup_progress(first.action), "Signing in");
         assert_eq!(
             workspace.terminals.panes()[&panel].session.terminal,
             terminal
         );
         assert_eq!(workspace.launches(provider), ["login --device-auth"]);
-        let outcome = workspace.cancel(&panel).await;
-        if outcome == StopOutcome::DiscardRequired {
-            assert_eq!(
-                workspace.owner.screen().setup.as_ref().unwrap().panel,
-                panel
-            );
-            workspace.force_fixture_stop(&panel).await;
-        } else {
-            assert!(matches!(outcome, StopOutcome::Stopped { .. }));
-            workspace.wait_for_setup_to_clear().await;
-        }
+        workspace.cancel(provider, &panel).await;
         assert_eq!(workspace.launches(provider), ["login --device-auth"]);
     })
     .await
@@ -484,7 +546,6 @@ async fn all_registered_provider_setup_actions_start_and_cancel_only_their_nativ
             (AgentProvider::OpenCode, "auth login"),
             (AgentProvider::Pi, ""),
         ];
-        let mut still_running = Vec::new();
         for (provider, argv) in providers {
             let info = workspace.setup(provider);
             let (action, label) = setup_action(Some(true), Some(info)).unwrap();
@@ -500,23 +561,13 @@ async fn all_registered_provider_setup_actions_start_and_cancel_only_their_nativ
             let panel = workspace.start(provider, Some(action));
             workspace.wait_until_running(&panel).await;
             workspace.wait_for_launch(provider).await;
-            let run = workspace.owner.screen().setup.as_ref().unwrap();
-            assert_eq!((run.provider, &run.panel), (provider, &panel));
-            assert_eq!(setup_progress(run), "Signing in");
+            let run = workspace.run_of(provider).await.unwrap();
+            assert_eq!(run.panel.as_ref(), Some(&panel));
+            assert_eq!(setup_progress(run.action), "Signing in");
             assert_eq!(workspace.launches(provider), [argv]);
-            let reply = workspace.cancel(&panel).await;
-            if reply == StopOutcome::DiscardRequired {
-                assert_eq!(workspace.terminals.panes()[&panel].session.state, SessionState::Running);
-                assert!(workspace.owner.screen().setup.as_ref().unwrap().cancelled);
-                still_running.push(provider);
-                workspace.force_fixture_stop(&panel).await;
-            } else {
-                assert!(matches!(reply, StopOutcome::Stopped { .. }));
-                workspace.wait_for_setup_to_clear().await;
-            }
+            workspace.cancel(provider, &panel).await;
             assert_eq!(workspace.launches(provider), [argv]);
         }
-        assert!(still_running.is_empty(), "Providers Cancel received DiscardRequired and kept these synthetic login terminals running: {still_running:?}");
     })
     .await
     .expect("local native setup terminals deadline");
@@ -712,7 +763,7 @@ async fn one_runtime_roster_change_removes_the_launch_choice_and_labels_the_prov
             setup_action(installed, Some(workspace.setup(provider))),
             Some((AgentSetupAction::Install, "Install"))
         );
-        assert!(screen.setup.is_none() && screen.starting.is_none());
+        assert!(!screen.setup_opening && screen.starting.is_none());
         assert!(workspace.launches(provider).is_empty());
     })
     .await
@@ -729,11 +780,10 @@ async fn the_native_setup_view_keeps_the_failed_login_terminal_available_for_ins
         workspace.wait_until_running(&panel).await;
         workspace.wait_for_launch(provider).await;
         fs::write(workspace.workspace.join("codex.fail"), b"").unwrap();
-        // The exit record and the session's end arrive separately, in either
-        // order; the view settles once it has both.
-        while workspace.terminals.panes()[&panel].exit.is_none()
-            || workspace.owner.screen().setup.is_some()
-        {
+        let failed = workspace
+            .run_once(provider, |run| run.status == AgentSetupStatus::Failed)
+            .await;
+        while workspace.terminals.panes()[&panel].exit.is_none() {
             workspace.step().await;
         }
         let terminal = &workspace.terminals.panes()[&panel];
@@ -741,13 +791,13 @@ async fn the_native_setup_view_keeps_the_failed_login_terminal_available_for_ins
         assert!(terminal.session.terminal.is_some());
         assert_eq!(terminal.exit.unwrap().code, Some(23));
         assert_eq!(workspace.launches(provider), ["login --device-auth"]);
-        let screen = workspace.owner.screen();
-        let failed = screen.setup_failed.as_ref();
         assert_eq!(
-            failed.map(|failed| (failed.provider, failed.action, &failed.panel)),
-            Some((provider, AgentSetupAction::SignIn, &panel)),
-            "native Providers dropped the failed setup operation although its exact terminal remains available",
+            (failed.action, failed.panel.as_ref()),
+            (AgentSetupAction::SignIn, Some(&panel)),
+            "the failed setup lost its terminal, which is still there",
         );
+        let (_, line) = shown_setup(std::slice::from_ref(&failed), provider).unwrap();
+        assert!(line.contains("exited without completing"), "{line}");
     })
     .await
     .expect("failed native sign-in terminal details deadline");
@@ -763,60 +813,16 @@ async fn a_closed_failed_setup_terminal_is_no_longer_a_navigation_target() {
         workspace.wait_until_running(&panel).await;
         workspace.wait_for_launch(provider).await;
         fs::write(workspace.workspace.join("codex.fail"), b"").unwrap();
-        // Observe the completed session and its exit record before asking the
-        // Providers owner to process the failed operation.
-        while !workspace.terminals.panes().get(&panel).is_some_and(|pane| {
-            pane.session.state == SessionState::Exited
-                && pane.exit.is_some_and(|exit| exit.code == Some(23))
-        }) {
-            workspace.step_runtime().await;
-        }
-        let notice =
-            workspace
-                .owner
-                .reconcile(Some(&mut workspace.client), &workspace.terminals);
-        assert!(notice.is_none());
-        let failed = workspace.owner.screen().setup_failed.clone().unwrap();
-        assert_eq!(
-            (failed.provider, failed.action, &failed.panel),
-            (provider, AgentSetupAction::SignIn, &panel)
-        );
+        let failed = workspace
+            .run_once(provider, |run| run.status == AgentSetupStatus::Failed)
+            .await;
+        assert_eq!(failed.panel.as_ref(), Some(&panel));
 
-        workspace
-            .client
-            .submit(cate_model::Batch {
-                operations: vec![cate_model::Operation::RemovePanel { id: panel.clone() }],
-                discard: [(panel.clone(), cate_model::Discard::Anything)].into(),
-            })
-            .unwrap();
-        while workspace
-            .client
-            .session()
-            .core()
-            .projection()
-            .unwrap()
-            .confirmed()
-            .document
-            .panels
-            .contains_key(&panel)
-        {
-            workspace.step().await;
-        }
-        workspace.wanted.retain(|demanded| demanded != &panel);
-        while workspace.terminals.panes().contains_key(&panel) {
-            workspace.step().await;
-        }
-        let screen = workspace.owner.screen();
-        let open_target = screen
-            .setup
-            .as_ref()
-            .filter(|run| run.provider == provider)
-            .or_else(|| screen.setup_failed.as_ref().filter(|run| run.provider == provider))
-            .map(|run| &run.panel);
+        workspace.remove(&panel).await;
         assert_eq!(
-            open_target,
+            workspace.run_of(provider).await.unwrap().panel,
             None,
-            "Open setup terminal still targets a panel removed from the workspace and terminal catalog"
+            "Open setup terminal still targets a panel removed from the workspace"
         );
     })
     .await
@@ -872,43 +878,15 @@ async fn closing_a_running_setup_terminal_restores_the_original_provider_action(
         workspace.wait_until_running(&panel).await;
         workspace.wait_for_launch(provider).await;
         assert_eq!(
-            workspace
-                .owner
-                .screen()
-                .setup
-                .as_ref()
-                .map(|setup| &setup.panel),
+            workspace.run_of(provider).await.unwrap().panel.as_ref(),
             Some(&panel)
         );
 
-        workspace
-            .client
-            .submit(cate_model::Batch {
-                operations: vec![cate_model::Operation::RemovePanel { id: panel.clone() }],
-                discard: [(panel.clone(), cate_model::Discard::Anything)].into(),
-            })
-            .unwrap();
-        while workspace
-            .client
-            .session()
-            .core()
-            .projection()
-            .unwrap()
-            .confirmed()
-            .document
-            .panels
-            .contains_key(&panel)
-        {
-            workspace.step().await;
-        }
-        workspace.wanted.retain(|demanded| demanded != &panel);
-        workspace.step().await;
-        workspace.wait_for_setup_to_clear().await;
-        assert!(!workspace.terminals.panes().contains_key(&panel));
-
-        let screen = workspace.owner.screen();
-        assert!(screen.setup_watched);
-        assert!(screen.setup.is_none() && screen.setup_failed.is_none());
+        workspace.remove(&panel).await;
+        let run = workspace.run_of(provider).await.unwrap();
+        assert_eq!((run.status, run.panel), (AgentSetupStatus::Failed, None));
+        assert!(workspace.owner.screen().setup_watched);
+        assert!(!workspace.owner.screen().setup_opening);
         assert_eq!(
             setup_action(Some(true), Some(workspace.setup(provider))),
             initial_action

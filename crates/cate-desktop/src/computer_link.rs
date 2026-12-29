@@ -2,8 +2,8 @@
 //! other: its settings, devices and network access, agent CLIs and GitHub
 //! account. These are the computer's, so no workspace is involved.
 //!
-//! Two connections, so that a slow question (GitHub, the agent CLIs) holds
-//! back no setting.
+//! Connections apart, so that a slow question (GitHub) holds back no setting
+//! and a watch of the agent CLIs holds back nothing.
 use crate::{
     ComputerList, DirectAccessCommand, DirectAccessResponse,
     document_session::DirectAccessRequests, this_machine::MachineControl,
@@ -12,7 +12,10 @@ use cate_model::EpochId;
 use cate_protocol::{
     Message, RpcError, RpcErrorCode, RpcMethod,
     github_rpc::{self, GitHubConnection, GitHubLoginOperation, GitHubLoginState},
-    runtime_rpc::{self as rpc, MachineSettingChange, MachineSettingsCursor, MachineSettingsFeed},
+    runtime_rpc::{
+        self as rpc, AgentSetupRun, MachineSettingChange, MachineSettingsCursor,
+        MachineSettingsFeed,
+    },
     terminal_rpc::AgentSetup,
 };
 use std::{
@@ -35,7 +38,8 @@ enum Answer {
     Access(u64, u64, cate_protocol::Reply),
     Connection(Result<GitHubConnection, RpcErrorCode>),
     Login(Result<GitHubLoginState, RpcErrorCode>),
-    Agents(Option<Vec<AgentSetup>>),
+    Agents(Option<rpc::ComputerAgents>),
+    SetupCancelled(Option<rpc::ComputerAgents>),
 }
 
 pub struct ComputerLink {
@@ -44,6 +48,7 @@ pub struct ComputerLink {
     id: u64,
     quick: Lane,
     slow: Lane,
+    watch: Lane,
     answered: mpsc::UnboundedSender<Answer>,
     answers: mpsc::UnboundedReceiver<Answer>,
     epoch: Option<EpochId>,
@@ -58,7 +63,8 @@ pub struct ComputerLink {
     login: Option<Result<GitHubLoginState, RpcErrorCode>>,
     login_asked: bool,
     agents_asked: bool,
-    agents: Option<Vec<AgentSetup>>,
+    /// The newest answer about the agent CLIs.
+    agents: Option<rpc::ComputerAgents>,
 }
 
 fn unreachable_computer() -> RpcError {
@@ -119,6 +125,7 @@ impl ComputerLink {
             id: NEXT.fetch_add(1, Ordering::Relaxed),
             quick: Lane::default(),
             slow: Lane::default(),
+            watch: Lane::default(),
             answered,
             answers,
             epoch: None,
@@ -146,11 +153,10 @@ impl ComputerLink {
         self.epoch.as_ref().map(|epoch| (self.id, epoch))
     }
 
-    fn spawn<F>(&self, slow: bool, work: impl FnOnce(ComputerList, String, Lane) -> F)
+    fn spawn<F>(&self, lane: &Lane, work: impl FnOnce(ComputerList, String, Lane) -> F)
     where
         F: Future<Output = Answer> + Send + 'static,
     {
-        let lane = if slow { &self.slow } else { &self.quick };
         let work = work(self.computers.clone(), self.key.clone(), Arc::clone(lane));
         let answered = self.answered.clone();
         tokio::spawn(async move {
@@ -165,7 +171,7 @@ impl ComputerLink {
             return;
         }
         self.asking_epoch = true;
-        self.spawn(false, |computers, key, lane| async move {
+        self.spawn(&self.quick, |computers, key, lane| async move {
             let network = ask::<rpc::DirectNetwork>(&computers, &key, &lane, &()).await;
             Answer::Epoch(network.ok().map(|network| network.epoch))
         });
@@ -202,8 +208,19 @@ impl ComputerLink {
             }
             Answer::Agents(agents) => {
                 self.agents_asked = false;
+                match agents {
+                    Some(agents) => self.keep_agents(agents),
+                    // Asked from the start again, also of another daemon.
+                    None => {
+                        if let Some(last) = &mut self.agents {
+                            last.revision = u64::MAX;
+                        }
+                    }
+                }
+            }
+            Answer::SetupCancelled(agents) => {
                 if let Some(agents) = agents {
-                    self.agents = Some(agents);
+                    self.keep_agents(agents);
                 }
             }
         }
@@ -216,7 +233,7 @@ impl ComputerLink {
         self.settings_asked = true;
         let generation = self.settings_generation;
         let wait = after.map(|_| REREAD);
-        self.spawn(false, move |computers, key, lane| async move {
+        self.spawn(&self.quick, move |computers, key, lane| async move {
             if let Some(wait) = wait {
                 tokio::time::sleep(wait).await;
             }
@@ -233,7 +250,7 @@ impl ComputerLink {
         self.settings_asked = true;
         let generation = self.settings_generation;
         let change = change.clone();
-        self.spawn(false, move |computers, key, lane| async move {
+        self.spawn(&self.quick, move |computers, key, lane| async move {
             let reply = ask::<rpc::SetMachineSetting>(&computers, &key, &lane, &change).await;
             Answer::Settings(generation, reply, false)
         });
@@ -258,7 +275,7 @@ impl ComputerLink {
             return false;
         };
         let generation = self.access_generation;
-        self.spawn(false, move |computers, key, lane| async move {
+        self.spawn(&self.quick, move |computers, key, lane| async move {
             let mut lane = lane.lock().await;
             let mut reply = None;
             if let Some(machine) = connected(&computers, &key, &mut lane).await {
@@ -291,7 +308,7 @@ impl ComputerLink {
             return false;
         }
         self.connection_asked = true;
-        self.spawn(true, |computers, key, lane| async move {
+        self.spawn(&self.slow, |computers, key, lane| async move {
             let answer = ask::<github_rpc::Connection>(&computers, &key, &lane, &()).await;
             Answer::Connection(answer.map_err(|error| error.code))
         });
@@ -311,7 +328,7 @@ impl ComputerLink {
             return false;
         }
         self.login_asked = true;
-        self.spawn(false, move |computers, key, lane| async move {
+        self.spawn(&self.quick, move |computers, key, lane| async move {
             let request = github_rpc::GitHubLoginRequest { operation };
             let answer = ask::<github_rpc::Login>(&computers, &key, &lane, &request).await;
             Answer::Login(answer.map_err(|error| error.code))
@@ -323,21 +340,96 @@ impl ComputerLink {
         self.login.take()
     }
 
-    /// Asks for the agent CLIs unless that question is still out.
+    fn keep_agents(&mut self, mut agents: rpc::ComputerAgents) {
+        if let Some(last) = &self.agents
+            && last.epoch == agents.epoch
+            && last.revision != u64::MAX
+            && last.revision > agents.revision
+        {
+            return;
+        }
+        // The CLIs stay shown while the computer inspects them again.
+        if agents.agents.is_none() {
+            agents.agents = self.agents.take().and_then(|last| last.agents);
+        }
+        self.agents = Some(agents);
+    }
+
+    /// Asks for the agent CLIs unless that question is still out: at first as
+    /// they are, then for the next change.
     pub fn request_agents(&mut self) {
         if self.agents_asked {
             return;
         }
         self.agents_asked = true;
-        self.spawn(true, |computers, key, lane| async move {
-            let query = rpc::ComputerAgentsQuery { refresh: false };
-            let answer = ask::<rpc::ComputerAgentsState>(&computers, &key, &lane, &query).await;
-            Answer::Agents(answer.ok().and_then(|answer| answer.agents))
+        let cursor = self
+            .agents
+            .as_ref()
+            .filter(|last| last.revision != u64::MAX)
+            .map(|last| rpc::ComputerCursor {
+                epoch: last.epoch.clone(),
+                revision: last.revision,
+            });
+        self.spawn(&self.watch, |computers, key, lane| async move {
+            let answer = match cursor {
+                Some(cursor) => {
+                    ask::<rpc::PollComputerAgents>(&computers, &key, &lane, &cursor).await
+                }
+                None => {
+                    let query = rpc::ComputerAgentsQuery { refresh: false };
+                    ask::<rpc::ComputerAgentsState>(&computers, &key, &lane, &query).await
+                }
+            };
+            Answer::Agents(answer.ok())
         });
     }
 
     /// The agent CLIs as the computer last said; None until it did.
     pub fn agents(&self) -> Option<&Vec<AgentSetup>> {
-        self.agents.as_ref()
+        self.agents.as_ref()?.agents.as_ref()
     }
+
+    /// The installs and sign-ins the computer runs or ran last.
+    pub fn agent_setups(&self) -> &[AgentSetupRun] {
+        self.agents.as_ref().map_or(&[], |agents| &agents.setups)
+    }
+
+    /// Cancels the install or sign-in `id`.
+    pub fn cancel_agent_setup(&mut self, id: u64) {
+        let Some(epoch) = self.agents.as_ref().map(|agents| agents.epoch.clone()) else {
+            return;
+        };
+        let request = rpc::CancelAgentSetupRequest { epoch, id };
+        self.spawn(&self.quick, |computers, key, lane| async move {
+            let answer = ask::<rpc::CancelAgentSetup>(&computers, &key, &lane, &request).await;
+            Answer::SetupCancelled(answer.ok())
+        });
+    }
+}
+
+/// Toggles keep awake of the computer `key` (the shortcut while no workspace
+/// shows): a request of a person ends, else it stays awake until Cate stops.
+/// Returns what holds then.
+pub async fn toggle_keep_awake(
+    computers: ComputerList,
+    key: String,
+) -> Result<rpc::KeepAwake, RpcError> {
+    let _launching = computers.hold(&key).await;
+    let lane = Lane::default();
+    let mut power = ask::<rpc::PowerStatus>(&computers, &key, &lane, &()).await?;
+    if power.supported {
+        let change = rpc::PowerChange {
+            epoch: power.epoch,
+            expected_revision: power.revision,
+            mode: match power.mode {
+                rpc::KeepAwake::Off => rpc::KeepAwake::UntilStopped,
+                _ => rpc::KeepAwake::Off,
+            },
+        };
+        power = ask::<rpc::SetKeepAwake>(&computers, &key, &lane, &change).await?;
+    }
+    if let Some(machine) = lane.lock().await.take() {
+        machine.leave().await;
+    }
+    Ok(power.mode)
 }

@@ -173,26 +173,91 @@ impl TerminalSessions {
         }
     }
 
-    /// An install or a sign-in that ended changed the computer's CLIs.
-    pub(crate) fn note_ended_setups(
-        &self,
-        asked: Option<&crate::computer_agents::ComputerAgentsOwner>,
-    ) -> Result<(), TerminalSessionError> {
-        for session in self.snapshot()? {
-            if session.state != TerminalSessionState::Exited {
+    /// Records the installs and sign-ins of this workspace whose command
+    /// ended. Fails while the runtime is too busy to say.
+    pub(crate) fn settle_setups(&self) -> Result<(), TerminalSessionError> {
+        use crate::computer_agents::SETUP_EXITED;
+        use cate_protocol::runtime_rpc::AgentSetupStatus;
+        let state = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        let trust = ready(&state)?;
+        let Some(computer) = &state.setups else {
+            return Ok(());
+        };
+        for (id, session) in computer.running_setups(&trust.workspace_root().to_string_lossy()) {
+            let Some(process) = state
+                .sessions
+                .get(&session.panel)
+                .filter(|slot| slot.id == session)
+                .and_then(
+                    |slot| match &*slot.status.lock().unwrap_or_else(|p| p.into_inner()) {
+                        Status::Resource(process) => Some(process.id()),
+                        _ => None,
+                    },
+                )
+            else {
+                continue;
+            };
+            let busy = |_| TerminalSessionError::Busy;
+            if trust.cached_terminal_finished(process).map_err(busy)? != Some(true) {
                 continue;
             }
-            let state = self.0.lock().unwrap_or_else(|p| p.into_inner());
-            if let Some(computer) = asked.or(state.computer.as_ref())
-                && let Some(slot) = state.sessions.get(&session.id.panel)
-                && slot.id == session.id
-                && slot.setup.load(Ordering::Acquire)
-                && !slot.setup_ended.swap(true, Ordering::AcqRel)
-            {
-                computer.invalidate();
+            let exit = trust
+                .cached_process_status(process)
+                .map_err(busy)?
+                .and_then(|status| status.exit)
+                .ok_or(TerminalSessionError::Busy)?;
+            if exit.success() {
+                computer.finish_setup(id, AgentSetupStatus::Completed, None);
+            } else {
+                computer.finish_setup(id, AgentSetupStatus::Failed, Some(SETUP_EXITED));
             }
         }
         Ok(())
+    }
+
+    /// Waits for a setup to end, and stops its command when it was cancelled.
+    pub(super) async fn follow_setup(
+        self,
+        session: TerminalSessionId,
+        mut cancel: tokio::sync::watch::Receiver<bool>,
+        mut exits: tokio::sync::watch::Receiver<(usize, u64)>,
+    ) {
+        loop {
+            exits.borrow_and_update();
+            let busy = matches!(self.settle_setups(), Err(TerminalSessionError::Busy));
+            tokio::select! {
+                // It changes once, when the setup is cancelled, and closes
+                // when the setup ended.
+                _ = cancel.changed() => break,
+                changed = exits.changed() => if changed.is_err() { break; },
+                () = tokio::time::sleep(RETRY), if busy => {}
+            }
+        }
+        if *cancel.borrow() {
+            self.stop_setup(&session).await;
+        }
+    }
+
+    /// Ends the command of a cancelled setup without asking.
+    async fn stop_setup(&self, session: &TerminalSessionId) {
+        let deadline = Instant::now() + WAIT;
+        while Instant::now() < deadline {
+            let Ok(sessions) = self.snapshot() else {
+                return;
+            };
+            let Some(current) = sessions.into_iter().find(|entry| &entry.id == session) else {
+                return;
+            };
+            let request = rpc::StopRequest {
+                session: current.id,
+                operation: current.stop_operation + 1,
+                discard: true,
+            };
+            if !matches!(self.stop(request), Err(TerminalSessionError::Busy)) {
+                return;
+            }
+            tokio::time::sleep(RETRY).await;
+        }
     }
 
     /// Fails while the runtime is busy with something else.
@@ -208,7 +273,7 @@ impl TerminalSessions {
             return Ok(());
         }
         let mut busy = false;
-        self.note_ended_setups(None)?;
+        self.settle_setups()?;
         for session in self.snapshot()? {
             let slot = {
                 let state = self.0.lock().unwrap_or_else(|p| p.into_inner());

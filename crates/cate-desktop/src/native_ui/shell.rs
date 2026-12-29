@@ -474,6 +474,9 @@ impl WorkspacesView {
                     cx.notify();
                 }
                 Entry::Command(ShellCommand::ToggleSidebar) => self.toggle_sidebar(cx),
+                Entry::Command(ShellCommand::ToggleKeepAwake) => {
+                    self.request(Request::Computer(ComputerIntent::ToggleKeepAwake), cx)
+                }
                 Entry::Workspace { workspace, .. } => self.switch_workspace(workspace, cx),
                 _ => {}
             }

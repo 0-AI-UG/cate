@@ -5,14 +5,13 @@ use super::terminal_session::TerminalViews;
 use cate_client::LocalEditId;
 use cate_desktop::LocalReconnectSession;
 use cate_model::{
-    AgentHookMode, AgentProvider, Batch, EpochId, Operation, PanelId, PanelKind, agents_off,
-    with_agent_hook_mode,
+    AgentHookMode, AgentProvider, Batch, Discard, EpochId, Operation, PanelId, PanelKind,
+    agents_off, with_agent_hook_mode,
 };
 use cate_protocol::RpcErrorCode;
 use cate_protocol::agent_rpc::SourceLines;
-use cate_protocol::screen_rpc::ScreenExit;
 use cate_protocol::terminal_rpc::{
-    AgentSetup, AgentSetupAction, LaunchOutcome, SessionId, SessionInfo, SessionState, StopRequest,
+    AgentSetup, AgentSetupAction, LaunchOutcome, SessionId, SessionState,
 };
 use gpui_kit::{Image, ImageFormat};
 use std::sync::{Arc, LazyLock};
@@ -28,78 +27,6 @@ const LAUNCH_RETRY: std::time::Duration = std::time::Duration::from_millis(250);
 const LAUNCH_ABANDON: std::time::Duration = std::time::Duration::from_secs(10);
 const LINES_RETRY: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// An install or sign-in terminal started from Settings › Providers.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct SetupRun {
-    pub provider: AgentProvider,
-    pub action: AgentSetupAction,
-    pub panel: PanelId,
-    /// Its command has run; it is done once it is no longer running.
-    running: bool,
-    /// Cancel stopped it: it ends without failing.
-    cancelled: bool,
-    /// The runtime was asked to stop it.
-    stop_sent: bool,
-}
-
-impl SetupRun {
-    /// Stops the setup's command. While the client is reading its terminals
-    /// it takes no stop: `reconcile_setup` then sends it.
-    fn stop(
-        &mut self,
-        client: &mut LocalReconnectSession,
-        session: &SessionInfo,
-    ) -> Result<(), String> {
-        use cate_client::TerminalConnectionIssue::{Capacity, NotReady};
-        match client.stop_terminal(StopRequest {
-            session: session.id.clone(),
-            operation: session.stop_operation + 1,
-            discard: true,
-        }) {
-            Ok(_) => {
-                self.stop_sent = true;
-                Ok(())
-            }
-            Err(NotReady | Capacity) => Ok(()),
-            Err(_) => Err("The setup could not be cancelled.".into()),
-        }
-    }
-}
-
-/// How far a setup terminal got, from its session (absent: its panel closed).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SetupStep {
-    NotStarted,
-    Running,
-    Done { failed: bool },
-}
-
-fn setup_step(session: Option<&SessionInfo>, exit: Option<ScreenExit>) -> SetupStep {
-    let Some(session) = session else {
-        return SetupStep::Done { failed: false };
-    };
-    match session.state {
-        SessionState::Idle if session.launch_operation == 0 => SetupStep::NotStarted,
-        SessionState::Starting
-        | SessionState::Continuing
-        | SessionState::Running
-        | SessionState::Stopping => SetupStep::Running,
-        // Stopped from its terminal: the user ended it.
-        SessionState::Stopped => SetupStep::Done { failed: false },
-        // Legacy failed a setup whose command exited non-zero; the exit
-        // record may arrive after the session reads Exited.
-        SessionState::Exited => match exit {
-            Some(exit) => SetupStep::Done {
-                failed: exit.code != Some(0),
-            },
-            None => SetupStep::Running,
-        },
-        SessionState::Idle | SessionState::Unsupported | SessionState::Unavailable => {
-            SetupStep::Done { failed: true }
-        }
-    }
-}
-
 /// What the spawn row shows: `None` until the runtime has answered.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct AgentSpawnScreen {
@@ -113,10 +40,8 @@ pub(super) struct AgentSpawnScreen {
     /// How Codex answers permission checks in this workspace, read while
     /// Settings › Providers is open.
     pub approval: Option<cate_protocol::terminal_rpc::AgentApproval>,
-    /// The setup terminal being opened or still running.
-    pub setup: Option<SetupRun>,
-    /// The last setup, when its command failed: its terminal has details.
-    pub setup_failed: Option<SetupRun>,
+    /// A setup terminal is being opened.
+    pub setup_opening: bool,
     /// Settings › Providers is open, so the probes are kept current.
     pub setup_watched: bool,
     /// Lines each agent terminal session changed, from its recorded edits.
@@ -332,9 +257,6 @@ impl AgentSpawn {
         if self.opening.is_some() {
             return Err("Another agent is still starting.".into());
         }
-        if setup.is_some() && self.screen.setup.is_some() {
-            return Err("Another agent setup is still running.".into());
-        }
         let (id, panel, replaced) = match &mut operation {
             Operation::CreatePanel { id, panel, .. } => (id, panel, None),
             Operation::ReplacePanel { id, panel } if setup.is_none() => {
@@ -377,16 +299,8 @@ impl AgentSpawn {
                 discard: Default::default(),
             })
             .map_err(|error| format!("A terminal for {name} could not be created. {error}"))?;
-        if let Some(action) = setup {
-            self.screen.setup_failed = None;
-            self.screen.setup = Some(SetupRun {
-                provider,
-                action,
-                panel: panel.clone(),
-                running: false,
-                cancelled: false,
-                stop_sent: false,
-            });
+        if setup.is_some() {
+            self.screen.setup_opening = true;
         } else {
             self.screen.starting = Some(provider);
         }
@@ -452,7 +366,6 @@ impl AgentSpawn {
             self.retry_lines = None;
             self.screen.setups = None;
             self.screen.approval = None;
-            self.screen.setup_failed = None;
             self.screen.changed_lines.clear();
             if epoch.is_some() {
                 client.request_agent_providers();
@@ -500,7 +413,6 @@ impl AgentSpawn {
             self.refresh_setups = Some(now + SETUP_REFRESH);
         }
         self.reconcile_changed_lines(client, epoch.is_some(), now);
-        self.reconcile_setup(client, terminals);
         let mut notice = None;
         match client.take_agent_hooks() {
             Some(Ok(hooks)) => {
@@ -538,11 +450,23 @@ impl AgentSpawn {
             })
         {
             self.screen.starting = None;
+            self.screen.setup_opening = false;
             if matches!(
                 reply,
                 Ok(ref reply) if matches!(reply.outcome, LaunchOutcome::Started { .. })
             ) {
                 self.launched = Some(opening.panel.clone());
+            } else if matches!(
+                reply,
+                Ok(ref reply) if reply.outcome == LaunchOutcome::Rejected {
+                    reason: cate_protocol::terminal_rpc::LaunchRejection::SetupRunning,
+                }
+            ) {
+                // Another client's runs already: it needs no second terminal.
+                let _ = client.submit(Batch {
+                    discard: [(opening.panel.clone(), Discard::Anything)].into(),
+                    operations: vec![Operation::RemovePanel { id: opening.panel }],
+                });
             } else {
                 let name = opening.provider.definition().display_name;
                 let hooks_off = matches!(
@@ -559,7 +483,6 @@ impl AgentSpawn {
                     Some(AgentSetupAction::SignIn) => format!("{name} sign-in could not start."),
                     None => format!("{name} could not be started."),
                 });
-                self.screen.setup = None;
             }
         }
         let Some(opening) = self.opening.as_mut() else {
@@ -643,110 +566,11 @@ impl AgentSpawn {
         }
     }
 
-    /// A setup terminal is done once its command no longer runs (or its
-    /// panel closed): probe the CLIs again, an install may add one.
-    fn reconcile_setup(&mut self, client: &mut LocalReconnectSession, terminals: &TerminalViews) {
-        // A failed setup's terminal stays its Open target until it closes.
-        if let Some(failed) = &self.screen.setup_failed
-            && client
-                .session()
-                .core()
-                .projection()
-                .is_some_and(|projection| {
-                    !projection
-                        .confirmed()
-                        .document
-                        .panels
-                        .contains_key(&failed.panel)
-                })
-        {
-            self.screen.setup_failed = None;
-        }
-        let Some(setup) = self.screen.setup.as_mut() else {
-            return;
-        };
-        if self
-            .opening
-            .as_ref()
-            .is_some_and(|opening| opening.panel == setup.panel)
-        {
-            return;
-        }
-        let pane = terminals.panes().get(&setup.panel);
-        let exit = pane.and_then(|pane| pane.resource()).and_then(|resource| {
-            let catalog = client.session().terminals().catalog()?;
-            (catalog.epoch == resource.session.epoch).then_some(())?;
-            catalog
-                .terminals
-                .iter()
-                .find(|entry| entry.cursor.terminal == resource.terminal)?
-                .exit
-        });
-        match setup_step(pane.map(|pane| &pane.session), exit) {
-            SetupStep::NotStarted => return,
-            SetupStep::Running => {
-                setup.running = true;
-                // Cancel came while the client could not send a stop.
-                if setup.cancelled
-                    && !setup.stop_sent
-                    && let Some(pane) = pane
-                {
-                    let _ = setup.stop(client, &pane.session);
-                }
-                return;
-            }
-            SetupStep::Done { failed } => {
-                let run = self.screen.setup.take().expect("setup run");
-                if failed && !run.cancelled {
-                    self.screen.setup_failed = Some(run);
-                }
-            }
-        }
-        self.refresh(client);
-    }
-
-    /// Cancel kills the setup terminal's command without asking (legacy
-    /// setupCancel); one that has not launched yet is dropped.
-    pub fn cancel_setup(
-        &mut self,
-        client: &mut LocalReconnectSession,
-        terminals: &TerminalViews,
-    ) -> Result<(), String> {
-        let Some(setup) = self.screen.setup.as_mut() else {
-            return Ok(());
-        };
-        setup.cancelled = true;
-        let session = terminals
-            .panes()
-            .get(&setup.panel)
-            .map(|pane| pane.session.clone())
-            .filter(|session| {
-                matches!(
-                    session.state,
-                    SessionState::Starting
-                        | SessionState::Continuing
-                        | SessionState::Running
-                        | SessionState::Stopping
-                )
-            });
-        let Some(session) = session else {
-            if self
-                .opening
-                .as_ref()
-                .is_some_and(|opening| opening.panel == setup.panel && !opening.launched)
-            {
-                self.forget();
-            }
-            return Ok(());
-        };
-        setup.stop(client, &session)
-    }
-
     fn forget(&mut self) {
         self.opening = None;
         self.launched = None;
         self.screen.starting = None;
-        self.screen.setup = None;
+        self.screen.setup_opening = false;
     }
 }
 
@@ -791,61 +615,6 @@ mod tests {
                 "{provider:?}"
             );
         }
-    }
-
-    #[test]
-    fn a_setup_terminal_is_done_when_stopped_exited_or_closed_and_fails_on_a_bad_exit() {
-        let session = |state, launch_operation| SessionInfo {
-            id: cate_protocol::terminal_rpc::SessionId {
-                epoch: EpochId::new("fixture-epoch").unwrap(),
-                panel: PanelId::new("setup").unwrap(),
-                generation: 1,
-            },
-            state,
-            terminal: None,
-            launch_operation,
-            stop_operation: 0,
-            continue_operation: 0,
-            can_continue: false,
-            can_resume_agent: false,
-        };
-        let exit = |code| {
-            Some(ScreenExit {
-                code: Some(code),
-                signal: None,
-            })
-        };
-        assert_eq!(
-            setup_step(Some(&session(SessionState::Idle, 0)), None),
-            SetupStep::NotStarted
-        );
-        assert_eq!(
-            setup_step(Some(&session(SessionState::Running, 1)), None),
-            SetupStep::Running
-        );
-        // Stopped before the row ever saw it running: done, not stuck.
-        assert_eq!(
-            setup_step(Some(&session(SessionState::Stopped, 1)), None),
-            SetupStep::Done { failed: false }
-        );
-        assert_eq!(
-            setup_step(Some(&session(SessionState::Exited, 1)), exit(0)),
-            SetupStep::Done { failed: false }
-        );
-        assert_eq!(
-            setup_step(Some(&session(SessionState::Exited, 1)), exit(1)),
-            SetupStep::Done { failed: true }
-        );
-        // The exit record is still on its way.
-        assert_eq!(
-            setup_step(Some(&session(SessionState::Exited, 1)), None),
-            SetupStep::Running
-        );
-        assert_eq!(
-            setup_step(Some(&session(SessionState::Idle, 1)), None),
-            SetupStep::Done { failed: true }
-        );
-        assert_eq!(setup_step(None, None), SetupStep::Done { failed: false });
     }
 
     #[test]

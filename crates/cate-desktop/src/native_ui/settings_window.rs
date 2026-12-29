@@ -494,7 +494,13 @@ impl WorkspacesView {
         div()
             .flex()
             .flex_col()
-            .child(agent_settings::render(&agents, folder, cx))
+            .child(agent_settings::render(
+                &agents,
+                &screen.key,
+                &screen.setups,
+                folder,
+                cx,
+            ))
             .child(cli_settings::render(&screen.settings, cx))
             .into_any_element()
     }

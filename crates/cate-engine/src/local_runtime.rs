@@ -308,13 +308,11 @@ impl LocalRuntime {
         if let Some(rates) = self.workspace.computer.model_rates() {
             self.trust().share_model_rates(rates);
         }
-        if let Some(terminals) = self
-            .workspace
-            .terminals
-            .as_ref()
-            .filter(|_| self.workspace.computer_hosted)
-        {
-            terminals.0.use_computer(self.workspace.computer.clone());
+        if let Some(terminals) = &self.workspace.terminals {
+            terminals.0.record_setups(self.workspace.computer.clone());
+            if self.workspace.computer_hosted {
+                terminals.0.use_computer(self.workspace.computer.clone());
+            }
         }
     }
 

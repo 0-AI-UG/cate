@@ -55,6 +55,7 @@ use cate_protocol::{
     file_rpc::{FileHandoff, FilePath},
     presence_rpc::{Attention, PresenceEntry},
     repository_rpc::ExternalFileRequest,
+    runtime_rpc::PowerSnapshot,
     runtime_rpc::UpdateOutcome,
     terminal_rpc::LaunchPalette,
 };
@@ -625,10 +626,6 @@ pub(super) enum Request {
     WatchAgentSetup {
         folder: DesktopWorkspace,
         watched: bool,
-    },
-    /// Settings › Providers Cancel: stop the running setup terminal.
-    CancelAgentSetup {
-        folder: DesktopWorkspace,
     },
     TerminalInput {
         panel: cate_model::PanelId,
@@ -1249,6 +1246,9 @@ struct DriveState<'a> {
     next_open: Option<NextOpen>,
     /// The workspace opens by itself: what shows stays until that changes it.
     quiet: bool,
+    /// Keep awake as each computer last said, by computer, for the next
+    /// workspace shown of it.
+    power_known: BTreeMap<String, Arc<PowerSnapshot>>,
     /// The app theme's terminal colors for new shells.
     terminal_palette: Option<watch::Receiver<LaunchPalette>>,
 }
@@ -1490,6 +1490,7 @@ impl Owner {
             handoff: None,
             next_open: None,
             quiet: false,
+            power_known: BTreeMap::new(),
             terminal_palette,
         };
         let mut stopped_workspace: Option<StoppedWorkspace> = None;
@@ -2323,6 +2324,7 @@ impl Owner {
             handoff,
             next_open,
             quiet: _,
+            power_known,
             terminal_palette,
         } = state;
         let folder = connection.location();
@@ -2364,8 +2366,9 @@ impl Owner {
         let mut opened_browser_tabs = browser_tabs::BrowserOpenFocus::default();
         let mut published_browser = Arc::<BrowserData>::default();
         let mut browser_pages = browser_page::BrowserPages::default();
-        let mut power = WorkspacePower::default();
-        let mut published_power = Arc::new(PowerScreen::default());
+        let computer_key = folder.computer_key();
+        let mut power = WorkspacePower::knowing(power_known.get(&computer_key).cloned());
+        let mut published_power = Arc::new(power.screen().clone());
         let mut machine = ShownMachine::default();
         let mut workspace_settings = WorkspaceSettingsOwner::default();
         let mut published_workspace_settings = Arc::new(WorkspaceSettingsScreen::default());
@@ -2559,6 +2562,10 @@ impl Owner {
             }
             repository.reconcile(connection.client());
             power.reconcile(connection.client_mut());
+            match power.screen().known() {
+                Some(known) => power_known.insert(computer_key.clone(), Arc::clone(known)),
+                None => power_known.remove(&computer_key),
+            };
             workspace_settings.reconcile(
                 connection
                     .client_mut()
@@ -3389,11 +3396,6 @@ impl Owner {
                     watched,
                 }) if requested == folder => {
                     agent_spawn.watch_setup(connection.client_mut(), watched);
-                }
-                Some(Request::CancelAgentSetup { folder: requested }) if requested == folder => {
-                    if let Some(client) = connection.client_mut() {
-                        notice = agent_spawn.cancel_setup(client, &terminals).err();
-                    }
                 }
                 Some(Request::Review {
                     folder: requested,
