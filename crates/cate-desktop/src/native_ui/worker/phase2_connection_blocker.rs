@@ -135,30 +135,28 @@ async fn recovered_workspace(with_draft: bool) {
             let listed_path = {
                 let ready = snapshots
                     .wait_for(|state| {
-                        matches!(files_panel_test::panel_files(&state.screen, &panel),
-                        Some(FilesScreen::Browse(browse))
+                        matches!(files_panel_test::listing(&state.screen, &panel),
+                        Some(browse)
                             if browse.page.as_ref().is_some_and(|page| {
                                 page.entries.iter().any(|entry| entry.name == name)
                             }))
                     })
                     .await
                     .unwrap();
-                let Some(FilesScreen::Browse(browse)) =
-                    files_panel_test::panel_files(&ready.screen, &panel)
-                else {
+                let Some(browse) = files_panel_test::listing(&ready.screen, &panel) else {
                     unreachable!();
                 };
                 browse.directory.join_name(&name).unwrap()
             };
             eprintln!("Recovery fixture: opening the listed path {listed_path:?}");
-            requests
-                .send(Request::CanvasFiles {
-                    folder: folder.clone(),
-                    panel: panel.clone(),
-                    intent: FilesIntent::Action(FilesAction::OpenFile(listed_path)),
-                })
-                .await
-                .unwrap();
+            files_panel_test::open_in_panel(
+                &requests,
+                &mut snapshots,
+                &folder,
+                &panel,
+                listed_path,
+            )
+            .await;
             let (editor, basis) = {
                 let ready = snapshots
                     .wait_for(|state| {

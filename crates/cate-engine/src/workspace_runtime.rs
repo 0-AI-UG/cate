@@ -464,6 +464,11 @@ impl Drivers {
             () = trust.drive_agent_captions(document.clone()) => {},
             () = trust.drive_pending_context(document.clone()) => {},
             () = trust.drive_connected_editors(document.clone(), text_buffers.clone()) => {},
+            () = crate::editor_drafts::drive(
+                trust.workspace_root().to_owned(),
+                document.clone(),
+                text_buffers.clone(),
+            ) => {},
             () = trust.drive_edit_captures(sessions.clone(), document.clone()) => {},
             () = async {
                 match &sessions {

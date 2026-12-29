@@ -265,6 +265,7 @@ fn the_footer_shares_this_computer_and_a_row_says_that_it_lost_its_runtime() {
     app.click_row(&project);
     app.wait_open(&project);
     assert!(app.find("AXButton", "Share this workspace").is_none());
+    app.picture("footer-off.png");
     app.click("AXButton", "Share this computer");
     app.wait_open(&project);
     app.wait_element("AXWindow", "Share this computer");

@@ -28,6 +28,7 @@ fn matches_stand_under_their_file_and_are_dismissed_alone_or_with_it() {
     ];
     let mut app = App::start("files-matches", &files, None);
     app.click("AXButton", "Files");
+    app.wait_draft();
     app.search("needle");
     app.wait_element("AXGroup", "one.txt, 2 matches");
     app.wait_element("AXGroup", "two.txt, 1 match");
@@ -66,7 +67,8 @@ fn matches_stand_under_their_file_and_are_dismissed_alone_or_with_it() {
     app.wait_file(files[1].1);
     app.wait_active("AXTextArea", "File contents");
     app.text("typed ");
-    app.wait_file("\n\nsome typed needle\n");
+    // As beside any file, the panel shows the match's line.
+    app.wait_file("\n\ntyped some needle\n");
 }
 
 /// Each terminal says where it started and keeps what is pasted.
@@ -85,6 +87,7 @@ fn files_open_on_the_canvas_and_paste_their_paths_into_a_terminal() {
     let home = app.fixture.root().join("home");
     app.key("c");
     app.click("AXButton", "Add Files Panel");
+    app.wait_element("AXButton", "Save As\u{2026}");
     app.wait_element("AXButton", "a.txt");
 
     app.choose_in_tree("Open in Integrated Terminal");
@@ -129,6 +132,7 @@ fn one_or_several_files_open_in_panels_of_their_own_on_the_canvas() {
     let mut app = App::start("files-side-by-side", &files, None);
     app.key("c");
     app.click("AXButton", "Add Files Panel");
+    app.wait_draft();
     app.choose("c.txt", "Open on Canvas");
     app.wait_element("AXButton", "Create new files at position 1");
     app.key("enter");

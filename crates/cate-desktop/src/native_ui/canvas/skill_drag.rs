@@ -244,6 +244,10 @@ impl WorkspaceCanvas {
         };
         cx.notify();
         if !drag.moved {
+            // A skill on the canvas, not one in a menu.
+            if drag.from.is_some() {
+                self.item_click_ends_placement(cx);
+            }
             return;
         }
         // The release is no click on what is there.

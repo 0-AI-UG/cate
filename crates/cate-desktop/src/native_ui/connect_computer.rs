@@ -12,6 +12,7 @@ use super::{
         ui_px,
     },
     worker::Request,
+    workspace_picker::list_hints,
 };
 use cate_transport::machine::SshTarget;
 use gpui_kit::{
@@ -327,6 +328,7 @@ impl WorkspacesView {
             |view, _| view.connect = None,
             cx.listener(Self::connect_key),
             list.into_any_element(),
+            list_hints(enabled.iter().filter(|on| **on).count(), !typing),
             cx,
         ))
     }

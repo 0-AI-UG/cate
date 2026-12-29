@@ -2,20 +2,20 @@
 
 use crate::{
     DocumentHandle, TextBufferError, TextBuffers, panels::buffer_path, repository::error,
-    workspace::native_path,
+    repository::worktrees::start::ignore_cate_folder,
 };
-use cate_model::{Panel, PanelKind};
+use cate_foundation::ConfinedFileWriter;
+use cate_model::{DRAFT_FOLDER, Panel, PanelKind, WorktreeStatus, is_editor_draft};
 use cate_protocol::{
     DocumentCommandError, RpcError, RpcErrorCode,
     file_rpc::FilePath,
     repository_rpc::{MoveEditorOutcome, MoveEditorRequest},
 };
 use std::{
+    io,
     path::{Path, PathBuf},
     time::Duration,
 };
-
-const DRAFTS: &str = ".cate/tmp";
 
 /// Show the Editor's file in the target checkout. A file that is missing there
 /// becomes a draft that carries the text.
@@ -47,7 +47,7 @@ pub(crate) async fn switch(
     if let Some(file) = before.editor_file_path() {
         let target = place(&after)
             .ok_or_else(|| gone("This worktree is outside the workspace or no longer exists"))?;
-        let draft = native_path(file).is_ok_and(|file| is_draft(&file));
+        let draft = is_editor_draft(&file);
         if let Some(source) = place(&before) {
             let shown_elsewhere =
                 snapshot.document.panels.iter().any(|(id, panel)| {
@@ -80,21 +80,6 @@ pub(crate) async fn switch(
     }
 }
 
-/// `.cate/tmp/<id>.md`, the name every Editor draft has.
-fn is_draft(file: &Path) -> bool {
-    file.parent() == Some(Path::new(DRAFTS))
-        && file.extension().is_some_and(|extension| extension == "md")
-        && file
-            .file_stem()
-            .and_then(|id| id.to_str())
-            .is_some_and(|id| {
-                id.len() == 36
-                    && id
-                        .bytes()
-                        .all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
-            })
-}
-
 /// The text of `source` with its unsaved edits, or none when the file is
 /// missing or is not editable text, such as an image.
 async fn text(texts: &TextBuffers, source: &Path) -> Result<Option<String>, RpcError> {
@@ -120,16 +105,53 @@ pub(crate) async fn write_draft(
     text: String,
 ) -> Result<serde_json::Value, RpcError> {
     let failed = || error(RpcErrorCode::Internal, "The draft could not be created");
-    let name = format!("{DRAFTS}/{}.md", draft_id().map_err(|_| failed())?);
+    if !ready(document, panel) {
+        return Err(error(RpcErrorCode::Conflict, "The worktree is not ready."));
+    }
+    let name = format!("{DRAFT_FOLDER}/{}.md", draft_id().map_err(|_| failed())?);
     let value = serde_json::to_value(FilePath::Utf8(name)).map_err(|_| failed())?;
     let mut draft = panel.clone();
     draft.fields.insert("filePath".into(), value.clone());
     let path: PathBuf = buffer_path(workspace, document, &draft).ok_or_else(failed)?;
-    match retry(|| texts.create_draft(path.clone(), text.clone())).await {
+    match create_file(workspace, texts, path, text).await {
         Ok(()) => Ok(value),
         Err(TextBufferError::Busy) => Err(busy()),
         Err(_) => Err(failed()),
     }
+}
+
+/// Whether the checkout of `panel` is the workspace or a ready worktree.
+pub(crate) fn ready(document: &cate_model::Document, panel: &Panel) -> bool {
+    panel.worktree.as_ref().is_none_or(|id| {
+        let worktree = document.worktrees.get(id);
+        worktree.is_some_and(|worktree| worktree.status == WorktreeStatus::Ready)
+    })
+}
+
+/// Writes the new draft file `path` of the workspace, which the checkout it
+/// lies in does not take into Git. A checkout that is gone is not made again:
+/// only the folders inside it are.
+pub(crate) async fn create_file(
+    workspace: &Path,
+    texts: &TextBuffers,
+    path: PathBuf,
+    text: String,
+) -> Result<(), TextBufferError> {
+    let missing = || TextBufferError::Io(io::ErrorKind::NotFound);
+    // `.cate/tmp/<name>` below the checkout.
+    let checkout = path.ancestors().nth(3).ok_or_else(missing)?;
+    let folders = path
+        .parent()
+        .and_then(|dir| dir.strip_prefix(checkout).ok());
+    let checkout = workspace.join(checkout);
+    let writer = ConfinedFileWriter::open(&checkout).map_err(|_| missing())?;
+    writer
+        .ensure_directories(folders.ok_or_else(missing)?)
+        .map_err(|cause| TextBufferError::Io(cause.kind()))?;
+    retry(|| texts.create_draft(path.clone(), text.clone())).await?;
+    // A checkout that cannot be written to keeps what it has.
+    let _ = ignore_cate_folder(&checkout, &writer);
+    Ok(())
 }
 
 fn busy() -> RpcError {
@@ -176,8 +198,9 @@ mod tests {
     #[test]
     fn a_new_draft_is_recognised_and_other_files_are_not() {
         let id = draft_id().unwrap();
-        assert!(is_draft(Path::new(&format!(".cate/tmp/{id}.md"))));
-        assert!(!is_draft(Path::new(&format!("docs/{id}.md"))));
-        assert!(!is_draft(Path::new(".cate/tmp/dropped.md")));
+        let file = |path: String| is_editor_draft(&FilePath::Utf8(path));
+        assert!(file(format!(".cate/tmp/{id}.md")));
+        assert!(!file(format!("docs/{id}.md")));
+        assert!(!file(".cate/tmp/dropped.md".into()));
     }
 }

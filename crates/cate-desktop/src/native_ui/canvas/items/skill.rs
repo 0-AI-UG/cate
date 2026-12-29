@@ -4,7 +4,11 @@
 //! list, and a skill of a list is dragged out of it (`skill_drag`).
 
 use super::{
-    super::{WorkspaceCanvas, skill_drag::PickedSkill, skills_menu::off},
+    super::{
+        WorkspaceCanvas,
+        skill_drag::PickedSkill,
+        skills_menu::{off, skill_tip},
+    },
     item_color,
     note::{RADIUS, TEXT, card_shadow},
     paper,
@@ -18,8 +22,7 @@ use crate::native_ui::{
 };
 use cate_model::{
     CanvasItem, CanvasItemId, CanvasSkill, CanvasSkillId, Point, RelationEnd, SKILL_HEADER,
-    SKILL_ROW,
-    skills::{SkillState, WorkspaceSkill},
+    SKILL_ROW, skills::SkillState,
 };
 use gpui_kit::{
     AnyElement, Context, IntoElement, MouseButton, MouseDownEvent, Role, SharedString, Window,
@@ -31,18 +34,6 @@ use gpui_kit::{
 
 /// Of the marks before the names.
 const MARK: f32 = 14.0;
-
-/// What stands in a skill's hover label.
-fn describes(name: &str, skill: Option<&WorkspaceSkill>) -> String {
-    let more = skill.map(|skill| match &skill.state {
-        SkillState::Failed(cause) => cause.as_str(),
-        _ => skill.description.as_str(),
-    });
-    match more.filter(|more| !more.is_empty()) {
-        Some(more) => format!("{name}\n\n{more}"),
-        None => name.to_owned(),
-    }
-}
 
 impl WorkspaceCanvas {
     pub(super) fn render_skill(
@@ -219,7 +210,7 @@ impl WorkspaceCanvas {
         });
         let row = div()
             .id(format!("canvas-skill-{}-{name}", item.as_str()))
-            .tip(describes(name, skill))
+            .tip(skill_tip(name, skill))
             .flex()
             .items_center()
             .gap(px(8.0))
@@ -357,23 +348,28 @@ impl WorkspaceCanvas {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cate_model::skills::WorkspaceSkill;
 
     #[test]
-    fn a_skill_describes_itself_or_says_why_it_failed() {
-        let skill = |state| WorkspaceSkill {
+    fn a_skill_says_its_name_and_the_start_of_its_description_or_why_it_failed() {
+        let skill = |state, description: &str| WorkspaceSkill {
             name: "pdf".into(),
             title: "PDF".into(),
-            description: "Reads PDFs.".into(),
+            description: description.into(),
             state,
             path: String::new(),
             origin: None,
         };
-        let says = |state| describes("pdf", Some(&skill(state)));
-        assert_eq!(says(SkillState::Installed), "pdf\n\nReads PDFs.");
-        assert_eq!(
-            says(SkillState::Failed("Offline.".into())),
-            "pdf\n\nOffline."
-        );
-        assert_eq!(describes("pdf", None), "pdf");
+        let says =
+            |state, description: &str| skill_tip("pdf", Some(&skill(state, description))).text();
+        let short = says(SkillState::Installed, "Reads\nPDFs.");
+        assert_eq!(short, "pdf\n\nReads PDFs.");
+        let long = says(SkillState::Installed, &"Reads many PDFs. ".repeat(40));
+        assert!(long.ends_with("many\u{2026}") || long.ends_with("PDFs.\u{2026}"));
+        assert!(long.len() < 150, "{long}");
+        let cause = "Offline. ".repeat(30);
+        let failed = says(SkillState::Failed(cause.clone()), "Reads PDFs.");
+        assert_eq!(failed, format!("pdf\n\n{cause}"));
+        assert_eq!(skill_tip("pdf", None).text(), "pdf");
     }
 }

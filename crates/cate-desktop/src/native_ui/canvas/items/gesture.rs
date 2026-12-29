@@ -304,6 +304,17 @@ impl WorkspaceCanvas {
         {
             return true;
         }
+        // Also a panel pressed with items selected, which keeps the picker.
+        let on_node = matches!(
+            gesture.does,
+            Does::Move {
+                click: Click::Node(_),
+                ..
+            }
+        );
+        if !on_node {
+            self.item_click_ends_placement(cx);
+        }
         match gesture.does {
             Does::Move { click, .. } if !gesture.moved => match click {
                 Click::Nothing => {}

@@ -20,12 +20,12 @@ use super::{
     tip::{Tip, Tipped, tip_layer},
     ui_px,
 };
-use crate::native_ui::on_press;
+use crate::native_ui::{StatefulButton, on_press};
 use gpui_kit::{
-    Action, Anchor, AnyElement, AnyView, App, Bounds, Context, Entity, EntityId, FocusHandle,
-    Focusable, Global, Image, KeyBinding, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, NoAction, Pixels, Point, Role, ScrollHandle, SharedString, Subscription, Task,
-    Toggled, Window, WindowId, anchored,
+    AccessibleAction, Action, Anchor, AnyElement, AnyView, App, Bounds, Context, Entity, EntityId,
+    FocusHandle, Focusable, Global, Image, KeyBinding, KeyDownEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, NoAction, Pixels, Point, Role, ScrollHandle, SharedString,
+    StatefulInteractiveElement, Subscription, Task, Toggled, Window, WindowId, anchored,
     base::{Button, Disableable, Selectable},
     canvas,
     component::{
@@ -116,6 +116,8 @@ pub(in crate::native_ui) struct MenuRow {
     does: Does,
     /// What a right click offers, and the "…" of a group.
     menu: Option<Rc<Rows>>,
+    /// Its menu has no "…" button.
+    bare: bool,
     /// A press may drag it out of the menu.
     drag: Option<Press>,
     /// Muted text after the label, which gives way first.
@@ -124,7 +126,7 @@ pub(in crate::native_ui) struct MenuRow {
     state: Option<(SharedString, bool)>,
     /// Work that runs on it.
     busy: Option<SharedString>,
-    tip: Option<SharedString>,
+    tip: Option<Tip>,
     /// What it draws at its end while the pointer is on it, or in a field.
     controls: Option<Rc<Draw>>,
     /// Under the rows that scroll.
@@ -197,6 +199,7 @@ impl MenuRow {
             tip: None,
             controls: None,
             stays: false,
+            bare: false,
             line: false,
             depth: 0,
         }
@@ -304,6 +307,13 @@ impl MenuRow {
         self
     }
 
+    /// Its menu opens on a right click or the menu key only: no "…" takes
+    /// room in the row.
+    pub fn bare(mut self) -> Self {
+        self.bare = true;
+        self
+    }
+
     /// The row can be dragged out of the menu, which `press` prepares for.
     pub fn drag(
         mut self,
@@ -334,8 +344,8 @@ impl MenuRow {
         self
     }
 
-    pub fn tipped(mut self, text: impl Into<SharedString>) -> Self {
-        self.tip = Some(text.into()).filter(|text: &SharedString| !text.is_empty());
+    pub fn tipped(mut self, tip: impl Into<Tip>) -> Self {
+        self.tip = Some(tip.into()).filter(|tip| !tip.text().is_empty());
         self
     }
 
@@ -1344,6 +1354,16 @@ impl MenuList {
         });
     }
 
+    /// Opens the menu of row `index` at that row, for the menu key and an
+    /// assistive tool.
+    fn open_beside(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let at = At::ButtonStart(match &self.rows[index].does {
+            Does::Own(drawn) => drawn.get(),
+            _ => self.bounds.get(),
+        });
+        self.open_own(index, at, window, cx);
+    }
+
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let menu = self.is_menu(window, cx);
         let key = event.keystroke.key.as_str();
@@ -1370,6 +1390,15 @@ impl MenuList {
                 self.show_view(None, window, cx);
             }
             // Any other control in a row keeps its keys.
+            return;
+        }
+        let menu_key = key == "menu" || key == "f10" && event.keystroke.modifiers.shift;
+        if menu_key
+            && let Some(index) = self.nav.active
+            && self.rows.get(index).is_some_and(|row| row.menu.is_some())
+        {
+            cx.stop_propagation();
+            self.open_beside(index, window, cx);
             return;
         }
         let mut keystroke = event.keystroke.clone();
@@ -1718,19 +1747,25 @@ impl MenuList {
                 })
             })
             .when(menu, |row| {
-                row.on_mouse_down(
+                let list = cx.weak_entity();
+                let row = row.on_mouse_down(
                     MouseButton::Right,
                     cx.listener(move |list, event: &MouseDownEvent, window, cx| {
                         list.open_own(index, At::Pointer(event.position), window, cx);
                     }),
-                )
+                );
+                StatefulButton(row)
+                    .on_a11y_action(AccessibleAction::ShowContextMenu, move |_, window, cx| {
+                        let _ = list.update(cx, |list, cx| list.open_beside(index, window, cx));
+                    })
+                    .0
             })
             .children(sub.map(|sub| self.draw_sub(sub, window)));
         let own = match &row.does {
             Does::Own(drawn) => Some(Rc::clone(drawn)),
             _ => None,
         };
-        let shows_more = (group.is_some() || own.is_some()) && row.busy.is_none();
+        let shows_more = (group.is_some() || own.is_some()) && row.busy.is_none() && !row.bare;
         let more = row.menu.clone().filter(|_| shows_more);
         let controls = row.controls.clone();
         if more.is_none() && controls.is_none() && own.is_none() {

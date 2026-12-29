@@ -724,7 +724,7 @@ impl FilesSession {
         self.closing_editor.is_none()
     }
 
-    fn has_file_view(&self) -> bool {
+    pub(super) fn has_file_view(&self) -> bool {
         self.editor.is_some() || self.image.is_some() || self.pdf.is_some()
     }
 

@@ -3,7 +3,10 @@
 //! dock, no Canvas geometry needed) and wait for its session to show.
 
 use super::*;
-use crate::native_ui::files_session::FilesScreen;
+use crate::native_ui::{
+    files::FilesSnapshot,
+    files_session::{FilesPanelScreen, FilesScreen},
+};
 use cate_model::{Operation, Panel, PlacementTarget, WindowId, WorktreeId};
 use std::{
     sync::atomic::{AtomicU64, Ordering},
@@ -66,6 +69,39 @@ pub(super) fn shown_files(screen: &Screen) -> Option<&FilesScreen> {
     }
 }
 
+/// The tree of the panel: all it shows, or beside the draft of a new panel.
+pub(super) fn listing<'a>(screen: &'a Screen, panel: &PanelId) -> Option<&'a FilesSnapshot> {
+    match screen {
+        Screen::Workspace { files, .. } => files.get(panel).and_then(tree_of),
+        _ => None,
+    }
+}
+
+/// The tree of the shown workspace's only Files panel.
+pub(super) fn shown_listing(screen: &Screen) -> Option<&FilesSnapshot> {
+    match screen {
+        Screen::Workspace { files, .. } if files.len() == 1 => {
+            files.values().next().and_then(tree_of)
+        }
+        _ => None,
+    }
+}
+
+/// The listing holds nothing but `.cate`, where Electron too keeps the
+/// Untitled draft of a new panel.
+pub(super) fn only_drafts(files: &FilesSnapshot) -> bool {
+    let cate = FilePath::UnixBytes(b".cate".to_vec());
+    let page = files.page.as_ref();
+    page.is_some_and(|page| page.entries.iter().all(|entry| entry.name == cate))
+}
+
+fn tree_of(panel: &FilesPanelScreen) -> Option<&FilesSnapshot> {
+    match &panel.content {
+        FilesScreen::Browse(files) => Some(files),
+        _ => panel.sidebar.as_deref(),
+    }
+}
+
 /// Whether the panel's session shows its tree, file or preview.
 fn shows(snapshot: &Snapshot, panel: &PanelId) -> bool {
     panel_files(&snapshot.screen, panel)
@@ -118,14 +154,15 @@ pub(super) async fn open_worktree_files_panel(
     tokio::time::timeout(
         DEADLINE,
         snapshots.wait_for(|snapshot| {
+            // Loaded, so that what a test does next is not ignored.
             matches!(
                 panel_files(&snapshot.screen, &panel),
-                Some(FilesScreen::Browse(_))
-            )
+                Some(FilesScreen::Editor(_, editor)) if editor.text.is_some() && !editor.busy
+            ) && listing(&snapshot.screen, &panel).is_some_and(|files| !files.listing_pending)
         }),
     )
     .await
-    .expect("the new Files panel shows its tree")
+    .expect("the new Files panel shows its draft and tree")
     .unwrap();
     panel
 }
@@ -179,4 +216,69 @@ pub(super) async fn open_asked_file(
     .expect("the asked file's Files panel shows")
     .unwrap();
     panel
+}
+
+/// Leaves what the panel shows for its tree alone, and waits until it has:
+/// the tree beside a file is listed already, and leaving lists it again.
+pub(super) async fn leave_editor(
+    requests: &mpsc::Sender<Request>,
+    snapshots: &mut watch::Receiver<Snapshot>,
+    folder: &DesktopWorkspace,
+    panel: &PanelId,
+) {
+    requests
+        .send(Request::CanvasFiles {
+            folder: folder.clone(),
+            panel: panel.clone(),
+            intent: FilesIntent::Browse,
+        })
+        .await
+        .unwrap();
+    tokio::time::timeout(
+        DEADLINE,
+        snapshots.wait_for(|snapshot| {
+            matches!(
+                panel_files(&snapshot.screen, panel),
+                Some(FilesScreen::Browse(files)) if !files.listing_pending
+            )
+        }),
+    )
+    .await
+    .expect("the Files panel shows its tree")
+    .unwrap();
+}
+
+/// Plays the canvas for a click in the tree beside the draft of a new panel,
+/// which loads the file into that panel (Electron): the panel record now
+/// names it.
+pub(super) async fn open_in_panel(
+    requests: &mpsc::Sender<Request>,
+    snapshots: &mut watch::Receiver<Snapshot>,
+    folder: &DesktopWorkspace,
+    panel: &PanelId,
+    path: FilePath,
+) {
+    let epoch = editable(snapshots, folder).await;
+    let mut record = shown_document(&snapshots.borrow(), folder)
+        .and_then(|document| document.document.panels.get(panel).cloned())
+        .expect("the Files panel has a record");
+    let value = serde_json::to_value(path).unwrap();
+    record.fields.insert("filePath".into(), value);
+    let (reply, outcome) = tokio::sync::oneshot::channel();
+    requests
+        .send(Request::ClosePanels {
+            folder: folder.clone(),
+            epoch,
+            batch: cate_model::Batch {
+                operations: vec![Operation::ReplacePanel {
+                    id: panel.clone(),
+                    panel: record,
+                }],
+                discard: Default::default(),
+            },
+            reply,
+        })
+        .await
+        .unwrap();
+    assert_eq!(outcome.await.unwrap(), CloseOutcome::Closed);
 }

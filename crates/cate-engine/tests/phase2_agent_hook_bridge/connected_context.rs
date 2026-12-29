@@ -468,7 +468,7 @@ async fn an_editor_that_gives_context_saves_its_edits_and_others_do_not() {
 }
 
 #[tokio::test]
-async fn an_editor_without_a_file_gets_a_draft_once_it_gives_context() {
+async fn every_editor_without_a_file_gets_a_draft_of_its_own() {
     workspace(async |workspace| {
         workspace.trust().await;
         workspace
@@ -491,7 +491,8 @@ async fn an_editor_without_a_file_gets_a_draft_once_it_gives_context() {
         assert!(file.starts_with(".cate/tmp/") && file.ends_with(".md"));
         workspace.write(&file, "Written together").await;
         workspace.wait_disk(&file, "Written together").await;
-        assert_eq!(workspace.file_of("alone").await, None);
+        let alone = workspace.file_of("alone").await.expect("a draft");
+        assert_ne!(alone, FilePath::Utf8(file));
     })
     .await;
 }

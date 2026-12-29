@@ -9,7 +9,10 @@ use cate_desktop::CanvasWallpaper;
 use gpui_kit::{
     AnyElement, App, Context, Global, Image, ImageFormat, ObjectFit, PathPromptOptions,
     RenderImage, SharedString, WeakEntity, Window,
-    component::{Selectable, button::Button},
+    component::{
+        Selectable,
+        button::{Button, ButtonVariants},
+    },
     div, img,
     prelude::*,
 };
@@ -253,6 +256,7 @@ impl WorkspacesView {
                     .object_fit(ObjectFit::Cover);
                 bind_button_action(
                     swatch(builtin.id, builtin.name, selected)
+                        .when(!selected, |picture| picture.ghost())
                         .p_0()
                         .child(picture),
                     cx,

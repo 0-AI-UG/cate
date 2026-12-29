@@ -2459,6 +2459,10 @@ impl Owner {
                                 }
                             }
                             if let Some(session) = files.get_mut(&panel) {
+                                // The empty draft gives the preview its place.
+                                if let Some(client) = connection.client_mut() {
+                                    session.leave_editor(client);
+                                }
                                 session.show_pdf(generation, attachment, path);
                             }
                             notice = None;

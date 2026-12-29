@@ -18,6 +18,7 @@ pub use push::{
 };
 #[cfg(unix)]
 mod devices;
+mod editor_drafts;
 #[cfg(unix)]
 pub use devices::{LocalClient, LocalDeviceRegistry};
 #[cfg(unix)]

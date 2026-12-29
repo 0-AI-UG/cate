@@ -3,8 +3,8 @@
 //! recommended spots as numbered ghosts, as does a new note or area. A click
 //! on a ghost, its number key or Enter (the best spot) creates it there; F
 //! arms free placement, where a click anywhere places it at the nearest free
-//! grid spot; A takes the area suggested around it; Escape cancels. The spots
-//! come from `cate_model::canvas::plan_placement`.
+//! grid spot; A takes the area suggested around it; Escape or a press on bare
+//! canvas cancels. The spots come from `cate_model::canvas::plan_placement`.
 
 use super::{
     WorkspaceCanvas,
@@ -350,6 +350,10 @@ impl WorkspaceCanvas {
     /// Recommends spots around another thing the person selects while the
     /// picker waits.
     pub(super) fn follow_selection(&mut self, window: &Window, cx: &mut Context<Self>) {
+        // A click on an item ends the picker: until then the spots stay.
+        if self.dock_state.items.held() || self.dock_state.skills.drag.is_some() {
+            return;
+        }
         let selected = self.selected_things();
         let Some(pending) = self.dock_state.placement.as_mut() else {
             return;
@@ -422,6 +426,29 @@ impl WorkspaceCanvas {
         if let Some(pending) = self.dock_state.placement.take() {
             self.leave_placement(&pending);
             cx.notify();
+        }
+    }
+
+    /// A left press on bare canvas ends a waiting picker and does nothing
+    /// else (Electron `useCanvasInteraction`). Placing freely, it places.
+    pub(super) fn press_ends_placement(
+        &mut self,
+        at: gpui_kit::Point<gpui_kit::Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.placement_waits() || self.places_freely() || self.on_node(at, window) {
+            return false;
+        }
+        self.cancel_placement(cx);
+        true
+    }
+
+    /// A click on a note, a skill or an area's header ends the picker too,
+    /// once it is let go (Electron's click on the world).
+    pub(super) fn item_click_ends_placement(&mut self, cx: &mut Context<Self>) {
+        if self.placement_waits() {
+            self.cancel_placement(cx);
         }
     }
 

@@ -81,3 +81,47 @@ fn go_to_line_opens_cancels_and_jumps() {
     app.text("b");
     app.wait_shown("aone\ntwo\ntbhree\n", true);
 }
+
+fn drafts(app: &App) -> Vec<std::path::PathBuf> {
+    let folder = app.project().join(".cate/tmp");
+    let files = fs::read_dir(folder).into_iter().flatten().flatten();
+    let files = files.map(|entry| entry.path());
+    files
+        .filter(|file| file.extension().is_some_and(|it| it == "md"))
+        .collect()
+}
+
+#[test]
+fn what_is_typed_in_a_new_files_panel_survives_closing_the_app() {
+    let mut app = App::start("draft-kept", &[], None);
+    app.key("c");
+    app.click("AXButton", "Add Files Panel");
+    app.wait_element("AXButton", "Save As\u{2026}");
+    app.wait_draft();
+    app.text("kept words");
+    let typed = |app: &mut App| {
+        let editor = app.find("AXTextArea", "File contents")?;
+        (editor.value == "kept words").then_some(())
+    };
+    app.wait_for("the typed text", typed);
+    app.picture("draft-new.png");
+    app.key("cmd-s");
+    app.wait_element("AXTextField", "File name");
+    app.picture("draft-save-as.png");
+    app.key("escape");
+    app.restart_desktop();
+    app.wait_for("the text to be back", typed);
+}
+
+#[test]
+fn an_untouched_new_files_panel_closes_without_a_question_and_leaves_nothing() {
+    let mut app = App::start("draft-empty", &[], None);
+    app.key("c");
+    app.click("AXButton", "Add Files Panel");
+    app.wait_element("AXTextArea", "File contents");
+    app.wait_for("the draft", |app| (drafts(app).len() == 1).then_some(()));
+    app.wait_draft();
+    app.key("cmd-w");
+    app.wait_gone("AXTextArea", "File contents");
+    app.wait_for("nothing left", |app| drafts(app).is_empty().then_some(()));
+}

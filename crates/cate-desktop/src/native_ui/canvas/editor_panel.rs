@@ -2,7 +2,6 @@ use super::WorkspaceCanvas;
 use crate::native_ui::{
     design::{Glyph, icon_button},
     editor::EditorPane,
-    editor_preview_resources::is_draft,
     files::{FilesPane, FilesView, copy_path_text},
     repository::file_path_label,
 };
@@ -88,10 +87,8 @@ impl WorkspaceCanvas {
         let chosen = self.files_sidebar_choices.get(panel).copied();
         chosen.unwrap_or_else(|| {
             let record = self.document.panels.get(panel);
-            // A draft stands alone, without the tree it is not listed in.
-            let file = record.and_then(|panel| panel.editor_file_path());
             let hidden = record.is_some_and(|panel| panel.fields.contains_key("hideTree"));
-            (!hidden && !file.is_some_and(|file| is_draft(&file))).then_some(FilesView::Explorer)
+            (!hidden).then_some(FilesView::Explorer)
         })
     }
 
@@ -153,7 +150,10 @@ impl WorkspaceCanvas {
                 if let Some((body, false)) = self.files_views.get(panel)
                     && let Ok(editor) = body.clone().downcast::<EditorPane>()
                 {
-                    editor.update(cx, |editor, _| editor.save());
+                    editor.update(cx, |editor, cx| {
+                        editor.save();
+                        cx.notify();
+                    });
                 }
             }
             PanelClaim::ToggleFileExplorer => {
@@ -228,7 +228,13 @@ impl WorkspaceCanvas {
                     .truncate()
                     .text_sm()
                     .text_color(cx.theme().muted_foreground)
-                    .children(path.as_ref().map(file_path_label)),
+                    .children(path.as_ref().map(|path| {
+                        // A draft's path is Cate's own temporary file.
+                        let record = self.document.panels.get(panel);
+                        record
+                            .filter(|_| cate_model::is_editor_draft(path))
+                            .map_or_else(|| file_path_label(path), |record| record.title.clone())
+                    })),
             )
             .child(toggle(
                 "canvas-files-sidebar",

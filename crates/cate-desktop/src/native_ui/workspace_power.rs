@@ -76,6 +76,9 @@ pub(super) struct WorkspacePower {
     target: Option<KeepAwake>,
     /// A switch flipped and not yet sent.
     switch: Option<Switch>,
+    /// The change in flight is a switch's, which holds up nothing else
+    /// (Electron only waits for a duration).
+    switching: bool,
 }
 
 /// Progress of a keep-awake toggle requested by the shortcut.
@@ -103,7 +106,8 @@ impl WorkspacePower {
     pub(super) fn act(&mut self, client: Option<&mut LocalReconnectSession>, intent: PowerIntent) {
         match intent {
             PowerIntent::ToggleKeepAwake | PowerIntent::SetKeepAwake(_) => {
-                if self.toggle == KeepAwakeToggle::Idle {
+                if self.toggle == KeepAwakeToggle::Idle || self.switching {
+                    self.switching = false;
                     self.screen.request_failed = false;
                     self.toggle = KeepAwakeToggle::Requested;
                     self.target = match intent {
@@ -123,7 +127,9 @@ impl WorkspacePower {
 
     pub(super) fn reconcile(&mut self, client: Option<&mut LocalReconnectSession>) {
         self.step(client);
-        self.screen.requesting = self.toggle != KeepAwakeToggle::Idle || self.screen.updating;
+        self.switching &= self.toggle != KeepAwakeToggle::Idle;
+        let changing = self.toggle != KeepAwakeToggle::Idle && !self.switching;
+        self.screen.requesting = changing || self.screen.updating;
     }
 
     pub(super) fn set_machine(&mut self, machine: Option<&RuntimeMachine>) {
@@ -171,6 +177,7 @@ impl WorkspacePower {
             && send(client, switch)
         {
             self.switch = None;
+            self.switching = true;
             self.toggle = KeepAwakeToggle::Changing;
         } else if self.toggle == KeepAwakeToggle::Requested {
             // A known status changes at once; otherwise read it first.

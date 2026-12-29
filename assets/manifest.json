@@ -450,6 +450,14 @@
       "license_sha256": "b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57"
     },
     {
+      "path": "assets/icons/lucide/download.svg",
+      "sha256": "3daeee13ded5a3afa2198b1bb4e2262d163922f97d96ac6ff9953e8ed4fe039d",
+      "source": "https://raw.githubusercontent.com/lucide-icons/lucide/1.43.0/icons/download.svg",
+      "license": "ISC AND MIT",
+      "license_file": "assets/licenses/lucide-1.43.0.txt",
+      "license_sha256": "b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57"
+    },
+    {
       "path": "assets/icons/lucide/ellipsis-vertical.svg",
       "sha256": "655ee2104d9540cc9377c83f3b9fea628d78d9f4e1cdca7c1b36e952599944d7",
       "source": "https://raw.githubusercontent.com/lucide-icons/lucide/1.43.0/icons/ellipsis-vertical.svg",
@@ -965,14 +973,6 @@
       "path": "assets/icons/lucide/settings.svg",
       "sha256": "0ae27fd0f81999229e3127ac96c5b32edfea448e291d509e76212b917551d66b",
       "source": "https://raw.githubusercontent.com/lucide-icons/lucide/1.43.0/icons/settings.svg",
-      "license": "ISC AND MIT",
-      "license_file": "assets/licenses/lucide-1.43.0.txt",
-      "license_sha256": "b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57"
-    },
-    {
-      "path": "assets/icons/lucide/share-2.svg",
-      "sha256": "de283acf45610a564ade56bc55bb94e7cf4040bc942efe9163fd98cdfe07672c",
-      "source": "https://raw.githubusercontent.com/lucide-icons/lucide/1.43.0/icons/share-2.svg",
       "license": "ISC AND MIT",
       "license_file": "assets/licenses/lucide-1.43.0.txt",
       "license_sha256": "b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57"

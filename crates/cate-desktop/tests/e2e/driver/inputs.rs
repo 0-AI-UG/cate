@@ -60,6 +60,7 @@ fn a_window_takes_a_new_size_and_a_tab_dragged_to_it_from_another_window() {
     let main = app.window().unwrap().id;
     app.click("AXButton", "Files");
     app.wait_element("AXTextField", "Filter files");
+    app.wait_draft();
     app.click("AXButton", "New Tab");
     app.wait_element("AXGroup", "Open a surface");
     app.key("b");

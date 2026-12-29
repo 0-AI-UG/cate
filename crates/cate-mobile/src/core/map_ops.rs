@@ -474,7 +474,7 @@ impl Open {
         blockers.retain(|blocker| {
             let file = records.get(&blocker.panel);
             let file = file.and_then(cate_model::Panel::editor_file_path);
-            !matches!(file, Some(cate_model::FilePath::Utf8(path)) if path.starts_with(".cate/tmp/"))
+            !file.is_some_and(|file| cate_model::is_editor_draft(&file))
         });
         let (quiet, asked): (Vec<_>, Vec<_>) = blockers.iter().cloned().partition(goes_along);
         let mut agreed = discarded(quiet);

@@ -128,15 +128,15 @@ use std::{
     time::{Duration, Instant},
 };
 
-struct StatefulButton(Button);
+struct StatefulButton<B = Button>(B);
 
-impl InteractiveElement for StatefulButton {
+impl<B: InteractiveElement> InteractiveElement for StatefulButton<B> {
     fn interactivity(&mut self) -> &mut Interactivity {
         self.0.interactivity()
     }
 }
 
-impl StatefulInteractiveElement for StatefulButton {}
+impl<B: InteractiveElement> StatefulInteractiveElement for StatefulButton<B> {}
 
 /// Bounces the Dock icon once (`NSInformationalRequest`), as legacy did for
 /// every system notification.
@@ -1690,7 +1690,7 @@ impl Render for WorkspacesView {
         let status = self.cover_status().or_else(|| self.opening_status());
         self.follow_status_card(status.as_ref(), window, cx);
         let palette_sections = self.palette.is_some().then(|| self.palette_sections(cx));
-        let share = self.share_overlay(cx);
+        let share = self.share_overlay(window.scale_factor(), cx);
         let (overlay, main) = if let Screen::Workspace {
             folder, document, ..
         } = &self.snapshot.screen
@@ -1794,7 +1794,10 @@ impl Render for WorkspacesView {
                     .child(surface),
                 None => self.welcome(window, cx),
             };
-            (self.device_overlay(settings, cx), main)
+            (
+                self.device_overlay(settings, window.scale_factor(), cx),
+                main,
+            )
         };
         let palette = palette_sections.and_then(|sections| self.palette_overlay(sections, cx));
         let update_dialog = self.update_ready_dialog(cx);

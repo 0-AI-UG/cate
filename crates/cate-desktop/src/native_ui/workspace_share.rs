@@ -11,7 +11,7 @@ use super::{
     WorkspacesView, bind_button_action,
     computer_settings::ComputerIntent,
     design::{
-        self, ActiveCateTheme, Glyph, Tipped,
+        self, ActiveCateTheme, Glyph, ListKey, ListNav, Tipped,
         metrics::{TEXT_MD, TEXT_XS},
         ui_px,
     },
@@ -25,7 +25,8 @@ use cate_protocol::{
     runtime_rpc::{self as rpc, SameNetworkProblem},
 };
 use gpui_kit::{
-    AnyElement, Bounds, ClipboardItem, Context, InteractiveElement, IntoElement, Role, Task,
+    AnyElement, Bounds, ClipboardItem, Context, InteractiveElement, IntoElement, KeyDownEvent,
+    PromptLevel, Role, Task, Window,
     base::Disableable,
     black, canvas,
     component::{
@@ -589,21 +590,168 @@ fn same_network_bind() -> Option<SocketAddr> {
     cate_transport::same_network_bind()
 }
 
-/// What the dialog keeps for itself: the code's countdown and picture, and
-/// what was copied when.
+/// What the dialog keeps for itself: the row the keyboard is on, the code's
+/// countdown and picture, and what was copied when.
 pub(super) struct ShareLocal {
     scope: ShareScope,
+    /// Over the access choices and the code's row below them.
+    nav: ListNav,
     ticker: Option<Task<()>>,
     qr: Option<(NonZeroU64, Option<Arc<QrCode>>)>,
     copied: Option<Instant>,
 }
 
+/// The rows of the list, in order: the access choices, then the code.
+const CODE_ROW: usize = Access::ALL.len();
+
 type Send = Arc<dyn Fn(&mut WorkspacesView, ShareIntent, &mut Context<WorkspacesView>)>;
+
+fn sender() -> Send {
+    Arc::new(|view, intent, cx| {
+        view.request(
+            Request::Computer(ComputerIntent::Share { key: None, intent }),
+            cx,
+        )
+    })
+}
+
+/// Which rows of the list can be picked now.
+fn enabled(screen: &ShareScreen) -> [bool; CODE_ROW + 1] {
+    let can_change = screen
+        .network
+        .as_ref()
+        .is_some_and(|network| network.can_change);
+    let idle = !screen.busy && screen.narrowing.is_none() && screen.removing.is_none();
+    let can_invite = match screen.current() {
+        Some(Access::HostOnly) => can_change,
+        Some(_) => screen
+            .access
+            .as_ref()
+            .is_some_and(|access| access.can_manage && access.bound.is_some()),
+        None => false,
+    };
+    let mut rows = [can_change && idle; CODE_ROW + 1];
+    rows[CODE_ROW] = (can_invite || screen.invite) && idle;
+    rows
+}
+
+/// The keys the dialog shows at its foot.
+pub(super) fn hints(screen: &ShareScreen) -> (usize, bool) {
+    let rows = enabled(screen).iter().filter(|on| **on).count();
+    (rows, true)
+}
+
+/// What a row does.
+fn pick(
+    view: &mut WorkspacesView,
+    screen: &ShareScreen,
+    index: usize,
+    window: &mut Window,
+    cx: &mut Context<WorkspacesView>,
+) {
+    let scope = screen.scope.clone();
+    if index == CODE_ROW {
+        let off = !screen.invite && screen.current() == Some(Access::HostOnly);
+        let bind = off.then(same_network_bind).flatten();
+        sender()(view, ShareIntent::Invite { scope, bind }, cx);
+    } else {
+        choose(view, screen, Access::ALL[index].0, window, cx);
+    }
+}
+
+/// Wider access at once; narrower access asks first.
+fn choose(
+    view: &mut WorkspacesView,
+    screen: &ShareScreen,
+    access: Access,
+    window: &mut Window,
+    cx: &mut Context<WorkspacesView>,
+) {
+    let narrower = screen
+        .current()
+        .is_some_and(|current| (access as u8) < current as u8);
+    let bind = (access == Access::Nearby).then(same_network_bind).flatten();
+    let scope = screen.scope.clone();
+    let intent = ShareIntent::Choose {
+        scope: scope.clone(),
+        access,
+        bind,
+    };
+    sender()(view, intent, cx);
+    if !narrower {
+        return;
+    }
+    let question = if access == Access::HostOnly {
+        LEAVES_ALL
+    } else {
+        LEAVES_DISTANT
+    };
+    ask(
+        question,
+        "Continue",
+        window,
+        cx,
+        move |view, confirmed, cx| {
+            let bind = (confirmed && access == Access::Nearby)
+                .then(same_network_bind)
+                .flatten();
+            let intent = ShareIntent::ConfirmNarrowing {
+                scope,
+                confirmed,
+                bind,
+            };
+            sender()(view, intent, cx);
+        },
+    );
+}
+
+/// A yes or no question over the dialog.
+fn ask(
+    question: &str,
+    yes: &'static str,
+    window: &mut Window,
+    cx: &mut Context<WorkspacesView>,
+    answered: impl FnOnce(&mut WorkspacesView, bool, &mut Context<WorkspacesView>) + 'static,
+) {
+    let answer = window.prompt(PromptLevel::Warning, question, None, &[yes, "Cancel"], cx);
+    cx.spawn(async move |view, cx| {
+        let confirmed = answer.await == Ok(0);
+        let _ = view.update(cx, |view, cx| answered(view, confirmed, cx));
+    })
+    .detach();
+}
+
+/// The keys of the list: arrows, Home and End, Enter and the digits.
+pub(super) fn key(
+    view: &mut WorkspacesView,
+    event: &KeyDownEvent,
+    window: &mut Window,
+    cx: &mut Context<WorkspacesView>,
+) {
+    let Some(screen) = view
+        .snapshot
+        .computer
+        .as_ref()
+        .map(|computer| computer.share.clone())
+    else {
+        return;
+    };
+    let Some(local) = &mut view.share_local else {
+        return;
+    };
+    match local.nav.key(&event.keystroke, &enabled(&screen)) {
+        Some(ListKey::Pick(index)) => pick(view, &screen, index, window, cx),
+        Some(ListKey::Moved) => cx.notify(),
+        Some(ListKey::Into(_) | ListKey::Back) | None => return,
+    }
+    cx.stop_propagation();
+}
 
 pub(super) fn render(
     local: &mut Option<ShareLocal>,
     screen: &ShareScreen,
     here: &Here,
+    scale: f32,
     cx: &mut Context<WorkspacesView>,
 ) -> Option<AnyElement> {
     if !screen.open {
@@ -616,12 +764,19 @@ pub(super) fn render(
     {
         *local = Some(ShareLocal {
             scope: screen.scope.clone(),
+            nav: ListNav::default(),
             ticker: None,
             qr: None,
             copied: None,
         });
     }
     let state = local.as_mut().expect("Share state initialized");
+    // The keyboard starts on who can connect now.
+    if state.nav.active.is_none() {
+        state.nav.active = screen
+            .current()
+            .and_then(|current| Access::ALL.iter().position(|(one, ..)| *one == current));
+    }
     match &screen.code {
         None => {
             state.ticker = None;
@@ -648,78 +803,99 @@ pub(super) fn render(
             }
         }
     }
+    let active = state.nav.active;
     let qr = state.qr.as_ref().and_then(|(_, qr)| qr.clone());
     let copied = state
         .copied
         .is_some_and(|at| at.elapsed() < Duration::from_secs(2));
-    let send: Send = Arc::new(|view, intent, cx| {
-        view.request(
-            Request::Computer(ComputerIntent::Share { key: None, intent }),
-            cx,
-        )
-    });
+    let send = sender();
     let theme = cx.cate().app.clone();
     let current = screen.current();
+    let rows = enabled(screen);
+    let digit = |index| design::digit_of(index, &rows);
+    let warning = |id: &'static str, words: &'static str| {
+        div()
+            .id(id)
+            .role(Role::Alert)
+            .aria_label(words)
+            .px_2()
+            .py_1()
+            .text_size(ui_px(TEXT_XS))
+            .text_color(cx.theme().warning)
+    };
+    let connect_problem = screen
+        .network
+        .as_ref()
+        .filter(|_| current == Some(Access::Anywhere))
+        .and_then(|network| network.connect.problem())
+        .map(|problem| warning("share-connect-problem", problem).child(problem));
+    let nearby_problem = screen
+        .code
+        .as_ref()
+        .and_then(|code| code.problem)
+        .filter(|_| current == Some(Access::Nearby))
+        .map(|problem| {
+            warning("share-same-network-problem", problem.message())
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .child(div().min_w_0().child(problem.message()))
+                .child(own_keys(use_anywhere(screen, &send, cx)))
+        });
+    let mut access = div()
+        .id("share-access")
+        .role(Role::Group)
+        .aria_label("Who can connect")
+        .flex()
+        .flex_col()
+        .gap_px();
+    for (index, (one, label, detail)) in Access::ALL.into_iter().enumerate() {
+        let on = current == Some(one);
+        let row = row(label, label, detail, active == Some(index), cx)
+            .selected(on)
+            .disabled(!rows[index])
+            .when(on, |row| {
+                row.child(div().flex_none().child(design::icon(Glyph::Check)))
+            })
+            .children(digit(index).map(|digit| design::kbd(digit.to_string(), cx)));
+        access = access.child(hovered(index, cx).child(bind_button_action(
+            row,
+            cx,
+            move |view, window, cx| pick_shown(view, index, window, cx),
+        )));
+    }
+    let invite = row(
+        "share-invite-row",
+        "Pair a device",
+        "",
+        active == Some(CODE_ROW),
+        cx,
+    )
+    .disabled(!rows[CODE_ROW])
+    .children(digit(CODE_ROW).map(|digit| design::kbd(digit.to_string(), cx)));
     Some(
         div()
             .id("workspace-share-panel")
+            .w_full()
             .flex()
             .flex_col()
             .gap_px()
-            .px_2()
-            .pt_1()
-            .pb_3()
-            .child(section("Who can connect", None, cx))
-            .child(access_rows(screen, &send, cx))
-            .children(
-                screen
-                    .narrowing
-                    .map(|access| narrowing(screen, access, &send, cx)),
+            .child(section("Who can connect", cx))
+            .child(access)
+            .children(connect_problem)
+            .children(nearby_problem)
+            .child(section("Devices", cx))
+            .child(
+                hovered(CODE_ROW, cx)
+                    .id("share-invite")
+                    .aria_expanded(screen.invite)
+                    .child(bind_button_action(invite, cx, |view, window, cx| {
+                        pick_shown(view, CODE_ROW, window, cx)
+                    })),
             )
-            .children(
-                screen
-                    .network
-                    .as_ref()
-                    .filter(|_| current == Some(Access::Anywhere))
-                    .and_then(|network| network.connect.problem())
-                    .map(|problem| {
-                        div()
-                            .id("share-connect-problem")
-                            .role(Role::Alert)
-                            .aria_label(problem)
-                            .px_2()
-                            .py_1()
-                            .text_size(ui_px(TEXT_XS))
-                            .text_color(cx.theme().warning)
-                            .child(problem)
-                    }),
-            )
-            .children(
-                screen
-                    .code
-                    .as_ref()
-                    .and_then(|code| code.problem)
-                    .filter(|_| current == Some(Access::Nearby))
-                    .map(|problem| {
-                        div()
-                            .id("share-same-network-problem")
-                            .role(Role::Alert)
-                            .aria_label(problem.message())
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_3()
-                            .px_2()
-                            .py_1()
-                            .text_size(ui_px(TEXT_XS))
-                            .text_color(cx.theme().warning)
-                            .child(div().min_w_0().child(problem.message()))
-                            .child(use_anywhere(screen, &send, cx))
-                    }),
-            )
-            .child(invite_row(screen, &send, cx))
             .when(screen.invite, |panel| {
-                panel.child(pairing_code(screen, qr, copied, &send, cx))
+                panel.child(pairing_code(screen, qr, scale, copied, &send, cx))
             })
             .children(
                 screen
@@ -730,121 +906,108 @@ pub(super) fn render(
             )
             .child(
                 div()
-                    .px_2()
+                    .px_2p5()
                     .py_1()
-                    .text_size(ui_px(11.0))
+                    .text_size(ui_px(TEXT_XS))
                     .text_color(theme.text_muted)
                     .child(format!(
                         "A connected device can open every workspace on {} computer and use it as you.",
                         if here.this_computer { "this" } else { "that" }
                     )),
             )
-            .child(devices(screen, here, &send, cx))
+            .child(devices(screen, here, cx))
             .into_any_element(),
     )
 }
 
-/// A small heading, with how many rows follow.
-fn section(label: &'static str, count: Option<usize>, cx: &Context<WorkspacesView>) -> AnyElement {
+/// A click or press on a row, on what is shown then.
+fn pick_shown(
+    view: &mut WorkspacesView,
+    index: usize,
+    window: &mut Window,
+    cx: &mut Context<WorkspacesView>,
+) {
+    if let Some(computer) = &view.snapshot.computer {
+        let screen = computer.share.clone();
+        pick(view, &screen, index, window, cx);
+    }
+}
+
+/// The pointer moves the keyboard's row.
+fn hovered(index: usize, cx: &Context<WorkspacesView>) -> gpui_kit::Stateful<gpui_kit::Div> {
     div()
-        .flex()
-        .gap_1p5()
-        .px_2()
-        .pt_1p5()
-        .pb_0p5()
-        .text_size(ui_px(11.0))
+        .id(("share-row", index))
+        .on_mouse_move(cx.listener(move |view, _, _, cx| {
+            if let Some(local) = &mut view.share_local
+                && local.nav.active != Some(index)
+            {
+                local.nav.active = Some(index);
+                cx.notify();
+            }
+        }))
+}
+
+/// A control beside the list keeps its own keys.
+fn own_keys(control: impl IntoElement) -> gpui_kit::Div {
+    div()
+        .flex_none()
+        .on_key_down(|event, _, cx| {
+            if event.keystroke.key != "escape" {
+                cx.stop_propagation();
+            }
+        })
+        .child(control)
+}
+
+/// A group's heading (Electron `ListSection`).
+fn section(label: &'static str, cx: &Context<WorkspacesView>) -> AnyElement {
+    div()
+        .px_2p5()
+        .pt_3()
+        .pb_1()
+        .text_size(ui_px(TEXT_XS))
+        .font_weight(gpui_kit::FontWeight::MEDIUM)
         .text_color(cx.cate().app.text_muted)
         .child(label)
-        .children(
-            count
-                .filter(|count| *count > 0)
-                .map(|count| count.to_string()),
-        )
         .into_any_element()
 }
 
-/// A full-width row: its label, what follows it, and whether it is on.
+/// A row of the list (Electron `ListRow`): its label, what picking it does,
+/// and at its end what the caller adds.
 fn row(
     id: &'static str,
     label: &'static str,
     detail: &'static str,
-    on: bool,
+    active: bool,
     cx: &Context<WorkspacesView>,
 ) -> Button {
     let theme = cx.cate().app.clone();
     Button::new(id)
         .ghost()
-        .w_full()
+        .tab_stop(false)
         .accessibility_label(label)
+        .justify_start()
+        .w_full()
+        .min_h(ui_px(32.0))
+        .flex()
+        .items_center()
+        .gap_2p5()
+        .px_2p5()
+        .rounded(px(design::metrics::RADIUS))
+        .text_size(ui_px(TEXT_MD))
+        .text_color(theme.text_primary)
+        .when(active, |row| row.bg(theme.hover))
+        // A Button sizes its own content smaller than the dialog's rows.
+        .child(div().flex_none().text_size(ui_px(TEXT_MD)).child(label))
         .child(
             div()
-                .w_full()
-                .flex()
-                .items_center()
-                .gap_2p5()
-                .child(
-                    div()
-                        .min_w_0()
-                        .flex_1()
-                        .truncate()
-                        .text_size(ui_px(TEXT_MD))
-                        .text_color(theme.text_primary)
-                        .child(label),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .text_size(ui_px(TEXT_XS))
-                        .text_color(theme.text_muted)
-                        .child(detail),
-                )
-                .child(
-                    div()
-                        .w(ui_px(14.0))
-                        .flex_none()
-                        .when(on, |mark| mark.child(design::icon(Glyph::Check))),
-                ),
+                .min_w_0()
+                .truncate()
+                .text_size(ui_px(TEXT_XS))
+                .text_color(theme.text_muted)
+                .child(detail),
         )
-}
-
-fn access_rows(screen: &ShareScreen, send: &Send, cx: &Context<WorkspacesView>) -> AnyElement {
-    let current = screen.current();
-    let can_change = screen
-        .network
-        .as_ref()
-        .is_some_and(|network| network.can_change);
-    div()
-        .id("share-access")
-        .role(Role::Group)
-        .aria_label("Who can connect")
-        .flex()
-        .flex_col()
-        .gap_px()
-        .children(Access::ALL.map(|(access, label, detail)| {
-            let on = current == Some(access);
-            let send = send.clone();
-            let scope = screen.scope.clone();
-            bind_button_action(
-                row(label, label, detail, on, cx)
-                    .selected(on)
-                    .disabled(!can_change || screen.busy || screen.narrowing.is_some()),
-                cx,
-                move |view, _, cx| {
-                    let bind = (access == Access::Nearby).then(same_network_bind).flatten();
-                    let scope = scope.clone();
-                    send(
-                        view,
-                        ShareIntent::Choose {
-                            scope,
-                            access,
-                            bind,
-                        },
-                        cx,
-                    )
-                },
-            )
-        }))
-        .into_any_element()
+        .child(div().flex_1())
 }
 
 fn use_anywhere(screen: &ShareScreen, send: &Send, cx: &Context<WorkspacesView>) -> AnyElement {
@@ -868,103 +1031,11 @@ fn use_anywhere(screen: &ShareScreen, send: &Send, cx: &Context<WorkspacesView>)
     .into_any_element()
 }
 
-fn narrowing(
-    screen: &ShareScreen,
-    access: Access,
-    send: &Send,
-    cx: &Context<WorkspacesView>,
-) -> AnyElement {
-    let answer = |id: &'static str, label: &'static str, confirmed: bool| {
-        let send = send.clone();
-        let scope = screen.scope.clone();
-        let button = if confirmed {
-            design::primary_button(id, label)
-        } else {
-            design::button(id, label)
-        };
-        bind_button_action(button.small(), cx, move |view, _, cx| {
-            let scope = scope.clone();
-            let bind = (confirmed && access == Access::Nearby)
-                .then(same_network_bind)
-                .flatten();
-            let intent = ShareIntent::ConfirmNarrowing {
-                scope,
-                confirmed,
-                bind,
-            };
-            send(view, intent, cx)
-        })
-    };
-    let question = if access == Access::HostOnly {
-        LEAVES_ALL
-    } else {
-        LEAVES_DISTANT
-    };
-    div()
-        .id("share-narrowing")
-        .role(Role::Alert)
-        .aria_label(question)
-        .px_2()
-        .py_1()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .child(
-            div()
-                .text_size(ui_px(TEXT_XS))
-                .text_color(cx.theme().warning)
-                .child(question),
-        )
-        .child(
-            div()
-                .flex()
-                .justify_end()
-                .gap_2()
-                .child(answer("share-keep-access", "Cancel", false))
-                .child(answer("share-narrow-access", "Continue", true)),
-        )
-        .into_any_element()
-}
-
-fn invite_row(screen: &ShareScreen, send: &Send, cx: &Context<WorkspacesView>) -> AnyElement {
-    let can_invite = match screen.current() {
-        Some(Access::HostOnly) => screen
-            .network
-            .as_ref()
-            .is_some_and(|network| network.can_change),
-        Some(_) => screen
-            .access
-            .as_ref()
-            .is_some_and(|access| access.can_manage && access.bound.is_some()),
-        None => false,
-    };
-    let send = send.clone();
-    let scope = screen.scope.clone();
-    let off = !screen.invite && screen.current() == Some(Access::HostOnly);
-    div()
-        .id("share-invite")
-        .mt_1()
-        .aria_expanded(screen.invite)
-        .child(bind_button_action(
-            row("share-invite-row", "Pair a device", "", false, cx)
-                .selected(screen.invite)
-                .disabled(
-                    !(can_invite || screen.invite) || screen.busy || screen.narrowing.is_some(),
-                ),
-            cx,
-            move |view, _, cx| {
-                let bind = off.then(same_network_bind).flatten();
-                let scope = scope.clone();
-                send(view, ShareIntent::Invite { scope, bind }, cx)
-            },
-        ))
-        .into_any_element()
-}
-
 /// The one-time code under the invite row (legacy `PairingCode`).
 fn pairing_code(
     screen: &ShareScreen,
     qr: Option<Arc<QrCode>>,
+    scale: f32,
     copied: bool,
     send: &Send,
     cx: &Context<WorkspacesView>,
@@ -1022,7 +1093,7 @@ fn pairing_code(
         .py_1p5()
         .flex()
         .gap_3()
-        .children(qr.map(|qr| qr_picture(qr).when(expired, |qr| qr.opacity(0.2))))
+        .children(qr.map(|qr| qr_picture(qr, scale).when(expired, |qr| qr.opacity(0.2))))
         .child(
             div()
                 .min_w_0()
@@ -1032,7 +1103,7 @@ fn pairing_code(
                 .justify_center()
                 .gap_1p5()
                 .map(|column| match again {
-                    Some(again) => column.child(div().flex().child(again)),
+                    Some(again) => column.child(div().flex().child(own_keys(again))),
                     None => column.child(
                         div()
                             .text_size(ui_px(TEXT_XS))
@@ -1058,7 +1129,7 @@ fn pairing_code(
                                 .min_w_0()
                                 .flex_1()
                                 .font_family("monospace")
-                                .text_size(ui_px(11.0))
+                                .text_size(ui_px(TEXT_XS))
                                 .text_color(if expired {
                                     theme.text_muted
                                 } else {
@@ -1067,23 +1138,30 @@ fn pairing_code(
                                 .when(expired, |code| code.line_through())
                                 .child(code),
                         )
-                        .child(copy(shown))
+                        .child(own_keys(copy(shown)))
                 }))
                 .children(screen.error.clone().map(|error| error_line(error, cx))),
         )
         .into_any_element()
 }
 
+/// How high and wide the picture of a code is: Electron's 76 points, more
+/// where a longer code needs whole device pixels for its modules.
+fn qr_side(modules: i32, scale: f32) -> f32 {
+    let pixels = (1.25 * scale).ceil().max(2.0);
+    ((modules + 2 * QR_MARGIN) as f32 * pixels / scale).max(76.0)
+}
+
+const QR_MARGIN: i32 = 2;
+
 /// The link as a QR, drawn here. Black on white in every theme, so cameras
-/// read it. Larger than Electron's 76 pixels: a Direct code is longer, and
-/// its modules need two pixels each.
-fn qr_picture(qr: Arc<QrCode>) -> gpui_kit::Stateful<gpui_kit::Div> {
-    const MARGIN: i32 = 2;
+/// read it.
+fn qr_picture(qr: Arc<QrCode>, scale: f32) -> gpui_kit::Stateful<gpui_kit::Div> {
     div()
         .id("share-qr")
         .role(Role::Image)
         .aria_label("Pairing QR code")
-        .size(ui_px(132.0))
+        .size(ui_px(qr_side(qr.size(), scale)))
         .flex_none()
         .rounded(ui_px(5.0))
         .overflow_hidden()
@@ -1096,7 +1174,7 @@ fn qr_picture(qr: Arc<QrCode>) -> gpui_kit::Stateful<gpui_kit::Div> {
                     // Whole device pixels keep every module the same size.
                     let scale = window.scale_factor();
                     let room = bounds.size.width.min(bounds.size.height).as_f32() * scale;
-                    let module = (room / (modules + 2 * MARGIN) as f32).floor().max(1.0) / scale;
+                    let module = (room / (modules + 2 * QR_MARGIN) as f32).floor().max(1.0) / scale;
                     let inset = (room / scale - module * modules as f32) / 2.0;
                     let inset = (inset * scale).round() / scale;
                     for y in 0..modules {
@@ -1154,12 +1232,8 @@ fn relative_time(then_ms: u64, now_ms: u64) -> String {
 
 /// Legacy `WorkspaceDevices`: every device that has opened the workspace,
 /// paired or as a user of its machine, each removable.
-fn devices(
-    screen: &ShareScreen,
-    here: &Here,
-    send: &Send,
-    cx: &Context<WorkspacesView>,
-) -> AnyElement {
+fn devices(screen: &ShareScreen, here: &Here, cx: &Context<WorkspacesView>) -> AnyElement {
+    let send = sender();
     let theme = cx.cate().app.clone();
     let access = screen.access.as_deref();
     let listed = access.map_or(&[][..], |access| &access.devices);
@@ -1172,9 +1246,7 @@ fn devices(
         .aria_label("Devices")
         .flex()
         .flex_col()
-        .gap_px()
-        .max_h(ui_px(180.0))
-        .overflow_y_scroll();
+        .gap_px();
     for (index, device) in listed.iter().enumerate() {
         let id = parse_direct_device_key(&device.device_key)
             .map(|key| device_id(&key))
@@ -1189,7 +1261,7 @@ fn devices(
         let how = if device.paired {
             "Paired"
         } else {
-            "Joined as this computer's user"
+            "Connected as this computer's user"
         };
         let tooltip = format!("{how} · fingerprint {}", &id[..id.len().min(16)]);
         let seen = if here {
@@ -1200,7 +1272,6 @@ fn devices(
                 .map(|seen| relative_time(seen, now))
                 .unwrap_or_default()
         };
-        let removing = screen.removing.as_ref() == Some(&device.device_key);
         let mut row =
             div()
                 .id(("share-device", index))
@@ -1212,6 +1283,7 @@ fn devices(
                 .items_center()
                 .gap_2p5()
                 .px_2()
+                .py_0p5()
                 .rounded(ui_px(6.0))
                 .hover(|row| row.bg(theme.hover))
                 .child(
@@ -1240,11 +1312,12 @@ fn devices(
                         .text_color(theme.text_muted)
                         .child(seen),
                 );
-        if access.is_some_and(|access| access.can_manage) && !removing {
+        if access.is_some_and(|access| access.can_manage) {
             let send = send.clone();
             let scope = screen.scope.clone();
             let key = device.device_key.clone();
-            row = row.child(
+            let (asked, paired) = (name.to_owned(), device.paired);
+            row = row.child(own_keys(
                 div()
                     .opacity(0.0)
                     .group_hover(format!("share-device-{index}"), |remove| {
@@ -1255,7 +1328,7 @@ fn devices(
                             .of(
                                 design::icon_button(
                                     ("share-remove-device", index),
-                                    Glyph::Close,
+                                    Glyph::Trash2,
                                     format!("Remove {name}"),
                                 ),
                                 cx,
@@ -1263,72 +1336,37 @@ fn devices(
                             .xsmall()
                             .disabled(screen.busy || screen.removing.is_some()),
                         cx,
-                        move |view, _, cx| {
+                        move |view, window, cx| {
                             let (scope, key) = (scope.clone(), key.clone());
-                            send(view, ShareIntent::AskRemove { scope, key }, cx)
+                            let ask_of = ShareIntent::AskRemove {
+                                scope: scope.clone(),
+                                key: key.clone(),
+                            };
+                            send(view, ask_of, cx);
+                            let consequence = if paired {
+                                "It can no longer connect until it pairs again with a new code."
+                            } else {
+                                "It is disconnected, and comes back when it connects again as a user of the computer."
+                            };
+                            let question = format!("Remove \"{asked}\"? {consequence}");
+                            let send = send.clone();
+                            ask(&question, "Remove", window, cx, move |view, confirmed, cx| {
+                                let intent = ShareIntent::ConfirmRemove {
+                                    scope,
+                                    key,
+                                    confirmed,
+                                };
+                                send(view, intent, cx);
+                            });
                         },
                     )),
-            );
+            ));
         }
         list = list.child(row);
-        if removing {
-            let answer = |label: &'static str, confirmed: bool| {
-                let send = send.clone();
-                let scope = screen.scope.clone();
-                let key = device.device_key.clone();
-                let button = if confirmed {
-                    design::primary_button((label, index), label)
-                } else {
-                    design::button((label, index), label)
-                };
-                bind_button_action(button.small(), cx, move |view, _, cx| {
-                    let (scope, key) = (scope.clone(), key.clone());
-                    send(
-                        view,
-                        ShareIntent::ConfirmRemove {
-                            scope,
-                            key,
-                            confirmed,
-                        },
-                        cx,
-                    )
-                })
-            };
-            let consequence = if device.paired {
-                "It can no longer connect until it pairs again with a new code."
-            } else {
-                "It is disconnected, and comes back when it connects again as a user of the computer."
-            };
-            list = list.child(
-                div()
-                    .id(("share-removing", index))
-                    .role(Role::Alert)
-                    .px_2()
-                    .pb_2()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_size(ui_px(TEXT_XS))
-                            .text_color(theme.text_secondary)
-                            .child(format!("Remove \"{name}\"? {consequence}")),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .justify_end()
-                            .gap_2()
-                            .child(answer("Cancel", false))
-                            .child(answer("Remove", true)),
-                    ),
-            );
-        }
     }
     div()
         .flex()
         .flex_col()
-        .child(section("Devices", Some(listed.len()), cx))
         .when(access.is_some() && listed.is_empty(), |section| {
             section.child(
                 div()
@@ -1391,8 +1429,9 @@ mod tests {
         let read = DirectInvitation::from_code(&link).unwrap();
         assert_eq!(read.secret, invitation.secret);
         assert_eq!(read.direct, invitation.direct);
-        // Two pixels a module and the margin fit the picture.
+        // Small on a sharp screen, and whole pixels a module on every one.
         let qr = QrCode::encode_text(&link, QrCodeEcc::Medium).unwrap();
-        assert!(qr.size() * 2 + 8 <= 132, "{}", qr.size());
+        assert!(qr_side(qr.size(), 2.0) <= 96.0, "{}", qr.size());
+        assert!(qr_side(qr.size(), 1.0) <= 132.0, "{}", qr.size());
     }
 }

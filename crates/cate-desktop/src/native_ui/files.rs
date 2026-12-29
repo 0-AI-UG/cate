@@ -539,6 +539,8 @@ pub(super) struct FilesPane {
     /// searches contents.
     view: FilesView,
     beside_file: bool,
+    /// What it stands beside is a draft nothing was typed in.
+    beside_empty_draft: bool,
     /// How content is searched, and whether the rarer choices are shown.
     options: SearchOptions,
     options_shown: bool,
@@ -1021,6 +1023,7 @@ impl FilesPane {
             pending_pdf: None,
             view: FilesView::Explorer,
             beside_file: false,
+            beside_empty_draft: false,
             options: SearchOptions::default(),
             options_shown: false,
             globs: None,
@@ -1075,6 +1078,10 @@ impl FilesPane {
 
     pub(super) fn hide_sidebar(&mut self) {
         self.focus_search = false;
+    }
+
+    pub(super) fn show_beside_empty_draft(&mut self, empty: bool) {
+        self.beside_empty_draft = empty;
     }
 
     pub(super) fn show_beside_file(&mut self, has_file: bool, cx: &mut Context<Self>) {
@@ -2070,7 +2077,11 @@ impl FilesPane {
         window: &mut Window,
         cx: &mut App,
     ) {
-        if self.beside_file && kind == FileEntryKind::File {
+        // An untouched draft is no file: a PDF is previewed in its place.
+        let previews = self.beside_empty_draft
+            && is_pdf_path(&path)
+            && self.snapshot.shows_listed_pdf_preview();
+        if self.beside_file && kind == FileEntryKind::File && !previews {
             self.open_here(&path, None, window, cx);
         } else {
             self.activate(parent, page, path, kind);

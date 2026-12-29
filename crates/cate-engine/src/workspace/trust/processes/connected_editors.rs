@@ -1,12 +1,9 @@
 //! Editors whose context flows to a terminal share their files with its agent:
-//! what is typed in one is saved shortly after, one without a file gets a
-//! draft, and a queued prompt waits until all of them are written.
+//! what is typed in one is saved shortly after, and a queued prompt waits until
+//! all of them are written.
 
 use super::{TrustHandle, context::trusted};
-use crate::{
-    DocumentHandle, TextBufferError, TextBuffers, panels::buffer_path,
-    repository::worktrees::editor::write_draft,
-};
+use crate::{DocumentHandle, TextBufferError, TextBuffers, panels::buffer_path};
 use cate_model::{Document, FilePath, PanelId, relations::shared_editors};
 use cate_protocol::file_rpc::text::{Head, PrepareSave};
 use std::{
@@ -30,8 +27,6 @@ const PREVIEWS: [&str; 13] = [
 struct Shared {
     /// The files each terminal's agent shares.
     files: BTreeMap<PanelId, BTreeSet<PathBuf>>,
-    /// Editors that have no file to share yet.
-    untitled: BTreeSet<PanelId>,
 }
 
 impl Shared {
@@ -43,7 +38,8 @@ impl Shared {
             }
             for (editor, file) in shared_editors(document, terminal) {
                 match file {
-                    None => _ = shared.untitled.insert(editor),
+                    // Its draft is on the way.
+                    None => {}
                     Some(file) if is_preview(&file) => {}
                     Some(_) => {
                         let panel = &document.panels[&editor];
@@ -116,7 +112,7 @@ impl TrustHandle {
                 };
                 let shared = Shared::of(self.workspace_root(), &snapshot.document);
                 let files = shared.files.clone();
-                let shares_nothing = files.is_empty() && shared.untitled.is_empty();
+                let shares_nothing = files.is_empty();
                 // The prompts that wait for the files of their terminal.
                 let waiting = self.driver_work(move |inner, state| {
                     let shares = !shares_nothing && trusted(inner, state);
@@ -138,10 +134,6 @@ impl TrustHandle {
                 };
                 let mut wake = None;
                 if let Some(waiting) = waiting {
-                    for editor in &shared.untitled {
-                        self.give_file(&document, &snapshot.document, &texts, editor)
-                            .await;
-                    }
                     let mut wanted = shared.files.values().flatten().collect::<BTreeSet<_>>();
                     wanted.retain(|path| !path.as_os_str().is_empty());
                     let buffers = match wanted.is_empty() {
@@ -216,26 +208,5 @@ impl TrustHandle {
                 }
             }
         }
-    }
-
-    /// Gives an editor without a file an empty draft, so that the agent can
-    /// read and write what the person does.
-    async fn give_file(
-        &self,
-        document: &DocumentHandle,
-        current: &Document,
-        texts: &TextBuffers,
-        editor: &PanelId,
-    ) {
-        let before = current.panels[editor].clone();
-        let workspace = self.workspace_root();
-        let Ok(path) = write_draft(workspace, current, &before, texts, String::new()).await else {
-            return;
-        };
-        let mut after = before.clone();
-        after.fields.insert("filePath".into(), path);
-        let _ = document
-            .move_editor(editor.clone(), before, after, false)
-            .await;
     }
 }

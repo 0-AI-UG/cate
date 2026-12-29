@@ -59,7 +59,7 @@ async fn workspace_webp_preview_and_markdown_links_use_admitted_files() {
             let image_path = FilePath::UnixBytes(raster.as_bytes().to_vec());
             let note_path = FilePath::UnixBytes(note.as_bytes().to_vec());
             let original_pixels = [48, 209, 157, 255].repeat(48);
-            let listed = |snapshot: &Snapshot| matches!(files_panel_test::shown_files(&snapshot.screen), Some(FilesScreen::Browse(files))
+            let listed = |snapshot: &Snapshot| matches!(files_panel_test::shown_listing(&snapshot.screen), Some(files)
                     if files.page.as_ref().is_some_and(|page| !files.listing_pending
                         && [&image_path, &note_path].into_iter().all(|path|
                             page.entries.iter().any(|entry| path == &entry.name)))
@@ -74,6 +74,7 @@ async fn workspace_webp_preview_and_markdown_links_use_admitted_files() {
             )).await.unwrap();
 
             let files_panel = files_panel_test::open_files_panel(&requests, &mut snapshots, &folder).await;
+files_panel_test::leave_editor(&requests, &mut snapshots, &folder, &files_panel).await;
         let files = |intent| Request::CanvasFiles { folder: folder.clone(), panel: files_panel.clone(), intent };
             tokio::time::timeout(Duration::from_secs(5), snapshots.wait_for(listed))
                 .await.expect("Files lists the WebP and Markdown entries").unwrap();
@@ -282,8 +283,9 @@ async fn run_live_search_result(drop_target: Option<SearchDropTarget>) {
             } if opened == &folder)).await.unwrap();
 
             let files_panel = files_panel_test::open_files_panel(&requests, &mut snapshots, &folder).await;
+files_panel_test::leave_editor(&requests, &mut snapshots, &folder, &files_panel).await;
         let files = |intent| Request::CanvasFiles { folder: folder.clone(), panel: files_panel.clone(), intent };
-            snapshots.wait_for(|state| matches!(files_panel_test::shown_files(&state.screen), Some(FilesScreen::Browse(browse)) if browse.content_search_allowed && !browse.listing_pending)).await.unwrap();
+            snapshots.wait_for(|state| matches!(files_panel_test::shown_listing(&state.screen), Some(browse) if browse.content_search_allowed && !browse.listing_pending)).await.unwrap();
             requests.send(files(FilesIntent::Action(FilesAction::Search(Search {
                 query: "registerSearchHandlers".into(),
                 mode: SearchMode::Content,
@@ -297,9 +299,9 @@ async fn run_live_search_result(drop_target: Option<SearchDropTarget>) {
                 includes: Vec::new(),
             })))).await.unwrap();
             let search = {
-                let found = snapshots.wait_for(|state| matches!(files_panel_test::shown_files(&state.screen), Some(FilesScreen::Browse(browse)) if browse.search.as_ref().is_some_and(|search| !search.pending && search.id.is_some())))
+                let found = snapshots.wait_for(|state| matches!(files_panel_test::shown_listing(&state.screen), Some(browse) if browse.search.as_ref().is_some_and(|search| !search.pending && search.id.is_some())))
                     .await.unwrap();
-                let Some(FilesScreen::Browse(browse)) = files_panel_test::shown_files(&found.screen) else { unreachable!() };
+                let Some(browse) = files_panel_test::shown_listing(&found.screen) else { unreachable!() };
                 let result = browse.search.as_ref().unwrap();
                 assert!(result.error.is_none());
                 let [only] = result.matches.as_slice() else { panic!("expected exactly one search match") };
@@ -312,7 +314,7 @@ async fn run_live_search_result(drop_target: Option<SearchDropTarget>) {
                 drop_search_file_into_layout(&requests, &mut snapshots, &folder, &files_panel, search, target, &text).await
             } else {
                 requests.send(files(FilesIntent::Action(FilesAction::OpenSearchMatch { search: search.0, index: 0 }))).await.unwrap();
-                let opened = snapshots.wait_for(|state| matches!(files_panel_test::shown_files(&state.screen), Some(FilesScreen::Editor(_, editor)) if editor.text.is_some())).await.unwrap();
+                let opened = snapshots.wait_for(|state| matches!(files_panel_test::shown_files(&state.screen), Some(FilesScreen::Editor(_, editor)) if editor.title == filename && editor.text.is_some())).await.unwrap();
                 let Some(FilesScreen::Editor(_, editor)) = files_panel_test::shown_files(&opened.screen) else { unreachable!() };
                 assert_eq!(editor.title, filename);
                 assert_eq!(editor.text.as_deref(), Some(text.as_str()));
@@ -473,18 +475,24 @@ async fn drop_search_file_into_layout(
             ),
         }
         assert!(
-            matches!(files_panel_test::panel_files(&observed.screen, search_panel), Some(FilesScreen::Browse(browse))
+            matches!(files_panel_test::listing(&observed.screen, search_panel), Some(browse)
             if browse.search.as_ref().and_then(|current| current.id) == Some(search))
         );
     }
     // The new panel opens its own Editor while the Search stays in its panel.
     let mounted = tokio::time::timeout(Duration::from_secs(2), async {
-        snapshots.wait_for(|state| matches!(files_panel_test::panel_files(&state.screen, &panel),
-            Some(FilesScreen::Editor(_, editor)) if editor.text.as_deref() == Some(contents)
-        ) && matches!(files_panel_test::panel_files(&state.screen, search_panel), Some(FilesScreen::Browse(browse))
-            if browse.search.as_ref().and_then(|current| current.id) == Some(search)
-        )).await.unwrap();
-    }).await;
+        snapshots
+            .wait_for(|state| {
+                matches!(files_panel_test::panel_files(&state.screen, &panel),
+                    Some(FilesScreen::Editor(_, editor)) if editor.text.as_deref() == Some(contents)
+                ) && matches!(files_panel_test::listing(&state.screen, search_panel), Some(browse)
+                    if browse.search.as_ref().and_then(|current| current.id) == Some(search)
+                )
+            })
+            .await
+            .unwrap();
+    })
+    .await;
     match mounted {
         Ok(()) => true,
         Err(_) => {

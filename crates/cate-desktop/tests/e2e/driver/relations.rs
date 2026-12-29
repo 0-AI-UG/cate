@@ -144,7 +144,7 @@ impl App {
     }
 
     /// Presses the port and drags to `to` in small steps.
-    fn drag_from_port(&mut self, to: At) -> At {
+    pub(super) fn drag_from_port(&mut self, to: At) -> At {
         let port = self.port().center();
         self.move_to((port.0, port.1 + 1.0));
         self.wait_port_shown("before the drag");

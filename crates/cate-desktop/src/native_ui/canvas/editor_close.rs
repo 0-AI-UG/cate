@@ -37,7 +37,12 @@ impl WorkspaceCanvas {
     }
 
     pub(super) fn unsaved_question(&self, panel: &PanelId) -> (String, String) {
-        unsaved_question(self.file_of(panel).as_ref())
+        // A draft's path is Cate's own temporary file.
+        let file = self.file_of(panel);
+        unsaved_question(
+            file.filter(|file| !cate_model::is_editor_draft(file))
+                .as_ref(),
+        )
     }
 
     fn file_of(&self, panel: &PanelId) -> Option<FilePath> {
@@ -63,6 +68,14 @@ pub(super) async fn save_before_close(
             .ok()
             .flatten()
     };
+    // A draft has no place to be saved to yet: it asks for one and stays open.
+    if let Some(pane) = pane(cx).filter(|pane| pane.read_with(cx, |pane, _| pane.is_draft())) {
+        pane.update(cx, |pane, cx| {
+            pane.save();
+            cx.notify();
+        });
+        return Err("Choose where to save it, then close it.".into());
+    }
     let mut started = false;
     for attempt in 0..SHOW_STEPS {
         if let Some(pane) = pane(cx) {

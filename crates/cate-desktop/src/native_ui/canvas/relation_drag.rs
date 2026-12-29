@@ -336,11 +336,13 @@ impl WorkspaceCanvas {
             })
         });
         let mut notes = canvas.notes.keys().rev().cloned();
+        let mut skills = canvas.skills.keys().rev().cloned();
         let mut nodes = canvas.nodes_by_creation();
         self.dock_state.node_order.sort(&mut nodes);
         ports
             .find_map(|end| item(end).filter(takes))
             .or_else(|| notes.find_map(|id| item(RelationEnd::Note { id }).filter(takes)))
+            .or_else(|| skills.find_map(|id| item(RelationEnd::Skill { id }).filter(takes)))
             .or_else(|| {
                 nodes.into_iter().rev().find_map(|(id, node)| {
                     let target = Target {

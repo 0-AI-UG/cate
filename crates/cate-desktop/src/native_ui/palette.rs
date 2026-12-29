@@ -196,7 +196,7 @@ impl ShellCommand {
     fn glyph(self) -> Glyph {
         match self {
             Self::OpenRepository => Glyph::GitPullRequest,
-            Self::ShareWorkspace => Glyph::Share,
+            Self::ShareWorkspace => Glyph::ShareOut,
             Self::OpenUsage => Glyph::ChartNoAxes,
             Self::Settings => Glyph::Settings,
             Self::Canvas(CanvasCommand::OpenSkillsMenu) => Glyph::Puzzle,

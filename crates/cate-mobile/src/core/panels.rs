@@ -180,13 +180,13 @@ fn detail(document: &Document, panel: &cate_model::Panel, root: &str) -> Option<
     match panel.kind {
         PanelKind::Editor => {
             let file = panel.editor_file_path()?;
+            // A draft's path is Cate's own temporary file.
+            if cate_model::is_editor_draft(&file) {
+                return None;
+            }
             let cate_model::FilePath::Utf8(file) = file else {
                 return None;
             };
-            // A draft's path is Cate's own temporary file.
-            if file.starts_with(".cate/tmp/") {
-                return None;
-            }
             let folder = checkout.unwrap_or(root).trim_end_matches('/');
             Some(format!("{folder}/{file}"))
         }

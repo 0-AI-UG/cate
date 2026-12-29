@@ -62,6 +62,8 @@ fn start(name: &'static str) -> App {
     fs::create_dir(&docs).unwrap();
     fs::write(docs.join("note.txt"), "note\n").unwrap();
     app.click("AXButton", "Files");
+    // The new panel's draft takes the keyboard when it arrives.
+    app.wait_draft();
     app.wait_element("AXButton", "docs");
     app
 }
@@ -87,6 +89,7 @@ fn the_filter_narrows_the_tree_and_clearing_it_brings_the_tree_back() {
 #[test]
 fn arrow_keys_open_and_close_a_folder_and_menus_copy_exact_paths() {
     let mut app = start("files-keys");
+    app.wait_element("AXButton", "Save As\u{2026}");
     app.click("AXButton", "docs");
     app.wait_element("AXButton", "note.txt");
     app.key("left");
@@ -325,6 +328,7 @@ fn picked_rows_are_copied_and_deleted_together_and_a_dragged_row_moves() {
     symlink(&target, project.join("link")).unwrap();
     app.click("AXButton", "Files");
     app.wait_element("AXButton", "links");
+    app.wait_draft();
 
     // From a to d, without c.
     for (held, row) in [("cmd", "a.txt"), ("shift", "d.txt"), ("cmd", "c.txt")] {

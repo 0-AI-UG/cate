@@ -67,7 +67,8 @@ async fn workspace_worker_imports_local_drops_into_displayed_folders_and_rows() 
                     &state.screen,
                     Screen::Workspace { document: Some(canvas), .. } if canvas.file_attachment.is_some(),
                 ) && matches!(
-                    files_panel_test::panel_files(&state.screen, &files_panel), Some(FilesScreen::Browse(_)),
+                    // Its draft is given: the document holds still.
+                    files_panel_test::panel_files(&state.screen, &files_panel), Some(FilesScreen::Editor(..)),
                 )).await.unwrap();
                 let Screen::Workspace { document: Some(canvas), .. } = &shown.screen else {
                     unreachable!();
@@ -95,7 +96,8 @@ async fn workspace_worker_imports_local_drops_into_displayed_folders_and_rows() 
             snapshots.wait_for(|state| state.notice.as_deref().is_some_and(|notice|
                 notice.starts_with("Drop up to ")
             )).await.unwrap();
-            assert!(!project.join(".cate").exists());
+            // Only the new panel's draft is there.
+            assert!(!project.join(".cate/tmp/stale").exists());
             let canvas = {
                 let shown = snapshots.borrow();
                 let Screen::Workspace { document: Some(canvas), .. } = &shown.screen else {
@@ -116,13 +118,13 @@ async fn workspace_worker_imports_local_drops_into_displayed_folders_and_rows() 
                 let shown = snapshots.wait_for(|state| matches!(
                     &state.screen, Screen::Workspace { document: Some(canvas), .. } if canvas.file_attachment.is_some(),
                 ) && matches!(
-                    files_panel_test::shown_files(&state.screen), Some(FilesScreen::Browse(files))
+                    files_panel_test::shown_listing(&state.screen), Some(files)
                         if files.entry_actions_allowed && files.page.is_some(),
                 )).await.unwrap();
                 let Screen::Workspace { document: Some(canvas), .. } = &shown.screen else {
                     unreachable!();
                 };
-                let Some(FilesScreen::Browse(files)) = files_panel_test::shown_files(&shown.screen) else {
+                let Some(files) = files_panel_test::shown_listing(&shown.screen) else {
                     unreachable!();
                 };
                 (files.directory.clone(), Arc::clone(files.page.as_ref().unwrap()), Arc::clone(canvas))
@@ -149,11 +151,11 @@ async fn workspace_worker_imports_local_drops_into_displayed_folders_and_rows() 
             }).await.unwrap();
             let refreshed = {
                 let shown = snapshots.wait_for(|state| matches!(
-                    files_panel_test::shown_files(&state.screen), Some(FilesScreen::Browse(files))
+                    files_panel_test::shown_listing(&state.screen), Some(files)
                         if files.directory == root && files.entry_actions_allowed && !files.listing_pending
                             && files.page.as_ref().is_some_and(|current| !Arc::ptr_eq(current, &page)),
                 )).await.unwrap();
-                let Some(FilesScreen::Browse(files)) = files_panel_test::shown_files(&shown.screen) else {
+                let Some(files) = files_panel_test::shown_listing(&shown.screen) else {
                     unreachable!();
                 };
                 let Screen::Workspace { document: Some(canvas), .. } = &shown.screen else {
@@ -167,7 +169,7 @@ async fn workspace_worker_imports_local_drops_into_displayed_folders_and_rows() 
                 inbox.clone(), refreshed.clone(), vec![dropped.join("row.bin"), dropped.join("second-row.bin")],
             )).await.unwrap();
             snapshots.wait_for(|state| matches!(
-                files_panel_test::shown_files(&state.screen), Some(FilesScreen::Browse(files))
+                files_panel_test::shown_listing(&state.screen), Some(files)
                     if files.directory == root && files.entry_actions_allowed
                         && files.page.as_ref().is_some_and(|page| !Arc::ptr_eq(page, &refreshed)),
             )).await.unwrap();
@@ -184,7 +186,7 @@ async fn workspace_worker_imports_local_drops_into_displayed_folders_and_rows() 
                 let Screen::Workspace { document: Some(canvas), .. } = &shown.screen else {
                     unreachable!();
                 };
-                let Some(FilesScreen::Browse(files)) = files_panel_test::shown_files(&shown.screen) else {
+                let Some(files) = files_panel_test::shown_listing(&shown.screen) else {
                     unreachable!();
                 };
                 let page = files.page.as_ref().unwrap();
@@ -217,7 +219,7 @@ async fn workspace_worker_imports_local_drops_into_displayed_folders_and_rows() 
                 .unwrap();
             {
                 let shown = snapshots.wait_for(|state| matches!(
-                    files_panel_test::shown_files(&state.screen), Some(FilesScreen::Browse(files))
+                    files_panel_test::shown_listing(&state.screen), Some(files)
                         if files.directory == root && files.entry_actions_allowed
                             && files.page.as_ref().is_some_and(|page| {
                                 page.entries.iter().all(|entry| entry.name != source_name)
@@ -237,10 +239,10 @@ async fn workspace_worker_imports_local_drops_into_displayed_folders_and_rows() 
             }).await.unwrap();
             let page = {
                 let shown = snapshots.wait_for(|state| matches!(
-                    files_panel_test::shown_files(&state.screen), Some(FilesScreen::Browse(files))
+                    files_panel_test::shown_listing(&state.screen), Some(files)
                         if files.directory == inbox && files.entry_actions_allowed && files.page.is_some(),
                 )).await.unwrap();
-                let Some(FilesScreen::Browse(files)) = files_panel_test::shown_files(&shown.screen) else {
+                let Some(files) = files_panel_test::shown_listing(&shown.screen) else {
                     unreachable!();
                 };
                 Arc::clone(files.page.as_ref().unwrap())
@@ -250,7 +252,7 @@ async fn workspace_worker_imports_local_drops_into_displayed_folders_and_rows() 
             )).await.unwrap();
             // A taken name is numbered, as the legacy app: nothing is replaced.
             snapshots.wait_for(|state| matches!(
-                files_panel_test::shown_files(&state.screen), Some(FilesScreen::Browse(files))
+                files_panel_test::shown_listing(&state.screen), Some(files)
                     if files.page.as_ref().is_some_and(|page| page.entries.iter().any(
                         |entry| entry.name == FilePath::UnixBytes(b"inbox.bin".to_vec())
                     )),
@@ -262,11 +264,11 @@ async fn workspace_worker_imports_local_drops_into_displayed_folders_and_rows() 
 
             let destination_page = {
                 let shown = snapshots.wait_for(|state| matches!(
-                    files_panel_test::shown_files(&state.screen), Some(FilesScreen::Browse(files))
+                    files_panel_test::shown_listing(&state.screen), Some(files)
                         if files.directory == inbox && files.entry_actions_allowed
                             && !files.listing_pending && files.page.is_some(),
                 )).await.unwrap();
-                let Some(FilesScreen::Browse(files)) = files_panel_test::shown_files(&shown.screen) else {
+                let Some(files) = files_panel_test::shown_listing(&shown.screen) else {
                     unreachable!();
                 };
                 Arc::clone(files.page.as_ref().unwrap())
@@ -277,7 +279,7 @@ async fn workspace_worker_imports_local_drops_into_displayed_folders_and_rows() 
                 inbox, destination_page, vec![project.join("copy-only.bin")],
             )).await.unwrap();
             snapshots.wait_for(|state| matches!(
-                files_panel_test::shown_files(&state.screen), Some(FilesScreen::Browse(files))
+                files_panel_test::shown_listing(&state.screen), Some(files)
                     if files.page.as_ref().is_some_and(|page| page.entries.iter().any(
                         |entry| entry.name == FilePath::UnixBytes(b"copy-only.bin".to_vec())
                     )),

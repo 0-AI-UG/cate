@@ -265,7 +265,8 @@ async fn review_stages_and_unstages_the_displayed_file_through_the_real_engine()
                 &snapshot.screen, Screen::Workspace { folder: opened, .. } if opened == &folder
             )).await.unwrap();
                 // A Files panel shows the tree; a stale Open File must leave it browsing.
-                files_panel_test::open_files_panel(&requests, &mut snapshots, &folder).await;
+                let panel = files_panel_test::open_files_panel(&requests, &mut snapshots, &folder).await;
+                files_panel_test::leave_editor(&requests, &mut snapshots, &folder, &panel).await;
                 let path = FilePath::Utf8("tracked.txt".into());
                 let send = async |action| {
                     requests
@@ -332,10 +333,8 @@ async fn review_stages_and_unstages_the_displayed_file_through_the_real_engine()
                 send(RepositoryAction::OpenWorkingFile(stale_open)).await;
                 send(RepositoryAction::Compare(Comparison::Working)).await;
                 wait_inventory(&mut snapshots, Comparison::Working, &path, true).await;
-                assert!(matches!(
-                    files_panel_test::shown_files(&snapshots.borrow().screen),
-                    Some(FilesScreen::Browse(_))
-                ));
+                // Nothing took the panel off its tree and draft.
+                assert!(files_panel_test::shown_listing(&snapshots.borrow().screen).is_some());
                 send(RepositoryAction::Select(path.clone())).await;
                 let stage = ready_plan(&mut snapshots, IndexEdit::Stage, None).await;
                 send(RepositoryAction::ApplyIndexEdit(stage)).await;
@@ -1139,7 +1138,7 @@ async fn verify_repository_expansions(
     snapshots
         .wait_for(|snapshot| {
             review(snapshot).is_some_and(|view| {
-                view.expanded.is_empty() && view.selected.is_none() && view.files.len() == 2
+                view.expanded.is_empty() && view.selected.is_none() && view.files.len() == 3
             })
         })
         .await
@@ -1155,7 +1154,8 @@ async fn verify_repository_expansions(
             .unwrap();
         let view = review(&shown).unwrap();
         assert!(view.expanded.is_empty());
-        assert_eq!(view.files.len(), 2);
+        // With `.cate/.gitignore`, which Electron too writes with a draft.
+        assert_eq!(view.files.len(), 3);
         [tracked, &unrelated].map(|path| RepositoryAction::SelectCombined {
             checkout: view.checkout.clone(),
             key: path.clone(),
@@ -1191,7 +1191,7 @@ async fn verify_repository_expansions(
         let shown = snapshots
             .wait_for(|snapshot| {
                 review(snapshot).is_some_and(|view| {
-                    view.expanded.is_empty() && view.selected.is_none() && view.files.len() == 2
+                    view.expanded.is_empty() && view.selected.is_none() && view.files.len() == 3
                 })
             })
             .await

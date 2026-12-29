@@ -48,7 +48,7 @@ fn a_saved_detached_editor_closes_without_asking_to_save() {
     app.wait_shown("main \u{4e2d}\n", false);
     assert_eq!(fs::read_to_string(&file).unwrap(), "main \u{4e2d}\n");
 
-    let window = app.detach("Untitled");
+    let window = app.detach("notes.txt");
     app.click("AXTextArea", "File contents");
     app.key("cmd-a");
     app.text("detached \u{fc}\n");

@@ -49,13 +49,13 @@ async fn displayed(
     let shown = snapshots
         .wait_for(|state| {
             matches!(&state.screen, Screen::Workspace { folder, .. } if folder == owner)
-                && matches!(files_panel_test::shown_files(&state.screen), Some(FilesScreen::Browse(files))
+                && matches!(files_panel_test::shown_listing(&state.screen), Some(files)
                 if !files.listing_pending && files.entry_actions_allowed
                     && files.page.is_some() && ready(files))
         })
         .await
         .unwrap();
-    let Some(FilesScreen::Browse(files)) = files_panel_test::shown_files(&shown.screen) else {
+    let Some(files) = files_panel_test::shown_listing(&shown.screen) else {
         unreachable!();
     };
     (
@@ -182,7 +182,7 @@ async fn workspace_worker_copies_binary_file_between_selected_workspaces() {
                     .await
                     .unwrap();
                 let (page, _) = displayed(&mut snapshots, &target_folder, |files| {
-                    files.page.as_ref().unwrap().entries.is_empty()
+                    files_panel_test::only_drafts(files)
                 })
                 .await;
                 assert!(!target.join("capture.raw").exists());

@@ -127,11 +127,10 @@ pub(super) fn share_computer(
     connected: &[(String, bool)],
     cx: &App,
 ) -> AnyElement {
-    let theme = cx.cate().app.clone();
-    let (glyph, mode, off) = match network {
-        Some(DirectNetworkMode::Connect) => (Glyph::Globe, "Shared from anywhere", false),
-        Some(DirectNetworkMode::Direct { .. }) => (Glyph::Wifi, "Shared on this network", false),
-        Some(DirectNetworkMode::Off) | None => (Glyph::Share, "Share this computer", true),
+    let (glyph, mode) = match network {
+        Some(DirectNetworkMode::Connect) => (Glyph::Globe, "Shared from anywhere"),
+        Some(DirectNetworkMode::Direct { .. }) => (Glyph::Wifi, "Shared on this network"),
+        Some(DirectNetworkMode::Off) | None => (Glyph::ShareOut, "Share this computer"),
     };
     let label = if connected.is_empty() {
         mode.to_owned()
@@ -141,32 +140,12 @@ pub(super) fn share_computer(
     };
     let label = SharedString::from(label);
     let action = Box::new(RunCommand(ShellCommand::ShareWorkspace));
-    div()
-        .id("share-computer")
-        .role(Role::Button)
-        .aria_label(label.clone())
-        .tip(Tip::new(label).action(action))
+    design::icon_button("share-computer", glyph, Tip::new(label).action(action))
         .flex_none()
-        .h(ui_px(24.0))
-        .min_w(ui_px(24.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap(ui_px(6.0))
-        .px_1()
-        .rounded(ui_px(6.0))
-        .cursor_pointer()
-        .text_color(if off {
-            theme.text_muted
-        } else {
-            theme.text_primary
-        })
-        .hover(|button| button.bg(theme.hover).text_color(theme.text_primary))
         .on_click(|_, window, cx| {
             cx.stop_propagation();
             window.dispatch_action(Box::new(RunCommand(ShellCommand::ShareWorkspace)), cx);
         })
-        .child(design::icon(glyph).size(ui_px(16.0)))
         .children((!connected.is_empty()).then(|| div().flex().children(avatars(connected, cx))))
         .into_any_element()
 }

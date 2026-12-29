@@ -410,6 +410,17 @@ impl App {
     }
 
     #[track_caller]
+    /// A new Files panel shows its draft, which has the keyboard. It arrives
+    /// after the panel.
+    fn wait_draft(&mut self) {
+        self.wait_for("a new draft to take the keyboard", |app| {
+            let mut elements = app.elements().into_iter();
+            elements
+                .find(|one| one.label == "File contents" && one.focused)
+                .map(drop)
+        });
+    }
+
     fn wait_element(&mut self, role: &str, label: &str) -> Element {
         self.wait_for(&format!("an enabled {role} named {label}"), |app| {
             app.find(role, label).filter(|element| element.enabled)
@@ -461,6 +472,7 @@ impl App {
     /// Opens `notes.txt` in a Files panel with the keyboard in its Editor.
     fn edit_notes(&mut self) {
         self.click("AXButton", "Files");
+        self.wait_element("AXButton", "Save As\u{2026}");
         self.click("AXButton", "notes.txt");
         self.click("AXTextArea", "File contents");
         self.wait_for("the Editor to take the keyboard focus", |app| {

@@ -88,9 +88,10 @@ async fn native_editor_buffers_markdown_and_previews_png_without_a_text_buffer()
                     .await
                     .unwrap();
                 let files_panel = files_panel_test::open_files_panel(&requests, &mut snapshots, &folder).await;
+files_panel_test::leave_editor(&requests, &mut snapshots, &folder, &files_panel).await;
         let files = |intent| Request::CanvasFiles { folder: folder.clone(), panel: files_panel.clone(), intent };
                 let listed = |state: &Snapshot| {
-                    matches!(files_panel_test::shown_files(&state.screen), Some(FilesScreen::Browse(browse)) if browse.page.as_ref().is_some_and(|page| !browse.listing_pending
+                    matches!(files_panel_test::shown_listing(&state.screen), Some(browse) if browse.page.as_ref().is_some_and(|page| !browse.listing_pending
                 && page.entries.iter().any(|entry| entry.name == markdown)
                 && page.entries.iter().any(|entry| entry.name == png)))
                 };
@@ -236,9 +237,15 @@ crate::native_ui::worker::lifecycle_test::served(&paths),
                 let EditorValue::Catalog(page) = result.unwrap() else {
                     panic!("expected native text catalog")
                 };
-                assert_eq!(page.entries.len(), 1);
-                assert_eq!(page.entries[0].path, FilePath::Utf8("README.md".into()));
-                assert!(!page.entries[0].dirty);
+                // The new panel's draft is a text document too (Electron).
+                let entries: Vec<_> = page
+                    .entries
+                    .iter()
+                    .filter(|entry| !cate_model::is_editor_draft(&entry.path))
+                    .collect();
+                assert_eq!(entries.len(), 1);
+                assert_eq!(entries[0].path, FilePath::Utf8("README.md".into()));
+                assert!(!entries[0].dirty);
                 reader.disconnect();
                 shutdown.send_replace(true);
             };

@@ -113,14 +113,20 @@ impl WorkspacesView {
             return;
         };
         let has_file = !matches!(screen.content, FilesScreen::Browse(_));
+        let empty_draft = matches!(&screen.content, FilesScreen::Editor(_, editor)
+            if empty_draft(editor));
         if let Some(pane) = self.files.sidebars.get(panel) {
             pane.update(cx, |pane, cx| {
                 pane.show_beside_file(has_file, cx);
+                pane.show_beside_empty_draft(empty_draft);
                 pane.update_snapshot(Arc::clone(snapshot), cx);
             });
         } else {
             let pane = self.files_pane(folder, panel, snapshot, cx);
-            pane.update(cx, |pane, cx| pane.show_beside_file(has_file, cx));
+            pane.update(cx, |pane, cx| {
+                pane.show_beside_file(has_file, cx);
+                pane.show_beside_empty_draft(empty_draft);
+            });
             self.files.sidebars.insert(panel.clone(), pane);
         }
     }
@@ -153,7 +159,11 @@ impl WorkspacesView {
                 return;
             }
             (FilesScreen::Editor(id, snapshot), shown) => {
-                let replaces_file = shown.is_some();
+                // A draft was no file: the new Editor takes the keyboard.
+                let replaces_file = match shown {
+                    Some(FilesBody::Editor(_, pane)) => !pane.read(cx).is_draft(),
+                    shown => shown.is_some(),
+                };
                 let pane = self.editor_pane(folder, panel, *id, snapshot, cx);
                 if replaces_file {
                     pane.update(cx, |pane, _| pane.replaces_file());
@@ -339,4 +349,15 @@ impl WorkspacesView {
             canvas.show_files_views(views, sidebars, cx)
         });
     }
+}
+
+/// A draft nothing was typed in, which anything may take the place of.
+fn empty_draft(editor: &super::editor::EditorSnapshot) -> bool {
+    editor
+        .path
+        .as_ref()
+        .is_some_and(cate_model::is_editor_draft)
+        && !editor.dirty
+        && !editor.unsent
+        && editor.text.as_ref().is_none_or(|text| text.is_empty())
 }
