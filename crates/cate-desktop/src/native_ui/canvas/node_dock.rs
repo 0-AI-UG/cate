@@ -11,7 +11,10 @@ use crate::native_ui::{
 };
 use cate_model::{
     Axis, CanvasNode, Dock, DockId, EpochId, NodeId, Operation, PanelId, PanelKind, Point, Rect,
-    canvas::{DockFrames, SplitHandle, StackFrame, dock_frames_with, resize_split},
+    canvas::{
+        DockFrames, NODE_GRAB_STRIP, NODE_TAB_BAR, SplitHandle, StackFrame, dock_frames_with,
+        resize_split,
+    },
     node_minimum,
 };
 use gpui_kit::{
@@ -51,10 +54,6 @@ pub(super) fn active_panels<'a>(
     }
 }
 
-/// Compact tab bar of a node's stack.
-pub(super) const NODE_TAB_BAR: f64 = 26.0;
-/// The strip a split node is grabbed by; a stack node is grabbed by its tab bar.
-const GRAB_STRIP: f64 = 22.0;
 /// Legacy node corner radius.
 pub(super) const NODE_RADIUS: f32 = 9.0;
 const TAB_HEIGHT: f32 = 22.0;
@@ -78,7 +77,7 @@ impl BarHeights {
         let scale = f64::from(ui_scale);
         Self {
             node_tabs: NODE_TAB_BAR * scale,
-            grab_strip: GRAB_STRIP * scale,
+            grab_strip: NODE_GRAB_STRIP * scale,
             window_tabs: WINDOW_TAB_BAR * scale,
         }
     }
@@ -179,9 +178,11 @@ fn shadow(y: f32, blur: f32, spread: f32, color: Hsla) -> BoxShadow {
 pub(super) fn dim_overlay(split_root: bool, color: Hsla) -> AnyElement {
     div()
         .absolute()
-        .top(ui_px(
-            if split_root { GRAB_STRIP } else { NODE_TAB_BAR } as f32
-        ))
+        .top(ui_px(if split_root {
+            NODE_GRAB_STRIP
+        } else {
+            NODE_TAB_BAR
+        } as f32))
         .left_0()
         .right_0()
         .bottom_0()
@@ -344,7 +345,7 @@ impl WorkspaceCanvas {
                     .top_0()
                     .left_0()
                     .right_0()
-                    .h(ui_px(GRAB_STRIP as f32))
+                    .h(ui_px(NODE_GRAB_STRIP as f32))
                     .flex()
                     .items_center()
                     .justify_end()
@@ -1185,7 +1186,7 @@ mod tests {
             let bars = BarHeights::at(scale);
             for (drawn, counted) in [
                 (NODE_TAB_BAR, bars.node_tabs),
-                (GRAB_STRIP, bars.grab_strip),
+                (NODE_GRAB_STRIP, bars.grab_strip),
                 (WINDOW_TAB_BAR, bars.window_tabs),
             ] {
                 let drawn = f64::from(ui_px(drawn as f32).to_pixels(rem).as_f32());
