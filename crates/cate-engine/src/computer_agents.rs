@@ -16,18 +16,34 @@ use crate::{
 use cate_model::{AgentProvider, EpochId};
 use cate_protocol::{
     Reply, RpcError, RpcErrorCode, RpcMethod,
-    runtime_rpc::{self as runtime, ComputerAgents, ComputerCursor, ComputerLimits},
-    terminal_rpc::{AgentInstallation, AgentLimits, AgentSetup, AgentSignIn, LIMIT_PROVIDERS},
+    runtime_rpc::{
+        self as runtime, AgentSetupRun, AgentSetupStatus, CancelAgentSetupRequest, ComputerAgents,
+        ComputerCursor, ComputerLimits,
+    },
+    terminal_rpc::{
+        AgentInstallation, AgentLimits, AgentSetup, AgentSetupAction, AgentSignIn, LIMIT_PROVIDERS,
+        SessionId,
+    },
 };
 use cate_transport::RpcRequest;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
     process::Stdio,
-    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
+    sync::{
+        Arc, Mutex, MutexGuard, OnceLock, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 use tokio::{io::AsyncReadExt, sync::watch, time::Instant};
+
+/// A setup's command failed, or its terminal was closed.
+pub(crate) const SETUP_EXITED: &str =
+    "The setup command exited without completing. Open its terminal for details.";
+pub(crate) const SETUP_NOT_STARTED: &str = "The setup terminal could not be started.";
+const SETUP_CLOSED: &str =
+    "The workspace closed before this finished. Refresh account status before trying again.";
 
 /// How long an answer counts, and how often a watched one is asked again.
 const FRESH: Duration = Duration::from_secs(15);
@@ -60,6 +76,21 @@ struct Inspection {
     running: bool,
 }
 
+/// The latest install or sign-in of one CLI. Kept in memory only: nothing
+/// outlives the daemon that ran it, and the CLIs are inspected anew then.
+struct Setup {
+    run: AgentSetupRun,
+    /// The launch that started it, so that asking again for it is no second
+    /// one.
+    session: SessionId,
+    operation: u64,
+    /// Out while it runs; says true when it was cancelled.
+    cancel: Option<watch::Sender<bool>>,
+}
+
+/// Another install or sign-in of the CLI runs.
+pub(crate) struct SetupRunning;
+
 /// `revision` counts changes of the answer, `finished` the inspections.
 #[derive(Debug, Clone, Copy, Default)]
 struct Mark {
@@ -75,6 +106,8 @@ struct Inner {
     /// The one capture, started by the first who needs it.
     captured: Mutex<Option<watch::Receiver<Option<Captured>>>>,
     inspection: Mutex<Inspection>,
+    setups: Mutex<BTreeMap<AgentProvider, Setup>>,
+    next_setup: AtomicU64,
     mark: watch::Sender<Mark>,
     /// The last read of the limits and when it started.
     limits: tokio::sync::Mutex<Option<(Instant, Vec<AgentLimits>)>>,
@@ -93,7 +126,10 @@ pub(crate) struct ComputerAgentsOwner(Arc<Inner>);
 pub(crate) fn serves(method: &str) -> bool {
     matches!(
         method,
-        runtime::COMPUTER_AGENTS | runtime::POLL_COMPUTER_AGENTS | runtime::COMPUTER_LIMITS
+        runtime::COMPUTER_AGENTS
+            | runtime::POLL_COMPUTER_AGENTS
+            | runtime::COMPUTER_LIMITS
+            | runtime::CANCEL_AGENT_SETUP
     )
 }
 
@@ -129,6 +165,8 @@ impl ComputerAgentsOwner {
             login,
             captured: Mutex::new(None),
             inspection: Mutex::default(),
+            setups: Mutex::default(),
+            next_setup: AtomicU64::new(1),
             mark: watch::channel(Mark::default()).0,
             limits: Default::default(),
             pull_requests: PullRequestList::default(),
@@ -280,12 +318,130 @@ impl ComputerAgentsOwner {
     }
 
     fn snapshot(&self) -> ComputerAgents {
-        let inspection = lock(&self.0.inspection);
+        // Read before what it counts, so that no change is taken for seen.
+        let revision = self.0.mark.borrow().revision;
         ComputerAgents {
             epoch: self.0.epoch.clone(),
-            revision: self.0.mark.borrow().revision,
-            agents: inspection.agents.clone(),
+            revision,
+            agents: lock(&self.0.inspection).agents.clone(),
+            setups: lock(&self.0.setups)
+                .values()
+                .map(|setup| setup.run.clone())
+                .collect(),
         }
+    }
+
+    fn changed(&self) {
+        self.0.mark.send_modify(|mark| mark.revision += 1);
+    }
+
+    /// Records an install or sign-in before its terminal starts. The receiver
+    /// is None when this launch was recorded before.
+    pub(crate) fn begin_setup(
+        &self,
+        provider: AgentProvider,
+        action: AgentSetupAction,
+        workspace: String,
+        session: &SessionId,
+        operation: u64,
+    ) -> Result<Option<(u64, watch::Receiver<bool>)>, SetupRunning> {
+        let mut setups = lock(&self.0.setups);
+        if let Some(setup) = setups.get(&provider) {
+            if setup.session == *session && setup.operation == operation {
+                return Ok(None);
+            }
+            if setup.run.status == AgentSetupStatus::Running {
+                return Err(SetupRunning);
+            }
+        }
+        let id = self.0.next_setup.fetch_add(1, Ordering::Relaxed);
+        let (cancel, cancelled) = watch::channel(false);
+        setups.insert(
+            provider,
+            Setup {
+                run: AgentSetupRun {
+                    id,
+                    provider,
+                    action,
+                    status: AgentSetupStatus::Running,
+                    message: None,
+                    workspace,
+                    panel: Some(session.panel.clone()),
+                },
+                session: session.clone(),
+                operation,
+                cancel: Some(cancel),
+            },
+        );
+        drop(setups);
+        self.changed();
+        Ok(Some((id, cancelled)))
+    }
+
+    /// Ends the running setups `ends` picks. One that ended stays as it is.
+    fn end_setups(
+        &self,
+        ends: impl Fn(&AgentSetupRun) -> bool,
+        status: AgentSetupStatus,
+        message: Option<&str>,
+    ) {
+        let mut ended = false;
+        for setup in lock(&self.0.setups).values_mut() {
+            if setup.run.status != AgentSetupStatus::Running || !ends(&setup.run) {
+                continue;
+            }
+            setup.run.status = status;
+            setup.run.message = message.map(str::to_owned);
+            if let Some(cancel) = setup.cancel.take()
+                && status == AgentSetupStatus::Cancelled
+            {
+                cancel.send_replace(true);
+            }
+            ended = true;
+        }
+        if ended {
+            // It may have changed the CLIs.
+            self.invalidate();
+            self.changed();
+        }
+    }
+
+    pub(crate) fn finish_setup(&self, id: u64, status: AgentSetupStatus, message: Option<&str>) {
+        self.end_setups(|run| run.id == id, status, message);
+    }
+
+    /// The terminals of the running setups of `workspace`.
+    pub(crate) fn running_setups(&self, workspace: &str) -> Vec<(u64, SessionId)> {
+        lock(&self.0.setups)
+            .values()
+            .filter(|setup| {
+                setup.run.status == AgentSetupStatus::Running && setup.run.workspace == workspace
+            })
+            .map(|setup| (setup.run.id, setup.session.clone()))
+            .collect()
+    }
+
+    /// The workspace closed: what still ran there failed.
+    pub(crate) fn close_setups(&self, workspace: &str) {
+        self.end_setups(
+            |run| run.workspace == workspace,
+            AgentSetupStatus::Failed,
+            Some(SETUP_CLOSED),
+        );
+    }
+
+    /// The terminal of `session` was closed.
+    pub(crate) fn close_setup_terminal(&self, session: &SessionId) {
+        let id = {
+            let mut setups = lock(&self.0.setups);
+            let Some(setup) = setups.values_mut().find(|setup| setup.session == *session) else {
+                return;
+            };
+            setup.run.panel = None;
+            setup.run.id
+        };
+        self.finish_setup(id, AgentSetupStatus::Failed, Some(SETUP_EXITED));
+        self.changed();
     }
 
     /// An install or a sign-in changed the CLIs.
@@ -330,6 +486,12 @@ impl ComputerAgentsOwner {
             }
             Ok(runtime::Call::PollComputerAgents(cursor)) => {
                 reply::<runtime::PollComputerAgents>(&self.poll(&cursor).await)
+            }
+            Ok(runtime::Call::CancelAgentSetup(CancelAgentSetupRequest { epoch, id })) => {
+                if epoch == self.0.epoch {
+                    self.finish_setup(id, AgentSetupStatus::Cancelled, None);
+                }
+                reply::<runtime::CancelAgentSetup>(&self.snapshot())
             }
             Ok(runtime::Call::ComputerLimitsProbe(query)) => {
                 reply::<runtime::ComputerLimitsProbe>(&self.limits(query.refresh).await)

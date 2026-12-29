@@ -14,6 +14,42 @@ pub struct ComputerAgents {
     pub revision: u64,
     /// None until the first inspection ended.
     pub agents: Option<Vec<crate::terminal_rpc::AgentSetup>>,
+    /// The latest install or sign-in of each CLI, whichever workspace runs
+    /// it.
+    pub setups: Vec<AgentSetupRun>,
+}
+
+/// An install or sign-in of an agent CLI: one at a time for each on a
+/// computer. It runs in a terminal of one of its workspaces.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AgentSetupRun {
+    pub id: u64,
+    pub provider: cate_model::AgentProvider,
+    pub action: crate::terminal_rpc::AgentSetupAction,
+    pub status: AgentSetupStatus,
+    /// Why it failed, for people.
+    pub message: Option<String>,
+    /// The folder of the workspace whose terminal it runs in.
+    pub workspace: String,
+    /// That terminal; None once it was closed.
+    pub panel: Option<PanelId>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AgentSetupStatus {
+    Running,
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CancelAgentSetupRequest {
+    pub epoch: EpochId,
+    pub id: u64,
 }
 
 /// An answer at most a minute old, or with `refresh` a new one.
@@ -72,6 +108,7 @@ crate::rpc::methods! {
     PollMachineSettings, POLL_MACHINE_SETTINGS, "runtime.pollMachineSettings", MachineSettingsCursor => MachineSettingsFeed, Workspace, 30000;
     ComputerAgentsState, COMPUTER_AGENTS, "runtime.computerAgents", ComputerAgentsQuery => ComputerAgents, Workspace, 30000;
     PollComputerAgents, POLL_COMPUTER_AGENTS, "runtime.pollComputerAgents", ComputerCursor => ComputerAgents, Workspace, 30000;
+    CancelAgentSetup, CANCEL_AGENT_SETUP, "runtime.cancelAgentSetup", CancelAgentSetupRequest => ComputerAgents, Workspace, 5000;
     ComputerLimitsProbe, COMPUTER_LIMITS, "runtime.computerLimits", ComputerLimitsQuery => ComputerLimits, Workspace, 45000;
     PowerStatus, POWER_STATUS, "runtime.powerStatus", () => PowerSnapshot, Workspace, 1000;
     PollPowerStatus, POLL_POWER_STATUS, "runtime.pollPowerStatus", PowerCursor => PowerSnapshot, Workspace, 30000;

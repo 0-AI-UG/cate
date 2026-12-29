@@ -133,7 +133,7 @@ mod workspace_host;
 #[cfg(unix)]
 pub use cate_transport::{NetworkWorkspaceEndpoint, WorkspaceRelay, WorkspaceRendezvous};
 #[cfg(unix)]
-pub use computer_link::ComputerLink;
+pub use computer_link::{ComputerLink, toggle_keep_awake};
 #[cfg(unix)]
 pub use device_identity::{DeviceIdentity, DeviceIdentityError};
 #[cfg(unix)]

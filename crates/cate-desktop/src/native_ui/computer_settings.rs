@@ -10,12 +10,14 @@ use super::{
     },
     workspace_share::{ShareIntent, ShareScreen, WorkspaceShare},
 };
-use cate_desktop::{ComputerLink, ComputerList};
+use cate_client::THIS_COMPUTER;
+use cate_desktop::{ComputerLink, ComputerList, toggle_keep_awake};
 use cate_protocol::{
     RpcErrorCode,
     github_rpc::PullRequestsResult,
     github_rpc::{GitHubConnection, GitHubLoginOperation, GitHubLoginState},
     repository_rpc::RepositoryRemote,
+    runtime_rpc::AgentSetupRun,
     terminal_rpc::AgentSetup,
 };
 use std::{convert::Infallible, sync::Arc, time::Duration};
@@ -23,7 +25,7 @@ use tokio::sync::{mpsc, watch};
 
 /// Between looks at what only asking again shows.
 const TICK: Duration = Duration::from_secs(1);
-/// Devices and agent CLIs are read again this many ticks apart.
+/// Devices are read again this many ticks apart.
 const REREAD_TICKS: u32 = 5;
 
 pub(super) enum ComputerIntent {
@@ -36,6 +38,9 @@ pub(super) enum ComputerIntent {
         intent: ShareIntent,
     },
     Github(GitHubAccountIntent),
+    CancelAgentSetup(u64),
+    /// The shortcut while no workspace shows: this computer's keep awake.
+    ToggleKeepAwake,
 }
 
 /// The worker's way to the computer settings.
@@ -64,6 +69,8 @@ pub(super) struct ComputerScreen {
     pub(super) share: ShareScreen,
     pub(super) github: Arc<GitHubAccountScreen>,
     pub(super) agents: Option<Vec<AgentSetup>>,
+    /// Its installs and sign-ins.
+    pub(super) setups: Vec<AgentSetupRun>,
 }
 
 #[derive(Default)]
@@ -124,6 +131,18 @@ impl ComputerSettings {
                 self.owners.share.act(self.owners.link.as_mut(), intent);
             }
             ComputerIntent::Github(intent) => self.owners.github.act(intent),
+            ComputerIntent::CancelAgentSetup(id) => {
+                if let Some(link) = self.owners.link.as_mut() {
+                    link.cancel_agent_setup(id);
+                }
+            }
+            ComputerIntent::ToggleKeepAwake => {
+                let computers = computers.clone();
+                tokio::spawn(async move {
+                    // Nothing shows it here, so there is nothing to report to.
+                    let _ = toggle_keep_awake(computers, THIS_COMPUTER.to_owned()).await;
+                });
+            }
         }
     }
 
@@ -160,10 +179,11 @@ impl ComputerSettings {
             return;
         };
         link.ask_epoch();
+        // It waits for the next change, so asking again is cheap.
+        if self.settings_open {
+            link.request_agents();
+        }
         if self.ticks.is_multiple_of(REREAD_TICKS) {
-            if self.settings_open {
-                link.request_agents();
-            }
             self.owners.share.refresh();
         }
     }
@@ -180,6 +200,11 @@ impl ComputerSettings {
                 .link
                 .as_ref()
                 .and_then(|link| link.agents().cloned()),
+            setups: self
+                .owners
+                .link
+                .as_ref()
+                .map_or_else(Vec::new, |link| link.agent_setups().to_vec()),
         })
     }
 }

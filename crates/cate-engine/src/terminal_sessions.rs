@@ -107,7 +107,6 @@ struct Slot {
     returning: AtomicBool,
     /// An agent's installer or sign-in, whose end Settings reads.
     setup: AtomicBool,
-    setup_ended: AtomicBool,
     /// An agent that ran in the panel's previous checkout and starts here.
     moving: Mutex<Option<moves::Moving>>,
 }
@@ -138,7 +137,6 @@ impl Slot {
             agent_reserved: AtomicBool::new(false),
             returning: AtomicBool::new(false),
             setup: AtomicBool::new(false),
-            setup_ended: AtomicBool::new(false),
             moving: Mutex::new(None),
             status: Mutex::new(if unsupported {
                 Status::Unsupported
@@ -187,6 +185,8 @@ struct State {
     /// The computer whose login environment the shell still has to take.
     computer: Option<crate::computer_agents::ComputerAgentsOwner>,
     computer_login_merged: bool,
+    /// The computer's record of installs and sign-ins.
+    setups: Option<crate::computer_agents::ComputerAgentsOwner>,
     agent_launches: Option<BTreeMap<cate_model::AgentProvider, AgentLaunchProfile>>,
     agent_discovery: Option<agent_discovery::Discovery>,
     discovery_capture_started: bool,
@@ -332,6 +332,11 @@ impl TerminalSessions {
         }
         let sessions = self.clone();
         tokio::spawn(async move { sessions.merge_computer_login().await });
+    }
+
+    /// Where this workspace records its installs and sign-ins.
+    pub(crate) fn record_setups(&self, computer: crate::computer_agents::ComputerAgentsOwner) {
+        self.0.lock().unwrap_or_else(|p| p.into_inner()).setups = Some(computer);
     }
 
     /// Waits for the computer's capture and takes it into this shell, once.
@@ -676,18 +681,61 @@ impl TerminalSessions {
             history_lines: request.terminal.history_lines,
             palette: request.terminal.palette,
         };
-        if let Some(slot) = self
-            .0
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .sessions
-            .get(&wire.session.panel)
-            .filter(|slot| slot.id == wire.session)
-        {
-            slot.setup.store(true, Ordering::Release);
+        let recorded = {
+            let state = self.0.lock().unwrap_or_else(|p| p.into_inner());
+            let trust = ready(&state)?;
+            let computer = state.setups.clone();
+            let slot = state
+                .sessions
+                .get(&wire.session.panel)
+                .filter(|slot| slot.id == wire.session);
+            match (computer, slot) {
+                // An untrusted launch is refused below, and no setup of it.
+                (Some(computer), Some(slot)) if trust.current().trusted => {
+                    let workspace = trust.workspace_root().to_string_lossy().into_owned();
+                    let Ok(begun) = computer.begin_setup(
+                        request.provider,
+                        action,
+                        workspace,
+                        &wire.session,
+                        wire.operation,
+                    ) else {
+                        return Ok(rpc::LaunchReply {
+                            session: wire.session,
+                            operation: wire.operation,
+                            outcome: rpc::LaunchOutcome::Rejected {
+                                reason: rpc::LaunchRejection::SetupRunning,
+                            },
+                        });
+                    };
+                    slot.setup.store(true, Ordering::Release);
+                    begun.map(|begun| (computer, begun, trust.process_exits()))
+                }
+                _ => None,
+            }
+        };
+        let session = wire.session.clone();
+        let reply = self
+            .launch_authorized_kind(wire, None, LaunchKind::Command)
+            .await;
+        if let Some((computer, (id, cancel), exits)) = recorded {
+            if matches!(
+                reply,
+                Ok(rpc::LaunchReply {
+                    outcome: rpc::LaunchOutcome::Started { .. },
+                    ..
+                })
+            ) {
+                tokio::spawn(self.clone().follow_setup(session, cancel, exits));
+            } else {
+                computer.finish_setup(
+                    id,
+                    cate_protocol::runtime_rpc::AgentSetupStatus::Failed,
+                    Some(crate::computer_agents::SETUP_NOT_STARTED),
+                );
+            }
         }
-        self.launch_authorized_kind(wire, None, LaunchKind::Command)
-            .await
+        reply
     }
 
     pub(crate) fn bind_caller_control(
@@ -734,6 +782,7 @@ impl TerminalSessions {
             login: None,
             computer: None,
             computer_login_merged: false,
+            setups: None,
             shell,
             agent_launches: None,
             agent_discovery: None,
@@ -1561,6 +1610,9 @@ impl TerminalSessions {
         state.stopped = true;
         state.open.store(false, Ordering::Release);
         state.login = None;
+        if let Some((computer, trust)) = state.setups.take().zip(state.trust.as_ref()) {
+            computer.close_setups(&trust.workspace_root().to_string_lossy());
+        }
         for slot in state.sessions.values() {
             slot.retire();
         }
@@ -1953,6 +2005,11 @@ impl DocumentCommit for Prepared {
     fn commit(mut self: Box<Self>) {
         let mut state = self.owner.0.lock().unwrap_or_else(|p| p.into_inner());
         if !state.stopped {
+            if let Some(computer) = &state.setups {
+                for slot in &self.retired {
+                    computer.close_setup_terminal(&slot.id);
+                }
+            }
             retention::commit(self.retention.take(), &mut state, &self.next, &self.retired);
         } else {
             for slot in &self.retired {

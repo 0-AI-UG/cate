@@ -147,3 +147,28 @@ async fn a_damaged_list_is_left_alone_and_does_not_keep_computers_away() {
     .await
     .expect("the list was not written");
 }
+
+#[tokio::test]
+async fn keep_awake_is_toggled_for_a_computer_with_no_workspace_open() {
+    use cate_protocol::runtime_rpc::KeepAwake;
+    let run = TestRun::new_in(Path::new("/tmp")).unwrap();
+    let data = run.root().join("data");
+    let identity = DeviceIdentity::open(run.root().join("device"))
+        .await
+        .unwrap();
+    let declaration = identity.declaration("Cate".into(), Vec::new()).unwrap();
+    let list = ComputerList::open(run.root().join("list"), declaration)
+        .await
+        .unwrap();
+    let _daemon = serve(&data);
+    let socket = cate_foundation::paths::DataPaths::new(&data)
+        .unwrap()
+        .machine_socket();
+    list.follow(THIS_COMPUTER, ComputerRoute::local(socket));
+    until(&list, |_, live| live).await;
+    let toggle = || cate_desktop::toggle_keep_awake(list.clone(), THIS_COMPUTER.to_owned());
+    if cfg!(target_os = "macos") {
+        assert_eq!(toggle().await.unwrap(), KeepAwake::UntilStopped);
+    }
+    assert_eq!(toggle().await.unwrap(), KeepAwake::Off);
+}

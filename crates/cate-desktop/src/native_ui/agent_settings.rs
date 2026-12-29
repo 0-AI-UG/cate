@@ -5,7 +5,8 @@
 
 use super::{
     WorkspacesView,
-    agent_spawn::{AgentSpawnScreen, SetupRun, agent_logo},
+    agent_spawn::{AgentSpawnScreen, agent_logo},
+    agent_threads::{ThreadAction, ThreadSwitch},
     bind_button_action,
     computer_settings::ComputerIntent,
     design::{self, ActiveCateTheme, Tipped, metrics},
@@ -15,6 +16,7 @@ use super::{
 use crate::native_ui::design::ui_px;
 use cate_desktop::DesktopWorkspace;
 use cate_model::{AgentApprovalMode, AgentHookMode, AgentProvider, PanelId, with_agent_hook_mode};
+use cate_protocol::runtime_rpc::{AgentSetupRun, AgentSetupStatus};
 use cate_protocol::terminal_rpc::{
     AgentApproval, AgentInstallation, AgentSetup, AgentSetupAction, AgentSignIn,
 };
@@ -146,17 +148,28 @@ pub(super) fn approval_summary(
     }
 }
 
-/// A setup whose command exited without completing (legacy wording).
-pub(super) const SETUP_FAILED: &str =
-    "The setup command exited without completing. Open its terminal for details.";
-
 /// What a running setup terminal is doing, shown beside a spinner (legacy
 /// `AgentSetupSettings`; loading has no trailing ellipsis).
-pub(super) fn setup_progress(run: &SetupRun) -> &'static str {
-    match run.action {
+pub(super) fn setup_progress(action: AgentSetupAction) -> &'static str {
+    match action {
         AgentSetupAction::Install => "Installing",
         AgentSetupAction::SignIn => "Signing in",
     }
+}
+
+/// The install or sign-in a row shows: the one that runs, or the one that
+/// failed last, and what it says about it.
+pub(super) fn shown_setup(
+    setups: &[AgentSetupRun],
+    provider: AgentProvider,
+) -> Option<(&AgentSetupRun, String)> {
+    let run = setups.iter().find(|run| run.provider == provider)?;
+    let line = match run.status {
+        AgentSetupStatus::Running => setup_progress(run.action).to_owned(),
+        AgentSetupStatus::Failed => run.message.clone().unwrap_or("Setup failed.".into()),
+        AgentSetupStatus::Completed | AgentSetupStatus::Cancelled => return None,
+    };
+    Some((run, line))
 }
 
 /// Tell the worker whether Providers settings are on screen, so it keeps
@@ -197,24 +210,49 @@ impl WorkspacesView {
         cx.notify();
     }
 
-    /// Close Settings and show the setup terminal.
+    /// Close Settings and show the setup terminal, in whichever workspace of
+    /// the computer it runs.
     fn open_setup_terminal(
         &mut self,
-        folder: &DesktopWorkspace,
+        computer: &str,
+        workspace: &str,
         panel: &PanelId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let folder = self
+            .snapshot
+            .history
+            .sidebar
+            .iter()
+            .filter(|one| one.computer.key == computer)
+            .flat_map(|one| &one.workspaces)
+            .find(|(_, listed)| listed.root == workspace)
+            .map(|(folder, _)| folder.clone());
+        let Some(folder) = folder else {
+            return self.show_error("The workspace of the setup terminal is gone.", cx);
+        };
         self.settings_page = None;
-        self.reveal_panel(folder, panel, window, cx);
+        let reveal = ThreadAction::Reveal(folder.clone(), panel.clone());
+        match ThreadSwitch::needed(&reveal, &self.snapshot.screen, None) {
+            Some(switch) => {
+                // It may not be open on this device yet.
+                self.switch_workspace(folder, cx);
+                self.thread_switch = Some(switch);
+            }
+            None => self.reveal_panel(&folder, panel, window, cx),
+        }
     }
 }
 
 /// The Agents section of the Providers settings page.
-/// `folder` is the shown workspace when it is on the computer: installing,
-/// signing in and Codex's approvals need one there.
+/// `folder` is the shown workspace when it is on the computer: starting an
+/// install or sign-in and Codex's approvals need one there. What runs shows
+/// without.
 pub(super) fn render(
     screen: &AgentSpawnScreen,
+    computer: &str,
+    setups: &[AgentSetupRun],
     folder: Option<&DesktopWorkspace>,
     cx: &mut Context<WorkspacesView>,
 ) -> AnyElement {
@@ -237,19 +275,25 @@ pub(super) fn render(
                     AgentInstallation::Outdated { .. } | AgentInstallation::Failed
                 )
         });
-        let running = screen.setup.as_ref().filter(|run| run.provider == provider);
-        let failed = screen
-            .setup_failed
+        let shown = shown_setup(setups, provider);
+        let running = shown
             .as_ref()
-            .filter(|run| run.provider == provider && running.is_none());
-        let setup_line = match (running, failed) {
-            (Some(run), _) => Some(setup_progress(run).to_owned()),
-            (None, Some(_)) => Some(SETUP_FAILED.to_owned()),
-            (None, None) => setup.and_then(setup_line),
+            .map(|(run, _)| *run)
+            .filter(|run| run.status == AgentSetupStatus::Running);
+        let failed = shown.is_some() && running.is_none();
+        let target = shown.as_ref().and_then(|(run, _)| {
+            Some((
+                computer.to_owned(),
+                run.workspace.clone(),
+                run.panel.clone()?,
+            ))
+        });
+        let setup_line = match shown {
+            Some((_, line)) => Some(line),
+            None => setup.and_then(setup_line),
         };
         let mut actions = Vec::new();
-        if let Some(run) = running.or(failed) {
-            let (folder, panel) = (folder.cloned(), run.panel.clone());
+        if let Some((computer, workspace, panel)) = target {
             actions.push(bind_button_action(
                 design::button(
                     SharedString::from(format!("agent-setup-open-{}", provider.as_str())),
@@ -257,14 +301,12 @@ pub(super) fn render(
                 ),
                 cx,
                 move |view, window, cx| {
-                    if let Some(folder) = &folder {
-                        view.open_setup_terminal(folder, &panel, window, cx)
-                    }
+                    view.open_setup_terminal(&computer, &workspace, &panel, window, cx)
                 },
             ));
         }
-        if let (true, Some(folder)) = (running.is_some(), folder) {
-            let folder = folder.clone();
+        if let Some(run) = running {
+            let id = run.id;
             actions.push(bind_button_action(
                 design::button(
                     SharedString::from(format!("agent-setup-cancel-{}", provider.as_str())),
@@ -272,12 +314,7 @@ pub(super) fn render(
                 ),
                 cx,
                 move |view, _, cx| {
-                    view.request(
-                        Request::CancelAgentSetup {
-                            folder: folder.clone(),
-                        },
-                        cx,
-                    )
+                    view.request(Request::Computer(ComputerIntent::CancelAgentSetup(id)), cx)
                 },
             ));
         } else if let Some((action, label)) = setup_action(installed, setup) {
@@ -287,7 +324,7 @@ pub(super) fn render(
                     SharedString::from(format!("agent-setup-{}", provider.as_str())),
                     label,
                 )
-                .disabled(folder.is_none() || screen.setup.is_some() || screen.starting.is_some()),
+                .disabled(folder.is_none() || screen.setup_opening || screen.starting.is_some()),
                 cx,
                 move |view, window, cx| {
                     if let Some(folder) = &folder {
@@ -398,13 +435,11 @@ pub(super) fn render(
                                         .with_size(gpui_kit::px(12.0))
                                 }))
                                 .text_size(ui_px(metrics::TEXT_XS))
-                                .text_color(
-                                    if (attention || failed.is_some()) && running.is_none() {
-                                        theme.activity_orange
-                                    } else {
-                                        theme.text_muted
-                                    },
-                                )
+                                .text_color(if (attention || failed) && running.is_none() {
+                                    theme.activity_orange
+                                } else {
+                                    theme.text_muted
+                                })
                                 .child(line),
                         )
                     }),

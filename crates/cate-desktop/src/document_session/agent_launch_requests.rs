@@ -398,6 +398,7 @@ mod tests {
             epoch: cate_model::EpochId::new("computer").unwrap(),
             revision: 1,
             agents: Some(setups.to_vec()),
+            setups: Vec::new(),
         }
     }
 

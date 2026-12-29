@@ -7,7 +7,9 @@ use super::{
 use cate_model::AgentProvider;
 use cate_protocol::{
     Reply, RpcErrorCode, RpcMethod,
-    runtime_rpc::{ComputerAgentsState, ComputerLimitsProbe, ComputerLimitsQuery},
+    runtime_rpc::{
+        AgentSetupStatus, ComputerAgentsState, ComputerLimitsProbe, ComputerLimitsQuery,
+    },
     terminal_rpc as terminal,
 };
 use std::{
@@ -352,6 +354,28 @@ fn setup_terminals_run_the_installer_and_sign_in_command_on_the_shell_path() {
         .into_iter()
         .enumerate()
         {
+            // A CLI is set up once at a time.
+            timeout(Duration::from_secs(5), async {
+                loop {
+                    let Reply::Ok(value) =
+                        caller_terminal::<ComputerAgentsState>(&mut peer, &computer_query(false))
+                            .await
+                    else {
+                        panic!("no setup record");
+                    };
+                    let answer = ComputerAgentsState::decode_output(value).unwrap();
+                    if answer
+                        .setups
+                        .iter()
+                        .all(|run| run.status != AgentSetupStatus::Running)
+                    {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("the install did not end");
             let launch = request(index, AgentProvider::Codex, setup);
             let Reply::Ok(value) =
                 caller_terminal::<terminal::LaunchAgent>(&mut peer, &launch).await
