@@ -533,12 +533,14 @@ fn serve(
     prepared: composition::Prepared,
 ) -> Result<(), Box<dyn std::error::Error>> {
     use std::io::Write;
-    let mut config = cate_engine::EngineConfig::new(&root, &data_root)?;
+    let config = cate_engine::EngineConfig::new(&root, &data_root)?;
     let composition::Prepared {
         composition,
         direct,
         bonjour,
     } = prepared;
+    #[cfg(target_os = "macos")]
+    let mut config = config;
     #[cfg(target_os = "macos")]
     if let Some((helper, required)) = bonjour {
         // A desktop update can move the helper while this engine is starting.

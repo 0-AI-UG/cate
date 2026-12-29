@@ -5,6 +5,7 @@ use std::{collections::BTreeMap, io, path::PathBuf, sync::Arc};
 
 pub(super) struct Composition {
     github_credential: Option<PathBuf>,
+    #[cfg(target_os = "macos")]
     default_keychain: bool,
     memory_passwords: bool,
     bundled_skills: Option<PathBuf>,
@@ -44,13 +45,10 @@ impl ServeOptions {
         };
         #[cfg(not(target_os = "macos"))]
         let bonjour = None;
-        #[cfg(target_os = "macos")]
-        let default_keychain = self.browser_passwords_default_keychain;
-        #[cfg(not(target_os = "macos"))]
-        let default_keychain = false;
         let composition = Composition {
             github_credential: self.github_credential_file.take(),
-            default_keychain,
+            #[cfg(target_os = "macos")]
+            default_keychain: self.browser_passwords_default_keychain,
             memory_passwords: self.browser_passwords_memory,
             bundled_skills: self.bundled_skills.take().or(installed_skills),
             github_stand_in: self.github_stand_in,
