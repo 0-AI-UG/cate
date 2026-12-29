@@ -38,7 +38,10 @@ impl Frames {
                         context["auxData"]["frameId"].as_str(),
                     )
                 {
-                    self.documents.retain(|document| document.frame != frame);
+                    // The process of the parent may tell of the empty document
+                    // it held only after that of the site told of its own.
+                    self.documents
+                        .retain(|document| !(here(document) && document.frame == frame));
                     self.last = self.last % MAX_FRAME_NUMBER + 1;
                     self.documents.push(Document {
                         session: session.map(str::to_owned),
@@ -278,5 +281,40 @@ impl Page {
             script,
             move |result| drop(reply.send(result)),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn created(frames: &mut Frames, session: Option<&str>, frame: &str, id: i64) {
+        let auxiliary = json!({ "isDefault": true, "frameId": frame });
+        frames.heard(
+            session,
+            "Runtime.executionContextCreated",
+            &json!({ "context": { "id": id, "auxData": auxiliary } }),
+        );
+    }
+
+    #[test]
+    fn a_late_word_of_the_empty_document_leaves_that_of_the_site() {
+        let mut frames = Frames::default();
+        created(&mut frames, Some("site"), "inner", 1);
+        created(&mut frames, None, "inner", 2);
+        created(&mut frames, None, "main", 1);
+        frames.heard(
+            None,
+            "Runtime.executionContextDestroyed",
+            &json!({ "executionContextId": 2 }),
+        );
+        let held: Vec<_> = (frames.documents.iter())
+            .map(|document| (document.session.as_deref(), document.frame.as_str()))
+            .collect();
+        assert_eq!(held, [(Some("site"), "inner"), (None, "main")]);
+
+        // Another document of the same process takes the place of the last.
+        created(&mut frames, Some("site"), "inner", 3);
+        assert_eq!(frames.documents.len(), 2);
     }
 }
