@@ -161,7 +161,7 @@ dependencies = [
 
 [[package]]
 name = "cate-foundation"
-version = "0.0.1-beta.1"
+version = "0.0.1-beta.2"
 dependencies = [
  "automerge",
  "aws-lc-rs",
@@ -183,7 +183,7 @@ dependencies = [
 
 [[package]]
 name = "cate-model"
-version = "0.0.1-beta.1"
+version = "0.0.1-beta.2"
 dependencies = [
  "regex",
  "serde",
@@ -192,7 +192,7 @@ dependencies = [
 
 [[package]]
 name = "cate-protocol"
-version = "0.0.1-beta.1"
+version = "0.0.1-beta.2"
 dependencies = [
  "base64",
  "cate-model",
@@ -203,7 +203,7 @@ dependencies = [
 
 [[package]]
 name = "cate-test-support"
-version = "0.0.1-beta.1"
+version = "0.0.1-beta.2"
 dependencies = [
  "cate-protocol",
  "cate-transport",
@@ -213,7 +213,7 @@ dependencies = [
 
 [[package]]
 name = "cate-transport"
-version = "0.0.1-beta.1"
+version = "0.0.1-beta.2"
 dependencies = [
  "aws-lc-rs",
  "bytes",
