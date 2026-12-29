@@ -133,19 +133,16 @@ impl Chats {
         &self,
         link: Option<Workspace>,
         declaration: ClientDeclaration,
-        workspace: &str,
         panel: &PanelId,
-        id: String,
-        subagent: Option<String>,
-        max_pixels: Option<u32>,
+        file: super::ChatFile,
     ) -> impl Future<Output = Value> + Send + use<> {
-        let terminal = self.shown(workspace, panel);
+        let terminal = self.shown(&file.workspace_id, panel);
         let reads = self.reads.clone();
         async move {
             let (Some(link), Some(terminal)) = (link, terminal) else {
                 return Value::Null;
             };
-            files::preview(link, declaration, reads, terminal, id, subagent, max_pixels).await
+            files::preview(link, declaration, reads, terminal, file).await
         }
     }
 

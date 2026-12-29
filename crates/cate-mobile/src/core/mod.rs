@@ -495,15 +495,13 @@ impl App {
             }
             "agents.preview" => {
                 let file: ChatFile = parse(method, params)?;
-                let panel = PanelId::new(file.panel_id).map_err(|error| error.to_string())?;
+                let panel =
+                    PanelId::new(file.panel_id.as_str()).map_err(|error| error.to_string())?;
                 let preview = self.chats.preview(
                     self.workspaces.ask(&file.workspace_id),
                     self.machines.declaration(),
-                    &file.workspace_id,
                     &panel,
-                    file.id,
-                    file.subagent_id,
-                    file.max_pixels,
+                    file,
                 );
                 self.answer_later(call.id, preview);
                 return Ok(true);

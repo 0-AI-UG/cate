@@ -18,11 +18,9 @@ pub(super) async fn preview(
     declaration: ClientDeclaration,
     reads: Arc<Mutex<u64>>,
     terminal: TerminalResource,
-    id: String,
-    subagent: Option<String>,
-    max_pixels: Option<u32>,
+    file: super::super::ChatFile,
 ) -> Value {
-    let lower = id.to_ascii_lowercase();
+    let lower = file.id.to_ascii_lowercase();
     let markdown = [".md", ".markdown", ".mdx"]
         .iter()
         .any(|end| lower.ends_with(end));
@@ -31,9 +29,9 @@ pub(super) async fn preview(
     let request = AgentFileRequest {
         read: *read,
         terminal,
-        id,
-        subagent,
-        max_pixels,
+        id: file.id,
+        subagent: file.subagent_id,
+        max_pixels: file.max_pixels,
     };
     let Ok(handle) = link.call::<rpc::ReadAgentFile>(&request).await else {
         return Value::Null;
