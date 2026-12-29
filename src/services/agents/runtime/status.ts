@@ -72,8 +72,10 @@ export interface AgentStatusChange {
   status: AgentStatus
   previous: AgentStatus
   agentId: AgentId | null
-  /** Set when the change should reach the user: a turn ended or the agent
-   *  blocked on a permission (then `permission` says what it asks). */
+  /** Set when the change should reach the user: a turn ended or the agent, or
+   *  one it started, blocked on a permission (then `permission` says what it
+   *  asks). The latter also when it already waited at its prompt: `status` is
+   *  then `previous`. */
   attention?: { permission?: string }
 }
 
@@ -127,6 +129,8 @@ interface Tracker {
   /** Rejects late lifecycle events from the last completed turn. */
   endedTurnId: string | null
   status: AgentStatus
+  /** A person was asked when the status was last published. */
+  asking: boolean
 }
 
 /** `AgentActivity` as the machine knows it: a tool with its raw input. */
@@ -251,6 +255,7 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
         onlyCompacts: false,
         endedTurnId: null,
         status: 'notRunning',
+        asking: false,
       }
       trackers.set(terminalId, t)
     }
@@ -262,16 +267,19 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
   const recompute = (terminalId: string, attention?: AgentStatusChange['attention'], resumeChanged = false): void => {
     const t = trackers.get(terminalId)
     if (!t) return
+    const asks = waits(t)
+    const asksNow = asks && !t.asking && attention?.permission !== undefined
+    t.asking = asks
     const status = resolveAgentStatus({
       present: t.present,
       wasPresent: t.wasPresent,
       active: t.turnActive,
-      permission: waits(t) ? 'waiting' : t.permission,
+      permission: asks ? 'waiting' : t.permission,
       compacting: t.compacting,
       processOnly: !t.lifecycleKnown && !t.resumeObserved,
       booted: booted(t),
     })
-    if (t.status === status && !resumeChanged) return
+    if (t.status === status && !resumeChanged && !asksNow) return
     const previous = t.status
     t.status = status
     onChange({

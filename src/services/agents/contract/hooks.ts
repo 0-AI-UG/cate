@@ -272,6 +272,8 @@ export interface AgentHookSpec {
    *  the agents it starts inside a tool call; its store reads it
    *  (`AgentSessionContext.toolProgress`). Null for any other payload. */
   toolProgress?(payload: Record<string, unknown>): { sessionId: string; callId: string; details: unknown } | null
+  /** The agents it starts run inside its tool calls: none outlives a turn. */
+  agentsEndWithTurn?: true
   /** The CLI re-announces turn-start while a turn is already running (so a
    *  repeated turn-start without a turn id is the same turn, not a new one). */
   repeatsTurnStart?: boolean
@@ -1106,6 +1108,7 @@ function piSubagentUses(callId: string, details: unknown, ended: boolean): Agent
 
 const piSpec: AgentHookSpec = {
   reportsAtLaunch: true,
+  agentsEndWithTurn: true,
   projectFiles: [{
     relPath: '.pi/extensions/cate-hook.ts',
     build: (existing) => existing === PI_EXTENSION_SOURCE ? null : PI_EXTENSION_SOURCE,

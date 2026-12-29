@@ -111,10 +111,11 @@ function replied({ messages, steps }: AgentConversation, since: number | null): 
 const mayReply = (before: AgentConversation, after: AgentConversation): boolean =>
   before.activity?.kind !== 'compacting' && after.activity?.kind !== 'failed' && after.activity?.kind !== 'interrupted' && after.activity?.kind !== 'asking'
 
-/** The commands that run on and the agents that work, oldest first. */
-function backgroundWork(commands: readonly AgentBackgroundWork[] = [], subagents: readonly AgentSubagent[] = []): AgentBackgroundWork[] {
+/** The commands that run on and the agents that work, oldest first. The agents
+ *  are the chat's own reading, which also has them during a turn. */
+function backgroundWork(work: readonly AgentBackgroundWork[] = [], subagents: readonly AgentSubagent[] = []): AgentBackgroundWork[] {
   const agents = subagents.flatMap(({ id, title, startedAt, finished }): AgentBackgroundWork[] => finished ? [] : [{ id, kind: 'agent', title, startedAt }])
-  return [...commands, ...agents].sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt))
+  return [...work.filter(({ kind }) => kind === 'command'), ...agents].sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt))
 }
 
 /** `steps` with `step` as it is now: in its place, or new at the end. */

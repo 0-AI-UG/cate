@@ -54,7 +54,8 @@ export interface PanelAgentState {
   label: string | null
   status: AgentStatus
   activity?: AgentActivity
-  /** The commands it left running, oldest first; absent when there are none. */
+  /** The commands it left running, and once it is at its prompt the agents it
+   *  started that still work, oldest first; absent when there are none. */
   background?: AgentBackgroundWork[]
   /** An agent is observable in the panel right now. */
   present: boolean
@@ -86,9 +87,11 @@ export interface PanelAgentState {
 
 /** What a panel's agent means for the user, from the runtime's status only.
  *  `attention`: it waits at its prompt, its turn over or none started yet (an
- *  agent just opened, before its first hook, is ready like any other);
+ *  agent just opened, before its first hook, is ready like any other), and
+ *  nothing it started still runs;
  *  `running`: at work, also from launch for an agent Cate launched with a
- *  prompt; `blocked`: it asks a question or a permission; `unknown`: present
+ *  prompt, and at its prompt while a command or an agent it started runs on (it
+ *  takes prompts meanwhile); `blocked`: it asks a question or a permission; `unknown`: present
  *  but its hooks cannot report (`agentHooksIssue`); `finished`: it exited.
  *  Null while no agent was observed. Every client view of agent activity
  *  (titles, threads, the phone) reads this. */
@@ -98,7 +101,10 @@ export function agentPhase(state: PanelAgentState | undefined): AgentPhase | nul
   if (!state) return null
   if (state.present && agentHooksIssue(state)) return 'unknown'
   if (state.status === 'running') return 'running'
-  if (state.status === 'waitingForInput') return state.canReceivePrompt || state.resumeObserved ? 'attention' : 'blocked'
+  if (state.status === 'waitingForInput') {
+    if (!state.canReceivePrompt && !state.resumeObserved) return 'blocked'
+    return state.background?.length ? 'running' : 'attention'
+  }
   if (state.status === 'finished') return 'finished'
   return state.present ? 'attention' : null
 }

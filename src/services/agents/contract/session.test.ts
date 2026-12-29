@@ -56,4 +56,14 @@ describe('agentPhase', () => {
     expect(agentPhase({ ...base, present: true, status: 'waitingForInput' })).toBe('blocked')
     expect(agentPhase({ ...base, status: 'finished' })).toBe('finished')
   })
+
+  it('does not wait on the person while what it started runs, unless something asks', () => {
+    for (const kind of ['command', 'agent'] as const) {
+      const background = [{ id: 'b', kind, title: 'Build', startedAt: new Date(0).toISOString() }]
+      const waiting = { ...base, present: true, status: 'waitingForInput' as const, background }
+      expect(agentPhase({ ...waiting, canReceivePrompt: true })).toBe('running')
+      expect(agentPhase({ ...waiting, canReceivePrompt: false })).toBe('blocked')
+      expect(agentPhase({ ...waiting, canReceivePrompt: true, background: [] })).toBe('attention')
+    }
+  })
 })
