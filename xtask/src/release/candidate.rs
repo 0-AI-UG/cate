@@ -286,13 +286,23 @@ fn disk_image(app: &Path, scratch: &Path, image: &Path) -> Result {
     prepare_private_directory(&content)?;
     copy_app(app, &content.join(APP_BUNDLE))?;
     std::os::unix::fs::symlink("/Applications", content.join("Applications"))?;
-    crate::run(
-        Command::new("/usr/bin/hdiutil")
-            .args(["create", "-quiet", "-volname", APP_NAME, "-format", "UDZO"])
-            .arg("-srcfolder")
-            .arg(&content)
-            .arg(image),
-    )?;
+    // `hdiutil` fails now and then while macOS still looks at the new files.
+    const TRIES: u64 = 5;
+    for attempt in 1..=TRIES {
+        let made = crate::run(
+            Command::new("/usr/bin/hdiutil")
+                .args(["create", "-ov", "-volname", APP_NAME, "-format", "UDZO"])
+                .arg("-srcfolder")
+                .arg(&content)
+                .arg(image),
+        );
+        match made {
+            Ok(()) => break,
+            Err(error) if attempt == TRIES => return Err(error),
+            Err(error) => eprintln!("disk image, attempt {attempt}: {error}"),
+        }
+        std::thread::sleep(std::time::Duration::from_secs(20 * attempt));
+    }
     fs::remove_dir_all(&content)?;
     Ok(())
 }
