@@ -139,16 +139,15 @@ async fn workspace_worker_creates_entries_and_refreshes_their_displayed_parent()
             let created = project.join("Notes 文/todo.md");
             assert_eq!(fs::read(&created).unwrap(), b"");
             assert!(!project.join("todo.md").exists());
-            requests.send(Request::CanvasFiles {
-                folder: folder.clone(), panel: files_panel.clone(),
-                intent: FilesIntent::Action(FilesAction::OpenFile(parent.join_name(&file).unwrap())),
-            }).await.unwrap();
+            files_panel_test::open_in_panel(
+                &requests, &mut snapshots, &folder, &files_panel, parent.join_name(&file).unwrap(),
+            ).await;
             snapshots.wait_for(|state| matches!(
                 files_panel_test::shown_files(&state.screen), Some(FilesScreen::Editor(_, editor))
-                    if editor.text.as_deref() == Some("")
+                    if editor.title.ends_with("todo.md") && editor.text.as_deref() == Some("")
             )).await.unwrap();
             fs::write(&created, b"preserve").unwrap();
-            requests.send(Request::CanvasFiles { folder: folder.clone(), panel: files_panel.clone(), intent: FilesIntent::Browse }).await.unwrap();
+            files_panel_test::leave_editor(&requests, &mut snapshots, &folder, &files_panel).await;
             let before_collision = displayed_page(&snapshots.wait_for(|state| matches!(
                 files_panel_test::shown_listing(&state.screen), Some(files)
                     if files.directory == parent && files.page.is_some()

@@ -87,6 +87,14 @@ pub(super) fn shown_listing(screen: &Screen) -> Option<&FilesSnapshot> {
     }
 }
 
+/// The listing holds nothing but `.cate`, where Electron too keeps the
+/// Untitled draft of a new panel.
+pub(super) fn only_drafts(files: &FilesSnapshot) -> bool {
+    let cate = FilePath::UnixBytes(b".cate".to_vec());
+    let page = files.page.as_ref();
+    page.is_some_and(|page| page.entries.iter().all(|entry| entry.name == cate))
+}
+
 fn tree_of(panel: &FilesPanelScreen) -> Option<&FilesSnapshot> {
     match &panel.content {
         FilesScreen::Browse(files) => Some(files),
@@ -208,6 +216,36 @@ pub(super) async fn open_asked_file(
     .expect("the asked file's Files panel shows")
     .unwrap();
     panel
+}
+
+/// Leaves what the panel shows for its tree alone, and waits until it has:
+/// the tree beside a file is listed already, and leaving lists it again.
+pub(super) async fn leave_editor(
+    requests: &mpsc::Sender<Request>,
+    snapshots: &mut watch::Receiver<Snapshot>,
+    folder: &DesktopWorkspace,
+    panel: &PanelId,
+) {
+    requests
+        .send(Request::CanvasFiles {
+            folder: folder.clone(),
+            panel: panel.clone(),
+            intent: FilesIntent::Browse,
+        })
+        .await
+        .unwrap();
+    tokio::time::timeout(
+        DEADLINE,
+        snapshots.wait_for(|snapshot| {
+            matches!(
+                panel_files(&snapshot.screen, panel),
+                Some(FilesScreen::Browse(files)) if !files.listing_pending
+            )
+        }),
+    )
+    .await
+    .expect("the Files panel shows its tree")
+    .unwrap();
 }
 
 /// Plays the canvas for a click in the tree beside the draft of a new panel,
