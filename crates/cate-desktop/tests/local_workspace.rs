@@ -4122,22 +4122,22 @@ fn installed_boot_refuses_tampering_and_project_owned_installations_before_clien
 
 #[test]
 fn an_older_native_peer_offers_repair_with_the_exact_selected_build() {
-    run_private_older_peer_repair("1.7.0", RepairFixtureAction::Offer);
+    run_private_older_peer_repair("0.0.0-beta.7", RepairFixtureAction::Offer);
 }
 
 #[test]
 fn approving_repair_replaces_an_incompatible_runtime_with_the_exact_selected_build() {
-    run_private_older_peer_repair("1.9.0", RepairFixtureAction::Confirm);
+    run_private_older_peer_repair("0.0.0-beta.9", RepairFixtureAction::Confirm);
 }
 
 #[test]
 fn acknowledged_repair_times_out_if_the_old_runtime_keeps_its_socket() {
-    run_private_older_peer_repair("1.9.0", RepairFixtureAction::StallAfterCommit);
+    run_private_older_peer_repair("0.0.0-beta.9", RepairFixtureAction::StallAfterCommit);
 }
 
 #[test]
 fn repair_stays_in_progress_until_the_replacement_workspace_synchronizes() {
-    run_private_older_peer_repair("2.0.3", RepairFixtureAction::ReleaseAfterCommit);
+    run_private_older_peer_repair("0.0.0", RepairFixtureAction::ReleaseAfterCommit);
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

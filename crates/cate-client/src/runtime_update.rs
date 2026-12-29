@@ -66,9 +66,18 @@ pub fn runtime_update_confirmed(
             .is_some_and(|build| build.id.is_some())
 }
 
+/// The one beta of the Rust line that was published before the line got its
+/// own numbers. Every other release is newer than it, so that data it wrote
+/// moves on to the engine of the installed app.
+const WITHDRAWN: &str = "3.0.0-beta.1";
+
 fn compare_releases(current: &str, target: &str) -> Option<Ordering> {
+    let withdrawn = (current == WITHDRAWN, target == WITHDRAWN);
     let (current, current_pre) = parse_release(current)?;
     let (target, target_pre) = parse_release(target)?;
+    if withdrawn.0 != withdrawn.1 {
+        return Some(withdrawn.1.cmp(&withdrawn.0));
+    }
     Some(
         current
             .cmp(&target)
@@ -262,6 +271,31 @@ mod tests {
                 "1.2.0",
                 "1.2.1",
             ],
+        );
+    }
+
+    #[test]
+    fn the_withdrawn_first_beta_is_older_than_every_release_of_the_rust_line() {
+        let release = |product: &str| VersionInfo {
+            product: product.into(),
+            ..VersionInfo::default()
+        };
+        let (withdrawn, first) = (release("3.0.0-beta.1"), release("0.0.1-beta.1"));
+        assert!(runtime_release_is_older(&withdrawn, &first));
+        assert!(!runtime_release_is_older(&first, &withdrawn));
+        assert_eq!(
+            runtime_update_order(&withdrawn, &first),
+            RuntimeUpdateOrder::Replace
+        );
+        assert_eq!(
+            runtime_update_order(&first, &withdrawn),
+            RuntimeUpdateOrder::NewerRuntime
+        );
+        let mut peer = withdrawn.clone();
+        peer.compatibility -= 1;
+        assert_eq!(
+            runtime_repair_order(&peer, &first),
+            RuntimeUpdateOrder::Replace
         );
     }
 

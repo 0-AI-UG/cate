@@ -34,7 +34,7 @@ dependencies = [
 
 [[package]]
 name = "cate-client"
-version = "3.0.0-beta.1"
+version = "0.0.1-beta.1"
 dependencies = [
  "cate-model",
  "cate-protocol",
@@ -54,7 +54,7 @@ dependencies = [
 
 [[package]]
 name = "cate-model"
-version = "3.0.0-beta.1"
+version = "0.0.1-beta.1"
 dependencies = [
  "regex",
  "serde",
@@ -63,7 +63,7 @@ dependencies = [
 
 [[package]]
 name = "cate-protocol"
-version = "3.0.0-beta.1"
+version = "0.0.1-beta.1"
 dependencies = [
  "base64",
  "cate-model",
