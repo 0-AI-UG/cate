@@ -965,7 +965,7 @@ fn macos_names_the_element_that_has_the_keyboard() {
     let mut app = App::start("focus", &[("notes.txt", "first line\n")], None);
     app.edit_notes();
     app.wait_focused("AXTextArea File contents");
-    let tab = app.wait_element("AXRadioButton", "Untitled").center();
+    let tab = app.wait_element("AXRadioButton", "notes.txt").center();
     app.press_at(MouseButton::Right, tab);
     app.wait_element("AXMenuItem", "Rename Panel");
     app.key("down");
@@ -984,7 +984,7 @@ fn a_detached_window_asks_about_its_unsaved_file_itself() {
         app.find("AXTextArea", "File contents")
             .filter(|editor| editor.value.contains("draft"))
     });
-    let tab = app.wait_element("AXRadioButton", "Untitled").center();
+    let tab = app.wait_element("AXRadioButton", "notes.txt").center();
     app.press_at(MouseButton::Right, tab);
     app.click("AXMenuItem", "Move Panel into New Window");
     let detached = |app: &mut App| app.window().filter(|window| window.id != main);
@@ -1012,5 +1012,5 @@ fn a_detached_window_asks_about_its_unsaved_file_itself() {
 
     app.key("cmd-z");
     app.wait_for("Undo to bring the detached window back", detached);
-    app.wait_element("AXRadioButton", "Untitled");
+    app.wait_element("AXRadioButton", "notes.txt");
 }

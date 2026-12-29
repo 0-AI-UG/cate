@@ -106,7 +106,7 @@ impl TrustHandle {
         'subscribed: while let Ok(mut changes) = document.subscribe().await {
             loop {
                 agents.borrow_and_update();
-                let current = heads.borrow_and_update().clone();
+                heads.borrow_and_update();
                 let Ok(snapshot) = document.snapshot().await else {
                     return;
                 };
@@ -132,6 +132,8 @@ impl TrustHandle {
                     true => None,
                     false => waiting.await.ok().flatten(),
                 };
+                // Read after the prompts: what was typed before one counts.
+                let current = heads.borrow().clone();
                 let mut wake = None;
                 if let Some(waiting) = waiting {
                     let mut wanted = shared.files.values().flatten().collect::<BTreeSet<_>>();

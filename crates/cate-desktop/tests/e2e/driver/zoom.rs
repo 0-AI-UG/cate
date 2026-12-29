@@ -513,7 +513,8 @@ fn borders_bars_and_split_lines_follow_the_pointer() {
     split_right(&mut app, "Untitled");
     app.wait_element("AXGroup", "Open a surface");
     let bar = |app: &mut App| app.wait_element("AXGroup", "Canvas node title bar");
-    let pane = |app: &mut App| app.wait_element("AXTextField", "Filter files");
+    // The file tree keeps its width beside the text.
+    let pane = |app: &mut App| app.wait_element("AXTextArea", "File contents");
     for percent in ZOOMS {
         let zoom = f64::from(percent) / 100.0;
         // At 100% a frame starts and ends at half points.
@@ -556,19 +557,20 @@ fn a_list_in_a_panel_scrolls_as_far_in_its_own_points_at_every_zoom() {
     let mut app = App::start("zoom-wheel", &files, None);
     empty_canvas(&mut app);
     app.click("AXButton", "Add Files Panel");
+    app.wait_draft();
     app.wait_element("AXButton", "file-10.txt");
     for percent in ZOOMS {
         app.zoom_on(percent, ("AXTextField", "Filter files"));
         app.click("AXTextField", "Filter files");
         let zoom = f64::from(percent) / 100.0;
-        let row = app.wait_element("AXButton", "file-12.txt");
+        let row = app.wait_element("AXButton", "file-11.txt");
         let (x, y) = row.center();
         for (dy, way) in [(-20, -20.0), (20, 0.0)] {
             app.scroll((x, y), (0, dy));
             app.wait_for(
                 &format!("the list to scroll by {way} at {percent}%"),
                 |app| {
-                    let now = app.find("AXButton", "file-12.txt")?;
+                    let now = app.find("AXButton", "file-11.txt")?;
                     ((now.y - row.y - way * zoom).abs() < 1.0).then_some(())
                 },
             );

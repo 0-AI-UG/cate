@@ -45,6 +45,7 @@ impl App {
 fn files_row_menu_is_used_by_keyboard_and_gives_the_focus_back() {
     let mut app = App::start("files-menu", &[("notes.txt", ""), ("other.txt", "")], None);
     app.click("AXButton", "Files");
+    app.wait_draft();
     let row = app.wait_element("AXButton", "other.txt");
     // A gap between rows would open the folder's menu instead.
     assert_eq!(row.height, 28.0);

@@ -615,12 +615,10 @@ fn executable_restores_document_serves_admitted_bulk_reads_and_stops_on_both_sig
             let reacquired = config.acquire_local_endpoint().unwrap();
             drop(reacquired);
         }
-        assert!(
-            fs::read_dir(config.runtime.workspace())
-                .unwrap()
-                .next()
-                .is_none()
-        );
+        // Only the draft of the Editor without a file, and nothing else.
+        let files = fs::read_dir(config.runtime.workspace()).unwrap();
+        let names: Vec<_> = files.map(|entry| entry.unwrap().file_name()).collect();
+        assert_eq!(names, [".cate"]);
     });
 }
 

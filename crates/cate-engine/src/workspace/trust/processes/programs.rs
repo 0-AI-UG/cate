@@ -316,7 +316,8 @@ mod tests {
         // A process with the shell's own command line is a fork of it.
         let fork = start(&mut Command::new("/bin/sh"));
         until(&|| program_name(fork.0.id()).is_some());
-        assert!(!at_prompt(fork.0.id(), shell.0.id()));
+        // The name can be there a moment before the command line.
+        until(&|| !at_prompt(fork.0.id(), shell.0.id()));
 
         // What `exec sleep` leaves in the shell's place.
         let replaced = start(Command::new("/bin/sh").args(["-c", "exec /bin/sleep 30"]));

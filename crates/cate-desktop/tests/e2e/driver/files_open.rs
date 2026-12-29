@@ -87,7 +87,7 @@ fn files_open_on_the_canvas_and_paste_their_paths_into_a_terminal() {
     let home = app.fixture.root().join("home");
     app.key("c");
     app.click("AXButton", "Add Files Panel");
-    app.wait_element("AXButton", "Save As\u{2026}");
+    app.wait_draft();
     app.wait_element("AXButton", "a.txt");
 
     app.choose_in_tree("Open in Integrated Terminal");

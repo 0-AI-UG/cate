@@ -148,6 +148,7 @@ fn open_in_browser_shows_the_file_in_a_new_browser_or_a_tab_of_an_open_one() {
     app.wait_workspace();
     app.key("c");
     app.click("AXButton", "Add Files Panel");
+    app.wait_draft();
     app.click("AXButton", "page.html");
     app.wait_file(FILE);
     app.click("AXButton", "Open in browser");
@@ -159,7 +160,7 @@ fn open_in_browser_shows_the_file_in_a_new_browser_or_a_tab_of_an_open_one() {
         address.ends_with("/page.html").then_some(())
     });
     // The canvas went to the new Browser; go back to the Editor.
-    app.click("AXButton", "Reveal Untitled");
+    app.click("AXButton", "Reveal page.html");
     app.wait_for("the Editor to be in view", |app| {
         let button = app.find("AXButton", "Open in browser")?;
         (button.center().0 > 280.0).then_some(())
@@ -204,6 +205,7 @@ fn open_in_browser_serves_the_file_of_the_editors_worktree() {
         .expect("the side checkout");
     std::fs::write(side.join("page.html"), SIDE).unwrap();
     app.click("AXButton", "Add Files Panel");
+    app.wait_draft();
     app.click("AXButton", "Worktree");
     app.click("AXMenuItem", "side");
     app.wait_tab_checkout("side");

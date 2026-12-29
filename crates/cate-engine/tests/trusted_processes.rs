@@ -5078,8 +5078,12 @@ fn owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn() {
         );
         // The CLI adds the waiting prompts to the page.
         let mut read: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-        let prompts = read.as_object_mut().unwrap().remove("prompts");
-        assert_eq!(prompts, Some(serde_json::json!([])));
+        let prompts = read.as_object_mut().unwrap().remove("prompts").unwrap();
+        let prompts = prompts.as_array().unwrap().iter();
+        assert_eq!(
+            prompts.map(|prompt| &prompt["prompt"]).collect::<Vec<_>>(),
+            ["first", "second prompt"]
+        );
         let read: agent::ConversationPage = serde_json::from_value(read).unwrap();
         assert_eq!(read.messages.last().unwrap().text, "visible final reply");
         assert!(

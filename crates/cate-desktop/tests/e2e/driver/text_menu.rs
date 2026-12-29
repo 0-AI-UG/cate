@@ -59,7 +59,9 @@ fn the_menu_of_read_only_text_only_copies() {
     // Not UTF-8, so Cate shows it and does not write it.
     fs::write(app.project().join("latin.txt"), b"caf\xe9 au lait\n").unwrap();
     app.click("AXButton", "Files");
+    app.wait_draft();
     app.click("AXButton", "latin.txt");
+    app.wait_element("AXRadioButton", "latin.txt");
     app.right_click_line(0.0);
     assert_eq!(app.offered(), ["Select All"]);
     app.click("AXMenuItem", "Select All");
