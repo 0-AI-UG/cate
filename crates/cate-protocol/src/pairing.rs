@@ -20,7 +20,7 @@ const KEY_PREFIX: &str = "cate-device-v1.";
 
 macro_rules! connect_host {
     () => {
-        "connect-rs.cate.cero-ai.com"
+        "connect-rs.cero-ai.com"
     };
 }
 /// The web host of our Cate Connect: not the host of the released Electron

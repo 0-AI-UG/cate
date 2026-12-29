@@ -88,7 +88,7 @@ targets:
       path: Cate/Info.plist
       properties:
         CateSharedKeychainGroup: $(AppIdentifierPrefix)$(CATE_BUNDLE_ID).shared
-        CFBundleDisplayName: Cate Beta
+        CFBundleDisplayName: Cate Rust
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
@@ -134,7 +134,7 @@ targets:
     info:
       path: Notifications/Info.plist
       properties:
-        CFBundleDisplayName: Cate Beta Notifications
+        CFBundleDisplayName: Cate Rust Notifications
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CateSharedKeychainGroup: $(AppIdentifierPrefix)$(CATE_BUNDLE_ID).shared
