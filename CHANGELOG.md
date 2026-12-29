@@ -570,6 +570,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 - Cursor, Grok and Kiro are no longer detected as agents. They still run as ordinary programs in a terminal, without status, threads, chat, context or prompts from Cate. A terminal with a saved session of one of them comes back as a plain shell. Edits they recorded stay in Review under the agent's id.
 
+## [0.0.1-beta.1] - 2026-12-29
+
+The beta of the Rust rewrite now has its own version numbers, apart from the normal Cate versions. It is still the app "Cate Beta", beside your Cate, and it opens the workspaces of the beta before it.
+
+- **Updates**: Cate Beta now looks for new betas by itself. Move it to the Applications folder, then restart when it says an update is ready.
+- **Apple silicon only**: Macs with an Intel processor are no longer supported.
+- Download this beta by hand once. The one before it cannot update itself.
+
 ## [3.0.0-beta.1] - 2026-12-29
 
 The first beta of the new Cate: the same canvas, panels and agents, rewritten in Rust and without Electron. It is an app of its own, "Cate Beta", for macOS.

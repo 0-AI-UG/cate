@@ -2120,6 +2120,65 @@ fn fresh_desktop_cold_starts_from_its_bundled_archive_and_keeps_the_saved_releas
     }));
 }
 
+/// A data folder another release wrote: its engine is selected and its
+/// workspace is saved. This app selects its own engine and opens it.
+#[test]
+fn a_data_folder_of_an_older_release_moves_to_the_bundled_engine() {
+    let (fixture, paths) = fixture();
+    let root = fixture.root().join("engines");
+    let (signer, _) = SigningKey::generate().unwrap();
+    let older = install_update_source_with_signer(&root, &signer);
+    let expected = cate_protocol::VersionInfo::default();
+    let (_, entry, bundled) = cached_native_archive(&fixture, &signer, &expected, true);
+    run(Box::pin(async {
+        let config = |bundled_engine| DesktopDeviceConfig {
+            data_root: paths.data_root().to_owned(),
+            engine_root: root.clone(),
+            release_key: *signer.public_key(),
+            client_name: "release change".into(),
+            client_features: vec![],
+            idle_grace: Duration::from_secs(1),
+            feed: None,
+            bundled_engine,
+        };
+        let workspace = DesktopWorkspace::Local(paths.workspace().to_owned());
+        for bundled_engine in [None, Some(bundled.clone())] {
+            let fresh = bundled_engine.is_some();
+            let mut desktop = DesktopDevice::open(config(bundled_engine)).await.unwrap();
+            let local = desktop.local();
+            if !fresh {
+                local
+                    .engine_pins()
+                    .select_current(&InstalledEngineVerifier::new(), &older)
+                    .await
+                    .unwrap();
+            }
+            let mut opened = Box::pin(local.open(paths.workspace())).await.unwrap();
+            finish_open_history(&mut opened, local.host()).await;
+            let client = opened.client_mut().unwrap();
+            let engine = client.session().peer_version().unwrap().product.clone();
+            let selected = local.engine_pins().current().await.unwrap().unwrap();
+            if fresh {
+                assert_eq!(engine, expected.product);
+                assert_eq!(selected, entry.build);
+            } else {
+                assert_eq!(selected, older.release().manifest().build);
+                assert_eq!(engine, older.release().manifest().version);
+            }
+            client.leave().await;
+            client.persist().await.unwrap();
+            drop(opened);
+            assert_eq!(
+                local.history().list().await.unwrap().sidebar,
+                [workspace.clone()]
+            );
+            app_leaves(local);
+            wait_for_runtime_reaping(local.host()).await;
+            assert!(desktop.finish_exit().await.unwrap().is_empty());
+        }
+    }));
+}
+
 #[test]
 fn saved_open_withdraws_when_the_workspace_is_forgotten_during_startup() {
     run(Box::pin(async {

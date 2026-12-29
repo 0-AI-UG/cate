@@ -168,7 +168,7 @@ fn a_live_runtime_refuses_malformed_mismatched_and_older_replacement_releases() 
         });
         let prerelease = install_declared(&package_root, &binary, |manifest| {
             manifest.build = "prerelease-fixture".into();
-            manifest.version = "2.1.0-beta.1".into();
+            manifest.version = "0.0.1-beta.0".into();
         });
         let idle = Duration::from_secs(2);
         let host = Jobs(LocalWorkspaceHost::new());
