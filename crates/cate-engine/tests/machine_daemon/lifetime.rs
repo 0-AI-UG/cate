@@ -1,10 +1,9 @@
 //! How long a workspace of the machine stays open, and keeping the machine
 //! awake (Electron `keepRunning.ts`, `lifetime.ts`, `power.ts`).
 use super::*;
-use cate_protocol::{
-    presence_rpc::{self as presence, Attention, PresenceReport},
-    runtime_rpc::{self as runtime, KeepAwake, PowerChange},
-};
+#[cfg(target_os = "macos")]
+use cate_protocol::presence_rpc::{self as presence, Attention, PresenceReport};
+use cate_protocol::runtime_rpc::{self as runtime, KeepAwake, PowerChange};
 
 /// Long enough for a grace of `SHORT` to have passed several times.
 const PAST: Duration = Duration::from_millis(1500);
