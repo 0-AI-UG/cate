@@ -52,6 +52,7 @@ mod terminal_scrollback;
 mod untrusted;
 #[path = "trusted_processes/user_git_setup.rs"]
 mod user_git_setup;
+#[cfg(target_os = "macos")]
 #[path = "trusted_processes/workspace_default_shell.rs"]
 mod workspace_default_shell;
 

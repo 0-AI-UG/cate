@@ -26,7 +26,6 @@ async fn set_default_shell(peer: &mut ScreenPeer, path: &str) {
     assert!(matches!(reply, Reply::Ok(_)), "defaultShellPath {path}");
 }
 
-#[cfg(target_os = "macos")]
 #[test]
 fn each_terminal_launch_reads_the_workspace_default_shell() {
     run(async {
