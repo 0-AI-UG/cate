@@ -257,11 +257,17 @@ fn terminal_launch_validates_command_data_before_caller_io() {
 
     #[cfg(unix)]
     {
-        let arg = "a".repeat(cate_protocol::terminal_rpc::MAX_LAUNCH_BYTES - "Xv".len());
-        assert_rejected(
-            program,
-            &["--arg".into(), arg.clone(), "--env".into(), "X=vv".into()],
-        );
-        assert_reaches_caller(&["--arg".into(), arg, "--env".into(), "X=v".into()]);
+        // Linux takes no single argument of 128 KiB or more.
+        let bytes = "a".repeat(cate_protocol::terminal_rpc::MAX_LAUNCH_BYTES - "Xv".len());
+        let launch = |value: &str| {
+            bytes
+                .as_bytes()
+                .chunks(64 * 1024)
+                .flat_map(|part| ["--arg".into(), String::from_utf8(part.into()).unwrap()])
+                .chain(["--env".into(), format!("X={value}")])
+                .collect::<Vec<String>>()
+        };
+        assert_rejected(program, &launch("vv"));
+        assert_reaches_caller(&launch("v"));
     }
 }

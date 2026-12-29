@@ -381,7 +381,7 @@ pub(crate) fn run() -> Result {
     };
     crate::run(
         cargo()
-            .args(["test", "--locked", "--workspace"])
+            .args(["test", "--no-fail-fast", "--locked", "--workspace"])
             .env("CATE_BUILD_ID", "cate-test-fixture")
             .envs(fixture_env),
     )
