@@ -29,11 +29,11 @@ tokio = { workspace = true, features = ["rt", "macros", "net", "process", "signa
 flate2.workspace = true
 tar.workspace = true
 base64.workspace = true
-semver.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 notify.workspace = true
 resvg.workspace = true
+semver.workspace = true
 
 [dev-dependencies]
 cate-test-support.workspace = true

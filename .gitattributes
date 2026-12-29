@@ -1,2 +1,3 @@
 /Cargo.lock text eol=lf
-/assets/manifest.json text eol=lf
+# Their contents are pinned by digest.
+/assets/** -text

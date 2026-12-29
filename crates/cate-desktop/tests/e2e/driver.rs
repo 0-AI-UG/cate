@@ -46,6 +46,7 @@ mod settings;
 mod settings_pages;
 mod shortcuts;
 mod sidebar;
+mod signed;
 mod skills;
 mod terminal_ends;
 mod terminal_fit;
@@ -682,6 +683,15 @@ fn project_address(root: &Path) -> LocalAddress {
 }
 
 fn as_client_of<T>(root: &Path, run: impl AsyncFnOnce(&mut LocalReconnectSession) -> T) -> T {
+    as_client_deciding(root, false, run)
+}
+
+/// As `as_client_of`, trusting the project first when `decides`.
+fn as_client_deciding<T>(
+    root: &Path,
+    mut decides: bool,
+    run: impl AsyncFnOnce(&mut LocalReconnectSession) -> T,
+) -> T {
     let work = async {
         let mut client = LocalReconnectSession::new(
             LocalDocumentSession::new(ClientId::new("another").unwrap()),
@@ -698,6 +708,10 @@ fn as_client_of<T>(root: &Path, run: impl AsyncFnOnce(&mut LocalReconnectSession
             || client.session().trust().unwrap().state() != TrustState::Trusted
         {
             client.step().await.unwrap();
+            let asked = client.session().trust().unwrap().state();
+            if decides && asked == TrustState::AwaitingDecision {
+                decides = client.decide_trust(true).is_err();
+            }
         }
         run(&mut client).await
     };

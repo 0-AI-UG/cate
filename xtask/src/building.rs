@@ -114,9 +114,10 @@ pub(crate) fn build(scope: BuildScope, args: &[String]) -> Result {
 }
 
 /// Build one scope's release executables for a target and return their
-/// notices with the exact executables the notices describe.
-/// Release executables and their notices. A desktop build compiles in the
-/// engine release key, so a packaged app needs no injected trust anchor.
+/// notices with the exact executables the notices describe. A desktop build
+/// compiles in the engine release key, so a packaged app needs no injected
+/// trust anchor.
+#[cfg(target_os = "macos")]
 pub(crate) fn release_artifacts(
     scope: BuildScope,
     target: &str,
