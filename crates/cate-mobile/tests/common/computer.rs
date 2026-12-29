@@ -12,8 +12,7 @@ use std::{
 
 /// Cate Connect on this machine, without which nothing shares "Anywhere".
 pub struct Service {
-    _run: TestRun,
-    _process: FixtureProcess,
+    _own: Option<(TestRun, FixtureProcess)>,
     pub address: String,
 }
 
@@ -42,8 +41,16 @@ impl Service {
         let ready = runtime.block_on(process.read_json("")).unwrap();
         Self {
             address: ready["service"].as_str().unwrap().to_owned(),
-            _run: run,
-            _process: process,
+            _own: Some((run, process)),
+        }
+    }
+
+    /// The one that runs on the internet, by its address.
+    #[allow(dead_code)] // only computers.rs asks for it
+    pub fn deployed(address: String) -> Self {
+        Self {
+            _own: None,
+            address,
         }
     }
 }

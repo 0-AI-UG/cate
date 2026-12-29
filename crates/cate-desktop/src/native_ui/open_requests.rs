@@ -82,7 +82,7 @@ mod tests {
         assert_eq!(classify(&url(&missing)), Some(OpenRequest::Folder(missing)));
         let link = "cate-beta://pair?r=aaaabbbbccccdddd&k=eeee";
         assert_eq!(classify(link), Some(OpenRequest::Join(link.into())));
-        let link = "https://connect-rs.cate.cero-ai.com/pair#code";
+        let link = "https://connect-rs.cero-ai.com/pair#code";
         assert_eq!(classify(link), Some(OpenRequest::Join(link.into())));
         assert_eq!(classify("cate://newtab"), None);
         assert_eq!(

@@ -16,8 +16,8 @@ configFiles:
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "0.1.6"
-    CURRENT_PROJECT_VERSION: "30"
+    MARKETING_VERSION: "0.2.0"
+    CURRENT_PROJECT_VERSION: "1"
 packages:
   # The terminal screen (TerminalPanelView.swift). Pinned below 1.19, whose
   # build-info plugin breaks iOS builds from xcodebuild.
@@ -88,7 +88,7 @@ targets:
       path: Cate/Info.plist
       properties:
         CateSharedKeychainGroup: $(AppIdentifierPrefix)$(CATE_BUNDLE_ID).shared
-        CFBundleDisplayName: Cate Beta
+        CFBundleDisplayName: Cate Rust
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
@@ -134,7 +134,7 @@ targets:
     info:
       path: Notifications/Info.plist
       properties:
-        CFBundleDisplayName: Cate Beta Notifications
+        CFBundleDisplayName: Cate Rust Notifications
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CateSharedKeychainGroup: $(AppIdentifierPrefix)$(CATE_BUNDLE_ID).shared

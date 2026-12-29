@@ -8,7 +8,10 @@ CODE_SIGN_STYLE = Automatic
 CATE_BUNDLE_ID = com.0ai.cate.beta.ios
 // The web host of our Cate Connect, as `CONNECT_HOST` in cate-protocol (a
 // test keeps them equal).
-CATE_CONNECT_HOST = connect-rs.cate.cero-ai.com
+CATE_CONNECT_HOST = connect-rs.cero-ai.com
+// The deployed service with its public key (`cate-connect address`), built into
+// the core. The Mac app gets the same line in release.yml.
+CATE_CONNECT_SERVICE = cate-connect-v1.oeL3w3laBRHstKRvmXBLtqzEgPIJ_VexdxHgzaUAjc0@turn.cate.cero-ai.com:7443,7444
 CATE_APP_ENTITLEMENTS = Cate/Cate.entitlements
 
 #include? "Local.xcconfig"

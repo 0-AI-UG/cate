@@ -86,9 +86,20 @@ fn a_scanned_link_pairs_and_a_used_code_is_refused() {
 
 #[test]
 fn a_computer_with_no_direct_path_pairs_through_cate_connect() {
-    let service = Service::start();
+    pairs_through(&Service::start());
+}
+
+/// `CATE_LIVE_CONNECT_SERVICE` is the line that the published apps carry.
+#[test]
+#[ignore = "talks to the deployed service"]
+fn a_computer_with_no_direct_path_pairs_through_the_deployed_service() {
+    let address = std::env::var("CATE_LIVE_CONNECT_SERVICE").unwrap();
+    pairs_through(&Service::deployed(address));
+}
+
+fn pairs_through(service: &Service) {
     let known: ConnectService = service.address.parse().unwrap();
-    let computer = Computer::start(&service, "127.0.0.2");
+    let computer = Computer::start(service, "127.0.0.2");
     let code = computer.code();
     let mut phone = Phone::start_with(Stored::default(), Some(known));
     phone.until("ready", |phone| phone.ready);
