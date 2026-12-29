@@ -29,6 +29,9 @@ mod dialog;
 #[path = "app_update/phase2_auto_updater.rs"]
 mod phase2_auto_updater;
 
+#[path = "app_update/published.rs"]
+mod published;
+
 #[tokio::test]
 async fn signed_update_retries_while_running_and_activates_once_after_handoff() {
     let layout = Layout::new().await;
