@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+## [iOS 0.1.9 (37)] - 2026-12-29
+
+Needs Cate 2.2.0-beta.11 or later on the computer, like 0.1.8.
+
+### Fixed
+
+- **Needs attention** waits until every background command and subagent of an agent ended. The same as build 36 of 0.1.8, now for the App Store. (#920)
+
 ## [2.2.0-beta.14] - 2026-12-29
 
 Connection compatibility version is still 6; Cate Mobile 0.1.8 (builds 32 and 34 to 36) matches it.
