@@ -634,7 +634,17 @@ pub(super) fn render<T: 'static>(
                     )
                     .into_any_element();
             }
-            div().flex_1().min_h_0().into_any_element()
+            let loading = active.is_some_and(|tab| web_url(&tab.url).is_some());
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(loading, |page| {
+                    page.child(Spinner::new().with_size(px(18.0)).color(palette.text_muted))
+                })
+                .into_any_element()
         }))
         .into_any_element()
 }

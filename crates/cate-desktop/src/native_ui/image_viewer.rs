@@ -3,8 +3,11 @@ use super::{
     repository::file_path_label,
 };
 use gpui_kit::{
-    Context, ImageSource, IntoElement, ObjectFit, Render, Role, Window, component::ActiveTheme,
-    div, img, prelude::*,
+    Context, ImageSource, IntoElement, ObjectFit, Render, Role, Window,
+    component::{ActiveTheme, Sizable as _, spinner::Spinner},
+    div, img,
+    prelude::*,
+    px,
 };
 use std::sync::Arc;
 
@@ -47,7 +50,8 @@ impl Render for ImageViewer {
                     .object_fit(ObjectFit::Contain),
             ),
             preview => {
-                let status = if matches!(preview, ImagePreview::Loading) {
+                let loading = matches!(preview, ImagePreview::Loading);
+                let status = if loading {
                     format!("Loading {label}")
                 } else {
                     "Couldn\u{2019}t open this document".to_owned()
@@ -58,7 +62,13 @@ impl Render for ImageViewer {
                         .role(Role::Label)
                         .aria_value(status.clone())
                         .text_color(cx.theme().muted_foreground)
-                        .child(status),
+                        .map(|shown| {
+                            if loading {
+                                shown.child(Spinner::new().with_size(px(18.0)))
+                            } else {
+                                shown.child(status)
+                            }
+                        }),
                 )
             }
         }

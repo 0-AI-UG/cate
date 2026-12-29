@@ -9,8 +9,12 @@ use cate_desktop::DesktopWorkspace;
 use cate_model::{NodeId, PanelClaim, PanelId};
 use gpui_kit::{
     AnyElement, AnyView, App, ClickEvent, Context, Entity, IntoElement, MouseButton,
-    MouseDownEvent, Role, ScrollEvent, Window, base::Selectable, component::ActiveTheme, div,
+    MouseDownEvent, Role, ScrollEvent, Window,
+    base::Selectable,
+    component::{ActiveTheme, Sizable as _, spinner::Spinner},
+    div,
     prelude::*,
+    px,
 };
 use std::collections::BTreeMap;
 
@@ -273,6 +277,13 @@ impl WorkspaceCanvas {
             .and_then(|_| self.files_sidebars.get(panel))
             .cloned();
         let beside_file = body.is_some();
+        // Its file is on the way and nothing of it is here yet.
+        let waiting = !self.files_views.contains_key(panel)
+            && self
+                .document
+                .panels
+                .get(panel)
+                .is_some_and(|record| record.editor_file_path().is_some());
         let wheel_node = node.clone();
         let pressed = panel.clone();
         div()
@@ -317,6 +328,23 @@ impl WorkspaceCanvas {
                     .flex()
                     .min_h_0()
                     .overflow_hidden()
+                    .when(waiting, |row| {
+                        row.child(
+                            div()
+                                .id(format!("editor-waiting-{}", panel.as_str()))
+                                .role(Role::Status)
+                                .aria_label("Loading file")
+                                .flex_1()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(
+                                    Spinner::new()
+                                        .with_size(px(18.0))
+                                        .color(cx.theme().muted_foreground),
+                                ),
+                        )
+                    })
                     .when_some(body, |row, body| {
                         // The text, a preview or a picture fills the pane.
                         row.child(div().flex_1().flex().flex_col().min_w_0().child(body))
@@ -330,7 +358,7 @@ impl WorkspaceCanvas {
                                 .when(beside_file, |sidebar| {
                                     sidebar
                                         .flex_none()
-                                        .w(gpui_kit::px(260.))
+                                        .w(px(260.))
                                         .max_w(gpui_kit::relative(0.7))
                                         .border_l_1()
                                         .border_color(cx.theme().border)
