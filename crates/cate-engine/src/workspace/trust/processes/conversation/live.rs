@@ -14,6 +14,7 @@ struct Steps {
     steps: Arc<Vec<cate_model::AgentStep>>,
     since: String,
     activity: Option<cate_model::AgentWork>,
+    ask: Option<cate_model::AgentAsk>,
     background: Arc<Vec<cate_model::AgentBackgroundWork>>,
     /// The agents its store lists, as the hooks know them.
     subagents: Arc<Vec<cate_model::AgentSubagent>>,
@@ -130,6 +131,7 @@ struct Observation {
     plan: ObservationPlan,
     state: AgentStatus,
     activity: Option<cate_model::AgentWork>,
+    ask: Option<cate_model::AgentAsk>,
     background: Arc<Vec<cate_model::AgentBackgroundWork>>,
     content: ObservedContent,
     steps: Arc<Vec<cate_model::AgentStep>>,
@@ -163,6 +165,7 @@ impl Observation {
             generation: self.plan.generation,
             state: self.state,
             activity: self.activity.clone(),
+            ask: self.ask.clone(),
             provider_title: self.content.provider_title.clone(),
             page: self
                 .content
@@ -178,6 +181,7 @@ impl Observation {
         self.plan == other.plan
             && self.state == other.state
             && self.activity == other.activity
+            && self.ask == other.ask
             && self.background == other.background
             && self.steps == other.steps
             && self.subagents == other.subagents
@@ -228,6 +232,7 @@ impl Observation {
             generation: self.plan.generation,
             state: self.state,
             activity: self.activity.clone(),
+            ask: self.ask.clone(),
             background: (self.background != previous.background)
                 .then(|| self.background.as_ref().clone()),
             drop_front: drop_front as u16,
@@ -397,18 +402,7 @@ impl TrustHandle {
                 {
                     let subagents = agent.subagents_now(subagents);
                     let mut background = agent.activity.background_commands();
-                    background.extend(
-                        subagents
-                            .iter()
-                            .filter(|subagent| !subagent.finished)
-                            .map(|subagent| cate_model::AgentBackgroundWork {
-                                id: subagent.id.clone(),
-                                kind: cate_model::AgentBackgroundKind::Agent,
-                                title: subagent.title.clone(),
-                                started_at: subagent.started_at.clone(),
-                            })
-                            .filter(cate_model::AgentBackgroundWork::valid),
-                    );
+                    background.extend(super::workers::working(&subagents));
                     background.sort_by_key(|work| work.started_at.parse::<jiff::Timestamp>().ok());
                     let excess = background
                         .len()
@@ -418,6 +412,7 @@ impl TrustHandle {
                         steps: Arc::new(agent.steps.steps(None, rpc::MAX_CONVERSATION_STEP_BYTES)),
                         since: agent.steps_since.clone(),
                         activity: agent.activity.work(&checkouts),
+                        ask: agent.ask(),
                         background: Arc::new(background),
                         subagents: Arc::new(subagents),
                         files: agent.files.clone(),
@@ -482,6 +477,7 @@ impl TrustHandle {
                 steps: told.steps,
                 steps_since: told.since,
                 activity: told.activity,
+                ask: told.ask,
                 background: told.background,
                 subagents: Arc::default(),
                 looked: None,
@@ -560,6 +556,7 @@ impl TrustHandle {
             steps: told.steps,
             steps_since: told.since,
             activity: told.activity,
+            ask: told.ask,
             background: told.background,
         })
     }

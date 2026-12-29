@@ -3,7 +3,7 @@
 //! conversation grows, whether a turn is open, and the prompts on their way.
 
 use cate_model::{
-    AgentBackgroundKind, AgentBackgroundWork, AgentStatus, AgentStep, AgentStepState,
+    AgentAsk, AgentBackgroundKind, AgentBackgroundWork, AgentStatus, AgentStep, AgentStepState,
     AgentSubagent, AgentWork,
 };
 use cate_protocol::agent_rpc::{ConversationMessage, ConversationRole, PromptState, QueuedPrompt};
@@ -31,6 +31,8 @@ pub(super) struct Conversation {
     pub(super) steps: Vec<AgentStep>,
     pub(super) steps_since: Option<String>,
     pub(super) activity: Option<AgentWork>,
+    /// What it asks that can be answered in the chat.
+    pub(super) ask: Option<AgentAsk>,
     pub(super) subagents: Vec<AgentSubagent>,
     /// What works beside its turn.
     pub(super) background: Vec<AgentBackgroundWork>,
@@ -311,6 +313,13 @@ fn now(conversation: &Conversation, turn: Option<&str>) -> Option<Value> {
     }
 }
 
+/// `MobileChat.ask`: its content beside its id.
+fn shown_ask(ask: &AgentAsk) -> Value {
+    let mut shown = json!(ask.content);
+    shown["id"] = json!(ask.id.to_string());
+    shown
+}
+
 fn status_name(status: AgentStatus) -> &'static str {
     match status {
         AgentStatus::Running => "running",
@@ -493,6 +502,9 @@ impl Timeline {
             "turn": turn.map(|state| json!({ "state": state })),
         });
         head["now"] = json!(now(conversation, turn));
+        let asks =
+            turn.is_none() && matches!(conversation.activity, Some(AgentWork::Asking { .. }));
+        head["ask"] = json!(conversation.ask.as_ref().filter(|_| asks).map(shown_ask));
         Chat { head, items }
     }
 }
@@ -533,6 +545,32 @@ mod tests {
         let chat = timeline.update(&conversation, 0);
         assert_eq!(chat.head["failed"][0]["text"], "go");
         assert_eq!(shown(chat), 0);
+    }
+
+    #[test]
+    fn a_question_shows_until_the_turn_goes_on() {
+        let mut conversation = Conversation {
+            status: Some(AgentStatus::AwaitingApproval),
+            read: true,
+            activity: Some(AgentWork::Asking {
+                message: "Run: ls".into(),
+            }),
+            ask: Some(AgentAsk {
+                id: 7,
+                content: cate_model::AgentAskContent {
+                    request: "ls".into(),
+                    detail: None,
+                },
+            }),
+            ..Conversation::default()
+        };
+        let mut timeline = Timeline::default();
+        assert_eq!(
+            timeline.update(&conversation, 0).head["ask"],
+            json!({ "id": "7", "request": "ls" })
+        );
+        conversation.status = Some(AgentStatus::Running);
+        assert_eq!(timeline.update(&conversation, 0).head["ask"], Value::Null);
     }
 
     #[test]
@@ -602,6 +640,7 @@ mod tests {
             description: Some(description.into()),
             detail: None,
             output: None,
+            edits: Vec::new(),
             file: None,
             at: "2026-01-01T00:00:00Z".into(),
             ended_at: None,

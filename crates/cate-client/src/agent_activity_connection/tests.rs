@@ -19,6 +19,7 @@ fn activity(epoch: &EpochId, revision: u64) -> ActivitySnapshot {
             revision,
         },
         entries: vec![ActivityEntry {
+            background: false,
             context_pending: false,
             context_sent_at: None,
             session: SessionId {

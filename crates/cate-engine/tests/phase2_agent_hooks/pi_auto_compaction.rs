@@ -134,19 +134,19 @@ async fn probe_automatic_compaction(seed_completed_turn: bool) -> (u64, u64) {
         if seed_completed_turn {
             release(&workspace, "seed-start").await;
             release(&workspace, "seed-stop").await;
-            let activity = owner.request::<agent::Activity>(&()).await;
+            let activity = owner.done().await;
             assert_eq!(activity.turn_completions, [agent::AgentTurnCompletion { terminal: target.clone(), sequence: 1 }]);
         }
         for marker in ["start", "before-compact", "compacted"] {
             release(&workspace, marker).await;
             let activity = owner.request::<agent::Activity>(&()).await;
-            assert_eq!(activity.entries, [agent::ActivityEntry { context_pending: false, context_sent_at: None,
+            assert_eq!(activity.entries, [agent::ActivityEntry { background: false, context_pending: false, context_sent_at: None,
                 session: target.session.clone(), terminal: target.terminal, provider, status: AgentStatus::Running,
             }], "{marker}");
             assert!(activity.turn_completions.is_empty(), "{marker} settled the active turn early");
         }
         release(&workspace, "settled").await;
-        let settled = owner.request::<agent::Activity>(&()).await;
+        let settled = owner.done().await;
         assert_eq!(settled.entries[0].status, AgentStatus::Idle);
         assert_eq!(settled.turn_completions, [agent::AgentTurnCompletion {
             terminal: target, sequence: if seed_completed_turn { 2 } else { 1 },

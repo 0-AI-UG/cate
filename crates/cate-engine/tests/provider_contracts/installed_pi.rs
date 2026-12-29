@@ -342,6 +342,7 @@ async fn begin_model_turn(
     // Hold the real streaming reply until the authenticated turn-start hook is observed.
     let request = model.request(turn).await;
     let running = agent_rpc::ActivityEntry {
+        background: false,
         status: AgentStatus::Running,
         ..started.clone()
     };
@@ -560,7 +561,7 @@ async fn installed_pi_authenticates_its_native_session_hook() {
             let terminal_rpc::LaunchOutcome::Started { terminal } = outcome else {
                 panic!("Pi launch failed: {outcome:?}");
             };
-            let started = agent_rpc::ActivityEntry { context_pending: false, context_sent_at: None,
+            let started = agent_rpc::ActivityEntry { background: false,  context_pending: false, context_sent_at: None,
                 session,
                 terminal,
                 provider,

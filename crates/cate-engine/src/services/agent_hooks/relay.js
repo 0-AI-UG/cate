@@ -77,6 +77,31 @@ function stepInput(input) {
   return picked;
 }
 
+// The most of what a tool asks that goes to the runtime (cate-model
+// MAX_ASK_BYTES): what is longer is answered in the terminal.
+const MAX_ASK_BYTES = 32 * 1024;
+function fits(value, max = MAX_ASK_BYTES) {
+  try {
+    return Buffer.byteLength(JSON.stringify(value) ?? "") <= max;
+  } catch {
+    return false;
+  }
+}
+
+// What an edit tool changes (cate-model edits.rs) crosses whole, for its lines
+// are counted there; one that is too large goes without them.
+const MAX_EDIT_BYTES = 512 * 1024;
+const editFields = ["content", "patchText", "patch", "input", "edits", "old_string", "oldString",
+  "oldText", "new_string", "newString", "newText"];
+function editInput(name, input, max = MAX_EDIT_BYTES) {
+  const picked = stepInput(input);
+  if (!picked || !/edit|write|patch/i.test(name)) return picked;
+  if (typeof input === "string") return fits(input, max) ? input : picked;
+  const whole = { ...picked };
+  for (const field of editFields) if (input[field] !== undefined) whole[field] = input[field];
+  return fits(whole, max) ? whole : picked;
+}
+
 // A result's end, where the outcome is.
 function stepOutput(text) {
   return typeof text === "string" && text ? text.slice(-4000) : undefined;

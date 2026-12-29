@@ -137,6 +137,7 @@ impl Chats {
         panel: &PanelId,
         id: String,
         subagent: Option<String>,
+        max_pixels: Option<u32>,
     ) -> impl Future<Output = Value> + Send + use<> {
         let terminal = self.shown(workspace, panel);
         let reads = self.reads.clone();
@@ -144,7 +145,7 @@ impl Chats {
             let (Some(link), Some(terminal)) = (link, terminal) else {
                 return Value::Null;
             };
-            files::preview(link, declaration, reads, terminal, id, subagent).await
+            files::preview(link, declaration, reads, terminal, id, subagent, max_pixels).await
         }
     }
 
@@ -551,6 +552,7 @@ impl Reading {
         let (steps, steps_since) = (snapshot.steps.clone(), snapshot.steps_since.clone());
         let (activity, subagents) = (snapshot.activity.clone(), snapshot.subagents.clone());
         let background = snapshot.background.clone();
+        let ask = snapshot.ask.clone();
         self.restart_on(generation);
         self.hold(messages);
         let conversation = &mut self.conversation;
@@ -560,6 +562,7 @@ impl Reading {
         conversation.activity = activity;
         conversation.subagents = subagents;
         conversation.background = background;
+        conversation.ask = ask;
     }
 
     /// Shows an earlier page too; asks the runtime for it when not held.

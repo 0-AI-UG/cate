@@ -43,6 +43,7 @@ impl ActivityFixture {
             };
             let terminal = index as u64 + 1;
             activity.push(ActivityEntry {
+                background: false,
                 context_pending: false,
                 context_sent_at: None,
                 session: session.clone(),

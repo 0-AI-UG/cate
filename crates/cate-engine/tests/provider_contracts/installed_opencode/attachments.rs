@@ -21,6 +21,7 @@ pub(super) async fn verify(
 
     let session = verify_transcript(peer, terminal, &[(User, first_prompt)]).await;
     let idle = agent_rpc::ActivityEntry {
+        background: false,
         status: AgentStatus::Idle,
         ..running.clone()
     };

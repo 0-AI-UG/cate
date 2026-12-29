@@ -483,6 +483,16 @@ impl ScreenConnection {
         }
         fits
     }
+    /// Whether the PTY has the grid this view wants, or another viewer keeps
+    /// it from that: its screen stays laid out as it is.
+    pub fn laid_out(&self, id: ScreenViewId) -> bool {
+        self.views.get(&id).is_some_and(|view| {
+            view.size().is_some_and(|size| {
+                view.holding.holder.is_some()
+                    || view.wanted.is_some_and(|wanted| grid(wanted) == grid(size))
+            })
+        })
+    }
     /// The device whose viewer keeps the PTY at a size this view cannot show
     /// as its own.
     pub fn held_by(&self, id: ScreenViewId) -> Option<&rpc::Holder> {

@@ -405,7 +405,7 @@ async fn ordinary_provider_tool_checks_do_not_publish_a_human_wait() {
 }
 
 #[tokio::test]
-async fn a_terminal_permission_answer_resumes_the_active_turn_before_any_further_hook() {
+async fn a_terminal_permission_answer_resumes_the_active_turn_as_soon_as_the_cli_can_say_so() {
     for (provider, permission, before_return) in [
         (
             AgentProvider::ClaudeCode,
@@ -430,18 +430,21 @@ async fn a_terminal_permission_answer_resumes_the_active_turn_before_any_further
         } else {
             Attention::None
         };
-        check(
-            provider,
-            [
-                step(start, Running),
-                attention(permission, before_return, alert),
-                Step {
-                    input: Input::Return,
-                    status: Running,
-                    attention: Attention::None,
-                },
-            ],
-        )
-        .await;
+        // OpenCode says itself when it got the answer: Return may only have
+        // picked one of its choices.
+        let mut steps = vec![
+            step(start, Running),
+            attention(permission, before_return, alert),
+            Step {
+                input: Input::Return,
+                status: before_return,
+                attention: Attention::None,
+            },
+        ];
+        if before_return == AwaitingApproval {
+            let replied = json!({"type":"permission.replied", "sessionID":SESSION});
+            steps.push(step(replied, Running));
+        }
+        check(provider, steps).await;
     }
 }

@@ -22,6 +22,7 @@ use std::{
     },
 };
 use tokio::sync::watch;
+mod answers;
 mod boot;
 mod caller;
 mod capture;
@@ -34,6 +35,7 @@ mod directories;
 pub(crate) use closed_agents::{KEPT as KEPT_AGENT, ReturnedAgent};
 pub(crate) use conversation::ConversationFeeds;
 mod interrupt;
+mod killed;
 mod links;
 pub(crate) use links::working_directory as process_directory;
 mod moves;
@@ -423,6 +425,13 @@ struct AgentEntry {
     steps: cate_model::AgentStepLog,
     steps_since: String,
     progress: conversation::PiProgress,
+    /// The agents it started that work on beside its prompt.
+    workers: conversation::Workers,
+    killed: killed::Killed,
+    /// An answer is being typed into it for the person, and one of its keys
+    /// right now.
+    answering: bool,
+    writing_answer: bool,
     /// A Codex agent with Cate's hooks in its checkout: how to ask Codex
     /// about its configuration.
     codex_hooks: Option<Arc<crate::terminal_sessions::CodexHookProbe>>,
@@ -577,11 +586,13 @@ impl AgentEntry {
     ) -> Vec<cate_model::AgentSubagent> {
         let time = |text: &str| text.parse::<jiff::Timestamp>().ok();
         let since = time(&self.steps_since);
+        let over = self.activity.provider().definition().agents_end_with_turn
+            && self.activity.can_receive_prompt();
         for subagent in &mut subagents {
             let before = since
                 .zip(time(&subagent.started_at))
                 .is_some_and(|(since, at)| at.as_millisecond() < since.as_millisecond() - 1000);
-            subagent.finished |= before || self.activity.subagent_ended(&subagent.id);
+            subagent.finished |= over || before || self.activity.subagent_ended(&subagent.id);
             subagent.doing = (!subagent.finished)
                 .then(|| self.steps.doing(&subagent.id))
                 .flatten();
@@ -1150,7 +1161,7 @@ impl Inner {
         let screen = stamp.screen()?;
         let next = state.processes.next.checked_add(1)?;
         let id = TrustedProcessId(next);
-        let mut activity = cate_model::AgentActivity::new(provider);
+        let mut activity = answers::new_activity(provider);
         activity.process_exited();
         let screen_open = caller.screen_open.map(|open| Arc::new(Mutex::new(open)));
         let stop = Arc::new(AtomicBool::new(false));
@@ -1180,6 +1191,10 @@ impl Inner {
                     steps: Default::default(),
                     steps_since: step_time(),
                     progress: Default::default(),
+                    workers: Default::default(),
+                    killed: Default::default(),
+                    answering: false,
+                    writing_answer: false,
                     codex_hooks: None,
                     moved: None,
                     typed: None,
@@ -1298,10 +1313,12 @@ impl Inner {
                     return None;
                 }
                 let mut status = agent.status();
-                let mut completion = agent.activity.waiting_completion();
+                let mut completion = agent.completion();
+                let mut background = agent.works_beside();
                 let mut permission = agent.activity.permission();
                 if at_work.contains(&id.number()) {
                     status = AgentStatus::Running;
+                    background = false;
                     completion = None;
                     permission = None;
                 }
@@ -1309,7 +1326,7 @@ impl Inner {
                     &agent.session,
                     id.number(),
                     provider,
-                    status,
+                    (status, background),
                     completion,
                     permission,
                     agent.hooks_issue(),
@@ -1351,7 +1368,7 @@ impl Inner {
                         &entry.session == session
                             && entry.terminal == terminal
                             && entry.provider == provider
-                            && entry.status == status
+                            && (entry.status, entry.background) == status
                             && (entry.context_pending, entry.context_sent_at) == context
                     },
                 )
@@ -1392,7 +1409,8 @@ impl Inner {
                             session: session.clone(),
                             terminal,
                             provider,
-                            status,
+                            status: status.0,
+                            background: status.1,
                             context_pending: context.0,
                             context_sent_at: context.1,
                         },
@@ -1703,7 +1721,7 @@ fn open_typed_agent(
     });
     entry.agent = Some(AgentEntry {
         session,
-        activity: cate_model::AgentActivity::new(provider),
+        activity: answers::new_activity(provider),
         prompts: prompts::Queue::new(
             inner.agent_changes.clone(),
             takes_files.then_some(entry.launch_root.as_path()),
@@ -1721,6 +1739,10 @@ fn open_typed_agent(
         steps: Default::default(),
         steps_since: step_time(),
         progress: Default::default(),
+        workers: Default::default(),
+        killed: Default::default(),
+        answering: false,
+        writing_answer: false,
         codex_hooks,
         moved: None,
         typed: Some(group),
@@ -2142,9 +2164,12 @@ impl TrustHandle {
                     // first prompt may be that prompt's turn start.
                     let was_idle = agent.activity.can_receive_prompt()
                         || agent.activity.status() == cate_model::AgentStatus::Unknown;
+                    let was_in_turn = agent.activity.in_turn();
+                    agent.activity.set_now(answers::now_ms());
                     let before = (
                         agent.activity.work(&[]),
                         agent.activity.background_commands(),
+                        agent.activity.ask_state(),
                     );
                     let now = step_time();
                     let mut event = event;
@@ -2179,12 +2204,29 @@ impl TrustHandle {
                         }
                         agent.stamp_due = true;
                     }
-                    if (event.kind == cate_model::AgentHookKind::TurnStart
-                        || event.compacting == Some(true))
-                        && agent.activity.in_turn()
-                        && let Some(transcript) = &mut agent.transcript
-                    {
-                        transcript.watch_interrupt(event.turn_id);
+                    if let Some(transcript) = &mut agent.transcript {
+                        use cate_model::AgentHookKind as Hook;
+                        if matches!(event.kind, Hook::SessionStart | Hook::SessionEnd) {
+                            transcript.stop_queued_watch();
+                        }
+                        // A tool or a question says itself that the next turn
+                        // runs.
+                        let goes_on = !was_in_turn
+                            && transcript.watches_queued()
+                            && match event.kind {
+                                Hook::TurnResume => event.tool.is_some_and(|tool| !tool.done),
+                                kind => {
+                                    matches!(kind, Hook::PermissionCheck | Hook::PermissionWait)
+                                }
+                            };
+                        let starts = event.kind == Hook::TurnStart;
+                        if (goes_on || starts || event.compacting == Some(true))
+                            && agent.activity.in_turn()
+                        {
+                            let queued =
+                                goes_on || was_in_turn && (starts || transcript.watches_queued());
+                            transcript.watch_interrupt(event.turn_id, queued);
+                        }
                     }
                     if reset {
                         agent.context.reset();
@@ -2204,6 +2246,7 @@ impl TrustHandle {
                     let after = (
                         agent.activity.work(&[]),
                         agent.activity.background_commands(),
+                        agent.activity.ask_state(),
                     );
                     if stepped || settled || after != before {
                         inner.agent_changes.send_replace(());
@@ -2265,7 +2308,8 @@ impl TrustHandle {
                     // only that it asks the person, and its tool calls are
                     // that conversation's.
                     let now = step_time();
-                    let before = agent.activity.status();
+                    agent.activity.set_now(answers::now_ms());
+                    let before = (agent.activity.status(), agent.activity.ask_state());
                     if let Some(mut event) = cate_model::normalize_agent_hook(provider, &payload) {
                         event.at = &now;
                         agent.activity.observe_hook(event, approvals);
@@ -2281,7 +2325,8 @@ impl TrustHandle {
                     {
                         stepped |= agent.steps.settle_subagent(id, &now);
                     }
-                    if stepped || agent.activity.status() != before {
+                    let after = (agent.activity.status(), agent.activity.ask_state());
+                    if stepped || after != before {
                         inner.agent_changes.send_replace(());
                     }
                     inner.edit_captures.observe(
@@ -3236,7 +3281,7 @@ impl TrustHandle {
                             }
                             AgentEntry {
                                 session,
-                                activity: cate_model::AgentActivity::new(provider),
+                                activity: answers::new_activity(provider),
                                 prompts,
                                 context: context::Memory::default(),
                                 boot: boot::Boot::new(provider, installed, codex_hooks.clone()),
@@ -3258,6 +3303,10 @@ impl TrustHandle {
                                 steps: Default::default(),
                                 steps_since: step_time(),
                                 progress: Default::default(),
+                                workers: Default::default(),
+                                killed: Default::default(),
+                                answering: false,
+                                writing_answer: false,
                                 codex_hooks,
                                 moved: None,
                                 typed: None,
@@ -3839,6 +3888,12 @@ impl TrustHandle {
                 .store(half_typed, Ordering::Release);
             if allowed && result.is_ok() {
                 handle.ask_hook_trust(state);
+                handle.look_at_workers(state);
+                for entry in state.processes.entries.values_mut() {
+                    if entry.settle_killed(now) {
+                        inner.agent_changes.send_replace(());
+                    }
+                }
                 // An agent can come to take a prompt without a status change.
                 for agent in state
                     .processes

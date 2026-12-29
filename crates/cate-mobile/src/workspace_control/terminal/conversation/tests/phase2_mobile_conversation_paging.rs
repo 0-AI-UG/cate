@@ -30,6 +30,7 @@ fn append_rollover(conversation: &mut MobileTerminalConversation, next: usize, a
         conversation,
         after,
         rpc::ConversationDelta {
+            ask: None,
             background: Default::default(),
             terminal: agent_target(),
             generation: 1,
@@ -122,6 +123,7 @@ fn clearing_the_same_conversation_discards_its_paginated_history() {
         &mut conversation,
         2,
         rpc::ConversationDelta {
+            ask: None,
             background: Default::default(),
             terminal: agent_target(),
             generation: 1,
@@ -150,6 +152,7 @@ fn clearing_the_same_conversation_discards_its_paginated_history() {
         &mut conversation,
         3,
         rpc::ConversationDelta {
+            ask: None,
             background: Default::default(),
             terminal: agent_target(),
             generation: 1,
@@ -210,6 +213,7 @@ fn delayed_history_after_an_empty_snapshot_exposes_only_the_latest_ten_messages(
         &mut conversation,
         1,
         rpc::ConversationDelta {
+            ask: None,
             background: Default::default(),
             terminal: agent_target(),
             generation: 1,
@@ -300,6 +304,7 @@ fn an_assistant_first_page_renders_its_tool_step_before_the_reply() {
         description: None,
         detail: None,
         output: None,
+        edits: Vec::new(),
         ended_at: None,
     };
     let (id, request) = poll(&mut conversation);
@@ -309,6 +314,7 @@ fn an_assistant_first_page_renders_its_tool_step_before_the_reply() {
         reply: rpc::PollConversation::reply(&rpc::ConversationUpdate::Snapshot {
             revision: 1,
             snapshot: rpc::ConversationSnapshot {
+                ask: None,
                 background: Default::default(),
                 terminal: page.terminal.clone(),
                 provider: page.provider,

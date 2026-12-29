@@ -95,6 +95,7 @@ async fn verify_retry(recovers: bool) {
         terminal,
     };
     let idle = agent_rpc::ActivityEntry {
+        background: false,
         context_pending: false,
         context_sent_at: None,
         session: target.session.clone(),
@@ -103,6 +104,7 @@ async fn verify_retry(recovers: bool) {
         status: AgentStatus::Idle,
     };
     let running = agent_rpc::ActivityEntry {
+        background: false,
         status: AgentStatus::Running,
         ..idle.clone()
     };

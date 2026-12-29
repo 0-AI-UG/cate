@@ -264,12 +264,17 @@ pub struct AgentFileRequest {
     /// The subagent whose chat shows it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subagent: Option<String>,
+    /// How long an image's longer side needs to be; a larger one may come
+    /// smaller, maybe as another image type.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_pixels: Option<u32>,
 }
 impl AgentFileRequest {
     pub fn valid(&self) -> bool {
         self.read != 0
             && self.terminal.valid()
             && cate_model::valid_file_id(&self.id)
+            && self.max_pixels != Some(0)
             && self
                 .subagent
                 .as_deref()

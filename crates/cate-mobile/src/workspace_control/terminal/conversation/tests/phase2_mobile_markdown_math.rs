@@ -52,6 +52,7 @@ fn mobile_conversation_passes_math_and_literal_markdown_unchanged_to_its_visible
         &mut conversation,
         1,
         rpc::ConversationDelta {
+            ask: None,
             background: Default::default(),
             terminal: agent_target(),
             generation: 1,

@@ -82,7 +82,11 @@ impl AgentStepLog {
                     return false;
                 }
                 let before = entry.step.clone();
-                if let Some(output) = used.output.as_deref().and_then(clipped_end) {
+                if used.failed {
+                    entry.step.edits.clear();
+                }
+                let output = used.output.as_deref().and_then(clipped_end);
+                if let Some(output) = output.filter(|_| entry.step.edits.is_empty()) {
                     entry.step.output = Some(output);
                 }
                 if used.failed {
@@ -122,7 +126,7 @@ impl AgentStepLog {
             .into_iter()
             .chain(checkouts.iter().copied())
             .collect();
-        let words = step_words(&name, &input, &roots);
+        let words = step_words(&name, &input, &result, &roots);
         let before = found.map(|at| &self.entries[at].step);
         let Some(step_id) = call.or_else(|| before.map(|step| step.id.clone())) else {
             return false;
@@ -137,6 +141,7 @@ impl AgentStepLog {
             description: words.description,
             detail: words.detail,
             output: None,
+            edits: words.edits,
             file: words.file,
             at: before.map_or_else(|| at.to_owned(), |step| step.at.clone()),
             ended_at: None,
@@ -147,8 +152,20 @@ impl AgentStepLog {
                 false => AgentStepState::Done,
             };
             step.ended_at = Some(at.to_owned());
-            step.output = used.output.as_deref().and_then(clipped_end);
+            // One that failed changed nothing; of one that was made, its lines
+            // say all.
+            if used.failed {
+                step.edits.clear();
+            }
+            if step.edits.is_empty() {
+                step.output = used.output.as_deref().and_then(clipped_end);
+            }
         }
+        // Nothing reads them once it ended, and they may hold whole files.
+        let (input, result) = match step.state {
+            AgentStepState::Running => (input, result),
+            _ => (Value::Null, Value::Null),
+        };
         let entry = Entry {
             // Said of its task alone, the call stays whose it was.
             subagent: used
@@ -224,7 +241,8 @@ impl AgentStepLog {
     }
 
     /// The steps of the panel's agent, or of `subagent`, oldest first, whose
-    /// details and outputs take at most `bytes`: older ones lose theirs.
+    /// details, outputs and edits take at most `bytes`: older ones lose
+    /// theirs.
     pub fn steps(&self, subagent: Option<&str>, bytes: usize) -> Vec<AgentStep> {
         let mut steps: Vec<AgentStep> = self
             .entries
@@ -236,9 +254,11 @@ impl AgentStepLog {
             .collect();
         let mut left = bytes;
         for step in &mut steps {
+            let edits = step.edits.iter().map(|edit| &edit.diff);
             let size = [&step.detail, &step.output]
                 .into_iter()
                 .flatten()
+                .chain(edits)
                 .map(String::len)
                 .sum();
             match left.checked_sub(size) {
@@ -247,6 +267,10 @@ impl AgentStepLog {
                     left = 0;
                     step.detail = None;
                     step.output = None;
+                    for edit in &mut step.edits {
+                        edit.cut |= !edit.diff.is_empty();
+                        edit.diff.clear();
+                    }
                 }
             }
         }

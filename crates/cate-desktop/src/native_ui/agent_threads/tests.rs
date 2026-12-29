@@ -74,6 +74,7 @@ impl Fixture {
                 entries: agents
                     .iter()
                     .map(|(id, status)| ActivityEntry {
+                        background: false,
                         context_pending: false,
                         context_sent_at: None,
                         session: session(id).id,

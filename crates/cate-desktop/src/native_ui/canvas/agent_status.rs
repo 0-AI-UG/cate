@@ -37,6 +37,7 @@ const CHANGES_FAILED: &str = "Could not open agent changes";
 
 /// The provider and status of the agent in a panel's current terminal. An
 /// entry for a replaced terminal or retired session is not this panel's agent.
+/// The agent of a panel and the status it is shown with.
 pub(in crate::native_ui) fn panel_agent(
     activity: &AgentNotificationSnapshot,
     panel: &PanelId,
@@ -51,7 +52,7 @@ pub(in crate::native_ui) fn panel_agent(
         .sessions
         .iter()
         .any(|session| session.id == entry.session && session.terminal == Some(entry.terminal))
-        .then_some((entry.provider, entry.status))
+        .then_some((entry.provider, entry.shown_status()))
 }
 
 /// The width over which a cut-off edge fades out.
@@ -820,6 +821,7 @@ mod tests {
     #[test]
     fn panel_agent_follows_only_the_current_terminal() {
         let entry = |panel, terminal| ActivityEntry {
+            background: false,
             context_pending: false,
             context_sent_at: None,
             session: session(panel, 1),
@@ -874,6 +876,7 @@ mod tests {
 
         snapshot.activity.entries.remove(0);
         snapshot.activity.entries.push(ActivityEntry {
+            background: false,
             context_pending: false,
             context_sent_at: None,
             session: session("agent", 2),
@@ -906,6 +909,11 @@ mod tests {
         let (provider, status) = panel_agent(&snapshot, &panel).unwrap();
         assert_eq!(provider.definition().display_name, "Claude Code");
         assert_eq!(status, AgentStatus::Idle);
+        // What it started still runs.
+        snapshot.activity.entries[0].background = true;
+        let (_, status) = panel_agent(&snapshot, &panel).unwrap();
+        assert_eq!(status, AgentStatus::Running);
+        snapshot.activity.entries[0].background = false;
         assert!(
             agent_logo(provider)
                 .bytes

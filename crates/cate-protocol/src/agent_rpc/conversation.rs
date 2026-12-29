@@ -1,6 +1,6 @@
 use crate::external_api::TerminalResource;
 use cate_model::{
-    AgentBackgroundWork, AgentProvider, AgentStatus, AgentStep, AgentSubagent, AgentWork,
+    AgentAsk, AgentBackgroundWork, AgentProvider, AgentStatus, AgentStep, AgentSubagent, AgentWork,
 };
 use serde::{Deserialize, Serialize};
 
@@ -121,6 +121,10 @@ pub struct ConversationSnapshot {
     /// What it does beyond its state; absent while it thinks or idles.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub activity: Option<AgentWork>,
+    /// What it asks and a client can answer (`agent.answer`); absent when it
+    /// asks nothing or only its terminal can.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask: Option<AgentAsk>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider_title: Option<String>,
     pub page: Option<ConversationPage>,
@@ -146,6 +150,8 @@ pub struct ConversationDelta {
     pub state: AgentStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub activity: Option<AgentWork>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask: Option<AgentAsk>,
     pub drop_front: u16,
     pub retain: u16,
     pub append: Vec<ConversationMessage>,

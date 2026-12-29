@@ -32,6 +32,7 @@ pub(super) async fn verify_queued_turn(
     .await;
     let first_request = model.request(&model::FIRST).await;
     let running = agent_rpc::ActivityEntry {
+        background: false,
         status: AgentStatus::Running,
         ..started.clone()
     };
@@ -113,6 +114,7 @@ pub(super) async fn verify_command_before_prompt(
     }
     let request = model.request(turn).await;
     let running = agent_rpc::ActivityEntry {
+        background: false,
         status: AgentStatus::Running,
         ..started.clone()
     };

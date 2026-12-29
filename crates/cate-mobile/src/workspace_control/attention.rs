@@ -165,6 +165,7 @@ mod tests {
 
     fn entry(panel: &str, terminal: u64, status: AgentStatus) -> ActivityEntry {
         ActivityEntry {
+            background: false,
             context_pending: false,
             context_sent_at: None,
             session: SessionId {

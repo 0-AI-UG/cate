@@ -86,6 +86,14 @@ impl From<AgentProvider> for RecordedAgent {
     }
 }
 
+/// How a CLI shows several requests that wait together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AsksAtOnce {
+    InOrder,
+    /// In one the CLI does not say.
+    AnyOrder,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AgentProviderDefinition {
     pub display_name: &'static str,
@@ -99,6 +107,16 @@ pub struct AgentProviderDefinition {
     pub interrupt_keys: &'static [u8],
     pub project_skills: &'static str,
     pub skill_name_matches_directory: bool,
+    /// The agents it starts run inside its tool calls: none outlives a turn.
+    pub agents_end_with_turn: bool,
+    /// Several calls of one reply ask at once, each reported right away. The
+    /// others ask one after another.
+    pub asks_at_once: Option<AsksAtOnce>,
+    /// An interrupt may kill a command or leave it running, and the CLI says
+    /// neither: its processes do.
+    pub kills_unsaid: bool,
+    /// The agent works on when a request is denied; the others stop.
+    pub continues_after_denial: bool,
     resume: &'static [&'static str],
 }
 
@@ -140,6 +158,14 @@ impl AgentProvider {
                 Self::Pi => ".pi/skills",
             },
             skill_name_matches_directory: matches!(self, Self::ClaudeCode),
+            agents_end_with_turn: matches!(self, Self::Pi),
+            asks_at_once: match self {
+                Self::Codex => Some(AsksAtOnce::AnyOrder),
+                Self::OpenCode => Some(AsksAtOnce::InOrder),
+                Self::ClaudeCode | Self::Pi => None,
+            },
+            kills_unsaid: matches!(self, Self::Codex),
+            continues_after_denial: matches!(self, Self::Pi),
             resume,
         }
     }

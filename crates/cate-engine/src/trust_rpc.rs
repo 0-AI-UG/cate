@@ -62,6 +62,9 @@ impl TrustService {
             Ok(agent::Call::Interrupt(target)) => {
                 prompt_reply::<agent::Interrupt>(self.handle.interrupt_agent(target).await)
             }
+            Ok(agent::Call::Answer(request)) => {
+                prompt_reply::<agent::Answer>(self.handle.answer_agent(request).await)
+            }
             Ok(agent::Call::SubagentConversation(request)) => {
                 prompt_reply::<agent::SubagentConversation>(
                     self.handle.subagent_conversation(request).await,

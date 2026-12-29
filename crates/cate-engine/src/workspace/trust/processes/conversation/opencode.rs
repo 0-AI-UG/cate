@@ -234,8 +234,9 @@ pub(super) fn subagents(
                 kind: kind.map(|kind| subagents::title(&kind, "Agent")),
                 started_at: utc_millis(row.get::<_, i64>(3)? as f64).unwrap_or_default(),
                 finished: message["role"] == "assistant"
-                    && !message["time"]["completed"].is_null()
-                    && message["finish"] != "tool-calls",
+                    && (!message["error"].is_null()
+                        || !message["time"]["completed"].is_null()
+                            && message["finish"] != "tool-calls"),
                 id,
                 doing: None,
             });

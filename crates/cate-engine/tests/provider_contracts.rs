@@ -590,6 +590,7 @@ async fn expect_activity(
     status: AgentStatus,
 ) {
     let expected = agent_rpc::ActivityEntry {
+        background: false,
         context_pending: false,
         context_sent_at: None,
         session: session.clone(),

@@ -30,6 +30,7 @@ fn snapshot(session: &SessionInfo, revision: u64, status: AgentStatus) -> Activi
             revision,
         },
         entries: vec![ActivityEntry {
+            background: false,
             context_pending: false,
             context_sent_at: None,
             session: session.id.clone(),
@@ -155,6 +156,27 @@ fn completion_only_notifies_once_while_waiting_for_input() {
 }
 
 #[test]
+fn an_agent_whose_helper_works_on_notifies_once_when_all_of_it_ended() {
+    let session = running_session("epoch", 1, 9);
+    let mut fixture = Fixture::new(session.clone());
+    fixture.observe(snapshot(&session, 1, AgentStatus::Running), 0);
+    let mut beside = snapshot(&session, 2, AgentStatus::Idle);
+    beside.entries[0].background = true;
+    fixture.observe(beside, 50);
+    assert_eq!(fixture.gate.next_deadline(), None);
+    // The helper asks after its agent's turn, which needs the person too.
+    fixture.observe(snapshot(&session, 3, AgentStatus::AwaitingApproval), 100);
+    assert_eq!(fixture.due(1900).len(), 1);
+    fixture.observe(completed(&session, 4, 1), 2000);
+    // Another change of the entry neither takes it back nor repeats it.
+    let mut context = completed(&session, 5, 1);
+    context.entries[0].context_pending = true;
+    fixture.observe(context, 2100);
+    assert_eq!(fixture.due(3800).len(), 1);
+    assert!(fixture.due(9000).is_empty());
+}
+
+#[test]
 fn running_or_disappearing_agent_cancels_the_wait_and_stale_activity_cannot_reopen_it() {
     let session = running_session("epoch", 1, 9);
     let stale_epoch = running_session("old-epoch", 1, 9);
@@ -231,8 +253,8 @@ fn permission_alert_names_the_request_and_a_denied_turn_end_stays_silent() {
             }
         )]
     );
-    // Stop before any resume: the user denied it at the terminal.
-    fixture.observe(completed(&session, 3, 1), 2000);
+    // Denied at the terminal: the runtime names no completion.
+    fixture.observe(snapshot(&session, 3, AgentStatus::Idle), 2000);
     assert!(fixture.due(5000).is_empty());
     // The next ordinary turn completes with an alert again.
     fixture.observe(snapshot(&session, 4, AgentStatus::Running), 5500);

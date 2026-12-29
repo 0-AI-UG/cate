@@ -503,6 +503,7 @@ impl App {
                     &panel,
                     file.id,
                     file.subagent_id,
+                    file.max_pixels,
                 );
                 self.answer_later(call.id, preview);
                 return Ok(true);
@@ -543,6 +544,18 @@ impl App {
                     }),
                     // Nothing was taken back.
                     Err(_) => self.answer_later(call.id, async { Value::Null }),
+                }
+                return Ok(true);
+            }
+            "agents.answer" => {
+                let answer: prompts::Answer = parse(method, params)?;
+                match self.answering(&answer.workspace_id, &answer.panel_id) {
+                    Ok(asked) => {
+                        self.answer_later(call.id, prompts::answer(asked.0, asked.1, answer));
+                    }
+                    Err(message) => self.answer_later(call.id, async move {
+                        json!({ "ok": false, "message": message })
+                    }),
                 }
                 return Ok(true);
             }
@@ -1322,6 +1335,9 @@ struct ChatFile {
     panel_id: String,
     subagent_id: Option<String>,
     id: String,
+    /// How long a previewed image's longer side needs to be.
+    #[serde(default)]
+    max_pixels: Option<u32>,
 }
 
 #[derive(Deserialize)]

@@ -198,7 +198,7 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact claude_interr
         assert_eq!(status(&next, &target), AgentStatus::Running);
         fs::write(workspace.join("end-second-turn"), b"").unwrap();
         wait_for_file(&workspace.join("stop-replied")).await;
-        let stopped = peer.request::<agent::Activity>(&()).await;
+        let stopped = peer.done().await;
         assert_eq!(status(&stopped, &target), AgentStatus::Idle);
         assert_eq!(stopped.turn_completions.len(), 1);
         assert_eq!(stopped.turn_completions[0].terminal, target);

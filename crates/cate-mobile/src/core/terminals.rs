@@ -28,6 +28,8 @@ use tokio::sync::mpsc;
 const SCROLLBACK: u16 = 500;
 /// How often the terminals are looked for again: a restart, an end.
 const REFRESH: Duration = Duration::from_secs(3);
+/// How long a PTY has to take the wanted grid before its screen shows as it is.
+const LAYOUT: Duration = Duration::from_secs(2);
 /// Typed input waiting for the terminal to take it.
 const MAX_TYPED: usize = 256 * 1024;
 const EVENT: &str = "terminal.event";
@@ -78,10 +80,37 @@ struct View {
     told_size: Option<Size>,
     told_held: Option<Option<Value>>,
     told_state: Option<Value>,
+    /// Whether the screen is laid out as it stays: the PTY has the wanted
+    /// grid, or will not get it. Before, the app shows nothing of it.
+    laid_out: bool,
+    /// Since when it is not.
+    laying_out: Option<Instant>,
+    told_settled: bool,
     typed: VecDeque<Vec<u8>>,
     launched: bool,
     failed: bool,
     exit: Option<ScreenExit>,
+}
+
+impl View {
+    fn lay_out(&mut self) {
+        self.laid_out = false;
+        self.laying_out = Some(Instant::now());
+    }
+
+    fn tell_held(&mut self, bridge: &Bridge, terminal: &str, held: Option<Option<Value>>) {
+        let by = json!({ "kind": "held", "by": held.clone().flatten() });
+        bridge.tell(EVENT, event(terminal, by));
+        self.told_held = held;
+    }
+
+    fn tell_settled(&mut self, bridge: &Bridge, terminal: &str, settled: bool) {
+        if self.told_settled != settled {
+            self.told_settled = settled;
+            let settled = json!({ "kind": "settled", "settled": settled });
+            bridge.tell(EVENT, event(terminal, settled));
+        }
+    }
 }
 
 pub(super) struct Terminals {
@@ -163,16 +192,24 @@ impl Terminals {
             }
             Ask::Fit(size) => {
                 if let Some(view) = self.views.get_mut(&terminal) {
-                    view.wanted = Some(size);
+                    let first = view.wanted.replace(size).is_none();
                     if let Some((id, _)) = view.screen {
                         self.screens.want(id, view.wanted);
+                        if first && !self.screens.laid_out(id) {
+                            view.lay_out();
+                        }
                     }
                 }
             }
             Ask::Show(shown) => {
                 if let Some(view) = self.views.get_mut(&terminal) {
+                    let back = shown && !view.shown;
                     view.shown = shown;
                     if let Some((id, _)) = view.screen {
+                        // What is laid out as it stays need not go away first.
+                        if back && !self.screens.laid_out(id) {
+                            view.lay_out();
+                        }
                         self.screens.set_visible(id, shown);
                     }
                 }
@@ -276,6 +313,7 @@ impl Terminals {
             }
             view.typed.clear();
             view.exit = None;
+            view.lay_out();
             if let Some(pty) = info.terminal
                 && let Ok(id) = self.screens.open_vt(epoch.clone(), pty, SCROLLBACK)
             {
@@ -347,24 +385,47 @@ impl Terminals {
             return;
         };
         let Some((id, _)) = view.screen else {
+            let status = view.told_state.as_ref().map(|state| &state["status"]);
+            let settled = status.is_some_and(|status| status != "starting");
+            view.tell_settled(&self.bridge, terminal, settled);
             return;
         };
         let output = self.screens.take_output(id);
-        if let Some(size) = self.screens.size(id)
+        let size = self.screens.size(id);
+        let held = size.map(|_| self.screens.held_by(id).map(|holder| json!(holder)));
+        let changed = held.is_some() && view.told_held != held;
+        // Who has it is said before its size is taken: it is never drawn as
+        // this screen's own. Once let go, that size is about to change.
+        let holds = matches!(held, Some(Some(_)));
+        if changed && holds {
+            view.tell_held(&self.bridge, terminal, held.clone());
+        }
+        if let Some(size) = size
             && view.told_size != Some(size)
         {
             view.told_size = Some(size);
             let size = json!({ "kind": "size", "cols": size.cols, "rows": size.rows });
             self.bridge.tell(EVENT, event(terminal, size));
         }
-        if view.told_size.is_some() {
-            let held = self.screens.held_by(id).map(|holder| json!(holder));
-            if view.told_held.as_ref() != Some(&held) {
-                let by = json!({ "kind": "held", "by": held });
-                self.bridge.tell(EVENT, event(terminal, by));
-                view.told_held = Some(held);
+        let fits = self.screens.laid_out(id);
+        if changed && !holds {
+            if matches!(view.told_held, Some(Some(_))) && !fits {
+                view.lay_out();
+                view.tell_settled(&self.bridge, terminal, false);
             }
+            view.tell_held(&self.bridge, terminal, held);
         }
+        let late = view
+            .laying_out
+            .is_some_and(|since| since.elapsed() >= LAYOUT);
+        if size.is_some() && (fits || late || view.exit.is_some()) {
+            view.laid_out = true;
+            view.laying_out = None;
+        }
+        // Not before the app said which grid fits it: until then nobody knows
+        // whether the PTY's is one it can show as its own.
+        let settled = view.laid_out && view.wanted.is_some();
+        view.tell_settled(&self.bridge, terminal, settled);
         let Some(output) = output else {
             return;
         };
@@ -441,7 +502,13 @@ impl Terminals {
     /// When a retry or the next look is due.
     pub(super) fn wake(&self) -> Option<Instant> {
         let refresh = self.refresh.filter(|_| !self.views.is_empty());
-        self.retries.iter().map(|(at, _)| *at).chain(refresh).min()
+        let now = Instant::now();
+        let laid_out = self.views.values().filter_map(|view| {
+            let since = view.laying_out.filter(|_| view.screen.is_some())?;
+            Some(since + LAYOUT).filter(|at| *at > now)
+        });
+        let retries = self.retries.iter().map(|(at, _)| *at);
+        retries.chain(refresh).chain(laid_out).min()
     }
 
     pub(super) fn retry_due(&mut self) {

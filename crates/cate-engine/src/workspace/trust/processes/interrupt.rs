@@ -25,7 +25,7 @@ fn rejection(code: Code, message: &str) -> RpcError {
 }
 
 impl Entry {
-    fn interrupt_agent(&mut self) -> Result<(), RpcError> {
+    pub(super) fn interrupt_agent(&mut self) -> Result<(), RpcError> {
         let Some(agent) = &self.agent else {
             return Err(rejection(Code::Gone, "agent is unavailable"));
         };
@@ -95,6 +95,10 @@ impl Entry {
         let Some(agent) = &mut self.agent else {
             return;
         };
+        agent.activity.set_now(super::answers::now_ms());
+        if !agent.writing_answer && super::answers::is_typed(written) {
+            agent.activity.typed();
+        }
         if written.contains(&b'\r') {
             agent.activity.input_submitted();
             agent.note_running();
@@ -134,11 +138,11 @@ impl Entry {
         let Some(transcript) = &mut agent.transcript else {
             return changed;
         };
-        if !transcript.watches_interrupt() {
-            return changed;
-        }
         if !agent.activity.in_turn() {
             transcript.stop_interrupt_watch();
+            return transcript.queued_began() && agent.begin_queued() || changed;
+        }
+        if !transcript.watches_interrupt() {
             return changed;
         }
         let Some(end) = transcript.unreported_end() else {
@@ -175,7 +179,7 @@ impl Entry {
     pub(super) fn drive_send_now(&mut self) {
         let Some(agent) = &mut self.agent else { return };
         let now = Instant::now();
-        if agent.can_receive_prompt() || !agent.prompts.interrupt_due(now) {
+        if agent.answering || agent.can_receive_prompt() || !agent.prompts.interrupt_due(now) {
             return;
         }
         let Some(stops) = agent.activity.interruptible() else {
@@ -212,6 +216,29 @@ impl Entry {
                 .expect("verified agent")
                 .confirm_interrupt = Some(confirmation);
         }
+    }
+}
+
+impl super::AgentEntry {
+    /// The CLI went on with a prompt from its own queue; no hook says so.
+    fn begin_queued(&mut self) -> bool {
+        let session = self.activity.session_id().map(str::to_owned);
+        let start = cate_model::AgentHookEvent::bare(
+            self.activity.provider(),
+            cate_model::AgentHookKind::TurnStart,
+            session.as_deref(),
+        );
+        let began = self
+            .activity
+            .observe_hook(start, cate_model::AgentApprovalMode::Unknown);
+        if began.is_none() || !self.activity.in_turn() {
+            return false;
+        }
+        self.note_running();
+        if let Some(transcript) = &mut self.transcript {
+            transcript.watch_interrupt(None, true);
+        }
+        true
     }
 }
 

@@ -299,6 +299,7 @@ impl AgentConversationFeed {
                         .is_some_and(|title| !cate_model::valid_agent_title(title))
                     || !valid_steps(&snapshot.steps)
                     || !valid_activity(snapshot.activity.as_ref())
+                    || !valid_ask(snapshot.ask.as_ref())
                     || !valid_subagents(&snapshot.subagents)
                     || !valid_background(&snapshot.background)
                     || snapshot.page.as_ref().is_some_and(|page| {
@@ -347,6 +348,7 @@ impl AgentConversationFeed {
                     )
                     || !valid_older(delta.older.as_ref(), delta.generation)
                     || !valid_activity(delta.activity.as_ref())
+                    || !valid_ask(delta.ask.as_ref())
                     || delta
                         .subagents
                         .as_ref()
@@ -374,6 +376,7 @@ impl AgentConversationFeed {
                 page.state = delta.state;
                 snapshot.state = delta.state;
                 snapshot.activity = delta.activity;
+                snapshot.ask = delta.ask;
                 if let Some(subagents) = delta.subagents {
                     snapshot.subagents = subagents;
                 }
@@ -540,6 +543,10 @@ fn valid_steps(steps: &[cate_model::AgentStep]) -> bool {
     steps.len() <= rpc::MAX_CONVERSATION_STEPS && steps.iter().all(cate_model::AgentStep::valid)
 }
 
+fn valid_ask(ask: Option<&cate_model::AgentAsk>) -> bool {
+    ask.is_none_or(|ask| ask.content.valid())
+}
+
 fn valid_background(background: &[cate_model::AgentBackgroundWork]) -> bool {
     background.len() <= cate_model::MAX_BACKGROUND_WORK
         && background
@@ -623,6 +630,7 @@ mod tests {
         feed.apply(rpc::ConversationUpdate::Snapshot {
             revision: 1,
             snapshot: rpc::ConversationSnapshot {
+                ask: None,
                 background: Default::default(),
                 terminal: terminal(),
                 provider: AgentProvider::Codex,
@@ -653,6 +661,7 @@ mod tests {
             description: None,
             detail: None,
             output: None,
+            edits: Vec::new(),
             ended_at: None,
         };
         let mut feed = feed(30);
@@ -661,6 +670,7 @@ mod tests {
             after: 1,
             revision: 2,
             delta: rpc::ConversationDelta {
+                ask: None,
                 background: Default::default(),
                 terminal: terminal(),
                 generation: 1,
@@ -709,6 +719,7 @@ mod tests {
             description: None,
             detail: None,
             output: None,
+            edits: Vec::new(),
             ended_at: None,
         };
         assert!(
@@ -716,6 +727,7 @@ mod tests {
                 after: 1,
                 revision: 2,
                 delta: rpc::ConversationDelta {
+                    ask: None,
                     background: Default::default(),
                     terminal: terminal(),
                     generation: 1,
@@ -744,6 +756,7 @@ mod tests {
                 after: 2,
                 revision: 3,
                 delta: rpc::ConversationDelta {
+                    ask: None,
                     background: Default::default(),
                     terminal: terminal(),
                     generation: 1,
@@ -949,6 +962,7 @@ mod tests {
             after,
             revision: after + 1,
             delta: rpc::ConversationDelta {
+                ask: None,
                 background: Default::default(),
                 terminal: terminal(),
                 generation: 1,

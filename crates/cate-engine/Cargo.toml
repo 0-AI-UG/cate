@@ -27,6 +27,7 @@ sha2.workspace = true
 alacritty_terminal.workspace = true
 gix.workspace = true
 gix-discover.workspace = true
+image.workspace = true
 jiff.workspace = true
 nix = { workspace = true, features = ["user"] }
 notify.workspace = true

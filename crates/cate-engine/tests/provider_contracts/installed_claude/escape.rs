@@ -188,6 +188,7 @@ pub(super) async fn verify(
     wait_activity(
         &mut peer,
         &agent_rpc::ActivityEntry {
+            background: false,
             status: AgentStatus::Idle,
             ..activity.clone()
         },

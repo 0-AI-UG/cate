@@ -20,6 +20,7 @@ crate::rpc::methods! {
     PollTerminalPrompts, POLL_TERMINAL_PROMPTS, "agent.pollTerminalPrompts", TerminalPromptCursor => TerminalPromptQueue, Workspace, 30000;
     ChangeTerminalPrompt, CHANGE_TERMINAL_PROMPT, "agent.changeTerminalPrompt", TerminalPromptChange => TerminalPromptQueue, Workspace, 5000;
     Interrupt, INTERRUPT, "agent.interrupt", crate::external_api::TerminalResource => (), Workspace, 5000;
+    Answer, ANSWER, "agent.answer", AnswerRequest => (), Workspace, 60000;
     Conversation, CONVERSATION, "agent.conversation", ConversationRequest => ConversationPage, Workspace, 5000;
     SubagentConversation, SUBAGENT_CONVERSATION, "agent.subagentConversation", SubagentConversationRequest => ConversationPage, Workspace, 5000;
     Openable, OPENABLE, "agent.openable", OpenableRequest => String, Workspace, 30000;
@@ -36,6 +37,18 @@ crate::rpc::methods! {
     Start, START, "agent.start", StartRequest => cate_model::PanelId, Workspace, 90000;
     Attach, ATTACH, "agent.attach", AttachRequest => crate::BulkHandle, Workspace, 5000;
     CommitAttach, COMMIT_ATTACH, "agent.commitAttach", crate::BulkHandle => String, Workspace, 10000;
+}
+
+/// Answers what an agent asks (`ConversationSnapshot::ask`) as the person
+/// would in its terminal. Refused in words when it asks something else by now,
+/// or did not take the answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AnswerRequest {
+    pub terminal: TerminalResource,
+    /// The id of what is answered.
+    pub ask: u64,
+    pub answer: cate_model::AgentAnswer,
 }
 
 /// The most bytes of one file sent to go with a prompt.
@@ -347,6 +360,17 @@ pub struct ActivitySnapshot {
     pub hooks_issues: Vec<AgentHooksNotice>,
 }
 
+impl ActivityEntry {
+    /// The status a person is shown: at its prompt while something it started
+    /// runs on, it still works.
+    pub fn shown_status(&self) -> AgentStatus {
+        match self.status {
+            AgentStatus::Idle if self.background => AgentStatus::Running,
+            status => status,
+        }
+    }
+}
+
 impl ActivitySnapshot {
     /// Why the agent of `entry` takes no prompt until a person acts.
     pub fn hooks_issue(&self, entry: &ActivityEntry) -> Option<AgentHooksIssue> {
@@ -371,6 +395,7 @@ impl ActivitySnapshot {
                     && entry.session.valid()
                     && entry.terminal != 0
                     && terminals.insert(entry.terminal)
+                    && (!entry.background || entry.status == AgentStatus::Idle)
             })
             && self.turn_completions.iter().all(|completion| {
                 completion.sequence != 0
@@ -512,6 +537,10 @@ pub struct ActivityEntry {
     pub terminal: u64,
     pub provider: AgentProvider,
     pub status: AgentStatus,
+    /// It is at its prompt, and a command or an agent it started runs on. It
+    /// takes prompts meanwhile, but is not done.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub background: bool,
     /// What is connected to its panel goes with its next prompt.
     #[serde(default)]
     pub context_pending: bool,

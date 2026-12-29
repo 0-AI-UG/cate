@@ -216,6 +216,7 @@ async fn check_permission(
     };
     wait_file(&provider_root.join("ready")).await;
     let entry = |status| agent::ActivityEntry {
+        background: false,
         context_pending: false,
         context_sent_at: None,
         session: session.clone(),
@@ -353,6 +354,14 @@ async fn check_permission(
         )
         .await;
     }
+    // One without an end would run on beside the prompt.
+    fs::remove_file(provider_root.join("hook-sent.json")).unwrap();
+    hook(serde_json::json!({
+        "hook_event_name": "PostToolUse", "session_id": "fixture-session",
+        "turn_id": "fixture-turn", "tool_name": "Bash",
+        "tool_input": {"command": "printf approved"},
+    }));
+    wait_file(&provider_root.join("hook-sent.json")).await;
     fs::remove_file(provider_root.join("hook-sent.json")).unwrap();
     hook(serde_json::json!({
         "hook_event_name": "Stop", "session_id": "fixture-session", "turn_id": "fixture-turn",
@@ -367,7 +376,14 @@ async fn check_permission(
     )
     .await;
 
-    let completed = peer.call::<agent::Activity>(&()).await;
+    // Once the runtime saw that nothing it started works on.
+    let completed = loop {
+        let state = peer.call::<agent::Activity>(&()).await;
+        if !state.turn_completions.is_empty() {
+            break state;
+        }
+        sleep(Duration::from_millis(10)).await;
+    };
     fs::remove_file(provider_root.join("hook-sent.json")).unwrap();
     hook(serde_json::json!({
         "hook_event_name": "PermissionRequest", "session_id": "fixture-session",
@@ -378,6 +394,7 @@ async fn check_permission(
     // A tool that starts in the ended turn says the agent was sent on.
     for (event, status) in [
         ("PreToolUse", AgentStatus::Running),
+        ("PostToolUse", AgentStatus::Running),
         ("Stop", AgentStatus::Idle),
     ] {
         fs::remove_file(provider_root.join("hook-sent.json")).unwrap();

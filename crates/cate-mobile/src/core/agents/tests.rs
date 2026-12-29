@@ -48,6 +48,7 @@ fn contents(revision: u64, status: AgentStatus, issue: Option<AgentHooksIssue>) 
                         revision,
                     },
                     entries: vec![ActivityEntry {
+                        background: false,
                         session: session.clone(),
                         terminal: 9,
                         provider: AgentProvider::ClaudeCode,

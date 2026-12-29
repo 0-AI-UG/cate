@@ -787,3 +787,47 @@ async fn a_delayed_live_snapshot_cannot_resurrect_a_retired_same_session_branch(
             "an older generation snapshot resurrected the retired branch through the real client feed");
     }).await.expect("same session native conversation generation deadline");
 }
+
+#[tokio::test]
+async fn an_agent_whose_helper_works_on_is_not_done_until_the_helper_is() {
+    timeout(Duration::from_secs(12), async {
+        let mut run = Fixture::start().await;
+        let helpers = run.projects.join(ORIGINAL).join("subagents");
+        fs::create_dir_all(&helpers).unwrap();
+        let started = jiff::Timestamp::now().to_string();
+        let record = |kind: &str, content: Value, reason: Value| {
+            json!({"type":kind, "sessionId":ORIGINAL, "agentId":"h1", "isSidechain":true,
+                "timestamp":started, "message":{"role":kind, "content":content, "stop_reason":reason}})
+        };
+        let helper = helpers.join("agent-h1.jsonl");
+        let prompt = record("user", json!("Look around"), Value::Null);
+        fs::write(&helper, format!("{prompt}\n")).unwrap();
+        fs::write(helpers.join("agent-h1.meta.json"), r#"{"description":"Look around"}"#).unwrap();
+        run.append_reply("I sent a helper");
+        run.reports(vec![run.hook(ORIGINAL, "Stop")]).await;
+
+        // At its prompt, which takes prompts, but at work all the same.
+        let mut activity = run.peer.request::<agent::Activity>(&()).await;
+        while !activity.entries.first().is_some_and(|entry| entry.background) {
+            sleep(Duration::from_millis(20)).await;
+            activity = run.peer.request::<agent::Activity>(&()).await;
+        }
+        assert_eq!(activity.entries[0].status, Idle);
+        assert!(activity.turn_completions.is_empty(), "it is not done yet");
+
+        let done = record(
+            "assistant",
+            json!([{"type":"text", "text":"Found it"}]),
+            json!("end_turn"),
+        );
+        fs::write(&helper, format!("{prompt}\n{done}\n")).unwrap();
+        while activity.turn_completions.is_empty() {
+            sleep(Duration::from_millis(20)).await;
+            activity = run.peer.request::<agent::Activity>(&()).await;
+        }
+        assert!(!activity.entries[0].background);
+        run.finish().await;
+    })
+    .await
+    .expect("helper settle deadline");
+}

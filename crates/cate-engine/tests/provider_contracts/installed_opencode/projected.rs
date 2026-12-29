@@ -179,7 +179,7 @@ async fn installed_opencode_exposes_live_usage_from_projected_session() {
         assert!(session.strip_prefix("ses_").is_some_and(|id| {
             !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_alphanumeric())
         }));
-        let idle = agent_rpc::ActivityEntry { context_pending: false, context_sent_at: None,
+        let idle = agent_rpc::ActivityEntry { background: false,  context_pending: false, context_sent_at: None,
             session: resource.session.clone(), terminal, provider, status: AgentStatus::Idle,
         };
         wait_for_activity(&mut peer, &idle).await;
@@ -212,6 +212,7 @@ async fn installed_opencode_exposes_live_usage_from_projected_session() {
         assert_eq!(prompt["data"]["prompt"]["text"], PROMPT);
         let model = read_model_request(&listener, &[("user", PROMPT)], false).await;
         wait_for_activity(&mut peer, &agent_rpc::ActivityEntry {
+            background: false,
             status: AgentStatus::Running,
             ..idle.clone()
         }).await;

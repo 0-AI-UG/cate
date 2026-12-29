@@ -95,6 +95,7 @@ async fn verify_opt_out(mode: OptOut) {
 
     if mode == OptOut::OutsideCate {
         let owned = agent_rpc::ActivityEntry {
+            background: false,
             context_pending: false,
             context_sent_at: None,
             session: panel.id.clone(),
@@ -156,6 +157,7 @@ async fn verify_opt_out(mode: OptOut) {
                 assert_eq!(
                     inactive.entries,
                     [agent_rpc::ActivityEntry {
+                        background: false,
                         context_pending: false,
                         context_sent_at: None,
                         session: panel.id.clone(),
@@ -183,6 +185,7 @@ async fn verify_opt_out(mode: OptOut) {
             request.prompt = None;
             let approved_terminal = launch_pi(&mut peer, &request).await;
             let idle = agent_rpc::ActivityEntry {
+                background: false,
                 context_pending: false,
                 context_sent_at: None,
                 session: approved,
@@ -197,6 +200,7 @@ async fn verify_opt_out(mode: OptOut) {
             activity(
                 &mut peer,
                 &agent_rpc::ActivityEntry {
+                    background: false,
                     status: AgentStatus::Running,
                     ..idle.clone()
                 },

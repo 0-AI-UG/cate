@@ -45,6 +45,16 @@ pub(super) struct Withdraw {
     prompt_id: String,
 }
 
+/// The answer to what an agent asks (the chat's `ask`).
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Answer {
+    pub(super) workspace_id: String,
+    pub(super) panel_id: String,
+    ask_id: String,
+    answer: cate_model::AgentAnswer,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Attach {
@@ -193,6 +203,26 @@ pub(super) async fn withdraw(
 
 pub(super) async fn interrupt(workspace: Workspace, terminal: TerminalResource) -> Value {
     match workspace.call::<rpc::Interrupt>(&terminal).await {
+        Ok(()) => json!({ "ok": true }),
+        Err(message) => refused(message),
+    }
+}
+
+/// Ok once the agent has the answer.
+pub(super) async fn answer(
+    workspace: Workspace,
+    terminal: TerminalResource,
+    answer: Answer,
+) -> Value {
+    let Ok(ask) = answer.ask_id.parse() else {
+        return refused("The agent does not ask this any more.");
+    };
+    let request = rpc::AnswerRequest {
+        terminal,
+        ask,
+        answer: answer.answer,
+    };
+    match workspace.call::<rpc::Answer>(&request).await {
         Ok(()) => json!({ "ok": true }),
         Err(message) => refused(message),
     }

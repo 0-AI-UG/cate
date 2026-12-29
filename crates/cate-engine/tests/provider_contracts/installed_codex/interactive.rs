@@ -324,6 +324,7 @@ async fn activity(
     phase: &str,
 ) {
     let expected = agent_rpc::ActivityEntry {
+        background: false,
         context_pending: false,
         context_sent_at: None,
         session: owner.session.clone(),

@@ -66,6 +66,22 @@ struct Peer {
 }
 
 impl Peer {
+    /// Once its turn `sequence` is done: the runtime looks first whether an
+    /// agent it started works on.
+    async fn done(&mut self, sequence: u64) -> agent::ActivitySnapshot {
+        timeout(Duration::from_secs(4), async {
+            loop {
+                let activity = self.call::<agent::Activity>(&()).await;
+                if (activity.turn_completions.iter()).any(|done| done.sequence == sequence) {
+                    return activity;
+                }
+                sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the ended turn was never done")
+    }
+
     async fn call<M: RpcMethod>(&mut self, request: &M::Params) -> M::Output {
         loop {
             let id = self.next;
@@ -497,7 +513,7 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact permission_br
         wait_for_file(&workspace.join("permission-enter-read")).await;
         fs::write(workspace.join("complete-turn"), b"").unwrap();
         wait_for_file(&workspace.join("stop-bridge-replied")).await;
-        let complete = peer.call::<agent::Activity>(&()).await;
+        let complete = peer.done(1).await;
         assert_eq!(status(&complete, &target), AgentStatus::Idle);
         assert_eq!(complete.turn_completions.len(), 1);
         assert_eq!(complete.turn_completions[0].terminal, target);

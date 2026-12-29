@@ -158,7 +158,7 @@ impl Processes {
                 .and_then(super::Credential::session);
             entry.agent = outside.zip(session).map(|(provider, session)| AgentEntry {
                 session,
-                activity: cate_model::AgentActivity::new(provider),
+                activity: super::answers::new_activity(provider),
                 prompts: prompts::Queue::default(),
                 context: Default::default(),
                 boot: boot::Boot::outside(provider),
@@ -172,6 +172,10 @@ impl Processes {
                 steps: Default::default(),
                 steps_since: step_time(),
                 progress: Default::default(),
+                workers: Default::default(),
+                killed: Default::default(),
+                answering: false,
+                writing_answer: false,
                 codex_hooks: None,
                 moved: None,
                 typed: None,

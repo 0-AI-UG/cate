@@ -797,7 +797,7 @@ async fn run_installed_claude(scenario: Scenario) {
             }
         })
             .await.expect("Claude Code did not make the fixture model request");
-        let activity = agent_rpc::ActivityEntry { context_pending: false, context_sent_at: None,
+        let activity = agent_rpc::ActivityEntry { background: false,  context_pending: false, context_sent_at: None,
             session: owned.id.clone(), terminal, provider, status: AgentStatus::Running,
         };
         wait_activity(&mut peer, &activity, &root).await;
@@ -941,6 +941,7 @@ async fn verify_native_title(
         wait_activity(
             peer,
             &agent_rpc::ActivityEntry {
+                background: false,
                 status: AgentStatus::Idle,
                 ..activity.clone()
             },
@@ -1231,6 +1232,7 @@ async fn verify_interruption(
     wait_activity(
         &mut peer,
         &agent_rpc::ActivityEntry {
+            background: false,
             status: AgentStatus::Idle,
             ..activity.clone()
         },
@@ -1494,6 +1496,7 @@ async fn verify_resumed_turn(
     .await
     .expect("resumed Claude Code did not make the follow-up model request");
     let activity = agent_rpc::ActivityEntry {
+        background: false,
         context_pending: false,
         context_sent_at: None,
         session: restored.id.clone(),
@@ -1506,6 +1509,7 @@ async fn verify_resumed_turn(
     wait_activity(
         &mut peer,
         &agent_rpc::ActivityEntry {
+            background: false,
             status: AgentStatus::Idle,
             ..activity
         },

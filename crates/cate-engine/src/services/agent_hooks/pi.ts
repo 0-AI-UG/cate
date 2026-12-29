@@ -23,12 +23,12 @@ export default function (pi) {
   }
   const calls = new Map();
   pi.on("tool_execution_start", (event, ctx) => {
-    calls.set(event.toolCallId, stepInput(event.args));
+    calls.set(event.toolCallId, { id: event.toolCallId, name: event.toolName, input: event.args });
     if (started) return;
     return send(event, ctx, {
       toolName: typeof event.toolName === "string" ? event.toolName.slice(0, 64) : undefined,
       toolCallId: typeof event.toolCallId === "string" ? event.toolCallId.slice(0, 128) : undefined,
-      input: stepInput(event.args),
+      input: editInput(event.toolName, event.args),
     });
   });
   // The text of a result's or a message's content, its end.
@@ -49,13 +49,13 @@ export default function (pi) {
       if (message.role !== "assistant" || !Array.isArray(message.content)) return [];
       const content = message.content.flatMap((block) => block?.type === "text" ? texts([block])
         : block?.type === "toolCall"
-          ? [{ type: "toolCall", id: block.id, name: block.name, arguments: stepInput(block.arguments) }]
+          ? [{ type: "toolCall", id: block.id, name: block.name, arguments: editInput(block.name, block.arguments, 8 * 1024) }]
           : []);
       return content.length ? [{ role: message.role, timestamp: message.timestamp, content }] : [];
     }),
   })) });
   pi.on("tool_execution_end", (event, ctx) => {
-    const input = calls.get(event.toolCallId);
+    const input = editInput(event.toolName, calls.get(event.toolCallId)?.input);
     calls.delete(event.toolCallId);
     return send(event, ctx, {
       toolName: typeof event.toolName === "string" ? event.toolName.slice(0, 64) : undefined,
@@ -88,8 +88,24 @@ export default function (pi) {
     }, 1000);
     own.timer.unref?.();
   });
+  // Pi says of a prompt only its title: what it offers is noted as an
+  // extension asks. One object holds every extension's prompts.
+  let prompt;
+  const prompts = new WeakSet();
+  function note(ctx) {
+    if (!ctx.hasUI || prompts.has(ctx.ui)) return;
+    prompts.add(ctx.ui);
+    for (const kind of ["select", "confirm"]) {
+      const ask = ctx.ui[kind];
+      ctx.ui[kind] = (title, asked, options) => {
+        prompt ??= { kind, title, ...(kind === "select" ? { options: asked } : { message: asked }) };
+        return ask(title, asked, options);
+      };
+    }
+  }
   for (const kind of ["session_start", "session_shutdown", "session_tree"]) {
     pi.on(kind, (event, ctx) => {
+      if (kind === "session_start") note(ctx);
       return send(event, ctx);
     });
   }
@@ -133,9 +149,16 @@ export default function (pi) {
       return sent;
     });
   }
-  pi.on("ui_prompt_start", (event, ctx) =>
-    send(event, ctx, { title: typeof event.title === "string" ? event.title.slice(0, 512) : undefined }));
+  pi.on("ui_prompt_start", (event, ctx) => {
+    // Whole, for a client that lets the person answer there, or cut.
+    const asked = { prompt: prompt ?? { kind: event.kind }, calls: [...calls.values()] };
+    return send(event, ctx, {
+      title: typeof event.title === "string" ? event.title.slice(0, 512) : undefined,
+      ...(fits(asked) ? asked : { cut: true }),
+    });
+  });
   pi.on("ui_prompt_end", (event, ctx) => {
+    prompt = undefined;
     const idle = ctx.isIdle();
     return send(event, ctx, { idle });
   });

@@ -52,7 +52,6 @@ pub struct AgentNotices {
     observed: Vec<Observation>,
 }
 
-#[derive(PartialEq, Eq)]
 struct Observation {
     entry: ActivityEntry,
     completion: Option<u64>,
@@ -63,6 +62,13 @@ impl Observation {
         self.entry.session == other.entry.session
             && self.entry.terminal == other.entry.terminal
             && self.entry.provider == other.entry.provider
+    }
+
+    /// What was told of it still holds: other work beside it changes nothing.
+    fn still(&self, other: &Self) -> bool {
+        self.same_terminal(other)
+            && self.entry.status == other.entry.status
+            && self.completion == other.completion
     }
 }
 
@@ -152,7 +158,7 @@ impl AgentNotices {
             })
             .collect();
         for previous in &self.observed {
-            if !observed.contains(previous) {
+            if !observed.iter().any(|current| current.still(previous)) {
                 news.cancelled.push(previous.entry.session.panel.clone());
             }
         }
@@ -187,16 +193,12 @@ impl AgentNotices {
                             ),
                         })
                     }
-                    // A turn that ends while its approval waits was denied:
-                    // the permission alert already asked for the user
-                    // (legacy transition gate).
+                    // The runtime names a completion only once nothing the
+                    // agent started still runs.
                     AgentStatus::Idle
                         if current.completion.is_some()
                             && current.completion
-                                > previous.and_then(|previous| previous.completion)
-                            && previous.is_none_or(|previous| {
-                                previous.entry.status != AgentStatus::AwaitingApproval
-                            }) =>
+                                > previous.and_then(|previous| previous.completion) =>
                     {
                         Some(AgentNotice {
                             kind: AgentNoticeKind::NeedsInput,

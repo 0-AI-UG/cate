@@ -343,6 +343,7 @@ mod tests {
                     revision,
                 },
                 entries: vec![ActivityEntry {
+                    background: false,
                     context_pending: false,
                     context_sent_at: None,
                     session: session.clone(),
@@ -376,6 +377,7 @@ mod tests {
         session.id.panel = PanelId::new("other").unwrap();
         session.terminal = Some(29);
         snapshot.activity.entries.push(ActivityEntry {
+            background: false,
             context_pending: false,
             context_sent_at: None,
             session: session.id.clone(),

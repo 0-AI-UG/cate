@@ -15,9 +15,11 @@ use std::{
 /// What a panel's agent means for the person (Electron `agentPhase`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AgentPhase {
-    /// At work.
+    /// At work, or at its prompt while a command or an agent it started runs
+    /// on.
     Running,
-    /// It waits at its prompt, its turn over or none started yet.
+    /// It waits at its prompt, its turn over or none started yet, and nothing
+    /// it started still runs.
     Attention,
     /// It asks a question or a permission.
     Blocked,
@@ -27,8 +29,8 @@ pub enum AgentPhase {
     Finished,
 }
 
-pub fn agent_phase(status: AgentStatus, hooks: Option<AgentHooksIssue>) -> AgentPhase {
-    match status {
+pub fn agent_phase(entry: &ActivityEntry, hooks: Option<AgentHooksIssue>) -> AgentPhase {
+    match entry.shown_status() {
         AgentStatus::Exited => AgentPhase::Finished,
         _ if hooks.is_some() => AgentPhase::Unknown,
         AgentStatus::Running => AgentPhase::Running,
@@ -97,7 +99,7 @@ impl ThreadWatch {
                 self.dismissed.remove(id);
                 continue;
             }
-            match agent_phase(entry.status, hooks) {
+            match agent_phase(entry, hooks) {
                 AgentPhase::Attention => {}
                 AgentPhase::Blocked => {
                     self.dismissed.remove(id);

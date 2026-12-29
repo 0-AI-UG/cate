@@ -1,6 +1,7 @@
 //! The steps an agent chat shows: tool calls the agent's hooks reported,
 //! read the same way for every CLI (legacy `agentStep`).
 
+use super::edits::{call_edits, patch_text};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -53,9 +54,13 @@ pub struct AgentStep {
     /// hold line breaks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
-    /// The end of what it returned. May hold line breaks.
+    /// The end of what it returned; not of an edit that was made. May hold
+    /// line breaks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output: Option<String>,
+    /// What an edit tool changed, by file; none when it failed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub edits: Vec<super::AgentFileEdit>,
     /// The file it made or looked at that a chat previews: an absolute path,
     /// as in a message's files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -104,6 +109,7 @@ impl AgentStep {
                 .output
                 .as_deref()
                 .is_none_or(|text| block(text, MAX_STEP_OUTPUT_CHARS))
+            && super::edits::valid(&self.edits)
             && self.file.as_deref().is_none_or(valid_file_id)
             && line(&self.at, 64)
             && self.ended_at.as_deref().is_none_or(|at| line(at, 64))
@@ -143,10 +149,7 @@ fn preview_of(tool: &str, input: &Value, checkouts: &[&str]) -> Option<String> {
             .into_iter()
             .find_map(|field| input[field].as_str())
     };
-    let patched = input["command"]
-        .as_str()
-        .or(input.as_str())
-        .filter(|patch| patch.trim_start().starts_with("*** Begin Patch"))
+    let patched = patch_text(input)
         .into_iter()
         .flat_map(str::lines)
         .find_map(|line| {
@@ -190,7 +193,7 @@ pub(super) fn one_line(text: &str, max: usize) -> Option<String> {
 }
 
 /// A path inside one of the agent's checkouts, as that checkout names it.
-fn relative<'a>(path: &'a str, checkouts: &[&str]) -> &'a str {
+pub(super) fn relative<'a>(path: &'a str, checkouts: &[&str]) -> &'a str {
     checkouts
         .iter()
         .find_map(|root| {
@@ -207,10 +210,7 @@ fn relative<'a>(path: &'a str, checkouts: &[&str]) -> &'a str {
 /// The files an `apply_patch` envelope touches, as their checkout names
 /// them (legacy steps name an edit by the files it changed).
 fn patch_files(input: &Value, checkouts: &[&str]) -> Option<String> {
-    let patch = input["command"].as_str().or(input.as_str())?;
-    if !patch.trim_start().starts_with("*** Begin Patch") {
-        return None;
-    }
+    let patch = patch_text(input)?;
     let mut files: Vec<&str> = Vec::new();
     for line in patch.lines() {
         let Some(path) = ["*** Update File: ", "*** Add File: ", "*** Delete File: "]
@@ -352,11 +352,18 @@ pub(super) struct StepWords {
     pub description: Option<String>,
     pub detail: Option<String>,
     pub file: Option<String>,
+    pub edits: Vec<super::AgentFileEdit>,
 }
 
-/// The words of a call of `name` with `input`; paths show relative to the
+/// The words of a call of `name` with `input` and, once it ended, its
+/// `result`; paths show relative to the
 /// first of `checkouts` they are in.
-pub(super) fn step_words(name: &str, input: &Value, checkouts: &[&str]) -> StepWords {
+pub(super) fn step_words(
+    name: &str,
+    input: &Value,
+    result: &Value,
+    checkouts: &[&str],
+) -> StepWords {
     let tool = tool_name(name);
     let patch = patch_files(input, checkouts).is_some();
     let subject = subject_of(input, checkouts);
@@ -398,6 +405,7 @@ pub(super) fn step_words(name: &str, input: &Value, checkouts: &[&str]) -> StepW
         .filter(|whole| !whole.is_empty() && Some(whole) != subject.as_ref());
     StepWords {
         file: preview_of(&tool, input, checkouts),
+        edits: call_edits(name, input, result, checkouts),
         tool,
         subject,
         description,
@@ -418,7 +426,7 @@ fn clipped(text: &str, max: usize) -> String {
 }
 
 /// Text without terminal escapes and other control characters.
-fn plain(text: &str) -> String {
+pub(super) fn plain(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {

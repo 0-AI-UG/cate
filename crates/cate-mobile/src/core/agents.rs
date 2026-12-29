@@ -195,7 +195,7 @@ impl Agents {
                 if panel_agent_entry(read, panel) != Some(entry) {
                     continue;
                 }
-                let phase = agent_phase(entry.status, read.activity.hooks_issue(entry));
+                let phase = agent_phase(entry, read.activity.hooks_issue(entry));
                 if memory
                     .since
                     .get(panel)
@@ -321,7 +321,7 @@ fn row(
     let panel = document.panels.get(id)?;
     let entry = panel_agent_entry(read, id)?;
     let issue = read.activity.hooks_issue(entry);
-    let phase = agent_phase(entry.status, issue);
+    let phase = agent_phase(entry, issue);
     let provider: AgentProvider = entry.provider;
     let name = provider.definition().display_name;
     let present = entry.status != AgentStatus::Exited;

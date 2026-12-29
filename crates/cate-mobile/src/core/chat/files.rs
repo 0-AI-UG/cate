@@ -20,6 +20,7 @@ pub(super) async fn preview(
     terminal: TerminalResource,
     id: String,
     subagent: Option<String>,
+    max_pixels: Option<u32>,
 ) -> Value {
     let lower = id.to_ascii_lowercase();
     let markdown = [".md", ".markdown", ".mdx"]
@@ -32,6 +33,7 @@ pub(super) async fn preview(
         terminal,
         id,
         subagent,
+        max_pixels,
     };
     let Ok(handle) = link.call::<rpc::ReadAgentFile>(&request).await else {
         return Value::Null;

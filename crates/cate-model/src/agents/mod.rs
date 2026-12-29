@@ -1,4 +1,6 @@
 mod activity;
+mod ask;
+mod edits;
 mod hooks;
 mod registry;
 mod step_log;
@@ -11,11 +13,13 @@ pub use activity::{
     AgentActivity, AgentApprovalMode, AgentStatus, AgentWork, Interruptible, MAX_FAILURE_CHARS,
     PERMISSION_DETAIL_CHARS,
 };
+pub use ask::{AgentAnswer, AgentAsk, AgentAskContent, AgentAskSource, MAX_ASK_BYTES};
+pub use edits::AgentFileEdit;
 pub use hooks::{
     AgentHookEvent, AgentHookKind, AgentHookSubagent, AgentHookTool, normalize_agent_hook,
 };
 pub use registry::{
-    AgentHookMode, AgentProvider, AgentProviderDefinition, RecordedAgent, agents_off,
+    AgentHookMode, AgentProvider, AgentProviderDefinition, AsksAtOnce, RecordedAgent, agents_off,
     with_agent_hook_mode,
 };
 pub use step_log::AgentStepLog;

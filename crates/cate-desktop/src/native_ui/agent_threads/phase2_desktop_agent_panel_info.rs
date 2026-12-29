@@ -28,6 +28,7 @@ fn running_agent(panel: &PanelId) -> AgentNotificationSnapshot {
                 revision: 1,
             },
             entries: vec![ActivityEntry {
+                background: false,
                 context_pending: false,
                 context_sent_at: None,
                 session: session.clone(),

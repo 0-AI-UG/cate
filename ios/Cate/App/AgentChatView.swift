@@ -9,8 +9,8 @@
 // works, or asks, interrupts it and goes next, even with this app away; what
 // other agents sent it waits for its turn and shows as queued. A prompt the
 // agent did not take shows as failed, as it may still be in its terminal's
-// input, and holds the others until a turn starts or it is taken back. A permission or question is answered in the panel it runs in
-// (the live terminal): the chat shows what the agent asks and opens it.
+// input, and holds the others until a turn starts or it is taken back. A permission is answered here (AgentAskCard); a
+// question in the agent's terminal, which the chat opens.
 // The header names the workspace and worktree. The changed-line counts open
 // the agent's filtered review, and Terminal opens its panel. The composer
 // shows the agent's connections and context settings.
@@ -394,6 +394,11 @@ private struct ConversationList: View {
     @State private var earlierFrom: String?
     @State private var unseen = false
     @State private var scrollRequest = 0
+    /// The answer to what the agent asks: kept out of its row, which is
+    /// built anew as the chat changes.
+    @State private var answering = AskAnswering()
+    /// Shown large over the chat.
+    @State private var image: ChatImage?
 
     var body: some View {
         let items = conversation?.items ?? []
@@ -443,6 +448,9 @@ private struct ConversationList: View {
                     .padding(.bottom, 8)
             }
         }
+        .fullScreenCover(item: $image) { shown in
+            ChatImageViewer(shown: shown) { navigate($0) }
+        }
     }
 
     private func rows(_ items: [AgentConversation.Item]) -> [ChatCollectionRow] {
@@ -482,7 +490,9 @@ private struct ConversationList: View {
         }
         let queued = conversation?.queued ?? []
         let failed = conversation?.failed ?? []
-        let footerRevision = ([starting ?? "", String(describing: tail), startFailure ?? "",
+        // Its answer is on its way: what it was asked stays until it arrived.
+        let ask = answering.sending ? answering.ask : conversation?.ask
+        let footerRevision = ([ask.map { "\($0.hashValue):\(answering.revision)" } ?? "",starting ?? "", String(describing: tail), startFailure ?? "",
                                attention?.panelId ?? "", attention?.attention ?? "", attention?.name ?? ""]
             + (queued + failed).map { "\($0.id):\($0.text):\($0.message ?? ""):\($0.now == true)" }).joined(separator: "\u{0}")
         rows.append(row("__tail__", revision: footerRevision) {
@@ -499,7 +509,11 @@ private struct ConversationList: View {
                     Label(startFailure, systemImage: "exclamationmark.triangle")
                         .font(.callout).foregroundStyle(.theme(\.textSecondary))
                 }
-                if let attention {
+                if let ask {
+                    AgentAskCard(ask: ask, answering: answering, answer: { send($0, to: ask) }) {
+                        if let panelId = conversation?.panelId { navigate(PanelRoute(workspaceId: workspaceId, panelId: panelId)) }
+                    }
+                } else if let attention {
                     AttentionCard(agent: attention) {
                         navigate(PanelRoute(workspaceId: workspaceId, panelId: attention.panelId))
                     }
@@ -515,6 +529,7 @@ private struct ConversationList: View {
                           revision: RowRevision(value: revision, dynamicType: dynamicType, colorScheme: colorScheme, palette: palette),
                           content: AnyView(content().environment(core).environment(\.openURL, openURL)
                             .environment(\.navigate, navigate).environment(\.chatSource, source)
+                            .environment(\.showChatImage) { image = $0 }
                             .environment(\.dynamicTypeSize, dynamicType).environment(\.colorScheme, colorScheme)
                             .environment(\.palette, palette).tint(palette.accent)))
     }
@@ -563,6 +578,21 @@ private struct ConversationList: View {
         following = false
         earlierFrom = first.id
         conversation.more(core)
+    }
+
+    /// Answers what the agent asks; the card says when it did not get there.
+    private func send(_ answer: String, to ask: ChatAsk) {
+        guard let conversation, !answering.sending else { return }
+        #if DEBUG
+        if conversation.panelId == "scroll-fixture" { ChatScrollProbe.shared.report = "Answered \(answer)"; conversation.showFixtureAsk(nil); return }
+        #endif
+        answering.begin(ask)
+        Task {
+            let result = await core.action("agents.answer", [
+                "workspaceId": workspaceId, "panelId": conversation.panelId, "askId": ask.id, "answer": answer,
+            ])
+            answering.end(result.ok ? nil : result.message ?? "The answer did not go through.")
+        }
     }
 
     /// Takes a queued or failed prompt back from the runtime; `edit` puts it
@@ -726,7 +756,7 @@ private struct ChatTitle: View {
     }
 }
 
-/// What a blocked agent asks, and where to answer it: its terminal.
+/// What a blocked agent asks that only its terminal can answer.
 private struct AttentionCard: View {
     @Environment(\.palette) private var palette
     let agent: Agent

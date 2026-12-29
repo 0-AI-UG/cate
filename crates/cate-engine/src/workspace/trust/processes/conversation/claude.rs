@@ -269,18 +269,50 @@ fn text_parts(content: &Value) -> impl Iterator<Item = &str> {
         .filter_map(|block| block["text"].as_str())
 }
 
+/// A prompt entered while a turn ran and taken into it: Claude records it only
+/// as an attachment, never as a `user` record.
+fn queued_prompt(record: &Value) -> Option<&Value> {
+    let attachment = &record["attachment"];
+    (record["type"] == "attachment"
+        && attachment["type"] == "queued_command"
+        && attachment["commandMode"] == "prompt"
+        && attachment["isMeta"] != true)
+        .then_some(attachment)
+}
+
+/// What the person's record holds: text, or text and images.
+pub(super) fn user_content(record: &Value) -> &Value {
+    queued_prompt(record).map_or(&record["message"]["content"], |queued| &queued["prompt"])
+}
+
+/// Claude begins a turn with a prompt that waited in its own queue, whose hook
+/// ran when it was entered.
+fn queued_start(line: &[u8], session: &str) -> bool {
+    serde_json::from_slice::<Value>(line).is_ok_and(|record| {
+        record["type"] == "user"
+            && record["promptSource"] == "queued"
+            && record["sessionId"] == session
+            && record["isSidechain"] != true
+    })
+}
+
 fn visible_message(record: &Value, kind: &str) -> Option<ConversationMessage> {
     let (role, text) = match kind {
-        "user"
-            if record["isMeta"] != true
+        "user" | "attachment"
+            if (kind == "user" || queued_prompt(record).is_some())
+                && record["isMeta"] != true
                 && record["isCompactSummary"] != true
                 && record["promptSource"] != "system"
                 && !matches!(
-                    record["origin"]["kind"].as_str(),
+                    queued_prompt(record)
+                        .map(|queued| &queued["origin"])
+                        .filter(|origin| !origin.is_null())
+                        .unwrap_or(&record["origin"])["kind"]
+                        .as_str(),
                     Some("peer" | "task-notification")
                 ) =>
         {
-            let text = user_text(&record["message"]["content"]);
+            let text = user_text(user_content(record));
             let command_echo = [
                 "<command-name>",
                 "<command-message>",
@@ -307,7 +339,7 @@ fn visible_message(record: &Value, kind: &str) -> Option<ConversationMessage> {
     let images = if role == ConversationRole::User {
         files::image_ids(
             record["uuid"].as_str().unwrap_or_default(),
-            record["message"]["content"]
+            user_content(record)
                 .as_array()
                 .into_iter()
                 .flatten()
@@ -533,6 +565,39 @@ impl InterruptWatch {
     }
 }
 
+/// How long after a turn's end another may follow with no hook: the CLI goes on
+/// at once, but for the person's own hooks on that end.
+const QUEUED_START: Duration = Duration::from_secs(60);
+
+/// Prompts may wait in Claude's own queue, one of which begins the next turn
+/// unsaid. Watched from where the transcript was as the last one was entered.
+pub(super) struct QueuedWatch {
+    watch: InterruptWatch,
+    session: String,
+    /// When the turn before was seen to have ended.
+    ended: Option<Instant>,
+}
+
+impl QueuedWatch {
+    pub(super) fn start(root: &Path, relative: &Path, session: &str) -> Option<Self> {
+        Some(Self {
+            watch: InterruptWatch::start(root, relative, Witness::Lines)?,
+            session: session.to_owned(),
+            ended: None,
+        })
+    }
+
+    /// Looked at once the turn ended: whether the next one began; none when it
+    /// is no longer waited for.
+    pub(super) fn began(&mut self) -> Option<bool> {
+        let ended = *self.ended.get_or_insert_with(Instant::now);
+        let Self { watch, session, .. } = self;
+        let mut began = false;
+        watch.appended(|_, line| began |= queued_start(line, session));
+        (began || ended.elapsed() < QUEUED_START).then_some(began)
+    }
+}
+
 /// The commands a Codex rollout is still to say the end of: it records every
 /// command's, also of one left in the background, whose end no hook reports.
 pub(super) struct CallWatch {
@@ -708,7 +773,10 @@ pub(super) fn read_window(
         }
         // Claude can place internal attachment records between visible
         // messages. Follow them only as links on the selected branch.
-        if kind == "attachment" && !matches!(branch, Branch::Parent(_)) {
+        if kind == "attachment"
+            && !matches!(branch, Branch::Parent(_))
+            && queued_prompt(&record).is_none()
+        {
             continue;
         }
         let Some(after) = branch.after(&record) else {
@@ -764,6 +832,55 @@ mod tests {
     use cate_test_support::TestRun;
     use serde_json::json;
     use std::fs;
+
+    #[test]
+    fn a_prompt_taken_into_a_running_turn_is_a_message_though_only_an_attachment() {
+        let queued = |prompt: Value, extra: Value| {
+            let mut record = json!({"type": "attachment", "uuid": "q1", "attachment": {
+                "type": "queued_command", "commandMode": "prompt",
+                "origin": {"kind": "human"}, "prompt": prompt}});
+            for (field, value) in extra.as_object().unwrap() {
+                record["attachment"][field] = value.clone();
+            }
+            visible_message(&record, "attachment")
+        };
+        let said = queued(json!("Also the tests"), json!({})).unwrap();
+        assert_eq!(said.role, ConversationRole::User);
+        assert_eq!(said.text, "Also the tests");
+        let source = json!({"type": "base64", "media_type": "image/png", "data": "AAAA"});
+        let shown = json!([{"type": "text", "text": "Like this"},
+            {"type": "image", "source": source}]);
+        assert_eq!(queued(shown, json!({})).unwrap().files, ["q1#1"]);
+        for other in [
+            json!({"isMeta": true}),
+            json!({"origin": {"kind": "peer"}}),
+            json!({"commandMode": "task-notification"}),
+            json!({"type": "environment"}),
+        ] {
+            assert!(queued(json!("x"), other).is_none());
+        }
+    }
+
+    #[test]
+    fn a_queued_prompt_that_begins_a_turn_is_told_from_any_other() {
+        let line = |extra: Value| {
+            let mut record = json!({"type": "user", "sessionId": "s",
+                "message": {"content": "next"}});
+            for (field, value) in extra.as_object().unwrap() {
+                record[field] = value.clone();
+            }
+            queued_start(record.to_string().as_bytes(), "s")
+        };
+        assert!(line(json!({"promptSource": "queued"})));
+        for other in [
+            json!({"promptSource": "typed"}),
+            json!({"promptSource": "queued", "isSidechain": true}),
+            json!({"promptSource": "queued", "sessionId": "other"}),
+            json!({"message": {"content": "\"promptSource\":\"queued\""}}),
+        ] {
+            assert!(!line(other));
+        }
+    }
 
     #[test]
     fn legacy_session_labels_are_single_line_and_bounded() {

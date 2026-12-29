@@ -230,6 +230,7 @@ fn the_sidebar_shows_the_foreground_agent_until_it_has_a_title_or_exits() {
                     revision: 1,
                 },
                 entries: vec![ActivityEntry {
+                    background: false,
                     context_pending: false,
                     context_sent_at: None,
                     session: session.clone(),

@@ -19,6 +19,7 @@ pub(super) async fn verify_interrupt(
     activity(
         peer,
         &agent_rpc::ActivityEntry {
+            background: false,
             status: AgentStatus::Running,
             ..started.clone()
         },

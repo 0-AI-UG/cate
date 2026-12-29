@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- Answer an agent in the phone chat of the Rust version: allow or deny a command, shown whole. It works the same for Claude Code, Codex, OpenCode and Pi, and denying always stops the turn. Questions, and several Codex approvals at once, are answered in the terminal, one tap away.
+- What an agent changed shows in the phone chat of the Rust version: each edit and new file with its added and removed lines, for Claude Code, Codex, OpenCode and Pi.
 - The canvas in the Rust desktop shows areas and notes: an area with its name and worktree around what lies in it, a note with its text and who wrote it. The minimap and Zoom to Fit include them.
 - New Note and New Area in the Rust desktop, from the canvas menu, the toolbar, the command palette or a shortcut you choose in Settings. Notes and areas are selected, moved, resized, written in place, deleted and brought back like panels. An area goes around what is selected and moves with all it holds. Deleting one asks whether what is in it goes too.
 - An area in the Rust desktop can be bound to a worktree: it shows the color of the worktree, its panels move there after one question about work that would be lost, and new panels and agents in it start there. Areas and notes have no color of their own.
@@ -422,6 +424,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Changed
 
+- Images in a phone chat of the Rust version open large over the chat, to zoom into and drag away. Open on canvas there opens the file in a panel. The computer sends large PNG and JPEG files as small previews, and the whole image only when you open it.
+- Switching workspaces in the Rust desktop shows the canvas with all its panels and terminals in the first frame, and loading panels keep their own bar with a spinner only where the content goes.
+- Terminals of the Rust version fade in once they have their size, on the desktop and the phone, instead of flashing.
 - A click on a file in the tree or in the search results beside an open file now shows it in the same panel in the Rust desktop, after asking about unsaved text.
 - Shift with an arrow key moves the canvas in the Rust desktop by 120 points instead of 100, as in Electron.
 - Zoom to Fit in the Rust desktop enlarges small panels up to 300%, and Zoom to Selection one panel up to 150%, as in Electron. Without a selection, Zoom to Selection shows every panel.
@@ -464,6 +469,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Fixed
 
+- An agent in the Rust version shows as working while a background command or an agent it started still runs, and you are told once when all of it ended. It works the same for Claude Code, Codex, OpenCode and Pi, and it takes prompts meanwhile.
+- A question from a subagent after its agent's turn ended sends a notification in the Rust version.
+- An agent in the Rust version that asks several questions, or for several commands at once, keeps showing that it asks until the last one is answered.
+- A terminal of the Rust version in use on another device no longer shows in the wrong size before saying so, and one nobody can see is no longer in use there, so another computer or the phone can have it.
+- "Compacting" no longer blocks a chat of the Rust version: Claude Code summarizes long conversations ahead of time and never says that it is done.
+- Prompts typed in Claude's terminal while it works show in the chat of the Rust version, and Claude going on with a waiting prompt, also after an interrupt, shows as working.
+- A command Codex killed on an interrupt no longer shows as running in the background in the Rust version.
+- The phone's terminal in the Rust version fills the space down to the keys, without the gap, and fades out there.
+- Split panels on a canvas of the Rust desktop show their terminals on two computers at once, like every other canvas panel.
 - Resting on another toolbar button in the Rust desktop no longer replaces the Worktrees menu while it asks a question, and its rows are in the order of their paths.
 - Discarding a worktree in the Rust desktop always closes its panels. The setting that moved them to the main checkout instead is gone.
 - Dismissing a recent screenshot in the Rust desktop no longer opens it as well.

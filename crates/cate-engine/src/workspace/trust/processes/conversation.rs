@@ -45,12 +45,15 @@ mod opencode;
 #[cfg(test)]
 mod phase4_legacy_hook_contract;
 mod pi;
+mod shrink;
 mod stream;
 mod subagents;
+mod workers;
 pub(super) use claude::Unreported;
 pub(super) use files::{SharedFiles, lock as lock_files};
 pub(crate) use live::ConversationFeeds;
 pub(super) use subagents::PiProgress;
+pub(super) use workers::Workers;
 
 pub(super) struct Transcript {
     provider: AgentProvider,
@@ -71,6 +74,7 @@ pub(super) struct Transcript {
     resume: Option<Arc<TranscriptProof>>,
     codex_archive: Option<codex::ArchiveProof>,
     interrupt_watch: Option<claude::InterruptWatch>,
+    queued_watch: Option<claude::QueuedWatch>,
     /// Boxed: it pins a file, and this lies on many stacks.
     call_watch: Option<Box<claude::CallWatch>>,
     /// Until when a verified Claude Code source may still supply its proof.
@@ -206,6 +210,7 @@ impl Transcript {
             resume: None,
             codex_archive: None,
             interrupt_watch: None,
+            queued_watch: None,
             call_watch: None,
             resume_pending: None,
             cursor_key,
@@ -274,6 +279,7 @@ impl Transcript {
             self.resume = None;
             self.codex_archive = None;
             self.interrupt_watch = None;
+            self.queued_watch = None;
             self.resume_pending = None;
             self.generation = self.generation.saturating_add(1);
         }
@@ -412,8 +418,16 @@ impl Transcript {
     }
 
     /// Starts watching a turn for an end its CLI reports in no hook. Only
-    /// records appended after this point can end the turn.
-    pub(super) fn watch_interrupt(&mut self, turn: Option<&str>) {
+    /// records appended after this point can end the turn. `queued`: more
+    /// prompts may wait in the CLI, so another turn may follow unsaid.
+    pub(super) fn watch_interrupt(&mut self, turn: Option<&str>, queued: bool) {
+        let source = self
+            .source
+            .as_ref()
+            .filter(|_| queued && self.provider == AgentProvider::ClaudeCode);
+        self.queued_watch = source.and_then(|source| {
+            claude::QueuedWatch::start(&self.root, &source.relative, &source.session)
+        });
         self.interrupt_watch = self.source.as_ref().and_then(|source| {
             let witness = match self.provider {
                 AgentProvider::ClaudeCode => claude::Witness::ClaudeEnd {
@@ -481,12 +495,31 @@ impl Transcript {
 
     pub(super) fn needs_drive(&self) -> bool {
         self.interrupt_watch.is_some()
+            || self.queued_watch.is_some()
             || self.resume_pending.is_some()
             || self.call_watch.as_ref().is_some_and(|watch| watch.waits())
     }
 
     pub(super) fn stop_interrupt_watch(&mut self) {
         self.interrupt_watch = None;
+    }
+
+    /// Whether another turn may follow the last one unsaid.
+    pub(super) fn watches_queued(&self) -> bool {
+        self.queued_watch.is_some()
+    }
+
+    pub(super) fn stop_queued_watch(&mut self) {
+        self.queued_watch = None;
+    }
+
+    /// Whether a turn began with a prompt that waited in the CLI.
+    pub(super) fn queued_began(&mut self) -> bool {
+        let began = (self.queued_watch.as_mut()).map(claude::QueuedWatch::began);
+        if began == Some(None) {
+            self.queued_watch = None;
+        }
+        began == Some(Some(true))
     }
 
     /// How the watched turn ended, once the CLI recorded it.

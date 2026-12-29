@@ -22,6 +22,11 @@ pub(super) struct Nested {
 }
 
 impl Nested {
+    /// The process of the terminal's agent, once known.
+    pub(super) fn agent(&self) -> Option<u32> {
+        self.agent
+    }
+
     /// Whether the hook `peer` posted for `session` comes from an agent that
     /// runs inside the terminal's own, whose child process is `owner`.
     pub(super) fn is_inside(

@@ -220,6 +220,7 @@ mod tests {
     fn agent(open: &mut OpenWorkspace, provider: AgentProvider, status: AgentStatus) {
         let activity = Arc::get_mut(open.activity.as_mut().unwrap()).unwrap();
         activity.activity.entries = vec![ActivityEntry {
+            background: false,
             context_pending: false,
             context_sent_at: None,
             session: activity.sessions.sessions[0].id.clone(),

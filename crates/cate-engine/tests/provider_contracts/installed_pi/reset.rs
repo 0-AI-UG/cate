@@ -112,6 +112,7 @@ pub(super) async fn verify_conversation_reset(
     activity(
         peer,
         &agent_rpc::ActivityEntry {
+            background: false,
             status: AgentStatus::Running,
             ..started.clone()
         },

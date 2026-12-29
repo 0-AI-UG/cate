@@ -528,6 +528,7 @@ async fn continue_interactively(
     use ConversationRole::{Assistant, User};
     let original_session = verify_transcript(peer, terminal, &[(User, first_prompt)]).await;
     let idle = agent_rpc::ActivityEntry {
+        background: false,
         status: AgentStatus::Idle,
         ..running.clone()
     };
@@ -844,6 +845,7 @@ async fn verify_resumed_turn(
     .await
     .expect("OpenCode did not submit in its resumed conversation");
     let activity = agent_rpc::ActivityEntry {
+        background: false,
         context_pending: false,
         context_sent_at: None,
         session: resource.session.clone(),
@@ -854,6 +856,7 @@ async fn verify_resumed_turn(
     wait_for_activity(&mut peer, &activity).await;
     answer_model(resumed_request, FOLLOW_UP_ANSWER).await;
     let idle = agent_rpc::ActivityEntry {
+        background: false,
         status: AgentStatus::Idle,
         ..activity
     };
@@ -931,7 +934,7 @@ async fn drive_fixture(scenario: Scenario) {
             }
         };
         assert_text_messages(&first_request, &[("user", &first_prompt)]);
-        let activity = agent_rpc::ActivityEntry { context_pending: false, context_sent_at: None,
+        let activity = agent_rpc::ActivityEntry { background: false,  context_pending: false, context_sent_at: None,
             session: owned.id.clone(), terminal, provider, status: AgentStatus::Running,
         };
         wait_for_activity(&mut peer, &activity).await;

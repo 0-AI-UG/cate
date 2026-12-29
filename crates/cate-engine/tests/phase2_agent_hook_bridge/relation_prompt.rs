@@ -269,7 +269,7 @@ async fn codex_relation_replies(
         let mut peer = connect_owner(&config).await;
         let target = launch_agent(&mut peer, &terminal_id, AgentProvider::Codex).await;
         wait_for_file(&workspace.join("relation-2-finished")).await;
-        let completed = peer.call::<agent::Activity>(&()).await;
+        let completed = peer.done(2).await;
         assert_eq!(completed.turn_completions[0].terminal, target);
         assert_eq!(completed.turn_completions[0].sequence, 2);
         let first = fs::read(workspace.join("relation-1-reply")).unwrap();

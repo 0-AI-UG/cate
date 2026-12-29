@@ -1,4 +1,4 @@
-use super::{AgentProvider, tool_uses::claude_task};
+use super::{AgentAskSource, AgentProvider, tool_uses::claude_task};
 use serde_json::Value;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,6 +28,17 @@ pub struct AgentHookEvent<'a> {
     pub permission: Option<&'a str>,
     /// The call a permission check asks about: the tool's name and input.
     pub request: Option<(&'a str, &'a Value)>,
+    /// The same for a client that lets the person answer there; none when only
+    /// the terminal can.
+    pub ask: Option<AgentAskSource<'a>>,
+    /// The CLI's id of what is asked, and with a turn that goes on of what was
+    /// answered; without one, an answer is to all it asks.
+    pub ask_id: Option<&'a str>,
+    /// A hook reports the answer, so the Enter typed for it says nothing yet
+    /// (it may only pick the first of several).
+    pub answer_reported: bool,
+    /// The tool call that asks, when it started already.
+    pub ask_call: Option<&'a str>,
     /// A tool call that started, or ended.
     pub tool: Option<AgentHookTool<'a>>,
     /// Compaction of the context started, or ended.
@@ -92,6 +103,10 @@ impl<'a> AgentHookEvent<'a> {
             interrupted: false,
             permission: None,
             request: None,
+            ask: None,
+            ask_id: None,
+            answer_reported: false,
+            ask_call: None,
             tool: None,
             compacting: None,
             compaction_error: None,
@@ -120,6 +135,12 @@ fn words(value: &Value) -> Option<&str> {
 /// The question a question tool asks first, in any CLI's spelling.
 fn question(input: &Value) -> &str {
     words(&input["questions"][0]["question"]).unwrap_or("The agent asks you a question.")
+}
+
+/// A question tool that asks; its hooks report the answer.
+fn questioned<'a>(event: &mut AgentHookEvent<'a>, input: &'a Value) {
+    event.permission = Some(question(input));
+    event.answer_reported = true;
 }
 
 /// The tool of a snake_case payload (claude, codex).
@@ -188,7 +209,8 @@ fn snake_hook<'a>(event: &mut AgentHookEvent<'a>, payload: &'a Value) -> Option<
                 // Both are a question to the person, told seconds before
                 // Claude's notification.
                 Some("AskUserQuestion") if claude => {
-                    event.permission = Some(question(&payload["tool_input"]));
+                    questioned(event, &payload["tool_input"]);
+                    event.ask_call = words(&payload["tool_use_id"]);
                     PermissionWait
                 }
                 Some("ExitPlanMode") if claude => {
@@ -196,7 +218,8 @@ fn snake_hook<'a>(event: &mut AgentHookEvent<'a>, payload: &'a Value) -> Option<
                     PermissionWait
                 }
                 Some("request_user_input") if !claude => {
-                    event.permission = Some(question(&payload["tool_input"]));
+                    questioned(event, &payload["tool_input"]);
+                    event.ask_call = words(&payload["tool_use_id"]);
                     PermissionWait
                 }
                 _ => TurnResume,
@@ -231,6 +254,11 @@ fn snake_hook<'a>(event: &mut AgentHookEvent<'a>, payload: &'a Value) -> Option<
             event.commands_run_on = !claude;
             TurnEnd
         }
+        // Claude also summarizes on its own, mostly ahead of time beside the
+        // turn or while it idles, uses that at a later prompt or never, and
+        // says no end: it takes prompts all along. Only what the person asked
+        // for keeps it busy.
+        "PreCompact" if claude && payload["trigger"] == "auto" => return None,
         "PreCompact" | "PostCompact" => {
             event.compacting = Some(name == "PreCompact");
             Activity
@@ -239,9 +267,20 @@ fn snake_hook<'a>(event: &mut AgentHookEvent<'a>, payload: &'a Value) -> Option<
             event.conversation_reset = payload["reason"] == "clear";
             SessionEnd
         }
+        // The two questions wait already.
+        "PermissionRequest"
+            if claude
+                && matches!(
+                    payload["tool_name"].as_str(),
+                    Some("AskUserQuestion" | "ExitPlanMode")
+                ) =>
+        {
+            return None;
+        }
         "PermissionRequest" => {
             let tool = payload["tool_name"].as_str().unwrap_or("");
             event.request = Some((tool, &payload["tool_input"]));
+            event.ask = Some(AgentAskSource::Permission(tool, &payload["tool_input"]));
             PermissionCheck
         }
         "Notification" if claude && payload["notification_type"] == "permission_prompt" => {
@@ -286,7 +325,10 @@ fn child_hook<'a>(
         }
         "SubagentStop" => child.done = true,
         "SubagentStart" => child.started = true,
-        "PreToolUse" | "PostToolUse" | "PostToolUseFailure" | "PermissionDenied" => {}
+        "PreToolUse" => event.tool = snake_tool(payload, false),
+        "PostToolUse" | "PostToolUseFailure" | "PermissionDenied" => {
+            event.tool = snake_tool(payload, true);
+        }
         _ => return None,
     }
     event.subagent = Some(child);
@@ -359,19 +401,34 @@ fn opencode_hook<'a>(event: &mut AgentHookEvent<'a>, payload: &'a Value) -> Opti
             }
         }
         "permission.asked" => {
-            event.request = Some((
-                words(&payload["permission"]).unwrap_or(""),
-                &payload["metadata"],
-            ));
+            let tool = words(&payload["permission"]).unwrap_or("");
+            event.request = Some((tool, &payload["metadata"]));
+            event.ask = Some(AgentAskSource::Permission(tool, &payload["metadata"]));
+            event.answer_reported = true;
             PermissionWait
         }
         "question.asked" => {
-            event.permission = Some(question(payload));
+            questioned(event, payload);
             PermissionWait
         }
-        "permission.replied" | "question.replied" | "question.rejected" => TurnResume,
+        // A rejected permission ends the turn as an interrupt of the person's
+        // does: the session goes idle right after, with no word of why.
+        "permission.replied" => {
+            event.interrupted = payload["reply"] == "reject";
+            TurnResume
+        }
+        "question.replied" | "question.rejected" => TurnResume,
         _ => return None,
     };
+    if matches!(event.kind, PermissionWait | TurnResume) {
+        event.ask_id = words(&payload["requestID"]);
+        event.ask_call = words(&payload["callID"]);
+        // What an agent it started asks is answered in the terminal, and what
+        // the plugin could not send whole.
+        if payload["fromSubagent"] == true || payload["cut"] == true {
+            event.ask = None;
+        }
+    }
     Some(())
 }
 
@@ -421,6 +478,13 @@ fn pi_hook<'a>(event: &mut AgentHookEvent<'a>, payload: &'a Value) -> Option<()>
         }
         "ui_prompt_start" => {
             event.permission = words(&payload["title"]).or(Some("The agent asks you a question."));
+            event.answer_reported = true;
+            if payload["cut"] != true {
+                event.ask = Some(AgentAskSource::Prompt {
+                    prompt: &payload["prompt"],
+                    calls: &payload["calls"],
+                });
+            }
             PermissionWait
         }
         "ui_prompt_end" if payload["idle"] == true => {

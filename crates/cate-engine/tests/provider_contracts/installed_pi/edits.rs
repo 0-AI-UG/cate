@@ -82,6 +82,7 @@ async fn verify_native_edit(edit_succeeds: bool) {
         terminal,
     };
     let idle = agent_rpc::ActivityEntry {
+        background: false,
         context_pending: false,
         context_sent_at: None,
         session: resource.session.clone(),

@@ -125,6 +125,21 @@ impl ActivityPeer {
         }
     }
 
+    /// The activity once its agent's ended turn counts as done: its helpers
+    /// are looked at first.
+    async fn done(&mut self) -> agent::ActivitySnapshot {
+        timeout(Duration::from_secs(4), async {
+            loop {
+                let activity = self.request::<agent::Activity>(&()).await;
+                if !activity.turn_completions.is_empty() {
+                    return activity;
+                }
+                sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the ended turn was never done")
+    }
     async fn ctrl_c(
         &mut self,
         sequence: u64,

@@ -32,6 +32,7 @@ fn step(tool: &str, second: u8) -> AgentStep {
         description: None,
         detail: None,
         output: None,
+        edits: Vec::new(),
         ended_at: None,
     }
 }
@@ -53,6 +54,7 @@ fn snapshot(
         reply: rpc::PollConversation::reply(&rpc::ConversationUpdate::Snapshot {
             revision,
             snapshot: rpc::ConversationSnapshot {
+                ask: None,
                 background: Default::default(),
                 terminal: page.terminal.clone(),
                 provider: page.provider,

@@ -4,10 +4,11 @@
 pub const PRODUCT_VERSION: &str = env!("CARGO_PKG_VERSION");
 mod agents;
 pub use agents::{
-    AgentActivity, AgentApprovalMode, AgentBackgroundKind, AgentBackgroundWork, AgentHookEvent,
-    AgentHookKind, AgentHookMode, AgentHookTool, AgentProvider, AgentProviderDefinition,
-    AgentStatus, AgentStep, AgentStepLog, AgentStepState, AgentSubagent, AgentToolCall,
-    AgentToolPhase, AgentToolUse, AgentWork, Interruptible, MAX_BACKGROUND_WORK, MAX_FAILURE_CHARS,
+    AgentActivity, AgentAnswer, AgentApprovalMode, AgentAsk, AgentAskContent, AgentAskSource,
+    AgentBackgroundKind, AgentBackgroundWork, AgentFileEdit, AgentHookEvent, AgentHookKind,
+    AgentHookMode, AgentHookTool, AgentProvider, AgentProviderDefinition, AgentStatus, AgentStep,
+    AgentStepLog, AgentStepState, AgentSubagent, AgentToolCall, AgentToolPhase, AgentToolUse,
+    AgentWork, Interruptible, MAX_ASK_BYTES, MAX_BACKGROUND_WORK, MAX_FAILURE_CHARS,
     MAX_FILE_ID_BYTES, MAX_STEP_DETAIL_CHARS, MAX_STEP_ID_BYTES, MAX_STEP_OUTPUT_CHARS,
     MAX_STEP_SUBJECT_CHARS, MAX_SUBAGENT_DOING_CHARS, MAX_SUBAGENT_TITLE_CHARS, MAX_SUBAGENTS,
     PERMISSION_DETAIL_CHARS, RecordedAgent, agent_tool_call, agent_tool_is_command,

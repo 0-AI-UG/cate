@@ -492,7 +492,7 @@ async fn natural_exit_reports_the_panel_code_and_removes_live_agent_activity() {
 }
 
 #[tokio::test]
-async fn each_native_provider_keeps_its_active_turn_running_after_terminal_return() {
+async fn terminal_return_answers_only_for_a_cli_that_does_not_report_its_answers() {
     use cate_model::AgentStatus::{AwaitingApproval, Running};
     timeout(Duration::from_secs(30), async {
         let cases = [
@@ -555,15 +555,9 @@ async fn each_native_provider_keeps_its_active_turn_running_after_terminal_retur
                 terminal::TerminalOutcome::Input { accepted: 1 }
             );
             wait_for_file(&run.workspace.join("approval-return-received")).await;
-            timeout(Duration::from_secs(2), async {
-                while run.status(provider).await != Running {
-                    sleep(Duration::from_millis(20)).await;
-                }
-            })
-            .await
-            .unwrap_or_else(|_| panic!("{provider:?}: Return did not publish Running"));
+            // One that reports its answers itself goes on once it says so.
             sleep(Duration::from_millis(150)).await;
-            assert_eq!(run.status(provider).await, Running, "{provider:?}");
+            assert_eq!(run.status(provider).await, before_return, "{provider:?}");
             run.retire().await;
         }
     })

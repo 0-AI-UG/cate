@@ -204,8 +204,11 @@ fn approval_evidence_parks_the_turn_until_an_ordered_response() {
     assert!(!activity.can_receive_prompt());
     activity.observe(request, AgentApprovalMode::Unknown);
     assert_eq!(activity.status(), AgentStatus::AwaitingApproval);
-    activity.input_submitted();
-    assert!(activity.is_running());
+    // Three requests wait, until the last one is answered.
+    for left in [2, 1, 0] {
+        activity.input_submitted();
+        assert_eq!(activity.is_running(), left == 0);
+    }
     codex(&mut activity, "Stop", "chat", Some("turn"));
     activity.input_submitted();
     assert!(activity.can_receive_prompt());
@@ -329,6 +332,7 @@ fn an_approval_wait_keeps_what_the_cli_asks_until_the_turn_resumes() {
         "session_id":"s","turn_id":"t","tool_name":"Bash"}),
     );
     assert_eq!(codex.permission(), Some("Bash"));
+    codex.input_submitted();
     let long = format!("printf one\nprintf {}", "x".repeat(200));
     observe(
         &mut codex,
@@ -410,4 +414,148 @@ fn an_ended_turn_stays_ready_for_prompts_whatever_comes_late() {
         AgentStatus::AwaitingApproval
     );
     assert_eq!(report("PostToolUse", child(tool)), AgentStatus::Idle);
+}
+
+/// Several commands asked for at once, as each CLI shows them.
+mod several_at_once {
+    use super::*;
+
+    fn ask(activity: &mut AgentActivity, provider: AgentProvider, name: &str) {
+        let payload = match provider {
+            AgentProvider::Codex => json!({"hook_event_name": "PermissionRequest",
+                "session_id": "s", "tool_name": "Bash", "tool_input": {"command": name}}),
+            _ => json!({"type": "permission.asked", "sessionID": "s", "requestID": name,
+                "permission": "bash", "metadata": {"command": name}}),
+        };
+        let event = normalize_agent_hook(provider, &payload).unwrap();
+        activity.observe(event, AgentApprovalMode::Manual);
+    }
+
+    fn allowed(activity: &mut AgentActivity, provider: AgentProvider, name: &str) {
+        let payload = match provider {
+            AgentProvider::Codex => json!({"hook_event_name": "PreToolUse", "session_id": "s",
+                "tool_use_id": name, "tool_name": "Bash", "tool_input": {"command": name}}),
+            _ => json!({"type": "permission.replied", "sessionID": "s", "requestID": name,
+                "reply": "once"}),
+        };
+        let event = normalize_agent_hook(provider, &payload).unwrap();
+        activity.observe(event, AgentApprovalMode::Manual);
+    }
+
+    fn shown(activity: &AgentActivity) -> Option<String> {
+        Some(activity.ask()?.content.request)
+    }
+
+    #[test]
+    fn are_asked_in_the_order_they_came_until_the_last_one_is_answered() {
+        let provider = AgentProvider::OpenCode;
+        let mut activity = AgentActivity::new(provider);
+        for name in ["a", "b", "c"] {
+            ask(&mut activity, provider, name);
+        }
+        for name in ["a", "b", "c"] {
+            assert_eq!(activity.status(), AgentStatus::AwaitingApproval);
+            assert_eq!(shown(&activity).as_deref(), Some(name));
+            // An Enter may only move on in a question; a hook says it.
+            activity.input_submitted();
+            assert_eq!(shown(&activity).as_deref(), Some(name));
+            allowed(&mut activity, provider, name);
+        }
+        assert_eq!(activity.status(), AgentStatus::Running);
+        assert_eq!(activity.ask(), None);
+    }
+
+    #[test]
+    fn are_left_to_the_terminal_where_the_cli_shows_them_in_any_order() {
+        let provider = AgentProvider::Codex;
+        let mut activity = AgentActivity::new(provider);
+        ask(&mut activity, provider, "a");
+        assert_eq!(shown(&activity).as_deref(), Some("a"));
+        ask(&mut activity, provider, "b");
+        ask(&mut activity, provider, "c");
+        assert_eq!(shown(&activity), None);
+        let waiting = Some("3 requests wait for your approval.");
+        assert_eq!(activity.permission(), waiting);
+        // An Enter answered one, and nothing says which.
+        activity.input_submitted();
+        let waiting = Some("2 requests wait for your approval.");
+        assert_eq!(activity.permission(), waiting);
+        activity.input_submitted();
+        assert_eq!(activity.permission(), None);
+        assert_eq!(activity.status(), AgentStatus::AwaitingApproval);
+        activity.input_submitted();
+        assert_eq!(activity.status(), AgentStatus::Running);
+    }
+
+    #[test]
+    fn an_answer_a_hook_tells_of_leaves_the_others_asked() {
+        let provider = AgentProvider::Codex;
+        let mut activity = AgentActivity::new(provider);
+        for name in ["a", "b", "c"] {
+            // Codex reports the call before it asks.
+            allowed(&mut activity, provider, name);
+            ask(&mut activity, provider, name);
+        }
+        activity.input_submitted();
+        // The one the Enter was for: nothing more is known to be answered.
+        allowed(&mut activity, provider, "b");
+        let waiting = Some("2 requests wait for your approval.");
+        assert_eq!(activity.permission(), waiting);
+        allowed(&mut activity, provider, "a");
+        assert_eq!(shown(&activity).as_deref(), Some("c"));
+        // What the person picks there is not known.
+        activity.typed();
+        assert_eq!(shown(&activity), None);
+        assert_eq!(activity.status(), AgentStatus::AwaitingApproval);
+    }
+}
+
+#[test]
+fn a_denied_permission_ends_the_turn_without_a_second_word() {
+    let mut activity = AgentActivity::new(AgentProvider::ClaudeCode);
+    let mut report = |payload: serde_json::Value| {
+        let event = normalize_agent_hook(AgentProvider::ClaudeCode, &payload).unwrap();
+        activity.observe(event, AgentApprovalMode::Unknown);
+        (activity.status(), activity.waiting_completion())
+    };
+    report(json!({"hook_event_name": "UserPromptSubmit", "session_id": "s"}));
+    let asked = report(json!({"hook_event_name": "Notification", "session_id": "s",
+        "notification_type": "permission_prompt", "message": "Run?"}));
+    assert_eq!(asked, (AgentStatus::AwaitingApproval, None));
+    let ended = report(json!({"hook_event_name": "Stop", "session_id": "s"}));
+    assert_eq!(ended, (AgentStatus::Idle, None));
+}
+
+#[test]
+fn a_question_after_the_turn_keeps_its_completion_for_when_it_is_answered() {
+    let mut activity = AgentActivity::new(AgentProvider::ClaudeCode);
+    let mut report = |payload: serde_json::Value| {
+        let event = normalize_agent_hook(AgentProvider::ClaudeCode, &payload).unwrap();
+        activity.observe(event, AgentApprovalMode::Unknown);
+        (activity.status(), activity.waiting_completion())
+    };
+    let stop = json!({"hook_event_name": "Stop", "session_id": "s",
+        "background_tasks": [{"id": "child", "type": "subagent", "status": "running"}]});
+    let tool = |name: &str| {
+        json!({"hook_event_name": name, "session_id": "s", "agent_id": "child",
+        "tool_name": "Bash", "tool_use_id": "a", "tool_input": {"command": "touch made"}})
+    };
+    report(json!({"hook_event_name": "UserPromptSubmit", "session_id": "s"}));
+    assert_eq!(report(stop), (AgentStatus::Idle, Some(1)));
+    report(tool("PermissionRequest"));
+    let asked = report(json!({"hook_event_name": "Notification", "session_id": "s",
+        "notification_type": "permission_prompt", "message": "Run?"}));
+    assert_eq!(asked, (AgentStatus::AwaitingApproval, None));
+    assert_eq!(report(tool("PostToolUse")), (AgentStatus::Idle, Some(1)));
+}
+
+#[test]
+fn only_a_compaction_the_person_asked_claude_for_keeps_it_busy() {
+    let compact = |trigger: &str| json!({"hook_event_name": "PreCompact", "trigger": trigger});
+    let read = |payload| {
+        normalize_agent_hook(AgentProvider::ClaudeCode, &payload).map(|event| event.compacting)
+    };
+    // Its own is often made ahead of time, and its end not said.
+    assert_eq!(read(compact("auto")), None);
+    assert_eq!(read(compact("manual")), Some(Some(true)));
 }

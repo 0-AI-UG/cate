@@ -40,6 +40,7 @@ impl Activity {
             .iter()
             .zip([AgentProvider::ClaudeCode, AgentProvider::Codex])
             .map(|(session, provider)| ActivityEntry {
+                background: false,
                 context_pending: false,
                 context_sent_at: None,
                 session: session.id.clone(),

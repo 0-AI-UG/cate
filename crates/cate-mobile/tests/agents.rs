@@ -408,3 +408,88 @@ fn a_file_for_a_prompt_needs_trust_and_one_sent_again_is_stored_once() {
         .count();
     assert_eq!(copies, 1);
 }
+
+/// Asks to run a command, and once it reads an answer at its prompt, which of
+/// two to take.
+const ASKING_AGENT: &str = r#"
+report <<'JSON'
+{"type":"session.created","sessionID":"ses_phone"}
+JSON
+report <<'JSON'
+{"type":"session.status","sessionID":"ses_phone","status":{"type":"busy"}}
+JSON
+report <<'JSON'
+{"type":"permission.asked","sessionID":"ses_phone","requestID":"per_1","permission":"bash","metadata":{"command":"npm test"}}
+JSON
+read -r key
+printf '%s' "$key" > allowed
+report <<'JSON'
+{"type":"permission.replied","sessionID":"ses_phone","requestID":"per_1","reply":"once"}
+JSON
+report <<'JSON'
+{"type":"question.asked","sessionID":"ses_phone","requestID":"que_1","questions":[{"question":"Which one?","options":[{"label":"Red"},{"label":"Blue"}]}]}
+JSON
+while [ ! -f retire ]; do /bin/sleep 0.02; done
+"#;
+
+#[test]
+fn what_an_agent_asks_is_answered_from_its_chat() {
+    let service = Service::start();
+    let mut computer = Computer::with_agent(&service, ASKING_AGENT);
+    let added = computer.add("app");
+    let folder = computer.root().join("app");
+    let mut phone = paired(&computer);
+    phone.until("the workspace", |phone| !workspace(phone).is_null());
+    let id = workspace(&phone)["id"].as_str().unwrap().to_owned();
+    phone
+        .call("workspaces.open", json!({ "workspaceId": id }))
+        .unwrap();
+    phone.until("the question of trust", |phone| {
+        !phone.state["trustPrompt"].is_null()
+    });
+    phone
+        .call("workspaces.answerTrust", json!({ "trusted": true }))
+        .unwrap();
+    let mut desk = Desk::join(computer.socket(), &added);
+    let panel = desk.terminal("agent", "Terminal 1");
+    desk.launch_agent(&panel);
+    phone.until("the agent", |phone| !agent(phone).is_null());
+    phone
+        .call(
+            "agents.watch",
+            json!({ "viewId": "chat", "workspaceId": id, "panelId": "agent" }),
+        )
+        .unwrap();
+    let ask = |phone: &Phone| {
+        let chat = phone.views.iter().rev().find(|(view, _)| view == "chat");
+        chat.map_or(Value::Null, |(_, chat)| chat["ask"].clone())
+    };
+    let answer = |phone: &mut Phone, ask: &Value, answer: Value| {
+        phone
+            .call(
+                "agents.answer",
+                json!({ "workspaceId": id, "panelId": "agent", "askId": ask["id"], "answer": answer }),
+            )
+            .unwrap()
+    };
+
+    phone.until("the permission", |phone| {
+        ask(phone)["request"] == "npm test"
+    });
+    let permission = ask(&phone);
+    assert_eq!(
+        answer(&mut phone, &permission, json!("allow")),
+        json!({ "ok": true })
+    );
+    assert_eq!(fs::read_to_string(folder.join("allowed")).unwrap(), "");
+
+    // Which of two is picked in the terminal, and an answer never goes to a
+    // later question.
+    phone.until("the question", |phone| {
+        phone.views.iter().rev().any(|(view, chat)| {
+            view == "chat" && chat["now"]["text"] == "Which one?" && chat["ask"].is_null()
+        })
+    });
+    assert_eq!(answer(&mut phone, &permission, json!("allow"))["ok"], false);
+    step(&folder, "retire");
+}

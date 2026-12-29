@@ -3,7 +3,8 @@
 // draws the PTY's grid whole, with the font fitted to the screen, and pinching
 // zooms in. It says which grid fits this screen; while another screen holds the
 // PTY at another, a cover takes the panel, shows its screen small and takes it
-// here. What the program wrote last
+// here. Until the size is known nothing of the terminal shows, and a wait
+// that takes longer shows a spinner, as on the desktop. What the program wrote last
 // rests above the keys (TerminalInputBar), which float on the terminal's own
 // background: text on its way past them, or up under the header, fades out
 // first (TerminalFades).
@@ -21,9 +22,31 @@ struct TerminalPanelView: View {
     @State private var controller = TerminalController()
 
     var body: some View {
-        TerminalSurface(workspaceId: workspaceId, panelId: panel.id, controller: controller)
-            .overlay { if let holder = controller.heldBy { TerminalHeld(holder: holder, doing: doing, controller: controller) } }
+        Content(workspaceId: workspaceId, panelId: panel.id, doing: doing, controller: controller)
             .panelTitle(panel.title)
+    }
+
+    /// The terminal, or the cover while another screen holds it.
+    struct Content: View {
+        let workspaceId: String
+        let panelId: String
+        let doing: String?
+        let controller: TerminalController
+        var host: (any TerminalHost)?
+
+        var body: some View {
+            TerminalSurface(workspaceId: workspaceId, panelId: panelId, controller: controller, host: host)
+                .overlay {
+                    ZStack {
+                        if let holder = controller.heldBy {
+                            // Gone at once: the terminal goes back with it.
+                            TerminalHeld(holder: holder, doing: doing, controller: controller)
+                                .transition(.asymmetric(insertion: .opacity, removal: .identity))
+                        }
+                    }
+                    .animation(.easeOut(duration: 0.2), value: controller.heldBy)
+                }
+        }
     }
 
     /// What the panel's agent is doing, while one runs.
@@ -145,20 +168,44 @@ struct TerminalSurface: View {
                 .overlay { TerminalFades(header: proxy.safeAreaInsets.top, keys: proxy.safeAreaInsets.bottom, more: controller.more) }
                 .ignoresSafeArea(edges: .vertical)
         }
+        .overlay {
+            ZStack {
+                if !controller.settled { TerminalWaiting(starting: controller.starting).transition(.opacity) }
+            }
+            .animation(.easeOut(duration: 0.15), value: controller.settled)
+            .allowsHitTesting(false)
+        }
         .overlay(alignment: .top) {
-            if let message = controller.message {
-                HStack(spacing: 8) {
-                    if controller.starting { ProgressView() }
-                    Text(message)
-                }
-                .font(.callout)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(.regularMaterial, in: Capsule())
-                .padding(.top, 8)
+            if let message = controller.message, !controller.starting {
+                Text(message)
+                    .font(.callout)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(.regularMaterial, in: Capsule())
+                    .padding(.top, 8)
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { TerminalInputBar(controller: controller) }
+    }
+}
+
+/// While the terminal has no size yet: a short wait shows nothing, which would
+/// only flash.
+private struct TerminalWaiting: View {
+    let starting: Bool
+    @State private var slow = false
+
+    var body: some View {
+        VStack(spacing: 10) {
+            ProgressView()
+            if starting { Text("Starting terminal").font(.footnote).foregroundStyle(.secondary) }
+        }
+        .opacity(slow ? 1 : 0)
+        .accessibilityHidden(!slow)
+        .task {
+            guard (try? await Task.sleep(for: .milliseconds(250))) != nil else { return }
+            withAnimation(.easeOut(duration: 0.2)) { slow = true }
+        }
     }
 }
 
@@ -167,7 +214,7 @@ struct TerminalSurface: View {
 private struct TerminalFades: View {
     @Environment(\.palette) private var palette
     /// How far above the keys' own margin the text rests.
-    static let gap: CGFloat = 12
+    static let gap: CGFloat = 4
     /// It ends inside that margin, before the first key.
     private static let margin: CGFloat = 8
     /// How far it reaches over the text where there is more.
@@ -221,6 +268,8 @@ final class TerminalController {
     fileprivate(set) var message: String?
     /// The PTY is still starting.
     fileprivate(set) var starting = false
+    /// The terminal has its size: before, nothing of it shows.
+    fileprivate(set) var settled = false
     /// The keyboard is up.
     fileprivate(set) var typing = false
     /// The device whose size the PTY has, while it is not this screen's.
@@ -380,6 +429,9 @@ private struct TerminalScreen: UIViewRepresentable {
                 controller?.heldBy = by
                 // Nothing to type while another screen's size is shown.
                 if by != nil { _ = viewport.terminal.resignFirstResponder() }
+            case .settled(let settled):
+                controller?.settled = settled
+                viewport.setSettled(settled)
             case .reset:
                 // RIS, as xterm's reset: the serialized screen follows.
                 viewport.terminal.feed(text: "\u{1b}c")
@@ -436,6 +488,9 @@ final class TerminalViewport: UIScrollView, UIScrollViewDelegate {
     private(set) var header: CGFloat = 0
     /// Between the two, where text rests.
     private var open: CGFloat { bounds.height - header - covered }
+    /// Where the grid begins: under the header, or lower when it leaves space,
+    /// so that it always ends right above the keys.
+    private var top: CGFloat { header + max(0, open - contentSize.height) }
     var onMore: ((TerminalMore) -> Void)?
     private var more = TerminalMore()
     private var grid: Grid?
@@ -454,18 +509,32 @@ final class TerminalViewport: UIScrollView, UIScrollViewDelegate {
     var onScreenGrid: ((Grid) -> Void)?
     /// The person looks at the terminal, or no longer does.
     var onLooking: ((Bool) -> Void)?
-    /// Only a terminal the person looks at takes this screen.
-    var onScreen = false {
-        didSet {
-            guard onScreen != oldValue else { return }
-            onLooking?(onScreen)
-            askedWidth = 0
-            if onScreen { setNeedsLayout() }
-        }
+    /// The panel is the one its screen shows.
+    var onScreen = false { didSet { look() } }
+    /// Only a terminal the person looks at takes this screen: not one kept
+    /// behind another panel, nor one under a chat pushed over it, which leaves
+    /// the window but stays open.
+    private var looking = false
+    private func look() {
+        guard looking != (onScreen && window != nil) else { return }
+        looking.toggle()
+        onLooking?(looking)
+        askedFor = .zero
+        if looking { setNeedsLayout() }
     }
-    /// The width this screen's grid was last asked for; the keyboard coming
-    /// and going asks for nothing.
-    private var askedWidth: CGFloat = 0
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        look()
+    }
+
+    /// The space this screen's grid was last asked for: again at another width,
+    /// or once a row more fits (opening passes through smaller ones). The
+    /// keyboard coming and going asks for nothing.
+    private var askedFor = CGSize.zero
+    /// Nothing shows until the first answer: it is asked for sooner than after
+    /// a turn, which passes through more sizes.
+    private var asked = false
     private var asking: DispatchWorkItem?
     init() {
         super.init(frame: .zero)
@@ -486,6 +555,7 @@ final class TerminalViewport: UIScrollView, UIScrollViewDelegate {
         terminal.inputAccessoryView = nil
         terminal.inputView = nil
         terminal.accessibilityIdentifier = "terminal"
+        terminal.alpha = 0
         addSubview(terminal)
         terminal.onScroll = { [weak self] in self?.reportMore() }
         let touch = TerminalTouch(viewport: self, terminal: terminal)
@@ -524,6 +594,17 @@ final class TerminalViewport: UIScrollView, UIScrollViewDelegate {
         return SwiftTerm.Color(red: channel(red), green: channel(green), blue: channel(blue))
     }
 
+    /// Fades the terminal in once it is laid out as it stays; gone at once
+    /// when it no longer is.
+    func setSettled(_ settled: Bool) {
+        guard settled else {
+            terminal.layer.removeAllAnimations()
+            terminal.alpha = 0
+            return
+        }
+        UIView.animate(withDuration: 0.15, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) { self.terminal.alpha = 1 }
+    }
+
     /// Takes the PTY's grid at once: output after it is drawn on it.
     func setGrid(_ next: Grid) {
         guard next.cols > 0, next.rows > 0, next != grid else { return }
@@ -545,21 +626,23 @@ final class TerminalViewport: UIScrollView, UIScrollViewDelegate {
 
     /// Once the screen has settled after opening or turning.
     private func askForScreenGrid() {
-        guard onScreen, bounds.width > 0, bounds.width != askedWidth else { return }
+        let row = terminal.cellSize.height * Self.readingFont / terminal.font.pointSize
+        guard looking, bounds.width > 0, bounds.width != askedFor.width || basis.height >= askedFor.height + row else { return }
         asking?.cancel()
         let work = DispatchWorkItem { [weak self] in
-            guard let self, onScreen, basis.height > 0 else { return }
+            guard let self, looking, basis.height > 0 else { return }
             let cell = terminal.cellSize
             let scale = Self.readingFont / terminal.font.pointSize
             guard cell.width > 0, cell.height > 0 else { return }
-            askedWidth = bounds.width
+            askedFor = basis
+            asked = true
             onScreenGrid?(Grid(
                 cols: max(1, Int(basis.width / (cell.width * scale))),
                 rows: max(1, Int(basis.height / (cell.height * scale)))
             ))
         }
         asking = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + (asked ? 0.4 : 0.12), execute: work)
     }
 
     /// The header covers `header` of the upper edge, and the keys or the
@@ -567,14 +650,14 @@ final class TerminalViewport: UIScrollView, UIScrollViewDelegate {
     /// stays in view above them, and the grid comes back down with them.
     func cover(_ height: CGFloat, header: CGFloat) {
         guard height != covered || header != self.header else { return }
-        let fromTop = contentOffset.y + self.header
+        let fromTop = contentOffset.y + top
         covered = height
         self.header = header
         verticalScrollIndicatorInsets = UIEdgeInsets(top: header, left: 0, bottom: height, right: 0)
-        contentOffset.y = fromTop - header
+        contentOffset.y = fromTop - top
         arrange()
         rest()
-        let end = max(0, contentSize.height - open) - header
+        let end = max(0, contentSize.height - open) - top
         if contentOffset.y > end { contentOffset.y = end }
         layoutIfNeeded()
     }
@@ -641,7 +724,7 @@ final class TerminalViewport: UIScrollView, UIScrollViewDelegate {
     /// At the fitted scale, reserve one-finger swipes for terminal scrolling.
     private func arrange() {
         let left = max(0, (bounds.width - contentSize.width) / 2)
-        let inset = UIEdgeInsets(top: header, left: left, bottom: covered, right: 0)
+        let inset = UIEdgeInsets(top: top, left: left, bottom: covered, right: 0)
         if contentInset != inset { contentInset = inset }
         let scrollsTerminal = zoomScale <= minimumZoomScale + 0.001
         terminal.isScrollEnabled = scrollsTerminal
@@ -670,14 +753,14 @@ final class TerminalViewport: UIScrollView, UIScrollViewDelegate {
         let last = (0..<screen.rows).last { (screen.getLine(row: $0)?.getTrimmedLength() ?? 0) > 0 } ?? 0
         let cell = terminal.cellSize.height
         let below = CGFloat(max(last, cursor) + 1) * cell - open
-        let y = min(max(0, below), max(0, CGFloat(cursor - 1) * cell)) - header
+        let y = min(max(0, below), max(0, CGFloat(cursor - 1) * cell)) - top
         if abs(contentOffset.y - y) > 0.5 { contentOffset.y = y }
     }
 
     /// Text goes on above or below: the grid's own rows, or the scrollback,
     /// which moves inside the grid.
     private func reportMore() {
-        let past = contentOffset.y + header
+        let past = contentOffset.y + top
         let next = TerminalMore(
             above: past > 1 || terminal.contentOffset.y > 1,
             below: contentSize.height - past - open > 1 || terminal.contentSize.height - terminal.bounds.height - terminal.contentOffset.y > 1

@@ -1,6 +1,6 @@
 use super::{
-    AgentBackgroundKind, AgentBackgroundWork, AgentHookEvent, AgentHookKind, AgentProvider,
-    MAX_BACKGROUND_WORK, MAX_SUBAGENT_TITLE_CHARS,
+    AgentAsk, AgentAskContent, AgentAskSource, AgentBackgroundKind, AgentBackgroundWork,
+    AgentHookEvent, AgentHookKind, AgentProvider, MAX_BACKGROUND_WORK, MAX_SUBAGENT_TITLE_CHARS,
     steps::{one_line, relative_subject, tool_name, tool_request, tool_subject},
     tool_uses::ended_tasks,
 };
@@ -128,9 +128,17 @@ pub struct AgentActivity {
     retired_session_id: Option<String>,
     active_turn: Option<String>,
     retired_turn: Option<String>,
-    permission_check: bool,
-    /// What the pending approval asks to do, when the CLI said.
-    permission: Option<String>,
+    /// What is asked and not answered, the one on the screen first.
+    asks: Vec<OpenAsk>,
+    /// How many of `asks` were answered, not known which.
+    asks_given: usize,
+    /// What is asked now, as a notification says it.
+    asked_text: Option<String>,
+    /// The CLI's config sends its permission checks to a person.
+    manual: bool,
+    next_ask: u64,
+    /// The runtime's clock in milliseconds, as it last told it.
+    now: u64,
     completed_turns: u64,
     /// The running calls, oldest first, by the CLI's id.
     tools: Vec<Tool>,
@@ -152,13 +160,13 @@ pub struct AgentActivity {
     started_turns: u64,
     waiting_after_completion: bool,
     session_fence: Option<SessionFence>,
-    /// What an agent this one started asks the person.
-    asked: Option<Asked>,
 }
 
 struct Tool {
     id: String,
     name: String,
+    /// What it would ask to be allowed.
+    request: Option<String>,
     subject: Option<String>,
     description: Option<String>,
 }
@@ -173,12 +181,41 @@ struct Background {
     started_at: String,
 }
 
-/// A question of a sub-agent. It neither makes the turn run nor ends it.
-struct Asked {
-    by: String,
-    /// A person answers it: confirmed, or a check of a CLI that says so.
-    waits: bool,
-    detail: Option<String>,
+/// Something the agent, or one it started, asks and nobody answered yet.
+struct OpenAsk {
+    id: u64,
+    /// The CLI's own id of it.
+    key: Option<String>,
+    /// The tool call that asks, when it started already.
+    call: Option<String>,
+    text: Option<String>,
+    /// What a client can answer.
+    content: Option<AgentAskContent>,
+    /// A person answers it for sure, not only maybe.
+    confirmed: bool,
+    /// A hook reports its answer.
+    reported: bool,
+    /// The agent this one started that asks. Its question neither makes the
+    /// turn run nor ends it.
+    by: Option<String>,
+    /// When its turn came to be on the screen.
+    since: Option<u64>,
+    /// The person typed since it opened: what is picked there is not known.
+    touched: bool,
+}
+
+/// What an event that the turn runs on says about `ask`.
+fn settles(event: &AgentHookEvent<'_>, ask: &OpenAsk) -> bool {
+    if event.ask_id.is_some() {
+        return ask.key.as_deref() == event.ask_id;
+    }
+    let Some(tool) = event.tool else { return true };
+    // Another call may start or end beside the one that asks.
+    if let Some(call) = &ask.call {
+        let one_by_one = event.provider.definition().asks_at_once.is_none();
+        return call == tool.id || (!tool.done && one_by_one);
+    }
+    !tool.done || !ask.reported
 }
 
 impl AgentActivity {
@@ -190,8 +227,12 @@ impl AgentActivity {
             retired_session_id: None,
             active_turn: None,
             retired_turn: None,
-            permission_check: false,
-            permission: None,
+            asks: Vec::new(),
+            asks_given: 0,
+            asked_text: None,
+            manual: false,
+            next_ask: 0,
+            now: 0,
             completed_turns: 0,
             tools: Vec::new(),
             background: Vec::new(),
@@ -204,8 +245,20 @@ impl AgentActivity {
             started_turns: 0,
             waiting_after_completion: false,
             session_fence: None,
-            asked: None,
         }
+    }
+
+    /// Numbers what it asks from `first` on, so that an answer meant for an
+    /// earlier agent in the same terminal never fits.
+    pub fn numbering_asks_from(mut self, first: u64) -> Self {
+        self.next_ask = first;
+        self
+    }
+
+    /// The runtime's clock in milliseconds. Told ahead of every hook and
+    /// input: how long something is asked counts by it.
+    pub fn set_now(&mut self, now: u64) {
+        self.now = self.now.max(now);
     }
 
     pub fn provider(&self) -> AgentProvider {
@@ -214,12 +267,8 @@ impl AgentActivity {
 
     pub fn status(&self) -> AgentStatus {
         match self.status {
-            status
-                if status != AgentStatus::Exited
-                    && self.asked.as_ref().is_some_and(|asked| asked.waits) =>
-            {
-                AgentStatus::AwaitingApproval
-            }
+            AgentStatus::Exited => AgentStatus::Exited,
+            _ if self.waits() => AgentStatus::AwaitingApproval,
             AgentStatus::Unknown | AgentStatus::Idle if self.compacting => AgentStatus::Running,
             status => status,
         }
@@ -296,20 +345,61 @@ impl AgentActivity {
             .retain(|work| work.call.as_deref() != Some(call));
     }
 
+    /// The commands it left running were killed without a word.
+    pub fn commands_killed(&mut self) {
+        self.background.retain(|work| work.agent);
+    }
+
     /// The completion sequence while the agent is waiting after that turn.
     pub fn waiting_completion(&self) -> Option<u64> {
-        self.waiting_after_completion
+        (self.waiting_after_completion && self.status() == AgentStatus::Idle)
             .then_some(self.completed_turns)
     }
 
     /// What the agent awaiting approval asks to do (legacy `permissionBody`),
     /// at most `PERMISSION_DETAIL_CHARS` characters.
     pub fn permission(&self) -> Option<&str> {
-        if self.status == AgentStatus::AwaitingApproval {
-            return self.permission.as_deref();
+        self.asked_text.as_deref().filter(|_| self.waits())
+    }
+
+    /// What the agent asks now that a client can answer for the person; none
+    /// when nothing is asked or only the terminal can.
+    pub fn ask(&self) -> Option<AgentAsk> {
+        let open = self.answerable()?;
+        Some(AgentAsk {
+            id: open.id,
+            content: open.content.clone()?,
+        })
+    }
+
+    fn answerable(&self) -> Option<&OpenAsk> {
+        let open = self.asks.first().filter(|_| self.waits())?;
+        (open.by.is_none() && !open.touched && !self.unclear() && open.content.is_some())
+            .then_some(open)
+    }
+
+    /// Changes whenever what a client offers to answer does.
+    pub fn ask_state(&self) -> (Option<u64>, usize, usize) {
+        let open = self.answerable().map(|open| open.id);
+        (open, self.asks.len(), self.asks_given)
+    }
+
+    /// The id of what waits for an answer now, whoever can give it.
+    pub fn open_ask(&self) -> Option<u64> {
+        self.asks.first().filter(|_| self.waits()).map(|ask| ask.id)
+    }
+
+    /// For how many milliseconds what is asked had to get to the screen.
+    pub fn asked_for(&self) -> u64 {
+        let since = self.asks.first().and_then(|ask| ask.since);
+        self.now.saturating_sub(since.unwrap_or(self.now))
+    }
+
+    /// The person typed into the terminal.
+    pub fn typed(&mut self) {
+        if let Some(open) = self.asks.first_mut() {
+            open.touched = true;
         }
-        let asked = self.asked.as_ref().filter(|asked| asked.waits)?;
-        asked.detail.as_deref()
     }
 
     /// Which turn of this process the agent is in or ended last, from 1.
@@ -409,9 +499,9 @@ impl AgentActivity {
             } else if let Some(discarded) = self.active_turn.take() {
                 self.retired_turn = Some(discarded);
             }
-            self.clear_turn();
+            self.active_turn = None;
+            self.now_asks(Vec::new());
             self.clear_work();
-            self.asked = None;
             self.forget_background();
             self.status = Status::Idle;
         }
@@ -419,26 +509,16 @@ impl AgentActivity {
             self.session_id = event.session_id.map(str::to_owned);
         }
 
-        // What a sub-agent says, and the CLI confirming its question, are
-        // no turn edges.
+        // What a sub-agent says is no turn edge.
         if let Some(child) = event.subagent {
             self.note_subagent(event, child, approvals);
-            return Some(different_session || event.conversation_reset);
-        }
-        if event.kind == Hook::PermissionWait
-            && let Some(asked) = &mut self.asked
-        {
-            asked.waits = true;
-            if asked.detail.is_none() {
-                asked.detail = event
-                    .permission
-                    .map(|text| shown(text, PERMISSION_DETAIL_CHARS));
-            }
             return Some(different_session || event.conversation_reset);
         }
         if event.kind != Hook::SessionStart
             && !event.conversation_reset
             && !self.accepts_turn(event)
+            // The CLI confirms the question of an agent that works on.
+            && !(event.kind == Hook::PermissionWait && self.asked_by().is_some())
         {
             return None;
         }
@@ -484,7 +564,7 @@ impl AgentActivity {
                 if event.kind == Hook::SessionEnd {
                     self.waiting_after_completion = false;
                     self.clear_work();
-                    self.asked = None;
+                    self.now_asks(Vec::new());
                     self.forget_background();
                     if exact_session_end {
                         self.session_fence = Some(if event.conversation_reset {
@@ -496,7 +576,11 @@ impl AgentActivity {
                 } else {
                     // An interrupt and a compaction are silent: no work of
                     // the agent's finished.
-                    let silent = event.silent || self.interrupted || self.only_compacts;
+                    // So is a denied permission, which already asked for
+                    // the person.
+                    let denied = self.waits() && self.asked_by().is_none();
+                    let silent = event.silent || self.interrupted || self.only_compacts || denied;
+                    self.settle(|ask| ask.by.is_none());
                     self.tools.clear();
                     self.compacting = false;
                     self.only_compacts = false;
@@ -524,7 +608,6 @@ impl AgentActivity {
                 {
                     self.retired_turn = Some(ended);
                 }
-                self.clear_turn();
                 self.status = Status::Idle;
             }
             Hook::TurnStart => {
@@ -537,65 +620,77 @@ impl AgentActivity {
                     }
                     self.active_turn = event.turn_id.map(str::to_owned);
                     self.started_turns = self.started_turns.saturating_add(1);
-                    self.resume();
+                    self.status = Status::Running;
+                    self.settle(|ask| ask.by.is_none());
                 }
             }
             Hook::TurnResume => {
                 self.adopt_turn(event.turn_id);
-                self.resume();
+                self.status = Status::Running;
+                self.settle(|ask| ask.by.is_none() && settles(&event, ask));
             }
             Hook::PermissionCheck => {
                 self.adopt_turn(event.turn_id);
-                self.asked = None;
-                self.permission_check = true;
-                // A question already asked in its own words stays.
-                let asked = self.status == Status::AwaitingApproval
-                    && event.request.is_some_and(|(tool, _)| {
-                        matches!(
-                            tool,
-                            "AskUserQuestion" | "ExitPlanMode" | "request_user_input"
-                        )
-                    });
-                if !asked {
-                    self.note_permission(event);
-                }
-                if self.status != Status::AwaitingApproval {
-                    self.status = if self.provider == AgentProvider::Codex
-                        && approvals == AgentApprovalMode::Manual
-                    {
-                        Status::AwaitingApproval
-                    } else {
-                        Status::Running
-                    };
+                self.status = Status::Running;
+                self.note_approvals(approvals);
+                // Never less than a wait a person was confirmed to be asked
+                // for, unless the CLI asks several at once.
+                let confirmed = (self.asks.iter()).any(|ask| ask.by.is_none() && ask.confirmed);
+                if !confirmed || self.provider.definition().asks_at_once.is_some() {
+                    self.open(&event, None);
                 }
             }
             Hook::PermissionWait => {
-                self.adopt_turn(event.turn_id);
-                // It may confirm a check, which said what for in the words of
-                // the call; a repeated wait keeps what was said first.
-                let said = self.permission.is_some()
-                    && (self.permission_check || self.status == Status::AwaitingApproval);
-                if !said {
-                    self.note_permission(event);
+                if self.asked_by().is_none() {
+                    self.adopt_turn(event.turn_id);
+                    self.status = Status::Running;
                 }
-                self.status = Status::AwaitingApproval;
+                // With nothing of its own to ask it confirms what is asked
+                // already, which said what for in the words of the call.
+                let confirms = event.tool.is_none()
+                    && event.ask.is_none()
+                    && event.ask_id.is_none()
+                    && !event.answer_reported;
+                match self.asks.first_mut().filter(|_| confirms) {
+                    Some(open) => {
+                        open.confirmed = true;
+                        if open.text.is_none() {
+                            open.text = event.permission.map(str::to_owned);
+                        }
+                        self.note_asked();
+                    }
+                    None => self.open(&event, None),
+                }
             }
         }
-        if self.in_turn() {
+        if self.turn_active() {
             self.waiting_after_completion = false;
         }
         Some(different_session || event.conversation_reset)
     }
 
-    /// An ordered PTY submission can resume a turn with pending approval.
+    /// An ordered PTY submission answers what is asked, unless a hook tells of
+    /// the answer or whose question it was is not known.
     pub fn input_submitted(&mut self) {
-        if self.permission_check || self.status == AgentStatus::AwaitingApproval {
-            self.resume();
+        let Some(first) = self.asks.first() else {
+            return;
+        };
+        let unclear = self.unclear();
+        if first.reported || unclear && !self.any_order() {
+            return;
         }
         // The answer to a sub-agent's question leaves the turn as it was.
-        if self.asked.as_ref().is_some_and(|asked| asked.waits) {
-            self.asked = None;
+        if first.by.is_none() {
+            self.status = AgentStatus::Running;
         }
+        if unclear {
+            self.asks_given += 1;
+            let asks = std::mem::take(&mut self.asks);
+            self.now_asks(asks);
+            return;
+        }
+        let first = first.id;
+        self.settle(|ask| ask.id == first);
     }
 
     /// Esc or Ctrl-C alone ends a compaction no hook ends; a turn's interrupt
@@ -609,14 +704,14 @@ impl AgentActivity {
     }
 
     pub fn process_exited(&mut self) {
-        self.clear_turn();
+        self.active_turn = None;
+        self.now_asks(Vec::new());
         self.clear_work();
         self.session_id = None;
         self.retired_session_id = None;
         self.retired_turn = None;
         self.waiting_after_completion = false;
         self.session_fence = None;
-        self.asked = None;
         self.forget_background();
         self.status = AgentStatus::Exited;
     }
@@ -659,28 +754,13 @@ impl AgentActivity {
             }
         }
         if event.kind == AgentHookKind::PermissionCheck {
-            // One question at a time is on the screen.
-            if self.asked.is_none()
-                && !self.permission_check
-                && self.status != AgentStatus::AwaitingApproval
-            {
-                self.asked = Some(Asked {
-                    by: child.id.to_owned(),
-                    waits: self.provider == AgentProvider::Codex
-                        && approvals == AgentApprovalMode::Manual,
-                    detail: event
-                        .request
-                        .and_then(|(tool, input)| tool_request(tool, input))
-                        .map(|text| shown(&text, PERMISSION_DETAIL_CHARS)),
-                });
-            }
-        } else if self
-            .asked
-            .as_ref()
-            .is_some_and(|asked| asked.by == child.id)
-        {
+            self.note_approvals(approvals);
+            self.open(&event, Some(child.id));
+        } else {
             // It goes on, or ended: its question was answered.
-            self.asked = None;
+            self.settle(|ask| {
+                ask.by.as_deref() == Some(child.id) && (child.done || settles(&event, ask))
+            });
         }
     }
 
@@ -716,6 +796,7 @@ impl AgentActivity {
         let tool = Tool {
             id: call.id.to_owned(),
             name: tool_name(call.name),
+            request: tool_request(call.name, call.input),
             subject: tool_subject(call.input),
             description: call.input["description"]
                 .as_str()
@@ -785,13 +866,7 @@ impl AgentActivity {
                 });
             }
         }
-        if self
-            .asked
-            .as_ref()
-            .is_some_and(|asked| !agents.contains(&asked.by))
-        {
-            self.asked = None;
-        }
+        self.settle(|ask| ask.by.as_ref().is_some_and(|by| !agents.contains(by)));
         self.working_agents = Some(agents);
     }
 
@@ -799,6 +874,16 @@ impl AgentActivity {
         if self.active_turn.is_none() {
             self.active_turn = turn.map(str::to_owned);
         }
+    }
+
+    /// Its own turn runs, or asks: not a question of an agent it started.
+    pub fn turn_runs(&self) -> bool {
+        self.turn_active()
+    }
+
+    /// The turns begun and completed so far: another pair, another end.
+    pub fn turns(&self) -> (u64, u64) {
+        (self.started_turns, self.completed_turns)
     }
 
     /// At work or asking, a compaction between turns included.
@@ -810,10 +895,7 @@ impl AgentActivity {
     }
 
     fn turn_active(&self) -> bool {
-        matches!(
-            self.status,
-            AgentStatus::Running | AgentStatus::AwaitingApproval
-        )
+        self.status == AgentStatus::Running
     }
 
     /// What a turn did and how it ended, forgotten as the next one starts.
@@ -828,6 +910,10 @@ impl AgentActivity {
     fn note_work(&mut self, event: AgentHookEvent<'_>) {
         if let Some(call) = event.tool {
             self.only_compacts = false;
+            // It works on after what looked like the end.
+            if !call.done && self.turn_active() {
+                self.interrupted = false;
+            }
             self.note_tool(call, event.at);
         }
         if event.commands_run_on {
@@ -887,28 +973,122 @@ impl AgentActivity {
         self.interrupted |= event.interrupted;
     }
 
-    fn clear_turn(&mut self) {
-        self.active_turn = None;
-        self.permission_check = false;
-        self.permission = None;
-    }
-
-    fn resume(&mut self) {
-        self.status = AgentStatus::Running;
-        self.permission_check = false;
-        self.permission = None;
-    }
-
-    /// What a permission check or wait asks, in the CLI's words or the
-    /// call's.
-    fn note_permission(&mut self, event: AgentHookEvent<'_>) {
-        let text = event.permission.map(str::to_owned).or_else(|| {
-            event
-                .request
-                .and_then(|(tool, input)| tool_request(tool, input))
-        });
-        if let Some(text) = text {
-            self.permission = Some(shown(&text, PERMISSION_DETAIL_CHARS));
+    fn note_approvals(&mut self, approvals: AgentApprovalMode) {
+        if approvals != AgentApprovalMode::Unknown {
+            self.manual =
+                self.provider == AgentProvider::Codex && approvals == AgentApprovalMode::Manual;
         }
+    }
+
+    /// A person answers what is asked: confirmed, or a check of a CLI whose
+    /// config says so.
+    fn waits(&self) -> bool {
+        self.asks
+            .first()
+            .is_some_and(|ask| ask.confirmed || self.manual)
+    }
+
+    /// The agent this one started that asks, when it is not the turn.
+    fn asked_by(&self) -> Option<&str> {
+        self.asks.first()?.by.as_deref()
+    }
+
+    fn any_order(&self) -> bool {
+        self.provider.definition().asks_at_once == Some(super::AsksAtOnce::AnyOrder)
+    }
+
+    /// Which one is on the screen is not known: the CLI does not say in what
+    /// order it shows several, or whose question it shows when different
+    /// agents ask.
+    fn unclear(&self) -> bool {
+        self.asks.len() > 1
+            && (self.any_order() || self.asks.iter().any(|ask| ask.by != self.asks[0].by))
+    }
+
+    /// What is asked from now on, the one on the screen first.
+    fn now_asks(&mut self, asks: Vec<OpenAsk>) {
+        self.asks = asks;
+        if self.asks_given >= self.asks.len() {
+            self.asks.clear();
+            self.asks_given = 0;
+        }
+        let now = self.now;
+        if let Some(first) = self.asks.first_mut() {
+            first.since.get_or_insert(now);
+        }
+        self.note_asked();
+    }
+
+    fn note_asked(&mut self) {
+        self.asked_text = if self.unclear() {
+            let open = self.asks.len() - self.asks_given;
+            (open > 1).then(|| format!("{open} requests wait for your approval."))
+        } else {
+            let text = self.asks.first().and_then(|ask| ask.text.as_deref());
+            text.map(|text| shown(text, PERMISSION_DETAIL_CHARS))
+        };
+    }
+
+    /// Those `over` says are answered go; the next one is asked.
+    fn settle(&mut self, over: impl Fn(&OpenAsk) -> bool) {
+        let mut left = std::mem::take(&mut self.asks);
+        let before = left.len();
+        left.retain(|ask| !over(ask));
+        self.asks_given = self.asks_given.saturating_sub(before - left.len());
+        self.now_asks(left);
+    }
+
+    /// Something is asked, `by` an agent this one started. Beside what the same
+    /// agent asks already only when the CLI asks several at once: any other
+    /// asks again, or the last answer was not seen.
+    fn open(&mut self, event: &AgentHookEvent<'_>, by: Option<&str>) {
+        let at_once = self.provider.definition().asks_at_once.is_some();
+        let mut asks = std::mem::take(&mut self.asks);
+        asks.retain(|ask| ask.by.as_deref() != by || at_once);
+        let again = event
+            .ask_id
+            .is_some_and(|id| asks.iter().any(|ask| ask.key.as_deref() == Some(id)));
+        if again || asks.len() == MAX_RUNNING_TOOLS {
+            self.now_asks(asks);
+            return;
+        }
+        let content = event.ask.and_then(AgentAskSource::content);
+        // A prompt of Pi's names only its title; what it asks says more.
+        let text = match (&content, event.ask) {
+            (Some(content), Some(AgentAskSource::Prompt { .. })) => Some(content.request.clone()),
+            _ => event.permission.map(str::to_owned).or_else(|| {
+                event
+                    .request
+                    .and_then(|(tool, input)| tool_request(tool, input))
+            }),
+        };
+        let call = event
+            .ask_call
+            .map(str::to_owned)
+            .or_else(|| event.ask.and_then(AgentAskSource::call))
+            .or_else(|| {
+                // Of two calls alike each asks for itself.
+                let asking = |tool: &&Tool| {
+                    let asked = |ask: &OpenAsk| ask.call.as_deref() == Some(&tool.id);
+                    tool.request.is_some() && tool.request == text && !asks.iter().any(asked)
+                };
+                let tool = self.tools.iter().rfind(asking);
+                tool.map(|tool| tool.id.clone())
+            });
+        let id = self.next_ask;
+        self.next_ask = self.next_ask.wrapping_add(1);
+        asks.push(OpenAsk {
+            id,
+            key: event.ask_id.map(str::to_owned),
+            call,
+            text,
+            content,
+            confirmed: event.kind == AgentHookKind::PermissionWait,
+            reported: event.answer_reported,
+            by: by.map(str::to_owned),
+            since: None,
+            touched: false,
+        });
+        self.now_asks(asks);
     }
 }

@@ -339,6 +339,7 @@ mod tests {
             reply: rpc::PollConversation::reply(&rpc::ConversationUpdate::Snapshot {
                 revision,
                 snapshot: rpc::ConversationSnapshot {
+                    ask: None,
                     background: Default::default(),
                     terminal: target.clone(),
                     provider: AgentProvider::Codex,
@@ -527,6 +528,7 @@ mod tests {
         let latest = rpc::ConversationUpdate::Snapshot {
             revision: 1,
             snapshot: rpc::ConversationSnapshot {
+                ask: None,
                 background: Default::default(),
                 terminal: target.clone(),
                 provider: page.provider,
@@ -695,6 +697,7 @@ mod tests {
             &mut conversation,
             2,
             rpc::ConversationDelta {
+                ask: None,
                 background: Default::default(),
                 terminal: agent_target(),
                 generation: 1,
@@ -735,6 +738,7 @@ mod tests {
             &mut conversation,
             1,
             rpc::ConversationDelta {
+                ask: None,
                 background: Default::default(),
                 terminal: agent_target(),
                 generation: 1,
@@ -844,6 +848,7 @@ mod tests {
             &mut conversation,
             4,
             rpc::ConversationDelta {
+                ask: None,
                 background: Default::default(),
                 terminal: agent_target(),
                 generation: 4,
@@ -959,6 +964,7 @@ mod tests {
             reply: rpc::PollConversation::reply(&rpc::ConversationUpdate::Snapshot {
                 revision,
                 snapshot: rpc::ConversationSnapshot {
+                    ask: None,
                     background: Default::default(),
                     terminal: page.terminal.clone(),
                     provider: page.provider,

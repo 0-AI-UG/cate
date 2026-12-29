@@ -586,6 +586,16 @@ struct OutgoingPrompt: Decodable, Hashable, Sendable, Identifiable {
     var now: Bool? = nil
 }
 
+/// What an edit tool changed in one file (`AgentFileEdit`): its lines, each
+/// after `+`, `-` or a space, `@@` before another place; `cut`: only the start.
+struct FileEdit: Codable, Hashable, Sendable {
+    let path: String
+    let additions: Int
+    let deletions: Int
+    let diff: String
+    var cut: Bool? = nil
+}
+
 /// A tool call an agent completed, as its hooks reported it.
 struct AgentStep: Codable, Hashable, Sendable {
     /// The CLI's id for the call.
@@ -608,6 +618,8 @@ struct AgentStep: Codable, Hashable, Sendable {
     var detail: String? = nil
     /// The end of what came of it.
     var output: String? = nil
+    /// What an edit tool changed, by file.
+    var edits: [FileEdit]? = nil
     var endedAt: String? = nil
 
     var running: Bool { state == "running" }
@@ -665,6 +677,14 @@ struct ChatNow: Decodable, Hashable, Sendable {
     var busy: Bool { !["asking", "failed", "interrupted"].contains(kind) }
 }
 
+/// What an agent asks to be allowed, to answer in the chat (`agents.answer`).
+struct ChatAsk: Decodable, Hashable, Sendable {
+    let id: String
+    /// The whole command, or the tool and what it works on.
+    let request: String
+    var detail: String? = nil
+}
+
 /// What changed in a followed agent chat (`agents.watch`'s `chat` event):
 /// its state, and its items from index `from` on.
 struct ChatEvent: Decodable, Sendable {
@@ -686,6 +706,8 @@ struct ChatEvent: Decodable, Sendable {
     /// Nil between turns.
     let turn: ChatTurn?
     var now: ChatNow? = nil
+    /// Nil when it asks nothing, or something only its terminal can answer.
+    var ask: ChatAsk? = nil
     let items: [ChatItemData]
 }
 
@@ -754,6 +776,8 @@ enum TerminalEvent {
     case size(cols: Int, rows: Int)
     /// The device whose size the PTY has while it is not this view's, or nil.
     case held(by: TerminalHolder?)
+    /// Whether the screen is laid out as it stays: before, nothing of it shows.
+    case settled(Bool)
     /// Clear the screen; the serialized screen follows as output.
     case reset
     /// Bytes for the terminal; UTF-8 may split between chunks.

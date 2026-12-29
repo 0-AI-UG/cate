@@ -248,11 +248,16 @@ fn unavailable() -> RpcError {
 
 impl Source {
     /// The preview's bytes: an image whole, the start of a text. Blocking.
-    pub(crate) fn read(self) -> Result<Vec<u8>, RpcError> {
-        match self {
+    /// `max_pixels`: how long an image's longer side needs to be.
+    pub(crate) fn read(self, max_pixels: Option<u32>) -> Result<Vec<u8>, RpcError> {
+        let bytes = match self {
             Self::Path { file, roots } => read_path(&file, &roots),
             Self::Stored { plan, id } => read_stored(&plan, &id),
-        }
+        }?;
+        Ok(match max_pixels {
+            Some(max_pixels) => super::shrink::shrink(bytes, max_pixels),
+            None => bytes,
+        })
     }
 }
 
@@ -333,7 +338,7 @@ fn search(
         };
         let found = match provider {
             AgentProvider::ClaudeCode if record["uuid"] == record_id => {
-                let source = &record["message"]["content"][index]["source"];
+                let source = &super::claude::user_content(&record)[index]["source"];
                 (source["type"] == "base64")
                     .then(|| source["data"].as_str())
                     .flatten()
@@ -426,7 +431,7 @@ mod tests {
                 file: checkout.join(name),
                 roots: vec![checkout.clone()],
             }
-            .read()
+            .read(None)
         };
         assert_eq!(
             read("notes.md").unwrap().len(),
@@ -452,7 +457,7 @@ mod tests {
                 file: base.join("outside.md"),
                 roots: vec![checkout.clone()],
             }
-            .read()
+            .read(None)
             .is_err()
         );
 

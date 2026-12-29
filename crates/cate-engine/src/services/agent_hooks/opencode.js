@@ -12,6 +12,14 @@ function loopbackOrigin(serverUrl) {
   if (["127.0.0.1", "localhost", "[::1]"].includes(serverUrl.hostname)) return serverUrl.origin;
 }
 
+// How a command exited, and the lines an edit changed.
+function endedMetadata(metadata) {
+  const exit = typeof metadata?.exit === "number" ? metadata.exit : undefined;
+  const diff = typeof metadata?.diff === "string" && fits(metadata.diff, MAX_EDIT_BYTES / 2)
+    ? metadata.diff : undefined;
+  return exit === undefined && diff === undefined ? undefined : { exit, diff };
+}
+
 export const CateHookBridge = async ({ client, serverUrl, directory }) => {
   if (!enabled) return {};
   // A sub-agent's session and the one the person sees.
@@ -109,6 +117,7 @@ export const CateHookBridge = async ({ client, serverUrl, directory }) => {
         }
       }
       const parentSessionID = childSessions.get(sessionID);
+      const fromSubagent = parentSessionID !== undefined;
       if (type === "message.part.updated") {
         const part = props.part;
         const status = part?.state?.status;
@@ -130,11 +139,10 @@ export const CateHookBridge = async ({ client, serverUrl, directory }) => {
         await post({ type, sessionID, parentSessionID, directory, part: {
           type: part.type, tool: part.tool.slice(0, 64), callID: part.callID, sessionID: part.sessionID,
           state: {
-            status, input: stepInput(part.state.input),
+            status, input: editInput(part.tool, part.state.input),
             output: ended ? stepOutput(part.state.output) : undefined,
             error: ended ? stepOutput(part.state.error) : undefined,
-            metadata: typeof part.state.metadata?.exit === "number"
-              ? { exit: part.state.metadata.exit } : undefined,
+            metadata: ended ? endedMetadata(part.state.metadata) : undefined,
           },
         } });
         return;
@@ -162,12 +170,19 @@ export const CateHookBridge = async ({ client, serverUrl, directory }) => {
       if (aborted) {
         await post({ type, sessionID, error: { name: aborted.name } });
       } else if (tracked.has(type)) {
+        // Whole, for a client that lets the person answer there, or cut.
+        const whole = fits(props.metadata);
         await post({
           type, sessionID, status: props.status,
           permission: typeof props.permission === "string" ? props.permission.slice(0, 64) : undefined,
-          metadata: stepInput(props.metadata),
-          questions: Array.isArray(props.questions) && typeof props.questions[0]?.question === "string"
+          metadata: whole ? props.metadata : stepInput(props.metadata),
+          questions: typeof props.questions?.[0]?.question === "string"
             ? [{ question: props.questions[0].question.slice(0, 512) }] : undefined,
+          cut: whole ? undefined : true,
+          requestID: props.requestID ?? (type.endsWith(".asked") ? props.id : undefined),
+          callID: props.tool?.callID,
+          reply: props.reply,
+          fromSubagent: fromSubagent ? true : undefined,
           error: props.error
             ? { name: props.error.name, data: { message: String(props.error.data?.message ?? "").slice(0, 512) } }
             : undefined,

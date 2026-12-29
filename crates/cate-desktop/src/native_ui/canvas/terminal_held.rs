@@ -181,7 +181,7 @@ impl WorkspaceCanvas {
                 .iter()
                 .find(|entry| &entry.session.panel == panel)?;
             (entry.status != AgentStatus::Exited).then(|| {
-                let phase = agent_phase(entry.status, activity.hooks_issue(entry));
+                let phase = agent_phase(entry, activity.hooks_issue(entry));
                 format!(
                     "{} {}",
                     entry.provider.definition().display_name,
