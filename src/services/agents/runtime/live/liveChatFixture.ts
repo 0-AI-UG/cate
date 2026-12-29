@@ -1,7 +1,8 @@
 // A real agent CLI under the whole runtime path and the chat the app shows of
 // it (src/test/agentChatHarness.ts), with a fake model provider.
 
-import { appendFile, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { appendFile, cp, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { tmpdir } from 'node:os'
 import { expect, vi } from 'vitest'
@@ -27,8 +28,22 @@ export interface ChatSession {
 
 export const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
-/** `asks`: every command asks the person first. */
-export async function withAgent(agentId: AgentId, reply: (request: string) => MockHookReply | undefined, run: (session: ChatSession) => Promise<void>, { asks = false } = {}): Promise<void> {
+/** Pi's own subagent extension, as the installed CLI ships it, and an agent. */
+async function addPiSubagents(home: string): Promise<void> {
+  const { stdout } = await runLiveCli('which', ['pi'], { cwd: home, env: cleanHookEnv() })
+  let root = path.dirname(await realpath(stdout.trim()))
+  while (!existsSync(path.join(root, 'examples/extensions/subagent'))) {
+    if (root === path.dirname(root)) throw new Error('Pi ships no subagent extension')
+    root = path.dirname(root)
+  }
+  await cp(path.join(root, 'examples/extensions/subagent'), path.join(home, 'extensions/subagent'), { recursive: true })
+  await mkdir(path.join(home, 'agents'), { recursive: true })
+  await writeFile(path.join(home, 'agents/scout.md'), '---\nname: scout\ndescription: Looks around\n---\nLook around.\n')
+}
+
+/** `asks`: every command asks the person first. `cliEnv`: more environment for
+ *  the CLI. */
+export async function withAgent(agentId: AgentId, reply: (request: string) => MockHookReply | undefined, run: (session: ChatSession) => Promise<void>, { asks = false, cliEnv = {} }: { asks?: boolean; cliEnv?: Record<string, string> } = {}): Promise<void> {
   const directory = await realpath(await mkdtemp(path.join(process.platform === 'darwin' ? '/tmp' : tmpdir(), `cate-states-${agentId}-`)))
   const cwd = path.join(directory, 'repo')
   const homeDir = path.join(directory, 'store-home')
@@ -45,12 +60,14 @@ export async function withAgent(agentId: AgentId, reply: (request: string) => Mo
       cwd, homeDir,
       write: (data) => write(data),
       configure: async () => {
-        const env = cleanHookEnv()
+        const env = { ...cleanHookEnv(), ...cliEnv }
         args = (await configureHookCli(agentId, directory, cwd, env, provider, PROMPT)).args
         if (agentId === 'claude-code') args.unshift('--permission-mode', 'default', ...(asks ? [] : ['--allowedTools', 'Bash(sleep:*),Bash(echo:*),Agent']))
         if (asks) await askFirst(agentId, cwd)
         if (agentId === 'codex') await appendFile(path.join(env.CODEX_HOME, 'config.toml'), '\n[features]\nmulti_agent_v2 = true\n')
         if (agentId === 'pi') {
+          await addPiSubagents(env.PI_CODING_AGENT_DIR)
+          args[args.indexOf('--tools') + 1] += ',subagent'
           // Keep almost nothing, so a short session has something to compact.
           const file = path.join(env.PI_CODING_AGENT_DIR, 'settings.json')
           await writeFile(file, JSON.stringify({ ...JSON.parse(await readFile(file, 'utf8')), compaction: { keepRecentTokens: 1 } }))

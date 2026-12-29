@@ -471,7 +471,8 @@ describe('terminal agents', () => {
     } finally {
       vi.useRealTimers()
     }
-    expect(notifications).toEqual([{ kind: 'agent.needsInput', panelId: 'term', title: 'Claude Code needs input', body: 'Claude Code is waiting for your response.' }])
+    // It first reads whether an agent it started still works.
+    await vi.waitFor(() => expect(notifications).toEqual([{ kind: 'agent.needsInput', panelId: 'term', title: 'Claude Code needs input', body: 'Claude Code is waiting for your response.' }]))
   })
 
   it('sends no notification for a wait that the next turn ends within the settle time', async () => {

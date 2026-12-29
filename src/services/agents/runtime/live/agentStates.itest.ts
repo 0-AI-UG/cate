@@ -27,6 +27,7 @@ const SPAWN: Partial<Record<AgentId, { name: string; namespace?: string; argumen
   'claude-code': { name: 'Agent', arguments: { description: 'Look around', prompt: 'SUBTASK: look', subagent_type: 'general-purpose' } },
   codex: { namespace: 'collaboration', name: 'spawn_agent', arguments: { message: 'SUBTASK: look', task_name: 'look' } },
   opencode: { name: 'task', arguments: { description: 'Look around', prompt: 'SUBTASK: look', subagent_type: 'general' } },
+  pi: { name: 'subagent', arguments: { agent: 'scout', task: 'SUBTASK: look' } },
 }
 const ASK: Partial<Record<AgentId, string>> = { 'claude-code': 'AskUserQuestion', codex: 'request_user_input', opencode: 'question' }
 
@@ -82,6 +83,7 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('an agent chat against
         const step = () => chat.chat().items.flatMap((item) => item.kind === 'steps' ? item.steps : [])[0]
         await shows({ turn: null, canReceivePrompt: true, now: { kind: 'background', since: expect.any(String) } })
         expect(step()).toMatchObject({ state: 'running', background: true })
+        expect(chat.phase()).toBe('running')
         chat.send('CATE_STATE meanwhile')
         await shows({ queued: [], failed: [], turn: null, now: null, canReceivePrompt: true })
         expect(step()).toMatchObject({ state: 'done', background: true })
@@ -99,11 +101,32 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('an agent chat against
         const row = chat.chat().items.find(({ kind }) => kind === 'subagents') as { subagents: Array<{ id: string }> }
         const own = chat.openSubagent(row.subagents[0].id)
         await vi.waitFor(() => expect(own()).toMatchObject({ status: 'running', now: { kind: 'tool', since: expect.any(String) } }), { timeout: 5000 })
+        expect(chat.phase()).toBe('running')
+        expect(chat.notifications).toEqual([])
         await rows({ finished: true })
         await vi.waitFor(() => expect(own()).toMatchObject({ status: 'finished', now: null }), { timeout: 10_000 })
         expect(own().items.flatMap((item) => item.kind === 'steps' ? item.steps : [])).toMatchObject([{ subject: 'sleep 8', state: 'done' }])
         await shows({ turn: null, now: null, canReceivePrompt: true })
+        await vi.waitFor(() => expect(chat.notifications).toMatchObject([{ kind: 'agent.needsInput' }]), { timeout: 10_000 })
+        expect(chat.phase()).toBe('attention')
       }))
+
+    // Off unless the person turns it on in OpenCode.
+    inTurn.skipIf(agentId !== 'opencode')('does not need attention while an agent it left in the background works', { timeout: 180_000 }, () => withAgent(agentId,
+      (request) => {
+        if (request.includes('SUBTASK') && !request.includes('CATE_STATE')) return request.includes('call_sub') ? { type: 'text', text: 'Looked.' } : { type: 'tool', ...SHELL[agentId], id: 'call_sub' }
+        return request.includes('CATE_STATE') && !request.includes('call_cate_lifecycle') && request.includes('"task"')
+          ? { type: 'tool', name: 'task', arguments: { ...SPAWN.opencode!.arguments, background: true } } : undefined
+      },
+      async ({ chat, shows }) => {
+        await shows({ turn: null, canReceivePrompt: true, now: { kind: 'background', text: expect.stringContaining('Agent working') } })
+        await pause(3000)
+        expect(chat.phase()).toBe('running')
+        expect(chat.notifications).toEqual([])
+        await shows({ turn: null, now: null, canReceivePrompt: true })
+        await vi.waitFor(() => expect(chat.notifications).toMatchObject([{ kind: 'agent.needsInput' }]), { timeout: 10_000 })
+        expect(chat.phase()).toBe('attention')
+      }, { cliEnv: { OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS: 'true' } }))
 
     inTurn('says why the turn failed, as the terminal does', { timeout: 180_000 }, () => withAgent(agentId,
       (request) => request.includes('CATE_STATE') ? { type: 'error', message: 'PROBE provider says no' } : undefined,

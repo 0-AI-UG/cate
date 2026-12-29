@@ -29,10 +29,12 @@ import {
   type AgentConversationMessage,
   type AgentHookTrust,
   type AgentId,
+  type AgentPhase,
   type AgentSendResult,
   type AgentSession,
   type AgentSessionLocator,
   type AgentStep,
+  type AgentSubagent,
   type PanelAgentState,
   type TerminalResumeStamp,
 } from '../contract'
@@ -152,6 +154,9 @@ const CONTEXT_FLUSH_MS = 3_000
 const UNCONFIRMED_READS = 2
 /** Between two interrupt keys (opencode's second Esc confirms the first). */
 const INTERRUPT_KEY_GAP_MS = 500
+/** How often the agents an agent started are looked at while it is at its
+ *  prompt and they work. */
+const WORKERS_MS = 1_000
 
 export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminalService, options: TerminalAgentsOptions): TerminalAgents {
   const { hooks, presence, promptContext, document, notifications } = agents
@@ -201,27 +206,86 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
     if (!panelId) return
     resets.observe(terminalId, sessionOf(panelId, terminalId))
     for (const listener of changeListeners) listener(panelId)
+    if (turnOver.has(terminalId) && !pendingAttention.has(terminalId) && phaseOf(panelId) === 'attention') announce(terminalId)
   }
 
   /** Attention notifications wait as long as clients wait to show a wait
    *  (settle.ts): one whose wait a turn ends within that time never goes. */
   const pendingAttention = new Map<string, ReturnType<typeof setTimeout>>()
-  const status: AgentStatusMachine = createAgentStatusMachine((change) => {
-    changed(change.terminalId)
-    clearTimeout(pendingAttention.get(change.terminalId))
-    pendingAttention.delete(change.terminalId)
-    const panelId = panelOf(change.terminalId)
-    const attention = change.attention
-    if (!panelId || !attention) return
-    pendingAttention.set(change.terminalId, setTimeout(() => {
-      pendingAttention.delete(change.terminalId)
-      if (panelOf(change.terminalId) !== panelId || status.status(change.terminalId) !== 'waitingForInput') return
+  /** Terminals whose agent's turn ended and nobody was told yet: what it
+   *  started still runs, or the wait has not lasted. */
+  const turnOver = new Set<string>()
+  const phaseOf = (panelId: string): AgentPhase | null => agentPhase(state(panelId) ?? undefined)
+  /** Tells the person what the agent asks (`permission`), or that its turn is
+   *  over, once that has lasted. */
+  const announce = (terminalId: string, permission?: string): void => {
+    clearTimeout(pendingAttention.get(terminalId))
+    const timer = setTimeout(async () => {
+      // A turn's end is told only when nothing the agent started still runs.
+      if (permission === undefined) await lookAtWorkers(terminalId)
+      if (disposed || pendingAttention.get(terminalId) !== timer) return
+      pendingAttention.delete(terminalId)
+      const panelId = panelOf(terminalId)
+      if (!panelId || status.status(terminalId) !== 'waitingForInput') return
+      const phase = phaseOf(panelId)
+      if (permission !== undefined) {
+        // Answered meanwhile.
+        if (phase !== 'blocked') return
+      } else {
+        // `changed` announces it when that is over.
+        if (phase === 'running' || phase === 'blocked') return
+        turnOver.delete(terminalId)
+      }
+      const agentId = status.agentId(terminalId)
       notifications.publish(agentAttentionNotification({
         panelId,
-        agentName: change.agentId ? AGENT_DEFS[change.agentId].displayName : null,
-        permission: attention.permission,
+        agentName: agentId ? AGENT_DEFS[agentId].displayName : null,
+        permission,
       }))
-    }, AGENT_WAIT_SETTLE_MS))
+    }, AGENT_WAIT_SETTLE_MS)
+    pendingAttention.set(terminalId, timer)
+  }
+
+  /** The agents an agent at its prompt started that still work, by terminal,
+   *  from the CLI's own session store: the one source every CLI has. Looked at
+   *  when its turn ends, and on until none works. */
+  const workers = new Map<string, { working: AgentBackgroundWork[]; timer?: ReturnType<typeof setTimeout> }>()
+  const dropWorkers = (terminalId: string): void => {
+    clearTimeout(workers.get(terminalId)?.timer)
+    workers.delete(terminalId)
+  }
+  const lookAtWorkers = async (terminalId: string): Promise<void> => {
+    const panelId = panelOf(terminalId)
+    if (disposed || !panelId || status.status(terminalId) !== 'waitingForInput') return
+    const before = workers.get(terminalId)
+    clearTimeout(before?.timer)
+    const look: { working: AgentBackgroundWork[]; timer?: ReturnType<typeof setTimeout> } = { working: before?.working ?? [] }
+    workers.set(terminalId, look)
+    // A store that cannot be read right now says nothing new.
+    const found = await subagentsOf(panelId).catch(() => null)
+    if (disposed || workers.get(terminalId) !== look) return
+    const working = found?.flatMap(({ id, title, startedAt, finished }): AgentBackgroundWork[] => finished ? [] : [{ id, kind: 'agent', title, startedAt }]) ?? look.working
+    if (working.length) {
+      look.timer = setTimeout(() => { void lookAtWorkers(terminalId) }, WORKERS_MS)
+      look.timer.unref?.()
+    }
+    if (JSON.stringify(working) === JSON.stringify(look.working)) return
+    look.working = working
+    changed(terminalId)
+  }
+
+  const status: AgentStatusMachine = createAgentStatusMachine((change) => {
+    const { terminalId, attention } = change
+    if (change.status !== 'waitingForInput') {
+      turnOver.delete(terminalId)
+      dropWorkers(terminalId)
+    }
+    clearTimeout(pendingAttention.get(terminalId))
+    pendingAttention.delete(terminalId)
+    if (attention && attention.permission === undefined) turnOver.add(terminalId)
+    if (attention && panelOf(terminalId)) announce(terminalId, attention.permission)
+    changed(terminalId)
+    void lookAtWorkers(terminalId)
   })
 
   const stamps: ResumeStamps = createResumeStamps({
@@ -259,6 +323,8 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
     resets.drop(terminalId)
     clearTimeout(pendingAttention.get(terminalId))
     pendingAttention.delete(terminalId)
+    turnOver.delete(terminalId)
+    dropWorkers(terminalId)
     const info = terminals.get(terminalId)
     presence.drop(terminalId)
     hooks.forgetTerminal(terminalId)
@@ -551,7 +617,7 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
     const background = status.background(terminalId).map(({ id, name, input, startedAt }): AgentBackgroundWork => {
       const { tool, subject, description } = agentStepWords({ name, input, output: undefined }, cwd)
       return { id, kind: 'command', title: description ?? subject ?? tool, startedAt }
-    })
+    }).concat(workers.get(terminalId)?.working ?? []).sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt))
     return background.length ? { background } : {}
   }
 
@@ -600,6 +666,16 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
     if (!session?.agentId) return null
     const locator = { ...stamps.latest(terminalId ?? ''), agentId: session.agentId, sessionId: session.sessionId, cwd: session.cwd }
     return subagentId === undefined ? locator : hooks.subagentSession(locator, subagentId)
+  }
+
+  /** The agents the panel's agent started, each with whether it ended. */
+  const subagentsOf = async (panelId: string): Promise<AgentSubagent[]> => {
+    const locator = await locatorOf(panelId)
+    const terminalId = liveTerminal(panelId)
+    const found = locator ? await hooks.readSubagents(locator) : []
+    const over = !terminalId || (status.canReceivePrompt(terminalId) && !!locator && AGENT_HOOK_SPECS[locator.agentId].agentsEndWithTurn === true)
+    return found.map((subagent) => subagent.finished || (!over && !status.subagentEnded(terminalId, subagent.id, Date.parse(subagent.startedAt)))
+      ? subagent : { ...subagent, finished: true })
   }
 
   const submit = async (panelId: string, prompt: string): Promise<boolean> => {
@@ -677,13 +753,7 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
       const locator = await locatorOf(panelId, subagentId)
       return locator && hooks.conversationStamp(locator)
     },
-    async subagents(panelId) {
-      const locator = await locatorOf(panelId)
-      const terminalId = liveTerminal(panelId)
-      const found = locator ? await hooks.readSubagents(locator) : []
-      return found.map((subagent) => subagent.finished || (terminalId && !status.subagentEnded(terminalId, subagent.id, Date.parse(subagent.startedAt)))
-        ? subagent : { ...subagent, finished: true })
-    },
+    subagents: subagentsOf,
     async image(panelId, id, subagentId) {
       const locator = await locatorOf(panelId, subagentId)
       return locator && hooks.readImage(locator, id)
@@ -749,6 +819,7 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
       processSessions.clear()
       for (const timer of pendingAttention.values()) clearTimeout(timer)
       pendingAttention.clear()
+      for (const terminalId of [...workers.keys()]) dropWorkers(terminalId)
       for (const off of offs.splice(0)) off()
       stampsFile.dispose()
     },

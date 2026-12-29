@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+### Fixed
+
+- **Needs attention** waits until everything an agent started is done: while a background command or a subagent still runs, the agent shows as working, and you are told once when all of it ended. It works the same for Claude Code, Codex, OpenCode and Pi. You can still send it prompts meanwhile.
+- **A question from a subagent** after its agent's turn ended now sends a notification.
+
 ## [2.2.0-beta.13] - 2026-12-28
 
 Connection compatibility version is still 6; Cate Mobile 0.1.8 (builds 32, 34 and 35) matches it.

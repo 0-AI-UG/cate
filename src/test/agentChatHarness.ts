@@ -6,7 +6,7 @@
 import { mkdir } from 'node:fs/promises'
 import path from 'node:path'
 import { panelDefinition } from '@panels/definitions'
-import { AGENT_DEFS, type AgentConversation, type AgentConversationMessage, type AgentId, type AgentSessionLocator, type AgentSubagent } from '@services/agents/contract'
+import { AGENT_DEFS, agentPhase, type AgentConversation, type AgentConversationMessage, type AgentId, type AgentPhase, type AgentSessionLocator, type AgentSubagent } from '@services/agents/contract'
 import { createAgentsCore } from '@services/agents/runtime/core'
 import type { AgentsDocument } from '@services/agents/runtime/promptContext'
 import { AGENT_SESSION_STORES } from '@services/agents/runtime/sessions'
@@ -24,6 +24,8 @@ export interface AgentChatHarness {
   /** Every chat shown so far, each as it changed. */
   chats: MobileChat[]
   notifications: NotificationEvent[]
+  /** What the panel's agent means for the person now, as threads show it. */
+  phase(): AgentPhase | null
   /** A hook payload, as the CLI's hook posts it; from process `pid`, and of
    *  another CLI, when it is not the panel's agent. */
   post(payload: object, from?: { pid: number; agentId?: AgentId }): Promise<void>
@@ -190,6 +192,7 @@ export async function createAgentChatHarness(agentId: AgentId, directory: string
     chats,
     chat: () => chats.at(-1)!,
     notifications,
+    phase: () => agentPhase(core.panels.state(PANEL) ?? undefined),
     typed,
     onPrompt: (answer) => { answerPrompt = answer },
     subagents,

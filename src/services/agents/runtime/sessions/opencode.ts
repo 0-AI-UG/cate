@@ -68,7 +68,8 @@ async function image({ homeDir, session }: AgentSessionContext, id: string): Pro
 }
 
 /** OpenCode runs a subagent as a session of its own, with `parent_id`. It
- *  ended when its last message is an answer that asks for no more tools. */
+ *  ended when its last message is an answer that asks for no more tools, or
+ *  failed or was aborted. */
 async function subagents({ homeDir, session }: AgentSessionContext): Promise<AgentSubagent[]> {
   return await withReadOnlySqlite(databasePath(homeDir), (database) => {
     const last = database.prepare('SELECT data FROM message WHERE session_id = ? ORDER BY id DESC LIMIT 1')
@@ -82,7 +83,7 @@ async function subagents({ homeDir, session }: AgentSessionContext): Promise<Age
         title: row.title.trim() || 'Agent',
         ...(row.agent ? { kind: row.agent } : {}),
         startedAt: isoTimestamp(row.time_created) ?? new Date(0).toISOString(),
-        finished: message?.role === 'assistant' && completed && message.finish !== 'tool-calls',
+        finished: message?.role === 'assistant' && (message.error !== undefined || (completed && message.finish !== 'tool-calls')),
       }
     })
   }) ?? []
