@@ -74,6 +74,7 @@ async fn workspace_webp_preview_and_markdown_links_use_admitted_files() {
             )).await.unwrap();
 
             let files_panel = files_panel_test::open_files_panel(&requests, &mut snapshots, &folder).await;
+files_panel_test::leave_editor(&requests, &mut snapshots, &folder, &files_panel).await;
         let files = |intent| Request::CanvasFiles { folder: folder.clone(), panel: files_panel.clone(), intent };
             tokio::time::timeout(Duration::from_secs(5), snapshots.wait_for(listed))
                 .await.expect("Files lists the WebP and Markdown entries").unwrap();
@@ -282,9 +283,8 @@ async fn run_live_search_result(drop_target: Option<SearchDropTarget>) {
             } if opened == &folder)).await.unwrap();
 
             let files_panel = files_panel_test::open_files_panel(&requests, &mut snapshots, &folder).await;
+files_panel_test::leave_editor(&requests, &mut snapshots, &folder, &files_panel).await;
         let files = |intent| Request::CanvasFiles { folder: folder.clone(), panel: files_panel.clone(), intent };
-            // Its draft is given first, so nothing changes under the search.
-            snapshots.wait_for(|state| matches!(files_panel_test::shown_files(&state.screen), Some(FilesScreen::Editor(..)))).await.unwrap();
             snapshots.wait_for(|state| matches!(files_panel_test::shown_listing(&state.screen), Some(browse) if browse.content_search_allowed && !browse.listing_pending)).await.unwrap();
             requests.send(files(FilesIntent::Action(FilesAction::Search(Search {
                 query: "registerSearchHandlers".into(),

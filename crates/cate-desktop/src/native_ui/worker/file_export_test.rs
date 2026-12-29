@@ -1,4 +1,5 @@
 use super::{lifecycle_test::fixture_device, *};
+use crate::native_ui::files_session::FilesScreen;
 use crate::native_ui::{file_export::FileExports, files::FilesAction};
 use cate_protocol::file_rpc::{
     FilePath,
@@ -85,6 +86,7 @@ async fn exercise_document_export(
                 &snapshot.screen, Screen::Workspace { folder: opened, .. } if opened == &folder
             )).await.unwrap();
             let files_panel = files_panel_test::open_files_panel(&requests, &mut snapshots, &folder).await;
+files_panel_test::leave_editor(&requests, &mut snapshots, &folder, &files_panel).await;
             let document = FilePath::UnixBytes(document_name.into_bytes());
             let listed_action = {
                 let shown = tokio::time::timeout(Duration::from_secs(5), snapshots.wait_for(|snapshot| matches!(
@@ -150,11 +152,12 @@ async fn exercise_document_export(
             assert_ne!(copy, source);
 
             requests.send(Request::CanvasFiles { folder: folder.clone(), panel: files_panel.clone(), intent: FilesIntent::Close }).await.unwrap();
-            // The panel's session closes and a fresh one shows its tree.
+            // The panel's session closes and a fresh one shows its draft and tree.
             tokio::time::timeout(Duration::from_secs(2), snapshots.wait_for(|snapshot| matches!(
                 files_panel_test::shown_listing(&snapshot.screen), Some(files)
                     if files.search.is_none() && !files.listing_pending && !files.export_pending
-            ))).await.expect("closing Files waits on no system opener").unwrap();
+            ) && matches!(files_panel_test::shown_files(&snapshot.screen), Some(FilesScreen::Editor(_, editor))
+                    if editor.text.is_some() && !editor.busy))).await.expect("closing Files waits on no system opener").unwrap();
             assert_eq!(fs::read(&copy).unwrap(), original);
 
             snapshots.wait_for(|snapshot| matches!(

@@ -149,14 +149,14 @@ async fn recovered_workspace(with_draft: bool) {
                 browse.directory.join_name(&name).unwrap()
             };
             eprintln!("Recovery fixture: opening the listed path {listed_path:?}");
-            requests
-                .send(Request::CanvasFiles {
-                    folder: folder.clone(),
-                    panel: panel.clone(),
-                    intent: FilesIntent::Action(FilesAction::OpenFile(listed_path)),
-                })
-                .await
-                .unwrap();
+            files_panel_test::open_in_panel(
+                &requests,
+                &mut snapshots,
+                &folder,
+                &panel,
+                listed_path,
+            )
+            .await;
             let (editor, basis) = {
                 let ready = snapshots
                     .wait_for(|state| {

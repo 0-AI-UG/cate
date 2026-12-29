@@ -182,7 +182,7 @@ async fn workspace_worker_copies_binary_file_between_selected_workspaces() {
                     .await
                     .unwrap();
                 let (page, _) = displayed(&mut snapshots, &target_folder, |files| {
-                    files_panel_test::only_drafts(files)
+                    files.page.as_ref().unwrap().entries.is_empty()
                 })
                 .await;
                 assert!(!target.join("capture.raw").exists());

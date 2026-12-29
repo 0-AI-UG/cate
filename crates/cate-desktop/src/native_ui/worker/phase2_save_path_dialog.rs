@@ -93,7 +93,7 @@ async fn save_as_uses_the_admitted_source_and_never_writes_a_cancelled_or_escapi
                 })
             }).await;
             let source = notes.join_name(&name).unwrap();
-            requests.send(files(FilesIntent::Action(FilesAction::OpenFile(source)))).await.unwrap();
+            files_panel_test::open_in_panel(&requests, &mut snapshots, &folder, &files_panel, source).await;
             let (editor, source) = editor_state(&mut snapshots, "source editor", |_, editor| {
                 editor.text.as_deref() == Some(original) && editor.draft_basis.is_some()
             }).await;

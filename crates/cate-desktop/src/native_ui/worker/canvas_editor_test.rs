@@ -534,8 +534,13 @@ async fn two_files_panels_browse_search_and_edit_independently() {
             let (right_search, right_index) = found(&right, "omega.txt", &searched).unwrap();
 
             // Each panel opens its own match in its own Editor.
-            requests.send(act(&left, FilesIntent::Action(FilesAction::OpenSearchMatch { search: left_search, index: left_index }))).await.unwrap();
-            requests.send(act(&right, FilesIntent::Action(FilesAction::OpenSearchMatch { search: right_search, index: right_index }))).await.unwrap();
+            for (panel, search, index) in [(&left, left_search, left_index), (&right, right_search, right_index)] {
+                let files = browse(&searched, panel).unwrap();
+                let shown = files.search.as_ref().unwrap();
+                assert_eq!(shown.id, Some(search));
+                let path = shown.matches[index].path.clone();
+                files_panel_test::open_in_panel(&requests, &mut snapshots, &folder, panel, path).await;
+            }
             let editing = |panel: &PanelId, text: &str, snapshot: &Snapshot| match files_panel_test::panel_files(&snapshot.screen, panel) {
                 Some(FilesScreen::Editor(id, editor))
                     if editor.text.as_deref() == Some(text) && !editor.busy && editor.draft_basis.is_some() =>

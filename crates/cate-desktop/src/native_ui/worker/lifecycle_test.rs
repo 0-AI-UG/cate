@@ -315,14 +315,14 @@ async fn workspace_worker_closes_read_only_preview_before_returning_to_welcome()
                             })
                             .await
                             .unwrap();
-                        requests
-                            .send(Request::CanvasFiles {
-                                folder: folder.clone(),
-                                panel,
-                                intent: FilesIntent::Action(FilesAction::OpenFile(path.clone())),
-                            })
-                            .await
-                            .unwrap();
+                        files_panel_test::open_in_panel(
+                            &requests,
+                            &mut snapshots,
+                            &folder,
+                            &panel,
+                            path.clone(),
+                        )
+                        .await;
                     }
                     {
                         let shown = snapshots
