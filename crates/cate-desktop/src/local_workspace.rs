@@ -229,7 +229,7 @@ async fn add_to_machine<S: LocalLaunchSlot + ?Sized>(
     launched: &mut S,
 ) -> Result<Option<Box<LocalDocumentSession>>, DocumentTransportError> {
     let paths = &place.paths;
-    if add_to_running(place, declaration).await? {
+    if Box::pin(add_to_running(place, declaration)).await? {
         return Ok(None);
     }
     let installed = select.await?;
@@ -243,12 +243,13 @@ async fn add_to_machine<S: LocalLaunchSlot + ?Sized>(
         start.browser_passwords_keychain,
         start.shell.as_deref(),
     )?;
-    let session = Box::pin(open_document(paths, start.recovery.clone(), declaration)).await?;
+    let session =
+        Box::new(Box::pin(open_document(paths, start.recovery.clone(), declaration)).await?);
     let stream = connect_or_launch_local(place.address.socket(), &mut command, launched).await?;
     let mut machine = MachineControl::over(stream, declaration.clone()).await?;
     machine.add(paths).await?;
     machine.leave().await;
-    Ok(Some(Box::new(session)))
+    Ok(Some(session))
 }
 
 async fn join_on_machine<S: LocalLaunchSlot + ?Sized>(

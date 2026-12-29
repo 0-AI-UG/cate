@@ -500,19 +500,25 @@ impl App {
 
     #[track_caller]
     fn click(&mut self, role: &str, label: &str) {
+        let at = self.wait_still(role, label);
+        self.press_at(MouseButton::Left, at);
+    }
+
+    /// Where this element is once it no longer moves.
+    #[track_caller]
+    fn wait_still(&mut self, role: &str, label: &str) -> (f64, f64) {
         // What is still loading or gliding may move it between the look and
         // the press.
         const REST: Duration = Duration::from_millis(80);
         let mut before = None;
-        let at = self.wait_for(&format!("{role} {label} to stand still"), |app| {
+        self.wait_for(&format!("{role} {label} to stand still"), |app| {
             let found = app.find(role, label).filter(|element| element.enabled);
             let at = found.map(|element| element.center());
             if before.is_none_or(|(there, _)| there != at) {
                 before = Some((at, Instant::now()));
             }
             at.filter(|_| before.is_some_and(|(_, since)| since.elapsed() >= REST))
-        });
-        self.press_at(MouseButton::Left, at);
+        })
     }
 
     fn key(&mut self, chord: &str) {
@@ -934,7 +940,7 @@ fn a_new_browser_and_a_new_tab_take_the_keyboard_in_the_address_field() {
 fn right_click_opens_the_menu_of_the_file_under_the_pointer() {
     let mut app = App::start("right-click", &[("notes.txt", ""), ("other.txt", "")], None);
     app.click("AXButton", "Files");
-    let at = app.wait_element("AXButton", "other.txt").center();
+    let at = app.wait_still("AXButton", "other.txt");
     app.press_at(MouseButton::Right, at);
     app.wait_for("the menu of other.txt", |app| {
         app.find("AXMenu", "other.txt Menu")

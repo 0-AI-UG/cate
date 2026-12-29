@@ -434,7 +434,7 @@ impl LocalWorkspaceStartup {
         self.job.check_endpoint(&endpoint)?;
         if self.place.on_machine() {
             let paths = &self.place.paths;
-            if !add_to_running(&self.place, &declaration).await? {
+            if !Box::pin(add_to_running(&self.place, &declaration)).await? {
                 let installed = installed.await?;
                 paths.external_data_directory(installed.installation_root())?;
                 let lease = self.verifier.verify_for_start(&installed).await?;
