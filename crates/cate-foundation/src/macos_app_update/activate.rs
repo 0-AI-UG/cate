@@ -1,5 +1,8 @@
-use super::{Action, Installation, Phase, Pins, Placement, Result, feed::VerifiedFeed, stage};
+use super::{
+    Action, Installation, Phase, Pins, Placement, REFUSED, Result, feed, feed::VerifiedFeed, stage,
+};
 use crate::{open_archive_directory, paths::DataPaths};
+use rustix::io::Errno;
 use serde::Serialize;
 use std::{
     fs, io,
@@ -15,7 +18,8 @@ use tokio::{
 
 const EXECUTABLE: &str = "Contents/MacOS/cate-desktop";
 const READY: &[u8; 15] = b"CATE-APP-READY\n";
-const START_TIMEOUT: Duration = Duration::from_secs(10);
+/// macOS checks all of a new app before its first start.
+const START_TIMEOUT: Duration = Duration::from_secs(60);
 const STOP_TIMEOUT: Duration = Duration::from_secs(3);
 /// What an app started from Finder has, and its relaunch needs too.
 const ACCOUNT_ENVIRONMENT: [&str; 9] = [
@@ -152,7 +156,8 @@ impl Activation {
 }
 
 /// Exchange the installed app with the staged release of `feed`, start it,
-/// and put the previous one back if it does not start.
+/// and put the previous one back if it does not start. The running app has
+/// already quit, so whatever goes wrong, the installed one starts again.
 pub async fn activate(
     app: &Path,
     state: &Path,
@@ -169,6 +174,26 @@ pub async fn activate(
         profile,
     };
     device.validate()?;
+    let result = exchange_and_start(app, state, &feed, &device).await;
+    if let Err(error) = &result {
+        // macOS may protect the app although its folder looks writable.
+        if error
+            .downcast_ref::<Errno>()
+            .is_some_and(|error| [Errno::PERM, Errno::ACCESS, Errno::ROFS].contains(error))
+        {
+            fs::write(state.join(REFUSED), feed::bundle_version(app)?)?;
+        }
+        device.command(app).spawn()?;
+    }
+    result
+}
+
+async fn exchange_and_start(
+    app: &Path,
+    state: &Path,
+    feed: &VerifiedFeed,
+    device: &DevicePaths<'_>,
+) -> Result<Activation> {
     let installation = Installation::open(app, state)?;
     let manifest = &feed.0;
     let pins = match installation.store()?.load_strict()? {
@@ -180,7 +205,7 @@ pub async fn activate(
             candidate: manifest.cdhash.clone(),
         },
     };
-    activate_transaction(&installation, &pins, &device).await
+    activate_transaction(&installation, &pins, device).await
 }
 
 async fn activate_transaction(

@@ -241,6 +241,7 @@ async fn idle_runtime_with_an_admitted_client(attention: Attention) -> bool {
     held
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 #[ignore = "gap: idle-lifetime-away-admitted-client"]
 fn legacy_idle_runtime_exits_with_an_away_client_when_only_clients_can_hold_it() {

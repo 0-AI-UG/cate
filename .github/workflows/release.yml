@@ -107,6 +107,8 @@ jobs:
       - name: Build, sign and notarize
         env:
           CATE_ENGINE_RELEASE_KEY: ${{ secrets.CATE_ENGINE_RELEASE_KEY }}
+          # The deployed service with its public key, as in ios/Signing.xcconfig.
+          CATE_CONNECT_SERVICE: cate-connect-v1.oeL3w3laBRHstKRvmXBLtqzEgPIJ_VexdxHgzaUAjc0@turn.cate.cero-ai.com:7443,7444
         run: |
           set -o pipefail
           [ -n "$CATE_ENGINE_RELEASE_KEY" ] || { echo "The secret CATE_ENGINE_RELEASE_KEY is not set." >&2; exit 1; }

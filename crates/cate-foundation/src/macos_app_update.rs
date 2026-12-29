@@ -76,7 +76,8 @@ pub enum Blocked {
     /// It runs from a disk image, from where macOS translocated it, or from
     /// another volume than its updater directory.
     MoveToApplications,
-    /// Its folder or the app itself cannot be written.
+    /// Its folder or the app itself cannot be written, or macOS refused the
+    /// swap before.
     NoWriteAccess,
 }
 
@@ -110,6 +111,9 @@ pub fn blocked(bundle: &Path, state: &Path) -> Option<Blocked> {
     if access(parent, Access::WRITE_OK).is_err()
         || app.uid() != geteuid().as_raw()
         || app.mode() & 0o222 == 0
+        || fs::read_to_string(state.join(REFUSED)).is_ok_and(|version| {
+            feed::bundle_version(bundle).is_ok_and(|installed| installed == version)
+        })
     {
         return Some(Blocked::NoWriteAccess);
     }
@@ -119,6 +123,8 @@ pub fn blocked(bundle: &Path, state: &Path) -> Option<Blocked> {
 const STAGED: &str = crate::STAGED_APP_BUNDLE;
 const JOURNAL: &str = "journal.json";
 const LOCK: &str = "update.lock";
+/// The installed version whose swap macOS refused.
+const REFUSED: &str = "refused";
 const IDENTIFIER: &str = crate::APP_IDENTIFIER;
 
 /// Explicit changes to an app transaction.

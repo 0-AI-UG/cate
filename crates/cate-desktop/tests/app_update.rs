@@ -553,7 +553,7 @@ const PARTIAL: &str = r#"
 #include <stdio.h>
 #include <unistd.h>
 int main(void) {
-    alarm(20);
+    alarm(120);
     if (fputs("CATE-APP-", stdout) == EOF || fflush(stdout)) return 3;
     while (1) pause();
 }

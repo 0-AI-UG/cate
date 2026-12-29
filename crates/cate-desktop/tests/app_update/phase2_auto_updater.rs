@@ -434,6 +434,33 @@ async fn an_app_that_cannot_update_itself_says_why() {
 }
 
 #[tokio::test]
+async fn a_refused_swap_brings_the_app_back_and_asks_for_a_manual_update() {
+    let layout = Layout::new().await;
+    let previous = layout.install("1.0.0", PREVIOUS);
+    layout.publish("1.1.0", CANDIDATE);
+    let mut updates = layout.controller(EngineReleaseChannel::Beta);
+    updates.step().await.unwrap();
+    let restart = updates.take_restart().unwrap();
+    // As when macOS protects the installed app.
+    fs::set_permissions(&layout.applications, fs::Permissions::from_mode(0o555)).unwrap();
+    let refused = restart
+        .activate(&layout.data, &layout.engines, &layout.release_key)
+        .await;
+    fs::set_permissions(&layout.applications, fs::Permissions::from_mode(0o775)).unwrap();
+    assert!(refused.is_err());
+    layout.wait_for("previous-relaunched", b"previous\n").await;
+    assert_eq!(code_hash(&layout.app), previous);
+    assert_eq!(
+        updater::blocked(&layout.app, &layout.state),
+        Some(updater::Blocked::NoWriteAccess)
+    );
+    // The app a person installs over it updates itself again.
+    fs::remove_dir_all(&layout.app).unwrap();
+    layout.install("1.1.0", PREVIOUS);
+    assert_eq!(updater::blocked(&layout.app, &layout.state), None);
+}
+
+#[tokio::test]
 async fn an_archive_with_a_link_is_not_staged() {
     let layout = Layout::new().await;
     layout.install("1.0.0", PREVIOUS);

@@ -499,10 +499,12 @@ pub(super) fn run(started: impl FnOnce(&mut gpui_kit::App) + 'static) -> io::Res
         .detach();
         if let Some(mut snapshots) = update_startup {
             cx.spawn(async move |_| {
+                // The last workspace opens right after Welcome, so any screen
+                // past the start counts.
                 let ready = snapshots
                     .wait_for(|state| !matches!(state.screen, Screen::Starting))
                     .await
-                    .is_ok_and(|state| matches!(state.screen, Screen::Welcome));
+                    .is_ok_and(|state| !matches!(state.screen, Screen::Unavailable));
                 if ready {
                     use io::Write as _;
                     let mut stdout = io::stdout().lock();
