@@ -144,6 +144,19 @@ impl ShareScreen {
             .as_ref()
             .map(|network| Access::of(network.mode))
     }
+
+    /// Whether the computer knows a Cate Connect service, without which nobody
+    /// can join from anywhere and the code's link leads nowhere.
+    fn has_connect(&self) -> bool {
+        self.network
+            .as_ref()
+            .is_some_and(|network| network.connect != rpc::ConnectState::NotSetUp)
+    }
+
+    /// The choices of who can connect. One that is chosen always shows.
+    fn offers(&self, access: Access) -> bool {
+        access != Access::Anywhere || self.has_connect() || self.current() == Some(access)
+    }
 }
 
 pub(super) enum ShareIntent {
@@ -391,13 +404,10 @@ impl WorkspaceShare {
             self.advance_invite(client);
             return;
         }
-        let set_up = self
-            .screen
-            .network
-            .as_ref()
-            .is_some_and(|network| network.connect != rpc::ConnectState::NotSetUp);
         match bind {
-            _ if set_up => self.set_network(client, rpc::DirectNetworkMode::Connect),
+            _ if self.screen.has_connect() => {
+                self.set_network(client, rpc::DirectNetworkMode::Connect)
+            }
             Some(bind) => self.set_network(client, rpc::DirectNetworkMode::Direct { bind }),
             None => self.fail_invite(SameNetworkProblem::NoPrivateAddress.message()),
         }
@@ -631,6 +641,9 @@ fn enabled(screen: &ShareScreen) -> [bool; CODE_ROW + 1] {
         None => false,
     };
     let mut rows = [can_change && idle; CODE_ROW + 1];
+    for (row, (access, ..)) in rows.iter_mut().zip(Access::ALL) {
+        *row &= screen.offers(access);
+    }
     rows[CODE_ROW] = (can_invite || screen.invite) && idle;
     rows
 }
@@ -804,7 +817,12 @@ pub(super) fn render(
         }
     }
     let active = state.nav.active;
-    let qr = state.qr.as_ref().and_then(|(_, qr)| qr.clone());
+    // The picture holds the link, for a phone.
+    let qr = state
+        .qr
+        .as_ref()
+        .filter(|_| screen.has_connect())
+        .and_then(|(_, qr)| qr.clone());
     let copied = state
         .copied
         .is_some_and(|at| at.elapsed() < Duration::from_secs(2));
@@ -841,7 +859,9 @@ pub(super) fn render(
                 .justify_between()
                 .gap_3()
                 .child(div().min_w_0().child(problem.message()))
-                .child(own_keys(use_anywhere(screen, &send, cx)))
+                .when(screen.has_connect(), |line| {
+                    line.child(own_keys(use_anywhere(screen, &send, cx)))
+                })
         });
     let mut access = div()
         .id("share-access")
@@ -851,6 +871,9 @@ pub(super) fn render(
         .flex_col()
         .gap_px();
     for (index, (one, label, detail)) in Access::ALL.into_iter().enumerate() {
+        if !screen.offers(one) {
+            continue;
+        }
         let on = current == Some(one);
         let row = row(label, label, detail, active == Some(index), cx)
             .selected(on)
@@ -1104,16 +1127,24 @@ fn pairing_code(
                 .gap_1p5()
                 .map(|column| match again {
                     Some(again) => column.child(div().flex().child(own_keys(again))),
-                    None => column.child(
-                        div()
-                            .text_size(ui_px(TEXT_XS))
-                            .text_color(theme.text_secondary)
-                            .child(if shown.is_some() {
+                    None => {
+                        let hint = match shown {
+                            None => "Creating a code…",
+                            Some(_) if screen.has_connect() => {
                                 "Scan with your iPhone camera, or type the code in Connect to a Computer on another computer"
-                            } else {
-                                "Creating a code…"
-                            }),
-                    ),
+                            }
+                            Some(_) => "Type the code in Connect to a Computer on another computer",
+                        };
+                        column.child(
+                            div()
+                                .id("share-code-hint")
+                                .role(Role::Label)
+                                .aria_label(hint)
+                                .text_size(ui_px(TEXT_XS))
+                                .text_color(theme.text_secondary)
+                                .child(hint),
+                        )
+                    }
                 })
                 .children(shown.map(|shown| {
                     let code = shown.code.as_str().to_owned();
