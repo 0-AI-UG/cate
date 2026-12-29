@@ -1,3 +1,4 @@
 /Cargo.lock text eol=lf
 # Their contents are pinned by digest.
 /assets/** -text
+/third_party/** -text

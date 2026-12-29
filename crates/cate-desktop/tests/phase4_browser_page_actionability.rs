@@ -33,7 +33,8 @@ const PAGE: &str = r#"
 fn evaluate(body: &str) -> Value {
     // Run the same script that supplies the desktop's host-input coordinates.
     // The fixture supplies DOM observations without opening a native window.
-    let script = format!("function run() {{\n{PAGE}\n{AUTOMATION}\n{body}\n}}");
+    let script =
+        format!("function run() {{\n{PAGE}\nconst CATE_FRAME = 0;\n{AUTOMATION}\n{body}\n}}");
     let output = Command::new("/usr/bin/osascript")
         .args(["-l", "JavaScript", "-e", &script])
         .env_clear()

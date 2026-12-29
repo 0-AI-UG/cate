@@ -490,6 +490,7 @@ impl DirectEndpoint {
         F: Future<Output = io::Result<()>> + Send + 'static,
     {
         let host = Arc::new(host);
+        #[cfg(target_os = "macos")]
         let home = self.policy.home.clone();
         let mut report = LocalServeReport::default();
         let mut peers = JoinSet::new();

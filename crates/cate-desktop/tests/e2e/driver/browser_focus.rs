@@ -134,8 +134,7 @@ fn going_back_to_a_page_on_the_canvas_puts_the_keyboard_in_it() {
             app.key("enter");
         }),
         ("a press on its tab", |app| {
-            let tab = app.wait_element("AXRadioButton", "Browser").center();
-            app.press_at(MouseButton::Left, tab);
+            app.click("AXRadioButton", "Browser");
         }),
     ];
     for (way, back) in ways {
