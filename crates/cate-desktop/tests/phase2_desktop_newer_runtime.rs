@@ -65,7 +65,7 @@ async fn a_compatible_newer_runtime_stays_editable_and_is_ineligible_for_a_downg
         }
         let peer = client.session().peer_version().unwrap().clone();
         let mut target = peer.clone();
-        target.product = "2.0.4".into();
+        target.product = "0.0.0".into();
         assert_ne!(peer.product, target.product);
         assert_eq!(
             peer.compatibility_with(&target),
