@@ -1,5 +1,4 @@
 use super::{lifecycle_test::fixture_device, *};
-use crate::native_ui::files_session::FilesScreen;
 use cate_client::ListedDirectory;
 use cate_protocol::file_rpc::FilePath;
 use cate_test_support::TestRun;
