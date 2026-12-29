@@ -477,6 +477,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Prompts typed in Claude's terminal while it works show in the chat of the Rust version, and Claude going on with a waiting prompt, also after an interrupt, shows as working.
 - A command Codex killed on an interrupt no longer shows as running in the background in the Rust version.
 - The phone's terminal in the Rust version fills the space down to the keys, without the gap, and fades out there.
+- Installing or signing in to an agent in the Rust version runs once at a time for each agent on a computer. Its settings show it from any workspace, with Cancel and a way to its terminal.
+- Toggle Keep Awake works with no workspace open in the Rust desktop, and its button no longer loses its state for a moment when you switch workspaces.
 - Split panels on a canvas of the Rust desktop show their terminals on two computers at once, like every other canvas panel.
 - Resting on another toolbar button in the Rust desktop no longer replaces the Worktrees menu while it asks a question, and its rows are in the order of their paths.
 - Discarding a worktree in the Rust desktop always closes its panels. The setting that moved them to the main checkout instead is gone.

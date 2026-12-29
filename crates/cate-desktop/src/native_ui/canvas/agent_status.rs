@@ -910,10 +910,10 @@ mod tests {
         assert_eq!(provider.definition().display_name, "Claude Code");
         assert_eq!(status, AgentStatus::Idle);
         // What it started still runs.
-        snapshot.activity.entries[0].background = true;
+        snapshot.activity.entries[1].background = true;
         let (_, status) = panel_agent(&snapshot, &panel).unwrap();
         assert_eq!(status, AgentStatus::Running);
-        snapshot.activity.entries[0].background = false;
+        snapshot.activity.entries[1].background = false;
         assert!(
             agent_logo(provider)
                 .bytes
