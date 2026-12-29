@@ -3,8 +3,8 @@ use crate::{
     LocalRuntimeJobs, RuntimeJob, RuntimeJobEvent, RuntimeJobId,
     computers::Updated,
     local_workspace::{
-        LocalWorkspaceStart, check_workspace_stop, installed_runtime_command,
-        open_installed_with_selection, overlap, reach_machine, runtime_environment,
+        LocalWorkspaceStart, add_to_running, check_workspace_stop, installed_runtime_command,
+        open_installed_with_selection, overlap, runtime_environment,
     },
     machine_install::release_version,
     this_machine::MachineControl,
@@ -434,20 +434,17 @@ impl LocalWorkspaceStartup {
         self.job.check_endpoint(&endpoint)?;
         if self.place.on_machine() {
             let paths = &self.place.paths;
-            let mut machine = match reach_machine(&self.place, &declaration).await? {
-                Some(machine) => machine,
-                None => {
-                    let installed = installed.await?;
-                    paths.external_data_directory(installed.installation_root())?;
-                    let lease = self.verifier.verify_for_start(&installed).await?;
-                    let mut command = self.command(&lease, idle_grace)?;
-                    let stream =
-                        connect_or_launch_local(&endpoint, &mut command, &mut self.job).await?;
-                    MachineControl::over(stream, declaration.clone()).await?
-                }
-            };
-            machine.add(paths).await?;
-            machine.leave().await;
+            if !add_to_running(&self.place, &declaration).await? {
+                let installed = installed.await?;
+                paths.external_data_directory(installed.installation_root())?;
+                let lease = self.verifier.verify_for_start(&installed).await?;
+                let mut command = self.command(&lease, idle_grace)?;
+                let stream =
+                    connect_or_launch_local(&endpoint, &mut command, &mut self.job).await?;
+                let mut machine = MachineControl::over(stream, declaration.clone()).await?;
+                machine.add(paths).await?;
+                machine.leave().await;
+            }
             let connection = dial_document(
                 &self.place.address,
                 declaration,

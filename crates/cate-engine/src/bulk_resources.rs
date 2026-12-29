@@ -268,6 +268,17 @@ struct Inner {
 pub struct BulkResources {
     inner: Arc<Inner>,
 }
+/// Where connections come into a workspace. It does not keep the workspace, so
+/// whoever waits for its end can hold one.
+#[derive(Clone)]
+pub(crate) struct Door(Weak<Inner>);
+impl Door {
+    /// As `BulkResources::arrival`.
+    pub(crate) fn arrival(&self) -> Option<Arrival> {
+        let inner = self.0.upgrade()?;
+        BulkResources { inner }.arrival()
+    }
+}
 struct Session {
     id: u64,
     owner: SessionOwner,
@@ -719,6 +730,9 @@ impl BulkResources {
         }
         self.inner.budget.lock().ok()?.arriving += 1;
         Some(Arrival(self.inner.budget.clone()))
+    }
+    pub(crate) fn door(&self) -> Door {
+        Door(Arc::downgrade(&self.inner))
     }
     pub(crate) fn membership(&self) -> Result<(u32, u64), BulkResourceError> {
         let budget = self
@@ -1689,6 +1703,17 @@ mod upload_worker_tests {
         );
         resources.resume_failed_stop();
         assert!(resources.arrival().is_some());
+
+        // The machine asks at the door, which does not keep the workspace.
+        let door = resources.door();
+        let arrival = door.arrival().expect("a running workspace takes one");
+        assert!(!resources.close_if_membership(0, None).unwrap());
+        drop(arrival);
+        assert!(resources.close_if_membership(0, None).unwrap());
+        assert!(door.arrival().is_none(), "a stopping workspace takes none");
+        drop(resources);
+        config.acquire_local_endpoint().unwrap();
+        assert!(door.arrival().is_none());
     }
 
     #[test]

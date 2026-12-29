@@ -161,6 +161,8 @@ impl MachineControl {
                     io::ErrorKind::ConnectionAborted,
                     StoppedThere,
                 )),
+                // It stopped before it answered.
+                None => Err(io::ErrorKind::UnexpectedEof.into()),
                 _ => Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     "the computer did not answer the request",

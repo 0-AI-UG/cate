@@ -2,8 +2,9 @@
 use super::ComposeWorkspace;
 use crate::{
     EngineConfig,
+    bulk_resources::{Arrival, Door},
     machine_runtime::{Activity, Listing, MachineLink},
-    server::Handed,
+    server::Handover,
     workspace_thread::run_on_own_thread,
 };
 use cate_foundation::{
@@ -65,14 +66,18 @@ impl Stored {
     }
 }
 
+type Opened = Result<Door, WorkspaceRefusal>;
+/// Where to hand a connection, which the workspace waits for.
+type Joined = (mpsc::Sender<Handover>, Arrival);
+
 /// One that is opening, open or closing.
 #[derive(Clone)]
 struct Slot {
     /// Which opening of the workspace this is.
     opening: u64,
-    handed: mpsc::Sender<Handed>,
+    handed: mpsc::Sender<Handover>,
     /// Unset until the composition succeeded or failed.
-    opened: watch::Receiver<Option<Result<(), WorkspaceRefusal>>>,
+    opened: watch::Receiver<Option<Opened>>,
     close: Arc<watch::Sender<Option<Closing>>>,
     /// Ends, with its sender dropped, once everything of it ended.
     ended: watch::Receiver<()>,
@@ -437,7 +442,7 @@ impl Workspaces {
 
     /// Join the workspace, opening it if it is closed. Concurrent joins share
     /// one opening.
-    pub(super) async fn join(&self, id: &str) -> Result<mpsc::Sender<Handed>, WorkspaceRefusal> {
+    pub(super) async fn join(&self, id: &str) -> Result<Joined, WorkspaceRefusal> {
         loop {
             let slot = {
                 let mut state = self.state();
@@ -446,37 +451,34 @@ impl Workspaces {
                     None => self.spawn(&mut state, id)?,
                 }
             };
-            if slot.closing() {
-                // One that is closing is opened again once it is closed.
-                let mut ended = slot.ended.clone();
-                if tokio::time::timeout(CLOSE, ended.changed()).await.is_err() {
-                    return Err(WorkspaceRefusal::Failed {
-                        message: still_closing(&self.name(id)),
-                    });
-                }
-                continue;
+            let mut ended = slot.ended.clone();
+            if !slot.closing()
+                && let Some(joined) = self.opened(id, slot).await?
+            {
+                return Ok(joined);
             }
-            return self.opened(id, slot).await;
+            // One that is closing, or stopping as nobody was left, is opened
+            // again once it ended.
+            if tokio::time::timeout(CLOSE, ended.changed()).await.is_err() {
+                return Err(WorkspaceRefusal::Failed {
+                    message: still_closing(&self.name(id)),
+                });
+            }
         }
     }
 
     /// Join it only while it is open, as a caller does.
-    pub(super) async fn join_open(
-        &self,
-        id: &str,
-    ) -> Result<mpsc::Sender<Handed>, WorkspaceRefusal> {
+    pub(super) async fn join_open(&self, id: &str) -> Result<Joined, WorkspaceRefusal> {
         let slot = self.state().open.get(id).cloned();
-        match slot {
-            Some(slot) if !slot.closing() => self.opened(id, slot).await,
-            _ => Err(WorkspaceRefusal::UnknownCaller),
-        }
+        let joined = match slot {
+            Some(slot) if !slot.closing() => self.opened(id, slot).await?,
+            _ => None,
+        };
+        joined.ok_or(WorkspaceRefusal::UnknownCaller)
     }
 
-    async fn opened(
-        &self,
-        id: &str,
-        mut slot: Slot,
-    ) -> Result<mpsc::Sender<Handed>, WorkspaceRefusal> {
+    /// None once it takes no more connections.
+    async fn opened(&self, id: &str, mut slot: Slot) -> Result<Option<Joined>, WorkspaceRefusal> {
         let outcome = slot
             .opened
             .wait_for(Option::is_some)
@@ -484,7 +486,9 @@ impl Workspaces {
             .ok()
             .and_then(|outcome| outcome.clone());
         match outcome {
-            Some(Ok(())) if !slot.closing() => Ok(slot.handed),
+            Some(Ok(door)) if !slot.closing() => {
+                Ok(door.arrival().map(|arrival| (slot.handed, arrival)))
+            }
             Some(Err(refusal)) => Err(refusal),
             _ => Err(WorkspaceRefusal::Failed {
                 message: format!("{} was closed.", self.name(id)),
@@ -554,7 +558,7 @@ impl Workspaces {
                 }
             };
             let epoch = runtime.endpoint().epoch().clone();
-            outcome.send_replace(Some(Ok(())));
+            outcome.send_replace(Some(Ok(runtime.door())));
             workspaces.opened_now(&workspace).await;
             let shutdown = async move {
                 let closed = closing.wait_for(Option::is_some).await;
@@ -599,7 +603,7 @@ impl Workspaces {
         id: String,
         opening: u64,
         mut activity: watch::Receiver<Activity>,
-        opened: watch::Sender<Option<Result<(), WorkspaceRefusal>>>,
+        opened: watch::Sender<Option<Opened>>,
         end: watch::Sender<()>,
         mut thread: tokio::sync::oneshot::Receiver<io::Result<()>>,
     ) {

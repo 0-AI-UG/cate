@@ -365,11 +365,15 @@ impl LocalRuntime {
         .await
     }
 
+    pub(crate) fn door(&self) -> crate::bulk_resources::Door {
+        self.workspace.resources.door()
+    }
+
     /// Serve the connections the machine hands over, until it closes this
     /// workspace or nothing keeps it.
     pub(crate) async fn serve_machine(
         self,
-        handed: tokio::sync::mpsc::Receiver<crate::server::Handed>,
+        handed: tokio::sync::mpsc::Receiver<crate::server::Handover>,
         listing: crate::machine_runtime::Listing,
         link: crate::machine_runtime::MachineLink,
         shutdown: impl Future<Output = Option<cate_protocol::runtime_rpc::RuntimeStopped>>,

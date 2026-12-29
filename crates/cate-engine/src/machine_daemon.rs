@@ -325,10 +325,10 @@ async fn arrive(
         .flatten();
     if let Some(workspace) = workspace {
         return match control.workspaces.join(&workspace).await {
-            Ok(handed) => {
+            Ok((handed, hold)) => {
                 let peer = arrival.admit().await?;
                 // A workspace that closed meanwhile drops the connection.
-                let _ = handed.send(Handed::Network(Box::new(peer))).await;
+                let _ = handed.send((Handed::Network(Box::new(peer)), hold)).await;
                 Ok(())
             }
             Err(refusal) => arrival.refuse(refusal).await,
@@ -386,11 +386,11 @@ async fn connection(
     };
     let deadline = Instant::now() + HELLO;
     match routed {
-        Some(Ok(handed)) => {
+        Some(Ok((handed, hold))) => {
             let connection = greeting.answer(deadline).await?;
             // A workspace that closed meanwhile drops the connection.
             let local = Box::new(Answered { connection, peer });
-            let _ = handed.send(Handed::Local(local)).await;
+            let _ = handed.send((Handed::Local(local), hold)).await;
             Ok(())
         }
         Some(Err(refusal)) => greeting.refuse(refusal, deadline).await,

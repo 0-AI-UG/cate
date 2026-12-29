@@ -164,6 +164,25 @@ pub(crate) async fn reach_machine(
     }
 }
 
+/// Put the folder on the list of the daemon of this computer; false when none
+/// runs. One that stops before it answers is as good as none: a daemon goes
+/// two seconds after its last workspace closed, which a new open can meet.
+pub(crate) async fn add_to_running(
+    place: &LocalPlace,
+    declaration: &ClientDeclaration,
+) -> Result<bool, DocumentTransportError> {
+    let Some(mut machine) = Box::pin(reach_machine(place, declaration)).await? else {
+        return Ok(false);
+    };
+    match machine.add(&place.paths).await {
+        Ok(()) => {}
+        Err(DocumentTransportError::Io(error)) if local_runtime_gone(&error) => return Ok(false),
+        Err(error) => return Err(error),
+    }
+    machine.leave().await;
+    Ok(true)
+}
+
 /// Open a folder as a workspace of the machine's daemon, starting the
 /// selected engine when none runs.
 async fn open_on_machine<S: LocalLaunchSlot + ?Sized>(
@@ -210,32 +229,26 @@ async fn add_to_machine<S: LocalLaunchSlot + ?Sized>(
     launched: &mut S,
 ) -> Result<Option<Box<LocalDocumentSession>>, DocumentTransportError> {
     let paths = &place.paths;
-    let mut session = None;
-    let mut machine = match Box::pin(reach_machine(place, declaration)).await? {
-        Some(machine) => machine,
-        None => {
-            let installed = select.await?;
-            paths.external_data_directory(installed.installation_root())?;
-            let lease = verifier.verify_for_start(&installed).await?;
-            let mut command = installed_runtime_command(
-                &lease,
-                place,
-                Duration::ZERO,
-                start.bonjour_helper.as_deref(),
-                start.browser_passwords_keychain,
-                start.shell.as_deref(),
-            )?;
-            session = Some(Box::new(
-                Box::pin(open_document(paths, start.recovery.clone(), declaration)).await?,
-            ));
-            let stream =
-                connect_or_launch_local(place.address.socket(), &mut command, launched).await?;
-            MachineControl::over(stream, declaration.clone()).await?
-        }
-    };
+    if add_to_running(place, declaration).await? {
+        return Ok(None);
+    }
+    let installed = select.await?;
+    paths.external_data_directory(installed.installation_root())?;
+    let lease = verifier.verify_for_start(&installed).await?;
+    let mut command = installed_runtime_command(
+        &lease,
+        place,
+        Duration::ZERO,
+        start.bonjour_helper.as_deref(),
+        start.browser_passwords_keychain,
+        start.shell.as_deref(),
+    )?;
+    let session = Box::pin(open_document(paths, start.recovery.clone(), declaration)).await?;
+    let stream = connect_or_launch_local(place.address.socket(), &mut command, launched).await?;
+    let mut machine = MachineControl::over(stream, declaration.clone()).await?;
     machine.add(paths).await?;
     machine.leave().await;
-    Ok(session)
+    Ok(Some(Box::new(session)))
 }
 
 async fn join_on_machine<S: LocalLaunchSlot + ?Sized>(

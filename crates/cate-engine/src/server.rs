@@ -31,8 +31,12 @@ pub(crate) enum Arrivals {
     /// Accepted on the workspace's own socket.
     Socket,
     /// Handed over by the machine, which answered their hello to route them.
-    Machine(mpsc::Receiver<Handed>),
+    Machine(mpsc::Receiver<Handover>),
 }
+
+/// A connection the machine routed into this workspace, with what keeps the
+/// workspace from stopping on its own until it took the connection.
+pub(crate) type Handover = (Handed, crate::bulk_resources::Arrival);
 
 /// A connection the machine routed into this workspace.
 pub(crate) enum Handed {
@@ -58,8 +62,8 @@ impl Arrivals {
         match self {
             Self::Socket => endpoint.accept().await.map(Arrived::Stream),
             Self::Machine(handed) => match handed.recv().await {
-                Some(Handed::Local(answered)) => Ok(Arrived::Answered(answered)),
-                Some(Handed::Network(peer)) => Ok(Arrived::Network(peer)),
+                Some((Handed::Local(answered), _)) => Ok(Arrived::Answered(answered)),
+                Some((Handed::Network(peer), _)) => Ok(Arrived::Network(peer)),
                 // The machine closes a workspace through its shutdown.
                 None => std::future::pending().await,
             },
