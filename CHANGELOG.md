@@ -422,6 +422,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Changed
 
+- A click on a file in the tree or in the search results beside an open file now shows it in the same panel in the Rust desktop, after asking about unsaved text.
+- Shift with an arrow key moves the canvas in the Rust desktop by 120 points instead of 100, as in Electron.
+- Zoom to Fit in the Rust desktop enlarges small panels up to 300%, and Zoom to Selection one panel up to 150%, as in Electron. Without a selection, Zoom to Selection shows every panel.
+- The settings search in the Rust desktop finds Shortcuts by the name of an action from every page, and a search for the page itself lists all its rows.
+- The canvas zoom buttons, menu items and keys in the Rust desktop add or take 10%, between 30% and 300%, as in Electron. The wheel, a pinch and Zoom to Fit keep to the same limits.
+- The trust question in the Rust desktop starts on Don't open and takes the arrow keys, Enter and Escape. Tab bars and the minimap follow the UI scale.
 - Closing a canvas, a window or several panels in the Rust desktop asks one question for everything that would be lost, such as "Open work: 1 running program and 1 editor with unsaved edits." Save and Close saves the files first. When a save fails, or when new work started while the question was open, nothing closes and Cate says why.
 - Discarding a worktree in the Rust desktop names the running programs and unsaved files of its panels in its one question. Removing the entry of a missing worktree asks only when its panels would lose something.
 - Menus in the Rust desktop show the digit that picks a row, while the menu has the keyboard. A submenu has the keys as soon as the pointer opens it, a press on a heading or a button leaves them with the menu, and Tab in a field of a menu goes to its next control instead of closing it.
@@ -564,32 +570,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 - Cursor, Grok and Kiro are no longer detected as agents. They still run as ordinary programs in a terminal, without status, threads, chat, context or prompts from Cate. A terminal with a saved session of one of them comes back as a plain shell. Edits they recorded stay in Review under the agent's id.
 
-## [2.1.0] - Unreleased
+## [3.0.0-beta.1] - 2026-12-29
 
-Draft. Cate 2.1 is the native app: the desktop, workspace runtime and browser are rewritten in Rust, with the same workspaces, canvas and agents as 2.0. Set the date when the release is tagged.
+The first beta of the new Cate: the same canvas, panels and agents, rewritten in Rust and without Electron. It is an app of its own, "Cate Beta", for macOS.
 
-### Added
+- **Beside your Cate.** Cate Beta has its own app, settings and workspaces. The Cate you have stays as it is, and you can use both.
+- **The whole canvas**: terminals, files, browsers and reviews, with areas, notes, skills and connections between them.
+- **Agents**: Claude Code, Codex, OpenCode and Pi run in terminals, see what you connect to them and can work with panels, pages and each other.
+- **Browser**: pages are drawn by Chromium inside the canvas, with tabs, downloads and saved passwords.
+- **Reviews and worktrees**: stage, commit, compare and review changes, each branch in a checkout of its own.
+- **Other computers**: work in folders on machines you reach over SSH, or pair two computers on the same network.
 
-- **Native desktop**: a native macOS window with the canvas, dock, sidebar, command palette, settings and What's New, without Electron.
-- **Workspace runtime**: one runtime per workspace owns terminals, files, editors, repository state and agent sessions, locally or on a remote machine over SSH. Several windows and devices share the same workspace live.
-- **Browser panel**: an isolated browser host renders web pages, PDFs and diagrams inside the canvas.
-- **Recovery**: unsaved editor text, closed panels and layout changes survive restarts and can be undone, including after a reconnect.
+### Not in this beta yet
 
-### Changed
-
-- A click on a file in the tree or in the search results beside an open file now shows it in the same panel in the Rust desktop, after asking about unsaved text.
-
-- Shift with an arrow key moves the canvas in the Rust desktop by 120 points instead of 100, as in Electron.
-
-- Zoom to Fit in the Rust desktop enlarges small panels up to 300%, and Zoom to Selection one panel up to 150%, as in Electron. Without a selection, Zoom to Selection shows every panel.
-
-- The settings search in the Rust desktop finds Shortcuts by the name of an action from every page, and a search for the page itself lists all its rows.
-
-- The canvas zoom buttons, menu items and keys in the Rust desktop add or take 10%, between 30% and 300%, as in Electron. The wheel, a pinch and Zoom to Fit keep to the same limits.
-
-- The trust question in the Rust desktop starts on Don't open and takes the arrow keys, Enter and Escape. Tab bars and the minimap follow the UI scale.
-
-- **Updates**: the app and the workspace engine update from signed feeds, and a running workspace keeps its connection until it can switch safely.
+- Workspaces start empty: layouts of the other Cate are not taken over. Your project files are the same.
+- Cate Beta does not update itself. Download a new beta by hand.
+- On Macs with an Intel processor there is no Browser.
+- Some videos do not play in the Browser, because H.264 is missing.
+- Computers can be paired only on the same network, and the iPhone app follows later.
 
 ## [2.1.0-beta.15] - 2026-11-13
 
