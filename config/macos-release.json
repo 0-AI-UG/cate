@@ -1,5 +1,6 @@
 {
-  "minimum_system_version": "12.0",
+  "app_icon_sha256": "73fd1083af77185ee336d2923d158919d9cad233a7ad0efac20da55d75431111",
   "bundle_identifier": "com.cate.app.beta",
-  "app_icon_sha256": "73fd1083af77185ee336d2923d158919d9cad233a7ad0efac20da55d75431111"
+  "engine_release_public_key_sha256": "24a7e682ae92baf70b2aa31d5b4c9f6ebbc81bc8fffccc05558f9f916a46aedc",
+  "minimum_system_version": "12.0"
 }
