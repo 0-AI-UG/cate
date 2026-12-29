@@ -304,9 +304,7 @@ async fn picked_files_panel_browses_once_its_edit_is_confirmed() {
             assert_eq!((cursor.line, cursor.character), (2, 0));
 
             let confirmed_layout = doc.document.clone();
-            let returned = wait_for_snapshot(&mut snapshots, "the original Files panel still shows its tree beside the Editor", |snapshot| matches!(files_panel_test::listing(&snapshot.screen, &panel),
-                Some(_)
-            ) && matches!(files_panel_test::panel_files(&snapshot.screen, &editor_panel),
+            let returned = wait_for_snapshot(&mut snapshots, "the original Files panel still shows its tree beside the Editor", |snapshot| files_panel_test::listing(&snapshot.screen, &panel).is_some() && matches!(files_panel_test::panel_files(&snapshot.screen, &editor_panel),
                 Some(FilesScreen::Editor(_, editor)) if editor.text.as_deref() == Some(contents)
             )).await;
             let Screen::Workspace { document: Some(returned), .. } = returned.screen else {
@@ -364,9 +362,7 @@ async fn picked_files_panel_browses_once_its_edit_is_confirmed() {
                     target: PlacementTarget::Tab { stack: left.clone(), index: 1 },
                 }),
             }).await.unwrap();
-            wait_for_snapshot(&mut snapshots, "dock Files in the only main window stack", |snapshot| matches!(files_panel_test::listing(&snapshot.screen, &docked_files),
-                Some(_)
-            )).await;
+            wait_for_snapshot(&mut snapshots, "dock Files in the only main window stack", |snapshot| files_panel_test::listing(&snapshot.screen, &docked_files).is_some()).await;
 
             let targets = [
                 ("right-split-editor", "split.ts", "right split\n", PlacementTarget::Split {
