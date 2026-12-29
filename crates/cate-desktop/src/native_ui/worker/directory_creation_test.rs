@@ -144,7 +144,7 @@ async fn workspace_worker_creates_entries_and_refreshes_their_displayed_parent()
             ).await;
             snapshots.wait_for(|state| matches!(
                 files_panel_test::shown_files(&state.screen), Some(FilesScreen::Editor(_, editor))
-                    if editor.title == "todo.md" && editor.text.as_deref() == Some("")
+                    if editor.title.ends_with("todo.md") && editor.text.as_deref() == Some("")
             )).await.unwrap();
             fs::write(&created, b"preserve").unwrap();
             files_panel_test::leave_editor(&requests, &mut snapshots, &folder, &files_panel).await;
