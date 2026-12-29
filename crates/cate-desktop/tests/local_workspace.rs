@@ -2170,7 +2170,7 @@ fn a_data_folder_of_an_older_release_moves_to_the_bundled_engine() {
             drop(opened);
             assert_eq!(
                 local.history().list().await.unwrap().sidebar,
-                [workspace.clone()]
+                std::slice::from_ref(&workspace)
             );
             app_leaves(local);
             wait_for_runtime_reaping(local.host()).await;
