@@ -183,6 +183,10 @@ pub(super) struct DockDemand {
     pub review: Vec<PanelId>,
     pub browsers: BTreeSet<PanelId>,
     pub viewed: BTreeSet<PanelId>,
+    /// Terminals in a pane behind the maximized one: nobody sees them here.
+    pub covered: BTreeSet<PanelId>,
+    /// The canvas is behind the maximized pane, with all that is on it.
+    pub canvas_covered: bool,
 }
 
 pub(super) fn size_of(bounds: Bounds<Pixels>) -> (f64, f64) {
@@ -258,6 +262,16 @@ impl WorkspaceCanvas {
 
     pub(super) fn main_dock(&self) -> Option<&Dock> {
         self.windows.get(&WindowId::main())
+    }
+
+    /// The panels the main window draws while a stack is maximized.
+    fn uncovered_panels(&self, window: &Window) -> Option<BTreeSet<PanelId>> {
+        self.dock_state.maximized.as_ref()?;
+        let mut seen = Vec::new();
+        for frame in self.window_frames(window)?.stacks {
+            seen.extend(self.active_tab(frame.stack, frame.panels).cloned());
+        }
+        Some(seen.into_iter().collect())
     }
 
     /// The main window's stacks in dock-local coordinates.
@@ -492,14 +506,21 @@ impl Render for WorkspaceCanvas {
         }
         let mut demand = DockDemand::default();
         let mut canvas_shown = false;
+        let uncovered = self.uncovered_panels(window);
         for panel in &shown {
             let Some(record) = document.panels.get(*panel) else {
                 continue;
             };
             demand.viewed.insert((*panel).clone());
+            let covered = uncovered
+                .as_ref()
+                .is_some_and(|seen| !seen.contains(*panel));
             match record.kind {
                 PanelKind::Terminal if demand.terminals.len() < cate_client::MAX_CLIENT_SCREENS => {
                     demand.terminals.push((*panel).clone());
+                    if covered {
+                        demand.covered.insert((*panel).clone());
+                    }
                 }
                 PanelKind::Review => {
                     demand.review.push((*panel).clone());
@@ -507,7 +528,10 @@ impl Render for WorkspaceCanvas {
                 PanelKind::Browser if self.browser_target(panel).is_some() => {
                     demand.browsers.insert((*panel).clone());
                 }
-                PanelKind::Canvas if self.shows_canvas(panel) => canvas_shown = true,
+                PanelKind::Canvas if self.shows_canvas(panel) => {
+                    canvas_shown = true;
+                    demand.canvas_covered = covered;
+                }
                 _ => {}
             }
         }
@@ -528,7 +552,7 @@ impl Render for WorkspaceCanvas {
                 demand.terminals.clone(),
                 demand.review.clone(),
                 browsers.iter().next(),
-                Default::default(),
+                demand.covered,
             );
             let focused = active
                 .then(|| {
