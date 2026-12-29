@@ -63,7 +63,7 @@ struct Capture: Encodable {
     let desktopLabels: [String]
 }
 
-#if !CATE_WATCH_DRAFT && !CATE_UPDATE_WELCOME
+#if !CATE_WATCH_DRAFT
 @main
 #endif
 struct MacOSWindowProbe {

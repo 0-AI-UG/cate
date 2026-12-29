@@ -28,11 +28,7 @@ defaults:
 jobs:
   candidate:
     if: inputs.build == 'candidate'
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [macos-15, macos-15-intel]
-    runs-on: ${{ matrix.runner }}
+    runs-on: macos-15
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -84,11 +80,7 @@ jobs:
   signed:
     # Only the merged branch is signed.
     if: inputs.build == 'signed' && github.ref == 'refs/heads/rewrite/rust'
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [macos-15, macos-15-intel]
-    runs-on: ${{ matrix.runner }}
+    runs-on: macos-15
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -104,23 +96,6 @@ jobs:
           cargo xtask setup 2>&1 | tee reports/setup.log
       - name: Fetch the PDF viewer
         run: scripts/ci-pdf-viewer.sh
-      # The update feed leads from the published beta to this one.
-      - name: Fetch the published beta
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          target=$(rustc -vV | sed -n 's/^host: //p')
-          version=$(sed -n '/^\[workspace.package\]/,/^$/s/^version = "\(.*\)"/\1/p' Cargo.toml)
-          mkdir -p target/previous
-          if gh release view rust-beta --repo "$GITHUB_REPOSITORY" --json assets > target/previous/release.json 2> target/previous/error; then
-            name=$(jq -r --arg end "-$target.app.tar.gz" '[.assets[].name | select(startswith("Cate-Beta-") and endswith($end))] | if length > 1 then error("several published archives") else .[0] // "" end' target/previous/release.json)
-            if [ -n "$name" ] && [ "$name" != "Cate-Beta-$version-$target.app.tar.gz" ]; then
-              gh release download rust-beta --repo "$GITHUB_REPOSITORY" --pattern "$name" --dir target/previous
-              echo "PREVIOUS_APP=$PWD/target/previous/$name" >> "$GITHUB_ENV"
-            fi
-          else
-            grep -qx 'release not found' target/previous/error || { cat target/previous/error >&2; exit 1; }
-          fi
       - name: Set up signing and notarization
         env:
           MAC_CERTS: ${{ secrets.MAC_CERTS }}
@@ -137,8 +112,7 @@ jobs:
           [ -n "$CATE_ENGINE_RELEASE_KEY" ] || { echo "The secret CATE_ENGINE_RELEASE_KEY is not set." >&2; exit 1; }
           install -d -m 700 target/release-candidates
           # The built xtask itself, so that nothing else starts with the key.
-          target/debug/xtask package --output-root "$PWD/target/release-candidates" --derive-build-id \
-            ${PREVIOUS_APP:+--previous-app "$PREVIOUS_APP"} 2>&1 | tee reports/package.log
+          target/debug/xtask package --output-root "$PWD/target/release-candidates" --derive-build-id 2>&1 | tee reports/package.log
       - name: Remove the signing keychain
         if: always()
         run: scripts/ci-mac-signing.sh cleanup

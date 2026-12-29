@@ -3,7 +3,6 @@ use cate_foundation::{
     macos_app_update::{
         self, Activation, DesktopLaunchProfile, FeedSource, Installation, Result, VerifiedFeed,
     },
-    open_archive_directory,
 };
 use std::{
     future::{Future, pending},
@@ -17,10 +16,12 @@ use tokio::time::{Instant, sleep, sleep_until, timeout_at};
 
 const INSTALLATION_LOCK_RETRY: Duration = Duration::from_millis(250);
 
-/// Explicit inputs for a managed installation and one durable feed record.
+/// Explicit inputs for one installed app and its updater directory.
 pub struct DesktopAppUpdateConfig {
-    pub installation: PathBuf,
-    pub records: PathBuf,
+    /// The installed app bundle.
+    pub app: PathBuf,
+    /// Where the updater keeps everything it needs.
+    pub state: PathBuf,
     pub channel: EngineReleaseChannel,
     pub manifest_url: String,
     pub signature_url: String,
@@ -136,7 +137,8 @@ impl DesktopAppUpdates {
     pub fn take_restart(&mut self) -> Option<DesktopAppRestart> {
         match std::mem::replace(&mut self.state, State::HandedOff) {
             State::Ready(feed) => Some(DesktopAppRestart {
-                installation: self.config.installation.clone(),
+                app: self.config.app.clone(),
+                state: self.config.state.clone(),
                 feed: *feed,
             }),
             previous => {
@@ -151,7 +153,7 @@ impl DesktopAppUpdates {
         let State::Ready(feed) = &self.state else {
             return Ok(false);
         };
-        macos_app_update::verify_online_stage(&self.config.installation, feed)?;
+        macos_app_update::verify_online_stage(&self.config.app, &self.config.state, feed)?;
         Ok(true)
     }
 
@@ -164,8 +166,9 @@ impl DesktopAppUpdates {
         let deadline = after(Instant::now(), self.config.timeout)?;
         timeout_at(
             deadline,
-            macos_app_update::restage_online(
-                &self.config.installation,
+            macos_app_update::stage_online(
+                &self.config.app,
+                &self.config.state,
                 feed,
                 &self.config.transfer_executable,
             ),
@@ -189,10 +192,14 @@ fn after(now: Instant, duration: Duration) -> io::Result<Instant> {
 
 async fn stage_update(config: Arc<DesktopAppUpdateConfig>) -> Result<VerifiedFeed> {
     // Activation relaunches the desktop before releasing the update lock.
-    // Keep initial discovery under its existing deadline while that finishes.
-    let restored = loop {
-        match Installation::open(&config.installation) {
-            Ok(installation) => break installation.restored_candidate()?,
+    // Keep the check under its existing deadline while that finishes.
+    loop {
+        match Installation::open(&config.app, &config.state) {
+            Ok(installation) => {
+                installation.recover()?;
+                installation.clean_up()?;
+                break;
+            }
             Err(error)
                 if error
                     .downcast_ref::<io::Error>()
@@ -202,20 +209,7 @@ async fn stage_update(config: Arc<DesktopAppUpdateConfig>) -> Result<VerifiedFee
             }
             Err(error) => return Err(error),
         }
-    };
-    let records = match restored {
-        Some(candidate) => {
-            let mut name = config
-                .records
-                .file_name()
-                .ok_or("missing app feed record name")?
-                .to_owned();
-            name.push("-after-");
-            name.push(candidate);
-            config.records.with_file_name(name)
-        }
-        None => config.records.clone(),
-    };
+    }
     let source = FeedSource {
         channel: config.channel,
         manifest_url: &config.manifest_url,
@@ -223,31 +217,29 @@ async fn stage_update(config: Arc<DesktopAppUpdateConfig>) -> Result<VerifiedFee
         key: &config.feed_key,
         curl: &config.transfer_executable,
     };
-    let feed = match std::fs::symlink_metadata(&records) {
-        Ok(_) => {
-            open_archive_directory(&records)?;
-            if records.canonicalize()? != records {
-                return Err("desktop app update records need a canonical private directory".into());
-            }
-            macos_app_update::load(
-                &records.join("feed.json"),
-                &records.join("feed.sig"),
-                source.key,
-                source.channel,
-            )?
+    let feed = match macos_app_update::fetch(&source, &config.state).await {
+        Ok(feed) => feed,
+        // Without a network, what was staged before is still offered.
+        Err(error) => {
+            return match macos_app_update::load_saved(&config.state, &source) {
+                Ok(saved)
+                    if macos_app_update::staged_matches(&config.app, &config.state, &saved) =>
+                {
+                    Ok(saved)
+                }
+                _ => Err(error),
+            };
         }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            macos_app_update::fetch_for_staging(&config.installation, &source, &records).await?
-        }
-        Err(error) => return Err(error.into()),
     };
-    macos_app_update::stage_online(&config.installation, feed, source.curl).await
+    macos_app_update::stage_online(&config.app, &config.state, &feed, source.curl).await?;
+    Ok(feed)
 }
 
 /// The exact staged feed, retained for verified activation. The running app
-/// releases its installation lease before the restart owner activates it.
+/// releases its lease before the restart owner activates it.
 pub struct DesktopAppRestart {
-    installation: PathBuf,
+    app: PathBuf,
+    state: PathBuf,
     feed: VerifiedFeed,
 }
 
@@ -258,7 +250,7 @@ impl DesktopAppRestart {
         engines: &Path,
         release_key: &Path,
     ) -> Result<Activation> {
-        macos_app_update::activate_feed(&self.installation, self.feed, data, engines, release_key)
+        self.activate_with_profile(data, engines, release_key, &Default::default())
             .await
     }
 
@@ -269,8 +261,9 @@ impl DesktopAppRestart {
         release_key: &Path,
         profile: &DesktopLaunchProfile,
     ) -> Result<Activation> {
-        macos_app_update::activate_feed_with_profile(
-            &self.installation,
+        macos_app_update::activate(
+            &self.app,
+            &self.state,
             self.feed,
             data,
             engines,
@@ -284,64 +277,77 @@ impl DesktopAppRestart {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cate_foundation::{SigningKey, prepare_private_directory};
+    use cate_foundation::SigningKey;
     use cate_test_support::TestRun;
     use std::sync::atomic::{AtomicBool, Ordering};
 
     const INTERVAL: Duration = Duration::from_secs(12);
     const TIMEOUT: Duration = Duration::from_secs(8);
 
+    const APP: &str = "apps/Cate Beta.app";
+
     fn owner(root: &Path) -> DesktopAppUpdates {
         DesktopAppUpdates::new(DesktopAppUpdateConfig {
-            installation: root.join("install"),
-            records: root.join("records"),
+            app: root.join(APP),
+            state: root.join("state"),
             channel: EngineReleaseChannel::Stable,
             manifest_url: "https://feed.invalid/app.json".into(),
             signature_url: "https://feed.invalid/app.sig".into(),
             feed_key: root.join("feed-key"),
-            transfer_executable: root.join("no-transfer"),
+            transfer_executable: root.join("transfer"),
             interval: INTERVAL,
             timeout: TIMEOUT,
         })
         .unwrap()
     }
 
-    fn signed_records(config: &DesktopAppUpdateConfig, version_bound: bool) {
-        signed_records_with(config, |manifest| {
-            if !version_bound {
-                manifest["format"] = 1.into();
-                manifest.as_object_mut().unwrap().remove("versions");
-            }
-        });
+    fn installed_app(root: &Path, version: &str) {
+        let contents = root.join(APP).join("Contents");
+        std::fs::create_dir_all(&contents).unwrap();
+        std::fs::write(
+            contents.join("Info.plist"),
+            format!(
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>{version}</string></dict></plist>
+"#
+            ),
+        )
+        .unwrap();
     }
 
-    fn signed_records_with(
-        config: &DesktopAppUpdateConfig,
-        edit: impl FnOnce(&mut serde_json::Value),
-    ) {
-        let target = if cfg!(target_arch = "aarch64") {
-            "aarch64-apple-darwin"
-        } else {
-            "x86_64-apple-darwin"
-        };
-        let mut manifest = serde_json::json!({
-            "format": 1,
+    /// A signed feed of release 1.1.0, served by the fixture transfer.
+    fn publish(root: &Path) {
+        let manifest = serde_json::to_vec(&serde_json::json!({
+            "format": 3,
             "channel": "stable",
-            "target": target,
-            "pins": {"previous": "a".repeat(40), "candidate": "b".repeat(40)}
-        });
-        manifest["format"] = 2.into();
-        manifest["versions"] = serde_json::json!({"previous": "1.0.0", "candidate": "1.1.0"});
-        edit(&mut manifest);
-        let bytes = serde_json::to_vec(&manifest).unwrap();
+            "target": "aarch64-apple-darwin",
+            "version": "1.1.0",
+            "cdhash": "b".repeat(40),
+            "archive": {
+                "url": "https://feed.invalid/app.tar.gz",
+                "size": 1,
+                "sha256": "0".repeat(64),
+            }
+        }))
+        .unwrap();
         let (key, _) = SigningKey::generate().unwrap();
         let signature = key
-            .sign(&macos_app_update::signing_message(&bytes))
+            .sign(&macos_app_update::signing_message(&manifest))
             .unwrap();
-        prepare_private_directory(&config.records).unwrap();
-        std::fs::write(config.records.join("feed.json"), bytes).unwrap();
-        std::fs::write(config.records.join("feed.sig"), signature).unwrap();
-        std::fs::write(&config.feed_key, key.public_key()).unwrap();
+        std::fs::write(root.join("app.json"), manifest).unwrap();
+        std::fs::write(root.join("app.sig"), signature).unwrap();
+        std::fs::write(root.join("feed-key"), key.public_key()).unwrap();
+        std::fs::write(
+            root.join("transfer"),
+            "#!/bin/sh\nfor url do :; done\nexec /bin/cat \"${0%/*}/${url##*/}\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(
+            root.join("transfer"),
+            std::os::unix::fs::PermissionsExt::from_mode(0o700),
+        )
+        .unwrap();
     }
 
     #[tokio::test(start_paused = true)]
@@ -406,14 +412,15 @@ mod tests {
         assert!(dropped.load(Ordering::Relaxed));
         assert!(!updates.cancel().unwrap());
 
-        signed_records(&updates.config, true);
+        publish(fixture.root());
         assert!(updates.check_now());
         let began = Instant::now();
+        let root = fixture.root().to_owned();
         updates
             .step_with(|config| async move {
                 macos_app_update::load(
-                    &config.records.join("feed.json"),
-                    &config.records.join("feed.sig"),
+                    &root.join("app.json"),
+                    &root.join("app.sig"),
                     &config.feed_key,
                     config.channel,
                 )
@@ -429,57 +436,37 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn saved_feed_is_reverified_and_requires_a_signed_version_transition() {
+    async fn a_saved_feed_is_reverified_before_it_is_used() {
         let fixture = TestRun::new().unwrap();
         let canonical = fixture.root().canonicalize().unwrap();
         let mut updates = owner(&canonical);
-        prepare_private_directory(&updates.config.installation).unwrap();
-        signed_records(&updates.config, false);
+        installed_app(&canonical, "1.0.0");
+        publish(&canonical);
+        std::fs::write(canonical.join("app.sig"), [0; 64]).unwrap();
         let error = updates.step().await.unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            "online desktop app staging requires a version-bound feed"
+        assert!(
+            error.to_string().contains("still being published"),
+            "{error}"
         );
-        std::fs::write(updates.config.records.join("feed.sig"), [0; 64]).unwrap();
-        assert!(updates.check_now());
-        let error = updates.step().await.unwrap_err();
-        assert!(error.to_string().contains("signature verification failed"));
+        assert!(!canonical.join("state/feed.json").exists());
         assert_eq!(updates.state(), DesktopAppUpdateState::Scheduled);
     }
 
     #[tokio::test]
     async fn a_feed_that_does_not_advance_the_installed_version_is_up_to_date() {
-        let fixture = TestRun::new().unwrap();
-        let canonical = fixture.root().canonicalize().unwrap();
-        let mut updates = owner(&canonical);
-        prepare_private_directory(&updates.config.installation).unwrap();
-        let contents = updates
-            .config
-            .installation
-            .join(cate_foundation::APP_BUNDLE)
-            .join("Contents");
-        std::fs::create_dir_all(&contents).unwrap();
-        std::fs::write(
-            contents.join("Info.plist"),
-            r#"<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>1.1.0</string></dict></plist>
-"#,
-        )
-        .unwrap();
-        signed_records_with(&updates.config, |manifest| {
-            manifest["archive"] = serde_json::json!({
-                "url": "https://feed.invalid/app.tar.gz",
-                "size": 1,
-                "sha256": "0".repeat(64),
-            });
-        });
-        let error = updates.step().await.unwrap_err();
-        assert!(
-            error.downcast_ref::<macos_app_update::UpToDate>().is_some(),
-            "{error}"
-        );
-        assert_eq!(updates.state(), DesktopAppUpdateState::Scheduled);
+        for installed in ["1.1.0", "1.2.0-beta.1"] {
+            let fixture = TestRun::new().unwrap();
+            let canonical = fixture.root().canonicalize().unwrap();
+            let mut updates = owner(&canonical);
+            installed_app(&canonical, installed);
+            publish(&canonical);
+            let error = updates.step().await.unwrap_err();
+            assert!(
+                error.downcast_ref::<macos_app_update::UpToDate>().is_some(),
+                "{error}"
+            );
+            assert_eq!(updates.state(), DesktopAppUpdateState::Scheduled);
+        }
     }
 
     #[tokio::test(start_paused = true)]
@@ -487,9 +474,9 @@ mod tests {
         let fixture = TestRun::new().unwrap();
         let canonical = fixture.root().canonicalize().unwrap();
         let mut updates = owner(&canonical);
-        prepare_private_directory(&updates.config.installation).unwrap();
-        signed_records(&updates.config, false);
-        let activation = Installation::open(&updates.config.installation).unwrap();
+        installed_app(&canonical, "1.2.0");
+        let activation =
+            Installation::open(&canonical.join(APP), &canonical.join("state")).unwrap();
         let started = Instant::now();
         let mut attempt = Box::pin(updates.step());
         tokio::select! {
@@ -500,11 +487,7 @@ mod tests {
         assert_eq!(updates.state(), DesktopAppUpdateState::Staging);
         drop(activation);
 
-        let error = updates.step().await.unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            "online desktop app staging requires a version-bound feed"
-        );
+        updates.step().await.unwrap_err();
         assert!(started.elapsed() < INTERVAL);
         assert_eq!(updates.state(), DesktopAppUpdateState::Scheduled);
     }

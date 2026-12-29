@@ -38673,8 +38673,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/tests/app_update/phase2_auto_updater.rs",
-          "test": "a_manually_advanced_installation_retires_the_older_pending_update",
-          "gap": "desktop-update-newer-installation-retains-stale-journal"
+          "test": "a_manually_advanced_installation_retires_the_older_pending_update"
         }
       ],
       "targets": [

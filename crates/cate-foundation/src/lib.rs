@@ -8,7 +8,7 @@ pub mod paths;
 pub const APP_NAME: &str = "Cate Beta";
 pub const APP_IDENTIFIER: &str = "com.cate.app.beta";
 pub const APP_BUNDLE: &str = "Cate Beta.app";
-/// The bundle of an update that waits beside [`APP_BUNDLE`].
+/// The bundle of an update that waits to replace [`APP_BUNDLE`].
 pub const STAGED_APP_BUNDLE: &str = "Cate Beta-next.app";
 #[cfg(unix)]
 pub use confined_directory::{
@@ -101,6 +101,11 @@ pub use engine_install::{
 };
 #[cfg(unix)]
 pub use engine_probe::version_output as probe_trusted_version;
+
+mod app_feed;
+pub use app_feed::{
+    APP_DOWNLOAD_PAGE, APP_RELEASE_REPOSITORY, APP_RELEASE_TAG, app_download_url, app_feed_names,
+};
 
 mod hashing;
 pub use hashing::{hmac_sha256, sha256_hex, sha256_hex_digest, sha256_reader, verify_hmac_sha256};

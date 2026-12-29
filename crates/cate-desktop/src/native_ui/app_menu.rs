@@ -18,6 +18,7 @@ use super::{
     worker::Request,
 };
 use cate_desktop::DesktopWorkspace;
+use cate_foundation::{APP_DOWNLOAD_PAGE, macos_app_update::Blocked};
 use cate_model::{PanelClaim, interaction::CanvasAction};
 use gpui_kit::{
     AnyWindowHandle, App, AsyncApp, Context, Global, InteractiveElement, KeyBinding, KeyDownEvent,
@@ -501,6 +502,32 @@ impl WorkspacesView {
     /// installation without automatic updates says so.
     pub(super) fn check_for_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match &self.app_update {
+            Some(update) if update.blocked.is_some() => match update.blocked {
+                Some(Blocked::NoWriteAccess) => {
+                    let answer = window.prompt(
+                        PromptLevel::Info,
+                        "Update Cate manually",
+                        Some(
+                            "This installation does not support automatic updates. Open the releases page to download the latest version of Cate.",
+                        ),
+                        &["Open downloads", "Later"],
+                        cx,
+                    );
+                    cx.spawn_in(window, async move |_, cx| {
+                        if answer.await == Ok(0) {
+                            let _ = cx.update(|_, cx| cx.open_url(APP_DOWNLOAD_PAGE));
+                        }
+                    })
+                    .detach();
+                }
+                _ => drop(window.prompt(
+                    PromptLevel::Info,
+                    "Move Cate Beta to the Applications folder to get updates.",
+                    None,
+                    &["OK"],
+                    cx,
+                )),
+            },
             Some(update) => {
                 let mut outcome = update.next_check_outcome();
                 if update.check_now(&mut self.update_dialog_dismissed) {

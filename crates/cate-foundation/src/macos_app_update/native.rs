@@ -36,7 +36,6 @@ pub fn mach_o(reader: &mut impl Read) -> Result<(&'static str, String)> {
     }
     let target = match word(&header, 4) {
         0x0100_000c => "aarch64-apple-darwin",
-        0x0100_0007 => "x86_64-apple-darwin",
         _ => return Err("unsupported desktop Mach-O architecture".into()),
     };
     let count = word(&header, 16);

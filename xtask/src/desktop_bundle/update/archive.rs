@@ -1,4 +1,4 @@
-use super::{INSTALLED, Result, shared, updater};
+use super::{Result, shared, updater};
 use cate_foundation::{EngineArchiveStage, open_archive_directory};
 use flate2::{Compression, write::GzEncoder};
 use rustix::fs::{AtFlags, Dir, Mode, OFlags, RenameFlags, open, openat, renameat_with, statat};
@@ -62,7 +62,7 @@ pub(super) fn create(source: &Path, output: &Path) -> Result<String> {
         bytes: 2 * TAR_BLOCK,
         entries: 0,
     };
-    archive.append(Path::new(INSTALLED), root)?;
+    archive.append(Path::new(cate_foundation::APP_BUNDLE), root)?;
     let file = archive.tar.into_inner()?.finish()?;
     file.sync_all()?;
     shared(updater::verify_local_app_archive(

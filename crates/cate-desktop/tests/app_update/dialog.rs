@@ -45,7 +45,7 @@ async fn run_native_dialog(scenario: &str) -> Value {
     let previous = PathBuf::from(std::env::var_os("CATE_TEST_SIGNED_DESKTOP").unwrap())
         .canonicalize()
         .unwrap();
-    let installed = installation.join(updater::INSTALLED);
+    let installed = installation.join("Cate Beta.app");
     run(Command::new("/bin/cp")
         .arg("-cR")
         .arg(previous)
@@ -68,30 +68,31 @@ async fn run_native_dialog(scenario: &str) -> Value {
         "{}.0.0",
         version.split('.').next().unwrap().parse::<u64>().unwrap() + 1
     );
-    let staged = installation.join(updater::STAGED);
+    let state = data_root.join("app-updates");
+    prepare_private_directory(&state).unwrap();
+    let staged = state.join("Cate Beta-next.app");
     let pins = updater::Pins {
         previous: code_hash(&installed),
         candidate: signed_app(&staged, &next, "int main(void) { return 73; }"),
     };
     let archive = root.join("candidate.tar.gz");
     pack(&staged, &archive);
+    let scratch = root.join("scratch");
+    prepare_private_directory(&scratch).unwrap();
     let feed = updater::prepare(
-        &installation,
+        &staged,
         EngineReleaseChannel::Stable,
-        pins.clone(),
-        Some(("https://127.0.0.1:1/candidate.tar.gz", &archive)),
+        "https://127.0.0.1:1/candidate.tar.gz",
+        &archive,
+        &scratch,
     )
     .unwrap();
     let (signer, _) = SigningKey::generate().unwrap();
     let feed_key = root.join("feed-key.spki");
     write_private(&feed_key, signer.public_key());
-    let records = data_root.join("app-updates");
-    let version_records = records.join(version);
-    prepare_private_directory(&records).unwrap();
-    prepare_private_directory(&version_records).unwrap();
-    write_private(&version_records.join("feed.json"), feed.as_bytes());
+    write_private(&state.join("feed.json"), feed.as_bytes());
     write_private(
-        &version_records.join("feed.sig"),
+        &state.join("feed.sig"),
         &signer
             .sign(&updater::signing_message(feed.as_bytes()))
             .unwrap(),
@@ -167,7 +168,7 @@ async fn run_native_dialog(scenario: &str) -> Value {
     let executable = installed.join(EXECUTABLE);
     // Keep an independent read lease on the private pair. If the dialog
     // incorrectly accepts the restart, activation still cannot exchange it.
-    let lease = managed_app_launch(&executable).unwrap().unwrap();
+    let lease = managed_app_launch(&executable, &state).unwrap().unwrap();
     let helper = compile_probe(&root);
     let output = Command::new(helper)
         .args([scenario])
@@ -183,7 +184,7 @@ async fn run_native_dialog(scenario: &str) -> Value {
     client.stop();
     assert_eq!(code_hash(&installed), pins.previous);
     assert_eq!(code_hash(&staged), pins.candidate);
-    assert!(!installation.join(".cate-app-update.json").exists());
+    assert!(!state.join("journal.json").exists());
     drop(lease);
     assert!(
         output.status.success(),

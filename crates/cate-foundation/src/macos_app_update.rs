@@ -1,16 +1,24 @@
-//! Signed macOS application update transactions over injected roots and feed trust.
+//! Signed macOS application updates over an injected app bundle, private
+//! updater directory and feed trust.
+//!
+//! Everything the updater keeps lives in its private directory. The folder
+//! that holds the app sees one thing: the atomic swap of the bundle with the
+//! staged one, so both must be on one volume.
 
 use crate::{
     FileLockMode, JsonStore, PrivateFileLock, managed_app_exchange, open_archive_directory,
+    prepare_private_directory,
 };
 use rustix::{
-    fs::{AtFlags, FileType, RenameFlags, renameat_with, statat},
+    fs::{
+        Access, AtFlags, FileType, Mode, OFlags, RenameFlags, access, open, renameat_with, statat,
+    },
     process::geteuid,
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    borrow::Cow,
-    fs::File,
+    ffi::OsString,
+    fs::{self, File},
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -21,16 +29,14 @@ mod feed;
 mod fetch;
 mod native;
 mod stage;
-pub use activate::{
-    Activation, DesktopLaunchProfile, activate, activate_feed, activate_feed_with_profile,
-};
+pub use activate::{Activation, DesktopLaunchProfile, activate};
 pub use feed::{
-    FeedSource, VerifiedFeed, discover_and_stage, fetch, fetch_for_staging, load, prepare,
-    restage_online, signing_message, stage_online,
+    FeedSource, VerifiedFeed, discover_and_stage, fetch, load, load_saved, prepare,
+    signing_message, stage_online,
 };
 pub use native::{bounded_read, mach_o, regular};
 pub use stage::{
-    MAX_APP_ARCHIVE_ENTRIES, MAX_UNPACKED_APP_ARCHIVE_BYTES, stage, verified_bundle_hash,
+    MAX_APP_ARCHIVE_ENTRIES, MAX_UNPACKED_APP_ARCHIVE_BYTES, staged_matches, verified_bundle_hash,
     verify_local_app_archive, verify_online_stage,
 };
 
@@ -64,13 +70,58 @@ impl std::fmt::Display for NotYetPublished {
 
 impl std::error::Error for NotYetPublished {}
 
-pub const INSTALLED: &str = crate::APP_BUNDLE;
-pub const STAGED: &str = crate::STAGED_APP_BUNDLE;
-const JOURNAL: &str = ".cate-app-update.json";
-const LOCK: &str = ".cate-app-update.lock";
+/// Why this installed app cannot update itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Blocked {
+    /// It runs from a disk image, from where macOS translocated it, or from
+    /// another volume than its updater directory.
+    MoveToApplications,
+    /// Its folder or the app itself cannot be written.
+    NoWriteAccess,
+}
+
+/// Whether the app at `bundle` can be swapped with a bundle kept in `state`.
+pub fn blocked(bundle: &Path, state: &Path) -> Option<Blocked> {
+    if bundle
+        .components()
+        .any(|part| part.as_os_str() == "AppTranslocation")
+    {
+        return Some(Blocked::MoveToApplications);
+    }
+    let read_only = rustix::fs::statvfs(bundle).is_ok_and(|volume| {
+        volume
+            .f_flag
+            .contains(rustix::fs::StatVfsMountFlags::RDONLY)
+    });
+    if read_only {
+        return Some(Blocked::MoveToApplications);
+    }
+    let (Some(parent), Ok(app), Ok(kept)) = (
+        bundle.parent(),
+        fs::symlink_metadata(bundle),
+        fs::metadata(state),
+    ) else {
+        return Some(Blocked::NoWriteAccess);
+    };
+    if app.dev() != kept.dev() {
+        return Some(Blocked::MoveToApplications);
+    }
+    // Moving a folder into another one also writes the folder itself.
+    if access(parent, Access::WRITE_OK).is_err()
+        || app.uid() != geteuid().as_raw()
+        || app.mode() & 0o222 == 0
+    {
+        return Some(Blocked::NoWriteAccess);
+    }
+    None
+}
+
+const STAGED: &str = crate::STAGED_APP_BUNDLE;
+const JOURNAL: &str = "journal.json";
+const LOCK: &str = "update.lock";
 const IDENTIFIER: &str = crate::APP_IDENTIFIER;
 
-/// Explicit changes to a managed app transaction.
+/// Explicit changes to an app transaction.
 #[derive(Clone, Copy)]
 pub enum Action {
     Replace,
@@ -78,7 +129,7 @@ pub enum Action {
     Rollback,
 }
 
-#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Pins {
     pub previous: String,
@@ -96,13 +147,9 @@ impl Pins {
     pub fn valid(&self) -> bool {
         valid_hash(&self.previous) && valid_hash(&self.candidate) && self.previous != self.candidate
     }
-
-    fn retained_name(&self) -> String {
-        format!("Cate-retained-{}-{}.app", self.previous, self.candidate)
-    }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Phase {
     Pending,
@@ -124,6 +171,8 @@ struct Identity {
 struct Journal {
     format: u8,
     pins: Pins,
+    /// The candidate's product version.
+    version: String,
     previous: Identity,
     candidate: Identity,
     phase: Phase,
@@ -131,8 +180,9 @@ struct Journal {
 
 impl Journal {
     fn valid(&self) -> bool {
-        self.format == 1
+        self.format == 2
             && self.pins.valid()
+            && self.version.len() <= 128
             && self.previous != self.candidate
             && self.previous.device == self.candidate.device
     }
@@ -151,10 +201,6 @@ impl Journal {
             Placement::Candidate => self.previous,
         }
     }
-
-    fn retained_name(&self) -> String {
-        self.pins.retained_name()
-    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -163,80 +209,90 @@ enum Placement {
     Candidate,
 }
 
-/// Exclusive owner of a managed application transaction on the local disk.
+/// Exclusive owner of the update transaction of one installed app.
 pub struct Installation {
-    path: PathBuf,
+    app: PathBuf,
+    name: OsString,
+    state: PathBuf,
+    parent: File,
     directory: File,
     _lock: PrivateFileLock,
 }
 
 impl Installation {
-    /// Read recovery status while the running app holds its installation lease.
-    /// The updater can still own the journal lock during rollback relaunch.
-    pub fn was_restored(path: &Path) -> Result<bool> {
-        let directory = open_archive_directory(path).map_err(|error| error.to_string())?;
-        if path.canonicalize()? != path {
-            return Err("desktop installation root must be an absolute canonical path".into());
-        }
-        let Some(journal) = Self::journal_at(path)?
+    /// Read recovery status while the running app holds its lease. The
+    /// updater can still own the journal lock during rollback relaunch.
+    pub fn was_restored(app: &Path, state: &Path) -> Result<bool> {
+        let (name, parent) = open_app_parent(app)?;
+        let Some(journal) = journal_at(state)?
             .read_only()?
             .filter(|journal| journal.phase == Phase::Restored)
         else {
             return Ok(false);
         };
-        check_root(path, &directory)?;
-        if bundle_identity(&directory, INSTALLED)? != journal.previous {
+        check_parent(app, &parent)?;
+        if bundle_identity(&parent, &name)? != journal.previous {
             return Err("the restored desktop app has an unexpected identity".into());
         }
         Ok(true)
     }
 
-    pub fn open(path: &Path) -> Result<Self> {
-        let directory = open_archive_directory(path).map_err(|error| error.to_string())?;
-        if path.canonicalize()? != path {
-            return Err("desktop installation root must be an absolute canonical path".into());
+    /// `app` is the installed bundle and `state` the updater's private
+    /// directory, both canonical.
+    pub fn open(app: &Path, state: &Path) -> Result<Self> {
+        let (name, parent) = open_app_parent(app)?;
+        prepare_private_directory(state)?;
+        if state.canonicalize()? != state {
+            return Err("the desktop updater needs a canonical private directory".into());
         }
-        let lock = PrivateFileLock::try_acquire(&path.join(LOCK), FileLockMode::Exclusive)?;
-        let installation = Self {
-            path: path.to_owned(),
+        let directory = open_archive_directory(state).map_err(|error| error.to_string())?;
+        let lock = PrivateFileLock::try_acquire(&state.join(LOCK), FileLockMode::Exclusive)?;
+        Ok(Self {
+            app: app.to_owned(),
+            name,
+            state: state.to_owned(),
+            parent,
             directory,
             _lock: lock,
-        };
-        installation.check_root()?;
-        Ok(installation)
+        })
     }
 
-    /// Identify the failed transition so the scheduler can keep its exact
-    /// records and fetch a replacement into a different durable slot.
+    /// The candidate that did not start and was put back.
     pub fn restored_candidate(&self) -> Result<Option<String>> {
-        let Some(journal) = self
+        Ok(self
             .store()?
             .load_strict()?
             .filter(|journal| journal.phase == Phase::Restored)
-        else {
-            return Ok(None);
-        };
-        if self.placement(&journal)? != Placement::Previous {
-            return Err("the restored desktop app pair is in an unexpected position".into());
+            .map(|journal| journal.pins.candidate))
+    }
+
+    fn check_roots(&self) -> Result {
+        check_parent(&self.app, &self.parent)?;
+        let retained = self.directory.metadata()?;
+        let current = open_archive_directory(&self.state)
+            .map_err(|error| error.to_string())?
+            .metadata()?;
+        if (current.dev(), current.ino()) != (retained.dev(), retained.ino()) {
+            return Err("the desktop updater directory moved during update".into());
         }
-        Ok(Some(journal.pins.candidate))
+        Ok(())
     }
 
-    fn check_root(&self) -> Result {
-        check_root(&self.path, &self.directory)
+    fn installed(&self) -> Result<Identity> {
+        bundle_identity(&self.parent, &self.name)
     }
 
-    fn bundle(&self, name: &str) -> Result<Identity> {
-        bundle_identity(&self.directory, name)
+    fn staged_path(&self) -> PathBuf {
+        self.state.join(STAGED)
+    }
+
+    fn staged(&self) -> Result<Option<Identity>> {
+        bundle_if_exists(&self.directory, STAGED.as_ref())
     }
 
     fn placement(&self, journal: &Journal) -> Result<Placement> {
-        self.locate_pair(journal).map(|(placement, _)| placement)
-    }
-
-    fn locate_pair(&self, journal: &Journal) -> Result<(Placement, Cow<'static, str>)> {
-        self.check_root()?;
-        let installed = self.bundle(INSTALLED)?;
+        self.check_roots()?;
+        let installed = self.installed()?;
         let placement = if installed == journal.previous {
             Placement::Previous
         } else if installed == journal.candidate {
@@ -246,62 +302,35 @@ impl Installation {
                 "app placement changed outside this transaction; both paths were preserved".into(),
             );
         };
-        let expected = journal.inactive(placement);
-        if bundle_if_exists(&self.directory, STAGED)? == Some(expected) {
-            return Ok((placement, Cow::Borrowed(STAGED)));
+        // A completed transaction no longer needs its inactive bundle.
+        if journal.completed_placement() != Some(placement)
+            && self.staged()? != Some(journal.inactive(placement))
+        {
+            return Err(
+                "app placement changed outside this transaction; both paths were preserved".into(),
+            );
         }
-        if journal.completed_placement() == Some(placement) {
-            let retained = journal.retained_name();
-            if bundle_if_exists(&self.directory, &retained)? == Some(expected) {
-                return Ok((placement, Cow::Owned(retained)));
-            }
-        }
-        Err("app placement changed outside this transaction; both paths were preserved".into())
-    }
-
-    fn verify_bundle(&self, name: &str, hash: &str) -> Result {
-        verify_bundle_at(&self.path.join(name), hash)
+        Ok(placement)
     }
 
     fn verify(&self, journal: &Journal, placement: Placement, include_candidate: bool) -> Result {
-        let (current, inactive) = self.locate_pair(journal)?;
-        if current != placement {
+        if self.placement(journal)? != placement {
             return Err("the signed app pair is in an unexpected position".into());
         }
+        let kept =
+            (self.staged()? == Some(journal.inactive(placement))).then(|| self.staged_path());
         let (previous, candidate) = match placement {
-            Placement::Previous => (INSTALLED, inactive.as_ref()),
-            Placement::Candidate => (inactive.as_ref(), INSTALLED),
+            Placement::Previous => (Some(self.app.clone()), kept),
+            Placement::Candidate => (kept, Some(self.app.clone())),
         };
-        self.verify_bundle(previous, &journal.pins.previous)?;
-        if include_candidate {
-            self.verify_bundle(candidate, &journal.pins.candidate)?;
+        if let Some(previous) = previous {
+            verify_bundle_at(&previous, &journal.pins.previous)?;
         }
-        if self.locate_pair(journal)? != (placement, inactive) {
+        if let Some(candidate) = candidate.filter(|_| include_candidate) {
+            verify_bundle_at(&candidate, &journal.pins.candidate)?;
+        }
+        if self.placement(journal)? != placement {
             return Err("the signed app paths changed during verification".into());
-        }
-        Ok(())
-    }
-
-    fn retain_inactive(&self, journal: &Journal, placement: Placement) -> Result {
-        if journal.completed_placement() != Some(placement) {
-            return Err("only a completed update can retain its inactive app".into());
-        }
-        let _running = crate::app_lease::managed_staged_app_exchange(&self.path)?;
-        self.verify(journal, placement, placement == Placement::Candidate)?;
-        if self.bundle(STAGED)? != journal.inactive(placement) {
-            return Err("the inactive app changed before retention".into());
-        }
-        let retained = journal.retained_name();
-        renameat_with(
-            &self.directory,
-            STAGED,
-            &self.directory,
-            retained.as_str(),
-            RenameFlags::NOREPLACE,
-        )?;
-        self.sync()?;
-        if self.locate_pair(journal)? != (placement, Cow::Owned(retained)) {
-            return Err("the inactive app moved after retention".into());
         }
         Ok(())
     }
@@ -311,8 +340,8 @@ impl Installation {
             return Err("the app pair moved before replacement".into());
         }
         renameat_with(
-            &self.directory,
-            INSTALLED,
+            &self.parent,
+            &self.name,
             &self.directory,
             STAGED,
             RenameFlags::EXCHANGE,
@@ -321,16 +350,13 @@ impl Installation {
     }
 
     fn sync(&self) -> Result {
+        self.parent.sync_all()?;
         self.directory.sync_all()?;
-        self.check_root()
+        self.check_roots()
     }
 
     fn store(&self) -> Result<JsonStore<Journal>> {
-        Self::journal_at(&self.path)
-    }
-
-    fn journal_at(path: &Path) -> Result<JsonStore<Journal>> {
-        Ok(JsonStore::new(&path.join(JOURNAL), 4096, Journal::valid)?)
+        journal_at(&self.state)
     }
 
     fn inspect_pending(&self, pins: Pins) -> Result<Journal> {
@@ -338,10 +364,11 @@ impl Installation {
             return Err("expected two different 40-digit hexadecimal code directory hashes".into());
         }
         let journal = Journal {
-            format: 1,
+            format: 2,
+            version: feed::bundle_version(&self.staged_path())?,
+            previous: self.installed()?,
+            candidate: self.staged()?.ok_or("there is no staged desktop app")?,
             pins,
-            previous: self.bundle(INSTALLED)?,
-            candidate: self.bundle(STAGED)?,
             phase: Phase::Pending,
         };
         self.verify(&journal, Placement::Previous, true)?;
@@ -362,7 +389,7 @@ impl Installation {
 
     /// Persist the verified pending identities before the exchange.
     pub fn prepare_exchange(&self, pins: Pins) -> Result {
-        let _running = managed_app_exchange(&self.path)?;
+        let _running = managed_app_exchange(&self.state)?;
         let mut store = self.store()?;
         if store.load_strict()?.is_some() {
             return Err("app update journal already exists".into());
@@ -393,7 +420,7 @@ impl Installation {
                     matches!(journal.phase, Phase::Accepted | Phase::Restored)
                 }) =>
             {
-                starting = Some(managed_app_exchange(&self.path)?);
+                starting = Some(managed_app_exchange(&self.state)?);
                 self.begin(&mut store, pins)?
             }
             _ => return Err("app update does not match an available transaction".into()),
@@ -404,7 +431,7 @@ impl Installation {
                 if self.placement(&journal)? == Placement::Previous {
                     let running = starting
                         .take()
-                        .map_or_else(|| managed_app_exchange(&self.path), Ok)?;
+                        .map_or_else(|| managed_app_exchange(&self.state), Ok)?;
                     self.verify(&journal, Placement::Previous, true)?;
                     self.exchange(&journal, Placement::Previous, &running)?;
                 }
@@ -422,7 +449,7 @@ impl Installation {
             (Action::Rollback, Phase::Pending | Phase::Activating | Phase::Restoring) => {
                 let placement = self.placement(&journal)?;
                 let running = (placement == Placement::Candidate)
-                    .then(|| managed_app_exchange(&self.path))
+                    .then(|| managed_app_exchange(&self.state))
                     .transpose()?;
                 // A failed candidate can itself be damaged. Restore only
                 // the verified previous bundle and preserve both inodes.
@@ -458,24 +485,99 @@ impl Installation {
         }
         Ok(journal.phase)
     }
+
+    /// Settle a transaction whose owner ended before finishing it. Only the
+    /// installed app itself calls this, so whatever is installed did start.
+    /// An app that someone replaced by hand with an older one than the
+    /// candidate stays untouched, and updates wait.
+    pub fn recover(&self) -> Result {
+        let mut store = self.store()?;
+        let Some(mut journal) = store.load_strict()? else {
+            return Ok(());
+        };
+        if journal.completed_placement().is_some() {
+            return Ok(());
+        }
+        let installed = self.installed()?;
+        if installed == journal.candidate {
+            verify_bundle_at(&self.app, &journal.pins.candidate)?;
+            journal.phase = Phase::Accepted;
+            store.save(&journal)?;
+        } else if installed == journal.previous && journal.phase == Phase::Restoring {
+            journal.phase = Phase::Restored;
+            store.save(&journal)?;
+        } else if installed == journal.previous
+            || feed::at_least(&feed::bundle_version(&self.app)?, &journal.version)
+        {
+            fs::remove_file(self.state.join(JOURNAL))?;
+        }
+        self.sync()
+    }
+
+    /// Remove the bundle an accepted update left behind, and what an
+    /// interrupted download left.
+    pub fn clean_up(&self) -> Result {
+        for entry in fs::read_dir(&self.state)? {
+            let entry = entry?;
+            if entry
+                .file_name()
+                .as_encoded_bytes()
+                .starts_with(b".archive-stage-")
+            {
+                fs::remove_dir_all(entry.path())?;
+            }
+        }
+        let accepted = self
+            .store()?
+            .load_strict()?
+            .filter(|journal| journal.phase == Phase::Accepted);
+        if let Some(journal) = accepted
+            && self.staged()? == Some(journal.previous)
+        {
+            fs::remove_dir_all(self.staged_path())?;
+        }
+        self.sync()
+    }
 }
 
-fn check_root(path: &Path, directory: &File) -> Result {
-    let retained = directory.metadata()?;
-    let current = open_archive_directory(path)
-        .map_err(|error| error.to_string())?
-        .metadata()?;
+fn journal_at(state: &Path) -> Result<JsonStore<Journal>> {
+    Ok(JsonStore::new(&state.join(JOURNAL), 4096, Journal::valid)?)
+}
+
+/// The folder that holds the app. It is not private: /Applications is shared
+/// by every administrator.
+fn open_app_parent(app: &Path) -> Result<(OsString, File)> {
+    let name = app.file_name().ok_or("the desktop app has no name")?;
+    let parent = app.parent().ok_or("the desktop app has no folder")?;
+    if !app.is_absolute() || parent.canonicalize()? != parent {
+        return Err("the desktop app needs an absolute canonical path".into());
+    }
+    Ok((name.to_owned(), open_directory(parent)?))
+}
+
+fn open_directory(path: &Path) -> Result<File> {
+    Ok(File::from(open(
+        path,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?))
+}
+
+fn check_parent(app: &Path, parent: &File) -> Result {
+    let retained = parent.metadata()?;
+    let current =
+        open_directory(app.parent().ok_or("the desktop app has no folder")?)?.metadata()?;
     if (current.dev(), current.ino()) != (retained.dev(), retained.ino()) {
-        return Err("desktop installation root moved during update".into());
+        return Err("the desktop app folder moved during update".into());
     }
     Ok(())
 }
 
-fn bundle_identity(directory: &File, name: &str) -> Result<Identity> {
+fn bundle_identity(directory: &File, name: &std::ffi::OsStr) -> Result<Identity> {
     bundle_if_exists(directory, name)?.ok_or_else(|| rustix::io::Errno::NOENT.into())
 }
 
-fn bundle_if_exists(directory: &File, name: &str) -> Result<Option<Identity>> {
+fn bundle_if_exists(directory: &File, name: &std::ffi::OsStr) -> Result<Option<Identity>> {
     let metadata = match statat(directory, name, AtFlags::SYMLINK_NOFOLLOW) {
         Ok(metadata) => metadata,
         Err(rustix::io::Errno::NOENT) => return Ok(None),
@@ -493,10 +595,10 @@ fn bundle_if_exists(directory: &File, name: &str) -> Result<Option<Identity>> {
     }))
 }
 
-fn verify_bundle_at(path: &Path, hash: &str) -> Result {
-    let requirement = format!(r#"-R=identifier "{IDENTIFIER}" and cdhash H"{hash}""#);
+fn codesign_verify(path: &Path, requirement: &str) -> Result {
     let status = Command::new("/usr/bin/codesign")
-        .args(["--verify", "--strict", "--deep", &requirement])
+        .args(["--verify", "--strict", "--deep"])
+        .arg(format!("-R={requirement}"))
         .arg(path)
         .env_clear()
         .stdin(Stdio::null())
@@ -510,4 +612,11 @@ fn verify_bundle_at(path: &Path, hash: &str) -> Result {
         .into());
     }
     Ok(())
+}
+
+fn verify_bundle_at(path: &Path, hash: &str) -> Result {
+    codesign_verify(
+        path,
+        &format!(r#"identifier "{IDENTIFIER}" and cdhash H"{hash}""#),
+    )
 }

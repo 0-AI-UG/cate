@@ -1,9 +1,9 @@
 use super::native::regular;
 use super::{
-    INSTALLED, Installation, Journal, Placement, Result, STAGED, UpToDate, bundle_identity,
-    bundle_if_exists, feed, fetch, valid_hash, verify_bundle_at,
+    Installation, Phase, Result, STAGED, UpToDate, codesign_verify, feed, fetch, valid_hash,
+    verify_bundle_at,
 };
-use crate::{EngineArchiveStage, open_archive_directory, sha256_hex_digest, sha256_reader};
+use crate::{EngineArchiveStage, sha256_hex_digest, sha256_reader};
 use flate2::bufread::GzDecoder;
 use rustix::fs::{RenameFlags, renameat_with};
 use serde::{Deserialize, Serialize};
@@ -17,6 +17,10 @@ use std::{
 };
 use tokio::io::AsyncReadExt;
 
+/// How long one archive download may take. A release is a few hundred
+/// megabytes; a transfer that stalls ends much sooner.
+pub(super) const DOWNLOAD_SECONDS: u16 = 3600;
+const INSTALLED: &str = crate::APP_BUNDLE;
 const MAX_ARCHIVE_BYTES: u64 = 512 * 1024 * 1024;
 pub const MAX_UNPACKED_APP_ARCHIVE_BYTES: u64 = 1024 * 1024 * 1024;
 pub const MAX_APP_ARCHIVE_ENTRIES: usize = 16_384;
@@ -43,17 +47,19 @@ impl Archive {
     }
 }
 
-pub(super) fn prepare(
-    installation: &Installation,
+/// Check a release archive the way staging will, and record what the feed
+/// says about it.
+pub(super) fn describe(
+    scratch: &Path,
     url: &str,
     source: &Path,
-    candidate: &str,
+    cdhash: &str,
+    version: &str,
 ) -> Result<Archive> {
     if !fetch::valid_url(url) {
         return Err("desktop app archive requires a valid HTTPS URL".into());
     }
-    let stage = EngineArchiveStage::new(&installation.path).map_err(|error| error.to_string())?;
-    let mut file = snapshot(stage.directory())?;
+    let mut file = snapshot(scratch)?;
     io::copy(&mut regular(source)?.take(MAX_ARCHIVE_BYTES + 1), &mut file)?;
     file.rewind()?;
     let (size, hash) = sha256_reader(&mut file)?;
@@ -61,8 +67,9 @@ pub(super) fn prepare(
         return Err("desktop app archive size is outside the allowed range".into());
     }
     file.rewind()?;
-    unpack(file, stage.directory())?;
-    verify_candidate(&stage.directory().join(INSTALLED), candidate)?;
+    unpack(file, scratch)?;
+    verify_candidate(&scratch.join(INSTALLED), cdhash, None)?;
+    feed::verify_version(&scratch.join(INSTALLED), version)?;
     Ok(Archive {
         url: url.to_owned(),
         size,
@@ -70,117 +77,124 @@ pub(super) fn prepare(
     })
 }
 
-pub async fn stage(root: &Path, manifest: feed::VerifiedFeed, curl: &Path) -> Result {
-    stage_verified(root, &manifest, curl, false).await
+/// The Developer ID team that signed `bundle`; an ad-hoc signed app has none.
+fn team(bundle: &Path) -> Result<Option<String>> {
+    let output = describe_signature(bundle)?;
+    parse_team(&output)
 }
 
-fn archive(manifest: &feed::Manifest) -> Result<&Archive> {
-    manifest
-        .archive
-        .as_ref()
-        .ok_or_else(|| "signed desktop app feed does not include an archive".into())
-}
-
-pub(super) fn check_online(
-    installation: &Installation,
-    manifest: &feed::Manifest,
-) -> Result<Option<Journal>> {
-    if manifest.versions.is_none() {
-        return Err("online desktop app staging requires a version-bound feed".into());
-    }
-    archive(manifest)?;
-    let prior = completed_journal(installation)?;
-    if prior
-        .as_ref()
-        .is_some_and(|journal| journal.pins == manifest.pins)
+fn parse_team(description: &str) -> Result<Option<String>> {
+    match description
+        .lines()
+        .find_map(|line| line.strip_prefix("TeamIdentifier="))
     {
+        None | Some("not set") => Ok(None),
+        Some(team) if !team.is_empty() && team.bytes().all(|byte| byte.is_ascii_alphanumeric()) => {
+            Ok(Some(team.to_owned()))
+        }
+        Some(_) => Err("the installed app names an invalid signing team".into()),
+    }
+}
+
+/// What an app signed by `team` with Developer ID must satisfy.
+fn team_requirement(team: &str) -> String {
+    format!(
+        "identifier \"{}\" and anchor apple generic \
+         and certificate 1[field.1.2.840.113635.100.6.2.6] exists \
+         and certificate leaf[field.1.2.840.113635.100.6.1.13] exists \
+         and certificate leaf[subject.OU] = \"{team}\"",
+        crate::APP_IDENTIFIER
+    )
+}
+
+/// The candidate is the pinned app, for this Mac, and from the installed
+/// app's signing team if that has one.
+pub(super) fn verify_candidate(bundle: &Path, hash: &str, team: Option<&str>) -> Result {
+    verify_bundle_at(bundle, hash)?;
+    if let Some(team) = team {
+        codesign_verify(bundle, &team_requirement(team))?;
+    }
+    feed::verify_target(bundle)
+}
+
+/// Refuse what must not be staged: an update over an unfinished one, the
+/// release that already ran here, or one that is not newer.
+pub(super) fn check_online(installation: &Installation, manifest: &feed::Manifest) -> Result {
+    let journal = installation.store()?.load_strict()?;
+    if let Some(journal) = &journal {
+        if !matches!(journal.phase, Phase::Accepted | Phase::Restored) {
+            return Err(
+                "recover the pending desktop app update before staging another bundle".into(),
+            );
+        }
+        if journal.pins.candidate == manifest.cdhash {
+            return Err(Box::new(UpToDate(
+                "this desktop app update has already completed",
+            )));
+        }
+    }
+    let installed = feed::bundle_version(&installation.app)?;
+    if feed::at_least(&installed, &manifest.version) {
         return Err(Box::new(UpToDate(
-            "this desktop app update has already completed",
+            "the installed desktop app is already the newest release",
         )));
     }
-    feed::check_newer(installation, manifest)?;
-    if bundle_if_exists(&installation.directory, &manifest.pins.retained_name())?.is_some() {
-        return Err("this desktop app transition has an occupied retention path".into());
-    }
-    Ok(prior)
-}
-
-fn completed_journal(installation: &Installation) -> Result<Option<Journal>> {
-    let prior = installation.store()?.load_strict()?;
-    if prior
-        .as_ref()
-        .is_some_and(|journal| journal.completed_placement().is_none())
-    {
-        return Err("recover the pending desktop app update before staging another bundle".into());
-    }
-    Ok(prior)
-}
-
-pub(super) fn verify_installed(installation: &Installation, manifest: &feed::Manifest) -> Result {
-    installation.verify_bundle(INSTALLED, &manifest.pins.previous)?;
-    feed::verify_target(&installation.path.join(INSTALLED))?;
-    if let Some(versions) = &manifest.versions {
-        feed::verify_version(&installation.path.join(INSTALLED), &versions.previous)?;
-    }
     Ok(())
 }
 
-/// Recheck the staged online update while the installed app is still running.
-/// This does not download an archive, exchange bundles, or publish a journal.
-pub fn verify_online_stage(root: &Path, verified: &feed::VerifiedFeed) -> Result {
-    let installation = Installation::open(root)?;
-    let manifest = &verified.0;
-    check_online(&installation, manifest)?;
-    verify_installed(&installation, manifest)?;
-    verify_staged_bundle(&installation, manifest)
+/// The installed app's own pin and signing team.
+fn installed(installation: &Installation) -> Result<(String, Option<String>)> {
+    let hash = verified_bundle_hash(&installation.app)?;
+    Ok((hash, team(&installation.app)?))
 }
 
-fn verify_staged_bundle(installation: &Installation, manifest: &feed::Manifest) -> Result {
-    installation.verify_pair(manifest.pins.clone())?;
-    feed::verify_target(&installation.path.join(STAGED))?;
-    if let Some(versions) = &manifest.versions {
-        feed::verify_version(&installation.path.join(STAGED), &versions.candidate)?;
-    }
-    Ok(())
+fn verify_staged(path: &Path, manifest: &feed::Manifest, team: Option<&str>) -> Result {
+    verify_candidate(path, &manifest.cdhash, team)?;
+    feed::verify_version(path, &manifest.version)
+}
+
+/// Recheck the staged update while the installed app is still running. This
+/// does not download an archive, exchange bundles, or publish a journal.
+pub fn verify_online_stage(app: &Path, state: &Path, verified: &feed::VerifiedFeed) -> Result {
+    verify_ready(&Installation::open(app, state)?, &verified.0).map(drop)
+}
+
+/// The staged release may replace the installed app, whose pin this answers.
+pub(super) fn verify_ready(
+    installation: &Installation,
+    manifest: &feed::Manifest,
+) -> Result<String> {
+    check_online(installation, manifest)?;
+    let (previous, team) = installed(installation)?;
+    verify_staged(&installation.staged_path(), manifest, team.as_deref())?;
+    Ok(previous)
+}
+
+/// Whether the release of `verified` is already staged and may replace the
+/// installed app.
+pub fn staged_matches(app: &Path, state: &Path, verified: &feed::VerifiedFeed) -> bool {
+    verify_online_stage(app, state, verified).is_ok()
 }
 
 pub(super) async fn stage_verified(
-    root: &Path,
+    app: &Path,
+    state: &Path,
     manifest: &feed::VerifiedFeed,
     curl: &Path,
-    online: bool,
 ) -> Result {
     let manifest = &manifest.0;
-    let installation = Installation::open(root)?;
-    let prior = if online {
-        check_online(&installation, manifest)?
-    } else {
-        completed_journal(&installation)?
-    };
-    let archive = archive(manifest)?;
-    let pins = &manifest.pins;
-    let versions = &manifest.versions;
-    let installed = installation.bundle(INSTALLED)?;
-    verify_installed(&installation, manifest)?;
-    let mut retire = None;
-    if let Some(staged) = bundle_if_exists(&installation.directory, STAGED)? {
-        if let Some((journal, placement)) = prior.as_ref().filter(|_| online).and_then(|journal| {
-            let placement = journal.completed_placement()?;
-            (staged == journal.inactive(placement)).then_some((journal, placement))
-        }) {
-            installation.verify(journal, placement, placement == Placement::Candidate)?;
-            if bundle_if_exists(&installation.directory, &journal.retained_name())?.is_some() {
-                return Err("the retained app destination is occupied".into());
-            }
-            retire = Some((journal, placement));
-        } else {
-            verify_staged_bundle(&installation, manifest)?;
-            return installation.sync();
-        }
+    let installation = Installation::open(app, state)?;
+    check_online(&installation, manifest)?;
+    let identity = installation.installed()?;
+    let (previous, team) = installed(&installation)?;
+    let staged = installation.staged_path();
+    if installation.staged()?.is_some() && verify_staged(&staged, manifest, team.as_deref()).is_ok()
+    {
+        return installation.sync();
     }
 
-    let stage = EngineArchiveStage::new(&installation.path).map_err(|error| error.to_string())?;
-    let directory = open_archive_directory(stage.directory()).map_err(|error| error.to_string())?;
+    let stage = EngineArchiveStage::new(state).map_err(|error| error.to_string())?;
+    let archive = &manifest.archive;
     let mut file = snapshot(stage.directory())?;
     download(curl, archive, &mut file).await?;
     file.rewind()?;
@@ -190,36 +204,29 @@ pub(super) async fn stage_verified(
     }
     file.rewind()?;
     unpack(file, stage.directory())?;
-    let candidate = bundle_identity(&directory, INSTALLED)?;
-    verify_candidate(&stage.directory().join(INSTALLED), &pins.candidate)?;
-    if let Some(versions) = versions {
-        feed::verify_version(&stage.directory().join(INSTALLED), &versions.candidate)?;
-    }
+    let candidate = stage.directory().join(INSTALLED);
+    verify_staged(&candidate, manifest, team.as_deref())?;
     // Leave a cancellation point before altering either durable app path.
     tokio::task::yield_now().await;
-    installation.check_root()?;
-    installation.verify_bundle(INSTALLED, &pins.previous)?;
-    if installation.bundle(INSTALLED)? != installed
-        || bundle_identity(&directory, INSTALLED)? != candidate
-    {
+    installation.check_roots()?;
+    verify_bundle_at(&installation.app, &previous)?;
+    if installation.installed()? != identity {
         return Err("desktop app paths changed during staging".into());
     }
-    if let Some((journal, placement)) = retire {
-        installation.retain_inactive(journal, placement)?;
+    // An older release staged earlier, or what a failed update left behind.
+    if installation.staged()?.is_some() {
+        fs::remove_dir_all(&staged)?;
     }
+    let from = File::open(stage.directory())?;
     renameat_with(
-        &directory,
+        &from,
         INSTALLED,
         &installation.directory,
         STAGED,
         RenameFlags::NOREPLACE,
     )?;
-    directory.sync_all()?;
-    installation.sync()?;
-    if installation.bundle(STAGED)? != candidate {
-        return Err("staged desktop app moved after publication".into());
-    }
-    Ok(())
+    from.sync_all()?;
+    installation.sync()
 }
 
 fn snapshot(directory: &Path) -> io::Result<File> {
@@ -231,16 +238,22 @@ fn snapshot(directory: &Path) -> io::Result<File> {
         .open(directory.join("desktop-app.tar.gz"))
 }
 
-fn verify_candidate(bundle: &Path, hash: &str) -> Result {
-    verify_bundle_at(bundle, hash)?;
-    feed::verify_target(bundle)
-}
-
 /// Read the pinned code directory hash from a signed native Cate bundle.
 pub fn verified_bundle_hash(bundle: &Path) -> Result<String> {
     if !fs::symlink_metadata(bundle)?.is_dir() {
         return Err("desktop app archive input must be a bundle directory".into());
     }
+    let description = describe_signature(bundle)?;
+    let hash = description
+        .lines()
+        .find_map(|line| line.strip_prefix("CDHash="))
+        .filter(|hash| valid_hash(hash))
+        .ok_or("the desktop app does not expose a code directory hash")?;
+    verify_candidate(bundle, hash, None)?;
+    Ok(hash.to_owned())
+}
+
+fn describe_signature(bundle: &Path) -> Result<String> {
     let output = Command::new("/usr/bin/codesign")
         .args(["--display", "--verbose=4"])
         .arg(bundle)
@@ -250,14 +263,7 @@ pub fn verified_bundle_hash(bundle: &Path) -> Result<String> {
     if !output.status.success() {
         return Err("could not read the native code directory hash".into());
     }
-    let description = std::str::from_utf8(&output.stderr)?;
-    let hash = description
-        .lines()
-        .find_map(|line| line.strip_prefix("CDHash="))
-        .filter(|hash| valid_hash(hash))
-        .ok_or("the desktop app does not expose a code directory hash")?;
-    verify_candidate(bundle, hash)?;
-    Ok(hash.to_owned())
+    Ok(String::from_utf8(output.stderr)?)
 }
 
 /// Check a local archive with the same bounds and native app admission as staging.
@@ -271,11 +277,11 @@ pub fn verify_local_app_archive(mut file: File, scratch: &Path, candidate: &str)
     let stage = EngineArchiveStage::new(scratch).map_err(|error| error.to_string())?;
     file.rewind()?;
     unpack(file, stage.directory())?;
-    verify_candidate(&stage.directory().join(INSTALLED), candidate)
+    verify_candidate(&stage.directory().join(INSTALLED), candidate, None)
 }
 
 async fn download(curl: &Path, archive: &Archive, file: &mut File) -> Result {
-    let mut child = fetch::start(curl, &archive.url, archive.size, 300)?;
+    let mut child = fetch::start(curl, &archive.url, archive.size, DOWNLOAD_SECONDS)?;
     let mut bytes = child
         .stdout
         .take()
@@ -377,4 +383,30 @@ fn unpack(file: File, destination: &Path) -> Result {
         File::open(directory)?.sync_all()?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_signed_app_accepts_only_its_own_developer_id_team() {
+        assert_eq!(parse_team("TeamIdentifier=not set\n").unwrap(), None);
+        assert_eq!(parse_team("CDHash=00\n").unwrap(), None);
+        assert_eq!(
+            parse_team("Identifier=x\nTeamIdentifier=AB12CD34EF\n").unwrap(),
+            Some("AB12CD34EF".into())
+        );
+        assert!(parse_team("TeamIdentifier=A\" or true\n").is_err());
+        let requirement = team_requirement("AB12CD34EF");
+        assert!(requirement.contains("identifier \"com.cate.app.beta\""));
+        assert!(requirement.contains("certificate leaf[subject.OU] = \"AB12CD34EF\""));
+        // The requirement is one codesign can compile.
+        let compiled = Command::new("/usr/bin/csreq")
+            .arg(format!("-r={requirement}"))
+            .arg("-t")
+            .output()
+            .unwrap();
+        assert!(compiled.status.success(), "{compiled:?}");
+    }
 }

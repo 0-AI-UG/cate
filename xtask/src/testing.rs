@@ -413,19 +413,6 @@ pub(crate) fn review_history_seed(isolated_target: Option<&Path>) -> Result<Path
 }
 
 pub(crate) fn update(args: &[String]) -> Result {
-    if let [flag, scenario, previous, candidate] = args
-        && flag == "--scenario"
-        && scenario == "welcome-restart"
-    {
-        return crate::desktop_bundle::test_welcome_restart(
-            Path::new(previous),
-            Path::new(candidate),
-        );
-    }
-    if matches!(args, [flag, scenario] if flag == "--scenario" && scenario == "packaged-app-recovery")
-    {
-        return crate::desktop_bundle::test_app_update();
-    }
     #[cfg(not(unix))]
     {
         let _ = args;
@@ -445,7 +432,7 @@ pub(crate) fn update(args: &[String]) -> Result {
             },
             _ => {
                 return Err(
-                    "expected --scenario <engine-feed-recovery|engine-activation-recovery|packaged-app-recovery>".into(),
+                    "expected --scenario <engine-feed-recovery|engine-activation-recovery>".into(),
                 );
             }
         };
@@ -734,7 +721,7 @@ fn page_app(app: &Path) -> Result<PathBuf> {
         .join("e2e-pages");
     let browser = crate::desktop_bundle::browser_host::build_for_development()?;
     let pdf = native::pdf_stage()?;
-    let parts = page_app_parts(browser.as_ref(), pdf.as_deref())?;
+    let parts = page_app_parts(Some(&browser), pdf.as_deref())?;
     let marker = directory.join("parts");
     if std::fs::read_to_string(&marker).is_ok_and(|staged| staged == parts)
         && let Some(executable) = native::with_program(&directory, app)?
@@ -742,7 +729,7 @@ fn page_app(app: &Path) -> Result<PathBuf> {
         return Ok(executable);
     }
     let _ = std::fs::remove_file(&marker);
-    let desktop = native::stage(&directory, app, browser.as_ref(), pdf.as_deref())?;
+    let desktop = native::stage(&directory, app, Some(&browser), pdf.as_deref())?;
     std::fs::write(marker, parts)?;
     Ok(desktop.executable)
 }

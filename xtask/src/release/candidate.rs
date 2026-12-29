@@ -17,8 +17,9 @@ use super::beta;
 use crate::{Result, building, root};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use cate_foundation::{
-    APP_BUNDLE, APP_IDENTIFIER, APP_NAME, EngineReleaseChannel, SigningKey,
-    macos_app_update::{self, Pins, mach_o},
+    APP_BUNDLE, APP_IDENTIFIER, APP_NAME, EngineReleaseChannel, SigningKey, app_download_url,
+    app_feed_names,
+    macos_app_update::{self, mach_o},
     prepare_private_directory, sha256_hex,
 };
 use serde_json::{Value, json};
@@ -43,8 +44,6 @@ struct Options {
     build: Option<String>,
     /// Only the app, with the Browser, for this Mac.
     local: bool,
-    /// The update archive of the beta before this one, to sign the update feed.
-    previous_app: Option<PathBuf>,
 }
 
 fn options(args: &[String]) -> Result<Options> {
@@ -52,7 +51,6 @@ fn options(args: &[String]) -> Result<Options> {
     let mut build = None;
     let mut derive = false;
     let mut local = false;
-    let mut previous_app = None;
     let mut args = args.iter();
     while let Some(flag) = args.next() {
         match flag.as_str() {
@@ -66,11 +64,6 @@ fn options(args: &[String]) -> Result<Options> {
             }
             "--derive-build-id" if build.is_none() && !derive => derive = true,
             "--local" if !local => local = true,
-            "--previous-app" if previous_app.is_none() => {
-                previous_app = Some(PathBuf::from(
-                    args.next().ok_or("--previous-app requires an archive")?,
-                ));
-            }
             _ => return Err(format!("unknown or repeated package argument: {flag}").into()),
         }
     }
@@ -81,7 +74,6 @@ fn options(args: &[String]) -> Result<Options> {
         output_root: output_root.ok_or("package requires --output-root <private directory>")?,
         build,
         local,
-        previous_app,
     })
 }
 
@@ -307,52 +299,35 @@ fn disk_image(app: &Path, scratch: &Path, image: &Path) -> Result {
     Ok(())
 }
 
-/// The signed update feed from the previous beta to this one.
+/// The signed update feed of this beta, which every older one updates from.
 fn update_feed(
-    previous: &Path,
     app: &Path,
     archive: &Path,
     scratch: &Path,
     signer: &SigningKey,
     target: &str,
     dist: &Path,
-) -> Result<Vec<String>> {
-    let pair = scratch.join("feed");
-    prepare_private_directory(&pair)?;
-    let pair = pair.canonicalize()?;
-    crate::run(
-        Command::new("/usr/bin/tar")
-            .args(["--no-same-owner", "-xzf"])
-            .arg(previous)
-            .arg("-C")
-            .arg(&pair),
-    )?;
-    copy_app(app, &pair.join(macos_app_update::STAGED))?;
-    let pins = Pins {
-        previous: code_directory_hash(&pair.join(macos_app_update::INSTALLED))?,
-        candidate: code_directory_hash(app)?,
-    };
+) -> Result<[String; 2]> {
     let name = archive
         .file_name()
         .and_then(|name| name.to_str())
         .ok_or("invalid update archive name")?;
-    let url = beta::download_url(name);
     let manifest = macos_app_update::prepare(
-        &pair,
+        app,
         EngineReleaseChannel::Beta,
-        pins,
-        Some((&url, archive)),
+        &app_download_url(name),
+        archive,
+        scratch,
     )
     .map_err(|error| format!("update feed: {error}"))?;
-    let [feed, signature] = beta::feed_names(target);
+    let [feed, signature] = app_feed_names(target);
     write_new(&dist.join(&feed), manifest.as_bytes(), 0o644)?;
     write_new(
         &dist.join(&signature),
         &signer.sign(&macos_app_update::signing_message(manifest.as_bytes()))?,
         0o644,
     )?;
-    fs::remove_dir_all(&pair)?;
-    Ok(vec![feed, signature])
+    Ok([feed, signature])
 }
 
 pub(crate) fn package(args: &[String]) -> Result {
@@ -519,29 +494,26 @@ pub(crate) fn package(args: &[String]) -> Result {
     crate::desktop_bundle::assemble(&assembly)?;
     let contents = app.join("Contents");
 
-    // The Browser, where Chromium is pinned for this Mac.
-    let browser = building::browser_engine::pinned(&target)?;
-    if browser {
-        building::browser_engine::fetch(&target)?;
-        let (notices, built) =
-            building::release_artifacts(building::BuildScope::Browser, &target, &build, None)?;
-        write_new(
-            &candidate.join("browser-notices.txt"),
-            notices.as_bytes(),
-            0o644,
-        )?;
-        let built = crate::desktop_bundle::browser_host::Built {
-            host: retain(&built, "cate-browser-host", &binaries, &pin)?,
-            helper: retain(&built, "cate-browser-helper", &binaries, &pin)?,
-        };
-        crate::desktop_bundle::browser_broker::stage(&contents, &target)?;
-        let bundle = crate::desktop_bundle::browser_host::stage(&contents, &built)?;
-        write_new(
-            &bundle.join("Contents/Resources/THIRD-PARTY-NOTICES.txt"),
-            notices.as_bytes(),
-            0o644,
-        )?;
-    }
+    // The Browser, with its Chromium.
+    building::browser_engine::fetch(&target)?;
+    let (notices, built) =
+        building::release_artifacts(building::BuildScope::Browser, &target, &build, None)?;
+    write_new(
+        &candidate.join("browser-notices.txt"),
+        notices.as_bytes(),
+        0o644,
+    )?;
+    let built = crate::desktop_bundle::browser_host::Built {
+        host: retain(&built, "cate-browser-host", &binaries, &pin)?,
+        helper: retain(&built, "cate-browser-helper", &binaries, &pin)?,
+    };
+    crate::desktop_bundle::browser_broker::stage(&contents, &target)?;
+    let bundle = crate::desktop_bundle::browser_host::stage(&contents, &built)?;
+    write_new(
+        &bundle.join("Contents/Resources/THIRD-PARTY-NOTICES.txt"),
+        notices.as_bytes(),
+        0o644,
+    )?;
     for executable in [
         contents.join(crate::desktop_bundle::bonjour::HELPER_RELATIVE_PATH),
         contents.join("MacOS/cate-desktop"),
@@ -602,17 +574,14 @@ pub(crate) fn package(args: &[String]) -> Result {
         0o644,
     )?;
     published.push(format!("{stem}.sha256"));
-    if let Some(previous) = &options.previous_app {
-        published.extend(update_feed(
-            previous,
-            &app,
-            &update_archive,
-            &scratch,
-            &signer,
-            &target,
-            &dist,
-        )?);
-    }
+    published.extend(update_feed(
+        &app,
+        &update_archive,
+        &scratch,
+        &signer,
+        &target,
+        &dist,
+    )?);
     drop(signer);
     fs::remove_dir_all(&scratch)?;
     if derived && crate::build_identity::derive(&root())? != build {
@@ -623,10 +592,8 @@ pub(crate) fn package(args: &[String]) -> Result {
         PathBuf::from(KEY),
         PathBuf::from("engine-notices.txt"),
         PathBuf::from("desktop-notices.txt"),
+        PathBuf::from("browser-notices.txt"),
     ];
-    if browser {
-        files.push(PathBuf::from("browser-notices.txt"));
-    }
     files.extend(published.iter().map(|name| Path::new("dist").join(name)));
     for name in [
         "archive.json",
@@ -670,11 +637,7 @@ pub(crate) fn package(args: &[String]) -> Result {
             },
             "notarized": notary.is_some(),
         },
-        "browserHost": if browser {
-            "included"
-        } else {
-            "not included: no Chromium is pinned for this target"
-        },
+        "browserHost": "included",
         "assets": {"complete": pending_assets.as_array().is_some_and(Vec::is_empty), "pending": pending_assets},
     });
     write_new(

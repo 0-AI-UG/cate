@@ -1,7 +1,4 @@
-use super::{
-    Action, INSTALLED, Installation, Phase, Pins, Placement, Result,
-    feed::{AppVersions, VerifiedFeed},
-};
+use super::{Action, Installation, Phase, Pins, Placement, Result, feed::VerifiedFeed, stage};
 use crate::{open_archive_directory, paths::DataPaths};
 use serde::Serialize;
 use std::{
@@ -20,10 +17,24 @@ const EXECUTABLE: &str = "Contents/MacOS/cate-desktop";
 const READY: &[u8; 15] = b"CATE-APP-READY\n";
 const START_TIMEOUT: Duration = Duration::from_secs(10);
 const STOP_TIMEOUT: Duration = Duration::from_secs(3);
+/// What an app started from Finder has, and its relaunch needs too.
+const ACCOUNT_ENVIRONMENT: [&str; 9] = [
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "SHELL",
+    "PATH",
+    "TMPDIR",
+    "LANG",
+    "SSH_AUTH_SOCK",
+    "__CF_USER_TEXT_ENCODING",
+];
 
 /// Optional startup paths supplied by the running desktop for both relaunches.
 #[derive(Default)]
 pub struct DesktopLaunchProfile {
+    /// The app runs on its own data folder: nothing names it to the relaunch.
+    pub default_data_root: bool,
     pub bundled_engine: Option<PathBuf>,
     pub legacy_assets: Option<PathBuf>,
     pub engine_archive_cache: Option<PathBuf>,
@@ -97,15 +108,21 @@ impl DevicePaths<'_> {
         Ok(())
     }
 
-    fn command(&self, installation: &Path) -> Command {
-        let mut command = Command::new(installation.join(INSTALLED).join(EXECUTABLE));
+    fn command(&self, app: &Path) -> Command {
+        let mut command = Command::new(app.join(EXECUTABLE));
+        command.env_clear().envs(
+            ACCOUNT_ENVIRONMENT
+                .into_iter()
+                .filter_map(|name| std::env::var_os(name).map(|value| (name, value))),
+        );
+        if !self.profile.default_data_root {
+            command.env("CATE_DESKTOP_DATA_ROOT", self.data);
+        }
         command
-            .env_clear()
-            .env("CATE_DESKTOP_DATA_ROOT", self.data)
             .env("CATE_DESKTOP_ENGINE_ROOT", self.engines)
             .env("CATE_DESKTOP_RELEASE_KEY", self.release_key)
             .envs(self.profile.paths())
-            .current_dir(installation)
+            .current_dir(app.parent().unwrap_or(Path::new("/")))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
@@ -134,90 +151,35 @@ impl Activation {
     }
 }
 
+/// Exchange the installed app with the staged release of `feed`, start it,
+/// and put the previous one back if it does not start.
 pub async fn activate(
-    root: &Path,
-    pins: Pins,
-    data: &Path,
-    engines: &Path,
-    release_key: &Path,
-) -> Result<Activation> {
-    run(
-        root,
-        pins,
-        None,
-        DevicePaths {
-            data,
-            engines,
-            release_key,
-            profile: &DesktopLaunchProfile::default(),
-        },
-    )
-    .await
-}
-
-pub async fn activate_feed(
-    root: &Path,
-    feed: VerifiedFeed,
-    data: &Path,
-    engines: &Path,
-    release_key: &Path,
-) -> Result<Activation> {
-    activate_feed_with_profile(
-        root,
-        feed,
-        data,
-        engines,
-        release_key,
-        &DesktopLaunchProfile::default(),
-    )
-    .await
-}
-
-/// Activate a verified feed with the caller's explicit desktop startup paths.
-pub async fn activate_feed_with_profile(
-    root: &Path,
+    app: &Path,
+    state: &Path,
     feed: VerifiedFeed,
     data: &Path,
     engines: &Path,
     release_key: &Path,
     profile: &DesktopLaunchProfile,
 ) -> Result<Activation> {
-    run(
-        root,
-        feed.0.pins,
-        feed.0.versions.as_ref(),
-        DevicePaths {
-            data,
-            engines,
-            release_key,
-            profile,
-        },
-    )
-    .await
-}
-
-async fn run(
-    root: &Path,
-    pins: Pins,
-    versions: Option<&AppVersions>,
-    device: DevicePaths<'_>,
-) -> Result<Activation> {
+    let device = DevicePaths {
+        data,
+        engines,
+        release_key,
+        profile,
+    };
     device.validate()?;
-    let installation = Installation::open(root)?;
-    if let Some(versions) = versions {
-        let journal = match installation.store()?.load_strict()? {
-            Some(journal) if journal.pins == pins => journal,
-            _ => installation.inspect_pending(pins.clone())?,
-        };
+    let installation = Installation::open(app, state)?;
+    let manifest = &feed.0;
+    let pins = match installation.store()?.load_strict()? {
         // Completed transactions retain their existing idempotent response,
         // including recovery from a damaged candidate.
-        if !matches!(journal.phase, Phase::Accepted | Phase::Restored) {
-            let placement = installation.placement(&journal)?;
-            installation.verify(&journal, placement, true)?;
-            versions.verify(&installation.path, placement)?;
-            installation.verify(&journal, placement, true)?;
-        }
-    }
+        Some(journal) if journal.pins.candidate == manifest.cdhash => journal.pins,
+        _ => Pins {
+            previous: stage::verify_ready(&installation, manifest)?,
+            candidate: manifest.cdhash.clone(),
+        },
+    };
     activate_transaction(&installation, &pins, &device).await
 }
 
@@ -241,7 +203,7 @@ async fn activate_transaction(
     journal.phase = Phase::Activating;
     store.save(&journal)?;
 
-    let mut command = device.command(&installation.path);
+    let mut command = device.command(&installation.app);
     command
         .env("CATE_DESKTOP_UPDATE_PROBE", "1")
         .stdout(Stdio::piped());
@@ -278,12 +240,9 @@ async fn activate_transaction(
     };
     let phase = installation.apply(Action::Rollback, pins.clone())?;
     installation.verify(&journal, Placement::Previous, false)?;
-    device
-        .command(&installation.path)
-        .spawn()
-        .map_err(|error| {
-            format!("the previous app was restored but could not relaunch: {error}")
-        })?;
+    device.command(&installation.app).spawn().map_err(|error| {
+        format!("the previous app was restored but could not relaunch: {error}")
+    })?;
     Ok(Activation {
         phase,
         startup_error: Some(startup_error),
@@ -357,13 +316,15 @@ mod tests {
 
         let fixture = TestRun::new().unwrap();
         let installation = fixture.root();
-        let executable = installation.join(INSTALLED).join(EXECUTABLE);
+        let app = installation.join(crate::APP_BUNDLE);
+        let executable = app.join(EXECUTABLE);
         fs::create_dir_all(executable.parent().unwrap()).unwrap();
         symlink("/usr/bin/env", executable).unwrap();
         let data = installation.join("data");
         let engines = installation.join("engines");
         let release_key = installation.join("release.pub");
         let profile = DesktopLaunchProfile {
+            default_data_root: false,
             bundled_engine: Some(installation.join("bundled.engine")),
             legacy_assets: Some(installation.join("legacy assets")),
             engine_archive_cache: Some(installation.join("engine archive cache")),
@@ -378,7 +339,7 @@ mod tests {
             release_key: &release_key,
             profile: &profile,
         }
-        .command(installation);
+        .command(&app);
         let output = command.into_std().stdout(Stdio::piped()).output().unwrap();
         assert!(output.status.success(), "{output:?}");
         let env = String::from_utf8(output.stdout).unwrap();

@@ -1,23 +1,26 @@
 #![cfg(target_os = "macos")]
 
+//! An installed app as a person has it: dragged into a folder that is not
+//! private, updated over HTTPS from one signed feed.
+
 use cate_desktop::{DesktopAppUpdateConfig, DesktopAppUpdateState, DesktopAppUpdates};
 use cate_foundation::{
     EngineReleaseChannel, SigningKey, macos_app_update as updater, managed_app_exchange,
     managed_app_launch, prepare_private_directory,
 };
-use cate_test_support::TestRun;
+use cate_test_support::{FixtureProcess, TestRun};
 use flate2::{Compression, write::GzEncoder};
 use std::{
     fs::{self, File, Permissions},
     io,
-    os::unix::fs::{MetadataExt, PermissionsExt},
-    path::Path,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
     process::Command,
     time::Duration,
 };
+use tokio::time::timeout;
 
 const EXECUTABLE: &str = "Contents/MacOS/cate-desktop";
-const ARCHIVE_URL: &str = "https://fixture.invalid/Cate.app.tar.gz";
 
 #[cfg(feature = "e2e")]
 #[path = "app_update/dialog.rs"]
@@ -28,73 +31,19 @@ mod phase2_auto_updater;
 
 #[tokio::test]
 async fn signed_update_retries_while_running_and_activates_once_after_handoff() {
-    let fixture = TestRun::new().unwrap();
-    let root = fixture.root().canonicalize().unwrap();
-    let installation = root.join("apps");
-    let records = root.join("records");
-    let data = root.join("device");
-    let engines = root.join("engines");
-    for directory in [&installation, &records, &data, &engines] {
-        prepare_private_directory(directory).unwrap();
-    }
-    let installed = installation.join(updater::INSTALLED);
-    let staged = installation.join(updater::STAGED);
-    let previous = signed_app(&installed, "1.0.0", "int main(void) { return 42; }");
-    let candidate = signed_app(&staged, "1.1.0", CANDIDATE);
-    let archive = root.join("candidate.tar.gz");
-    pack(&staged, &archive);
-    let feed = updater::prepare(
-        &installation,
-        EngineReleaseChannel::Stable,
-        updater::Pins {
-            previous: previous.clone(),
-            candidate: candidate.clone(),
-        },
-        Some((ARCHIVE_URL, &archive)),
+    let layout = Layout::new().await;
+    let previous = layout.install("1.0.0", PREVIOUS);
+    // Two releases lie between the installed app and the newest one.
+    let candidate = layout.publish("3.0.0", CANDIDATE);
+    let mut updates = layout.controller(EngineReleaseChannel::Beta);
+    let running = layout.launch_lease();
+
+    let archive = fs::read(layout.origin.root.join("candidate.tar.gz")).unwrap();
+    fs::write(
+        layout.origin.root.join("candidate.tar.gz"),
+        b"truncated download",
     )
     .unwrap();
-    fs::rename(&staged, root.join("candidate.app")).unwrap();
-
-    let (signer, _) = SigningKey::generate().unwrap();
-    let signature = signer
-        .sign(&updater::signing_message(feed.as_bytes()))
-        .unwrap();
-    let manifest_path = records.join("feed.json");
-    let signature_path = records.join("feed.sig");
-    fs::write(&manifest_path, &feed).unwrap();
-    fs::write(&signature_path, signature).unwrap();
-    let key = root.join("feed-key");
-    fs::write(&key, signer.public_key()).unwrap();
-    let (engine_release, _) = SigningKey::generate().unwrap();
-    let release_key = root.join("release-key");
-    fs::write(&release_key, engine_release.public_key()).unwrap();
-
-    // The published feed already exists. This transfer serves only its exact
-    // archive URL, so retrying cannot accidentally fetch fresh metadata.
-    let curl = root.join("fixture-transfer");
-    fs::write(&curl, TRANSFER).unwrap();
-    fs::set_permissions(&curl, Permissions::from_mode(0o700)).unwrap();
-    let payload = root.join("payload");
-    fs::write(&payload, b"truncated download").unwrap();
-    let reopen_updates = || {
-        DesktopAppUpdates::new(DesktopAppUpdateConfig {
-            installation: installation.clone(),
-            records: records.clone(),
-            channel: EngineReleaseChannel::Stable,
-            manifest_url: "https://fixture.invalid/feed.json".into(),
-            signature_url: "https://fixture.invalid/feed.sig".into(),
-            feed_key: key.clone(),
-            transfer_executable: curl.clone(),
-            interval: Duration::from_secs(60),
-            timeout: Duration::from_secs(15),
-        })
-        .unwrap()
-    };
-    let mut updates = reopen_updates();
-
-    let running = managed_app_launch(&installed.join(EXECUTABLE))
-        .unwrap()
-        .unwrap();
     let error = updates.step().await.unwrap_err();
     assert!(
         error
@@ -103,453 +52,365 @@ async fn signed_update_retries_while_running_and_activates_once_after_handoff() 
         "{error}"
     );
     assert_eq!(updates.state(), DesktopAppUpdateState::Scheduled);
-    assert_eq!(fs::read(&manifest_path).unwrap(), feed.as_bytes());
-    assert_eq!(fs::read(&signature_path).unwrap(), signature);
-    assert!(!staged.exists());
+    assert!(!layout.staged().exists());
 
-    fs::copy(archive, payload).unwrap();
+    fs::write(layout.origin.root.join("candidate.tar.gz"), archive).unwrap();
     assert!(updates.check_now());
     updates.step().await.unwrap();
     assert_eq!(updates.state(), DesktopAppUpdateState::RestartReady);
-    assert_eq!(code_hash(&installed), previous);
-    assert_eq!(code_hash(&staged), candidate);
+    assert_eq!(code_hash(&layout.app), previous);
+    assert_eq!(code_hash(&layout.staged()), candidate);
+    assert_no_quarantine(&layout.staged());
     assert!(
-        matches!(managed_app_exchange(&installation), Err(error) if error.kind() == io::ErrorKind::WouldBlock)
+        matches!(managed_app_exchange(&layout.state), Err(error) if error.kind() == io::ErrorKind::WouldBlock)
     );
+    // The folder of the app sees nothing but the app.
+    assert_eq!(names(&layout.applications), ["Cate Beta.app"]);
 
-    let restored = root.join("restored-apps");
-    prepare_private_directory(&restored).unwrap();
-    for bundle in [&installed, &staged] {
-        run(Command::new("/bin/cp").arg("-R").arg(bundle).arg(&restored));
-    }
-    let pins = updater::Pins {
-        previous: previous.clone(),
-        candidate: candidate.clone(),
-    };
-    let restored_installation = updater::Installation::open(&restored).unwrap();
-    restored_installation
-        .prepare_exchange(pins.clone())
-        .unwrap();
-    assert!(!updater::Installation::was_restored(&restored).unwrap());
-    assert!(matches!(
-        restored_installation
-            .apply(updater::Action::Rollback, pins)
-            .unwrap(),
-        updater::Phase::Restored
-    ));
-    assert!(updater::Installation::was_restored(&restored).unwrap());
-    let installed_again = restored.join(updater::INSTALLED);
-    let saved = restored.join("saved-installed.app");
-    fs::rename(&installed_again, &saved).unwrap();
-    run(Command::new("/bin/cp")
-        .arg("-R")
-        .arg(&saved)
-        .arg(&installed_again));
-    assert!(updater::Installation::was_restored(&restored).is_err());
-    fs::rename(&installed_again, restored.join("copied-installed.app")).unwrap();
-    fs::rename(&saved, &installed_again).unwrap();
-    assert!(updater::Installation::was_restored(&restored).unwrap());
-    drop(restored_installation);
-    let restored_feed = updater::load(
-        &manifest_path,
-        &signature_path,
-        &key,
-        EngineReleaseChannel::Stable,
-    )
-    .unwrap();
-    let error = updater::stage_online(&restored, restored_feed, Path::new("/usr/bin/false"))
-        .await
-        .err()
-        .expect("a completed rollback must prevent staging the same update");
-    assert!(error.to_string().contains("already completed"), "{error}");
-
-    let saved_candidate = root.join("verified-candidate.app");
-    fs::rename(&staged, &saved_candidate).unwrap();
+    // Anything else in the staged place is replaced by the verified release.
+    fs::remove_dir_all(layout.staged()).unwrap();
     assert!(updates.verify_restart().is_err());
-    assert_eq!(updates.state(), DesktopAppUpdateState::RestartReady);
-    assert!(!staged.exists());
-
-    let substitute = signed_app(&staged, "1.1.0", "int main(void) { return 43; }");
+    let substitute = signed_app(&layout.staged(), "3.0.0", "int main(void) { return 43; }");
     assert_ne!(substitute, candidate);
     assert!(updates.verify_restart().is_err());
-    assert!(updates.retry_ready_stage().await.is_err());
-    assert_eq!(updates.state(), DesktopAppUpdateState::RestartReady);
-    assert_eq!(code_hash(&staged), substitute);
-    assert_eq!(code_hash(&installed), previous);
-    assert!(!installation.join(".cate-app-update.json").exists());
-    assert!(
-        matches!(managed_app_exchange(&installation), Err(error) if error.kind() == io::ErrorKind::WouldBlock)
-    );
-
-    fs::rename(&staged, root.join("substitute.app")).unwrap();
-    fs::write(&signature_path, [0; 64]).unwrap();
     assert!(updates.retry_ready_stage().await.unwrap());
-    assert_eq!(code_hash(&saved_candidate), candidate);
-    assert_eq!(code_hash(&staged), candidate);
-    assert_eq!(code_hash(&installed), previous);
-    assert!(!installation.join(".cate-app-update.json").exists());
-    assert!(
-        matches!(managed_app_exchange(&installation), Err(error) if error.kind() == io::ErrorKind::WouldBlock)
-    );
+    assert_eq!(code_hash(&layout.staged()), candidate);
     assert!(updates.verify_restart().unwrap());
+
     let restart = updates.take_restart().unwrap();
     assert_eq!(updates.state(), DesktopAppUpdateState::HandedOff);
     assert!(!updates.verify_restart().unwrap());
     assert!(!updates.retry_ready_stage().await.unwrap());
     assert!(updates.take_restart().is_none());
-    assert!(
-        updater::load(
-            &manifest_path,
-            &signature_path,
-            &key,
-            EngineReleaseChannel::Stable
-        )
-        .is_err()
-    );
-
     drop(running);
-    let activated = restart
-        .activate(&data, &engines, &release_key)
-        .await
-        .unwrap();
-    assert!(matches!(activated.phase, updater::Phase::Accepted));
-    assert!(!updater::Installation::was_restored(&installation).unwrap());
-    assert_eq!(code_hash(&installed), candidate);
-    assert_eq!(code_hash(&staged), previous);
-    assert_eq!(
-        fs::read(installation.join("candidate-runs")).unwrap(),
-        b"run\n"
-    );
-    stop_candidate(&installation).await;
+    let activated = layout.activate(restart).await;
+    assert_eq!(activated.phase, updater::Phase::Accepted);
+    assert_eq!(code_hash(&layout.app), candidate);
+    assert_eq!(code_hash(&layout.staged()), previous);
+    assert!(!updater::Installation::was_restored(&layout.app, &layout.state).unwrap());
+    layout.wait_for("candidate-runs", b"run\n").await;
+    layout.stop_candidate().await;
+    assert_eq!(names(&layout.applications), ["Cate Beta.app"]);
 
-    // The accepted transaction is durable. Even if the original valid feed
-    // is still on disk, a fresh controller cannot offer this restart again.
-    fs::write(&signature_path, signature).unwrap();
-    let mut restarted = reopen_updates();
+    // The new version does not offer itself again, and removes the old one.
+    let mut restarted = layout.controller(EngineReleaseChannel::Beta);
     let repeated = restarted.step().await.unwrap_err();
     assert!(
         repeated.to_string().contains("already completed"),
         "{repeated}"
     );
-    assert_eq!(restarted.state(), DesktopAppUpdateState::Scheduled);
-    assert!(!restarted.verify_restart().unwrap());
     assert!(restarted.take_restart().is_none());
-    assert_eq!(code_hash(&installed), candidate);
-    assert_eq!(
-        fs::read(installation.join("candidate-runs")).unwrap(),
-        b"run\n"
-    );
-    println!(
-        "accepted signed candidate was not reoffered when the controller reopened the original feed"
-    );
+    assert!(!layout.staged().exists());
+    assert_eq!(code_hash(&layout.app), candidate);
 
-    rotate_next(
-        &root,
-        updater::Pins {
-            previous,
-            candidate,
-        },
-        &signer,
-    )
-    .await;
+    // The next release goes the same way.
+    fs::remove_file(layout.data.join("candidate-runs")).unwrap();
+    let next = layout.publish("3.1.0", NEXT);
+    assert!(restarted.check_now());
+    restarted.step().await.unwrap();
+    let activated = layout.activate(restarted.take_restart().unwrap()).await;
+    assert_eq!(activated.phase, updater::Phase::Accepted);
+    assert_eq!(code_hash(&layout.app), next);
+    assert_eq!(code_hash(&layout.staged()), candidate);
+    layout.wait_for("candidate-runs", b"run\n").await;
+    layout.stop_candidate().await;
 }
 
-async fn rotate_next(root: &Path, first: updater::Pins, signer: &SigningKey) {
-    let installation = root.join("apps");
-    let installed = installation.join(updater::INSTALLED);
-    let staged = installation.join(updater::STAGED);
-    let predecessor = fs::metadata(&staged).unwrap();
-    let retained = installation.join(format!(
-        "Cate-retained-{}-{}.app",
-        first.previous, first.candidate,
-    ));
+#[tokio::test]
+async fn a_new_version_that_does_not_start_is_replaced_by_the_previous_one() {
+    for (source, expected) in [
+        ("int main(void) { return 79; }", "early eof"),
+        (MALFORMED, "app did not confirm startup readiness"),
+        (PARTIAL, "app readiness deadline"),
+    ] {
+        let layout = Layout::new().await;
+        let previous = layout.install("1.0.0", PREVIOUS);
+        let candidate = layout.publish("1.1.0", source);
+        let mut updates = layout.controller(EngineReleaseChannel::Beta);
+        updates.step().await.unwrap();
+        let outcome = layout.activate(updates.take_restart().unwrap()).await;
+        assert_eq!(outcome.phase, updater::Phase::Restored);
+        let outcome = serde_json::to_value(outcome).unwrap();
+        assert_eq!(outcome["previousRelaunched"], true);
+        let error = outcome["startupError"].as_str().unwrap();
+        assert!(error.contains(expected), "{error}");
+        layout.wait_for("previous-relaunched", b"previous\n").await;
+        assert_eq!(code_hash(&layout.app), previous);
+        assert_eq!(code_hash(&layout.staged()), candidate);
+        assert!(updater::Installation::was_restored(&layout.app, &layout.state).unwrap());
 
-    let publisher = root.join("publisher");
-    prepare_private_directory(&publisher).unwrap();
-    run(Command::new("/bin/cp")
-        .arg("-R")
-        .arg(&installed)
-        .arg(&publisher));
-    let successor = signed_app(&publisher.join(updater::STAGED), "1.2.0", CANDIDATE);
-    let archive = root.join("successor.tar.gz");
-    pack(&publisher.join(updater::STAGED), &archive);
-    let manifest_bytes = updater::prepare(
-        &publisher,
-        EngineReleaseChannel::Stable,
-        updater::Pins {
-            previous: first.candidate.clone(),
-            candidate: successor.clone(),
-        },
-        Some((ARCHIVE_URL, &archive)),
-    )
-    .unwrap();
-    let manifest = root.join("successor.json");
-    let signature = root.join("successor.sig");
-    fs::write(&manifest, &manifest_bytes).unwrap();
-    fs::write(
-        &signature,
-        signer
-            .sign(&updater::signing_message(manifest_bytes.as_bytes()))
-            .unwrap(),
-    )
-    .unwrap();
-    let feed = || {
-        updater::load(
-            &manifest,
-            &signature,
-            &root.join("feed-key"),
-            EngineReleaseChannel::Stable,
-        )
-        .unwrap()
-    };
-    let curl = root.join("fixture-transfer");
-    let payload = root.join("payload");
-    let lease = managed_app_launch(&installed.join(EXECUTABLE))
-        .unwrap()
-        .unwrap();
-
-    fs::create_dir(&retained).unwrap();
-    fs::write(retained.join("occupant"), b"unrelated").unwrap();
-    assert!(
-        matches!(updater::stage_online(&installation, feed(), &curl).await,
-        Err(error) if error.to_string().contains("destination is occupied"))
-    );
-    assert_eq!(fs::read(retained.join("occupant")).unwrap(), b"unrelated");
-    assert_eq!(fs::metadata(&staged).unwrap().ino(), predecessor.ino());
-    fs::rename(&retained, root.join("unrelated-retention-occupant")).unwrap();
-
-    fs::write(&payload, b"incomplete successor").unwrap();
-    assert!(
-        updater::stage_online(&installation, feed(), &curl)
-            .await
-            .is_err()
-    );
-    assert!(!retained.exists());
-    assert_eq!(fs::metadata(&staged).unwrap().ino(), predecessor.ino());
-    assert_eq!(code_hash(&installed), first.candidate);
-
-    fs::copy(&archive, &payload).unwrap();
-    rotate_restored(root, &first, signer, &archive, &successor).await;
-    let staged_running = managed_app_launch(&staged.join(EXECUTABLE))
-        .unwrap()
-        .unwrap();
-    assert!(
-        matches!(updater::stage_online(&installation, feed(), &curl).await,
-        Err(error) if error.downcast_ref::<io::Error>().is_some_and(|error| error.kind() == io::ErrorKind::WouldBlock))
-    );
-    assert!(!retained.exists());
-    assert_eq!(fs::metadata(&staged).unwrap().ino(), predecessor.ino());
-    drop(staged_running);
-    updater::stage_online(&installation, feed(), &curl)
-        .await
-        .unwrap();
-    assert_eq!(code_hash(&installed), first.candidate);
-    assert_eq!(code_hash(&retained), first.previous);
-    assert_eq!(fs::metadata(&retained).unwrap().ino(), predecessor.ino());
-    assert_eq!(code_hash(&staged), successor);
-    let current = updater::Installation::open(&installation).unwrap();
-    assert!(matches!(
-        current
-            .apply(updater::Action::Accept, first.clone())
-            .unwrap(),
-        updater::Phase::Accepted
-    ));
-    drop(current);
-
-    // Reproduce the durable state between the retention move and the next
-    // publication. The previous journal still resolves its archived pair.
-    fs::rename(&staged, root.join("unpublished-successor.app")).unwrap();
-    let next = updater::stage_online(&installation, feed(), &curl)
-        .await
-        .unwrap();
-    assert_eq!(fs::metadata(&retained).unwrap().ino(), predecessor.ino());
-    assert_eq!(code_hash(&staged), successor);
-    drop(lease);
-    for marker in ["candidate-stop", "candidate-runs", "candidate-exited"] {
-        fs::remove_file(installation.join(marker)).unwrap();
+        // The same release is not offered again, a newer one is.
+        let mut resumed = layout.controller(EngineReleaseChannel::Beta);
+        let repeated = resumed.step().await.unwrap_err();
+        assert!(
+            repeated.to_string().contains("already completed"),
+            "{repeated}"
+        );
+        let fixed = layout.publish("1.2.0", CANDIDATE);
+        assert!(resumed.check_now());
+        resumed.step().await.unwrap();
+        assert_eq!(code_hash(&layout.staged()), fixed);
+        let outcome = layout.activate(resumed.take_restart().unwrap()).await;
+        assert_eq!(outcome.phase, updater::Phase::Accepted);
+        assert_eq!(code_hash(&layout.app), fixed);
+        layout.wait_for("candidate-runs", b"run\n").await;
+        layout.stop_candidate().await;
     }
-    let activated = updater::activate_feed(
-        &installation,
-        next,
-        &root.join("device"),
-        &root.join("engines"),
-        &root.join("release-key"),
-    )
-    .await
-    .unwrap();
-    assert!(matches!(activated.phase, updater::Phase::Accepted));
-    assert_eq!(code_hash(&installed), successor);
-    assert_eq!(code_hash(&staged), first.candidate);
-    assert_eq!(code_hash(&retained), first.previous);
-    assert_eq!(
-        fs::read(installation.join("candidate-runs")).unwrap(),
-        b"run\n"
-    );
-    stop_candidate(&installation).await;
 }
 
-async fn stop_candidate(installation: &Path) {
-    fs::write(installation.join("candidate-stop"), []).unwrap();
-    tokio::time::timeout(Duration::from_secs(3), async {
-        while !installation.join("candidate-exited").exists() {
-            tokio::time::sleep(Duration::from_millis(10)).await;
+/// A person's Mac: an `Applications` folder every administrator may write,
+/// and the app's own private data folder.
+struct Layout {
+    origin: Origin,
+    root: PathBuf,
+    applications: PathBuf,
+    app: PathBuf,
+    data: PathBuf,
+    state: PathBuf,
+    engines: PathBuf,
+    release_key: PathBuf,
+    feed_key: PathBuf,
+    signer: SigningKey,
+    _fixture: TestRun,
+}
+
+impl Layout {
+    async fn new() -> Self {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let root = fixture.root().canonicalize().unwrap();
+        let origin_root = root.join("origin");
+        let applications = root.join("Applications");
+        let data = root.join("data");
+        let engines = root.join("engines");
+        for directory in [&origin_root, &data, &engines] {
+            prepare_private_directory(directory).unwrap();
         }
-    })
-    .await
-    .unwrap();
-}
-
-async fn rotate_restored(
-    root: &Path,
-    first: &updater::Pins,
-    signer: &SigningKey,
-    archive: &Path,
-    successor: &str,
-) {
-    let installation = root.join("restored-apps");
-    let installed = installation.join(updater::INSTALLED);
-    let staged = installation.join(updater::STAGED);
-    let failed = fs::metadata(&staged).unwrap();
-    fs::write(staged.join("failed-candidate-evidence"), b"preserve").unwrap();
-    let publisher = root.join("restored-publisher");
-    prepare_private_directory(&publisher).unwrap();
-    for bundle in [&installed, &root.join("publisher").join(updater::STAGED)] {
-        run(Command::new("/bin/cp")
-            .arg("-R")
-            .arg(bundle)
-            .arg(&publisher));
+        fs::create_dir(&applications).unwrap();
+        fs::set_permissions(&applications, Permissions::from_mode(0o775)).unwrap();
+        let (signer, _) = SigningKey::generate().unwrap();
+        let feed_key = root.join("feed-key.spki");
+        fs::write(&feed_key, signer.public_key()).unwrap();
+        let release_key = root.join("release-key.spki");
+        fs::write(&release_key, signer.public_key()).unwrap();
+        Self {
+            origin: Origin::start(&origin_root).await,
+            app: applications.join("Cate Beta.app"),
+            applications,
+            state: data.join("app-updates"),
+            data,
+            engines,
+            release_key,
+            feed_key,
+            signer,
+            root,
+            _fixture: fixture,
+        }
     }
-    let bytes = updater::prepare(
-        &publisher,
-        EngineReleaseChannel::Stable,
-        updater::Pins {
-            previous: first.previous.clone(),
-            candidate: successor.into(),
-        },
-        Some((ARCHIVE_URL, archive)),
-    )
-    .unwrap();
-    let manifest = root.join("restored-successor.json");
-    let signature = root.join("restored-successor.sig");
-    fs::write(&manifest, &bytes).unwrap();
-    fs::write(
-        &signature,
-        signer
-            .sign(&updater::signing_message(bytes.as_bytes()))
-            .unwrap(),
-    )
-    .unwrap();
-    let original = root.join("records");
-    let old_manifest = fs::read(original.join("feed.json")).unwrap();
-    let old_signature = signer
-        .sign(&updater::signing_message(&old_manifest))
+
+    fn staged(&self) -> PathBuf {
+        self.state.join("Cate Beta-next.app")
+    }
+
+    fn install(&self, version: &str, source: &str) -> String {
+        signed_app(&self.app, version, source)
+    }
+
+    /// Publish `version` as the newest release, as a build does.
+    fn publish(&self, version: &str, source: &str) -> String {
+        let bundle = self.root.join(format!("release-{version}/Cate Beta.app"));
+        let hash = signed_app(&bundle, version, source);
+        let archive = self.origin.root.join("candidate.tar.gz");
+        pack(&bundle, &archive);
+        let scratch = self.root.join("scratch");
+        prepare_private_directory(&scratch).unwrap();
+        let feed = updater::prepare(
+            &bundle,
+            EngineReleaseChannel::Beta,
+            &format!("{}/candidate.tar.gz", self.origin.url),
+            &archive,
+            &scratch,
+        )
         .unwrap();
-    // The activation owner has the exact saved bytes even if the cache changes.
-    // Restore the signed fixture record to model the cache a rolled-back app sees.
-    fs::write(original.join("feed.sig"), old_signature).unwrap();
-    let fresh = root.join(format!("records-after-{}", first.candidate));
-    let curl = root.join("discovery-transfer");
-    fs::write(&curl, DISCOVERY_TRANSFER).unwrap();
-    fs::set_permissions(&curl, Permissions::from_mode(0o700)).unwrap();
-    let controller = || {
+        self.sign(feed.as_bytes());
+        hash
+    }
+
+    fn sign(&self, feed: &[u8]) {
+        fs::write(self.origin.root.join("feed.json"), feed).unwrap();
+        fs::write(
+            self.origin.root.join("feed.sig"),
+            self.signer.sign(&updater::signing_message(feed)).unwrap(),
+        )
+        .unwrap();
+    }
+
+    fn controller(&self, channel: EngineReleaseChannel) -> DesktopAppUpdates {
         DesktopAppUpdates::new(DesktopAppUpdateConfig {
-            installation: installation.clone(),
-            records: original.clone(),
-            channel: EngineReleaseChannel::Stable,
-            manifest_url: "https://fixture.invalid/feed.json".into(),
-            signature_url: "https://fixture.invalid/feed.sig".into(),
-            feed_key: root.join("feed-key"),
-            transfer_executable: curl.clone(),
+            app: self.app.clone(),
+            state: self.state.clone(),
+            channel,
+            manifest_url: format!("{}/feed.json", self.origin.url),
+            signature_url: format!("{}/feed.sig", self.origin.url),
+            feed_key: self.feed_key.clone(),
+            transfer_executable: self.origin.root.join("transfer"),
             interval: Duration::from_secs(60),
-            timeout: Duration::from_secs(15),
+            timeout: Duration::from_secs(30),
         })
         .unwrap()
-    };
-    let published_manifest = root.join("discovery.json");
-    let published_signature = root.join("discovery.sig");
-    fs::write(&published_manifest, &old_manifest).unwrap();
-    fs::write(&published_signature, old_signature).unwrap();
-    let mut updates = controller();
-    assert!(
-        matches!(updates.step().await, Err(error) if error.to_string().contains("already completed"))
-    );
-    assert!(updates.take_restart().is_none());
-    assert!(!fresh.exists());
-    assert_eq!(fs::metadata(&staged).unwrap().ino(), failed.ino());
+    }
 
-    fs::copy(&manifest, &published_manifest).unwrap();
-    assert!(updates.check_now());
-    assert!(
-        updates.step().await.is_err(),
-        "mismatched detached signature"
-    );
-    assert!(!fresh.exists());
-    fs::copy(&signature, &published_signature).unwrap();
-    assert!(updates.check_now());
-    assert!(
-        matches!(updates.step().await, Err(error) if error.to_string().contains("length differs from its signed size"))
-    );
-    assert_eq!(fs::read(fresh.join("feed.json")).unwrap(), bytes.as_bytes());
-    assert_eq!(
-        fs::read(fresh.join("feed.sig")).unwrap(),
-        fs::read(&signature).unwrap()
-    );
-    assert_eq!(fs::metadata(&staged).unwrap().ino(), failed.ino());
-
-    fs::remove_file(&published_manifest).unwrap();
-    fs::remove_file(&published_signature).unwrap();
-    fs::copy(archive, root.join("discovery-payload")).unwrap();
-    let mut restarted = controller();
-    restarted.step().await.unwrap();
-    assert!(restarted.take_restart().is_some());
-    assert_eq!(fs::read(original.join("feed.json")).unwrap(), old_manifest);
-    assert_eq!(fs::read(original.join("feed.sig")).unwrap(), old_signature);
-    let retained = installation.join(format!(
-        "Cate-retained-{}-{}.app",
-        first.previous, first.candidate
-    ));
-    assert_eq!(fs::metadata(&retained).unwrap().ino(), failed.ino());
-    assert_eq!(
-        fs::read(retained.join("failed-candidate-evidence")).unwrap(),
-        b"preserve"
-    );
-    assert_eq!(code_hash(&installed), first.previous);
-    assert_eq!(code_hash(&staged), successor);
-    assert!(matches!(
-        updater::Installation::open(&installation)
+    fn launch_lease(&self) -> cate_foundation::ManagedAppLease {
+        managed_app_launch(&self.app.join(EXECUTABLE), &self.state)
             .unwrap()
-            .apply(updater::Action::Rollback, first.clone())
-            .unwrap(),
-        updater::Phase::Restored
-    ));
+            .unwrap()
+    }
 
-    let second = updater::Pins {
-        previous: first.previous.clone(),
-        candidate: successor.into(),
-    };
-    let update = updater::Installation::open(&installation).unwrap();
-    update
-        .apply(updater::Action::Replace, second.clone())
+    async fn activate(&self, restart: cate_desktop::DesktopAppRestart) -> updater::Activation {
+        restart
+            .activate(&self.data, &self.engines, &self.release_key)
+            .await
+            .unwrap()
+    }
+
+    async fn wait_for(&self, marker: &str, expected: &[u8]) {
+        let path = self.data.join(marker);
+        timeout(Duration::from_secs(5), async {
+            while fs::read(&path).unwrap_or_default() != expected {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
         .unwrap();
-    assert!(matches!(
-        update.apply(updater::Action::Rollback, second).unwrap(),
-        updater::Phase::Restored
-    ));
-    drop(update);
-    fs::write(published_manifest, old_manifest).unwrap();
-    fs::write(published_signature, old_signature).unwrap();
-    let mut restarted = controller();
-    assert!(
-        matches!(restarted.step().await, Err(error) if error.to_string().contains("occupied retention path"))
-    );
-    assert!(restarted.take_restart().is_none());
-    assert!(!root.join(format!("records-after-{successor}")).exists());
-    assert_eq!(code_hash(&installed), first.previous);
-    assert_eq!(code_hash(&staged), successor);
+    }
+
+    async fn stop_candidate(&self) {
+        fs::write(self.data.join("candidate-stop"), []).unwrap();
+        self.wait_for("candidate-exited", b"done\n").await;
+        fs::remove_file(self.data.join("candidate-stop")).unwrap();
+        fs::remove_file(self.data.join("candidate-exited")).unwrap();
+    }
+}
+
+const TLS_CERTIFICATE_CONFIG: &str = r#"
+[req]
+distinguished_name = identity
+x509_extensions = extensions
+prompt = no
+[identity]
+CN = Cate private updater fixture
+[extensions]
+subjectAltName = IP:127.0.0.1
+basicConstraints = critical,CA:TRUE
+keyUsage = critical,digitalSignature,keyEncipherment,keyCertSign
+"#;
+
+const PRIVATE_ORIGIN: &str = r#"
+import http.server
+import json
+import pathlib
+import ssl
+import sys
+
+root = pathlib.Path(sys.argv[1])
+paths = {
+    "/feed.json": "feed.json",
+    "/feed.sig": "feed.sig",
+    "/candidate.tar.gz": "candidate.tar.gz",
+}
+
+class FixtureOrigin(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        with (root / "requests").open("a") as log:
+            log.write(self.path + "\n")
+        filename = paths.get(self.path)
+        if filename is None or not (root / filename).is_file():
+            self.send_error(404)
+            return
+        body = (root / filename).read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_):
+        pass
+
+server = http.server.HTTPServer(("127.0.0.1", 0), FixtureOrigin)
+context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+context.load_cert_chain(root / "cert.pem", root / "key.pem")
+server.socket = context.wrap_socket(server.socket, server_side=True)
+print(json.dumps({"port": server.server_port}), flush=True)
+server.serve_forever()
+"#;
+
+const TLS_TRANSFER: &str = r#"#!/bin/sh
+[ "$1" = --disable ] || exit 64
+root="${0%/*}"
+endpoint=$(/bin/cat "$root/endpoint")
+for final do :; done
+case "$final" in
+    "$endpoint/feed.json"|"$endpoint/feed.sig"|"$endpoint/candidate.tar.gz") ;;
+    *) exit 64 ;;
+esac
+exec /usr/bin/curl "$@" --cacert "$root/cert.pem"
+"#;
+
+struct Origin {
+    _child: FixtureProcess,
+    root: PathBuf,
+    url: String,
+}
+
+impl Origin {
+    async fn start(root: &Path) -> Self {
+        let config = root.join("certificate.cnf");
+        fs::write(&config, TLS_CERTIFICATE_CONFIG).unwrap();
+        run(Command::new("/usr/bin/openssl")
+            .args([
+                "req", "-new", "-x509", "-nodes", "-newkey", "rsa:2048", "-days", "1",
+            ])
+            .arg("-config")
+            .arg(config)
+            .arg("-keyout")
+            .arg(root.join("key.pem"))
+            .arg("-out")
+            .arg(root.join("cert.pem")));
+        let script = root.join("origin.py");
+        fs::write(&script, PRIVATE_ORIGIN).unwrap();
+        let mut child = FixtureProcess::spawn(
+            Command::new("/usr/bin/python3")
+                .env_clear()
+                .arg("-B")
+                .arg(script)
+                .arg(root)
+                .current_dir(root),
+        )
+        .unwrap();
+        let ready = child.read_json("").await.unwrap();
+        let url = format!("https://127.0.0.1:{}", ready["port"].as_u64().unwrap());
+        fs::write(root.join("endpoint"), &url).unwrap();
+        let curl = root.join("transfer");
+        fs::write(&curl, TLS_TRANSFER).unwrap();
+        fs::set_permissions(curl, Permissions::from_mode(0o700)).unwrap();
+        Self {
+            _child: child,
+            root: root.into(),
+            url,
+        }
+    }
+
+    fn requests(&self) -> Vec<String> {
+        fs::read_to_string(self.root.join("requests"))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
 }
 
 fn signed_app(bundle: &Path, version: &str, source: &str) -> String {
     fs::create_dir_all(bundle.join("Contents/MacOS")).unwrap();
+    fs::set_permissions(bundle, Permissions::from_mode(0o755)).unwrap();
     fs::write(
         bundle.join("Contents/Info.plist"),
         format!(
@@ -564,13 +425,18 @@ fn signed_app(bundle: &Path, version: &str, source: &str) -> String {
         ),
     )
     .unwrap();
-    let program = bundle.with_extension("c");
+    // Outside the bundle and outside the folder that holds it.
+    let program = bundle
+        .parent()
+        .unwrap()
+        .with_extension(format!("{version}.c"));
     fs::write(&program, source).unwrap();
     run(Command::new("/usr/bin/xcrun")
         .args(["--sdk", "macosx", "clang"])
-        .arg(program)
+        .arg(&program)
         .arg("-o")
         .arg(bundle.join(EXECUTABLE)));
+    fs::remove_file(program).unwrap();
     run(Command::new("/usr/bin/codesign")
         .args(["--force", "--sign", "-"])
         .arg(bundle));
@@ -592,8 +458,23 @@ fn code_hash(bundle: &Path) -> String {
 fn pack(bundle: &Path, archive: &Path) {
     let gzip = GzEncoder::new(File::create(archive).unwrap(), Compression::fast());
     let mut tar = tar::Builder::new(gzip);
-    tar.append_dir_all(updater::INSTALLED, bundle).unwrap();
+    tar.append_dir_all("Cate Beta.app", bundle).unwrap();
     tar.into_inner().unwrap().finish().unwrap();
+}
+
+fn names(directory: &Path) -> Vec<String> {
+    let mut names: Vec<_> = fs::read_dir(directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+fn assert_no_quarantine(bundle: &Path) {
+    let attributes = run(Command::new("/usr/bin/xattr").arg("-lr").arg(bundle));
+    let attributes = String::from_utf8_lossy(&attributes.stdout);
+    assert!(!attributes.contains("com.apple.quarantine"), "{attributes}");
 }
 
 fn run(command: &mut Command) -> std::process::Output {
@@ -606,36 +487,36 @@ fn run(command: &mut Command) -> std::process::Output {
     output
 }
 
-const TRANSFER: &str = r#"#!/bin/sh
-[ "$1" = --disable ] || exit 64
-case " $* " in
-    *' --proto =https --proto-redir =https '*' --url https://fixture.invalid/Cate.app.tar.gz ') ;;
-    *) exit 64 ;;
-esac
-exec /bin/cat "${0%/*}/payload"
+/// The programs of the fixture leave their marks in the data folder.
+const PREVIOUS: &str = r#"
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+int main(void) {
+    const char *data = getenv("CATE_DESKTOP_DATA_ROOT");
+    if (!data || chdir(data)) return 1;
+    FILE *marker = fopen("previous-relaunched", "w");
+    if (!marker) return 2;
+    fputs("previous\n", marker);
+    return fclose(marker);
+}
 "#;
 
-const DISCOVERY_TRANSFER: &str = r#"#!/bin/sh
-[ "$1" = --disable ] || exit 64
-case " $* " in
-    *' --url https://fixture.invalid/feed.json ') file=discovery.json ;;
-    *' --url https://fixture.invalid/feed.sig ') file=discovery.sig ;;
-    *' --url https://fixture.invalid/Cate.app.tar.gz ') file=discovery-payload ;;
-    *) exit 64 ;;
-esac
-[ -f "${0%/*}/$file" ] || exit 1
-exec /bin/cat "${0%/*}/$file"
-"#;
-
-const CANDIDATE: &str = r#"
+macro_rules! healthy {
+    ($mark:literal) => {
+        concat!(
+            r#"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+static const char *mark = ""#,
+            $mark,
+            r#"";
 int main(void) {
     const char *probe = getenv("CATE_DESKTOP_UPDATE_PROBE");
     const char *device = getenv("CATE_DESKTOP_DATA_ROOT");
-    if (!probe || strcmp(probe, "1") || !device) return 2;
+    if (!probe || strcmp(probe, "1") || !device || chdir(device) || !mark) return 2;
     FILE *runs = fopen("candidate-runs", "a");
     if (!runs) return 3;
     fputs("run\n", runs);
@@ -646,6 +527,34 @@ int main(void) {
         usleep(10000);
     }
     FILE *finished = fopen("candidate-exited", "w");
-    return finished ? fclose(finished) : 6;
+    if (!finished) return 6;
+    fputs("done\n", finished);
+    return fclose(finished);
+}
+"#
+        )
+    };
+}
+
+const CANDIDATE: &str = healthy!("candidate");
+const NEXT: &str = healthy!("next");
+
+const MALFORMED: &str = r#"
+#include <stdio.h>
+#include <unistd.h>
+int main(void) {
+    alarm(15);
+    if (fputs("CATE-APP-WRONG\n", stdout) == EOF || fflush(stdout)) return 3;
+    while (1) pause();
+}
+"#;
+
+const PARTIAL: &str = r#"
+#include <stdio.h>
+#include <unistd.h>
+int main(void) {
+    alarm(20);
+    if (fputs("CATE-APP-", stdout) == EOF || fflush(stdout)) return 3;
+    while (1) pause();
 }
 "#;

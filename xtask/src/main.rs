@@ -252,12 +252,6 @@ fn help() {
   build-desktop [--target <triple>] [--release] Build the macOS desktop executable and optional notices\n\
   assemble-desktop              Stage the macOS app and verify its build notices and covered sources\n\
   --pdf-stage <directory>       Include verified PDF.js assets when assembling the desktop app\n\
-  desktop-app-update            Replace, activate, accept or roll back pinned app bundles in a private installation root\n\
-  desktop-app-update archive     Create a verified update archive from a signed macOS app\n\
-  desktop-app-update prepare-feed   Verify the staged app pair and optional archive for offline signing\n\
-  desktop-app-update stage-feed     Download and verify a signed app archive, then stage it without replacing a bundle\n\
-  desktop-app-update fetch-feed     Verify a channel's remote feed and save its exact signed records\n\
-  desktop-app-update activate-feed  Activate a staged app from a signed channel-specific feed entry\n\
   build-engine [--target <triple>] [--release] [--build-id <id>] Compile headless engine and CLI\n\
   build-id                      Print the build identity of a committed, clean source tree\n\
   --derive-build-id             Use that identity with build or build-engine\n\
@@ -274,8 +268,6 @@ fn help() {
   test-e2e [--filter <id>]...    Build isolated native fixtures and run the graphical gate\n\
   test-update --scenario engine-feed-recovery  Verify an interrupted signed engine update and retry\n\
   test-update --scenario engine-activation-recovery  Verify explicit recovery after a failed runtime replacement\n\
-  test-update --scenario packaged-app-recovery      Verify recovery after a signed app candidate cannot relaunch\n\
-  test-update --scenario welcome-restart <previous.app> <candidate.app>  Press the update dialog's Restart now on an unlocked macOS console\n\
   test-native --bonjour        Verify macOS DNS-SD publication and pinned Direct on LocalOnly\n\
   test-native --desktop <app>   Verify a signed Cate desktop window on macOS\n\
   test-native --desktop-workspace <app> Render a live isolated workspace in signed Cate\n\
@@ -422,7 +414,6 @@ fn dispatch(task: &str, native_args: &[OsString]) -> Result {
     }
     match task {
         "assemble-desktop" => return desktop_bundle::assemble(native_args),
-        "desktop-app-update" => return desktop_bundle::app_update(native_args),
         "archive-engine-release" => return release::archive(native_args),
         "verify-engine-archive" => return release::verify_archive(native_args),
         "prepare-engine-feed" => return release::prepare_feed(native_args),

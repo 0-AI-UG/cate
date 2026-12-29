@@ -200,7 +200,18 @@ pub(super) fn run(started: impl FnOnce(&mut gpui_kit::App) + 'static) -> io::Res
         eprintln!("cate-desktop: the open file limit stays low: {error}");
     }
     let executable = std::env::current_exe()?;
-    let app_lease = cate_foundation::managed_app_launch(&executable)?;
+    // A bundled app holds a lease that keeps an update from replacing it.
+    let bundled = app_updates::bundle_of(&executable.canonicalize()?).is_some();
+    let app_lease = match settings::data_root()? {
+        Some(data) if bundled => {
+            cate_foundation::prepare_private_directory(&data)?;
+            cate_foundation::managed_app_launch(
+                &executable,
+                &app_updates::state_directory(&data.canonicalize()?),
+            )?
+        }
+        _ => None,
+    };
     let arguments: Vec<_> = std::env::args_os().skip(1).collect();
     let mut reopening = crash_recovery::requested(&arguments)?;
     let workspaces = if reopening.is_some() {
@@ -240,7 +251,7 @@ pub(super) fn run(started: impl FnOnce(&mut gpui_kit::App) + 'static) -> io::Res
     let editor_drafts = first_window.editor_drafts.subscribe();
     let (app_update, update_thread) = if app_lease.is_some() {
         match app_updates::start(&executable, snapshots.clone(), shutdown.subscribe()) {
-            Ok(Some(worker)) => (Some(worker.controls), Some(worker.thread)),
+            Ok(Some(worker)) => (Some(worker.controls), worker.thread),
             Ok(None) => (None, None),
             Err(error) => {
                 eprintln!("cate-desktop update: {error}");

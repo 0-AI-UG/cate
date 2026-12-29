@@ -21,26 +21,11 @@ pub(crate) mod engine;
 #[cfg(target_os = "macos")]
 mod update;
 #[cfg(target_os = "macos")]
-pub(crate) use update::{app_update, archive_app, test_app_update, test_welcome_restart};
+pub(crate) use update::archive_app;
 
 #[cfg(target_os = "macos")]
 fn native_result<T>(result: cate_foundation::macos_app_update::Result<T>) -> Result<T> {
     result.map_err(|error| -> Box<dyn std::error::Error> { error })
-}
-
-#[cfg(not(target_os = "macos"))]
-pub(crate) fn app_update(_: &[OsString]) -> Result {
-    Err("desktop app replacement requires macOS".into())
-}
-
-#[cfg(not(target_os = "macos"))]
-pub(crate) fn test_app_update() -> Result {
-    Err("packaged desktop recovery requires macOS".into())
-}
-
-#[cfg(not(target_os = "macos"))]
-pub(crate) fn test_welcome_restart(_: &std::path::Path, _: &std::path::Path) -> Result {
-    Err("Welcome update restart requires macOS".into())
 }
 
 #[cfg(target_os = "macos")]
@@ -617,10 +602,8 @@ mod macos {
                 .flat_map(u32::to_le_bytes)
                 .collect()
             }
-            for (cpu, target) in [
-                (0x0100_000c, "aarch64-apple-darwin"),
-                (0x0100_0007, "x86_64-apple-darwin"),
-            ] {
+            {
+                let (cpu, target) = (0x0100_000c, "aarch64-apple-darwin");
                 let bytes = executable(cpu, 1);
                 assert_eq!(
                     mach_o(&mut bytes.as_slice()).unwrap(),

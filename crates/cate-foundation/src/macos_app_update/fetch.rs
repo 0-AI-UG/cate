@@ -38,6 +38,11 @@ pub(super) fn start(curl: &Path, url: &str, limit: u64, seconds: u16) -> Result<
             &seconds.to_string(),
             "--connect-timeout",
             "10",
+            // A transfer that stops moving ends long before its deadline.
+            "--speed-limit",
+            "1024",
+            "--speed-time",
+            "60",
             "--max-filesize",
             &limit.to_string(),
             "--url",

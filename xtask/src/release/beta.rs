@@ -9,8 +9,9 @@
 use crate::{Result, root};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use cate_foundation::{
-    APP_BUNDLE, APP_IDENTIFIER, ENGINE_ARCHIVE_FILE, SigningKey, prepare_private_directory,
-    sha256_hex,
+    APP_BUNDLE, APP_IDENTIFIER, APP_RELEASE_REPOSITORY as REPOSITORY, APP_RELEASE_TAG as TAG,
+    ENGINE_ARCHIVE_FILE, SigningKey, app_download_url as download_url,
+    app_feed_names as feed_names, prepare_private_directory, sha256_hex,
 };
 use rustix::fs::{FileType, fstat};
 use semver::Version;
@@ -24,32 +25,22 @@ use std::{
     time::{Duration, Instant},
 };
 
-const REPOSITORY: &str = "0-AI-UG/cate";
-/// No version, and never `v*`, which would read as a release of the Electron app.
-const TAG: &str = "rust-beta";
 /// Where the tag is put: the repository's first commit, not the built one.
 /// GitHub places a release in `releases.atom` by the date of its tag's commit,
 /// and an Electron app on a stable version with beta updates takes the newest
 /// entry there. On the oldest commit ours never stands above an Electron one.
 const TAG_COMMIT: &str = "8b980b627a9256b1901773c828b0ac03edbfa2f6";
-const TARGETS: [&str; 2] = ["aarch64-apple-darwin", "x86_64-apple-darwin"];
+const TARGETS: [&str; 1] = ["aarch64-apple-darwin"];
 const APP_FILES: [&str; 3] = [".app.tar.gz", ".dmg", ".sha256"];
 const KEY_FIELD: &str = "engine_release_public_key_sha256";
-const PREFIX: &str = "Cate-Beta-";
+const PREFIX: &str = "Cate-Rust-";
+/// The files of the one beta published under the earlier names, which the
+/// next publication removes.
+const WITHDRAWN: &str = "Cate-Beta-3.0.0-beta.1-aarch64-apple-darwin";
 
 /// The name every file of one build for one target starts with.
 pub(super) fn stem(version: &str, target: &str) -> String {
     format!("{PREFIX}{version}-{target}")
-}
-
-/// The signed update feed of one target and its signature.
-pub(super) fn feed_names(target: &str) -> [String; 2] {
-    ["json", "sig"].map(|kind| format!("cate-beta-feed-{target}.{kind}"))
-}
-
-/// Where a file of the rolling pre-release is downloaded from.
-pub(super) fn download_url(name: &str) -> String {
-    format!("https://github.com/{REPOSITORY}/releases/download/{TAG}/{name}")
 }
 
 /// `release-key [--replace]`: the new secret goes to the pipe on standard
@@ -166,6 +157,12 @@ fn verify_set(files: &BTreeMap<String, File>) -> Result<(Version, BTreeSet<&'sta
     let (Some(version), None) = (versions.next(), versions.next()) else {
         return Err("expected the files of exactly one beta version".into());
     };
+    if version.major != 0 {
+        return Err(format!(
+            "{version} is not a version of the Rust line, which has its own 0.x numbers so that it never looks like a release of Cate"
+        )
+        .into());
+    }
     for name in files.keys() {
         if feed_target(name).is_some_and(|target| !targets.contains(target)) {
             return Err(format!("{name} has no app files beside it").into());
@@ -187,18 +184,14 @@ fn verify_set(files: &BTreeMap<String, File>) -> Result<(Version, BTreeSet<&'sta
             return Err(format!("{stem}.sha256 does not match its files").into());
         }
         let [manifest, signature] = feed_names(target);
-        match (files.get(&manifest), files.get(&signature)) {
-            (None, None) => {}
-            (Some(manifest), Some(_)) => {
-                let feed: Value = serde_json::from_slice(&fs::read(&manifest.path)?)?;
-                let archive = format!("{stem}.app.tar.gz");
-                if feed["archive"]["url"] != download_url(&archive).as_str()
-                    || feed["archive"]["sha256"] != file(&archive)?.digest.as_str()
-                {
-                    return Err(format!("the update feed of {target} names another archive").into());
-                }
-            }
-            _ => return Err(format!("the update feed of {target} is incomplete").into()),
+        file(&signature)?;
+        let feed: Value = serde_json::from_slice(&fs::read(&file(&manifest)?.path)?)?;
+        let archive = format!("{stem}.app.tar.gz");
+        if feed["version"] != version.to_string().as_str()
+            || feed["archive"]["url"] != download_url(&archive).as_str()
+            || feed["archive"]["sha256"] != file(&archive)?.digest.as_str()
+        {
+            return Err(format!("the update feed of {target} names another release").into());
         }
     }
     Ok((version, targets))
@@ -256,21 +249,19 @@ fn plan(files: &BTreeMap<String, File>, release: Option<&Value>) -> Result<Plan>
                 }
             }
             Some(_) => {}
-            None => match feed_target(name) {
-                Some(target) if targets.contains(target) && !files.contains_key(name) => {
-                    return Err(format!(
-                        "the release has {name} but this beta brings none; build it with --previous-app"
-                    )
-                    .into());
-                }
-                Some(_) => {}
-                None => {
-                    return Err(format!(
-                        "the release holds {name}, which no Rust beta puts there; remove it first"
-                    )
-                    .into());
-                }
-            },
+            None if feed_target(name).is_some() => {}
+            None if name
+                .strip_prefix(WITHDRAWN)
+                .is_some_and(|end| APP_FILES.contains(&end)) =>
+            {
+                plan.deletes.push(name.clone());
+            }
+            None => {
+                return Err(format!(
+                    "the release holds {name}, which no Rust beta puts there; remove it first"
+                )
+                .into());
+            }
         }
     }
     for name in files.keys() {
@@ -317,9 +308,9 @@ pub(crate) fn publish(args: &[String]) -> Result {
     let release = view()?;
     let plan = plan(&files, release.as_ref())?;
     let (version, _) = verify_set(&files)?;
-    let title = format!("Cate Beta {version}");
+    let title = format!("Cate Rust {version}");
     let notes = format!(
-        "Beta of the Rust rewrite of Cate, {version}, for macOS. Download the .dmg. It installs as \"Cate Beta\" beside Cate. This release is replaced by each new beta."
+        "Cate Rust {version} is a beta of the Rust rewrite of Cate, for macOS. It is separate from the normal Cate versions. Download the .dmg. It installs as \"Cate Beta\" beside Cate. This release is replaced by each new beta."
     );
     println!("Release {TAG} of {REPOSITORY} ({title})");
     if plan.create {
@@ -510,17 +501,8 @@ fn check_image(image: &Path, work: &Path, target: &str, signed: bool, start: boo
     } else {
         println!("{target}: app signature is consistent (Apple's checks left out)");
     }
-    let host = if cfg!(target_arch = "aarch64") {
-        TARGETS[0]
-    } else {
-        TARGETS[1]
-    };
     if start {
-        if target == host {
-            launch(&app, work)?;
-        } else {
-            println!("{target}: not started, this Mac is {host}");
-        }
+        launch(&app, work)?;
     }
     Ok(())
 }
@@ -582,7 +564,7 @@ mod tests {
         fs::write(directory.join(format!("{stem}.sha256")), checksums).unwrap();
         let archive = format!("{stem}.app.tar.gz");
         let [feed, signature] = feed_names(TARGET);
-        let manifest = json!({"archive": {
+        let manifest = json!({"version": version, "archive": {
             "url": download_url(&archive), "sha256": sha256_hex(archive.as_bytes())
         }});
         fs::write(directory.join(feed), manifest.to_string()).unwrap();
@@ -601,10 +583,10 @@ mod tests {
     #[test]
     fn publication_uploads_only_the_betas_own_files_and_the_feed_last() {
         let fixture = TestRun::new().unwrap();
-        let directory = beta(&fixture, "3.0.0-beta.2");
+        let directory = beta(&fixture, "0.0.1-beta.2");
         let found = files(&directory).unwrap();
         let [feed, signature] = feed_names(TARGET);
-        let old = format!("{}.dmg", stem("3.0.0-beta.1", TARGET));
+        let old = format!("{}.dmg", stem("0.0.1-beta.1", TARGET));
         let planned = plan(
             &found,
             Some(&release(true, &[old.as_str(), &feed, &signature])),
@@ -624,7 +606,8 @@ mod tests {
             "latest.yml",
             "Cate-2.2.0-arm64.dmg",
             "Cate-2.2.0-arm64-mac.zip.blockmap",
-            "Cate-Beta-3.0.0-beta.2-aarch64-apple-darwin.dmg.blockmap",
+            "Cate-Rust-0.0.1-beta.2-aarch64-apple-darwin.dmg.blockmap",
+            "Cate-Beta-3.0.0-beta.2-aarch64-apple-darwin.dmg",
         ] {
             assert!(
                 plan(&found, Some(&release(true, &[name]))).is_err(),
@@ -639,14 +622,35 @@ mod tests {
     #[test]
     fn publication_never_replaces_a_named_file_or_goes_back() {
         let fixture = TestRun::new().unwrap();
-        let found = files(&beta(&fixture, "3.0.0-beta.2")).unwrap();
-        let same = format!("{}.dmg", stem("3.0.0-beta.2", TARGET));
-        let newer = format!("{}.dmg", stem("3.0.0-beta.10", TARGET));
+        let found = files(&beta(&fixture, "0.0.1-beta.2")).unwrap();
+        let same = format!("{}.dmg", stem("0.0.1-beta.2", TARGET));
+        let newer = format!("{}.dmg", stem("0.0.1-beta.10", TARGET));
         for name in [&same, &newer] {
             assert!(
                 plan(&found, Some(&release(true, &[name]))).is_err(),
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn publication_takes_only_the_rust_line_and_removes_the_withdrawn_names() {
+        let fixture = TestRun::new().unwrap();
+        let directory = beta(&fixture, "1.0.0-beta.1");
+        let error = plan(&files(&directory).unwrap(), None).unwrap_err();
+        assert!(error.to_string().contains("its own 0.x numbers"), "{error}");
+        fs::remove_dir_all(directory).unwrap();
+
+        let found = files(&beta(&fixture, "0.0.1-beta.1")).unwrap();
+        let withdrawn: Vec<_> = APP_FILES
+            .iter()
+            .map(|end| format!("Cate-Beta-3.0.0-beta.1-{TARGET}{end}"))
+            .collect();
+        let names: Vec<_> = withdrawn.iter().map(String::as_str).collect();
+        let mut deletes = plan(&found, Some(&release(true, &names))).unwrap().deletes;
+        deletes.sort();
+        let mut expected = withdrawn.clone();
+        expected.sort();
+        assert_eq!(deletes, expected);
     }
 }

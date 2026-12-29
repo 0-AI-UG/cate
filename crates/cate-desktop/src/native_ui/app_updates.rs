@@ -6,8 +6,8 @@ use cate_desktop::{
     DesktopAppRestart, DesktopAppUpdateConfig, DesktopAppUpdateState, DesktopAppUpdates,
 };
 use cate_foundation::{
-    EngineReleaseChannel,
-    macos_app_update::{DesktopLaunchProfile, NotYetPublished, UpToDate},
+    EngineReleaseChannel, app_download_url, app_feed_names,
+    macos_app_update::{self, Blocked, DesktopLaunchProfile, NotYetPublished, UpToDate},
     paths::DataPaths,
     prepare_private_directory,
 };
@@ -31,7 +31,8 @@ use tokio::sync::{mpsc, watch};
 
 const SETTINGS_LIMIT: u64 = 8192;
 const CHECK_INTERVAL: Duration = Duration::from_secs(30 * 60);
-const STAGE_TIMEOUT: Duration = Duration::from_secs(360);
+/// Longer than one download may take.
+const STAGE_TIMEOUT: Duration = Duration::from_secs(75 * 60);
 
 pub(super) fn stop_for_restart() {
     let main_thread = MainThreadMarker::new().expect("app update runs on the main thread");
@@ -93,6 +94,8 @@ pub(super) enum CheckOutcome {
 }
 
 pub(super) struct Controls {
+    /// Why this installed app cannot update itself; then nothing runs.
+    pub blocked: Option<Blocked>,
     pub status: watch::Receiver<Status>,
     pub actions: mpsc::Sender<Action>,
     /// The outcome of each check that a Check for Updates… request started
@@ -161,6 +164,7 @@ impl Controls {
     /// The same update for another main window.
     pub fn for_new_window(&self) -> Self {
         Self {
+            blocked: self.blocked,
             status: self.status.clone(),
             actions: self.actions.clone(),
             checked: self.checked.clone(),
@@ -172,7 +176,7 @@ impl Controls {
 
 pub(super) struct UpdateWorker {
     pub controls: Controls,
-    pub thread: JoinHandle<Option<Restart>>,
+    pub thread: Option<JoinHandle<Option<Restart>>>,
 }
 
 struct LaunchPaths {
@@ -206,8 +210,22 @@ pub(super) fn start(
     workspace: watch::Receiver<Snapshot>,
     closing: watch::Receiver<bool>,
 ) -> io::Result<Option<UpdateWorker>> {
-    let Some((config, launch)) = load(executable)? else {
-        return Ok(None);
+    let (config, launch) = match load(executable)? {
+        None => return Ok(None),
+        Some(Updater::Blocked(reason)) => {
+            return Ok(Some(UpdateWorker {
+                controls: Controls {
+                    blocked: Some(reason),
+                    status: watch::channel(Status::Checking).1,
+                    actions: mpsc::channel(1).0,
+                    checked: watch::channel(None).1,
+                    dismissed: Arc::default(),
+                    seen_dismissed: AtomicBool::new(false),
+                },
+                thread: None,
+            }));
+        }
+        Some(Updater::Ready(config, launch)) => (*config, *launch),
     };
     let mut controller = DesktopAppUpdates::new(config)?;
     let runtime = runtime()?;
@@ -229,13 +247,14 @@ pub(super) fn start(
         })?;
     Ok(Some(UpdateWorker {
         controls: Controls {
+            blocked: None,
             status: observed,
             actions,
             checked,
             dismissed: Arc::default(),
             seen_dismissed: AtomicBool::new(false),
         },
-        thread,
+        thread: Some(thread),
     }))
 }
 
@@ -351,21 +370,27 @@ fn check_outcome(error: &(dyn std::error::Error + 'static)) -> CheckOutcome {
     }
 }
 
-fn load(executable: &Path) -> io::Result<Option<(DesktopAppUpdateConfig, LaunchPaths)>> {
-    let executable = executable.canonicalize()?;
-    let Some(installation) = executable.ancestors().nth(4) else {
-        return Ok(None);
-    };
-    if executable
-        != installation
-            .join(cate_foundation::APP_BUNDLE)
-            .join("Contents/MacOS/cate-desktop")
-    {
-        return Ok(None);
-    }
-    let Some(data) = settings::data_root()? else {
-        return Ok(None);
-    };
+/// Where updates come from and whose key signs them.
+struct Feed {
+    channel: EngineReleaseChannel,
+    manifest_url: String,
+    signature_url: String,
+    key: PathBuf,
+}
+
+/// The published beta's feed, verified with the release key the build holds.
+fn published_feed() -> io::Result<Feed> {
+    let [manifest, signature] = app_feed_names("aarch64-apple-darwin");
+    Ok(Feed {
+        channel: EngineReleaseChannel::Beta,
+        manifest_url: app_download_url(&manifest),
+        signature_url: app_download_url(&signature),
+        key: settings::release_key_path()?,
+    })
+}
+
+/// A development or test build reads its feed from `app-update.json`.
+fn configured_feed(data: &Path) -> io::Result<Option<Feed>> {
     let path = data.join("app-update.json");
     let file = match open(
         &path,
@@ -397,8 +422,60 @@ fn load(executable: &Path) -> io::Result<Option<(DesktopAppUpdateConfig, LaunchP
     }
     let feed: FeedSettings = serde_json::from_slice(&contents)?;
     DataPaths::new(&feed.feed_key)?;
+    Ok(Some(Feed {
+        channel: feed.channel,
+        manifest_url: feed.manifest_url,
+        signature_url: feed.signature_url,
+        key: feed.feed_key,
+    }))
+}
+
+/// The app bundle that holds `executable`, if it is one.
+pub(super) fn bundle_of(executable: &Path) -> Option<&Path> {
+    let bundle = executable.ancestors().nth(3)?;
+    (executable
+        == bundle
+            .parent()?
+            .join(cate_foundation::APP_BUNDLE)
+            .join("Contents/MacOS/cate-desktop"))
+    .then_some(bundle)
+}
+
+/// The updater's private directory below the data root.
+pub(super) fn state_directory(data: &Path) -> PathBuf {
+    data.join("app-updates")
+}
+
+enum Updater {
+    Ready(Box<DesktopAppUpdateConfig>, Box<LaunchPaths>),
+    Blocked(Blocked),
+}
+
+fn load(executable: &Path) -> io::Result<Option<Updater>> {
+    let executable = executable.canonicalize()?;
+    let Some(app) = bundle_of(&executable) else {
+        return Ok(None);
+    };
+    let Some(data) = settings::data_root()? else {
+        return Ok(None);
+    };
+    let feed = if settings::RELEASE_BUILD {
+        published_feed()?
+    } else {
+        match configured_feed(&data)? {
+            Some(feed) => feed,
+            None => return Ok(None),
+        }
+    };
     let configured = settings::load()?;
+    let data = configured.data_root.canonicalize()?;
+    let state = state_directory(&data);
+    prepare_private_directory(&state)?;
+    if let Some(reason) = macos_app_update::blocked(app, &state) {
+        return Ok(Some(Updater::Blocked(reason)));
+    }
     let profile = DesktopLaunchProfile {
+        default_data_root: std::env::var_os("CATE_DESKTOP_DATA_ROOT").is_none(),
         bundled_engine: settings::development_path("CATE_DESKTOP_BUNDLED_ENGINE")?,
         legacy_assets: settings::development_path("CATE_DESKTOP_LEGACY_ASSETS")?,
         engine_archive_cache: settings::development_path("CATE_DESKTOP_ENGINE_ARCHIVE_CACHE")?,
@@ -407,29 +484,26 @@ fn load(executable: &Path) -> io::Result<Option<(DesktopAppUpdateConfig, LaunchP
         ssh_release_catalog: settings::development_path("CATE_DESKTOP_SSH_RELEASE_CATALOG")?,
     };
     let release_key = settings::release_key_path()?.canonicalize()?;
-    let data = configured.data_root.canonicalize()?;
     let engines = configured.engine_root.canonicalize()?;
-    let records = data.join("app-updates");
-    prepare_private_directory(&records)?;
     let config = DesktopAppUpdateConfig {
-        installation: installation.to_owned(),
-        records: records.join(env!("CARGO_PKG_VERSION")),
+        app: app.to_owned(),
+        state,
         channel: feed.channel,
         manifest_url: feed.manifest_url,
         signature_url: feed.signature_url,
-        feed_key: feed.feed_key.canonicalize()?,
+        feed_key: feed.key.canonicalize()?,
         transfer_executable: "/usr/bin/curl".into(),
         interval: CHECK_INTERVAL,
         timeout: STAGE_TIMEOUT,
     };
-    Ok(Some((
-        config,
-        LaunchPaths {
+    Ok(Some(Updater::Ready(
+        Box::new(config),
+        Box::new(LaunchPaths {
             data,
             engines,
             release_key,
             profile,
-        },
+        }),
     )))
 }
 
@@ -510,6 +584,21 @@ mod legacy_availability_tests {
 }
 
 #[cfg(test)]
+mod published_feed_tests {
+    use super::*;
+
+    #[test]
+    fn a_published_build_looks_for_the_rolling_beta_feed() {
+        let [manifest, signature] = app_feed_names("aarch64-apple-darwin");
+        assert_eq!(
+            app_download_url(&manifest),
+            "https://github.com/0-AI-UG/cate/releases/download/rust-beta/cate-rust-feed-aarch64-apple-darwin.json"
+        );
+        assert!(app_download_url(&signature).ends_with("cate-rust-feed-aarch64-apple-darwin.sig"));
+    }
+}
+
+#[cfg(test)]
 mod restart_prompt_tests {
     use super::*;
 
@@ -517,6 +606,7 @@ mod restart_prompt_tests {
         let (status, observed) = watch::channel(Status::Ready);
         let (send, receive) = mpsc::channel(1);
         let controls = Controls {
+            blocked: None,
             status: observed,
             actions: send,
             checked: watch::channel(None).1,
