@@ -247,25 +247,30 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
     pendingAttention.set(terminalId, timer)
   }
 
-  /** The agents an agent at its prompt started that still work, by terminal,
-   *  from the CLI's own session store: the one source every CLI has. Looked at
-   *  when its turn ends, and on until none works. */
+  /** The agents an agent at its prompt started that still work, by terminal:
+   *  those the CLI names, from the moment its turn ends, and those in its
+   *  session store, which every CLI has but may write late. Looked at when the
+   *  turn ends, and on until none works. */
   const workers = new Map<string, { working: AgentBackgroundWork[]; timer?: ReturnType<typeof setTimeout> }>()
   const dropWorkers = (terminalId: string): void => {
     clearTimeout(workers.get(terminalId)?.timer)
     workers.delete(terminalId)
   }
+  const named = (terminalId: string): AgentBackgroundWork[] => workOf(terminalId, 'agent', status.agents(terminalId))
   const lookAtWorkers = async (terminalId: string): Promise<void> => {
     const panelId = panelOf(terminalId)
     if (disposed || !panelId || status.status(terminalId) !== 'waitingForInput') return
     const before = workers.get(terminalId)
     clearTimeout(before?.timer)
-    const look: { working: AgentBackgroundWork[]; timer?: ReturnType<typeof setTimeout> } = { working: before?.working ?? [] }
+    const look: { working: AgentBackgroundWork[]; timer?: ReturnType<typeof setTimeout> } = { working: before?.working ?? named(terminalId) }
     workers.set(terminalId, look)
     // A store that cannot be read right now says nothing new.
     const found = await subagentsOf(panelId).catch(() => null)
     if (disposed || workers.get(terminalId) !== look) return
-    const working = found?.flatMap(({ id, title, startedAt, finished }): AgentBackgroundWork[] => finished ? [] : [{ id, kind: 'agent', title, startedAt }]) ?? look.working
+    const working = !found ? look.working : [
+      ...found.flatMap(({ id, title, startedAt, finished }): AgentBackgroundWork[] => finished ? [] : [{ id, kind: 'agent', title, startedAt }]),
+      ...named(terminalId).filter(({ id }) => !found.some((one) => one.id === id)),
+    ]
     if (working.length) {
       look.timer = setTimeout(() => { void lookAtWorkers(terminalId) }, WORKERS_MS)
       look.timer.unref?.()
@@ -285,8 +290,9 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
     pendingAttention.delete(terminalId)
     if (attention && attention.permission === undefined) turnOver.add(terminalId)
     if (attention && panelOf(terminalId)) announce(terminalId, attention.permission)
-    changed(terminalId)
+    // First, so the end of a turn never shows without what still works.
     void lookAtWorkers(terminalId)
+    changed(terminalId)
   })
 
   const stamps: ResumeStamps = createResumeStamps({
@@ -512,6 +518,7 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
     checkDeclared(event.terminalId)
     if (event.subagent?.done) steps.settleSubagent(event.terminalId, event.subagent.id)
     steps.settle(event.terminalId, status.runningCalls(event.terminalId))
+    if (event.subagent?.started || event.subagent?.done) void lookAtWorkers(event.terminalId)
     if (did) changed(event.terminalId)
   }))
 
@@ -555,12 +562,16 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
     return AGENT_HOOK_SPECS[agentId].reportsAtLaunch && quiet?.agentId === agentId && Date.now() - quiet.since >= UNCONFIRMED_MS ? 'unconfirmed' : null
   }
 
-  const backgroundOf = (terminalId: string): Pick<PanelAgentState, 'background'> => {
+  const workOf = (terminalId: string, kind: AgentBackgroundWork['kind'], work: ReturnType<AgentStatusMachine['background']>): AgentBackgroundWork[] => {
     const cwd = terminals.get(terminalId)?.cwd ?? null
-    const background = status.background(terminalId).map(({ id, name, input, startedAt }): AgentBackgroundWork => {
+    return work.map(({ id, name, input, startedAt }) => {
       const { tool, subject, description } = agentStepWords({ name, input, output: undefined }, cwd)
-      return { id, kind: 'command', title: description ?? subject ?? tool, startedAt }
-    }).concat(workers.get(terminalId)?.working ?? []).sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt))
+      return { id, kind, title: description ?? subject ?? tool, startedAt }
+    })
+  }
+
+  const backgroundOf = (terminalId: string): Pick<PanelAgentState, 'background'> => {
+    const background = workOf(terminalId, 'command', status.background(terminalId)).concat(workers.get(terminalId)?.working ?? []).sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt))
     return background.length ? { background } : {}
   }
 

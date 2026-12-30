@@ -92,8 +92,9 @@ export interface AgentHookEvent {
    *  ended), so no prompt anyone sent was taken. */
   automatic?: true
   /** The agent it is about, one this one started: its asking and its end say
-   *  nothing about the turn. */
-  subagent?: { id: string; started?: true; done?: true }
+   *  nothing about the turn. `runsOn`: beside the turn that started it, and
+   *  after it. */
+  subagent?: { id: string; started?: true; runsOn?: true; done?: true }
   /** A tool call that started, or with `done` ended. */
   tool?: AgentHookTool
   /** turn-end only: all that still runs in the background, when the CLI says. */
@@ -624,7 +625,10 @@ const codexSpec: AgentHookSpec = {
   leftover: { relPath: '.codex/hooks.json', strip: (existing) => stripSharedHooksFile(existing, CODEX_HOOK_EVENTS) },
   normalize: (p) => {
     const child = childAgent(p)
-    if (child) return childAgentEvent(p, child)
+    if (child) {
+      const event = childAgentEvent(p, child)
+      return event?.subagent?.started ? { ...event, subagent: { ...event.subagent, runsOn: true } } : event
+    }
     const base = {
       sessionId: str(p.session_id),
       cwd: str(p.cwd) ?? undefined,
