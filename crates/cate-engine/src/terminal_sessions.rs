@@ -3278,9 +3278,9 @@ mod tests {
                 fs::read_to_string(agent_output).unwrap().trim(),
                 checkout.to_str().unwrap()
             );
-            assert!(checkout.join(".codex/hooks.json").is_file());
-            // Codex reads these in the linked worktree.
-            assert!(root.join(".codex/hooks.json").is_file());
+            // Cate writes nothing of its own into a checkout.
+            assert!(!checkout.join(".codex").exists());
+            assert!(!root.join(".codex").exists());
 
             let old = fixture_root.join("former-checkout");
             git(&[

@@ -35,8 +35,8 @@ browsers and reviews on a shared canvas. Three ideas shape everything:
   process.
 - In a browser panel, `localhost` is the runtime's machine on every client.
 - Agents run as their own CLIs in terminals, and every CLI behaves the same:
-  adapters hold the differences. Cate writes no user-global agent files and
-  observes agents through hooks, processes and records, never the screen.
+  adapters hold the differences. Cate writes no agent files into projects or
+  user settings. Its code in each CLI and records say what it does, no screen.
 - Language servers, project indexing, debuggers and IDE extensions are not
   part of Cate.
 - Clean cuts: no migration code, no old formats, no compatibility shims. A
@@ -250,7 +250,7 @@ reports success, and a gate that is not implemented fails.
 | `workspace/lifetime`, `power`, `presence` | What keeps it running, keeping awake, who is there |
 | `repository` | Git, worktrees, pull requests |
 | `terminal_sessions`, `terminal_screen` | One PTY and one screen, for every viewer |
-| `services` | Agent hooks and usage |
+| `services` | Cate's code in the agent CLIs and its endpoint, usage |
 | `browser_data_rpc`, `browser_passwords` | Browser data, page operations, saved passwords |
 | `skills` | The skills of a project in `.cate/skills`, their catalog and copies in worktrees |
 | `caller_rpc` | The `cate` API |

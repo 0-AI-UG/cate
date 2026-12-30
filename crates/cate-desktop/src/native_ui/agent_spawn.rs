@@ -229,10 +229,10 @@ impl AgentSpawn {
             .screen
             .hooks
             .as_ref()
-            .ok_or("Agent hook settings are still loading.")?;
+            .ok_or("The agent settings are still loading.")?;
         let change = with_agent_hook_mode(hooks, provider, mode);
         if self.screen.hooks_changing || !client.request_agent_hooks(Some(change)) {
-            return Err("Agent hook settings are busy. Try again.".into());
+            return Err("The agent settings are busy. Try again.".into());
         }
         self.screen.hooks_changing = true;
         Ok(())
@@ -412,7 +412,7 @@ impl AgentSpawn {
             }
             Some(Err(_)) => {
                 if self.screen.hooks_changing {
-                    notice = Some("The agent hook setting was not saved.".into());
+                    notice = Some("The agent setting was not saved.".into());
                 }
                 self.screen.hooks_changing = false;
                 // Show the runtime's current policy, also after a busy one

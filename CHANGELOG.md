@@ -8,7 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
-- Answer an agent in the phone chat of the Rust version: allow or deny a command, shown whole. It works the same for Claude Code, Codex, OpenCode and Pi, and denying always stops the turn. Questions, and several Codex approvals at once, are answered in the terminal, one tap away.
+- Answer everything an agent asks in the phone chat of the Rust version, for Claude Code, Codex, OpenCode and Pi alike: allow or deny a command, shown whole, or always allow it, with what that covers beside it. Questions are answered with their options or in your own words, also those Codex asks while it works on. The plans of Claude Code and Codex are started or sent back with what to change.
+- Every tool call of an agent has its own row in the phone chat of the Rust version, in the order it happened, with the agents it started between them. The agent's own housekeeping is left out.
+- The Rust version is connected directly to Claude Code, Codex, OpenCode and Pi while they run in its terminals. Codex no longer asks to approve hooks, and nothing of Cate's is written into your projects any more. What earlier versions left there is taken out. Claude Code has to be 2.1.287 or later.
+- The status of an agent in the Rust version no longer sticks to working after an interrupt, a denied command or a lost message, and a prompt sent now always goes out. An agent does not ask for attention while agents it started still work, and a command Codex ended no longer shows as running in the background.
+- `cate agent wait` and `list` of the Rust runtime tell when an agent waits for an approval or an answer, and `wait` no longer returns between two turns that follow each other.
 - What an agent changed shows in the phone chat of the Rust version: each edit and new file with its added and removed lines, for Claude Code, Codex, OpenCode and Pi.
 - The canvas in the Rust desktop shows areas and notes: an area with its name and worktree around what lies in it, a note with its text and who wrote it. The minimap and Zoom to Fit include them.
 - New Note and New Area in the Rust desktop, from the canvas menu, the toolbar, the command palette or a shortcut you choose in Settings. Notes and areas are selected, moved, resized, written in place, deleted and brought back like panels. An area goes around what is selected and moves with all it holds. Deleting one asks whether what is in it goes too.

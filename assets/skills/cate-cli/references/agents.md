@@ -80,8 +80,9 @@ them by state.
 ## When a prompt does not go out
 
 An agent that needs a person says why as its STATE in `list` (`blocked` with
-`--json`), and `wait` returns at once. The error says what to do; look with
-`cate terminal read --panel <id>`, and tell the person. Prompts it can still
+`--json`; `agent-asks` for an approval or a question), and `wait` returns. The
+error says what to do; look with `cate terminal read --panel <id>`, and tell the
+person. Prompts it can still
 take stay queued.
 
 A prompt is `failed` (`agent-prompt-not-taken`) when it was typed but no turn

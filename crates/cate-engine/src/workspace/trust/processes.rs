@@ -41,7 +41,7 @@ pub(crate) use links::working_directory as process_directory;
 mod moves;
 mod nested;
 pub(crate) use moves::MovingAgent;
-mod programs;
+pub(super) mod programs;
 mod prompts;
 mod reports;
 mod resume;

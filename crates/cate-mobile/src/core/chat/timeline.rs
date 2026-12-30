@@ -92,7 +92,6 @@ fn step_groups(conversation: &Conversation) -> Vec<Group<'_>> {
     let mut last = i64::MIN;
     if conversation.earlier
         && let Some(first) = messages.first()
-        && first.role == ConversationRole::Assistant
     {
         turns.push((-1, last, Some(time(first).unwrap_or(i64::MAX))));
     }
@@ -127,9 +126,8 @@ fn step_groups(conversation: &Conversation) -> Vec<Group<'_>> {
             .rev()
             .find(|&index| messages[index].role == ConversationRole::Assistant);
         // A last reply without an exact time says nothing against coming last.
-        let exact = reply
-            .and_then(|reply| time(&messages[reply]))
-            .is_some_and(|replied| replied % STORE_PRECISION != 0);
+        let replied = reply.and_then(|reply| time(&messages[reply]));
+        let exact = replied.is_some_and(|replied| replied % STORE_PRECISION != 0);
         let fallback = match reply {
             Some(reply) if !running && !exact => reply,
             _ => end,
@@ -155,6 +153,9 @@ fn step_groups(conversation: &Conversation) -> Vec<Group<'_>> {
                     messages[index].role == ConversationRole::Assistant
                         && time(&messages[index]).is_some_and(|reply| reply > at)
                 })
+                // A finished turn's last reply comes after a step of the
+                // same instant.
+                .or_else(|| reply.filter(|_| !running && replied == Some(at)))
                 .unwrap_or(fallback);
             let before = start + before as u64;
             match groups.last_mut() {
@@ -714,6 +715,9 @@ mod tests {
             ids.map(str::to_owned).collect::<Vec<_>>()
         };
         assert_eq!(shown(&conversation), ["m0", "s1", "a1", "s1.1", "m1", "s2"]);
+        // Nor does a call of the same instant come after a finished turn's end.
+        conversation.steps[0].at = "2026-01-01T00:01:10.5Z".into();
+        assert_eq!(shown(&conversation), ["m0", "s1", "a1", "s1.1", "m1"]);
         // A store that dates to the minute does not say that calls came after
         // the last reply.
         conversation.messages[1].timestamp = Some("2026-01-01T00:01:00Z".into());

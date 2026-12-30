@@ -14,6 +14,8 @@ const MAX_SESSIONS: usize = 64;
 pub(super) struct Nested {
     /// The process of the terminal's agent, once a hook proved it.
     agent: Option<u32>,
+    /// What started it, when that reports for it.
+    wrapper: Option<u32>,
     /// The sessions its hooks and those of agents inside it named, so that
     /// most hooks need no look at the processes.
     own: BTreeSet<String>,
@@ -51,19 +53,25 @@ impl Nested {
                 return true;
             }
         }
-        let found = pid.and_then(|pid| {
-            hook_source::first_above(pid, owner, |pid| {
-                programs::program_name(pid).is_some_and(|name| provider.matches_process_name(&name))
-            })
-        });
-        let Some(found) = found else {
+        let is = |pid: u32| {
+            programs::program_name(pid).is_some_and(|name| provider.matches_process_name(&name))
+        };
+        let Some(pid) = pid else {
             return false;
         };
-        let inside =
-            registered.is_some_and(|agent| agent != found && hook_source::runs_under(found, agent));
+        let below = (!is(pid))
+            .then(|| hook_source::first_below(pid, is))
+            .flatten();
+        let Some(found) = below.or_else(|| hook_source::first_above(pid, owner, is)) else {
+            return false;
+        };
+        let above = [registered, registered.and(self.wrapper)];
+        let inside = registered != Some(found)
+            && (above.into_iter().flatten()).any(|above| hook_source::runs_under(found, above));
         if !inside && registered != Some(found) {
             *self = Self {
                 agent: Some(found),
+                wrapper: below.map(|_| pid),
                 ..Self::default()
             };
         }

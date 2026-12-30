@@ -97,7 +97,7 @@ fn started_name(pid: u32) -> Option<String> {
 }
 
 /// The executable name of process `pid`, as `ps -o comm=` names it.
-pub(super) fn program_name(pid: u32) -> Option<String> {
+pub(in crate::workspace::trust) fn program_name(pid: u32) -> Option<String> {
     #[cfg(target_os = "linux")]
     let raw = linux_name(pid)?;
     #[cfg(not(target_os = "linux"))]

@@ -661,8 +661,7 @@ int main(void) {
                 serde_json::to_vec(&serde_json::json!({
                     "claude-code": {
                         "executable": agent,
-                        "environment": { "CATE_FIXTURE_WORKSPACE": self.folder },
-                        "hook_bridge": null
+                        "environment": { "CATE_FIXTURE_WORKSPACE": self.folder }
                     }
                 }))?,
             )?;
