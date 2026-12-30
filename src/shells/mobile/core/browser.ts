@@ -2,7 +2,7 @@
 // session (the core's tab follower: `load` events) and report what they do,
 // as every client's pages do.
 
-import { runtimeFor } from '@kernel/rpc/client'
+import { workspaceFor } from '@kernel/rpc/client'
 import { clientIdentity } from '@client/connections'
 import { createBrowserTabFollower, type BrowserTabFollower } from '@panels/browser/client'
 import type { BrowserOp, BrowserSnapshot } from '@panels/browser/contract'
@@ -35,7 +35,7 @@ export function createMobileBrowsers(views: MobileViews): MobileBrowsers {
   const dataFor = (viewId: string, tabId: string) => {
     const found = find(viewId)
     if (!found?.view.snapshot()?.tabs.some((tab) => tab.id === tabId)) throw new Error('The browser tab is not open.')
-    return runtimeFor(found.view.workspaceId).browserData
+    return workspaceFor(found.view.workspaceId).browserData
   }
 
   return {

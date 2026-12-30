@@ -5,7 +5,7 @@ import { documentStoreFor } from '@client/document'
 import { inheritedAt } from '@workspace/document/contract'
 import { createPanel, inheritedCheckout, panelTypeOpening, pickNewPanelPlace, revealPanel } from '@client/host'
 import { clientUi, errorMessage } from '@kernel/interaction'
-import { tryRuntimeFor } from '@kernel/rpc/client'
+import { tryWorkspaceFor } from '@kernel/rpc/client'
 
 interface TextPreviewRequest {
   workspaceId: string
@@ -16,7 +16,7 @@ interface TextPreviewRequest {
 
 export async function openTextPreview({ workspaceId, sourcePanelId, title, content }: TextPreviewRequest): Promise<string | null> {
   const type = panelTypeOpening('text')
-  const runtime = tryRuntimeFor(workspaceId)
+  const runtime = tryWorkspaceFor(workspaceId)
   if (!type || !runtime) return null
 
   try {

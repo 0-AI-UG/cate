@@ -5,7 +5,7 @@
 // capability, then handed back to the shell as FileRefs so they join the
 // recent stack and drag like any workspace file.
 
-import { tryRuntimeFor } from '@kernel/rpc/client'
+import { tryWorkspaceFor } from '@kernel/rpc/client'
 import { fsClient } from '@workspace/files/client'
 import { base64ToBytes, type FileRef } from '@workspace/files/contract'
 
@@ -55,7 +55,7 @@ export function subscribeScreenshotPort(listener: () => void): () => void {
  *  agents read it through the runtime) and registers it with the shell. */
 export async function saveAnnotatedScreenshot(workspaceId: string, source: RecentScreenshot, dataUrl: string): Promise<RecentScreenshot> {
   if (!dataUrl.startsWith('data:image/png;base64,')) throw new Error('Expected a PNG image.')
-  if (!tryRuntimeFor(workspaceId)) throw new Error('The workspace is not open.')
+  if (!tryWorkspaceFor(workspaceId)) throw new Error('The workspace is not open.')
   const base = (source.filePath.split(/[/\\]/).pop() ?? 'screenshot').replace(/\.[^.]+$/, '')
   const { path } = await fsClient(workspaceId).storeScreenshot(`${base}-annotated.png`, base64ToBytes(dataUrl.slice(dataUrl.indexOf(',') + 1)))
   const ref: FileRef = { workspaceId, path }

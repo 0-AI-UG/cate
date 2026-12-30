@@ -1,7 +1,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { setMachineResolver, setRuntimeResolver } from '@kernel/rpc/client'
+import { setMachineResolver, setWorkspaceResolver } from '@kernel/rpc/client'
 import type { ChannelEvent } from '@kernel/rpc/contract'
 import { AGENTS } from '@services/agents/contract'
 import { machineSettingsTable, type MachineSettings } from '@panels/settings'
@@ -33,7 +33,7 @@ describe('agent activity controls', () => {
     const runtime = { agents: { inspectHooks } }
     const machine = { settings: { set, subscribe: () => settingsStream.sub } }
     const stops = [
-      setRuntimeResolver((id) => (id === 'ws' ? runtime as never : null)),
+      setWorkspaceResolver((id) => (id === 'ws' ? runtime as never : null)),
       setMachineResolver((key) => (key === 'this' ? machine as never : null)),
     ]
     stop = () => { for (const off of stops) off() }

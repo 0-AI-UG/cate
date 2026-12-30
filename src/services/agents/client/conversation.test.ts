@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { setRuntimeResolver } from '@kernel/rpc/client'
+import { setWorkspaceResolver } from '@kernel/rpc/client'
 import type { ChannelEvent } from '@kernel/rpc/contract'
 import type { AgentConversation, AgentConversationChange, AgentPrompt } from '../contract'
 import { watchAgentChat } from './conversation'
@@ -23,7 +23,7 @@ it('shows the conversation with the prompts the runtime keeps, and sends nothing
   const stream = fakeStream<ConversationEvent>()
   const send = vi.fn()
   const runtime = { agents: { conversation: vi.fn(() => stream.sub), send } }
-  stop = setRuntimeResolver((id) => (id === 'ws' ? (runtime as never) : null))
+  stop = setWorkspaceResolver((id) => (id === 'ws' ? (runtime as never) : null))
   const chat = watchAgentChat('ws', 'p1')
   chats.push(chat)
   expect(chat.get()).toBeNull()

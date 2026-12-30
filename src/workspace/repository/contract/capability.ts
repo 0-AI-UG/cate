@@ -138,7 +138,7 @@ export const vcsCapability = defineCapability('vcs', {
 export type VcsCapability = typeof vcsCapability
 
 declare module '@kernel/rpc/contract' {
-  interface CapabilityRegistry {
+  interface WorkspaceCapabilityRegistry {
     vcs: typeof vcsCapability
   }
 }

@@ -7,7 +7,7 @@
 
 import type { SessionHandle } from '@client/connections'
 import { followSession, openClickedLink } from '@client/host'
-import { tryRuntimeFor } from '@kernel/rpc/client'
+import { tryWorkspaceFor } from '@kernel/rpc/client'
 import type { TerminalSnapshot } from '@panels/terminal/contract'
 import { bindTerminal, type TerminalBinding, type XtermLike } from '@services/terminal/client'
 import { osc8Target, type TerminalHolder } from '@services/terminal/contract'
@@ -105,7 +105,7 @@ export function createMobileTerminals(bridge: MobileBridge): MobileTerminals {
         boundTo = session
       }
       const snapshot = session?.getSnapshot()?.snapshot
-      const runtime = tryRuntimeFor(workspaceId)
+      const runtime = tryWorkspaceFor(workspaceId)
       if (!snapshot || !runtime) return
       const state = { kind: 'state' as const, status: snapshot.status, text: stateText(snapshot) }
       const key = JSON.stringify(state)

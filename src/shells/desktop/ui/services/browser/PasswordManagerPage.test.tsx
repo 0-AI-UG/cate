@@ -1,8 +1,8 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { setRuntimeResolver } from '@kernel/rpc/client'
-import type { RuntimeProxy } from '@kernel/rpc/contract'
+import { setWorkspaceResolver } from '@kernel/rpc/client'
+import type { WorkspaceProxy } from '@kernel/rpc/contract'
 import { installBrowserPageBridge } from '@services/browser/desktop/renderer'
 import { installClientApp } from '../../app/app'
 import { BrowserPasswordManagerPage } from './PasswordManagerPage'
@@ -35,8 +35,8 @@ beforeEach(async () => {
       importPasswords,
       clearPasswords: vi.fn(),
     },
-  } as unknown as RuntimeProxy
-  restore = setRuntimeResolver((id) => (id === 'ws' ? runtime : null))
+  } as unknown as WorkspaceProxy
+  restore = setWorkspaceResolver((id) => (id === 'ws' ? runtime : null))
   installBrowserPageBridge({ chromeProfiles: vi.fn(async () => ({ directImportSupported: false, profiles: [] })), readChromePasswordCsv } as never)
   await render()
 })

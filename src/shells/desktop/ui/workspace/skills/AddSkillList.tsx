@@ -11,7 +11,7 @@ import { clientUi, errorMessage } from '@kernel/interaction'
 import { NO_SKILL_FILTER, RECENT_DAYS, skillCatalog, skillSearchTerms, skillsByRepo, skillSourceUrl, type SkillEntry, type SkillFilter, type SkillOrder, type SkillSources, type WorkspaceSkill } from '@workspace/skills/contract'
 import { ensureSkill, pickedFromCatalog, type PickedSkill } from '@workspace/skills/client'
 import type { MenuAnchor } from '@kernel/interaction/contract'
-import { useRuntime } from '../../kernel/rpc'
+import { useWorkspace } from '../../kernel/rpc'
 import { AddRepository } from './AddRepository'
 import { IconButton, MenuList, PaletteTextInput, Spinner, menuAnchorOf, showMenu, useEscapeLayer, useToggledGroups, type MenuEntry } from '../../kernel/interaction'
 
@@ -53,7 +53,7 @@ export function AddSkillList({ workspaceId, skills, onDragSkill, onBack }: {
   onDragSkill: (e: React.MouseEvent, skill: PickedSkill) => void
   onBack: () => void
 }): JSX.Element {
-  const runtime = useRuntime(workspaceId)
+  const runtime = useWorkspace(workspaceId)
   const [text, setText] = useState('')
   const [index, setIndex] = useState<SkillEntry[] | null>(null)
   const [{ sources, removed }, setSources] = useState<SkillSources>({ sources: [], removed: [] })

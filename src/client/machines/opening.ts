@@ -5,7 +5,7 @@
 // a layout the trust answer takes away) is replaced a moment later.
 //
 // `openTrusted` opens: the connection first, then the trust question once
-// its runtime answers. The workspace counts as opening from the call until
+// it answers. The workspace counts as opening from the call until
 // that answer. `workspacePhase` is the rule, `workspacePhaseOf` and
 // `subscribeWorkspacePhase` apply it to an open workspace.
 
@@ -16,7 +16,7 @@ import { workspaceLocation, type MachineList } from './machineList'
 
 /** How far a workspace is: `ready` once its first document arrived and its
  *  trust is settled (its windows show, covered while the connection is
- *  down); `opening` while its runtime, that document or the trust answer is
+ *  down); `opening` while its connection, that document or the trust answer is
  *  on the way; `unavailable` when the connection failed before; `closed`
  *  without a connection in this client (declined, disconnected). */
 export type WorkspacePhase = 'opening' | 'ready' | 'unavailable' | 'closed'
@@ -106,7 +106,7 @@ export interface OpeningDeps {
   store?: TrustStore
 }
 
-/** After a workspace was opened: waits for its runtime and makes sure the
+/** After a workspace was opened: waits until it answers and makes sure the
  *  workspace is trusted, asking the person unless `ask` is off. `declined`:
  *  it is not; `closed`: the connection closed first. */
 async function ensureOpenedTrusted(deps: OpeningDeps, workspaceId: string, ask: boolean): Promise<'trusted' | 'declined' | 'closed'> {
@@ -124,7 +124,7 @@ interface PendingOpen { asks: boolean; result: Promise<OpenResult> }
 const pendingOpens = new WeakMap<object, Map<string, PendingOpen>>()
 
 /** Opens a workspace (when it is not open) the way every client does: the
- *  connection first, then the trust question once its runtime answers; a
+ *  connection first, then the trust question once it answers; a
  *  declined workspace is left again but stays in the list. The workspace is
  *  `opening` until the answer. Rejects when opening fails;
  *  `trusted` settles once the question is answered. With `ask` off an

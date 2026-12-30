@@ -1,7 +1,7 @@
 // "Copy Path" and "Copy Relative Path" of a file panel (the one a panel menu
 // names, else the focused one), on clients that can write the clipboard.
 
-import { tryRuntimeFor } from '@kernel/rpc/client'
+import { tryWorkspaceFor } from '@kernel/rpc/client'
 import { clientUi } from '@kernel/interaction'
 import { defineActions, storedShortcut } from '@kernel/interaction/contract'
 import { documentStoreFor } from '@client/document'
@@ -27,7 +27,7 @@ async function checkoutRoot(workspaceId: string, path: string): Promise<string |
   const doc = documentStoreFor(workspaceId)?.getSnapshot()
   const worktree = doc ? worktreeForPath(path, Object.values(doc.worktrees)) : undefined
   if (worktree) return worktree.path
-  const info = await tryRuntimeFor(workspaceId)?.workspace.info().catch(() => null)
+  const info = await tryWorkspaceFor(workspaceId)?.workspace.info().catch(() => null)
   return info?.root ?? null
 }
 

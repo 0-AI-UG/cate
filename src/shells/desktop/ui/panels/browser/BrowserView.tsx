@@ -17,7 +17,7 @@ import {
 } from 'lucide-react'
 import { Button, isMacKeyboard, PanelCenteredState, panelMayTakeFocus, POPOVER_SURFACE, Spinner, IconButton } from '../../kernel/interaction'
 import { clientUi } from '@kernel/interaction'
-import { useRuntime } from '../../kernel/rpc'
+import { useWorkspace } from '../../kernel/rpc'
 import { clientIdentity } from '@client/connections'
 import { usePanelView } from '../../client/document'
 import type { PanelViewProps } from '../../client/host/views'
@@ -137,7 +137,7 @@ function BrowserContent({ workspaceId, panelId, partition, snapshot, send, visib
   visible: boolean
   focused: boolean
 }) {
-  const runtime = useRuntime(workspaceId)
+  const runtime = useWorkspace(workspaceId)
   const bridge = browserPageBridge()
   const localDownloads = browserLocalDownloads()
   const { store: browserData, state: { bookmarks, history } } = useBrowserData(workspaceId)

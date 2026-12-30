@@ -23,7 +23,7 @@ import {
   updateWorktreeFromBase,
   type WorktreeState,
 } from '@workspace/repository/client'
-import { useRuntime } from '../../kernel/rpc'
+import { useWorkspace } from '../../kernel/rpc'
 import type { MenuEntry } from '../../kernel/interaction'
 import { clientUi } from '@kernel/interaction'
 import type { WorktreeMeta } from '@workspace/document/contract'
@@ -199,7 +199,7 @@ export function useParallelWork(opts: {
   setBusy?: (id: string | null) => void
 }): ParallelWork {
   const host = useRepositoryUi()
-  const runtime = useRuntime(host.workspaceId)
+  const runtime = useWorkspace(host.workspaceId)
   const { setError, onChanged } = opts
   const setBusy = useCallback((id: string | null) => {
     opts.setBusy?.(id)

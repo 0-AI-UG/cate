@@ -7,7 +7,7 @@ import { documentStoreFor } from '@client/document'
 import { inheritedAt } from '@workspace/document/contract'
 import { useMemo, useRef, useState } from 'react'
 import { Puzzle } from 'lucide-react'
-import { tryRuntimeFor } from '@kernel/rpc/client'
+import { tryWorkspaceFor } from '@kernel/rpc/client'
 import { clientUi, errorMessage } from '@kernel/interaction'
 import { agentHostType, revealPanel } from '@client/host'
 import type { AgentId } from '@services/agents/contract'
@@ -82,7 +82,7 @@ function RepositoryPane({ workspaceId, tab, onTabChange, onClose }: { workspaceI
       onTabChange={onTabChange}
       header={(actions) => <OverlayHeader title="Repository">{actions}</OverlayHeader>}
       onOpenPullRequest={async (pr) => {
-        const runtime = tryRuntimeFor(workspaceId)
+        const runtime = tryWorkspaceFor(workspaceId)
         if (!runtime || !(await openPullRequest(pr, host, runtime))) clientUi().showError(pullRequestNotOpenMessage(pr))
       }}
     />
@@ -147,7 +147,7 @@ function AgentTerminalFlyout({ workspaceId, canvasId, side, onClose, onShown }: 
     const store = canvasViewFor(workspaceId, canvasId)
     const { worktreeId } = store ? inheritedCheckout(workspaceId, store) : {}
     placeOnCanvas(workspaceId, canvasId, type, (at) => {
-      const runtime = tryRuntimeFor(workspaceId)
+      const runtime = tryWorkspaceFor(workspaceId)
       if (!runtime) return false
       const doc = documentStoreFor(workspaceId)?.getSnapshot()
       if (!doc) return false

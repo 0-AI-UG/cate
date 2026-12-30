@@ -137,7 +137,7 @@ export const processCapability = defineCapability('process', {
 })
 
 declare module '@kernel/rpc/contract' {
-  interface CapabilityRegistry {
+  interface WorkspaceCapabilityRegistry {
     process: typeof processCapability
   }
 }

@@ -2,7 +2,7 @@
 // unified Agents settings.
 // Native approval policy is inspected, never changed here.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { useRuntime } from '../../kernel/rpc'
+import { useWorkspace } from '../../kernel/rpc'
 import { Toggle } from '../../kernel/interaction'
 import { machineSettingsFor, setMachineSetting, useMachineSetting } from '../../kernel/settings'
 import {
@@ -47,7 +47,7 @@ function withHooks(config: AgentHookConfig, agentId: AgentId, on: boolean): Agen
 /** One settings subscription and one inspection for all of the agent rows:
  *  the machine's choices, and what they come to in a workspace open on it, if any. */
 export function useAgentHookSettings(machine: string, workspaceId: string | null): AgentHookController {
-  const runtime = useRuntime(workspaceId)
+  const runtime = useWorkspace(workspaceId)
   const [rows, setRows] = useState(() => agentHookRows([]))
   const config = useMachineSetting(machine, 'agentHookInjection')
   const [inspecting, setInspecting] = useState(false)

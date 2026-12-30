@@ -29,8 +29,8 @@ vi.mock('@kernel/rpc/client', async (importOriginal) => {
   const runtime = { skills: { rescan: async () => {}, install: h.install, installed: () => null } }
   return {
     ...(await importOriginal<typeof import('@kernel/rpc/client')>()),
-    runtimeFor: () => runtime,
-    tryRuntimeFor: () => runtime,
+    workspaceFor: () => runtime,
+    tryWorkspaceFor: () => runtime,
     // The runtime's list comes a moment after it is asked for.
     mirrorChannel: () => ({
       subscribe: (listener: (state: { snapshot: WorkspaceSkills }) => void) => { queueMicrotask(() => listener({ snapshot: h.state })); return () => {} },

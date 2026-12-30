@@ -6,7 +6,7 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Pencil, X } from 'lucide-react'
 import { ActionBarFlyout, MEDIA_BADGE, Tooltip, useActionBarFlyout } from '../../../kernel/interaction'
-import { runtimesVersion, subscribeRuntimes, tryRuntimeFor } from '@kernel/rpc/client'
+import { proxiesVersion, subscribeProxies, tryWorkspaceFor } from '@kernel/rpc/client'
 import { writeFileRefDrag } from '@workspace/files/contract'
 import { screenshotPort, subscribeScreenshotPort, type RecentScreenshot, type ScreenshotPort } from './screenshots'
 import { ScreenshotViewer } from './ScreenshotViewer'
@@ -111,9 +111,9 @@ export function ScreenshotsButton({ workspaceId, tooltipPlacement = 'top' }: { w
   const [viewer, setViewer] = useState<{ screenshots: RecentScreenshot[]; initialIndex: number } | null>(null)
   const dragged = useRef(false)
   // An annotated copy is readable only while its workspace is open.
-  useSyncExternalStore(subscribeRuntimes, runtimesVersion)
+  useSyncExternalStore(subscribeProxies, proxiesVersion)
   const visible = screenshots.filter(screenshot => !dismissed.includes(screenshot.id)
-    && (!screenshot.ref || tryRuntimeFor(screenshot.ref.workspaceId)))
+    && (!screenshot.ref || tryWorkspaceFor(screenshot.ref.workspaceId)))
   const flyout = useActionBarFlyout({ enabled: visible.length > 0 })
 
   if (!port) return null

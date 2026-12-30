@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { setRuntimeResolver } from '@kernel/rpc/client'
+import { setWorkspaceResolver } from '@kernel/rpc/client'
 import { RpcError, type ChannelEvent } from '@kernel/rpc/contract'
 import { fakeStream } from '@services/agents/client/testing'
 import type { AgentConversation, AgentConversationChange, AgentPanelStates, AgentPanelStatesChange, PanelAgentState, AgentTypeInfo } from '@services/agents/contract'
@@ -38,7 +38,7 @@ function setup(options: { active?: boolean } = {}) {
     },
     notifications: { events: () => notifications.sub },
   }
-  const stopResolver = setRuntimeResolver((id) => (id === 'ws' ? (runtime as never) : null))
+  const stopResolver = setWorkspaceResolver((id) => (id === 'ws' ? (runtime as never) : null))
   let open = true
   const openListeners = new Set<() => void>()
   const connection = {
@@ -154,7 +154,7 @@ describe('mobile actions', () => {
     const interrupt = vi.fn(async () => { throw new Error('agent-not-running') })
     // Earlier tests' agent panel mirrors follow the resolver too.
     const runtime = { agents: { panels: () => fakeStream().sub, conversation: vi.fn(() => conversation.sub), send, withdraw, interrupt } }
-    const cleanupResolver = setRuntimeResolver((id) => (id === 'ws' ? (runtime as never) : null))
+    const cleanupResolver = setWorkspaceResolver((id) => (id === 'ws' ? (runtime as never) : null))
     const events: MobileViewEvent[] = []
     const bridge = (async (method: string, params: { json: string }) => {
       if (method === 'view.event') events.push(JSON.parse(params.json) as MobileViewEvent)
@@ -264,7 +264,7 @@ it('reads current agent types and repository availability for the new agent comp
   let choices: AgentTypeInfo[] = [{ agentId: 'codex', displayName: 'Codex', ready: true }]
   const types = vi.fn(async () => choices)
   const isRepo = vi.fn<() => Promise<boolean>>().mockResolvedValueOnce(true).mockResolvedValueOnce(false)
-  const stop = setRuntimeResolver((id) => id === 'ios-availability' ? ({ agents: { types }, vcs: { isRepo } }) as never : null)
+  const stop = setWorkspaceResolver((id) => id === 'ios-availability' ? ({ agents: { types }, vcs: { isRepo } }) as never : null)
   try {
     const handlers = createActionHandlers({} as never)
     expect(await handlers['agents.choices']({ workspaceId: 'ios-availability' })).toEqual({ choices, canCreateWorktree: true })

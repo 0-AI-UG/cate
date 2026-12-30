@@ -87,7 +87,7 @@ export function normalizeUrl(input: string): string {
 
 /** The absolute path a `file://` URL names, or null for any other URL (or a
  *  file URL on another host). The session serves such a path from the
- *  workspace's runtime (`file.serveUrl`): the page never reads a client's disk. */
+ *  workspace (`file.serveUrl`): the page never reads a client's disk. */
 export function filePathOfUrl(url: string): string | null {
   if (!url.startsWith('file://')) return null
   try {

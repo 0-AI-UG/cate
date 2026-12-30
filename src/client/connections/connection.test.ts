@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { RpcError, COMPATIBILITY_VERSION, type ByteDuplex } from '@kernel/rpc/contract'
-import { runtimeFor, setRuntimeResolver, tryRuntimeFor } from '@kernel/rpc/client'
+import { workspaceFor, setWorkspaceResolver, tryWorkspaceFor } from '@kernel/rpc/client'
 import type { CapabilityImpl, RpcServer } from '@kernel/rpc/runtime'
 import { tunnelCapability } from '@runtime/tunnel/contract/capability'
 import { Connections, watchForWake } from './registry'
@@ -43,7 +43,7 @@ function connect(machine: FakeMachine, opts: { transports?: Partial<ShellTranspo
     backoff: opts.backoff ?? { initialMs: 10, maxMs: 1000, factor: 2 },
     sessionLingerMs: opts.sessionLingerMs ?? 0,
   })
-  stopResolver = setRuntimeResolver((workspaceId) => connections.get(workspaceId)?.runtime ?? null)
+  stopResolver = setWorkspaceResolver((workspaceId) => connections.get(workspaceId)?.runtime ?? null)
   return connections.connect('m', opts.target ?? { kind: 'this' })
 }
 
@@ -253,14 +253,14 @@ describe('MachineConnection', () => {
 describe('WorkspaceConnection', () => {
   it('makes typed calls and fills the runtime slot', async () => {
     const connection = openLocal(fakeMachine())
-    expect(runtimeFor('m/w1')).toBe(connection.runtime)
+    expect(workspaceFor('m/w1')).toBe(connection.runtime)
     await expect(connection.runtime.workspace.info()).resolves.toEqual({ workspaceId: 'w1', root: '/w', name: 'w' })
     await vi.waitFor(() => expect(connection.workspaceRoot).toBe('/w'))
     expect(connection.state).toMatchObject({ kind: 'connected', runtimeVersion: '9.0.0' })
     expect(connection.clientHas('canvas')).toBe(true)
     expect(connection.clientHas('camera')).toBe(false)
     registry!.close('m/w1')
-    expect(tryRuntimeFor('m/w1')).toBeNull()
+    expect(tryWorkspaceFor('m/w1')).toBeNull()
     expect(connection.state.kind).toBe('closed')
   })
 

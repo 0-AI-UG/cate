@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { ChevronDown, Download, LogIn } from 'lucide-react'
 import { clientUi } from '@kernel/interaction'
 import { agentHooksOn, type AgentCliInfo, type AgentId, type AgentSetupOperation } from '@services/agents/contract'
-import { useRuntime } from '../../kernel/rpc'
+import { useWorkspace } from '../../kernel/rpc'
 import { LoadingState, SearchableBlock, Spinner, Tooltip, Button } from '../../kernel/interaction'
 import { useAgentClis } from './useAgentClis'
 import { useAgentAvailability } from './useAgentAvailability'
@@ -26,7 +26,7 @@ export function AgentSetupSettings({ machine, workspaceId, onOpenSetupTerminal }
   /** The app reveals the native setup terminal and dismisses its settings overlay. */
   onOpenSetupTerminal?(panelId: string): Promise<boolean>
 }) {
-  const runtime = useRuntime(workspaceId)
+  const runtime = useWorkspace(workspaceId)
   const hooks = useAgentHookSettings(machine, workspaceId)
   const [expanded, setExpanded] = useState<AgentId | null>(null)
   const availability = useAgentAvailability(workspaceId)

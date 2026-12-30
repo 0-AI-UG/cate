@@ -104,7 +104,7 @@ describe('openTrusted', () => {
     expect(opens).toHaveBeenCalledTimes(1)
   })
 
-  it('opens, asks once its runtime answers, and only leaves a declined workspace', async () => {
+  it('opens, asks once it answers, and only leaves a declined workspace', async () => {
     const { deps, hide, close } = setup()
     const opened = await openTrusted(deps, 'ws')
     await tick()

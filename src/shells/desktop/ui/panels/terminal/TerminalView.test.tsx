@@ -2,7 +2,7 @@ import { act, type ReactElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Subscription } from '@kernel/rpc/contract'
-import { setRuntimeResolver } from '@kernel/rpc/client'
+import { setWorkspaceResolver } from '@kernel/rpc/client'
 import { installMockClientUi } from '../../../../../test/clientUi'
 import type { PanelViewProps } from '../../client/host/views'
 import type { SessionHandle } from '@client/connections'
@@ -149,7 +149,7 @@ beforeEach(() => {
   xterms.length = 0
   installMockClientUi({ promptLinkOpen: vi.fn(async () => 'cancel' as const), confirmCloseTerminal: vi.fn(async () => 'close' as const) })
   process_ = fakeProcess()
-  restore = setRuntimeResolver((id) => (id === 'ws' || id === 'parks' ? ({ process: process_.proxy } as never) : null))
+  restore = setWorkspaceResolver((id) => (id === 'ws' || id === 'parks' ? ({ process: process_.proxy } as never) : null))
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)

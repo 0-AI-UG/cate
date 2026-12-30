@@ -46,7 +46,7 @@ const machineApi = (write: (typeof set)['this']) => {
     pairing: { watch: () => fakeStream().sub },
     power: { subscribe: () => fakeStream().sub, set: async () => {} },
     github: { connection: async () => github },
-    agentClis: { state: () => { const clis = fakeStream<unknown>(); queueMicrotask(() => clis.emit({ kind: 'snapshot', rev: 0, snapshot: { agents: [codex], error: null } })); return clis.sub } },
+    agentClis: { state: () => { const clis = fakeStream<unknown>(); queueMicrotask(() => clis.emit({ kind: 'snapshot', rev: 0, snapshot: { agents: [codex], operations: [], error: null } })); return clis.sub } },
   }
 }
 

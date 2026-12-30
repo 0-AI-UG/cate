@@ -4,7 +4,7 @@
 
 import { useEffect, useState, type ReactNode } from 'react'
 import { ExternalLink, FolderGit2, GitBranch, GitPullRequest, Github, Settings2 } from 'lucide-react'
-import { useRuntime } from '../../kernel/rpc'
+import { useWorkspace } from '../../kernel/rpc'
 import { Button, DropdownSelect, IconButton, LoadingState, Spinner } from '../../kernel/interaction'
 import { clientUi, errorMessage } from '@kernel/interaction'
 import { pathDisplayName } from '@workspace/files/contract'
@@ -28,7 +28,7 @@ export interface RepositoryOverviewProps {
 type Remote = GitRemote
 export function RepositoryOverview({ tab, onTabChange, header, onOpenPullRequest, onOpenFile }: RepositoryOverviewProps) {
   const host = useRepositoryUi()
-  const runtime = useRuntime(host.workspaceId)
+  const runtime = useWorkspace(host.workspaceId)
   const cache = runtime ? repositoryReadCacheFor(runtime) : null
   const workspace = { id: host.workspaceId, rootPath: host.root }
   const [discovery, setDiscovery] = useState<{ workspaceId: string; rootPath: string; paths: string[] } | null>(() => {

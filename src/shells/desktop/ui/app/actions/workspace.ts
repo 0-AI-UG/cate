@@ -4,7 +4,7 @@
 
 import { clientUi } from '@kernel/interaction'
 import { defineActions } from '@kernel/interaction/contract'
-import { tryRuntimeFor } from '@kernel/rpc/client'
+import { tryWorkspaceFor } from '@kernel/rpc/client'
 import { readWorkspaceRoot } from '@client/connections'
 import { documentStoreFor } from '@client/document'
 import { machineOf } from '@client/machines'
@@ -38,7 +38,7 @@ export function registerWorkspaceActions(): () => void {
     copyWorkingDirectory: {
       async run({ workspaceId: id }) {
         if (!id) return
-        const runtime = tryRuntimeFor(id)
+        const runtime = tryWorkspaceFor(id)
         if (!runtime) return
         const focusedPanelId = focusedLeafPanelId(id)
         const terminals = await runtime.process.list()
@@ -48,7 +48,7 @@ export function registerWorkspaceActions(): () => void {
         if (cwd) await clientUi().writeClipboard?.(cwd)
       },
       requires: ['clipboard'],
-      enabled: ({ workspaceId: id }) => !!id && isWorkspaceOpen(id) && !!tryRuntimeFor(id),
+      enabled: ({ workspaceId: id }) => !!id && isWorkspaceOpen(id) && !!tryWorkspaceFor(id),
     },
     closeAllPanels: {
       async run({ workspaceId: id }) {

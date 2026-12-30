@@ -63,7 +63,7 @@ vi.mock('y-monaco', () => ({
     destroy() {}
   },
 }))
-vi.mock('@kernel/rpc/client', () => ({ runtimeFor: () => ({ file: {}, vcs: { fileWebUrl: h.fileWebUrl } }), subscribeRuntimes: () => () => {} }))
+vi.mock('@kernel/rpc/client', () => ({ workspaceFor: () => ({ file: {}, vcs: { fileWebUrl: h.fileWebUrl } }), subscribeProxies: () => () => {} }))
 vi.mock('@client/document', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@client/document')>()
   let clientState = actual.createClientStateStore()

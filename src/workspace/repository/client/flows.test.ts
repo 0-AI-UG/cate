@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from 'vitest'
-import type { RuntimeProxy } from '@kernel/rpc/contract'
+import type { WorkspaceProxy } from '@kernel/rpc/contract'
 import type { JoinedWorktree, PullRequestItem } from '@workspace/repository/contract'
 import { installMockClientUi } from '../../../test/clientUi'
 import { createWorktreePr, deleteMergedBranches, openPullRequest, pruneWorktrees, removeOrphanWorktree } from './flows'
@@ -22,7 +22,7 @@ beforeEach(() => {
   vcs.prContext.mockResolvedValue({ headRefName: 'fix', baseOid: 'a'.repeat(40) })
   vcs.worktreeCreate.mockResolvedValue({ id: 'wt', path: '/repo/.cate/worktrees/pr-42-fix', color: 'green', status: 'ready' })
 })
-const runtime = () => ({ vcs }) as unknown as RuntimeProxy
+const runtime = () => ({ vcs }) as unknown as WorkspaceProxy
 
 it('checks out the PR, opens a terminal there, and reviews it', async () => {
   const host = fakeHost()
@@ -71,7 +71,7 @@ it('drops missing worktrees at once unless their panels would lose work, then as
   const worktreePrune = vi.fn().mockResolvedValue(undefined)
   const worktreeRemove = vi.fn().mockResolvedValue({})
   const worktreeLosses = vi.fn(async (id: string) => ({ count: 1, lost: null as string | null, discard: id === 'wt2' ? ['t'] : [] }))
-  const deps = { host: { worktreeLosses }, runtime: { vcs: { worktreePrune, worktreeRemove } } as unknown as RuntimeProxy, setError: vi.fn() }
+  const deps = { host: { worktreeLosses }, runtime: { vcs: { worktreePrune, worktreeRemove } } as unknown as WorkspaceProxy, setError: vi.fn() }
   await pruneWorktrees([wt], deps)
   expect(ui.confirm).not.toHaveBeenCalled()
   expect(worktreePrune).toHaveBeenCalledWith({ discard: [] })
@@ -95,7 +95,7 @@ it('drops missing worktrees at once unless their panels would lose work, then as
 it('refuses direct PR creation for a worktree that already belongs to a PR', async () => {
   const createPr = vi.fn()
   const setError = vi.fn()
-  await createWorktreePr({ ...wt, prNumber: 9 }, { runtime: { vcs: { createPr } } as unknown as RuntimeProxy, setError })
+  await createWorktreePr({ ...wt, prNumber: 9 }, { runtime: { vcs: { createPr } } as unknown as WorkspaceProxy, setError })
   expect(createPr).not.toHaveBeenCalled()
   expect(setError).toHaveBeenCalledWith('This worktree already belongs to PR #9. Open that pull request instead.')
 })
@@ -103,7 +103,7 @@ it('refuses direct PR creation for a worktree that already belongs to a PR', asy
 it('deletes merged branches after asking, keeping the current one and counting refusals', async () => {
   const ui = installMockClientUi()
   const branchDelete = vi.fn(async ({ name }: { name: string }) => { if (name === 'wip') throw new Error('not merged') })
-  const rt = { vcs: { branchDelete } } as unknown as RuntimeProxy
+  const rt = { vcs: { branchDelete } } as unknown as WorkspaceProxy
   expect(await deleteMergedBranches(rt, '/repo', 'main', ['main', 'done', 'wip'])).toBeNull()
   expect(branchDelete).not.toHaveBeenCalled()
   ui.confirm.mockResolvedValue(true)

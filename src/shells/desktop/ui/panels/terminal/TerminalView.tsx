@@ -14,7 +14,7 @@
 import { ArrowDown, ArrowUp, X } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { flushSync } from 'react-dom'
-import { useRuntime } from '../../kernel/rpc'
+import { useWorkspace } from '../../kernel/rpc'
 import { Button, ESCAPE_KEY, getActiveTheme, isMacKeyboard, LoadingState, panelMayTakeFocus, SearchField, subscribeTheme, IconButton } from '../../kernel/interaction'
 import { clientUi } from '@kernel/interaction'
 import { storedShortcut } from '@kernel/interaction/contract'
@@ -57,7 +57,7 @@ export default function TerminalView({
   snapshot,
   send,
 }: PanelViewProps<TerminalSnapshot, TerminalOp>) {
-  const runtime = useRuntime(workspaceId)
+  const runtime = useWorkspace(workspaceId)
   const processProxy = runtime?.process ?? null
   const options = useTerminalOptions()
   const theme = useSyncExternalStore(subscribeTheme, getActiveTheme)

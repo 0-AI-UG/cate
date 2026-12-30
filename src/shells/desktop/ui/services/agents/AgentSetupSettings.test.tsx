@@ -1,7 +1,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { setMachineResolver, setRuntimeResolver } from '@kernel/rpc/client'
+import { setMachineResolver, setWorkspaceResolver } from '@kernel/rpc/client'
 import { installClientUi } from '@kernel/interaction'
 import { AGENTS, type AgentClisState, type AgentSetupSnapshot, type AgentAvailability } from '@services/agents/contract'
 import { AgentSpawnFlyout } from './AgentSpawnFlyout'
@@ -99,7 +99,7 @@ describe('AI & Agents settings', () => {
       setupCancel: async (input: { operationId: string }) => { const result = await setupCancel(input); publish({ ...serverSnapshot, operations: serverSnapshot.operations.map((op) => op.id === input.operationId ? { ...op, status: 'cancelled' } : op) }); return result } } }
     const machine = { agentClis: { state: () => clisStream.sub }, settings: { set: setSetting, subscribe: settingsSubscribe } }
     const stops = [
-      setRuntimeResolver((id) => id === 'ws' ? runtime as never : null),
+      setWorkspaceResolver((id) => id === 'ws' ? runtime as never : null),
       setMachineResolver((key) => key === 'this' ? machine as never : null),
     ]
     stop = () => { for (const off of stops) off() }

@@ -10,7 +10,7 @@
 // the answer (`openClickedLink`).
 
 import { clientUi } from '@kernel/interaction'
-import { runtimeFor, tryRuntimeFor } from '@kernel/rpc/client'
+import { workspaceFor, tryWorkspaceFor } from '@kernel/rpc/client'
 import { isLoopbackUrl } from '@runtime/tunnel/contract'
 import type { LinkOpenTarget } from '@services/browser/contract'
 import { withPanelWorkingOn } from '@panels/framework/contract'
@@ -80,7 +80,7 @@ export async function openLink(workspaceId: string, target: LinkTarget, options:
   if (!store || !definition) return null
   // Without the runtime's answer about links only the paths themselves count.
   const realPaths = async (paths: string[]) => {
-    try { return await runtimeFor(workspaceId).file.realPaths({ paths }) } catch { return paths }
+    try { return await workspaceFor(workspaceId).file.realPaths({ paths }) } catch { return paths }
   }
   return withPanelWorkingOn(() => store.getSnapshot(), definition, target.path, realPaths, async (existing) => {
     const panelId = existing?.id ?? await createFrom(workspaceId, type, { filePath: target.path }, options)
@@ -89,7 +89,7 @@ export async function openLink(workspaceId: string, target: LinkTarget, options:
     if (target.line !== undefined) {
       // The `opens: ['file']` session contract: `openFile {path, line?, column?}`.
       const op = { kind: 'openFile', path: existing?.path ?? target.path, line: target.line, column: target.column ?? 1 }
-      void tryRuntimeFor(workspaceId)?.session.op({ panelId, op }).catch(() => {})
+      void tryWorkspaceFor(workspaceId)?.session.op({ panelId, op }).catch(() => {})
     }
     return panelId
   })

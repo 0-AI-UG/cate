@@ -1,18 +1,18 @@
-import type { RuntimeProxy } from '@kernel/rpc/contract'
+import type { WorkspaceProxy } from '@kernel/rpc/contract'
 
 interface RootRead {
   root?: string
   result: Promise<string>
 }
 
-const roots = new WeakMap<RuntimeProxy, RootRead>()
+const roots = new WeakMap<WorkspaceProxy, RootRead>()
 
-export function cachedWorkspaceRoot(runtime: RuntimeProxy | null): string {
+export function cachedWorkspaceRoot(runtime: WorkspaceProxy | null): string {
   return (runtime && roots.get(runtime)?.root) || ''
 }
 
 /** The runtime's canonical root, shared by all consumers of its connection. */
-export function readWorkspaceRoot(runtime: RuntimeProxy): Promise<string> {
+export function readWorkspaceRoot(runtime: WorkspaceProxy): Promise<string> {
   const pending = roots.get(runtime)
   if (pending) return pending.result
   const entry: RootRead = {

@@ -2,7 +2,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { installClientUi } from '@kernel/interaction'
-import { setRuntimeResolver } from '@kernel/rpc/client'
+import { setWorkspaceResolver } from '@kernel/rpc/client'
 import type { ChannelEvent } from '@kernel/rpc/contract'
 import type { AgentPanelStates, AgentPanelStatesChange, PanelAgentState } from '@services/agents/contract'
 import { fakeStream } from '@services/agents/client/testing'
@@ -37,7 +37,7 @@ beforeEach(() => {
   const relations = testRelationHost({ definitions: [...PANEL_DEFINITIONS] })
   installRelationUiPort({ pasteReference, previewContext, useContextTransport: useAgentContextTransport })
   cleanup = [
-    setRuntimeResolver((id) => (id === 'ws' ? ({ agents: { panels: () => panels.sub } } as never) : null)),
+    setWorkspaceResolver((id) => (id === 'ws' ? ({ agents: { panels: () => panels.sub } } as never) : null)),
     setAgentChangesOpener(openChanges),
     relations.uninstall,
     () => installRelationUiPort(null),

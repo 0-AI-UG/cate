@@ -4,7 +4,7 @@ import { clientUi, errorMessage } from '@kernel/interaction'
 import { pathDisplayName } from '@workspace/files/contract'
 import type { ReviewRequest } from '@workspace/repository/client'
 import type { GitChangedFile, GitComparisonResult, GitFileDiff, GitFileContent } from '@workspace/repository/contract'
-import { useRuntime } from '../../kernel/rpc'
+import { useWorkspace } from '../../kernel/rpc'
 import { Button, IconButton, LoadingState, MenuButton, Tooltip, buttonClassName, type MenuEntry } from '../../kernel/interaction'
 import { useFileViewsHost } from '../files'
 import { useGitStatus } from './gitStatus'
@@ -18,7 +18,7 @@ export function GitComparisonView({ workspaceId, request, onBack, onOpenFile }: 
   onBack?(): void
   onOpenFile?(): void
 }) {
-  const runtime = useRuntime(workspaceId)
+  const runtime = useWorkspace(workspaceId)
   const cache = runtime ? repositoryReadCacheFor(runtime) : null
   const status = useGitStatus(workspaceId, request.repoPath)
   const filesHost = useFileViewsHost()
@@ -133,7 +133,7 @@ function FileDiffBody({ workspaceId, cwd, path, oldPath, binary, specKey, revisi
   workspaceId: string; cwd: string; path: string; oldPath?: string; binary: boolean; specKey: string; revision: string
   split: boolean; wordDiff: boolean; wrap: boolean; fullFile: boolean; ready: boolean; focused: boolean
 }) {
-  const runtime = useRuntime(workspaceId)
+  const runtime = useWorkspace(workspaceId)
   const cache = runtime ? repositoryReadCacheFor(runtime) : null
   const root = useRef<HTMLDivElement>(null)
   const [diff, setDiff] = useState<GitFileDiff | null>(() => cache?.peek('fileDiff', { cwd, spec: JSON.parse(specKey), path, contextLines: fullFile ? 999_999 : 3, allowLarge: false }) ?? null)
@@ -166,7 +166,7 @@ function FileDiffBody({ workspaceId, cwd, path, oldPath, binary, specKey, revisi
 function ImageDiff({ workspaceId, cwd, path, oldPath, specKey, revision, ready }: {
   workspaceId: string; cwd: string; path: string; oldPath?: string; specKey: string; revision: string; ready: boolean
 }) {
-  const runtime = useRuntime(workspaceId)
+  const runtime = useWorkspace(workspaceId)
   const cache = runtime ? repositoryReadCacheFor(runtime) : null
   const mime = ({ png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', svg: 'image/svg+xml' } as Record<string, string>)[path.split('.').pop()?.toLowerCase() ?? '']
   const [sides, setSides] = useState<GitFileContent[] | null>(() => {

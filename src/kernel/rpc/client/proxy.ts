@@ -7,7 +7,7 @@ import type {
   CapabilityProxy,
   MachineProxy,
   MethodSpecs,
-  RuntimeProxy,
+  WorkspaceProxy,
   SubscribeOptions,
 } from '../contract'
 import type { RpcClient } from './client'
@@ -25,9 +25,9 @@ export function createCapabilityProxy<C extends AnyCapability>(client: RpcClient
 }
 
 /** The proxy of one workspace over every capability the client knows. Pass the
- *  declarations that `CapabilityRegistry` names; a missing one is undefined. */
-export function createRuntimeProxy(client: RpcClient, caps: readonly AnyCapability[]): RuntimeProxy {
-  return createProxies(client, caps) as RuntimeProxy
+ *  declarations that `WorkspaceCapabilityRegistry` names; a missing one is undefined. */
+export function createWorkspaceProxy(client: RpcClient, caps: readonly AnyCapability[]): WorkspaceProxy {
+  return createProxies(client, caps) as WorkspaceProxy
 }
 
 /** The same for one machine and `MachineCapabilityRegistry`. */

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { attachSessions, type ConnectionLookup } from '@client/host'
-import { setRuntimeResolver } from '@kernel/rpc/client'
-import type { RuntimeProxy } from '@kernel/rpc/contract'
+import { setWorkspaceResolver } from '@kernel/rpc/client'
+import type { WorkspaceProxy } from '@kernel/rpc/contract'
 import type { TerminalSnapshot } from '@panels/terminal/contract'
 import { base64ToBytes } from '@workspace/files/contract'
 import type { MobileBridge, MobileTerminalEvent } from '../contract'
@@ -75,7 +75,7 @@ function setup() {
   const lookup = { get: (id: string) => (id === 'ws1' ? connection : undefined), subscribe: () => () => {} } as unknown as ConnectionLookup
   detach.push(
     attachSessions(lookup),
-    setRuntimeResolver((id) => (id === 'ws1' ? connection.runtime as unknown as RuntimeProxy : null)),
+    setWorkspaceResolver((id) => (id === 'ws1' ? connection.runtime as unknown as WorkspaceProxy : null)),
   )
   const events: MobileTerminalEvent[] = []
   const bridge = (async (method: string, params: MobileTerminalEvent) => {

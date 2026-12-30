@@ -1,5 +1,5 @@
 // Runs the content searches a search store asks for: debounced, one at a time
-// per store, on the workspace's runtime. Results of a replaced or cancelled
+// per store, on the workspace. Results of a replaced or cancelled
 // search are dropped by the store's search id check.
 
 import { errorMessage } from '@kernel/interaction'

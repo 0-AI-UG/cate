@@ -4,8 +4,8 @@
 import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { vi } from 'vitest'
-import { setMachineResolver, setRuntimeResolver } from '@kernel/rpc/client'
-import type { MachineProxy, RuntimeProxy } from '@kernel/rpc/contract'
+import { setMachineResolver, setWorkspaceResolver } from '@kernel/rpc/client'
+import type { MachineProxy, WorkspaceProxy } from '@kernel/rpc/contract'
 import { EMPTY_REPO_STATUS, type RepoStatus } from '@workspace/repository/contract'
 import type { RepositoryHost } from '@workspace/repository/client'
 import { RepositoryUiProvider } from './context'
@@ -84,10 +84,10 @@ export type FakeVcs = ReturnType<typeof fakeVcs>
 /** Installs a runtime for every workspace id and a machine for every key;
  *  returns them and the uninstall. */
 export function installFakeRuntime(vcs: FakeVcs = fakeVcs(), file: Record<string, Fn> = { stat: vi.fn().mockResolvedValue({}) }) {
-  const runtime = { vcs, file } as unknown as RuntimeProxy
+  const runtime = { vcs, file } as unknown as WorkspaceProxy
   const github = fakeGithub()
   const machine = { github } as unknown as MachineProxy
-  const stops = [setRuntimeResolver(() => runtime), setMachineResolver(() => machine)]
+  const stops = [setWorkspaceResolver(() => runtime), setMachineResolver(() => machine)]
   return { runtime, vcs, file, github, uninstall: () => { for (const stop of stops) stop() } }
 }
 

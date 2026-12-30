@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { setRuntimeResolver } from '@kernel/rpc/client'
+import { setWorkspaceResolver } from '@kernel/rpc/client'
 import type { ChannelEvent } from '@kernel/rpc/contract'
 import { fakeStream } from '@services/agents/client/testing'
 import type { AgentConversation, AgentConversationChange, AgentConversationMessage } from '@services/agents/contract'
@@ -18,7 +18,7 @@ beforeEach(() => {
   events = []
   asked = []
   const runtime = { agents: { panels: () => fakeStream().sub, conversation: vi.fn((params: unknown) => { asked.push(params); return conversation.sub }) } }
-  stopResolver = setRuntimeResolver((id) => (id === 'ws' ? (runtime as never) : null))
+  stopResolver = setWorkspaceResolver((id) => (id === 'ws' ? (runtime as never) : null))
 })
 
 afterEach(() => stopResolver())

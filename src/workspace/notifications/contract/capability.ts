@@ -10,7 +10,7 @@ export const notificationsCapability = defineCapability('notifications', {
 })
 
 declare module '@kernel/rpc/contract' {
-  interface CapabilityRegistry {
+  interface WorkspaceCapabilityRegistry {
     notifications: typeof notificationsCapability
   }
 }

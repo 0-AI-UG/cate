@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { RpcError } from '@kernel/rpc/contract'
-import { setRuntimeResolver, tryRuntimeFor } from '@kernel/rpc/client'
+import { setWorkspaceResolver, tryWorkspaceFor } from '@kernel/rpc/client'
 import { createMemoryDeviceStore } from '@kernel/state/contract'
 import { MACHINE_CAPABILITIES, WORKSPACE_CAPABILITIES } from '@panels/capabilities'
 import type { NetworkTarget } from '@runtime/transports/contract'
@@ -34,7 +34,7 @@ async function client(machine: FakeMachine, store = createMemoryDeviceStore(), t
   })
   const list = new MachineList({ store, connections, runsHere: true })
   // As the client core does.
-  const stopResolver = setRuntimeResolver((workspaceId) => connections.get(workspaceId)?.runtime ?? null)
+  const stopResolver = setWorkspaceResolver((workspaceId) => connections.get(workspaceId)?.runtime ?? null)
   cleanup.push(() => list.dispose(), () => connections.dispose(), stopResolver)
   await list.load()
   const ids = () => list.getSnapshot().entries.map((entry) => entry.id)
@@ -85,7 +85,7 @@ describe('MachineList', () => {
     const { list, connections, ids } = await connected(machine)
     const connection = await list.open('this/b')
     expect(connections.get('this/b')).toBe(connection)
-    expect(tryRuntimeFor('this/b')).toBe(connection.runtime)
+    expect(tryWorkspaceFor('this/b')).toBe(connection.runtime)
     await expect(connection.runtime.workspace.info()).resolves.toMatchObject({ root: '/home/me/beta' })
     expect(list.getSnapshot().open).toEqual(['this/b'])
     expect(ids()).toEqual(['this/a', 'this/b'])

@@ -2,7 +2,7 @@
 // runtime totals them. Results are kept per workspace and window (limits per
 // machine), so switching periods or workspaces back is instant.
 
-import { tryMachineFor, tryRuntimeFor } from '@kernel/rpc/client'
+import { tryMachineFor, tryWorkspaceFor } from '@kernel/rpc/client'
 import type { UsageLimitsReport, UsageSummary, UsageSummaryInput } from '../contract'
 
 export interface UsageReport<T> {
@@ -34,7 +34,7 @@ const windowKey = (input: UsageSummaryInput) =>
   JSON.stringify([input.sinceDay, input.untilDay, input.timeZone, input.resolution, input.sinceTime, input.untilTime])
 
 function agentsOf(workspaceId: string) {
-  const runtime = tryRuntimeFor(workspaceId)
+  const runtime = tryWorkspaceFor(workspaceId)
   if (!runtime) throw new Error('This workspace is not connected.')
   return runtime.agents
 }

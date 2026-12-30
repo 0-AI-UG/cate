@@ -1,7 +1,7 @@
 // The client core over two machines, as a shell starts it.
 
 import { afterEach, expect, it, vi } from 'vitest'
-import { machineFor, runtimeFor } from '@kernel/rpc/client'
+import { machineFor, workspaceFor } from '@kernel/rpc/client'
 import { createMemoryDeviceStore } from '@kernel/state/contract'
 import { clientStateFor } from '@client/document'
 import { MACHINE_CAPABILITIES, WORKSPACE_CAPABILITIES } from '@panels/capabilities'
@@ -12,7 +12,7 @@ import { startClientCore, type ClientCore } from './index'
 let core: ClientCore | undefined
 afterEach(() => core?.dispose())
 
-it('keeps the same folder on two machines apart: its runtime and its views', async () => {
+it('keeps the same folder on two machines apart: its state and its views', async () => {
   const machine = () => {
     const fake = new FakeMachine()
     fake.list = [fakeEntry('a', '/srv/app')]
@@ -37,7 +37,7 @@ it('keeps the same folder on two machines apart: its runtime and its views', asy
   await vi.waitFor(() => expect(machines.getSnapshot().entries).toHaveLength(2))
   const ids = machines.getSnapshot().entries.map((entry) => entry.id)
   for (const id of ids) await machines.open(id)
-  expect(runtimeFor(ids[0]!)).not.toBe(runtimeFor(ids[1]!))
+  expect(workspaceFor(ids[0]!)).not.toBe(workspaceFor(ids[1]!))
   expect(machineFor('this')).not.toBe(machineFor(key))
 
   ids.forEach((id, x) => clientStateFor(id)!.setViewport('c1', { x, y: 0, zoom: 1 }))

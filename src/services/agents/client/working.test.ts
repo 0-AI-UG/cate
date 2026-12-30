@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import type { ChannelEvent } from '@kernel/rpc/contract'
-import { setRuntimeResolver } from '@kernel/rpc/client'
+import { setWorkspaceResolver } from '@kernel/rpc/client'
 import type { AgentPanelStates, AgentPanelStatesChange, PanelAgentState } from '../contract'
 import { onAgentsWorking } from './working'
 import { fakeStream } from './testing'
@@ -16,7 +16,7 @@ afterEach(() => stopResolver())
 it('tells when a panel\'s agent works again, per open workspace, and detaches', () => {
   const panels = fakeStream<ChannelEvent<AgentPanelStates, AgentPanelStatesChange>>()
   const runtime = { agents: { panels: vi.fn(() => panels.sub) } }
-  stopResolver = setRuntimeResolver((id) => (id === 'ws' ? (runtime as never) : null))
+  stopResolver = setWorkspaceResolver((id) => (id === 'ws' ? (runtime as never) : null))
   let list = [{ workspaceId: 'ws' }]
   const listeners = new Set<() => void>()
   const working = vi.fn()

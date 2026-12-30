@@ -4,7 +4,7 @@
 
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { ChevronRight, Copy, Folders, Github, PanelLeftClose, PanelLeftOpen, Search } from 'lucide-react'
-import { runtimeFor } from '@kernel/rpc/client'
+import { workspaceFor } from '@kernel/rpc/client'
 import { isRpcError } from '@kernel/rpc/contract'
 import { LoadingState, PanelCenteredState, Tooltip, getActiveTheme, isMacKeyboard, panelMayTakeFocus, subscribeTheme, IconButton } from '../../kernel/interaction'
 import { clientUi, errorMessage, shortcutRegistry } from '@kernel/interaction'
@@ -177,7 +177,7 @@ export default function EditorView({ workspaceId, panelId, record, send: sendOp,
   const openOnGitHub = () => {
     if (!filePath) return
     void run(async () => {
-      const page = await runtimeFor(workspaceId).vcs.fileWebUrl({ path: filePath })
+      const page = await workspaceFor(workspaceId).vcs.fileWebUrl({ path: filePath })
       if (page) ui.openExternal(page.url)
       else ui.showError('This file is not in a git repository with a GitHub origin.')
     }, 'Could not open this file on GitHub.')

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { installCanvasTargetPicker, registerPanelDefinitions } from '@client/host'
-import { setRuntimeResolver } from '@kernel/rpc/client'
-import type { RuntimeProxy } from '@kernel/rpc/contract'
+import { setWorkspaceResolver } from '@kernel/rpc/client'
+import type { WorkspaceProxy } from '@kernel/rpc/contract'
 import { PANEL_DEFINITIONS } from '@panels/definitions'
 import { MAIN_WINDOW, placementOf } from '@workspace/document/contract'
 import { add, attachTestWorkspace, buildDocument, type TestWorkspace } from '../../../../../test/clientWorkspace'
@@ -17,7 +17,7 @@ let uninstall: () => void
 beforeEach(() => {
   registerPanelDefinitions(PANEL_DEFINITIONS)
   sessionOp.mockClear()
-  uninstall = setRuntimeResolver(() => ({ session: { op: sessionOp } }) as unknown as RuntimeProxy)
+  uninstall = setWorkspaceResolver(() => ({ session: { op: sessionOp } }) as unknown as WorkspaceProxy)
 })
 
 afterEach(() => {

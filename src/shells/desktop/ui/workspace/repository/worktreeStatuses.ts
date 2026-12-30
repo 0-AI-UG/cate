@@ -5,7 +5,7 @@
 // after its own actions).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useRuntime } from '../../kernel/rpc'
+import { useWorkspace } from '../../kernel/rpc'
 import type { JoinedWorktree, PrStatusResult, WorktreeStatusResult } from '@workspace/repository/contract'
 import { fetchWorktreePrs, fetchWorktreeStatuses, type WorktreePr, type WorktreeState } from '@workspace/repository/client'
 
@@ -63,7 +63,7 @@ const lastFetch = new Map<string, number>()
 const FETCH_FRESH_MS = 60_000
 
 export function useWorktreeStatuses(workspaceId: string, root: string, live: JoinedWorktree[]): WorktreeStatuses {
-  const runtime = useRuntime(workspaceId)
+  const runtime = useWorkspace(workspaceId)
   const [statusByPath, setStatusByPath] = useState<Record<string, WorktreeStatusResult>>({})
   const [prByPath, setPrByPath] = useState<Record<string, WorktreePr>>({})
   const [fetchFailed, setFetchFailed] = useState(false)

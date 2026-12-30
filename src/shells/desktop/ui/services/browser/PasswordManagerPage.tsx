@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Globe, Key, Plus, Trash } from 'lucide-react'
 import { clientUi, errorMessage } from '@kernel/interaction'
 import { InlineNotice, LoadingState, SearchField, Spinner, SecondaryButton, Select, IconButton, TextInput, Segmented } from '../../kernel/interaction'
-import { useRuntime } from '../../kernel/rpc'
+import { useWorkspace } from '../../kernel/rpc'
 import type { BrowserChromeImport, BrowserChromeProfiles, BrowserCredentialSuggestion } from '@services/browser/contract'
 import { browserPageBridge } from '@services/browser/desktop/renderer'
 import { tryClientApp } from '../../app/app'
@@ -21,7 +21,7 @@ const TABS: { value: PasswordManagerTab; label: string }[] = [
 ]
 
 export function BrowserPasswordManagerPage({ workspaceId }: { workspaceId: string }): JSX.Element {
-  const runtime = useRuntime(workspaceId)
+  const runtime = useWorkspace(workspaceId)
   const bridge = browserPageBridge()
   const [tab, setTab] = useState<PasswordManagerTab>('passwords')
   const [query, setQuery] = useState('')

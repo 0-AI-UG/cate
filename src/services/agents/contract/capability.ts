@@ -104,7 +104,7 @@ export const agentsCapability = defineCapability('agents', {
 })
 
 declare module '@kernel/rpc/contract' {
-  interface CapabilityRegistry {
+  interface WorkspaceCapabilityRegistry {
     agents: typeof agentsCapability
   }
 }

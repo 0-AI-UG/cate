@@ -1,7 +1,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
-import { setRuntimeResolver } from '@kernel/rpc/client'
+import { setWorkspaceResolver } from '@kernel/rpc/client'
 import type { ChannelEvent } from '@kernel/rpc/contract'
 import type { AgentPanelStates, AgentPanelStatesChange, PanelAgentState } from '@services/agents/contract'
 import { fakeStream } from '@services/agents/client/testing'
@@ -20,7 +20,7 @@ const state = (patch: Partial<PanelAgentState> = {}): PanelAgentState => ({
 it('selects agent info from one shared stream and closes it on unmount', () => {
   const stream = fakeStream<ChannelEvent<AgentPanelStates, AgentPanelStatesChange>>()
   const runtime = { agents: { panels: vi.fn(() => stream.sub) } }
-  stop = setRuntimeResolver((id) => (id === 'ws' ? (runtime as never) : null))
+  stop = setWorkspaceResolver((id) => (id === 'ws' ? (runtime as never) : null))
 
   const infos: Record<string, AgentPanelInfo>[] = []
   function Probe() {

@@ -4,7 +4,7 @@
 // as words.
 
 import { agentHostType } from '@client/host'
-import { runtimeFor } from '@kernel/rpc/client'
+import { workspaceFor } from '@kernel/rpc/client'
 import { errorMessage } from '@kernel/interaction'
 import { openAgentChanges } from '@panels/review/client'
 import type { Point } from '@workspace/canvas/contract'
@@ -39,11 +39,11 @@ export function createActionHandlers(conversations: MobileConversations): Handle
       return null
     },
     'agents.preview': ({ workspaceId, panelId, subagentId, id }) =>
-      runtimeFor(workspaceId).agents.preview({ panelId, id, ...(subagentId !== undefined ? { subagentId } : {}) }).catch(() => null),
+      workspaceFor(workspaceId).agents.preview({ panelId, id, ...(subagentId !== undefined ? { subagentId } : {}) }).catch(() => null),
     async 'agents.openFile'({ workspaceId, panelId, subagentId, id }) {
       // Often outside the workspace (an agent's scratch folder) or only in the
       // CLI's store: the runtime says where it can be opened.
-      const { path } = await runtimeFor(workspaceId).agents.openable({ panelId, id, ...(subagentId !== undefined ? { subagentId } : {}) })
+      const { path } = await workspaceFor(workspaceId).agents.openable({ panelId, id, ...(subagentId !== undefined ? { subagentId } : {}) })
       return openFilePanel(workspaceId, path, panelId)
     },
     async 'agents.unwatch'({ viewId }) {
@@ -56,9 +56,9 @@ export function createActionHandlers(conversations: MobileConversations): Handle
     },
     // A person who writes to an agent at work wants it to read that now.
     'agents.send': ({ workspaceId, panelId, prompt, attachments }) =>
-      attempt(() => runtimeFor(workspaceId).agents.send({ panelId, prompt, now: true, ...(attachments?.length ? { attachments } : {}) })),
+      attempt(() => workspaceFor(workspaceId).agents.send({ panelId, prompt, now: true, ...(attachments?.length ? { attachments } : {}) })),
     async 'agents.withdraw'({ workspaceId, panelId, promptId }) {
-      return runtimeFor(workspaceId).agents.withdraw({ panelId, promptId }).catch(() => null)
+      return workspaceFor(workspaceId).agents.withdraw({ panelId, promptId }).catch(() => null)
     },
     async 'agents.attach'({ workspaceId, near, name, data }) {
       try {
@@ -70,9 +70,9 @@ export function createActionHandlers(conversations: MobileConversations): Handle
       }
     },
     'agents.interrupt': ({ workspaceId, panelId }) =>
-      attempt(() => runtimeFor(workspaceId).agents.interrupt({ panelId })),
+      attempt(() => workspaceFor(workspaceId).agents.interrupt({ panelId })),
     async 'agents.choices'({ workspaceId }) {
-      const runtime = runtimeFor(workspaceId)
+      const runtime = workspaceFor(workspaceId)
       const [choices, canCreateWorktree] = await Promise.all([
         runtime.agents.types().catch(() => []),
         runtime.vcs.isRepo({}).catch(() => false),
@@ -83,7 +83,7 @@ export function createActionHandlers(conversations: MobileConversations): Handle
       const { near, position } = placementOptions(agentHostType() ?? '', placement)
       const newWorktree = worktree ? agentWorktreeName(prompt) : undefined
       const start = (where: { canvasPanelId?: string; position?: Point; at?: PlaceTarget }) =>
-        runtimeFor(workspaceId).agents.start({
+        workspaceFor(workspaceId).agents.start({
           prompt,
           ...(attachments?.length ? { attachments } : {}),
           agentId,

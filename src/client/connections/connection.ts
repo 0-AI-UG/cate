@@ -3,9 +3,9 @@
 // channel whenever the machine is connected, so calls and sessions resume
 // after a drop; a workspace that is closed or refused leaves the others alone.
 
-import type { AnyCapability, ClientFeature, FramePort, PortEnd, RuntimeProxy } from '@kernel/rpc/contract'
+import type { AnyCapability, ClientFeature, FramePort, PortEnd, WorkspaceProxy } from '@kernel/rpc/contract'
 import { RpcError } from '@kernel/rpc/contract'
-import { RpcClient, createRuntimeProxy } from '@kernel/rpc/client'
+import { RpcClient, createWorkspaceProxy } from '@kernel/rpc/client'
 import { nestedRefusalOf, WORKSPACE_OPEN_TIMEOUT_MS } from '@runtime/workspaces/contract'
 import type { ClientIdentity } from './identity'
 import { clientHello, type MachineConnection } from './machineConnection'
@@ -42,7 +42,7 @@ export class WorkspaceConnection {
   readonly rpc: RpcClient
   /** Typed proxy over the workspace's capabilities. Calls queue while it is
    *  not connected. */
-  readonly runtime: RuntimeProxy
+  readonly runtime: WorkspaceProxy
   private readonly sessions: SessionSubscriptions
   private readonly listeners = new Set<() => void>()
   /** Its state while the machine is connected. */
@@ -61,7 +61,7 @@ export class WorkspaceConnection {
       nextOpCounter: opts.identity.nextCounter,
       helloTimeoutMs: WORKSPACE_OPEN_TIMEOUT_MS,
     })
-    this.runtime = createRuntimeProxy(this.rpc, opts.capabilities)
+    this.runtime = createWorkspaceProxy(this.rpc, opts.capabilities)
     this.sessions = new SessionSubscriptions(this.runtime.session, opts.sessionLingerMs)
     this.rpc.onStateChange((state) => {
       if (state === 'ready') this.setOwn({ kind: 'connected', runtimeVersion: this.rpc.remote?.version })

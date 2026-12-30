@@ -1,8 +1,8 @@
 import { act, StrictMode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { setRuntimeResolver } from '@kernel/rpc/client'
-import type { RuntimeProxy } from '@kernel/rpc/contract'
+import { setWorkspaceResolver } from '@kernel/rpc/client'
+import type { WorkspaceProxy } from '@kernel/rpc/contract'
 import { installMockClientUi } from '../../../../../test/clientUi'
 import { createClientIdentity, installClientIdentity, type SessionHandle } from '@client/connections'
 import type { PanelRecord } from '@workspace/document/contract'
@@ -75,8 +75,8 @@ beforeEach(() => {
       changes: () => ({ onEvent: () => () => {}, cancel: () => {} }),
       passwords: vi.fn(async () => []),
     },
-  } as unknown as RuntimeProxy
-  restoreRuntime = setRuntimeResolver((id) => (id === 'ws' ? runtime : null))
+  } as unknown as WorkspaceProxy
+  restoreRuntime = setWorkspaceResolver((id) => (id === 'ws' ? runtime : null))
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)

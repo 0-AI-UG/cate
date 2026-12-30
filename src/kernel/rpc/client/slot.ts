@@ -1,44 +1,44 @@
-// The runtime slot: kernel code and everything above asks for the proxy of a
+// The proxy slot: kernel code and everything above asks for the proxy of a
 // workspace or of a machine here, by its key on this device; the client layer
 // fills it.
 
-import type { MachineProxy, RuntimeProxy } from '../contract'
+import type { MachineProxy, WorkspaceProxy } from '../contract'
 
-export type RuntimeResolver = (workspaceKey: string) => RuntimeProxy | null
+export type WorkspaceResolver = (workspaceKey: string) => WorkspaceProxy | null
 export type MachineResolver = (machineKey: string) => MachineProxy | null
 
-let runtimes: RuntimeResolver | null = null
+let workspaces: WorkspaceResolver | null = null
 let machines: MachineResolver | null = null
 let version = 0
 const listeners = new Set<() => void>()
 
 /** Installs the resolver. Returns a function that removes it again. */
-export function setRuntimeResolver(next: RuntimeResolver | null): () => void {
-  runtimes = next
-  notifyRuntimesChanged()
+export function setWorkspaceResolver(next: WorkspaceResolver | null): () => void {
+  workspaces = next
+  notifyProxiesChanged()
   return () => {
-    if (runtimes === next) setRuntimeResolver(null)
+    if (workspaces === next) setWorkspaceResolver(null)
   }
 }
 
 export function setMachineResolver(next: MachineResolver | null): () => void {
   machines = next
-  notifyRuntimesChanged()
+  notifyProxiesChanged()
   return () => {
     if (machines === next) setMachineResolver(null)
   }
 }
 
-/** The typed proxy of an open workspace's runtime. Calls queue until it is
+/** The typed proxy of an open workspace. Calls queue until it is
  *  connected. Throws when the workspace is not open. */
-export function runtimeFor(workspaceKey: string): RuntimeProxy {
-  const runtime = tryRuntimeFor(workspaceKey)
-  if (!runtime) throw new Error(`No runtime for workspace ${workspaceKey}`)
-  return runtime
+export function workspaceFor(workspaceKey: string): WorkspaceProxy {
+  const workspace = tryWorkspaceFor(workspaceKey)
+  if (!workspace) throw new Error(`No open workspace ${workspaceKey}`)
+  return workspace
 }
 
-export function tryRuntimeFor(workspaceKey: string): RuntimeProxy | null {
-  return runtimes?.(workspaceKey) ?? null
+export function tryWorkspaceFor(workspaceKey: string): WorkspaceProxy | null {
+  return workspaces?.(workspaceKey) ?? null
 }
 
 /** The typed proxy of a machine this client knows. Calls queue until it is
@@ -54,17 +54,17 @@ export function tryMachineFor(machineKey: string): MachineProxy | null {
 }
 
 /** Called by a resolver's owner when a proxy appears or goes. */
-export function notifyRuntimesChanged(): void {
+export function notifyProxiesChanged(): void {
   version++
   for (const listener of [...listeners]) listener()
 }
 
-export function subscribeRuntimes(listener: () => void): () => void {
+export function subscribeProxies(listener: () => void): () => void {
   listeners.add(listener)
   return () => { listeners.delete(listener) }
 }
 
 /** Increases on every change; a snapshot for useSyncExternalStore. */
-export function runtimesVersion(): number {
+export function proxiesVersion(): number {
   return version
 }

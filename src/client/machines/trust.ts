@@ -1,5 +1,5 @@
 // The client side of workspace trust: one decision per workspace, held
-// by its runtime. Opening an untrusted workspace asks the person once; the
+// by the runtime. Opening an untrusted workspace asks the person once; the
 // answer is `workspace.setTrust` and applies for everyone. Declining is not
 // remembered: the caller just does not keep the workspace open.
 //
@@ -7,7 +7,7 @@
 // several untrusted workspaces asks about them one at a time. Opening a
 // workspace and asking on the way is `openTrusted` (opening.ts).
 
-import { tryRuntimeFor } from '@kernel/rpc/client'
+import { tryWorkspaceFor } from '@kernel/rpc/client'
 import type { CapabilityProxy } from '@kernel/rpc/contract'
 import { createLogger } from '@kernel/log/contract'
 import type { workspaceCapability } from '@workspace/lifecycle/contract'
@@ -94,4 +94,4 @@ export function createTrustStore(api: (workspaceId: string) => TrustApi | null):
 
 /** The client's trust store over the runtime slot: every shell asks
  *  through it and shows its head question. */
-export const trustStore: TrustStore = createTrustStore((workspaceId) => tryRuntimeFor(workspaceId)?.workspace ?? null)
+export const trustStore: TrustStore = createTrustStore((workspaceId) => tryWorkspaceFor(workspaceId)?.workspace ?? null)

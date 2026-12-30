@@ -4,7 +4,7 @@
 
 import { giveSkill, placeSkill } from '@client/host'
 import { documentStoreFor } from '@client/document'
-import { runtimeFor } from '@kernel/rpc/client'
+import { workspaceFor } from '@kernel/rpc/client'
 import { originCentredOn } from '@workspace/canvas/contract'
 import { canvasNodeOf, panelEnd, SKILL_SIZE, type WorkspaceDocument } from '@workspace/document/contract'
 import { contextFlow, flowDocument, flowSources } from '@workspace/relations/contract'
@@ -58,7 +58,7 @@ export function createSkillHandlers(): Handlers<'skills.list' | 'canvas.addSkill
   return {
     async 'skills.list'({ workspaceId, panelId }) {
       // A person may have put a skill in `.cate/skills/` by hand.
-      await runtimeFor(workspaceId).skills.rescan().catch(() => {})
+      await workspaceFor(workspaceId).skills.rescan().catch(() => {})
       const doc = documentStoreFor(workspaceId)?.getSnapshot()
       const given = doc && panelId ? givenTo(doc, panelId) : new Set<string>()
       return withSkills(workspaceId, ({ trusted, skills }) => ({

@@ -1,4 +1,4 @@
-// The explorer's tree state over the workspace's runtime: directory reads,
+// The explorer's tree state over the workspace: directory reads,
 // their cache, expansion, selection and the watch. It outlives the mounted
 // view (its owner decides when to dispose it) and is shared by the Files
 // sidebar and the editor's explorer.

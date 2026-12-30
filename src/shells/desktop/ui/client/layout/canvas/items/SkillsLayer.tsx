@@ -6,7 +6,7 @@
 import React, { useCallback, useMemo } from 'react'
 import { Puzzle, RefreshCw } from 'lucide-react'
 import { clientUi } from '@kernel/interaction'
-import { tryRuntimeFor } from '@kernel/rpc/client'
+import { tryWorkspaceFor } from '@kernel/rpc/client'
 import { mergeSkills, removeCanvasItem, removeSkill } from '@client/host'
 import { itemKey, SKILL_LIST, type CanvasSkill, type CanvasSkillId } from '@workspace/document/contract'
 import { skillToReinstall } from '@workspace/skills/contract'
@@ -92,7 +92,7 @@ function SkillName({ workspaceId, canvasId, item, name }: CanvasItemProps & { it
 
   const reinstall = useCallback(async () => {
     // The catalog is asked only when the workspace no longer knows the source.
-    const index = skill?.source ? [] : await tryRuntimeFor(workspaceId)?.skills.index({}).catch(() => []) ?? []
+    const index = skill?.source ? [] : await tryWorkspaceFor(workspaceId)?.skills.index({}).catch(() => []) ?? []
     const from = skillToReinstall(name, skill, index)
     if (from) installSkill(workspaceId, from)
     else clientUi().showError(`Could not tell where ${name} comes from. Add it from Skills in the canvas toolbar.`)

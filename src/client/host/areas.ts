@@ -39,7 +39,7 @@ import {
 import { documentStoreFor } from '@client/document'
 import { clientIdentity } from '@client/connections'
 import { clientUi, errorMessage } from '@kernel/interaction'
-import { runtimeFor } from '@kernel/rpc/client'
+import { workspaceFor } from '@kernel/rpc/client'
 import { closeWith } from './close'
 import { newId } from './createPanel'
 import { moveAreaPanels } from './worktree'
@@ -244,7 +244,7 @@ export async function sendNoteToAgent(workspaceId: string, canvasId: CanvasId, n
   const text = documentStoreFor(workspaceId)?.getSnapshot().canvases[canvasId]?.notes[noteId]?.text.trim()
   if (!text) return false
   try {
-    await runtimeFor(workspaceId).agents.send({ panelId, prompt: text })
+    await workspaceFor(workspaceId).agents.send({ panelId, prompt: text })
     return true
   } catch {
     return false
