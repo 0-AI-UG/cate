@@ -10,12 +10,13 @@
 import { realpathSync } from 'node:fs'
 import path from 'node:path'
 import { previewTypeOf, toolDetail, toolName, toolOutput, toolSubject, type AgentStep, type AgentToolCall, type AgentToolUse } from '../contract'
+import { callEdits } from './changes/callEdits'
 import { editedPaths } from './changes/edits'
 
 type Call = Pick<AgentToolCall, 'name' | 'input' | 'output' | 'cwd'>
 
 /** What a call shows as, whatever became of it. */
-export type AgentStepWords = Pick<AgentStep, 'tool' | 'subject' | 'description' | 'detail' | 'file'>
+export type AgentStepWords = Pick<AgentStep, 'tool' | 'subject' | 'description' | 'detail' | 'file' | 'edits'>
 
 const canonical = (dir: string): string => {
   try { return realpathSync.native(dir) } catch { return dir }
@@ -46,12 +47,14 @@ export function agentStepWords(call: Call, cwd: string | null): AgentStepWords {
   const checkout = cwd && canonical(cwd)
   const files = checkout ? editedPaths(checkout, call.name, call.input, call.output, call.cwd ?? checkout) : []
   const subject = toolSubject(files.length ? files.join(', ') : call.input)
+  const edits = checkout ? callEdits(checkout, call.name, call.input, call.output, call.cwd ?? checkout) : []
   const file = checkout ? previewOf(call, checkout, files) : undefined
   return {
     tool: toolName(call.name),
     ...(subject ? { subject: checkout ? inCheckout(checkout, subject) : subject } : {}),
-    ...(files.length ? {} : toolDetail(call.name, call.input)),
+    ...(files.length || edits.length ? {} : toolDetail(call.name, call.input)),
     ...(file ? { file } : {}),
+    ...(edits.length ? { edits } : {}),
   }
 }
 
@@ -122,9 +125,10 @@ export function createAgentStepLog(onStep: (terminalId: string, step: AgentStep,
       else if (late) {
         // Its end again: what this one knows more (how a command exited).
         if (use.phase !== 'end') return
-        const output = toolOutput(use.output)
+        const output = late.step.edits && !use.failed ? undefined : toolOutput(use.output)
         const state = use.failed ? 'failed' : late.step.state === 'stopped' ? 'done' : late.step.state
         if (state === late.step.state && (!output || output === late.step.output)) return
+        if (use.failed) delete late.step.edits
         end(terminalId, key, late, { state, ...(output ? { output } : {}) })
         return
       }
@@ -139,7 +143,9 @@ export function createAgentStepLog(onStep: (terminalId: string, step: AgentStep,
           ...(use.phase === 'background' ? { background: true as const } : {}) },
       }
       if (use.phase === 'end') {
-        const output = toolOutput(use.output)
+        // One that failed changed nothing; of one that was made, its lines say all.
+        if (use.failed) delete entry.step.edits
+        const output = entry.step.edits ? undefined : toolOutput(use.output)
         end(terminalId, key, entry, { state: use.failed ? 'failed' : 'done', ...(output ? { output } : {}) })
         return
       }

@@ -10,7 +10,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { AGENTS, type AgentId } from '@services/agents/contract'
 import { AGENT_WAIT_SETTLE_MS } from '@services/agents/runtime/settle'
 import { agentCliPayloads } from '../../../test/agentCliPayloads'
-import { createAgentChatHarness } from '../../../test/agentChatHarness'
+import { createAgentChatHarness, STAND_IN_PID as PID } from '../../../test/agentChatHarness'
 
 // Each waits for the runtime's own timers.
 vi.setConfig({ testTimeout: 20_000 })
@@ -111,22 +111,22 @@ describe.each(AGENTS.map(({ id }) => id))('a chat with %s', (agentId) => {
 
   it.concurrent('is not held up by another agent CLI it runs in a command, killed before it said it ended', story(agentId, async ({ dir, cli, harness, say, shows, steps, typedBecomes }) => {
     const other: AgentId = agentId === 'claude-code' ? 'codex' : 'claude-code'
-    harness.present(1, [[2, 'zsh'], [3, agentId === 'opencode' ? 'opencode' : agentId === 'claude-code' ? 'claude' : agentId], [4, 'sh']])
-    await say(cli.start(), { pid: 1 })
-    await say(cli.tool('a', 'ask the others'), { pid: 1 })
+    harness.present(PID, [[2, 'zsh'], [3, agentId === 'opencode' ? 'opencode' : agentId === 'claude-code' ? 'claude' : agentId], [4, 'sh']])
+    await say(cli.start(), { pid: PID })
+    await say(cli.tool('a', 'ask the others'), { pid: PID })
     harness.send('next')
     // One of its own kind, and one of another.
     await say(agentCliPayloads(agentId, dir, 'inner').start('inner-turn'), { pid: 4 })
     await say(agentCliPayloads(agentId, dir, 'inner').tool('x', 'inner work'), { pid: 4 })
-    harness.present(1, [[2, 'zsh'], [5, other === 'codex' ? 'codex' : 'claude'], [6, 'sh']])
+    harness.present(PID, [[2, 'zsh'], [5, other === 'codex' ? 'codex' : 'claude'], [6, 'sh']])
     await say(agentCliPayloads(other, dir, 'other').start('other-turn'), { pid: 6, agentId: other })
-    harness.present(1)
+    harness.present(PID)
     await shows({ status: 'running', now: { kind: 'tool', text: expect.stringMatching(/ask the others|Run a/) } })
     expect(steps().map(({ id }) => id)).toEqual(['a'])
 
-    await say(cli.toolDone('a', { command: 'ask the others' }), { pid: 1 })
+    await say(cli.toolDone('a', { command: 'ask the others' }), { pid: PID })
     harness.reply('Asked.')
-    await say(cli.end(), { pid: 1 })
+    await say(cli.end(), { pid: PID })
     await typedBecomes(['next'])
   }))
 
@@ -146,9 +146,9 @@ describe.each(AGENTS.map(({ id }) => id))('a chat with %s', (agentId) => {
   }))
 
   it.concurrent('leaves no step running once its process is gone', story(agentId, async ({ cli, harness, say, shows, steps }) => {
-    harness.present(1)
-    await say(cli.start(), { pid: 1 })
-    await say(cli.tool('a'), { pid: 1 })
+    harness.present(PID)
+    await say(cli.start(), { pid: PID })
+    await say(cli.tool('a'), { pid: PID })
     await vi.waitFor(() => expect(steps()).toMatchObject([{ state: 'running' }]), { timeout: 6000 })
     harness.gone()
     await shows({ status: 'finished', turn: null, now: null })
@@ -258,11 +258,11 @@ describe.each(['claude-code', 'codex'] as const)('what %s leaves running', (agen
   }))
 
   it.concurrent('stops showing a command as running when the agent quits', story(agentId, async ({ cli, harness, say, shows, steps }) => {
-    harness.present(1)
-    await say(cli.start(), { pid: 1 })
-    await say(cli.background!.leave('serve', 'npm run dev'), { pid: 1 })
+    harness.present(PID)
+    await say(cli.start(), { pid: PID })
+    await say(cli.background!.leave('serve', 'npm run dev'), { pid: PID })
     harness.reply('Serving.')
-    await say(cli.background!.end('serve', 'npm run dev'), { pid: 1 })
+    await say(cli.background!.end('serve', 'npm run dev'), { pid: PID })
     await shows({ now: { kind: 'background' } })
     harness.gone()
     await shows({ status: 'finished', now: null })
@@ -280,19 +280,6 @@ describe.each(['claude-code', 'codex'] as const)('what %s leaves running', (agen
     await shows({ now: null })
   }))
 
-  it.concurrent('ends a turn whose end no hook reported, from what the CLI wrote', story(agentId, async ({ dir, cli, harness, say, shows, typedBecomes }) => {
-    await say(cli.start('lost'))
-    harness.send('next')
-    await shows({ status: 'running' })
-    await new Promise((resolve) => setTimeout(resolve, 5))
-    harness.reply('Done.')
-    const timestamp = new Date().toISOString()
-    appendFileSync(path.join(dir, 's.jsonl'), `${JSON.stringify(agentId === 'codex'
-      ? { timestamp, type: 'event_msg', payload: { type: 'task_complete', turn_id: 'lost', error: null } }
-      : { type: 'system', subtype: 'turn_duration', durationMs: 5, timestamp })}\n`)
-    await typedBecomes(['next'])
-  }))
-
   it.concurrent('sends what waits although a tool\'s end arrives after the interrupt', story(agentId, async ({ cli, harness, say, shows, typedBecomes }) => {
     await say(cli.start())
     await say(cli.tool('a'))
@@ -304,9 +291,90 @@ describe.each(['claude-code', 'codex'] as const)('what %s leaves running', (agen
   }))
 })
 
+describe('codex', () => {
+  it.concurrent('says that a command runs on after an interrupt until it ended', story('codex', async ({ cli, harness, say, shows, steps }) => {
+    await say(cli.start())
+    await say(cli.background!.leave('build', 'npm run build'))
+    await say(cli.interrupt())
+    await shows({ turn: null, now: { kind: 'interrupted', text: expect.stringContaining('Running in background') } })
+    expect(steps()).toMatchObject([{ state: 'running', background: true }])
+    await say(cli.background!.done('build'))
+    await shows({ turn: null, now: { kind: 'interrupted', text: 'Interrupted' }, canReceivePrompt: true })
+    expect(steps()).toMatchObject([{ state: 'done' }])
+    expect(harness.phase()).toBe('attention')
+  }))
+})
+
 describe('claude', () => {
   const agentId = 'claude-code'
   const hook = (name: string, extra: object = {}) => ({ hook_event_name: name, session_id: 's', ...extra })
+  /** Typed while a turn runs: Claude holds it. */
+  const holds = (prompt: string) => hook('UserPromptSubmit', { prompt })
+
+  it.concurrent('works on with a prompt it held, and ends with that one', story(agentId, async ({ cli, harness, say, shows, queue, typedBecomes, finishes }) => {
+    await say(cli.start('t1'))
+    await say([holds('go')])
+    await finishes('First.')
+    await say(cli.start('t2'))
+    await shows({ status: 'running', turn: { state: 'working' }, canReceivePrompt: false })
+    // One from the chat waits for it like for any turn.
+    harness.send('from the chat')
+    await waitTime()
+    expect(harness.chat()).toMatchObject({ status: 'running' })
+    expect(queue()).toEqual(['from the chat'])
+    expect(harness.notifications).toEqual([])
+    await finishes('Second.')
+    await typedBecomes(['from the chat'])
+  }))
+
+  it.concurrent('works on when an interrupt lets a held prompt go', story(agentId, async ({ cli, say, shows, steps, finishes }) => {
+    await say(cli.start('t1'))
+    await say(cli.tool('a'))
+    await say([holds('go')])
+    await say(cli.interrupt())
+    await say(cli.start('t2'))
+    await shows({ status: 'running', now: { kind: 'thinking' }, canReceivePrompt: false })
+    expect(steps()).toMatchObject([{ state: 'stopped' }])
+    await finishes('Answered.')
+    await shows({ turn: null, now: null, canReceivePrompt: true })
+  }))
+
+  it.concurrent('does not take the late end of a turn for that of the turn that followed it', story(agentId, async ({ cli, say, shows }) => {
+    await say(cli.start('t1'))
+    const late = cli.interrupt()
+    await say(cli.start('t2'))
+    await say(late)
+    await waitTime()
+    await shows({ status: 'running', now: { kind: 'thinking' } })
+    await say(cli.interrupt())
+    await shows({ status: 'waitingForInput', now: { kind: 'interrupted' }, canReceivePrompt: true })
+  }))
+
+  /** Claude prepares a summary ahead of time, in a turn and while it idles, and
+   *  says only that it begins; it uses it at a later prompt, or never. */
+  const prepares = { hook_event_name: 'PreCompact', trigger: 'auto', session_id: 's' }
+
+  it.concurrent('takes prompts while Claude summarizes an idle conversation ahead of time', story(agentId, async ({ cli, harness, say, shows, typedBecomes, finishes }) => {
+    await say(cli.start('t1'))
+    await finishes('Done.')
+    await say([prepares])
+    await waitTime()
+    await shows({ status: 'waitingForInput', turn: null, now: null, canReceivePrompt: true })
+    harness.send('next')
+    await typedBecomes(['next'])
+  }))
+
+  it.concurrent('says what the turn does while Claude summarizes ahead of time', story(agentId, async ({ cli, say, shows, finishes }) => {
+    await say(cli.start('t1'))
+    await say([prepares])
+    await shows({ status: 'running', now: { kind: 'thinking' } })
+    await say(cli.tool('a'))
+    await shows({ now: { kind: 'tool' } })
+    await say(cli.toolDone('a'))
+    await finishes('Done.')
+    await shows({ turn: null, now: null, canReceivePrompt: true })
+  }))
+
   const agent = { agent_id: 'sub-1', agent_type: 'general-purpose' }
   const write = { tool_name: 'Bash', tool_use_id: 'w', tool_input: { command: 'touch made' } }
 
@@ -315,15 +383,12 @@ describe('claude', () => {
     await say(cli.subagent.start())
     harness.subagents.push({ id: 'sub-1', title: 'Look around', startedAt: new Date().toISOString(), finished: false })
     await finishes('Started one.')
-    await say([hook('PreToolUse', { ...agent, ...write, prompt_id: 't1' }), hook('PermissionRequest', { ...agent, ...write, prompt_id: 't1' })])
-    // Only checked so far: nothing to answer, and prompts go out.
-    await shows({ canReceivePrompt: true, now: { kind: 'background' } })
-    await say([hook('Notification', { notification_type: 'permission_prompt', message: 'Claude needs your permission', prompt_id: 't1' })])
+    await say([hook('PreToolUse', { ...agent, ...write }), hook('Ask', { ...agent, ...write, ask_id: 'w' })])
     await shows({ status: 'waitingForInput', canReceivePrompt: false, now: { kind: 'asking', text: 'touch made' } })
     // Nobody was told of the turn's end, so the question must be.
     await vi.waitFor(() => expect(harness.notifications).toMatchObject([{ kind: 'agent.needsPermission', body: 'touch made' }]), { timeout: 5000 })
     expect(harness.phase()).toBe('blocked')
-    harness.type('\r')
+    await say([hook('AskEnd', { ...agent, ask_id: 'w' })])
     await shows({ turn: null, status: 'waitingForInput', canReceivePrompt: true, now: { kind: 'background' } })
     expect(harness.phase()).toBe('running')
     harness.subagents[0] = { ...harness.subagents[0], finished: true }
@@ -340,7 +405,7 @@ describe('claude', () => {
     let taken = async () => {}
     // The command ends just as the prompt is typed.
     onPrompt(async () => {
-      await say(cli.background!.done('build').slice(0, 1))
+      await say(cli.background!.done('build').slice(0, 2))
       taken = () => say(cli.start('mine'))
     })
     harness.send('mine')

@@ -83,7 +83,6 @@ describe.skipIf(process.platform === 'win32')('cate agent', () => {
     fs.mkdirSync(home)
     fs.mkdirSync(root)
     agents = installFakeAgents(home)
-    agents.set('codex-trusted', true)
     for (const key of ENV) delete process.env[key]
     process.env.HOME = home
     process.env.SHELL = '/bin/sh'
@@ -137,6 +136,16 @@ describe.skipIf(process.platform === 'win32')('cate agent', () => {
     expect(seen).not.toContain('dialog-input')
   }, 120_000)
 
+  // OpenCode declares nothing: its server's own status is what Cate reads.
+  it.each(ALL.filter((id) => id !== 'opencode'))('%s: a turn whose end only its terminal declares is over', async (agentId) => {
+    const id = await start(agentId, 'first [silent]')
+    await until(() => agents.prompts(agentId).length === 1, 'the first turn')
+    await ok('send', id, 'next')
+    await ok('wait', id, '--wait-timeout', '30000')
+    expect(agents.prompts(agentId)).toEqual(['first [silent]', 'next'])
+    expect(await stateOf(id)).toMatchObject({ state: 'waitingForInput', canReceivePrompt: true, prompts: [] })
+  }, 60_000)
+
   it.each(ALL)('%s: a permission question holds the queue until it is answered', async (agentId) => {
     const id = await start(agentId, 'clean up [approve]')
     await until(async () => (await screen(id)).includes('Allow rm -rf build?'), 'the question on screen')
@@ -166,35 +175,18 @@ describe.skipIf(process.platform === 'win32')('cate agent', () => {
     expect((await stateOf(id))?.blocked).toBeUndefined()
   }, 90_000)
 
-  it('Codex: says its hooks need approval, and sends the first prompt once they are approved', async () => {
-    agents.set('codex-trusted', false)
-    const id = await start('codex', 'after the review')
-    // `wait` does not sit out its time: only a person can go on here.
-    const waited = await json<{ agents: Summary[]; timedOut: boolean }>('wait', id, '--wait-timeout', '60000')
+  it('Codex: one started past Cate says it cannot confirm it, and its prompt waits', async () => {
+    await shell('by-hand')
+    await type('by-hand', path.join(agents.bin, 'codex'))
+    await press('by-hand', 'enter')
+    await until(async () => (await screen('by-hand')).includes('FAKE_AGENT_READY codex'), 'codex')
+    await until(async () => (await stateOf('by-hand'))?.agentId === 'codex', 'the agent in the list')
+    await ok('send', 'by-hand', 'for it')
+    const waited = await json<{ agents: Summary[]; timedOut: boolean }>('wait', 'by-hand', '--wait-timeout', '60000')
     expect(waited).toMatchObject({ timedOut: false, agents: [{
-      canReceivePrompt: false, blocked: expect.stringContaining('agent-integration-needs-approval'), prompts: [{ text: 'after the review', state: 'queued' }],
+      canReceivePrompt: false, blocked: expect.stringContaining('agent-integration-unconfirmed'), prompts: [{ text: 'for it', state: 'queued' }],
     }] })
-    expect((await ok('list'))).toContain('needs-approval')
-    expect((await cate('send', id, 'more')).err).toContain('agent-integration-needs-approval')
-    expect(agents.events('codex').map((entry) => entry.event)).toEqual(['launch'])
-    await type(id, 't')
-    await until(() => agents.prompts('codex').length > 0, 'the first prompt', 30_000)
-    expect(agents.prompts('codex')).toEqual(['after the review'])
-  }, 90_000)
-
-  it('Codex: says so when it cannot confirm its hooks, and goes on once a hook reports', async () => {
-    agents.set('codex-app-server-silent', true)
-    const id = await start('codex', 'the first prompt')
-    const waited = await json<{ agents: Summary[]; timedOut: boolean }>('wait', id, '--wait-timeout', '60000')
-    expect(waited).toMatchObject({ timedOut: false, agents: [{
-      canReceivePrompt: false, blocked: expect.stringContaining('agent-integration-unconfirmed'), prompts: [{ text: 'the first prompt', state: 'queued' }],
-    }] })
-    // The person types into it: its hooks prove themselves, and the queue goes on.
-    await type(id, 'typed by hand')
-    await press(id, 'enter')
-    await until(() => agents.prompts('codex').length === 2, 'the queued prompt', 30_000)
-    expect(agents.prompts('codex')).toEqual(['typed by hand', 'the first prompt'])
-    expect((await stateOf(id))?.blocked).toBeUndefined()
+    expect(agents.prompts('codex')).toEqual([])
   }, 90_000)
 
   it('a first prompt waits for the input of a CLI that starts slowly', async () => {
@@ -414,30 +406,42 @@ describe.skipIf(process.platform === 'win32')('cate agent', () => {
     expect(third).toMatchObject({ text: 'third', context: null })
   }, 90_000)
 
-  // Seen live: a terminal opened in the checkout, then `cd elsewhere && codex`.
+  // Seen live: a terminal opened in the checkout, then `cd elsewhere && opencode`.
   // Cate inspected the hooks of the checkout, typed every prompt, and since
   // the agent ran with no Cate hooks, reported each as not taken while it
   // worked on it, holding the next prompt behind it.
-  it('Codex run by hand outside the workspace: send says why and types nothing', async () => {
+  it('OpenCode run by hand outside the workspace: send says why and types nothing', async () => {
     const elsewhere = path.join(tmp, 'elsewhere')
     fs.mkdirSync(elsewhere)
     await shell('by-hand')
-    await type('by-hand', `cd ${elsewhere} && codex`)
+    await type('by-hand', `cd ${elsewhere} && opencode`)
     await press('by-hand', 'enter')
-    await until(async () => (await screen('by-hand')).includes('FAKE_AGENT_READY codex'), 'codex')
+    await until(async () => (await screen('by-hand')).includes('FAKE_AGENT_READY opencode'), 'opencode')
     await until(async () => {
       const state = await stateOf('by-hand')
       return state?.blocked !== undefined || state?.canReceivePrompt
     }, 'what it can take')
-    expect(await stateOf('by-hand')).toMatchObject({ agentId: 'codex', canReceivePrompt: false, blocked: expect.stringContaining('agent-outside-workspace') })
+    expect(await stateOf('by-hand')).toMatchObject({ agentId: 'opencode', canReceivePrompt: false, blocked: expect.stringContaining('agent-outside-workspace') })
     expect(await ok('list')).toMatch(/by-hand\s+agent-outside-workspace/)
     expect(await cate('send', 'by-hand', 'draw the scene')).toMatchObject({
       code: 1, out: '', err: expect.stringMatching(/^cate: cate\.agent\.send: agent-outside-workspace: .*cate terminal type/),
     })
     // `wait` does not sit out its time: only a person can go on here.
     expect(await json<{ timedOut: boolean }>('wait', 'by-hand', '--wait-timeout', '30000')).toMatchObject({ timedOut: false })
-    expect(agents.events('codex').map((entry) => entry.event)).toEqual(['launch'])
-    expect(agents.events('codex')[0].cwd).toBe(elsewhere)
+    expect(agents.events('opencode').map((entry) => entry.event)).toEqual(['launch'])
+    expect(agents.events('opencode')[0].cwd).toBe(elsewhere)
+  }, 60_000)
+
+  it('Codex run by hand outside the workspace takes prompts: Cate starts it there too', async () => {
+    const elsewhere = path.join(tmp, 'elsewhere')
+    fs.mkdirSync(elsewhere)
+    await shell('by-hand')
+    await type('by-hand', `cd ${elsewhere} && codex`)
+    await press('by-hand', 'enter')
+    await until(async () => (await stateOf('by-hand'))?.canReceivePrompt, 'the agent at its prompt')
+    await ok('send', 'by-hand', 'draw the scene')
+    await ok('wait', 'by-hand', '--wait-timeout', '30000')
+    expect(agents.prompts('codex')).toEqual(['draw the scene'])
   }, 60_000)
 
   it('Codex run by hand in a folder of the checkout takes prompts through the checkout\'s hooks', async () => {

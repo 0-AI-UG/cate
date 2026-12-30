@@ -7,6 +7,7 @@
 // runs a process asks `trust.requireTrusted()` first.
 
 import { randomUUID } from 'node:crypto'
+import path from 'node:path'
 import { stat } from 'node:fs/promises'
 import { RpcError } from '@kernel/rpc/contract'
 import type { Logger } from '@kernel/log/contract'
@@ -32,6 +33,7 @@ import type {
 import { TERMINAL_RESTORE_LAUNCH, TERMINAL_SCROLLBACK } from '../contract'
 import type {
   ActivityObserver,
+  ProgramStatusObserver,
   EnvContributor,
   ExitObserver,
   InputObserver,
@@ -41,8 +43,10 @@ import type {
   SpawnInfo,
 } from './extensions'
 import type { HeadlessScreen } from './headlessScreen'
+import { parseProgramStatus, PROGRAM_STATUS_REPLY } from './programStatus'
 import { activityForPid, atPrompt, countingScanner, systemScanner, type ProcessScanner } from './procScan'
 import { resolveShell as resolveHostShell } from './shellResolver'
+import { shellStart } from './shellStart'
 import { sanitizeEnv } from './loginEnv'
 import { TerminalLog, isSafeLogKey, readSavedScreen, removeLogFiles } from './terminalLog'
 
@@ -161,6 +165,8 @@ export interface TerminalService {
   onInput(observer: InputObserver): () => void
   onExit(observer: ExitObserver): () => void
   onActivity(observer: ActivityObserver): () => void
+  /** A program declared its status (OSC 7501). */
+  onProgramStatus(observer: ProgramStatusObserver): () => void
 
   /** The workspace closes: saves every screen, hangs up every shell (its jobs
    *  too), then kills what is left. */
@@ -237,6 +243,8 @@ async function defaultIsFile(path: string): Promise<boolean> {
 
 function defaultSignalGroup(pid: number, signal: NodeJS.Signals): void {
   if (process.platform === 'win32') return
+  // To the system 0 is this process's own group, and -1 everything the user runs.
+  if (!(pid > 1)) return
   try { process.kill(-pid, signal) } catch { /* group gone */ }
 }
 
@@ -271,6 +279,7 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
   const inputObservers = new Set<InputObserver>()
   const exitObservers = new Set<ExitObserver>()
   const activityObservers = new Set<ActivityObserver>()
+  const programStatusObservers = new Set<ProgramStatusObserver>()
   const statusListeners = new Set<(change: TerminalStatusChange) => void>()
   let viewerSeq = 0
   let stopped = false
@@ -392,6 +401,14 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
       void term.screen.settled().then(() => setPaused(term, 'screen', false))
     }
     if (fromPty) notify(outputObservers, term.id, data)
+  }
+
+  const programStatus = (term: Term, payload: string): void => {
+    const said = parseProgramStatus(payload)
+    if (!said || !term.alive) return
+    if (said !== '?') { notify(programStatusObservers, term.id, said); return }
+    // The terminal's answer, not the person's input.
+    try { term.pty.write(PROGRAM_STATUS_REPLY) } catch { /* closed between exit and write */ }
   }
 
   // ---- Scans ------------------------------------------------------------------------
@@ -542,6 +559,7 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
     params: SpawnParams,
     executable: string,
     args: readonly string[],
+    shell: boolean,
     launchEnv?: Record<string, string>,
   ): Promise<PtyProcess> => {
     let env = { ...TERMINAL_LINK_ENV, ...sanitizeEnv(deps.env()) }
@@ -552,6 +570,13 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
         if (patch) env = { ...env, ...patch }
       } catch (err) {
         log.warn('terminal env contributor failed: %O', err)
+      }
+    }
+    if (shell) {
+      const start = await shellStart(executable, env, path.join(deps.logDir, 'shell')).catch((err) => { log.warn('shell start files failed: %O', err); return null })
+      if (start) {
+        args = [...args, ...start.args]
+        env = { ...env, ...start.env }
       }
     }
     // Launch configuration is authoritative and cannot fail open through a contributor.
@@ -588,7 +613,7 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
       // ends it for them like an exit.
       let pty: PtyProcess
       try {
-        pty = await spawnWithEnv(id, panelId, cwd, params, executable, args, plan.env)
+        pty = await spawnWithEnv(id, panelId, cwd, params, executable, args, !!shell, plan.env)
         // Shut down while node-pty loaded: nobody would end this one.
         if (stopped) {
           pty.kill()
@@ -608,7 +633,7 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
         pty,
         alive: true,
         exitCode: null,
-        screen: new HeadlessScreen(params.cols, params.rows, TERMINAL_SCROLLBACK),
+        screen: new HeadlessScreen(params.cols, params.rows, TERMINAL_SCROLLBACK, (payload) => programStatus(term, payload)),
         log: null,
         viewers: new Map(),
         holder: null,
@@ -819,6 +844,11 @@ export function createTerminalService(deps: TerminalServiceDeps): TerminalServic
     onActivity(observer) {
       activityObservers.add(observer)
       return () => activityObservers.delete(observer)
+    },
+
+    onProgramStatus(observer) {
+      programStatusObservers.add(observer)
+      return () => programStatusObservers.delete(observer)
     },
 
     async shutdown() {

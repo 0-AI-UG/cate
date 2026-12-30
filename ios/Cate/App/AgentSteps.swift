@@ -1,7 +1,8 @@
 // The steps of an agent's turn (the tool calls its hooks reported). What still
 // runs always shows, with what it does and for how long; what ended folds into
 // one compact row: how many, which tools. A step opens to the whole command
-// and the end of what came of it. A ghost stands where steps ran before the
+// and the end of what came of it, an edit to the lines it changed; the latest
+// edits show while the rest is folded. A ghost stands where steps ran before the
 // runtime kept them: something happened there, not what.
 
 import SwiftUI
@@ -68,11 +69,16 @@ private struct StepList: View {
                 .buttonStyle(.plain)
                 .accessibilityHint(open ? "Hides the steps" : "Shows the steps")
             }
-            // Folded, what runs and what came last still show.
-            ForEach(open || steps.count == 1 ? steps : steps.filter { $0.running || $0 == steps.last }, id: \.key) { step in
+            // Folded, what runs, the latest edits and what came last still show.
+            ForEach(open || steps.count == 1 ? steps : folded, id: \.key) { step in
                 StepLine(step: step)
             }
         }
+    }
+
+    private var folded: [AgentStep] {
+        let edits = Set(steps.filter { $0.edits != nil }.suffix(3).map(\.key))
+        return steps.filter { $0.running || $0 == steps.last || edits.contains($0.key) }
     }
 
     /// Which tools ran, most used first: "Bash ×5 · Read ×3".
@@ -101,7 +107,7 @@ private struct StepLine: View {
     @State private var open = false
 
     /// What opening it adds.
-    private var more: Bool { step.detail != nil || step.output != nil || (step.subject?.count ?? 0) > 60 }
+    private var more: Bool { step.detail != nil || step.output != nil || step.edits?.contains { !$0.diff.isEmpty } == true || (step.subject?.count ?? 0) > 60 }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -115,6 +121,9 @@ private struct StepLine: View {
                             Text(step.description ?? step.tool)
                                 .foregroundStyle(.theme(\.textPrimary))
                                 .lineLimit(open ? nil : 1)
+                            if let edits = step.edits {
+                                EditCounts(additions: edits.reduce(0) { $0 + $1.additions }, deletions: edits.reduce(0) { $0 + $1.deletions })
+                            }
                             Spacer(minLength: 4)
                             StepTime(step: step)
                         }
@@ -135,11 +144,14 @@ private struct StepLine: View {
             .allowsHitTesting(more)
             .accessibilityElement(children: .combine)
             .accessibilityValue(step.state ?? "")
-            .accessibilityHint(more ? (open ? "Hides the details" : "Shows the command and its output") : "")
+            .accessibilityHint(more ? (open ? "Hides the details" : step.edits != nil ? "Shows the changed lines" : "Shows the command and its output") : "")
             if open {
                 VStack(alignment: .leading, spacing: 8) {
                     if let detail = step.detail { block(detail) }
                     if let output = step.output { block(output) }
+                    ForEach(step.edits ?? [], id: \.self) { edit in
+                        if !edit.diff.isEmpty { EditLines(edit: edit, named: step.edits!.count > 1) }
+                    }
                 }
                 .padding(.leading, 24)
             }
@@ -169,6 +181,66 @@ private struct StepLine: View {
         if name == "question" { return "questionmark.bubble" }
         if name.contains("task") || name.contains("agent") { return "person.2" }
         return "wrench.and.screwdriver"
+    }
+}
+
+private struct EditCounts: View {
+    let additions: Int
+    let deletions: Int
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if additions > 0 { Text("+\(additions)").foregroundStyle(.green) }
+            if deletions > 0 { Text("−\(deletions)").foregroundStyle(.red) }
+        }
+        .font(.caption.monospacedDigit())
+        .fixedSize()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(additions) lines added, \(deletions) lines removed")
+    }
+}
+
+/// The lines an edit changed in one file; long ones scroll sideways.
+private struct EditLines: View {
+    let edit: FileEdit
+    let named: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if named {
+                HStack(spacing: 6) {
+                    Text(edit.path).lineLimit(1).truncationMode(.head)
+                    EditCounts(additions: edit.additions, deletions: edit.deletions)
+                }
+                .font(.caption.monospaced())
+                .foregroundStyle(.theme(\.textSecondary))
+                .padding([.horizontal, .top], 10)
+            }
+            ScrollView(.horizontal) {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(edit.diff.split(separator: "\n", omittingEmptySubsequences: false).enumerated()), id: \.offset) { _, line in
+                        Text(line.isEmpty ? " " : String(line))
+                            .foregroundStyle(line.hasPrefix("@@") ? .theme(\.textMuted) : .theme(\.textPrimary))
+                            .padding(.horizontal, 10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(line.hasPrefix("+") ? Color.green.opacity(0.16) : line.hasPrefix("-") ? Color.red.opacity(0.16) : .clear)
+                    }
+                    if edit.cut == true {
+                        Text("…").foregroundStyle(.theme(\.textMuted)).padding(.horizontal, 10)
+                            .accessibilityLabel("More lines changed")
+                    }
+                }
+                .font(.caption.monospaced())
+                .textSelection(.enabled)
+                .fixedSize(horizontal: true, vertical: false)
+            }
+            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            .padding(.vertical, 8)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.theme(\.surface), in: .rect(cornerRadius: 10))
+        .clipShape(.rect(cornerRadius: 10))
+        .accessibilityIdentifier("edit-lines")
     }
 }
 

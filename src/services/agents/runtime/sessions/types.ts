@@ -37,9 +37,6 @@ export interface AgentSessionStore {
   /** An image a message carries inside the store, by the id `conversation`
    *  gave it. */
   image(context: AgentSessionContext, id: string): Promise<AgentFilePreview | null>
-  /** Identify a session from files held open by this exact CLI process. Never
-   *  choose a session by cwd, recency, or a directory scan. */
-  processSession?(files: string[], homeDir: string): Promise<AgentSessionLocator | null>
   /** Makes a session no process runs work in `to` from now on, through the
    *  CLI's own commands; repeating it changes nothing. For a CLI whose
    *  sessions keep their directory however they are resumed. */

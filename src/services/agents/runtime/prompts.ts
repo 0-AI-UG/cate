@@ -10,7 +10,8 @@
 // someone withdraws it. One the terminal refused untyped waits again and is
 // tried again, also when nothing about the agent changes. One sent `now` does
 // not wait for the turn: it goes before what is queued, and the turn is
-// interrupted as the person would. Memory only: the agents live in this process, so
+// interrupted as the person would; it goes out also when no end of the turn
+// is seen. Memory only: the agents live in this process, so
 // their prompts cannot outlive it.
 
 import { randomUUID } from 'node:crypto'
@@ -24,8 +25,8 @@ export interface AgentPromptsDeps {
   /** Tests: prompt ids, and how soon a refused prompt is tried again. */
   newId?: () => string
   retryMs?: number
-  /** Tests: how long a turn may go on after its question was dismissed. */
-  dismissedMs?: number
+  /** Tests: how long after the interrupt a prompt goes out regardless. */
+  stoppedMs?: number
   /** Tests: how old a turn must be to be interrupted. */
   beganMs?: number
 }
@@ -47,10 +48,11 @@ export interface AgentPrompts {
 }
 
 const RETRY_MS = 1_000
-/** An interrupt at a question can end the question alone (Pi's extensions). */
-const DISMISSED_MS = 1_500
-/** A CLI says that a turn starts before it runs it: Claude takes an interrupt
- *  in between without ever saying that the turn ended. */
+/** An interrupted turn is over by now. If it still seems to run, its end was
+ *  missed: the prompt goes out all the same. */
+const STOPPED_MS = 5_000
+/** A CLI says that a turn starts before it runs it, and may miss an interrupt
+ *  in between. */
 const BEGAN_MS = 1_000
 
 export function createAgentPrompts(deps: AgentPromptsDeps): AgentPrompts {
@@ -96,27 +98,26 @@ export function createAgentPrompts(deps: AgentPromptsDeps): AgentPrompts {
   }
 
   const interruptFor = (panelId: string, promptId: string): void => {
-    const stops = terminals.interruptible(panelId)
-    if (!stops) return
+    if (!terminals.interruptible(panelId)) return
     const young = (beganAt.get(panelId) ?? 0) + (deps.beganMs ?? BEGAN_MS) - Date.now()
     if (young > 0) { later(() => flush(panelId), young); return }
     interruptedFor.set(panelId, promptId)
-    // One that does not stop ends its turn by itself: the prompt goes then.
     void terminals.interrupt(panelId).catch(() => {})
-    // The turn may go on without its question, or ask the next one.
-    if (stops === 'question') {
-      later(() => { if (nextOf(panelId)?.id === promptId) interruptFor(panelId, promptId) }, deps.dismissedMs ?? DISMISSED_MS)
+    const goes = (): void => {
+      const next = nextOf(panelId)
+      if (next?.id === promptId && interruptedFor.get(panelId) === promptId) void deliver(panelId, next, true)
     }
+    later(goes, deps.stoppedMs ?? STOPPED_MS)
   }
 
-  const deliver = async (panelId: string, prompt: AgentPrompt): Promise<void> => {
+  const deliver = async (panelId: string, prompt: AgentPrompt, anyway = false): Promise<void> => {
     const { id, text, attachments } = prompt
     replace(panelId, id, { ...prompt, state: 'sending' })
     // An interrupted CLI may have put a prompt back in its input (one a person
     // typed, or one it had not answered yet): this one goes on its own line
     // after it. A command must stay first.
     const after = interruptedFor.get(panelId) === id && text.trim() !== '' && !text.trimStart().startsWith('/')
-    const result = await terminals.send(panelId, after ? `\n${text}` : text, attachments)
+    const result = await terminals.send(panelId, after ? `\n${text}` : text, attachments, ...(anyway ? [true] : []))
       .catch(() => ({ ok: false as const, error: 'agent-panel-unavailable', typed: undefined }))
     if (!of(panelId).some((other) => other.id === id)) return
     // Taken: gone. Typed with no turn: failed. Refused before it was typed

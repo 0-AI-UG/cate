@@ -29,9 +29,8 @@ describe('resolveAgentState', () => {
     expect(resolveAgentStatus({ present: false, wasPresent: false, active: true })).toBe('notRunning')
   })
 
-  it('a confirmed human permission wait waits; a check keeps running', () => {
-    expect(resolveAgentStatus({ present: true, wasPresent: true, active: true, permission: 'waiting' })).toBe('waitingForInput')
-    expect(resolveAgentStatus({ present: true, wasPresent: true, active: true, permission: 'checking' })).toBe('running')
+  it('one that asks the person waits', () => {
+    expect(resolveAgentStatus({ present: true, wasPresent: true, active: true, asked: true })).toBe('waitingForInput')
   })
 })
 
@@ -57,9 +56,6 @@ const state = (): string => machine.status(PTY)
 const noteAgentPresence = (terminalId: string, present: boolean, processOnly = false): void =>
   machine.notePresence(terminalId, present, processOnly, null)
 const noteAgentHookEvent = (event: AgentHookEvent): void => { machine.noteHookEvent(event) }
-const noteAgentInputSubmitted = (terminalId: string): void => {
-  machine.noteHookEvent({ terminalId, agentId: machine.agentId(terminalId) ?? 'codex', kind: 'input-submit', sessionId: 'session-1', raw: {} })
-}
 const canAgentReceivePrompt = (terminalId: string): boolean => machine.canReceivePrompt(terminalId)
 const forgetAgentTracker = (terminalId: string): void => machine.forget(terminalId)
 
@@ -73,18 +69,6 @@ function hookEvent(
 
 describe('agent activity coordinator (hook FSM + presence edges)', () => {
   beforeEach(setUpCoordinator)
-
-  it('a prompt typed as the turn before ended, named after that turn, still ends with its own turn', () => {
-    noteAgentPresence(PTY, true)
-    noteAgentHookEvent({ ...hookEvent('turn-start'), turnId: 'turn-a' })
-    noteAgentHookEvent({ ...hookEvent('turn-end'), turnId: 'turn-a' })
-    // Claude names the turn that ran when it took the Enter.
-    noteAgentHookEvent({ ...hookEvent('turn-start'), turnId: 'turn-a' })
-    expect(state()).toBe('running')
-    noteAgentHookEvent({ ...hookEvent('turn-end'), turnId: 'turn-b' })
-    expect(state()).toBe('waitingForInput')
-    expect(canAgentReceivePrompt(PTY)).toBe(true)
-  })
 
   it('says what an interrupt would stop: a turn or its question, never a compaction or an agent at its prompt', () => {
     expect(machine.interruptible(PTY)).toBeNull()
@@ -103,20 +87,27 @@ describe('agent activity coordinator (hook FSM + presence edges)', () => {
     expect(machine.interruptible(PTY)).toBeNull()
   })
 
-  it('shows a resumed launch as waiting while lifecycle hooks control prompt delivery', () => {
-    machine.notePresence(PTY, true, true, 'codex')
-    expect(state()).toBe('notRunning')
-    machine.noteResumedSession(PTY, 'codex')
-    expect(state()).toBe('waitingForInput')
-    expect(machine.resumeObserved(PTY)).toBe(true)
-    machine.notePresence(PTY, true, false, 'codex')
-    expect(canAgentReceivePrompt(PTY)).toBe(false)
-    expect(notify).not.toHaveBeenCalled()
-    noteAgentHookEvent(hookEvent('permission-wait', 'codex'))
-    machine.noteResumedSession(PTY, 'codex')
-    expect(state()).toBe('waitingForInput')
-    expect(machine.resumeObserved(PTY)).toBe(false)
-    expect(canAgentReceivePrompt(PTY)).toBe(false)
+  describe('several commands asked for at once', () => {
+    const asks = (agentId: AgentId, name: string, by?: string) => noteAgentHookEvent({
+      ...hookEvent('permission-wait', agentId), permission: name, ask: { request: name }, askId: name, ...(by ? { subagent: { id: by } } : {}),
+    })
+    const shown = () => machine.ask(PTY)?.request ?? null
+    const answered = (agentId: AgentId, name: string) => noteAgentHookEvent({ ...hookEvent('turn-resume', agentId), askId: name })
+    const begin = (agentId: AgentId) => {
+      noteAgentPresence(PTY, true)
+      noteAgentHookEvent(hookEvent('turn-start', agentId))
+    }
+
+    it('are asked in the order they came, until the last one is answered', () => {
+      begin('opencode')
+      for (const name of ['a', 'b', 'c']) asks('opencode', name)
+      for (const name of ['a', 'b', 'c']) {
+        expect([state(), shown()]).toEqual(['waitingForInput', name])
+        answered('opencode', name)
+      }
+      expect([state(), shown()]).toEqual(['running', null])
+    })
+
   })
 
   it('turn-start → running immediately; turn-end → waitingForInput + notification', () => {
@@ -135,38 +126,11 @@ describe('agent activity coordinator (hook FSM + presence edges)', () => {
     )
   })
 
-  it.each([
-    ['automatic', 'running'],
-    ['manual', 'waitingForInput'],
-    ['unknown', 'running'],
-  ] as const)('Codex config=%s gives %s', (approvalMode, expected) => {
-    noteAgentPresence(PTY, true)
-    noteAgentHookEvent(hookEvent('turn-start', 'codex'))
-    noteAgentHookEvent({ ...hookEvent('permission-check', 'codex'), approvalMode })
-    expect(state()).toBe(expected)
-    expect(canAgentReceivePrompt(PTY)).toBe(false)
-    expect(notify).toHaveBeenCalledTimes(expected === 'waitingForInput' ? 1 : 0)
-    if (expected === 'waitingForInput') {
-      expect(notify).toHaveBeenCalledWith(expect.objectContaining({ title: 'Codex needs permission' }))
-    }
-    noteAgentHookEvent(hookEvent('turn-end', 'codex'))
-    expect(state()).toBe('waitingForInput')
-    expect(canAgentReceivePrompt(PTY)).toBe(true)
-  })
-
-  it('a manual approval config only applies to the CLI it was read for', () => {
-    noteAgentPresence(PTY, true)
-    noteAgentHookEvent(hookEvent('turn-start'))
-    noteAgentHookEvent({ ...hookEvent('permission-check'), approvalMode: 'manual' })
-    expect(state()).toBe('running')
-    expect(notify).not.toHaveBeenCalled()
-  })
-
   it('ignores approval and resume events arriving after their turn ended', () => {
     noteAgentPresence(PTY, true)
     noteAgentHookEvent({ ...hookEvent('turn-start', 'codex'), turnId: 'turn-a' })
     noteAgentHookEvent({ ...hookEvent('turn-end', 'codex'), turnId: 'turn-a' })
-    for (const kind of ['permission-check', 'permission-wait', 'turn-resume'] as const) {
+    for (const kind of ['permission-wait', 'turn-resume'] as const) {
       noteAgentHookEvent({ ...hookEvent(kind, 'codex'), turnId: 'turn-a' })
       expect(state()).toBe('waitingForInput')
       expect(canAgentReceivePrompt(PTY)).toBe(true)
@@ -174,18 +138,8 @@ describe('agent activity coordinator (hook FSM + presence edges)', () => {
     expect(notify).toHaveBeenCalledTimes(1)
   })
 
-  it('a permission check cannot overwrite a confirmed human wait', () => {
-    noteAgentPresence(PTY, true)
-    noteAgentHookEvent(hookEvent('turn-start'))
-    noteAgentHookEvent(hookEvent('permission-wait'))
-    noteAgentHookEvent(hookEvent('permission-check'))
-    expect(state()).toBe('waitingForInput')
-    expect(canAgentReceivePrompt(PTY)).toBe(false)
-    expect(notify).toHaveBeenCalledTimes(1)
-  })
-
-  it.each([['codex', false], ['opencode', false], ['claude-code', true], ['pi', true]] as const)('%s: a session report alone puts it at its prompt: %s', (agentId, atPrompt) => {
-    // Codex and OpenCode report a session with the prompt that opened it: a
+  it.each([['codex', true], ['opencode', false], ['claude-code', true], ['pi', true]] as const)('%s: a session report alone puts it at its prompt: %s', (agentId, atPrompt) => {
+    // OpenCode reports a session with the prompt that opened it: a
     // queued prompt typed then would land in that turn.
     let time = 0
     const machine = createAgentStatusMachine(() => {}, () => time)
@@ -201,13 +155,16 @@ describe('agent activity coordinator (hook FSM + presence edges)', () => {
     expect(machine.canReceivePrompt(PTY)).toBe(true)
   })
 
-  it('a deferred session-start cannot idle a permission check that arrived first', () => {
-    noteAgentPresence(PTY, true)
-    noteAgentHookEvent(hookEvent('permission-check', 'codex'))
-    noteAgentHookEvent(hookEvent('session-start', 'codex'))
-    expect(state()).toBe('running')
-    expect(canAgentReceivePrompt(PTY)).toBe(false)
-    expect(notify).not.toHaveBeenCalled()
+  it.each([['codex', true], ['opencode', false], ['claude-code', true], ['pi', true]] as const)('%s: a word from its process alone puts it at its prompt: %s', (agentId, atPrompt) => {
+    // OpenCode's plugin asks for commands while its screen is still to come: a
+    // prompt typed or given then is lost.
+    let time = 0
+    const machine = createAgentStatusMachine(() => {}, () => time)
+    machine.notePresence(PTY, true, false, agentId, !atPrompt, false)
+    expect(machine.canReceivePrompt(PTY)).toBe(atPrompt)
+    time = AGENT_BOOT_MS
+    machine.notePresence(PTY, true, false, agentId, !atPrompt, true)
+    expect(machine.canReceivePrompt(PTY)).toBe(true)
   })
 
   it('ignores a late turn-end from the turn replaced by an in-flight follow-up', () => {
@@ -380,16 +337,6 @@ describe('agent activity coordinator (hook FSM + presence edges)', () => {
     noteAgentHookEvent(hookEvent('permission-wait'))
     expect(state()).toBe('waitingForInput')
     expect(notify).toHaveBeenCalledTimes(2) // a NEW approval is due
-  })
-
-  it('submitting a permission answer resumes immediately, before PostToolUse', () => {
-    noteAgentPresence(PTY, true)
-    noteAgentHookEvent(hookEvent('turn-start', 'codex'))
-    noteAgentHookEvent(hookEvent('permission-wait', 'codex'))
-    expect(state()).toBe('waitingForInput')
-
-    noteAgentInputSubmitted(PTY)
-    expect(state()).toBe('running')
   })
 
   it('Codex PreToolUse keeps the sidebar running for an approved bash command', () => {

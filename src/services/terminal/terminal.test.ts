@@ -670,6 +670,20 @@ describe('terminal service: ending terminals', () => {
     kill() { this.killed = true; setTimeout(() => this.exit(0), 0) }
   }
 
+  it('never signals more than the terminal it ends, whatever process id it has', async () => {
+    const kill = vi.spyOn(process, 'kill').mockReturnValue(true)
+    try {
+      for (const pid of [0, 1]) {
+        const { service } = setup({ spawnPty: (file, args, options) => Object.assign(new FakePty(file, args, options), { pid, kill() {} }) })
+        await service.spawn({ cols: 80, rows: 24 })
+        await service.shutdown()
+      }
+      expect(kill).not.toHaveBeenCalled()
+    } finally {
+      kill.mockRestore()
+    }
+  })
+
   it('tells exit observers once when a terminal is closed', async () => {
     const { service } = setup({ spawnPty: (file, args, options) => new LatePty(file, args, options) })
     const exits: string[] = []

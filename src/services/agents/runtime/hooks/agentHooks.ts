@@ -1,61 +1,57 @@
 // Agent hooks: turns the per-agent declarations in the contract's hooks.ts
 // into a live event stream.
 //
-//   1. Materialize a stable hooks dir (`<data>/agents/hooks/`): the
-//      stdin -> HTTP bridge and per-agent bridge wrappers. Stable on purpose:
-//      the bridge paths are embedded in repo-scoped hook files, where a
-//      per-boot path would rewrite user repos every boot and re-trigger
-//      codex's "modified since last trusted" review. Contents are rewritten
-//      on every boot.
+//   1. Materialize a stable hooks dir (`<data>/agents/hooks/`) with Cate's
+//      code for claude and codex. Its paths are in the env of terminals that
+//      outlive a daemon, and running CLIs watch its files, so a file is only
+//      written when its content changed.
 //   2. Plant the hook env on every PTY: endpoint, per-terminal derived token
 //      and CATE_TERMINAL_ID (the terminal <-> event correlation).
-//   3. Prepare workspace-scoped hook files (claude, codex, opencode, pi)
-//      when a PTY starts, per `agentHookInjection`.
+//   3. Prepare workspace-scoped hook files (opencode, pi) when a PTY starts,
+//      point claude at its module in the hooks dir, and put codex's launcher
+//      there first on PATH, per `agentHookInjection`.
 //   4. Ingest hook posts on a loopback HTTP endpoint, normalize them and emit
 //      AgentHookEvents to subscribers.
+//   5. Hand Cate's prompts, interrupts and answers to the agents whose Cate
+//      code waits for them there (links.ts).
 //
 // Transport: loopback HTTP with a per-terminal bearer token (HMAC-SHA256 of
 // the pty id under a per-boot secret), so a process in one terminal cannot
 // forge events for another. Hook handlers run on the runtime's own host (they
 // are children of its PTYs), so loopback is enough. A unix socket was
-// rejected because the in-process opencode plugin posts with plain `fetch`.
-//
-// Bridge: a tiny wrapper (sh on POSIX, .cmd on win32) running the runtime's
-// own node binary on a runtime-written JS file. Node is not guaranteed on the
-// user's PATH, but the runtime is always a working node on this host.
+// rejected because Cate's code in the CLIs posts with plain `fetch`.
 
 import type { PatchHistory } from '@workspace/repository/runtime'
 import { RpcError } from '@kernel/rpc/contract'
-import { shQuote } from '@runtime/daemon/contract'
+import { PATH_FIRST_ENV, pathKey, prependPath } from '@services/terminal/runtime'
+import { writeFileAtomic } from '@kernel/state/node'
 import { createHmac, randomBytes, timingSafeEqual } from 'crypto'
 import http from 'http'
 import os from 'os'
 import path from 'path'
-import { chmod, mkdir, open, readFile, stat, unlink, writeFile } from 'fs/promises'
-import { processFiles } from '../sessions/processFiles'
+import { chmod, mkdir, readFile, stat, unlink, writeFile } from 'fs/promises'
 import { createAgentChangesStore, type AgentChangeTerminal, type StoredAgentChange, type StoredChangesSnapshot } from '../changes/store'
 import { AGENT_SESSION_STORES, createAgentTitleTracker } from '../sessions'
 import type { AgentSessionStores } from '../sessions/types'
 import type { ConversationLog } from '../sessions/conversationLog'
-import { APPROVAL_CONFIG_READERS, type ApprovalConfigReader } from './approvalConfig'
-import { HOOK_TRUST_READERS, type HookTrustReader } from './hookTrust'
 import { mainCheckoutOf } from './mainCheckout'
+import { createAgentLinks, type AgentCommand } from './links'
 import {
   AGENTS,
-  AGENT_APPROVAL_DETECTION,
   AGENT_DEFS,
   AGENT_HOOK_SPECS,
   CATE_HOOK_MARKER,
   CATE_HOOK_ENDPOINT_ENV,
+  CATE_HOOK_NODE_ENV,
   CATE_HOOK_TOKEN_ENV,
   CATE_TERMINAL_ID_ENV,
   agentHookFolder,
   agentHooksOn,
   agentInUse,
+  isAgentId,
+  runsAnywhere,
   normalizeAgentHookPayload,
-  type AgentApprovalDetection,
   type AgentHookAgentState,
-  type AgentHookTrust,
   type AgentHookConfig,
   type AgentHookEvent,
   type AgentHookSpec,
@@ -64,10 +60,7 @@ import {
   type AgentConversationMessage,
   type AgentId,
   type AgentSessionLocator,
-  type AgentToolCall,
   type AgentToolUse,
-  type HookInjectionContext,
-  toolName,
 } from '../../contract'
 
 /** A tool result goes along whole, also an image it read. */
@@ -114,21 +107,14 @@ export interface AgentHooks {
   /** Inspect a workspace's per-agent hook-file injection state (for the
    *  Settings UI): which agents write repo files, whether each one's config
    *  folder is already in the repo, and whether Cate has
-   *  injected there. Read-only; runs on the host that owns the workspace.
-   *  `approvals` also resolves config-based approval detection, which runs
-   *  the CLI (Codex's app-server): only the Settings UI asks for it. */
-  inspectWorkspace(cwd: string, options?: { approvals?: boolean }): Promise<AgentHookAgentState[]>
+   *  injected there. Read-only; runs on the host that owns the workspace. */
+  inspectWorkspace(cwd: string): Promise<AgentHookAgentState[]>
   /** Whether each agent's repo-local config folder is in a checkout, and its
-   *  CLI on the computer: all readiness needs. Filesystem only, unlike
-   *  inspectWorkspace, whose approvals check can run an agent's CLI. */
+   *  CLI on the computer: all readiness needs. */
   inspectFolders(cwd: string): Promise<AgentFolderState[]>
-  /** Whether Cate's hooks for one agent are installed for a checkout (its
-   *  `injected` in inspectWorkspace), without inspecting the others. */
-  hooksInstalled(cwd: string, agentId: AgentId): Promise<boolean>
-  hookTrust(cwd: string, agentId: AgentId, terminalId: string): Promise<AgentHookTrust>
-  /** Best-effort identity from one exact process's open transcript files.
-   *  Supplies no lifecycle state and never scans for a recent session. */
-  identifyProcessSession(agentId: AgentId, pid: number): Promise<AgentSessionLocator | null>
+  /** Whether one agent finds Cate's hooks from a terminal: in its checkout, or
+   *  wherever it runs when the terminal's environment brings them. */
+  hooksInstalled(cwd: string, agentId: AgentId, terminalId: string): Promise<boolean>
   /** Read the CLI's visible conversation from its own store on this host. */
   readConversation(session: AgentSessionLocator, conversationLog?: ConversationLog): Promise<AgentConversationMessage[] | null>
   /** Readies a session whose process is gone to continue in the checkout
@@ -143,9 +129,12 @@ export interface AgentHooks {
   /** Changes whenever the session's conversation may have (its store files'
    *  times and sizes); null when its store cannot tell. */
   conversationStamp(session: AgentSessionLocator): Promise<string | null>
-  /** Report accepted PTY input on the same ordered stream as lifecycle hooks.
-   *  Only terminals identified by a hook emit events; typed text is never sent. */
-  noteInput(terminalId: string, data: string): void
+  /** Reports what a terminal's agent did and no hook said, as one would. */
+  report(terminalId: string, agentId: AgentId, did: Pick<AgentHookEvent, 'kind' | 'interrupted' | 'error'>): void
+  /** Hands a command to the agent whose Cate code takes them
+   *  (`takes`), with `askId` the answer to that; false when it did not
+   *  come for it. */
+  command(terminalId: string, command: AgentCommand, askId?: string): Promise<boolean>
   /** Release terminal-owned hook state (input correlation, pending title
    *  lookups) when a PTY exits or is killed. */
   forgetTerminal(terminalId: string): void
@@ -157,9 +146,7 @@ export interface AgentHooks {
   /** The ingestion endpoint (boots it if needed) — for tests/diagnostics.
    *  `tokenFor` derives the bearer token a given terminal's posts must carry. */
   endpoint(): Promise<{ url: string; dir: string; tokenFor: (terminalId: string) => string }>
-  /** Close the ingestion endpoint. The stable hooks dir is left in place —
-   *  repo hook files embed its bridge paths, which must survive restarts. */
-  /** Resolves once nothing writes the recorded edits any more. */
+  /** Closes the ingestion endpoint; the hooks dir stays. Resolves once nothing writes the recorded edits any more. */
   dispose(): Promise<void>
 }
 
@@ -176,13 +163,8 @@ export interface AgentHooksDeps {
   panelTitle?: (panelId: string) => string | undefined
   /** `<data>/agents/hooks`: the stable bridge dir. */
   hooksDir: string
-  /** The node binary the bridge wrappers exec. Default: this daemon's own
-   *  (process.execPath). Tests point it at a missing path to exercise the
-   *  wrapper's fail-soft guard. */
+  /** The node that runs codex's bridge. Default: this daemon's own. */
   nodePath?: string
-  /** Poll cadence (ms) of the transcript tail-watch (`unreportedEnd`). Default
-   *  600; tests lower it for speed. */
-  endPollMs?: number
   /** Called on every AUTHENTICATED post for a known agent — including ones
    *  whose payload normalizes to null — with the poster's lineage claim
    *  (`pid`: the bridge's parent / the in-process agent itself; undefined
@@ -202,10 +184,6 @@ export interface AgentHooksDeps {
   titleRetryDelaysMs?: readonly number[]
   /** Agent edits could not be captured or saved. */
   onChangeError?: (error: unknown) => void
-  /** Readers of each config-detected CLI's approval config (tests replace them). */
-  approvalConfigReaders?: Partial<Record<AgentId, ApprovalConfigReader>>
-  /** Readers of each CLI's hook trust (tests replace them). */
-  hookTrustReaders?: Partial<Record<AgentId, HookTrustReader>>
 }
 
 interface HookState {
@@ -214,8 +192,6 @@ interface HookState {
   /** Per-boot secret the per-terminal bearer tokens derive from. */
   secret: string
   server: http.Server
-  /** Per-agent injection context (the bridge wrapper path). */
-  contexts: Map<AgentId, HookInjectionContext>
 }
 
 /** The bearer token a terminal's hook posts must carry: HMAC-SHA256 of the
@@ -262,72 +238,30 @@ async function hooksEnabled(
   )
 }
 
+/** The folders a `PATH`-like variable lists, without Cate's: another Cate's
+ *  terminal may have set it. */
+const withoutFolder = (listed: string | undefined, folder: string): string[] =>
+  (listed ?? '').split(path.delimiter).filter((one) => one && path.basename(one) !== folder)
+
 // A daemon launched from inside a Cate terminal inherits that terminal's
 // agent-hook identity. It is never valid for the daemon's own children: a
 // hooked PTY gets a fresh one from envForPty, and anything else (hook-less
 // shells) must not report as it.
-const INHERITED_HOOK_IDENTITY = new Set([CATE_HOOK_ENDPOINT_ENV, CATE_HOOK_TOKEN_ENV, CATE_TERMINAL_ID_ENV])
-/** Every key=value a spec's ptyEnv plants, hooks on or off. Matched by value so
- *  a user's own setting of the same key (a real CODEX_EXEC_SERVER_URL) survives. */
-const PLANTED_PTY_ENV = new Set(Object.values(AGENT_HOOK_SPECS).flatMap((spec) =>
-  [true, false].flatMap((on) => Object.entries(spec.ptyEnv?.(on) ?? {}).map(([k, v]) => `${k}=${v}`))))
-
+const INHERITED_HOOK_IDENTITY = new Set([CATE_HOOK_ENDPOINT_ENV, CATE_HOOK_TOKEN_ENV, CATE_HOOK_NODE_ENV, CATE_TERMINAL_ID_ENV])
 /** The daemon's env for its children, minus what a parent Cate terminal planted. */
 export function withoutInheritedHookIdentity(env: NodeJS.ProcessEnv): Record<string, string> {
-  return Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] =>
-    entry[1] !== undefined && !INHERITED_HOOK_IDENTITY.has(entry[0]) && !PLANTED_PTY_ENV.has(`${entry[0]}=${entry[1]}`)))
-}
-
-/** Hook runners may pass command strings through Bash even on Windows. Use
- * forward slashes so Bash preserves the wrapper path without converting
- * cmd.exe's /d and /c switches into drive paths. */
-export function bridgeHookCommand(wrapper: string, platform: NodeJS.Platform): string {
-  return platform === 'win32' ? `"${wrapper.replaceAll('\\', '/')}"` : wrapper
-}
-
-/** The generic stdin→HTTP bridge all stdin-JSON CLIs share. The daemon's
- * response body is already encoded for the posting CLI, so forwarding it to
- * stdout uses the CLI's native submit-hook context channel. Always exits 0 —
- * a hook failure must never surface into the user's agent turn. */
-const BRIDGE_JS = `// Generated by the Cate runtime daemon (agent hook injection). Do not edit.
-'use strict'
-const http = require('http')
-const agentId = process.argv[2] || ''
-let data = ''
-process.stdin.setEncoding('utf8')
-process.stdin.on('data', (c) => { data += c })
-process.stdin.on('end', () => {
-  const endpoint = process.env.${CATE_HOOK_ENDPOINT_ENV}
-  const token = process.env.${CATE_HOOK_TOKEN_ENV}
-  if (!endpoint || !token || !agentId) process.exit(0)
-  let payload
-  try { payload = JSON.parse(data) } catch { payload = { raw: data } }
-  // pid: the bridge's PARENT — the agent CLI (or its sh hook-command layer),
-  // never the bridge itself. The daemon walks the ancestry from here to find
-  // the agent process for liveness tracking.
-  const body = JSON.stringify({ agentId, terminalId: process.env.${CATE_TERMINAL_ID_ENV} || null, pid: process.ppid, payload })
-  // Again when Cate was too busy to answer: a lost post would leave the
-  // agent's state wrong. Nobody listening is not waited for.
-  const post = (attempt) => {
-    const req = http.request(endpoint + '/hook', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token, 'content-length': Buffer.byteLength(body) },
-      timeout: 3000,
-    }, (res) => {
-      let output = ''
-      res.setEncoding('utf8')
-      res.on('data', (chunk) => { output += chunk })
-      res.on('end', () => { if (res.statusCode === 200 && output) process.stdout.write(output); process.exit(0) })
-    })
-    req.on('timeout', () => req.destroy(new Error('timeout')))
-    req.on('error', (error) => { if (error.code === 'ECONNREFUSED' || attempt === 3) process.exit(0); else post(attempt + 1) })
-    req.end(body)
+  const own = Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] =>
+    entry[1] !== undefined && !INHERITED_HOOK_IDENTITY.has(entry[0])))
+  for (const { module, launcher } of Object.values(AGENT_HOOK_SPECS)) {
+    for (const [key, code] of [[PATH_FIRST_ENV, launcher], [pathKey(own), launcher], [module?.env, module]] as const) {
+      if (!key || !code || own[key] === undefined) continue
+      const folders = withoutFolder(own[key], code.folder)
+      if (folders.length) own[key] = folders.join(path.delimiter)
+      else delete own[key]
+    }
   }
-  post(1)
-})
-// Hard cap so a wedged pipe can never hold the CLI's hook slot open.
-setTimeout(() => process.exit(0), 10000)
-`
+  return own
+}
 
 export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
   const installed = (agentId: AgentId): boolean => deps.installed?.(agentId) ?? false
@@ -337,30 +271,15 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
   const toolUseListeners = new Set<(terminalId: string, use: AgentToolUse) => void>()
   /** Sessions of agents that run inside a terminal's own, by terminal. */
   const nestedSessions = new Map<string, Set<string>>()
+  /** The agents each terminal's environment brings Cate's code to. */
+  const anywhere = new Map<string, Set<AgentId>>()
   let ready: Promise<HookState> | null = null
   let disposed = false
-  const inputSessions = new Map<string, Pick<AgentHookEvent, 'agentId' | 'sessionId'>>()
   const promptContexts = new Map<string, string | ((agentId: AgentId, sessionId?: string) => Promise<string | null>)>()
-  /** The env each PTY's CLI resolves its config with. */
-  const cliEnvs = new Map<string, NodeJS.ProcessEnv>()
-  const approvalCache = new Map<string, { time: number; value: Promise<AgentApprovalDetection> }>()
-  const hookTrustReads = new Map<string, Promise<AgentHookTrust>>()
-  const hookTrustReader = (agentId: AgentId): HookTrustReader | undefined => (deps.hookTrustReaders ?? HOOK_TRUST_READERS)[agentId]
-  const inspectHookTrust = (agentId: AgentId, cwd: string, env?: NodeJS.ProcessEnv): Promise<AgentHookTrust> => {
-    const reader = hookTrustReader(agentId)
-    if (!reader || disposed || deps.isTrusted?.() === false) return Promise.resolve('unknown')
-    const key = JSON.stringify([agentId, cwd, ...CLI_CONFIG_ENV.map((name) => env?.[name] ?? process.env[name])])
-    const pending = hookTrustReads.get(key)
-    if (pending) return pending
-    const read = reader(cwd, env)
-      .catch((): AgentHookTrust => 'unknown')
-      .finally(() => { hookTrustReads.delete(key) })
-    hookTrustReads.set(key, read)
-    return read
-  }
-  /** Per-terminal delivery chain: an approval config read is asynchronous,
-   *  and neither later hooks nor PTY input may overtake the event awaiting it. */
+  /** Per-terminal delivery chain: whose post an event is takes a look at
+   *  processes, and no later one may overtake it. */
   const deliveries = new Map<string, Promise<void>>()
+  const links = createAgentLinks()
   const deliver = (terminalId: string, work: () => Promise<void>): Promise<void> => {
     const next = (deliveries.get(terminalId) ?? Promise.resolve()).catch(() => {}).then(work)
     deliveries.set(terminalId, next)
@@ -369,32 +288,10 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
     }).catch(() => {})
     return next
   }
-  /** Cached for 30 s per cwd and config-relevant env; Settings refreshes. */
-  const approvalConfig = (agentId: AgentId, cwd: string, env?: NodeJS.ProcessEnv, refresh = false): Promise<AgentApprovalDetection> => {
-    const reader = (deps.approvalConfigReaders ?? APPROVAL_CONFIG_READERS)[agentId]
-    if (!reader) return Promise.resolve(AGENT_APPROVAL_DETECTION[agentId])
-    const key = JSON.stringify([agentId, cwd, ...reader.envKeys.map((k) => env?.[k] ?? process.env[k])])
-    const cached = approvalCache.get(key)
-    if (!refresh && cached && Date.now() - cached.time < 30_000) return cached.value
-    const value = reader.read(cwd, { env })
-      .catch(() => AGENT_APPROVAL_DETECTION[agentId])
-    approvalCache.set(key, { time: Date.now(), value })
-    return value
-  }
-
   const takePromptContext = async (agentId: AgentId, terminalId: string, sessionId?: string): Promise<string> => {
     const source = promptContexts.get(terminalId)
     return (typeof source === 'function' ? await source(agentId, sessionId) : source) ?? ''
   }
-  const encodedPromptContext = async (agentId: AgentId, terminalId: string, sessionId?: string): Promise<string> => {
-    if (AGENT_DEFS[agentId]?.promptContextHook !== 'additional-context') return ''
-    const context = await takePromptContext(agentId, terminalId, sessionId)
-    if (!context) return ''
-    return JSON.stringify({
-      hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: context },
-    })
-  }
-
   const reportUses = (terminalId: string, uses: readonly AgentToolUse[]): void => {
     for (const use of uses) {
       for (const listener of toolUseListeners) {
@@ -405,10 +302,6 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
 
   let titleTracker: ReturnType<typeof createAgentTitleTracker> | null = null
   const emit = (event: AgentHookEvent): void => {
-    if (event.kind === 'session-end') inputSessions.delete(event.terminalId)
-    else if (event.kind !== 'session-title' && event.kind !== 'input-submit' && event.kind !== 'input-cancel') {
-      inputSessions.set(event.terminalId, { agentId: event.agentId, sessionId: event.sessionId })
-    }
     for (const cb of listeners) {
       try { cb(event) } catch { /* a subscriber must not break ingestion */ }
     }
@@ -425,204 +318,6 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
     retryDelaysMs: deps.titleRetryDelaysMs,
     emit,
   })
-
-  // -------------------------------------------------------------------------
-  // Turn ends with no hook: while a turn (or a compaction) is in flight we tail
-  // the transcript of a CLI that may say so there only (`unreportedEnd`) and
-  // synthesize the turn-end its hook API cannot report.
-  // -------------------------------------------------------------------------
-  interface EndWatch {
-    agentId: AgentId
-    sessionId: string | null
-    turnId?: string
-    cwd?: string
-    transcriptPath: string
-    read: NonNullable<AgentHookSpec['unreportedEnd']>
-    /** Transcript size at the start. Only bytes appended after it belong to
-     *  this turn, so an earlier turn's end is never re-detected. */
-    baseline: number
-    /** When it started (epoch ms). */
-    since: number
-  }
-  const endWatches = new Map<string, EndWatch>()
-  let endTimer: ReturnType<typeof setInterval> | null = null
-  const END_TAIL_BYTES = 64 * 1024
-  const CALLS_READ_BYTES = 8 * 1024 * 1024
-
-  const fileSize = async (file: string): Promise<number> => {
-    try { return (await stat(file)).size } catch { return 0 }
-  }
-
-  /** Read at most the last END_TAIL_BYTES of `file`, never before `from`.
-   *  The end is among the last things a CLI writes, so a bounded tail read
-   *  catches it however large the turn's output was. */
-  const readTail = async (file: string, from: number): Promise<string> => {
-    let fh: Awaited<ReturnType<typeof open>>
-    try { fh = await open(file, 'r') } catch { return '' }
-    try {
-      const { size } = await fh.stat()
-      const start = Math.max(from, size - END_TAIL_BYTES, 0)
-      const len = size - start
-      if (len <= 0) return ''
-      const buf = Buffer.allocUnsafe(len)
-      await fh.read(buf, 0, len, start)
-      return buf.toString('utf8')
-    } catch {
-      return ''
-    } finally {
-      try { await fh.close() } catch { /* already gone */ }
-    }
-  }
-
-  const stopEndTimerIfIdle = (): void => {
-    if (endWatches.size === 0 && endTimer) {
-      clearInterval(endTimer)
-      endTimer = null
-    }
-  }
-
-  const scanEndWatches = async (): Promise<void> => {
-    for (const [terminalId, w] of [...endWatches]) {
-      const tail = await readTail(w.transcriptPath, w.baseline)
-      const end = tail ? w.read(tail, w.turnId, w.since) : null
-      if (!end || endWatches.get(terminalId) !== w) continue
-      endWatches.delete(terminalId)
-      const ended: AgentHookEvent = {
-        terminalId,
-        agentId: w.agentId,
-        kind: 'turn-end',
-        sessionId: w.sessionId,
-        turnId: w.turnId,
-        cwd: w.cwd,
-        transcriptPath: w.transcriptPath,
-        ...end,
-        raw: {},
-      }
-      // The turn's spans end with it.
-      changes.ingestHook(terminalId, w.agentId, ended, null)
-      emit(ended)
-    }
-    stopEndTimerIfIdle()
-  }
-
-  const ensureEndTimer = (): void => {
-    if (endTimer || disposed) return
-    endTimer = setInterval(() => { void scanEndWatches() }, deps.endPollMs ?? 600)
-    endTimer.unref?.()
-  }
-
-  /** Arm/disarm the transcript watch off the normalized event stream. A
-   *  turn-start or compaction of a CLI with `unreportedEnd` arms it (baselined at
-   *  the current transcript size); a turn-end, session-end or finished
-   *  compaction disarms it (that was reported through a hook). */
-  const updateEndWatch = async (event: AgentHookEvent, since: number): Promise<void> => {
-    const read = AGENT_HOOK_SPECS[event.agentId]?.unreportedEnd
-    if (!read) return
-    if (event.kind === 'turn-end' || event.kind === 'session-end' || event.compacting === false) {
-      endWatches.delete(event.terminalId)
-      stopEndTimerIfIdle()
-    } else if ((event.kind === 'turn-start' || event.compacting) && event.transcriptPath) {
-      endWatches.set(event.terminalId, {
-        agentId: event.agentId,
-        sessionId: event.sessionId,
-        turnId: event.turnId,
-        cwd: event.cwd,
-        transcriptPath: event.transcriptPath,
-        read,
-        baseline: await fileSize(event.transcriptPath),
-        since,
-      })
-      ensureEndTimer()
-    }
-  }
-
-  /** Commands whose end the CLI's transcript records (`endedCalls`), from
-   *  their start: read on from `offset` until each ended. */
-  interface CallWatch {
-    agentId: AgentId
-    sessionId: string | null
-    calls: Map<string, { name: string; subagentId?: string; returned?: true }>
-    offset: number
-    /** The line being written at the last read. */
-    rest: Buffer
-  }
-  const callWatches = new Map<string, Map<string, CallWatch>>()
-  let callTimer: ReturnType<typeof setTimeout> | null = null
-
-  const readOn = async (file: string, watch: CallWatch): Promise<string> => {
-    let fh: Awaited<ReturnType<typeof open>>
-    try { fh = await open(file, 'r') } catch { return '' }
-    try {
-      const { size } = await fh.stat()
-      const buf = Buffer.allocUnsafe(Math.min(Math.max(0, size - watch.offset), CALLS_READ_BYTES))
-      const { bytesRead } = await fh.read(buf, 0, buf.length, watch.offset)
-      watch.offset += bytesRead
-      const all = Buffer.concat([watch.rest, buf.subarray(0, bytesRead)])
-      const end = all.lastIndexOf(10) + 1
-      watch.rest = all.subarray(end)
-      return all.subarray(0, end).toString('utf8')
-    } catch {
-      return ''
-    } finally {
-      try { await fh.close() } catch { /* already gone */ }
-    }
-  }
-
-  const scanCallWatches = async (): Promise<void> => {
-    callTimer = null
-    for (const [terminalId, files] of [...callWatches]) {
-      for (const [file, watch] of [...files]) {
-        // In the terminal's order: an end must not overtake its start.
-        await deliver(terminalId, async () => {
-          const appended = await readOn(file, watch)
-          if (disposed || callWatches.get(terminalId)?.get(file) !== watch) return
-          for (const use of AGENT_HOOK_SPECS[watch.agentId].endedCalls!(appended)) {
-            const call = use.callId ? watch.calls.get(use.callId) : undefined
-            if (!call) continue
-            watch.calls.delete(use.callId!)
-            reportUses(terminalId, [{ ...use, ...(call.subagentId ? { subagentId: call.subagentId } : {}) }])
-            if (!call.subagentId) {
-              emit({ terminalId, agentId: watch.agentId, kind: 'activity', sessionId: watch.sessionId, tool: { id: use.callId!, name: call.name, done: true }, raw: {} })
-            }
-          }
-          if (watch.calls.size === 0) files.delete(file)
-        }).catch(() => {})
-      }
-      if (files.size === 0 && callWatches.get(terminalId) === files) callWatches.delete(terminalId)
-    }
-    ensureCallTimer()
-  }
-
-  const ensureCallTimer = (): void => {
-    if (callTimer || disposed || callWatches.size === 0) return
-    callTimer = setTimeout(() => { void scanCallWatches() }, deps.endPollMs ?? 600)
-    callTimer.unref?.()
-  }
-
-  const watchCalls = async (terminalId: string, agentId: AgentId, payload: Record<string, unknown>, uses: readonly AgentToolUse[]): Promise<void> => {
-    if (!AGENT_HOOK_SPECS[agentId].endedCalls) return
-    const file = typeof payload.transcript_path === 'string' ? payload.transcript_path : null
-    if (!file) return
-    for (const use of uses) {
-      if (!use.callId || !use.name || toolName(use.name) !== 'Bash') continue
-      const files = callWatches.get(terminalId) ?? new Map<string, CallWatch>()
-      let watch = files.get(file)
-      if (use.phase === 'start') {
-        if (!watch) {
-          watch = { agentId, sessionId: typeof payload.session_id === 'string' ? payload.session_id : null, calls: new Map(), offset: await fileSize(file), rest: Buffer.alloc(0) }
-          files.set(file, watch)
-          callWatches.set(terminalId, files)
-        }
-        // One that returned and has no record by now gets none.
-        for (const [id, call] of watch.calls) if (call.returned) watch.calls.delete(id)
-        watch.calls.set(use.callId, { name: use.name, ...(use.subagentId ? { subagentId: use.subagentId } : {}) })
-      } else {
-        const call = watch?.calls.get(use.callId)
-        if (call) call.returned = true
-      }
-    }
-    ensureCallTimer()
-  }
 
   /** Constant-time check of the presented bearer against the terminal's
    *  derived token. Length equality is checked first (timingSafeEqual throws
@@ -653,10 +348,31 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
             pid?: unknown
             payload?: unknown
             sessionId?: unknown
+            askId?: unknown
+            hello?: unknown
+          }
+          if (req.url === '/commands') {
+            const { agentId, terminalId, pid } = body
+            if (typeof terminalId !== 'string' || !isAgentId(agentId) || !AGENT_HOOK_SPECS[agentId].takes
+              || !tokenMatches(req.headers.authorization, secret, terminalId)) {
+              res.statusCode = 401; res.end(); return
+            }
+            // Its first word: an agent inside the terminal's own gets nothing.
+            if (body.hello === true) {
+              res.statusCode = await deps.onPost?.({ terminalId, agentId, pid: typeof pid === 'number' ? pid : undefined, starts: true }) === false ? 403 : 204
+              res.end()
+              return
+            }
+            const gone = new AbortController()
+            res.on('close', () => { gone.abort() })
+            const next = await links.next(terminalId, typeof body.askId === 'string' ? body.askId : undefined, gone.signal)
+            res.statusCode = next === 'over' ? 409 : next ? 200 : 204
+            if (next && next !== 'over') res.setHeader('content-type', 'application/json')
+            res.end(next && next !== 'over' ? JSON.stringify(next) : undefined)
+            return
           }
           if (req.url === '/prompt-context') {
-            const hook = AGENTS.find((agent) => agent.id === body.agentId)?.promptContextHook
-            if (hook !== 'endpoint' || typeof body.terminalId !== 'string'
+            if (!isAgentId(body.agentId) || typeof body.terminalId !== 'string'
               || !tokenMatches(req.headers.authorization, secret, body.terminalId)) {
               res.statusCode = 401; res.end(); return
             }
@@ -686,8 +402,6 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
             const event = normalizeAgentHookPayload(body.agentId, body.terminalId, body.payload as Record<string, unknown>)
             const agentId = body.agentId
             const terminalId = body.terminalId
-            const since = Date.now()
-            let output = ''
             await deliver(terminalId, async () => {
               if (disposed) return
               let nested = false
@@ -705,12 +419,6 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
                     starts: event?.kind === 'session-start',
                   }) === false
                 } catch { /* presence tracking must never fail the hook */ }
-              }
-              // An ambiguous permission-check of a CLI whose approvals are
-              // told apart by config carries that config's mode.
-              if (event?.kind === 'permission-check' && AGENT_APPROVAL_DETECTION[event.agentId].source === 'config') {
-                event.approvalMode = event.cwd && path.isAbsolute(event.cwd)
-                  ? (await approvalConfig(event.agentId, event.cwd, cliEnvs.get(terminalId))).mode : 'unknown'
               }
               if (disposed) return
               const spec = AGENT_HOOK_SPECS[agentId as AgentId]
@@ -733,28 +441,13 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
               // By then the store has what the last turn's calls did.
               if (event?.sessionId && (event.kind === 'turn-start' || event.kind === 'session-end')) toolProgress.delete(event.sessionId)
               if (spec) {
-                const uses = spec.toolUses(body.payload as Record<string, unknown>)
-                await watchCalls(terminalId, agentId as AgentId, body.payload as Record<string, unknown>, uses)
-                reportUses(terminalId, uses)
+                reportUses(terminalId, spec.toolUses(body.payload as Record<string, unknown>))
               }
               if (event) {
+                if (event.askId && event.kind !== 'permission-wait') links.settled(terminalId, event.askId)
                 emit(event)
-                // Boundaries (including an identity first reported on submit)
-                // are resolved before selecting and consuming the exact payload.
-                // A turn the CLI started itself carries nobody's prompt.
-                if (event.kind === 'turn-start' && !event.automatic) output = await encodedPromptContext(agentId as AgentId, terminalId, event.sessionId ?? undefined)
-                // Awaited (a cheap local stat) so the watch is armed by the time
-                // the bridge's post resolves — no window where the interrupt
-                // marker could land before the baseline is taken.
-                await updateEndWatch(event, since)
               }
             })
-            if (output) {
-              res.statusCode = 200
-              res.setHeader('content-type', 'text/plain; charset=utf-8')
-              res.end(output)
-              return
-            }
           }
           res.statusCode = 204
           res.end()
@@ -766,14 +459,9 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
     })
   }
 
-  /** One-time (lazy) setup: hooks dir + bridge + wrappers + endpoint.
-   *  Lazy so a daemon that never spawns a terminal binds no port. The dir is
-   *  a STABLE per-user location (not a per-boot mkdtemp): its bridge paths
-   *  are embedded in repo-scoped hook files, and codex keys its persisted
-   *  hook trust on them — a churning path would rewrite user repos and
-   *  re-prompt "modified since last trusted" on every restart. Contents are
-   *  still (re)written on every boot; a partially-built dir left by a failed
-   *  setup is harmless and overwritten by the retry. */
+  /** One-time setup, lazy so a daemon that never spawns a terminal binds no
+   *  port. A partially built dir left by a failed one is overwritten by the
+   *  retry. */
   const ensureReady = (): Promise<HookState> => {
     if (ready) return ready
     ready = buildState(deps.hooksDir)
@@ -787,39 +475,15 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
   const buildState = async (dir: string): Promise<HookState> => {
     await mkdir(dir, { recursive: true })
 
-    const bridgeJs = path.join(dir, 'cate-hook-bridge.js')
-    await writeFile(bridgeJs, BRIDGE_JS)
-
     const secret = randomBytes(32).toString('hex')
-    const contexts = new Map<AgentId, HookInjectionContext>()
-    const nodePath = deps.nodePath ?? process.execPath
 
-    for (const agent of AGENTS) {
-      // Per-agent bridge wrapper: hook configs get ONE command path with no
-      // args (codex runs the command string directly), so the agent id rides
-      // as a baked-in argv of the wrapper. sh script on POSIX, .cmd on win32.
-      // NOTE: the wrapper CONTENT embeds this daemon's node (process.execPath)
-      // and is rewritten every boot — two daemons sharing this dir (dev build
-      // + packaged app) flip-flop it between their node paths. Benign: both
-      // are working node binaries, and codex's hook trust keys on the wrapper
-      // PATH (via hooks.json), which never changes.
-      //
-      // The exec is GUARDED on the binary still being there. That path lives
-      // in a provisioned runtime install, and an install can be replaced under
-      // a running daemon; without the guard, sh reports "cannot execute: No
-      // such file or directory" straight into the user's agent transcript. A
-      // hook that cannot run must degrade to a silent no-op, like BRIDGE_JS's
-      // always-exit-0 contract.
-      const wrapper = path.join(dir, `cate-hook-bridge-${agent.id}${process.platform === 'win32' ? '.cmd' : ''}`)
-      if (process.platform === 'win32') {
-        await writeFile(wrapper, `@echo off\r\nif not exist "${nodePath}" exit /b 0\r\n"${nodePath}" "${bridgeJs}" "${agent.id}" %*\r\n`)
-      } else {
-        const q = shQuote(nodePath)
-        await writeFile(wrapper, `#!/bin/sh\n[ -x ${q} ] || exit 0\nexec ${q} ${shQuote(bridgeJs)} ${shQuote(agent.id)} "$@"\n`)
-        await chmod(wrapper, 0o755)
+    for (const { module, launcher } of Object.values(AGENT_HOOK_SPECS)) {
+      for (const [relPath, content] of Object.entries({ ...module?.files, ...launcher?.files })) {
+        // A running CLI loads a file anew when it is written.
+        const file = path.join(dir, (module ?? launcher)!.folder, relPath)
+        if (await readFile(file, 'utf-8').catch(() => null) !== content) await writeFileAtomic(file, content)
+        if (launcher) await chmod(file, 0o755)
       }
-
-      contexts.set(agent.id, { bridgeCommand: bridgeHookCommand(wrapper, process.platform) })
     }
 
     const server = http.createServer((req, res) => handleRequest(req, res, secret))
@@ -828,7 +492,7 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
       server.listen(0, '127.0.0.1', () => resolve((server.address() as { port: number }).port))
     })
     server.unref()
-    return { dir, url: `http://127.0.0.1:${port}`, secret, server, contexts }
+    return { dir, url: `http://127.0.0.1:${port}`, secret, server }
   }
 
   /** A repo hook file carrying Cate's marker. */
@@ -843,32 +507,13 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
   }
 
   return {
-    noteInput(terminalId, data) {
-      if (disposed) return
-      // The PTY write and hook ingestion run on this host. A busy client
-      // therefore receives permission-wait before its corresponding input,
-      // even when both events are still queued for delivery.
-      const submit = data.includes('\r')
-      // Esc and Ctrl-C alone, as a terminal or the kitty keyboard protocol
-      // sends them.
-      const cancel = data === '\x1b' || data === '\x03' || data === '\x1b[27u' || data === '\x1b[99;5u'
-      const report = (): void => {
-        const session = inputSessions.get(terminalId)
-        if (!session || disposed) return
-        if (submit || cancel) emit({ terminalId, ...session, kind: submit ? 'input-submit' : 'input-cancel', raw: {} })
-      }
-      // Config inspection can be asynchronous; input must not overtake the
-      // permission event that prompted the user's response.
-      if (deliveries.has(terminalId)) void deliver(terminalId, async () => report()).catch(() => {})
-      else report()
-    },
+    command: (terminalId, command, askId) => links.give(terminalId, command, askId),
     forgetTerminal(terminalId) {
+      links.forget(terminalId)
+      anywhere.delete(terminalId)
       titleTracker?.forget(terminalId)
-      inputSessions.delete(terminalId)
       promptContexts.delete(terminalId)
-      cliEnvs.delete(terminalId)
       nestedSessions.delete(terminalId)
-      callWatches.delete(terminalId)
     },
     setPromptContext(terminalId, context) {
       if (context) promptContexts.set(terminalId, context)
@@ -884,9 +529,6 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
     readChanges: (cwd, knownRevision) => changes.readChanges(cwd, knownRevision),
     async envForPty(ptyId, env, config, cwd, baseCwd, launchedAgentId) {
       if (disposed) return env
-      cliEnvs.set(ptyId, Object.fromEntries(
-        CLI_CONFIG_ENV.filter((key) => env[key] !== undefined).map((key) => [key, env[key]]),
-      ))
       let state: HookState
       try {
         state = await ensureReady()
@@ -898,8 +540,20 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
       out[CATE_HOOK_TOKEN_ENV] = hookTokenForTerminal(state.secret, ptyId)
       out[CATE_TERMINAL_ID_ENV] = ptyId
       for (const agent of AGENTS) {
-        const extra = AGENT_HOOK_SPECS[agent.id].ptyEnv?.(await hooksEnabled(agent.id, installed(agent.id), config, cwd, baseCwd, launchedAgentId))
-        for (const [key, value] of Object.entries(extra ?? {})) out[key] ??= value
+        const { module, launcher } = AGENT_HOOK_SPECS[agent.id]
+        if (!agentHooksOn(config, agent.id)) continue
+        if (launcher) {
+          const folder = path.join(state.dir, launcher.folder)
+          Object.assign(out, prependPath(out, folder))
+          // A shell's own startup files may put another folder before it.
+          out[PATH_FIRST_ENV] = [folder, ...withoutFolder(out[PATH_FIRST_ENV], launcher.folder)].join(path.delimiter)
+          out[CATE_HOOK_NODE_ENV] = deps.nodePath ?? process.execPath
+          anywhere.set(ptyId, (anywhere.get(ptyId) ?? new Set()).add(agent.id))
+        }
+        if (!module) continue
+        const folders = [...withoutFolder(out[module.env], module.folder), path.join(state.dir, module.folder)]
+        anywhere.set(ptyId, (anywhere.get(ptyId) ?? new Set()).add(agent.id))
+        out[module.env] = folders.join(path.delimiter)
       }
       return out
     },
@@ -925,8 +579,9 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
       for (const agent of AGENTS) {
         const spec = AGENT_HOOK_SPECS[agent.id]
         if (!spec.projectFiles) continue
-        const targets = (mainCheckout && spec.readsMainCheckout ? [cwd, mainCheckout] : [cwd])
-          .flatMap((dir) => spec.projectFiles!.map((pf) => ({ pf, filePath: path.join(dir, pf.relPath) })))
+        // What Cate writes no more it takes out of both.
+        const targets = spec.projectFiles.flatMap((pf) =>
+          (mainCheckout && !pf.build ? [cwd, mainCheckout] : [cwd]).map((dir) => ({ pf, filePath: path.join(dir, pf.relPath) })))
         // 'off': reclaim anything we previously injected, then move on.
         if (!agentHooksOn(config, agent.id)) {
           for (const { pf, filePath } of targets) {
@@ -944,7 +599,6 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
           continue
         }
         if (!await hooksEnabled(agent.id, installed(agent.id), config, cwd, autoBaseCwd, launchedAgentId)) continue
-        const ctx = state.contexts.get(agent.id)!
         for (const { pf, filePath } of targets) {
           let existing: string | null = null
           try {
@@ -952,7 +606,9 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
           } catch { /* absent */ }
           let wrote = false
           try {
-            const next = pf.build(existing, ctx)
+            const next = pf.build ? pf.build(existing) : null
+            const own = existing !== null && !pf.build ? pf.strip?.(existing) : null
+            if (own && 'content' in own) await writeFile(filePath, own.content)
             if (next !== null) {
               await mkdir(path.dirname(filePath), { recursive: true })
               // An agent's own config file in the repo, in its format: not Cate state.
@@ -962,15 +618,10 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
           } catch { /* best-effort — never block the terminal spawn */ }
           // Keep OUR file out of git status; a purely-user file we left alone
           // is not ours to hide.
-          if (wrote || existing?.includes(CATE_HOOK_MARKER)) excludeRels.push(pf.relPath)
+          if (pf.build && (wrote || existing?.includes(CATE_HOOK_MARKER))) excludeRels.push(pf.relPath)
         }
       }
       if (excludeRels.length > 0) await ensureGitExcluded(cwd, excludeRels)
-    },
-
-    async identifyProcessSession(agentId, pid) {
-      const identify = sessionStores[agentId]?.processSession
-      return identify ? identify(await processFiles(pid), homeDir).catch(() => null) : null
     },
 
     async relocateSession(agentId, sessionId, to, env) {
@@ -1018,8 +669,7 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
       return session.leafId === undefined ? stamps.join('|') : `${session.leafId ?? 'root'}|${stamps.join('|')}`
     },
 
-    async inspectWorkspace(cwd, options = {}) {
-      if (options.approvals) approvalCache.clear()
+    async inspectWorkspace(cwd) {
       const repoLocal = isRepoLocalCwd(cwd, homeDir)
       const states: AgentHookAgentState[] = []
       for (const agent of AGENTS) {
@@ -1029,14 +679,11 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
         // path — same policy as prepareWorkspace).
         if (repoLocal) {
           folderPresent = await dirExists(path.join(cwd, agentHookFolder(agent.id)))
-          injected = await injectedIn(agent.id, cwd)
+          const { module, launcher } = AGENT_HOOK_SPECS[agent.id]
+          const code = module ?? launcher
+          injected = code ? await dirExists(path.join(deps.hooksDir, code.folder)) : await injectedIn(agent.id, cwd)
         }
-        const approval = AGENT_APPROVAL_DETECTION[agent.id]
-        states.push({
-          agentId: agent.id, displayName: agent.displayName, folderPresent, injected,
-          ...(hookTrustReader(agent.id) && injected && options.approvals ? { hookTrust: await inspectHookTrust(agent.id, cwd) } : {}),
-          approvalDetection: approval.source === 'config' && repoLocal && options.approvals ? await approvalConfig(agent.id, cwd, undefined, true) : approval,
-        })
+        states.push({ agentId: agent.id, displayName: agent.displayName, folderPresent, injected })
       }
       return states
     },
@@ -1048,13 +695,15 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
       }))
     },
 
-    async hooksInstalled(cwd, agentId) {
+    async hooksInstalled(cwd, agentId, terminalId) {
+      if (runsAnywhere(agentId)) return anywhere.get(terminalId)?.has(agentId) === true
       return isRepoLocalCwd(cwd, homeDir) && await injectedIn(agentId, cwd)
     },
 
-    async hookTrust(cwd, agentId, terminalId) {
-      const env = cliEnvs.get(terminalId)
-      return env && isRepoLocalCwd(cwd, homeDir) ? inspectHookTrust(agentId, cwd, env) : 'unknown'
+    report(terminalId, agentId, did) {
+      const event: AgentHookEvent = { terminalId, agentId, sessionId: null, ...did, raw: {} }
+      if (did.kind === 'turn-end') changes.ingestHook(terminalId, agentId, event, null)
+      emit(event)
     },
 
     subscribe(onEvent) {
@@ -1081,21 +730,9 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
       titleTracker?.dispose()
       titleTracker = null
       listeners.clear()
-      inputSessions.clear()
-      cliEnvs.clear()
-      approvalCache.clear()
-      hookTrustReads.clear()
-      endWatches.clear()
-      callWatches.clear()
-      if (callTimer) clearTimeout(callTimer)
-      if (endTimer) {
-        clearInterval(endTimer)
-        endTimer = null
-      }
       const pending = ready
       ready = null
-      // The stable hooks dir is deliberately NOT removed: repo hook files
-      // embed its bridge paths, which must stay valid across restarts.
+      // The hooks dir stays: terminals that outlive this daemon use it.
       if (pending) {
         void pending.then((state) => { state.server.close() }).catch(() => {})
       }

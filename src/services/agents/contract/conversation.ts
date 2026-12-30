@@ -1,3 +1,4 @@
+import type { AgentAsk } from './ask'
 import type { AgentId } from './registry'
 import type { AgentActivity, AgentBackgroundWork, AgentStatus } from './session'
 
@@ -35,8 +36,20 @@ export interface AgentSubagent {
 export interface AgentFilePreview {
   /** Its media type (`image/png`, `text/markdown`). */
   type: string
-  /** Base64: an image whole, the start of a text. */
+  /** Base64: an image (whole unless a smaller one was asked for), the start of a text. */
   data: string
+}
+
+/** What an edit tool's call changed in one file, as the call says it. */
+export interface AgentFileEdit {
+  /** Relative to the checkout when it is in it. */
+  path: string
+  additions: number
+  deletions: number
+  /** Its lines, each after `+`, `-` or a space; `@@` begins another place. */
+  diff: string
+  /** `diff` is only its start; the counts are of all of it. */
+  cut?: true
 }
 
 /** A tool call of the agent, from its start on, as its hooks reported it
@@ -58,8 +71,10 @@ export interface AgentStep {
   description?: string
   /** All of what it was asked (a script, a task) when that is more. */
   detail?: string
-  /** The end of what it returned. */
+  /** The end of what it returned; not for an edit that was made. */
   output?: string
+  /** What an edit tool changed, by file; absent when it failed. */
+  edits?: AgentFileEdit[]
   /** The file it made or looked at that a chat previews: an absolute path, as
    *  in a message's `files`. */
   file?: string
@@ -109,6 +124,9 @@ export interface AgentConversation {
   status: AgentStatus | null
   /** What it does beyond that; absent while it only thinks or idles. */
   activity?: AgentActivity | null
+  /** What it asks and a client can answer (`agents.answer`); absent when it
+   *  asks nothing or only its terminal can. */
+  ask?: AgentAsk
   canReceivePrompt: boolean
   /** How many earlier messages were left out (`AgentConversationPart`): the
    *  index of `messages[0]`. Absent when none were. */
@@ -143,6 +161,7 @@ export interface AgentConversationChange {
   generation?: number
   status?: AgentStatus | null
   activity?: AgentActivity | null
+  ask?: AgentAsk | null
   canReceivePrompt?: boolean
   from?: number
   append?: string
@@ -175,6 +194,7 @@ export function diffAgentConversation(before: AgentConversation, after: AgentCon
   if (before.generation !== after.generation) change.generation = after.generation
   if (before.status !== after.status) change.status = after.status
   if (JSON.stringify(before.activity ?? null) !== JSON.stringify(after.activity ?? null)) change.activity = after.activity ?? null
+  if (JSON.stringify(before.ask) !== JSON.stringify(after.ask)) change.ask = after.ask ?? null
   if (before.canReceivePrompt !== after.canReceivePrompt) change.canReceivePrompt = after.canReceivePrompt
   const from = firstChange(before.messages, after.messages, sameMessage)
   if (from !== null) {
@@ -200,11 +220,13 @@ export function applyAgentConversationChange(conversation: AgentConversation, ch
   const subagents = change.subagents ?? conversation.subagents
   const background = change.background ?? conversation.background
   const activity = change.activity !== undefined ? change.activity : conversation.activity
+  const ask = change.ask !== undefined ? change.ask : conversation.ask
   const grown = change.from !== undefined && change.append !== undefined ? conversation.messages[change.from] : undefined
   return {
     generation: change.generation ?? conversation.generation,
     status: change.status !== undefined ? change.status : conversation.status,
     ...(activity ? { activity } : {}),
+    ...(ask ? { ask } : {}),
     canReceivePrompt: change.canReceivePrompt ?? conversation.canReceivePrompt,
     ...(conversation.start ? { start: conversation.start } : {}),
     messages: change.from !== undefined

@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { readFile, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { AGENT_SETUP_ADAPTERS, setupAuthentication } from './adapters'
-import { createAgentSetup, type AgentSetupService } from './service'
+import { createAgentSetup } from './service'
+import { createAgentSetupOperations } from './operations'
 import { createSetupFixture } from './setupFixture'
 import { AGENTS, AGENT_DEFS, type AgentId, type AgentAvailability } from '../../contract'
 
@@ -15,9 +16,6 @@ async function fixture() {
   disposals.push(() => { f.setup.dispose() })
   return f
 }
-
-/** What clients see of an operation. */
-const operationOf = async (setup: AgentSetupService, id: string) => (await setup.inspect()).operations.find((op) => op.id === id)
 
 describe('agent setup', () => {
   it('requires Pi 1.4 and preserves an explicit upgrade instruction', async () => {
@@ -34,7 +32,7 @@ describe('agent setup', () => {
   it('asks the CLIs once for all workspaces, and tells each what holds in its own folder', async () => {
     const { deps, probe, setup } = await fixture()
     probe.mockImplementation(async (_command, args) => ({ code: 0, stdout: args[0] === '--version' ? '1.4.0' : '{"loggedIn":true}' }))
-    const second = createAgentSetup({ ...deps, agentsDir: path.join(deps.root, 'second'), hooksReady: async () => true })
+    const second = createAgentSetup({ ...deps, workspaceId: 'second', agentsDir: path.join(deps.root, 'second'), hooksReady: async () => true })
     disposals.push(() => second.dispose())
     const codex = (snapshot: Awaited<ReturnType<typeof setup.inspect>>) => snapshot.agents.find((agent) => agent.agentId === 'codex')!
     const first = codex(await setup.inspect())
@@ -51,34 +49,33 @@ describe('agent setup', () => {
       () => setup.inspect(),
       () => setup.begin({ agentId: 'codex', action: 'login' }),
     ]) await expect(call()).rejects.toThrow('untrusted')
-    expect(() => setup.cancel('op')).toThrow('untrusted')
     expect(probe).not.toHaveBeenCalled()
     expect(deps.start.terminals.create).not.toHaveBeenCalled()
   })
   it.each(AGENTS)('$id launches its native login, deduplicates it, and refreshes status after exit', async ({ id }) => {
-    const { setup, deps, launch, exits, probe } = await fixture()
+    const { setup, setups, deps, launch, exits, probe } = await fixture()
     const op = await setup.begin({ agentId: id, action: 'login' })
     expect(await launch.get('agents.setup')!({ operationId: op.id }, { cwd: deps.root, panelId: op.panelId! })).toEqual({ command: { executable: AGENT_DEFS[id].command, args: id === 'pi' ? ['--extension', expect.stringMatching(/setup[/\\].+\.js$/)] : loginCommands[id] } })
     expect((await setup.begin({ agentId: id, action: 'login' })).id).toBe(op.id)
     expect(deps.start.terminals.create).toHaveBeenCalledTimes(1)
     probe.mockImplementation(async (_command, args) => ({ code: 0, stdout: args[0] === '--version' ? '1.4.0' : '{"loggedIn":true,"email":"signed-in@example.test"}' }))
     for (const exit of exits) exit('pty', 0)
-    expect((await operationOf(setup, op.id))?.status).toBe('completed')
+    expect(setups.get(op.id)?.status).toBe('completed')
     const info = (await setup.inspect()).agents.find((a) => a.agentId === id)!
     expect(info.authentication.status).toBe(id === 'pi' ? 'unknown' : 'signed-in')
   })
   it.each(AGENTS)('$id handles failed login, retry, cancellation and late exit', async ({ id }) => {
-    const { setup, deps, exits, launch } = await fixture()
+    const { setup, setups, deps, exits, launch } = await fixture()
     deps.terminal.kill = vi.fn()
     const failed = await setup.begin({ agentId: id, action: 'login' })
     for (const exit of exits) exit('pty', 1)
-    expect((await operationOf(setup, failed.id))?.status).toBe('failed')
+    expect(setups.get(failed.id)?.status).toBe('failed')
     const retry = await setup.begin({ agentId: id, action: 'login' })
     expect(retry.id).not.toBe(failed.id)
-    setup.cancel(retry.id)
+    setups.cancel(retry.id)
     expect(deps.terminal.kill).toHaveBeenCalledWith('pty')
     for (const exit of exits) exit('pty', 0)
-    expect((await operationOf(setup, retry.id))?.status).toBe('cancelled')
+    expect(setups.get(retry.id)?.status).toBe('cancelled')
     await expect(launch.get('agents.setup')!({ operationId: retry.id }, { cwd: deps.root, panelId: null })).rejects.toThrow('no longer active')
   })
   it.each(AGENTS)('$id refuses native login when missing and reports terminal startup failures safely', async ({ id }) => {
@@ -94,13 +91,34 @@ describe('agent setup', () => {
     expect((await setup.begin({ agentId: id, action: 'login' })).status).toBe('running')
   })
   it.each(AGENTS)('$id fails a login the closing workspace interrupted and allows retry', async ({ id }) => {
-    const { setup, deps } = await fixture()
+    const { setup, setups, deps } = await fixture()
     const op = await setup.begin({ agentId: id, action: 'login' })
     // begin persists the operation before creating its terminal.
     setup.dispose()
     const restored = createAgentSetup(deps); disposals.push(() => restored.dispose())
-    expect((await operationOf(restored, op.id))).toMatchObject({ status: 'failed', message: expect.stringContaining('closed before this finished') })
+    expect(setups.get(op.id)).toMatchObject({ status: 'failed', message: expect.stringContaining('closed before this finished') })
     expect((await restored.begin({ agentId: id, action: 'login' })).id).not.toBe(op.id)
+  })
+  it('sets a CLI up once at a time for the whole computer, and cancels it whichever workspace runs it', async () => {
+    const { setup, setups, deps } = await fixture()
+    deps.terminal.kill = vi.fn()
+    const second = createAgentSetup({ ...deps, workspaceId: 'second', agentsDir: path.join(deps.root, 'second'), terminal: { ...deps.terminal, kill: vi.fn() } })
+    disposals.push(() => second.dispose())
+    const [one, other] = await Promise.all([setup, second].map((service) => service.begin({ agentId: 'codex', action: 'install' })))
+    expect(other.id).toBe(one.id)
+    expect(deps.start.terminals.create).toHaveBeenCalledTimes(1)
+    expect(setups.list()).toMatchObject([{ workspaceId: 'first', panelId: 'setup-panel', status: 'running' }])
+    setups.cancel(one.id)
+    expect(deps.terminal.kill).toHaveBeenCalledWith('pty')
+    expect(setups.get(one.id)?.status).toBe('cancelled')
+    expect((await second.begin({ agentId: 'codex', action: 'install' })).workspaceId).toBe('second')
+  })
+  it('fails what still ran when Cate was cut off', async () => {
+    const { setup, root } = await fixture()
+    const op = await setup.begin({ agentId: 'codex', action: 'login' })
+    const restarted = createAgentSetupOperations({ file: path.join(root, 'setup.json'), onFinished() {} })
+    disposals.push(() => restarted.dispose())
+    expect(restarted.get(op.id)).toMatchObject({ status: 'failed', message: expect.stringContaining('stopped before this finished') })
   })
   it('declares native login/install/download for every harness for every supported CLI', () => {
     expect(Object.keys(AGENT_SETUP_ADAPTERS)).toHaveLength(4)
@@ -123,13 +141,13 @@ describe('agent setup', () => {
     expect(info.authentication.status).toBe('signed-out')
   })
   it('runs native setup in a terminal and keeps its outcome when the workspace opens again', async () => {
-    const { setup, exits, deps } = await fixture()
+    const { setup, setups, exits, deps } = await fixture()
     const op = await setup.begin({ agentId: 'codex', action: 'login' })
     expect(op.panelId).toBe('setup-panel'); expect(op.status).toBe('running')
     for (const exit of exits) exit('pty', 0)
-    expect((await operationOf(setup, op.id))?.status).toBe('completed')
+    expect(setups.get(op.id)?.status).toBe('completed')
     setup.dispose(); const restored = createAgentSetup(deps); disposals.push(() => restored.dispose())
-    expect((await operationOf(restored, op.id))?.status).toBe('completed')
+    expect(setups.get(op.id)?.status).toBe('completed')
   })
 })
 
@@ -164,16 +182,19 @@ describe('authoritative agent availability', () => {
     } finally { offFirst(); offSecond() }
   })
 
-  it('publishes setup changes and native operation completion without client polling', async () => {
+  it('offers a CLI in every workspace once a setup in one of them ended, without client polling', async () => {
     const f = await fixture()
+    const second = createAgentSetup({ ...f.deps, workspaceId: 'second', agentsDir: path.join(f.root, 'second'), hooksReady: async () => true })
+    disposals.push(() => second.dispose())
     let latest: AgentAvailability | undefined
-    const off = f.setup.watch((state) => { latest = state })
+    const off = second.watch((state) => { latest = state })
+    const codex = () => latest?.types.find((type) => type.agentId === 'codex')?.ready
     try {
-      await f.setup.inspect()
-      const op = await f.setup.begin({ agentId: 'codex', action: 'login' })
-      await vi.waitFor(() => expect(latest?.snapshot?.operations).toContainEqual(expect.objectContaining({ id: op.id, status: 'running' })))
+      await vi.waitFor(() => expect(codex()).toBe(false))
+      await f.setup.begin({ agentId: 'codex', action: 'login' })
+      f.probe.mockImplementation(async (_command, args) => ({ code: 0, stdout: args[0] === '--version' ? '1.4.0' : 'Logged in using ChatGPT' }))
       for (const exit of f.exits) exit('pty', 0)
-      await vi.waitFor(() => expect(latest?.snapshot?.operations).toContainEqual(expect.objectContaining({ id: op.id, status: 'completed' })))
+      await vi.waitFor(() => expect(codex()).toBe(true))
     } finally { off() }
   })
 })

@@ -30,6 +30,26 @@ let stop = () => {}
 afterEach(() => stop())
 
 describe('agent panel states', () => {
+  it('goes on once the runtime takes it again after refusing it: threads must not stay as they were', async () => {
+    const { runtime, streams } = fakeRuntime()
+    let end = () => {}
+    const first = fakeStream<PanelsEvent>()
+    runtime.agents.panels
+      .mockReturnValueOnce({ ...first.sub, done: new Promise<unknown>((resolve) => { end = () => resolve(undefined) }) })
+      .mockImplementationOnce(() => ({ ...fakeStream<PanelsEvent>().sub, done: Promise.reject(new Error('not open yet')) }))
+    stop = setWorkspaceResolver((id) => (id === 'ws' ? (runtime as never) : null))
+    const handle = acquireAgentPanels('ws')
+    first.emit({ kind: 'snapshot', rev: 0, snapshot: { p1: state() } })
+    end()
+    await vi.waitFor(() => expect(runtime.agents.panels).toHaveBeenCalledTimes(2))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    notifyProxiesChanged()
+    expect(runtime.agents.panels).toHaveBeenCalledTimes(3)
+    streams[0].emit({ kind: 'snapshot', rev: 0, snapshot: { p1: state({ status: 'waitingForInput' }) } })
+    expect(handle.getSnapshot().p1?.status).toBe('waitingForInput')
+    handle.release()
+  })
+
   it('shares one subscription per workspace and closes it on the last release', () => {
     const { runtime, streams } = fakeRuntime()
     stop = setWorkspaceResolver((id) => (id === 'ws' ? (runtime as never) : null))

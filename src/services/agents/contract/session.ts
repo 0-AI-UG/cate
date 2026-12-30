@@ -61,8 +61,6 @@ export interface PanelAgentState {
   present: boolean
   /** At its normal prompt: not busy, not parked on an approval or question. */
   canReceivePrompt: boolean
-  /** The restored session was identified before its first lifecycle hook. */
-  resumeObserved?: true
   session: AgentSession | null
   /** When relation context last went with one of its prompts (epoch ms). */
   contextSentAt?: number
@@ -75,8 +73,6 @@ export interface PanelAgentState {
   /** The agent runs outside the checkout its terminal opened in, where Cate
    *  installs its hooks, so its status does not reach Cate. */
   hooksOutside?: true
-  /** The agent's CLI has not approved Cate's hooks. */
-  hooksNeedApproval?: true
   /** No hook came from it and its CLI does not say whether it runs Cate's
    *  hooks: it may be showing a question of its own. */
   hooksUnconfirmed?: true
@@ -102,7 +98,7 @@ export function agentPhase(state: PanelAgentState | undefined): AgentPhase | nul
   if (state.present && agentHooksIssue(state)) return 'unknown'
   if (state.status === 'running') return 'running'
   if (state.status === 'waitingForInput') {
-    if (!state.canReceivePrompt && !state.resumeObserved) return 'blocked'
+    if (!state.canReceivePrompt) return 'blocked'
     return state.background?.length ? 'running' : 'attention'
   }
   if (state.status === 'finished') return 'finished'
@@ -110,19 +106,17 @@ export function agentPhase(state: PanelAgentState | undefined): AgentPhase | nul
 }
 
 /** Why a present agent's status does not reach Cate: its hooks are off, it
- *  runs outside the workspace's checkout, its hooks are installed but not
- *  yet approved in the agent, or the agent does not say. Null when none. */
-export type AgentHooksIssue = 'off' | 'outside' | 'needsApproval' | 'unconfirmed'
+ *  runs outside the workspace's checkout, or nothing came from it. Null when none. */
+export type AgentHooksIssue = 'off' | 'outside' | 'unconfirmed'
 
 export function agentHooksIssue(state: PanelAgentState | undefined): AgentHooksIssue | null {
-  return state?.hooksOutside ? 'outside' : state?.hooksMissing ? 'off' : state?.hooksNeedApproval ? 'needsApproval' : state?.hooksUnconfirmed ? 'unconfirmed' : null
+  return state?.hooksOutside ? 'outside' : state?.hooksMissing ? 'off' : state?.hooksUnconfirmed ? 'unconfirmed' : null
 }
 
 /** A hooks issue in a few words, as every client labels it. */
 export const AGENT_HOOKS_LABELS: Record<AgentHooksIssue, string> = {
   off: 'Cate integration off',
   outside: 'Outside the workspace',
-  needsApproval: 'Cate integration needs approval',
   unconfirmed: 'Cate integration not confirmed',
 }
 
@@ -131,8 +125,7 @@ export function agentHooksIssueText(issue: AgentHooksIssue, agentName: string): 
   switch (issue) {
     case 'off': return `${agentName} runs without Cate integration, so its status and connected panels do not reach Cate.`
     case 'outside': return `${agentName} runs outside the workspace, where Cate's integration is not installed, so its status and connected panels do not reach Cate.`
-    case 'needsApproval': return `${agentName} has not approved Cate integration yet.`
-    case 'unconfirmed': return `${agentName} has not confirmed Cate integration yet. It may be asking something in its terminal.`
+    case 'unconfirmed': return `${agentName} has not confirmed Cate integration yet. It may be asking something in its terminal, or need an update.`
   }
 }
 
@@ -167,10 +160,8 @@ export function agentAttentionNotification(options: {
 export type TerminalActivity = { type: 'idle' } | { type: 'running'; processName: string }
 
 /** The agent CLI open in a terminal. An agent is open from launch, before its
- *  first prompt: either its hooks proved it (claude at launch),
- *  or the foreground program is its
- *  command (codex and opencode fire no hook until the first
- *  prompt). */
+ *  first prompt: either it reported (all but opencode do at launch), or
+ *  the foreground program is its command. */
 export function openTerminalAgent(
   activity: TerminalActivity,
   hookAgentId: AgentId | null,

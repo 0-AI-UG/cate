@@ -6,25 +6,23 @@
 // comm. That tied detection to process-tree topology, which breaks the moment
 // anything detaches the agent from the pty's tree (tmux/screen panes hang off
 // the multiplexer's server, setsid/nohup daemonize, …). Hooks don't care about
-// topology: every hook post is made BY the agent (in-process plugins) or by a
-// direct descendant of it (the stdin bridge), so the post itself proves the
-// agent exists — and carries a pid that leads to it.
+// topology: every hook post is made BY the agent (in-process plugins) or for
+// it (codex's bridge), so the post itself proves the agent exists — and
+// carries a pid that leads to it.
 //
 // Mechanism:
 //   - notePost(terminalId, agentId, pid) — on every authenticated hook post.
-//     Walks UP the process-table snapshot from the posted pid (the bridge's
-//     parent, or the in-process agent itself) to the nearest ancestor whose
-//     comm matches the posting agent's process names, and registers that pid.
-//     The walk must run while the post is in flight: the bridge holds the
-//     chain alive until it gets its response (agentHooks awaits notePost
-//     before responding).
+//     Finds the process whose comm matches the posting agent's names: the
+//     posted pid's own, else the nearest below it, else the nearest above
+//     it, and registers that pid. The walk must run while the post is in flight (agentHooks awaits
+//     notePost before responding).
 //   - presenceFor(terminalId, tree) — pure lookup against the scan tick's
 //     existing snapshot: registered pid still present with the SAME comm
 //     (guards pid reuse) → present. Gone → deregister; that falling edge is
 //     what resolves 'finished' and clears the resume stamp downstream.
 //
 // There is deliberately NO other presence source: an agent whose hooks never
-// speak (codex before its trust prompt, a CLI launched before injection) is
+// speak (codex started by its full path, a CLI launched before injection) is
 // simply not present — no indicator, no notifications, same as any untracked
 // process. Electron-free; shared by the local and remote daemons.
 // =============================================================================
@@ -48,8 +46,7 @@ export interface AgentPresence {
 export interface AgentPresenceTracker {
   /** Ingest one authenticated hook post's lineage claim. Resolves (and
    *  re-resolves after an agent relaunch) the registered agent pid for the
-   *  terminal. Await it before answering the post — the bridge's ancestry
-   *  chain is only guaranteed alive while the post is in flight.
+   *  terminal. Await it before answering the post.
    *  Resolves false when the post came from another agent that runs inside
    *  the registered one (a CLI it called in a command). `session`: the
    *  post's, looked at once; `starts`: it just started. */
@@ -86,6 +83,8 @@ interface Registration {
   /** comm at registration time — presenceFor requires it unchanged, so a
    *  recycled pid can't impersonate the agent. */
   comm: string
+  /** What started it, when that posts for it (an npm install's node). */
+  root?: number
   /** The sessions its posts and those of agents inside it named. */
   own: Set<string>
   nested: Set<string>
@@ -126,31 +125,40 @@ export function createAgentPresenceTracker(deps: AgentPresenceDeps): AgentPresen
 
       const tree = await deps.snapshot()
       const parent = parentMap(tree)
-      const visited = new Set<number>()
-      // Inclusive walk: an in-process plugin posts the agent's own pid; the
-      // bridge posts its parent (possibly with sh/npm layers above it).
-      for (let p: number | undefined = pid; p !== undefined && !visited.has(p); p = parent.get(p)) {
-        visited.add(p)
-        const comm = tree.nameByPid.get(p)
-        if (comm && def.matchProcess(comm.toLowerCase())) {
-          if (existing && p !== existing.pid) {
-            const above = new Set<number>()
-            for (let up = parent.get(p); up !== undefined && !above.has(up); up = parent.get(up)) above.add(up)
-            if (above.has(existing.pid)) {
-              if (key) existing.nested.add(key)
-              return false
-            }
-          }
-          const registration = p === existing?.pid ? existing : { agentId, pid: p, comm, own: new Set<string>(), nested: new Set<string>() }
-          if (key) {
-            registration.own.add(key)
-            registration.nested.delete(key)
-          }
-          registrations.set(terminalId, registration)
-          return true
-        }
+      const isAgent = (p: number): boolean => def.matchProcess((tree.nameByPid.get(p) ?? '').toLowerCase())
+      // The pid is the agent's own, as a rule; else the nearest one it started
+      // (an npm install's node), else the nearest one above it.
+      let found: number | undefined
+      const below = [pid]
+      for (let at = 0; found === undefined && at < below.length; at++) {
+        if (isAgent(below[at])) found = below[at]
+        else below.push(...(tree.childrenByPid.get(below[at]) ?? []).filter((child) => !below.includes(child)))
       }
-      // No matching ancestor (matcher miss, or the chain died before the
+      const root = found !== undefined && found !== pid ? { root: pid } : {}
+      const visited = new Set<number>()
+      for (let p: number | undefined = pid; p !== undefined && !visited.has(p) && found === undefined; p = parent.get(p)) {
+        visited.add(p)
+        if (isAgent(p)) found = p
+      }
+      if (found !== undefined) {
+        const p = found, comm = tree.nameByPid.get(p)!
+        if (existing && p !== existing.pid) {
+          const above = new Set<number>()
+          for (let up = parent.get(p); up !== undefined && !above.has(up); up = parent.get(up)) above.add(up)
+          if (above.has(existing.pid) || (existing.root !== undefined && above.has(existing.root))) {
+            if (key) existing.nested.add(key)
+            return false
+          }
+        }
+        const registration = p === existing?.pid ? existing : { agentId, pid: p, comm, ...root, own: new Set<string>(), nested: new Set<string>() }
+        if (key) {
+          registration.own.add(key)
+          registration.nested.delete(key)
+        }
+        registrations.set(terminalId, registration)
+        return true
+      }
+      // No matching process (matcher miss, or the chain died before the
       // snapshot): leave nothing registered — a wrong pid (a shell, a tmux
       // server) would never fall, which is worse than reading absent.
       return true

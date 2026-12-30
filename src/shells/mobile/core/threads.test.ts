@@ -72,7 +72,7 @@ describe('mobile threads', () => {
     cleanup = t.stop
     t.panels.emit({ kind: 'snapshot', rev: 0, snapshot: {
       a: agent('a', { status: 'notRunning', hooksMissing: true }),
-      b: agent('b', { status: 'notRunning', hooksNeedApproval: true }),
+      b: agent('b', { status: 'notRunning', hooksUnconfirmed: true }),
     } })
     await tick()
     expect(t.snapshot().threads).toEqual([])

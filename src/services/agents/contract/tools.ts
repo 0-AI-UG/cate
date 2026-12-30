@@ -85,6 +85,8 @@ export function toolOutput(output: string | undefined): string | undefined {
 export function toolRequest(name: string | null, input: unknown): string | undefined {
   const command = fieldOf(input, COMMAND_FIELDS)?.trim()
   const patched = command ? [...command.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm)].map((file) => file[1].trim()) : []
+  const { changes } = (input ?? {}) as { changes?: unknown }
+  if (Array.isArray(changes)) patched.push(...changes.flatMap((change: { path?: unknown } | null) => typeof change?.path === 'string' ? [change.path] : []))
   if (patched.length) return `Edit ${patched.join(', ')}`
   if (command) return command
   return name?.trim() ? [toolName(name), toolSubject(input)].filter(Boolean).join(' ') : undefined

@@ -33,7 +33,8 @@ function notify(entry: Entry): void {
 
 function connect(workspaceId: string, entry: Entry): void {
   const runtime = tryWorkspaceFor(workspaceId)
-  if (runtime === entry.runtime && (entry.mirror || !runtime)) return
+  // Refused while the connection came back: it would show nothing new again.
+  if (runtime === entry.runtime && (entry.mirror || !runtime)) { entry.mirror?.reopen(); return }
   entry.mirror?.dispose()
   entry.mirror = null
   entry.runtime = runtime

@@ -1,5 +1,6 @@
 // The `agentClis` capability: the agent CLIs of the machine and the accounts
-// they are signed in to. One set per computer, whatever workspace is open.
+// they are signed in to, with their installs and sign-ins (which a workspace
+// starts, `agents.setupBegin`). One set per computer, whatever workspace is open.
 
 import { channelStream, defineCapability, method } from '@kernel/rpc/contract'
 import type { AgentClisState } from './setup'
@@ -12,9 +13,11 @@ export const agentClisCapability = defineCapability('agentClis', {
     usageLimits: method<{ refresh?: boolean }, UsageLimitsReport>({ timeoutMs: 45_000 }),
     /** Refetches the model rate table ahead of its daily refresh. */
     refreshUsageRates: method<void, UsagePricing>({ timeoutMs: 20_000 }),
+    /** Ends a running install or sign-in, in whichever workspace it runs. */
+    setupCancel: method<{ operationId: string }, { ok: true }>({ mutates: true }),
   },
   streams: {
-    /** Which CLIs are installed and who is signed in. Checked again while
+    /** Which CLIs are installed, who is signed in, and what is being set up. Checked again while
      *  anyone watches. */
     state: channelStream<void, AgentClisState, AgentClisState>(),
   },

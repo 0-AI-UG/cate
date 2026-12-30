@@ -77,6 +77,7 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent as cl
           onOutput: (observer) => add(outputs, observer),
           onExit: (observer) => add(exits, observer),
           onActivity: (observer) => add(activity, observer),
+          onProgramStatus: () => () => {},
           write: (id, data) => {
             pty?.write(data)
             for (const observer of inputs) observer(id, data)

@@ -14,13 +14,11 @@ interface NativeQueue {
   takes: 'all' | 'one'
   /** A prompt typed while the model writes: the CLI cuts the reply and goes
    *  on with the prompt, goes on after the reply within the turn, or ends the
-   *  turn and takes it without saying that a turn started. */
+   *  turn and takes it in another that only its transcript reports. */
   whileWriting: 'cuts the reply' | 'goes on' | 'ends the turn'
   /** The submit hook runs for a prompt taken into a turn, so its context
    *  (relations, attachments) reaches the model. */
   submitHook: boolean
-  /** A prompt taken into a turn is in the conversation Cate reads. */
-  inConversation: boolean
   /** A prompt that waits when the person interrupts: sent at once, put back
    *  in the input, or left in the conversation without an answer. */
   onInterrupt: 'sent' | 'back in the input' | 'unanswered'
@@ -34,19 +32,19 @@ interface NativeQueue {
 
 const NATIVE_QUEUE: Record<AgentId, NativeQueue> = {
   'claude-code': {
-    takes: 'all', whileWriting: 'ends the turn', submitHook: true, inConversation: false,
+    takes: 'all', whileWriting: 'ends the turn', submitHook: true,
     onInterrupt: 'sent', atPermission: 'waits', compact: 'after the turn',
   },
   codex: {
-    takes: 'all', whileWriting: 'cuts the reply', submitHook: true, inConversation: true,
+    takes: 'all', whileWriting: 'cuts the reply', submitHook: true,
     onInterrupt: 'back in the input', atPermission: 'allows the command', compact: 'refused',
   },
   opencode: {
-    takes: 'all', whileWriting: 'goes on', submitHook: true, inConversation: true,
+    takes: 'all', whileWriting: 'goes on', submitHook: true,
     onInterrupt: 'unanswered', atPermission: 'allows the command', compact: 'cuts the turn short',
   },
   pi: {
-    takes: 'one', whileWriting: 'goes on', submitHook: false, inConversation: true,
+    takes: 'one', whileWriting: 'goes on', submitHook: false,
     onInterrupt: 'back in the input', atPermission: 'allows the command', compact: 'stops the turn',
   },
 }
@@ -98,7 +96,7 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('a prompt typed while 
       expect(body).toContain('CATE_Q1 ä \\"quoted\\" 日本\\nsecond line')
       expect(body.indexOf('released 1'), 'after the result of the command').toBeLessThan(body.indexOf('CATE_Q1'))
       expect(session.story().filter((entry) => entry === 'turn-end'), 'one turn').toHaveLength(1)
-      expect(await userMessages(session)).toEqual([START, ...(native.inConversation ? ['CATE_Q1 ä "quoted" 日本\nsecond line'] : [])])
+      expect(await userMessages(session)).toEqual([START, 'CATE_Q1 ä "quoted" 日本\nsecond line'])
     }))
 
     live(`with others that wait, goes in order and once, ${native.takes === 'all' ? 'all together' : 'one per request'}`, () => withQueue(agentId, { reply: commandFirst }, async (session) => {
@@ -157,9 +155,8 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('a prompt typed while 
         await session.until('wrote again', () => session.screen().includes('second-reply'))
         const ended = session.story().filter((entry) => entry.startsWith('turn-end'))
         if (native.whileWriting === 'ends the turn') {
-          // Its hooks say it is over while it answers the prompt.
-          expect(session.story().slice(-2)).toEqual(['turn-end', 'model(Q1)'])
-          expect(session.canReceivePrompt()).toBe(true)
+          await session.until('said that it works', () => !session.canReceivePrompt())
+          expect(ended, 'the first turn').toHaveLength(1)
         } else {
           expect(ended, 'the same turn').toEqual([])
           expect(session.canReceivePrompt()).toBe(false)

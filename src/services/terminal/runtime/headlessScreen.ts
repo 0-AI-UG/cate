@@ -9,6 +9,7 @@ import { Terminal } from '@xterm/headless'
 import { SerializeAddon } from '@xterm/addon-serialize'
 import type { ReadResult, TerminalLink, TerminalLinksParams } from '../contract'
 import { rowLinks } from './links'
+import { PROGRAM_STATUS_OSC } from './programStatus'
 
 // The serializer says that a program takes the mouse, not how it wants it
 // told; a view that attaches would report in a form the program cannot read.
@@ -39,9 +40,11 @@ export class HeadlessScreen {
   private disposed = false
   private cursor = true
 
-  constructor(cols: number, rows: number, scrollback: number) {
+  /** `onProgramStatus`: the payload of each status report (programStatus.ts). */
+  constructor(cols: number, rows: number, scrollback: number, onProgramStatus?: (payload: string) => void) {
     this.term = new Terminal({ cols, rows, scrollback, allowProposedApi: true })
     this.term.loadAddon(this.serializer as never)
+    this.term.parser.registerOscHandler(PROGRAM_STATUS_OSC, (payload) => { onProgramStatus?.(payload); return true })
     // xterm tells every mode but this one. Returning false leaves the
     // sequence to xterm.
     for (const final of ['h', 'l']) {

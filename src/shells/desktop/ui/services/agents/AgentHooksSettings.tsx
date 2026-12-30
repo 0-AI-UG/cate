@@ -1,23 +1,18 @@
 // Cate integration (the hooks Cate installs for agent CLIs), shared by the
 // unified Agents settings.
-// Native approval policy is inspected, never changed here.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useWorkspace } from '../../kernel/rpc'
 import { Toggle } from '../../kernel/interaction'
 import { machineSettingsFor, setMachineSetting, useMachineSetting } from '../../kernel/settings'
 import {
-  AGENTS, AGENT_DEFS, AGENT_APPROVAL_DETECTION, agentHooksOn,
-  type AgentApprovalDetection, type AgentDef, type AgentHookAgentState, type AgentHookConfig, type AgentId,
+  AGENTS, AGENT_DEFS, agentHooksOn,
+  type AgentDef, type AgentHookAgentState, type AgentHookConfig, type AgentId,
 } from '@services/agents/contract'
-
-const APPROVAL_LABELS = { automatic: 'Automatic', manual: 'Manual', unknown: 'Unknown' } as const
 
 export interface AgentHookRow {
   agent: AgentDef
   folderPresent: boolean
   injected: boolean
-  hookTrust?: AgentHookAgentState['hookTrust']
-  approvalDetection: AgentApprovalDetection
 }
 export interface AgentHookController {
   available: boolean
@@ -31,12 +26,10 @@ export interface AgentHookController {
 }
 function agentHookRows(live: readonly AgentHookAgentState[]): AgentHookRow[] {
   const byId = new Map(live.map((state) => [state.agentId, state]))
-  return AGENTS.map((agent) => ({ agent, folderPresent: byId.get(agent.id)?.folderPresent ?? false, injected: byId.get(agent.id)?.injected ?? false, hookTrust: byId.get(agent.id)?.hookTrust, approvalDetection: byId.get(agent.id)?.approvalDetection ?? AGENT_APPROVAL_DETECTION[agent.id] }))
+  return AGENTS.map((agent) => ({ agent, folderPresent: byId.get(agent.id)?.folderPresent ?? false, injected: byId.get(agent.id)?.injected ?? false }))
 }
 function agentHookStatus(row: AgentHookRow, config: AgentHookConfig): string {
   if (!agentHooksOn(config, row.agent.id)) return 'Off for new terminals'
-  if (row.injected && row.hookTrust === 'approval-required') return 'Cate integration needs approval'
-  if (row.injected && row.hookTrust === 'unknown') return 'Cate integration installed; approval could not be checked'
   return row.injected ? 'Cate integration installed' : 'Installs when a terminal opens'
 }
 function withHooks(config: AgentHookConfig, agentId: AgentId, on: boolean): AgentHookConfig {
@@ -113,11 +106,10 @@ export function AgentSetupRow({ label, children, action }: { label: string; chil
 
 /** The look of every action in an expanded agent's rows. */
 export function AgentHookControl({ agentId, name, controller, onChanged }: { agentId: AgentId; name: string; controller: AgentHookController; onChanged?(): void }) {
-  const row = controller.states[agentId] ?? { agent: AGENT_DEFS[agentId], folderPresent: false, injected: false, approvalDetection: AGENT_APPROVAL_DETECTION[agentId] }
+  const row = controller.states[agentId] ?? { agent: AGENT_DEFS[agentId], folderPresent: false, injected: false }
   const on = agentHooksOn(controller.config, agentId)
   const status = controller.loading ? 'Checking Cate integration' : agentHookStatus(row, controller.config)
-  const installed = on && row.injected && !controller.loading && (!row.hookTrust || row.hookTrust === 'trusted')
-  const needsApproval = on && row.injected && row.hookTrust === 'approval-required' && !controller.loading
+  const installed = on && row.injected && !controller.loading
   return (
     <div data-agent-hook-id={agentId}>
       <AgentSetupRow
@@ -128,17 +120,10 @@ export function AgentHookControl({ agentId, name, controller, onChanged }: { age
         }
       >
         <span aria-label={`${name} Cate integration status`} title={status} className="inline-flex items-center gap-1.5">
-          <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: needsApproval ? 'var(--activity-orange)' : installed ? 'var(--git-added)' : 'currentColor', opacity: needsApproval || installed ? 1 : 0.4 }} />
+          <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: installed ? 'var(--git-added)' : 'currentColor', opacity: installed ? 1 : 0.4 }} />
           <span className="truncate">{status}</span>
         </span>
       </AgentSetupRow>
-      {needsApproval && <p role="status" className="pb-2 text-[11px] text-muted">In the Codex terminal, open <code>/hooks</code> and approve Cate integration, then send a message.</p>}
-      {row.hookTrust === 'unknown' && on && <p className="pb-2 text-[11px] text-muted">Open <code>/hooks</code> in Codex to check whether Cate integration needs approval.</p>}
-      {row.approvalDetection.source === 'config' && !controller.loading && (
-        <div title={row.approvalDetection.detail}>
-          <AgentSetupRow label="Approvals">{APPROVAL_LABELS[row.approvalDetection.mode]}</AgentSetupRow>
-        </div>
-      )}
     </div>
   )
 }

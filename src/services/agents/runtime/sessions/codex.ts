@@ -90,31 +90,6 @@ async function locateRollout({ session, homeDir }: AgentSessionContext): Promise
     ?? await findRollout(path.join(codexHome, 'archived_sessions'), suffix)
 }
 
-/** Codex defers SessionStart until submit, including after /resume. Its
- * open rollout is an exact process binding. Multiple root rollouts are
- * ambiguous; subagent rollouts never identify the interactive session. */
-async function processSession(files: string[], homeDir: string): Promise<AgentSessionContext['session'] | null> {
-  const root = path.join(homeDir, '.codex', 'sessions') + path.sep
-  const sessions = new Map<string, AgentSessionContext['session']>()
-  for (const file of new Set(files)) {
-    if (!file.startsWith(root) || !path.basename(file).startsWith('rollout-') || !file.endsWith('.jsonl')) continue
-    const handle = await open(file, 'r').catch(() => null)
-    if (!handle) continue
-    try {
-      const buffer = Buffer.alloc(64 * 1024)
-      const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0)
-      const header = buffer.subarray(0, bytesRead).toString('utf8').split('\n')[0]
-      const record = object(JSON.parse(header))
-      const meta = object(record?.payload)
-      if (record?.type !== 'session_meta' || meta?.source !== 'cli' || typeof meta.id !== 'string'
-        || !SAFE_SESSION_ID.test(meta.id) || typeof meta.cwd !== 'string' || !file.endsWith(`-${meta.id}.jsonl`)) continue
-      sessions.set(meta.id, { agentId: 'codex', sessionId: meta.id, cwd: meta.cwd, transcriptPath: file })
-    } catch { /* A partial header is retried at the next activity scan. */ }
-    finally { await handle.close() }
-  }
-  return sessions.size === 1 ? [...sessions.values()][0] : null
-}
-
 function itemText(content: unknown): string {
   if (!Array.isArray(content)) return ''
   return content.flatMap((part) => {
@@ -391,4 +366,4 @@ const codexUsage: AgentUsage = {
   },
 }
 
-export const codexSessionStore: AgentSessionStore = { title, conversation, files, subagents, subagentSession, image, processSession, usage: codexUsage }
+export const codexSessionStore: AgentSessionStore = { title, conversation, files, subagents, subagentSession, image, usage: codexUsage }

@@ -25,7 +25,7 @@ const noSkills: PromptSkills = { automatic: () => [], mark: () => '', reference:
 
 describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent relation context', () => {
   for (const agentId of selected) {
-    test.skipIf(!AGENT_DEFS[agentId].promptContextHook)(`${agentId}: context modes, edits and reset reach the model through native hooks`, { timeout: 180_000 }, async () => {
+    test(`${agentId}: context modes, edits and reset reach the model through native hooks`, { timeout: 180_000 }, async () => {
       const directory = await realpath(await mkdtemp(path.join(process.platform === 'darwin' ? '/tmp' : tmpdir(), `cate-context-${agentId}-`)))
       const cwd = path.join(directory, 'repo')
       const terminalId = `context-${randomUUID()}`
@@ -128,11 +128,10 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent relat
   }
 })
 
-/** One prompt to each CLI's own cheap model, leaving no session behind. */
-const SKILL_RUNS: Record<AgentId, (prompt: string, cwd: string, directory: string, env: Record<string, string>) => string[]> = {
+/** One prompt to each CLI's own cheap model, leaving no session behind. Not
+ *  Codex: Cate only follows its interactive CLI, not `codex exec`. */
+const SKILL_RUNS: Partial<Record<AgentId, (prompt: string, cwd: string, directory: string, env: Record<string, string>) => string[]>> = {
   'claude-code': (prompt) => ['-p', prompt, '--model', 'haiku', '--no-session-persistence', '--setting-sources', 'project,local', '--allowedTools', 'Read'],
-  codex: (prompt, cwd) => ['exec', '--ephemeral', '--skip-git-repo-check', '--dangerously-bypass-hook-trust', '-s', 'read-only', '-m', 'gpt-6-luna',
-    '-c', 'model_reasoning_effort="low"', '-c', `projects={${JSON.stringify(cwd)}={trust_level="trusted"}}`, prompt],
   opencode: (prompt, _cwd, directory, env) => {
     // Its free models need no sign-in, so its data stays in the fixture.
     for (const [key, dir] of [['XDG_CONFIG_HOME', 'config'], ['XDG_DATA_HOME', 'data'], ['XDG_STATE_HOME', 'state']]) env[key] = path.join(directory, dir)
@@ -143,7 +142,7 @@ const SKILL_RUNS: Record<AgentId, (prompt: string, cwd: string, directory: strin
 
 describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1' || process.env.CATE_LIVE_MODELS !== '1')('a skill on the canvas', () => {
   for (const agentId of selected) {
-    test.skipIf(!AGENT_DEFS[agentId].promptContextHook)(`${agentId}: opens the SKILL.md it is pointed at and follows it`, { timeout: 180_000 }, async () => {
+    test.skipIf(!SKILL_RUNS[agentId])(`${agentId}: opens the SKILL.md it is pointed at and follows it`, { timeout: 180_000 }, async () => {
       const directory = await realpath(await mkdtemp(path.join(process.platform === 'darwin' ? '/tmp' : tmpdir(), `cate-skill-${agentId}-`)))
       const cwd = path.join(directory, 'repo')
       const terminal: PanelRecord = { id: `skill-${randomUUID()}`, type: 'terminal', title: 'Agent', fields: {} }
@@ -181,7 +180,7 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1' || process.env.CATE_LIV
         await runLiveCli('git', ['init', '-q'], { cwd, env })
         await hooks.prepareWorkspace(cwd, {}, undefined, agentId)
         const terminalEnv = await hooks.envForPty(terminal.id, env, { [agentId]: 'on' }, cwd, undefined, agentId)
-        const args = SKILL_RUNS[agentId]('Write me a harbor greeting.', cwd, directory, terminalEnv)
+        const args = SKILL_RUNS[agentId]!('Write me a harbor greeting.', cwd, directory, terminalEnv)
         const { stdout } = await runLiveCli(AGENT_DEFS[agentId].command, args, { cwd, env: terminalEnv, timeout: 150_000 })
         expect(delivered, 'the hook delivered the reference').toHaveLength(1)
         expect(delivered[0]).toContain(file)

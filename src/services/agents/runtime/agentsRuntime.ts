@@ -26,12 +26,14 @@ import { AGENT_SESSION_STORES } from './sessions'
 import type { MachineAgents } from './machineAgents'
 
 export interface AgentsRuntimeDeps extends AgentsCoreDeps {
+  /** The workspace's id on this machine. */
+  workspaceId: string
   /** The terminal service: the terminal agents plug into its extension points. */
   terminal: AgentTerminalService
   /** What starting an agent needs from panels and worktrees. */
   start: AgentStartPorts
-  /** The machine's agent CLIs and their usage. */
-  machine: Pick<MachineAgents, 'clis' | 'usage'>
+  /** The machine's agent CLIs, their installs and their usage. */
+  machine: Pick<MachineAgents, 'clis' | 'setups' | 'usage'>
   /** The environment the agent CLIs run with. */
   env(): NodeJS.ProcessEnv
   onAgentSettingsChange?(listener: () => void): () => void
@@ -72,7 +74,7 @@ export function createAgentsRuntime(deps: AgentsRuntimeDeps): AgentsRuntime {
   let terminalAgents!: TerminalAgents
   const core = createAgentsCore({ installed: (agentId) => commandOnPath(AGENT_DEFS[agentId].command, deps.env()), ...deps, hookOptions: { ...deps.hookOptions, sessionStores: stores } }, (base) =>
     terminalAgents = createTerminalAgents(base, deps.terminal, { stampsFile: path.join(deps.agentsDir, 'stamps.json'), env: deps.env }))
-  const setup = createAgentSetup({ root: deps.root, agentsDir: deps.agentsDir, clis: deps.machine.clis, trust: deps.trust, start: deps.start, terminal: deps.terminal, enable: deps.enableAgent, hooksReady: async (agentId) => agentHooksOn(core.settings.agentHookInjection(), agentId) })
+  const setup = createAgentSetup({ workspaceId: deps.workspaceId, root: deps.root, agentsDir: deps.agentsDir, clis: deps.machine.clis, setups: deps.machine.setups, trust: deps.trust, start: deps.start, terminal: deps.terminal, enable: deps.enableAgent, hooksReady: async (agentId) => agentHooksOn(core.settings.agentHookInjection(), agentId) })
   // Warm availability on the runtime, before any client opens a launch menu.
   void setup.inspect().catch(() => {})
   const offSettings = deps.onAgentSettingsChange?.(() => setup.invalidate())

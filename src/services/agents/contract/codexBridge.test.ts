@@ -1,0 +1,260 @@
+// Cate's launcher and bridge for Codex, run against the stand-in Codex: which
+// Codex the launcher starts and how, what the bridge says of a session, and
+// what it does with what Cate wants. That the real Codex speaks this protocol
+// is checked live (live/*.itest.ts). POSIX only, as the stand-in is.
+
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import os from 'node:os'
+import path from 'node:path'
+import * as pty from 'node-pty'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { installFakeAgents, type FakeAgents } from '../../../test/fakeAgents'
+import { CODEX_LAUNCHER_FILES } from './codexBridge'
+
+vi.setConfig({ testTimeout: 30_000 })
+const soon = { timeout: 15_000, interval: 20 }
+const alive = (pid: number) => { try { process.kill(pid, 0); return true } catch { return false } }
+
+let dir: string, folder: string, agents: FakeAgents, server: Server, env: Record<string, string>
+/** What Cate heard, as `Name` or `Name detail`; its next commands; its answers
+ *  by ask; the context the next prompt takes along. */
+let heard: string[], commands: object[], answers: Map<string, string>, context: string
+let stops: Array<() => void>
+/** Every start of the real `codex`, by its arguments. */
+const starts = () => existsSync(path.join(dir, 'starts')) ? readFileSync(path.join(dir, 'starts'), 'utf8').trim().split('\n') : []
+
+beforeEach(async () => {
+  dir = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'cate-codex-bridge-')))
+  folder = path.join(dir, 'launcher')
+  const real = path.join(dir, 'real')
+  for (const made of [folder, real]) mkdirSync(made)
+  for (const [file, content] of Object.entries(CODEX_LAUNCHER_FILES)) writeFileSync(path.join(folder, file), content, { mode: 0o755 })
+  agents = installFakeAgents(dir)
+  writeFileSync(path.join(real, 'codex'), `#!/bin/sh\necho "$*" >>'${dir}/starts'\nif [ "$1" = app-server ] && [ -e '${dir}/no-server' ]; then exit 1; fi\nexec '${agents.bin}/codex' "$@"\n`)
+  chmodSync(path.join(real, 'codex'), 0o755)
+  heard = []; commands = []; answers = new Map(); context = ''; stops = []
+  server = createServer((request, response) => {
+    let text = ''
+    request.on('data', (chunk) => { text += chunk })
+    request.on('end', () => {
+      const body = JSON.parse(text) as { payload: Record<string, unknown>; askId?: string; hello?: boolean }
+      const reply = (status: number, value?: string) => { response.writeHead(status); response.end(value) }
+      if (request.url === '/hook') {
+        const { hook_event_name: name, tool_input: input, interrupted, error } = body.payload
+        heard.push([name, (input as { command?: string } | undefined)?.command ?? (interrupted ? 'interrupted' : error)].filter(Boolean).join(' '))
+        reply(204)
+      } else if (request.url === '/prompt-context') { reply(200, context); context = '' }
+      else if (body.hello) reply(204)
+      else {
+        const look = setInterval(() => {
+          const answer = body.askId ? [...answers].find(([command]) => heard.includes(`Ask ${command}`)) : undefined
+          const command = body.askId ? answer && { kind: 'answer', answer: answer[1] } : commands.shift()
+          if (command) { clearInterval(look); reply(200, JSON.stringify(command)) }
+        }, 10)
+        response.on('close', () => { clearInterval(look) })
+      }
+    })
+  })
+  await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve) })
+  env = {
+    PATH: [folder, real, '/usr/bin', '/bin'].join(':'), HOME: dir, TMPDIR: dir, TERM: 'xterm',
+    CATE_HOOK_ENDPOINT: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, CATE_HOOK_TOKEN: 'token', CATE_TERMINAL_ID: 't', CATE_HOOK_NODE: process.execPath,
+  }
+})
+afterEach(async () => {
+  for (const stop of stops) stop()
+  server.closeAllConnections()
+  server.close()
+  await vi.waitFor(() => rmSync(dir, { recursive: true, force: true }), soon)
+})
+
+describe.skipIf(process.platform === 'win32')('the launcher', () => {
+  /** Runs it in a terminal, until Codex shows itself. */
+  const run = async (args: string[], file = path.join(folder, 'codex')) => {
+    const terminal = pty.spawn(file, args, { cwd: dir, env })
+    let screen = ''
+    terminal.onData((data) => { screen += data })
+    stops.push(() => { try { terminal.kill('SIGKILL') } catch { /* gone */ } })
+    await vi.waitFor(() => expect(screen).toContain('FAKE_AGENT_READY codex'), soon)
+    return terminal
+  }
+  const launched = () => agents.events('codex').find(({ event }) => event === 'launch')?.argv
+  const windows = (args: string[]) => run([path.join(folder, 'launch.mjs'), ...args], process.execPath)
+
+  it.each([['sh', run], ['Windows\'', windows]] as const)('%s: starts Codex on a server of its own, and hands each its arguments', async (_name, start) => {
+    await start(['-c', 'a="b c"', '--add-dir', '/more', '-m', 'big', '--add-dir=/else', 'fix it', '--', '--add-dir'])
+    expect(launched()).toEqual(['-c', 'a="b c"', '-m', 'big', 'fix it', '--', '--add-dir'])
+    const [serve, codex] = starts()
+    expect(serve).toMatch(/^app-server --listen .* -c a="b c" -c sandbox_workspace_write\.writable_roots=\["\/more","\/else"\]$/)
+    expect(codex).toMatch(/^--remote ws:\/\/127\.0\.0\.1:\d+ --remote-auth-token-env CATE_CODEX_REMOTE_TOKEN -c /)
+    // The token is on no command line.
+    expect(starts().join('\n')).not.toMatch(/--remote-auth-token-env [0-9a-f]{20}/)
+    await vi.waitFor(() => expect(heard).toEqual(['SessionStart']), soon)
+  })
+
+  it.each([['sh', run], ['Windows\'', windows]] as const)('%s: starts Codex as without Cate when the server does not come up', async (_name, start) => {
+    writeFileSync(path.join(dir, 'no-server'), '')
+    await start(['--add-dir', '/more', 'a  b'])
+    expect(launched()).toEqual(['--add-dir', '/more', 'a  b'])
+    expect(heard).toEqual([])
+  })
+
+  it.each([['--no-daemon'], ['--worktree'], ['-m', 'big', '--remote', 'ws://mine']])('leaves alone what brings its own way to run: %s', async (...args) => {
+    await run(args)
+    expect(starts()).toEqual([args.join(' ')])
+  })
+
+  it('does nothing outside a terminal, or outside Cate', async () => {
+    const plain = (over: Record<string, string>) => new Promise<void>((resolve) => {
+      const child = spawn(path.join(folder, 'codex'), ['app-server'], { cwd: dir, env: { ...env, ...over }, stdio: ['pipe', 'ignore', 'ignore'] })
+      child.once('exit', () => resolve())
+      child.stdin.end()
+    })
+    await plain({})
+    env = { ...env, CATE_HOOK_ENDPOINT: '' }
+    await run(['hello'])
+    expect(starts()).toEqual(['app-server', 'hello'])
+  })
+
+  it('says so when there is no Codex', () => {
+    expect(() => execFileSync(path.join(folder, 'codex'), { env: { ...env, PATH: `${folder}:/usr/bin:/bin` }, stdio: 'pipe' })).toThrow(/command not found/)
+  })
+})
+
+describe.skipIf(process.platform === 'win32')('the bridge', () => {
+  let bridge: ChildProcess, codex: ChildProcess
+  type Message = { id?: number; method?: string; params?: Record<string, unknown>; result?: Record<string, unknown> }
+  /** The terminal's Codex, connected through the bridge. */
+  async function open(method = 'thread/start') {
+    const run = path.join(dir, 'run')
+    mkdirSync(run, { recursive: true })
+    codex = spawn('sleep', ['60'])
+    bridge = spawn(process.execPath, [path.join(folder, 'bridge.mjs'), path.join(dir, 'real', 'codex'), run, String(codex.pid)], { cwd: dir, env, stdio: 'ignore' })
+    stops.push(() => { codex.kill('SIGKILL'); bridge.kill('SIGTERM') })
+    await vi.waitFor(() => expect(existsSync(path.join(run, 'ready'))).toBe(true), soon)
+    const [url, token] = readFileSync(path.join(run, 'ready'), 'utf8').trim().split('\n')
+    return { connect: () => connect(url, token, method) }
+  }
+  async function connect(url: string, token: string, method: string) {
+    const socket = new WebSocket(url, { headers: { authorization: `Bearer ${token}` } } as never)
+    await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject })
+    stops.push(() => socket.close())
+    const got: Message[] = []
+    socket.onmessage = ({ data }) => { got.push(JSON.parse(String(data)) as Message) }
+    let last = 0
+    const call = async (name: string, params: object) => {
+      const id = ++last
+      socket.send(JSON.stringify({ id, method: name, params }))
+      return vi.waitFor(() => { const answer = got.find((message) => message.id === id && !message.method); expect(answer).toBeDefined(); return answer!.result }, soon)
+    }
+    const tell = (name: string, params: object, asks = false) => socket.send(JSON.stringify({ method: 'fake/tell', params: { method: name, params, asks } }))
+    const thread = { id: 'th', path: '/rollout', cwd: dir, ephemeral: false, parentThreadId: null }
+    await call(method, { fake: thread })
+    let turn: unknown
+    return {
+      got, tell, call,
+      prompt: async (text: string) => {
+        const said = await call('turn/start', { threadId: 'th', input: [{ type: 'text', text }] })
+        turn = said?.turn
+        return said
+      },
+      item: (command: string, id = 'c1') => ({ item: { type: 'commandExecution', id, command, status: 'inProgress', aggregatedOutput: '' } }),
+      ends: (status = 'completed', error?: object) => tell('turn/completed', { turn: { id: turn, status, items: [], error } }),
+    }
+  }
+  const hears = (...expected: string[]) => vi.waitFor(() => expect(heard).toEqual(expected), soon)
+  const start = async (method?: string) => (await open(method)).connect()
+
+  it('says what the session does, from its opening to how each turn ended', async () => {
+    const codex = await start()
+    await hears('SessionStart')
+    await codex.prompt('go')
+    await hears('SessionStart', 'TurnStart')
+    codex.tell('item/started', codex.item(`/bin/zsh -lc 'echo "it'"'"'s"'`))
+    codex.tell('item/completed', codex.item('/bin/zsh -lc ls'))
+    codex.ends('failed', { message: 'no credit' })
+    await hears('SessionStart', 'TurnStart', 'PreToolUse echo "it\'s"', 'PostToolUse ls', 'TurnEnd no credit')
+  })
+
+  it('says a resumed session as it opens, before any prompt', async () => {
+    await start('thread/resume')
+    await hears('SessionStart')
+  })
+
+  it('puts the panels\' context into the session before a prompt, typed or Cate\'s, once', async () => {
+    const codex = await start()
+    await hears('SessionStart')
+    context = 'Use the browser.'
+    expect((await codex.prompt('go'))?.context).toBe('Use the browser.')
+    codex.ends()
+    expect((await codex.prompt('more'))?.context).toBeNull()
+    codex.ends()
+    context = 'And the notes.'
+    commands.push({ kind: 'prompt', text: 'from Cate', sessionId: 'th' })
+    await vi.waitFor(() => expect(codex.got).toContainEqual({ method: 'fake/take', params: { text: 'from Cate' } }), soon)
+    expect((await codex.prompt('from Cate'))?.context).toBe('And the notes.')
+  })
+
+  it('answers what Codex asks, and says when it was answered in the terminal', async () => {
+    const codex = await start()
+    await codex.prompt('go')
+    await hears('SessionStart', 'TurnStart')
+    codex.tell('item/commandExecution/requestApproval', { itemId: 'c1', command: 'rm a' }, true)
+    await hears('SessionStart', 'TurnStart', 'Ask rm a')
+    codex.tell('serverRequest/resolved', {})
+    await hears('SessionStart', 'TurnStart', 'Ask rm a', 'AskEnd')
+    answers.set('rm b', 'allow')
+    codex.tell('item/commandExecution/requestApproval', { itemId: 'c2', command: 'rm b' }, true)
+    await vi.waitFor(() => expect(codex.got).toContainEqual({ method: 'fake/answered', params: { decision: 'accept' } }), soon)
+  })
+
+  it('stops the turn that runs', async () => {
+    const codex = await start()
+    await codex.prompt('go')
+    await hears('SessionStart', 'TurnStart')
+    commands.push({ kind: 'interrupt', sessionId: 'th' })
+    await vi.waitFor(() => expect(codex.got).toContainEqual({ method: 'fake/stop' }), soon)
+    codex.ends('interrupted')
+    await hears('SessionStart', 'TurnStart', 'TurnEnd interrupted')
+  })
+
+  it('ends the turn of a server that died, and goes on with a new one', async () => {
+    const { connect } = await open()
+    const codex = await connect()
+    await codex.prompt('go')
+    await hears('SessionStart', 'TurnStart')
+    const [child] = execFileSync('pgrep', ['-P', String(bridge.pid)], { encoding: 'utf8' }).trim().split('\n').map(Number)
+    process.kill(child, 'SIGKILL')
+    await hears('SessionStart', 'TurnStart', 'TurnEnd Codex stopped unexpectedly.')
+    await vi.waitFor(() => expect(starts().filter((line) => line.startsWith('app-server'))).toHaveLength(2), soon)
+    const again = await vi.waitFor(() => connect(), soon)
+    await again.prompt('go on')
+    await hears('SessionStart', 'TurnStart', 'TurnEnd Codex stopped unexpectedly.', 'TurnStart')
+  })
+
+  it('says no turn of a compaction the person asked for', async () => {
+    const codex = await start()
+    await codex.prompt('go')
+    codex.ends()
+    await hears('SessionStart', 'TurnStart', 'TurnEnd')
+    await codex.call('thread/compact/start', { threadId: 'th' })
+    codex.tell('turn/started', { turn: { id: 'c1', status: 'inProgress', items: [] } })
+    codex.tell('item/started', { turnId: 'c1', item: { type: 'contextCompaction', id: 'c' } })
+    codex.tell('item/completed', { turnId: 'c1', item: { type: 'contextCompaction', id: 'c' } })
+    codex.tell('turn/completed', { turn: { id: 'c1', status: 'completed', items: [] } })
+    await hears('SessionStart', 'TurnStart', 'TurnEnd', 'PreCompact', 'PostCompact', 'TurnEnd')
+    await codex.prompt('on')
+    await hears('SessionStart', 'TurnStart', 'TurnEnd', 'PreCompact', 'PostCompact', 'TurnEnd', 'TurnStart')
+  })
+
+  it('goes with the terminal\'s Codex, and takes the server along', async () => {
+    await start()
+    const [child] = execFileSync('pgrep', ['-P', String(bridge.pid)], { encoding: 'utf8' }).trim().split('\n').map(Number)
+    codex.kill('SIGKILL')
+    await vi.waitFor(() => expect(bridge.exitCode).toBe(0), soon)
+    expect(alive(child)).toBe(false)
+  })
+})

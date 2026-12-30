@@ -45,3 +45,27 @@ it('shows the conversation with the prompts the runtime keeps, and sends nothing
   expect(chat.get()?.prompts).toEqual([])
   expect(send).not.toHaveBeenCalled()
 })
+
+it('goes on once the runtime takes it again after refusing it, with what came meanwhile', async () => {
+  const live = fakeStream<ConversationEvent>()
+  const again = fakeStream<ConversationEvent>()
+  const refusal = () => ({ ...fakeStream<ConversationEvent>().sub, done: Promise.reject(new Error('not open yet')) })
+  let end = () => {}
+  const first = { ...live.sub, done: new Promise<unknown>((resolve) => { end = () => resolve(undefined) }) }
+  const open = vi.fn().mockReturnValueOnce(first).mockImplementationOnce(refusal).mockReturnValue(again.sub)
+  const runtime = { agents: { conversation: open } }
+  const resolver = (id: string) => (id === 'ws' ? (runtime as never) : null)
+  stop = setWorkspaceResolver(resolver)
+  const chat = watchAgentChat('ws', 'p1')
+  chats.push(chat)
+  live.emit({ kind: 'snapshot', rev: 0, snapshot: conversation({ messages: [{ role: 'user', text: 'one' }] }) })
+  end()
+  await vi.waitFor(() => expect(open).toHaveBeenCalledTimes(2))
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  expect(chat.get()?.messages).toHaveLength(1)
+  // The connection is back: every live view is told.
+  stop = setWorkspaceResolver(resolver)
+  await vi.waitFor(() => expect(open).toHaveBeenCalledTimes(3))
+  again.emit({ kind: 'snapshot', rev: 0, snapshot: conversation({ messages: [{ role: 'user', text: 'one' }, { role: 'assistant', text: 'two' }] }) })
+  expect(chat.get()?.messages.map(({ text }) => text)).toEqual(['one', 'two'])
+})

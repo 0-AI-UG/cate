@@ -87,6 +87,17 @@ export function createMobileTerminals(bridge: MobileBridge): MobileTerminals {
     let wanted: { cols: number; rows: number } | null = null
     let heldBy: TerminalHolder | null = null
     let shown = true
+    // Not before the view said which grid fits it: until then nobody knows
+    // whether the PTY's is one it can show as its own.
+    let laidOut = false
+    let toldSettled = false
+    const tellSettled = () => {
+      const status = session?.getSnapshot()?.snapshot?.status
+      const settled = ptyId ? laidOut && wanted !== null : status !== undefined && status !== 'starting'
+      if (settled === toldSettled) return
+      toldSettled = settled
+      void emit({ kind: 'settled', settled }).catch(() => {})
+    }
     const held = (by: TerminalHolder | null) => {
       if (by?.name === heldBy?.name && by?.kind === heldBy?.kind) return
       heldBy = by
@@ -113,10 +124,17 @@ export function createMobileTerminals(bridge: MobileBridge): MobileTerminals {
         lastState = key
         void emit(state).catch(() => {})
       }
-      if (snapshot.ptyId === ptyId) return
+      if (snapshot.ptyId === ptyId) {
+        tellSettled()
+        return
+      }
       unbind()
       ptyId = snapshot.ptyId
-      if (!ptyId) return
+      if (!ptyId) {
+        laidOut = false
+        tellSettled()
+        return
+      }
       binding = bindTerminal({
         terminal: screen,
         process: runtime.process,
@@ -124,6 +142,10 @@ export function createMobileTerminals(bridge: MobileBridge): MobileTerminals {
         scrollback: APP_SCROLLBACK,
         onSize: tell,
         onHeld: held,
+        onSettled(is) {
+          laidOut = is
+          tellSettled()
+        },
       })
       binding.show(shown)
       binding.want(wanted)
@@ -139,6 +161,7 @@ export function createMobileTerminals(bridge: MobileBridge): MobileTerminals {
       fit(cols, rows) {
         wanted = { cols, rows }
         binding?.want(wanted)
+        tellSettled()
       },
       show(next) {
         shown = next

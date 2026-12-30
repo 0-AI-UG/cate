@@ -4,7 +4,7 @@
 import { RpcError } from '@kernel/rpc/contract'
 import type { CateServiceHandlers } from '@kernel/api/contract'
 import type { agentApi } from '../contract/api'
-import { AGENT_DEFS, agentHooksIssue, isPromptAttachments, type AgentHooksIssue, type AgentId, type AgentPromptSent, type AgentStartRequest, type PanelAgentState } from '../contract'
+import { AGENT_DEFS, agentHooksIssue, agentPhase, isPromptAttachments, type AgentAnswer, type AgentHooksIssue, type AgentId, type AgentPromptSent, type AgentStartRequest, type PanelAgentState } from '../contract'
 import type { AgentsCore } from './core'
 import type { AgentStarter } from './start'
 
@@ -18,8 +18,7 @@ function promptsOf(agents: AgentsCore, panelId: string) {
 const BLOCKED: Record<AgentHooksIssue, string> = {
   off: 'agent-integration-off: turn on its Cate integration (Settings), or type into it with cate terminal type',
   outside: 'agent-outside-workspace: it runs outside the workspace, where Cate installs no hooks; start it inside the workspace, or type into it with cate terminal type',
-  needsApproval: 'agent-integration-needs-approval: approve Cate\'s hooks in the agent, or type into it with cate terminal type',
-  unconfirmed: 'agent-integration-unconfirmed: it may be showing a question; check its screen with cate terminal read',
+  unconfirmed: 'agent-integration-unconfirmed: it may be showing a question, or need an update; check its screen with cate terminal read',
 }
 
 interface AgentSummary {
@@ -34,8 +33,13 @@ interface AgentSummary {
   prompts: ReturnType<typeof promptsOf>
 }
 
+/** What it asks the person, whose answer it waits for. */
+const asks = (state: PanelAgentState): string =>
+  `agent-asks: ${state.activity?.kind === 'asking' ? state.activity.message : 'it waits for an answer'} (answer in Cate, or look with cate terminal read)`
+
 function summary(agents: AgentsCore, state: PanelAgentState): AgentSummary {
   const issue = state.present ? agentHooksIssue(state) : null
+  const blocked = issue ? BLOCKED[issue] : agentPhase(state) === 'blocked' ? asks(state) : null
   return {
     panelId: state.panelId,
     title: agents.document.panel(state.panelId)?.title ?? '',
@@ -44,7 +48,7 @@ function summary(agents: AgentsCore, state: PanelAgentState): AgentSummary {
     // Open but not yet at its prompt: starting, as a started agent is.
     state: state.present && state.status === 'notRunning' ? 'starting' : state.status,
     canReceivePrompt: state.canReceivePrompt,
-    ...(issue ? { blocked: BLOCKED[issue] } : {}),
+    ...(blocked ? { blocked } : {}),
     prompts: promptsOf(agents, state.panelId),
   }
 }
@@ -149,6 +153,14 @@ export async function interruptAgent(agents: AgentsCore, panelId: string): Promi
   return { ok: true }
 }
 
+/** Answers what a live agent panel asks, for the person. */
+export async function answerAgent(agents: AgentsCore, panelId: string, askId: string, answer: AgentAnswer): Promise<{ ok: true }> {
+  live(agents, panelId)
+  const result = await agents.answer(panelId, askId, answer)
+  if (!result.ok) throw new RpcError('rejected', result.error)
+  return { ok: true }
+}
+
 export function createAgentApiHandlers(agents: AgentsCore, starter: AgentStarter): CateServiceHandlers<typeof agentApi> {
   return {
     start: (args, ctx) => startAgent(starter, ctx.caller.panelId, args as AgentStartRequest),
@@ -207,8 +219,13 @@ function waitForAgents(agents: AgentsCore, starter: AgentStarter, panelIds: stri
     }
     // Nothing more to wait for: at its prompt with its prompts gone out, or
     // one not taken holding them, or only a person can go on (both show why).
-    const ready = (entry: AgentSummary): boolean => entry.blocked !== undefined
-      || entry.canReceivePrompt && (entry.prompts.length === 0 || entry.prompts.some((prompt) => prompt.state === 'failed'))
+    // Once that lasts, as every client is told: the next turn may follow at once.
+    const lasts = ({ panelId }: AgentSummary): boolean => {
+      const [now, shown] = [agents.panels.state(panelId), agents.shownPanels.all()[panelId]]
+      return !!now && !!shown && agentPhase(now) === agentPhase(shown)
+    }
+    const ready = (entry: AgentSummary): boolean => lasts(entry) && (entry.blocked !== undefined
+      || entry.canReceivePrompt && (entry.prompts.length === 0 || entry.prompts.some((prompt) => prompt.state === 'failed')))
     const check = (): void => {
       const entries = selected()
       if (typeof entries === 'string') { finish(notAnAgent(agents, entries)); return }
@@ -216,8 +233,9 @@ function waitForAgents(agents: AgentsCore, starter: AgentStarter, panelIds: stri
     }
     const onAbort = (): void => finish(new RpcError('timeout', 'wait cancelled'))
     const offPanels = agents.panels.subscribe(check)
+    const offShown = agents.shownPanels.subscribe(check)
     const offPrompts = agents.prompts.onChange(check)
-    const off = (): void => { offPanels(); offPrompts() }
+    const off = (): void => { offPanels(); offShown(); offPrompts() }
     const timer = setTimeout(() => {
       const available = agentSummaries(agents, starter)
       const entries = panelIds.length > 0 ? available.filter((entry) => panelIds.includes(entry.panelId)) : available

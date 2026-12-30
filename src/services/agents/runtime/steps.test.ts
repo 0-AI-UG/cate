@@ -14,7 +14,10 @@ describe('agentStepWords', () => {
   it('names a step by the checkout files an edit touched, relative to it', () => {
     dir = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), 'cate-steps-')))
     const patch = `*** Begin Patch\n*** Update File: ${path.join(dir, 'a.ts')}\n@@\n-a\n+b\n*** Add File: b.ts\n+c\n*** End Patch`
-    expect(agentStepWords(call('apply_patch', { command: patch }), dir)).toEqual({ tool: 'Edit', subject: 'a.ts, b.ts' })
+    expect(agentStepWords(call('apply_patch', { command: patch }), dir)).toEqual({ tool: 'Edit', subject: 'a.ts, b.ts', edits: [
+      { path: 'a.ts', additions: 1, deletions: 1, diff: '@@\n-a\n+b' },
+      { path: 'b.ts', additions: 1, deletions: 0, diff: '+c' },
+    ] })
   })
 
   it('puts a path in the checkout relative to it, and leaves one outside as it is', () => {
@@ -56,6 +59,22 @@ describe('agent step log', () => {
       { id: 'a', state: 'running', tool: 'Bash', subject: 'npm test', description: 'Check it', detail: 'npm test\nnpm run lint', at: '1970-01-01T00:00:00.000Z' },
       { id: 'a', state: 'failed', tool: 'Bash', subject: 'npm test', description: 'Check it', detail: 'npm test\nnpm run lint', output: 'red', at: '1970-01-01T00:00:00.000Z', endedAt: '1970-01-01T00:00:04.000Z' },
     ])
+  })
+
+  it('shows what an edit changed instead of its result, and nothing changed when it failed', () => {
+    dir = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), 'cate-steps-')))
+    const { log, last } = setup()
+    const write = { name: 'Write', input: { file_path: path.join(dir, 'a.ts'), content: 'one\ntwo\n' } } as const
+    const edits = [{ path: 'a.ts', additions: 2, deletions: 0, diff: '+one\n+two' }]
+    log.use(T, { phase: 'start', callId: 'a', ...write }, dir)
+    expect(last()).toMatchObject({ state: 'running', subject: 'a.ts', edits })
+    log.use(T, { phase: 'end', callId: 'a', ...write, output: 'one\ntwo\n' }, dir)
+    expect(last()).toMatchObject({ state: 'done', edits })
+    expect(last()).not.toHaveProperty('output')
+    log.use(T, { phase: 'start', callId: 'b', ...write }, dir)
+    log.use(T, { phase: 'end', callId: 'b', ...write, output: 'Not allowed.', failed: true }, dir)
+    expect(last()).toMatchObject({ state: 'failed', subject: 'a.ts', output: 'Not allowed.' })
+    expect(last()).not.toHaveProperty('edits')
   })
 
   it('keeps a background call running through the turn\'s end, until its task ended', () => {

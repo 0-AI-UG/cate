@@ -126,7 +126,9 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent full 
               const parsed = JSON.parse(body)
               if (req.url === '/hook') posts.push(parsed.payload)
               const endpoint = await hooks.endpoint()
-              const result = await fetch(endpoint.url + req.url, { method: req.method,
+              const gone = new AbortController()
+              res.on('close', () => { gone.abort() })
+              const result = await fetch(endpoint.url + req.url, { method: req.method, signal: gone.signal,
                 headers: { 'content-type': 'application/json', authorization: req.headers.authorization ?? '' }, body })
               res.writeHead(result.status); res.end(await result.text())
             } catch { res.writeHead(502); res.end() }
@@ -211,7 +213,6 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent full 
                 }
                 if (resetPromptAt && !resetPromptSent && Date.now() - resetPromptAt > 500) {
                   resetPromptSent = true
-                  hooks.noteInput(terminalId, '\r')
                   return '\r'
                 }
                 return undefined
@@ -223,7 +224,6 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent full 
                 if (streamingAt && interruptKeysSent < keys.length && Date.now() - streamingAt > 1500 && Date.now() - interruptedAt > 500) {
                   interruptedAt = Date.now()
                   const key = AGENT_INTERRUPT_INPUT[keys[interruptKeysSent++]]
-                  hooks.noteInput(terminalId, key)
                   return key
                 }
                 if (interruptedAt && !recoveryTypedAt && canAgentReceivePrompt(terminalId) && Date.now() - interruptedAt > 1500) {
@@ -231,15 +231,14 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent full 
                   return 'CATE_RECOVER'
                 }
                 if (recoveryTypedAt && !recoverySubmitted && Date.now() - recoveryTypedAt > 500) {
-                  recoverySubmitted = true; hooks.noteInput(terminalId, '\r')
+                  recoverySubmitted = true;
                   return '\r'
                 }
                 return undefined
               }
-              if (approvalEnterAt && !approvalEntered && Date.now() - approvalEnterAt > 400) { approvalEntered = true; hooks.noteInput(terminalId, '\r'); return '\r' }
+              if (approvalEnterAt && !approvalEntered && Date.now() - approvalEnterAt > 400) { approvalEntered = true; return '\r' }
               if (scenario === 'automatic-approval') return undefined
-              const permission = agentId === 'codex' ? events.some((event) => event.kind === 'permission-check')
-                : events.some((event) => event.kind === 'permission-wait')
+              const permission = events.some((event) => event.kind === 'permission-wait')
               if (scenario.startsWith('permission-') && !permission) return undefined
               if (!approved && /Do you want to|Would you like to|Allow.*once|requires approval|Approve|Yes, proceed|Allow command|Allow execution|Allow Edit to/.test(screen)) {
                 // Codex briefly debounces keys after painting a new approval dialog.
@@ -255,10 +254,8 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent full 
                   : '\r'
                 if (keys.length > 1) {
                   approvalEnterAt = Date.now()
-                  hooks.noteInput(terminalId, keys.slice(0, -1))
                   return keys.slice(0, -1)
                 }
-                hooks.noteInput(terminalId, keys)
                 return keys
               }
               return undefined
@@ -292,7 +289,8 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent full 
           for (const name of HOOK_LIFECYCLE_CASES[agentId][scenario]) {
             expect(nativeHooks, `missing native hook: ${name}`).toContain(name)
             const expected = NATIVE_HOOK_KINDS[name]
-            if (expected === 'stored-edit') continue
+            // Claude's submit starts nothing yet: its TurnStart does.
+            if (expected === 'stored-edit' || (agentId === 'claude-code' && name === 'UserPromptSubmit')) continue
             expect(events.some((event) => event.kind === expected && (event.raw.hook_event_name ?? event.raw.hookEventName ?? event.raw.type) === name), `Cate normalized ${name} as ${expected}`).toBe(true)
           }
           if (scenario === 'interrupt') {
@@ -317,7 +315,7 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent full 
               cwd, env: terminalEnv, renderScreen: true, timeout: 60_000,
               respond: agentId === 'opencode' ? (screen) => {
                 if (!resumedTypedAt && screen.includes('ctrl+p')) { resumedTypedAt = Date.now(); return 'CATE_RESUMED' }
-                if (resumedTypedAt && !resumedSubmitted && Date.now() - resumedTypedAt > 500) { resumedSubmitted = true; hooks.noteInput(terminalId, '\r'); return '\r' }
+                if (resumedTypedAt && !resumedSubmitted && Date.now() - resumedTypedAt > 500) { resumedSubmitted = true; return '\r' }
                 return undefined
               } : undefined,
               complete: (screen) => events.slice(boundary).some((event) => event.kind === 'turn-end') && screen.replace(/\s/g, '').includes(followupAnswer!),
@@ -371,9 +369,7 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent full 
           }
           if (scenario === 'edit') {
             expect(await readFile(path.join(cwd, 'created.txt'), 'utf8')).toBe('after\n')
-            if (AGENT_DEFS[agentId].promptContextHook) {
-              expect(provider.inputText.some((text) => text.includes(context)), 'native hook context reached the model').toBe(true)
-            }
+            expect(provider.inputText.some((text) => text.includes(context)), 'context reached the model').toBe(true)
             const changes = await hooks.listChanges(cwd)
             expect(changes, 'native edit stored exactly once').toHaveLength(1)
             expect(changes[0]).toMatchObject({ agentId, terminalId, panelId: terminalId })
@@ -381,25 +377,19 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent full 
             expect(await createAgentChangesStore(path.join(directory, 'changes'), undefined, patchHistory).list(cwd), 'edits survive a fresh store').toEqual(changes)
           }
           if (scenario === 'automatic-approval') {
-            const check = trace.find(({ event }) => event.kind === 'permission-check')
-            expect(check, 'real CLI automatic review reached Cate').toBeDefined()
-            expect(check?.state).toBe('running')
-            expect(check?.ready).toBe(false)
-            expect(check?.notifications).toBe(0)
+            // The reviewer answered: nobody is asked.
             expect(events.some((event) => event.kind === 'permission-wait')).toBe(false)
-            if (agentId === 'codex') expect(check?.event.approvalMode).toBe('automatic')
+            expect(trace.filter(({ event }) => event.kind === 'turn-resume').every(({ notifications: told }) => told === 0)).toBe(true)
             await expect(readFile(path.join(cwd, 'permission-target.txt'))).rejects.toMatchObject({ code: 'ENOENT' })
           }
           if (scenario.startsWith('permission-')) {
-            expect(events.some((event) => ['permission-wait', 'permission-check'].includes(event.kind))).toBe(true)
-            if (agentId === 'codex') expect(events.find((event) => event.kind === 'permission-check')?.approvalMode).toBe('manual')
+            expect(events.some((event) => event.kind === 'permission-wait')).toBe(true)
             if (scenario === 'permission-deny') expect(await readFile(path.join(cwd, 'permission-target.txt'), 'utf8')).toBe('disposable\n')
             else await expect(readFile(path.join(cwd, 'permission-target.txt'))).rejects.toMatchObject({ code: 'ENOENT' })
           }
           for (const { event, state: observed, ready } of trace) {
             if (['turn-start', 'turn-resume'].includes(event.kind)) { expect(observed, event.kind).toBe('running'); expect(ready).toBe(false) }
-            if (event.kind === 'permission-wait' || event.kind === 'permission-check' && event.approvalMode === 'manual') { expect(observed, event.kind).toBe('waitingForInput'); expect(ready).toBe(false) }
-            if (event.kind === 'permission-check' && event.approvalMode !== 'manual') { expect(observed).toBe('running'); expect(ready).toBe(false) }
+            if (event.kind === 'permission-wait') { expect(observed, event.kind).toBe('waitingForInput'); expect(ready).toBe(false) }
             if (event.kind === 'turn-end' || event.kind === 'session-end') { expect(observed).toBe('waitingForInput'); expect(ready).toBe(true) }
           }
           if (scenario === 'edit') {
@@ -438,7 +428,7 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent full 
             await expect.poll(() => steps.filter((step) => step.subject === command), { message: 'a refused command is a step that did not go through', timeout: 5000 })
               .toMatchObject([{ state: expect.stringMatching(/^(failed|stopped)$/) }])
           }
-          if (scenario === 'provider-failure') expect(posts.some((post) => agentId === 'pi' ? post.type === 'agent_settled' : ['StopFailure', 'stop_failure'].includes(String(post.hook_event_name ?? post.hookEventName)))).toBe(true)
+          if (scenario === 'provider-failure') expect(posts.some((post) => agentId === 'pi' ? post.type === 'agent_settled' : ['TurnEnd', 'stop_failure'].includes(String(post.hook_event_name ?? post.hookEventName)))).toBe(true)
 
         } finally {
           unsubscribe(); offSteps(); hooks.dispose()

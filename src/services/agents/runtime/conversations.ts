@@ -27,7 +27,7 @@ import { createConversationLog, type ConversationLog } from './sessions/conversa
 
 export interface AgentConversationsDeps {
   panels: Pick<AgentPanels, 'state' | 'subscribe'>
-  terminals: Pick<AgentTerminals, 'conversation' | 'conversationStamp' | 'subagents' | 'image' | 'onStep' | 'onConversationReset'>
+  terminals: Pick<AgentTerminals, 'ask' | 'onChange' | 'conversation' | 'conversationStamp' | 'subagents' | 'image' | 'onStep' | 'onConversationReset'>
   prompts: Pick<AgentPrompts, 'of' | 'onChange'>
   /** Tests: the look cadence while working and otherwise, the looks after a
    *  state change, and how long a turn's end waits for its reply. */
@@ -192,10 +192,12 @@ export function createAgentConversations(deps: AgentConversationsDeps): AgentCon
       if (generation === watch.generation) subagents = found.length ? withDoing(panelId, found) : undefined
     }
     const background = backgroundWork(state?.background, state?.present ? subagents : [])
+    const ask = terminals.ask(panelId)
     const next: AgentConversation = {
       generation: watch.generation,
       status: state?.status ?? null,
       ...(state?.activity ? { activity: state.activity } : {}),
+      ...(ask ? { ask } : {}),
       canReceivePrompt: state?.canReceivePrompt ?? false,
       messages,
       steps: stepsOf(panelId),
@@ -309,6 +311,15 @@ export function createAgentConversations(deps: AgentConversationsDeps): AgentCon
     sent.note(prompts.of(panelId))
     const watch = watches.get(panelId)
     if (watch?.ready) publish(watch, { ...watch.current, prompts: prompts.of(panelId) })
+  })
+
+  // Answered elsewhere, or the next one: what a client offers must go at once.
+  const offAsks = terminals.onChange((panelId) => {
+    const watch = watches.get(panelId)
+    const now = terminals.ask(panelId)
+    if (!watch?.ready || watch.current.ask?.id === now?.id) return
+    const { ask: _before, ...rest } = watch.current
+    publish(watch, now ? { ...rest, ask: now } : rest)
   })
 
   const stop = (panelId: string, watch: Watch): void => {
@@ -435,6 +446,7 @@ export function createAgentConversations(deps: AgentConversationsDeps): AgentCon
       offPanels()
       offSteps()
       offPrompts()
+      offAsks()
       for (const [panelId, watch] of [...watches]) stop(panelId, watch)
       for (const { tick } of subagentWatches.values()) if (tick) clearTimeout(tick)
       subagentWatches.clear()

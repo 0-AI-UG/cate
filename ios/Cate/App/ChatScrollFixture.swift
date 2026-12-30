@@ -10,12 +10,17 @@ struct ChatScrollFixture: View {
     @State private var input = ChatInput()
     @State private var attachments = ComposerAttachments()
 
+    static let permission = ChatAsk(id: "p", request: "git push --force origin main && rm -rf build dist node_modules/.cache && npm ci && npm run build")
+
     var body: some View {
         NavigationStack {
             AgentChatScrollFixtureList(conversation: conversation, input: input, attachments: attachments)
                 .navigationTitle("Chat scroll fixture")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
+                    if ProcessInfo.processInfo.arguments.contains("--chat-ask-fixture") {
+                        Button("Ask permission") { conversation.showFixtureAsk(Self.permission) }
+                    }
                     Button("Stream burst") {
                         Task {
                             try? await Task.sleep(for: .seconds(1))

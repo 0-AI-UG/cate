@@ -105,8 +105,11 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('a prompt sent now', (
         session.chat.sendNow('CATE_NOW instead')
         await vi.waitFor(() => expect(model.seen).toContain('CATE_NOW'), { timeout: 40_000 })
         await session.shows(done, 'did CATE_NOW')
-        // Codex and Pi put what they held back in the input: it goes along.
-        expect(sent(session).slice(1).join('\n')).toMatch(/CATE_TYPED by hand\s*\nCATE_NOW instead/)
+        // What the CLI held goes along, or is back in its input.
+        if (agentId === 'pi' || agentId === 'codex') {
+          expect(sent(session).at(-1)).toBe('CATE_NOW instead')
+          expect(session.screen()).toMatch(/CATE_TYPED by hand/)
+        } else expect(sent(session).slice(1).join('\n')).toMatch(/CATE_TYPED by hand\s*\nCATE_NOW instead/)
       })
     })
   })

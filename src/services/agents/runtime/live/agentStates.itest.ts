@@ -130,8 +130,10 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('an agent chat against
 
     inTurn('says why the turn failed, as the terminal does', { timeout: 180_000 }, () => withAgent(agentId,
       (request) => request.includes('CATE_STATE') ? { type: 'error', message: 'PROBE provider says no' } : undefined,
-      async ({ shows }) => {
+      async ({ chat, shows }) => {
         await shows({ turn: null, now: { kind: 'failed', text: expect.stringContaining('PROBE provider says no') } }, 'PROBE provider says no')
+        // Words, not the provider's JSON.
+        expect(chat.chat().now?.text).not.toMatch(/^\s*\{/)
       }))
 
     inTurn('is over when the person interrupts it', { timeout: 180_000 }, () => withAgent(agentId,
@@ -156,6 +158,20 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('an agent chat against
         // Cancelled: the terminal is back at its prompt, and so is the chat.
         await interrupt()
         await shows({ turn: null, canReceivePrompt: true, now: { kind: 'interrupted' } })
+      }))
+
+    inTurn('tells nobody that a compaction the person asked for is over', { timeout: 180_000 }, () => withAgent(agentId,
+      (request) => COMPACTION.test(request) ? { type: 'text', text: 'A summary.', hold: pause(1500).then(() => {}) } : undefined,
+      async ({ chat, shows, type, answer }) => {
+        await shows({ turn: null, canReceivePrompt: true }, answer)
+        if (agentId === 'codex') await shows({}, 'Worked for')
+        await pause(1500)
+        const before = chat.notifications.length
+        await type('/compact')
+        await shows({ status: 'running', now: { kind: 'compacting' } })
+        await shows({ turn: null, now: null, canReceivePrompt: true })
+        await pause(1000)
+        expect(chat.notifications).toHaveLength(before)
       }))
   })
 })

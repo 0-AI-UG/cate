@@ -1,8 +1,9 @@
 // What a chat shows besides words: files (sent with a prompt, shown or linked
 // by a reply, made or looked at in a step) as small previews, and the agents
 // its agent started. A preview is fetched when its row shows
-// (`agents.preview`), scaled down once and kept in memory; a tap opens the
-// file in a file panel.
+// (`agents.preview`), scaled down once and kept in memory; a tap shows an
+// image large over the chat (`ChatImageViewer`) and opens any other file in a
+// file panel.
 
 import ImageIO
 import SwiftUI
@@ -46,6 +47,8 @@ enum ChatFileCache {
     }()
     /// A preview's longest side, in pixels.
     nonisolated private static let maxPixels = 900
+    /// The same for an image shown large: enough to zoom in, and bounded.
+    nonisolated private static let maxFullPixels = 4096
     /// A file may change under its path: a preview older than this is read
     /// again when its row shows, while the old one stays on screen.
     private static let fresh: TimeInterval = 10
@@ -56,6 +59,15 @@ enum ChatFileCache {
 
     static func cached(_ id: String, _ source: ChatSource) -> ChatFilePreview? { previews.object(forKey: key(id, source))?.preview }
 
+    static func cachedImage(_ id: String, _ source: ChatSource) -> UIImage? {
+        if case .image(let image) = cached(id, source) { image } else { nil }
+    }
+
+    /// An image in full, for as long as it is shown.
+    static func fullImage(_ id: String, _ source: ChatSource, _ core: CoreHost) async -> UIImage? {
+        if case .image(let image) = await read(id, source, core, maxPixels: maxFullPixels) { image } else { nil }
+    }
+
     static func load(_ id: String, _ source: ChatSource, _ core: CoreHost) async -> ChatFilePreview? {
         if let entry = previews.object(forKey: key(id, source)), !id.hasPrefix("/") || entry.at.timeIntervalSinceNow > -fresh { return entry.preview }
         guard let preview = await read(id, source, core) else { return nil }
@@ -64,7 +76,7 @@ enum ChatFileCache {
         return preview
     }
 
-    private static func read(_ id: String, _ source: ChatSource, _ core: CoreHost) async -> ChatFilePreview? {
+    private static func read(_ id: String, _ source: ChatSource, _ core: CoreHost, maxPixels: Int = maxPixels) async -> ChatFilePreview? {
         #if DEBUG
         if id.hasPrefix("fixture:") { return await fixture(String(id.dropFirst(8))) }
         #endif
@@ -73,11 +85,13 @@ enum ChatFileCache {
         }
         var params: [String: Any] = ["workspaceId": source.workspaceId, "panelId": source.panelId, "id": id]
         if let subagentId = source.subagentId { params["subagentId"] = subagentId }
+        // The computer sends a small one, unless it is shown large.
+        if maxPixels == Self.maxPixels { params["maxPixels"] = maxPixels }
         guard let answer = try? await core.call("agents.preview", params, as: ChatFileData?.self) else { return nil }
         if answer.type == "text/markdown" {
             return Data(base64Encoded: answer.data).map { .markdown(start(of: String(decoding: $0, as: UTF8.self))) }
         }
-        return await decode(answer.data).map { .image($0) }
+        return await decode(answer.data, maxPixels: maxPixels).map { .image($0) }
     }
 
     /// As much of a text as a preview has room for.
@@ -86,7 +100,7 @@ enum ChatFileCache {
     }
 
     @concurrent
-    nonisolated private static func decode(_ base64: String) async -> UIImage? {
+    nonisolated private static func decode(_ base64: String, maxPixels: Int) async -> UIImage? {
         guard let data = Data(base64Encoded: base64), let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -197,6 +211,7 @@ private struct ChatFile: View {
     @Environment(CoreHost.self) private var core
     @Environment(\.chatSource) private var source
     @Environment(\.navigate) private var navigate
+    @Environment(\.showChatImage) private var showImage
     let id: String
     let imageSide: CGFloat
     @State private var preview: ChatFilePreview?
@@ -240,12 +255,8 @@ private struct ChatFile: View {
         .buttonStyle(.plain)
         .disabled(failed && shown == nil)
         .accessibilityLabel(Self.isDocument(id) ? name : "Image")
-        .accessibilityHint("Opens the file")
-        .alert("Couldn't open this file", isPresented: Binding { refusal != nil } set: { if !$0 { refusal = nil } }) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(refusal ?? "")
-        }
+        .accessibilityHint(Self.isDocument(id) ? "Opens the file" : "Shows it large")
+        .chatFileRefusal($refusal)
         .task(id: id) {
             guard let source else { return }
             let loaded = await ChatFileCache.load(id, source, core)
@@ -283,21 +294,39 @@ private struct ChatFile: View {
         }
     }
 
-    /// In a file panel, one already showing it when there is one.
+    /// An image large over the chat, any other file in a panel.
     private func open() {
         guard let source, !opening else { return }
+        guard Self.isDocument(id) else { return showImage(ChatImage(id: id, source: source)) }
         opening = true
         Task {
-            var params: [String: Any] = ["workspaceId": source.workspaceId, "panelId": source.panelId, "id": id]
-            if let subagentId = source.subagentId { params["subagentId"] = subagentId }
             do {
-                if let panelId = try await core.call("agents.openFile", params, as: String?.self) {
-                    navigate(PanelRoute(workspaceId: source.workspaceId, panelId: panelId))
-                }
+                if let route = try await core.openChatFile(id, source) { navigate(route) }
             } catch {
                 refusal = error.localizedDescription
             }
             opening = false
+        }
+    }
+}
+
+extension CoreHost {
+    /// Opens a chat's file in a file panel, one already showing it when there
+    /// is one; the route to it.
+    func openChatFile(_ id: String, _ source: ChatSource) async throws -> PanelRoute? {
+        var params: [String: Any] = ["workspaceId": source.workspaceId, "panelId": source.panelId, "id": id]
+        if let subagentId = source.subagentId { params["subagentId"] = subagentId }
+        return try await call("agents.openFile", params, as: String?.self).map { PanelRoute(workspaceId: source.workspaceId, panelId: $0) }
+    }
+}
+
+extension View {
+    /// Says why a chat's file did not open.
+    func chatFileRefusal(_ refusal: Binding<String?>) -> some View {
+        alert("Couldn't open this file", isPresented: Binding { refusal.wrappedValue != nil } set: { if !$0 { refusal.wrappedValue = nil } }) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(refusal.wrappedValue ?? "")
         }
     }
 }

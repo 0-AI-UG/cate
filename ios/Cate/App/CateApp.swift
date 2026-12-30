@@ -18,6 +18,8 @@ struct CateApp: App {
                 ChatScrollFixture().environment(delegate.core)
             } else if ProcessInfo.processInfo.arguments.contains("--terminal-fixture") {
                 TerminalFixture().environment(delegate.core)
+            } else if ProcessInfo.processInfo.arguments.contains("--terminal-places") {
+                TerminalPlacesFixture().environment(delegate.core)
             } else {
                 appRoot
             }
@@ -79,7 +81,7 @@ struct RootView: View {
         // The core's notification gate shows no banner while the app is in
         // front and `notifyOnlyWhenUnfocused` is on.
         .onChange(of: scenePhase, initial: true) { _, phase in
-            Task { await core.call("app.setActive", ["active": phase == .active]) }
+            core.ask("app.active", "app.setActive", ["active": phase == .active])
         }
         .onOpenURL { url in
             guard QRScanner.isPairingLink(url.absoluteString) else { return }

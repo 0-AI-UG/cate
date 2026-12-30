@@ -22,7 +22,7 @@ type Handlers<M extends keyof MobileCoreMethods> = {
 }
 
 export type ActionMethod =
-  | 'agents.watch' | 'agents.preview' | 'agents.openFile' | 'agents.unwatch' | 'agents.more' | 'agents.send' | 'agents.withdraw' | 'agents.attach' | 'agents.interrupt'
+  | 'agents.watch' | 'agents.preview' | 'agents.openFile' | 'agents.unwatch' | 'agents.more' | 'agents.send' | 'agents.withdraw' | 'agents.attach' | 'agents.answer' | 'agents.interrupt'
   | 'agents.choices' | 'agents.start' | 'agents.review'
 
 /** A worktree name for a new agent: its prompt's first words, and a suffix
@@ -38,8 +38,8 @@ export function createActionHandlers(conversations: MobileConversations): Handle
       conversations.watch(params)
       return null
     },
-    'agents.preview': ({ workspaceId, panelId, subagentId, id }) =>
-      workspaceFor(workspaceId).agents.preview({ panelId, id, ...(subagentId !== undefined ? { subagentId } : {}) }).catch(() => null),
+    'agents.preview': ({ workspaceId, panelId, subagentId, id, maxPixels }) =>
+      workspaceFor(workspaceId).agents.preview({ panelId, id, ...(subagentId !== undefined ? { subagentId } : {}), ...(maxPixels !== undefined ? { maxPixels } : {}) }).catch(() => null),
     async 'agents.openFile'({ workspaceId, panelId, subagentId, id }) {
       // Often outside the workspace (an agent's scratch folder) or only in the
       // CLI's store: the runtime says where it can be opened.
@@ -69,6 +69,8 @@ export function createActionHandlers(conversations: MobileConversations): Handle
         return { ok: false, message: errorMessage(error) }
       }
     },
+    'agents.answer': ({ workspaceId, panelId, askId, answer }) =>
+      attempt(() => workspaceFor(workspaceId).agents.answer({ panelId, askId, answer })),
     'agents.interrupt': ({ workspaceId, panelId }) =>
       attempt(() => workspaceFor(workspaceId).agents.interrupt({ panelId })),
     async 'agents.choices'({ workspaceId }) {

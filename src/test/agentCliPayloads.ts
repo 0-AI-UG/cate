@@ -1,4 +1,4 @@
-// What each agent CLI's hooks post as it works, one table for every CLI, so a
+// What each agent CLI's hooks, or Cate's code inside it, post as it works, one table for every CLI, so a
 // test says what happens once and runs it for all of them. Recorded from
 // claude 2.1.358, codex 0.180.0, opencode 1.19.6 and pi 1.4.0 and trimmed; the
 // real CLIs run the same states in services/agents/runtime/live.
@@ -47,7 +47,9 @@ export interface AgentCliPayloads {
 }
 
 const remove = { tool_name: 'Bash', tool_input: { command: 'rm -rf build' } }
-const questions = [{ question: 'Which color?' }]
+/** What `ask` asks, in every CLI. */
+const QUESTION = { question: 'Which color?', options: [{ label: 'Red' }, { label: 'Blue' }] }
+const questions = [QUESTION]
 const at = (offset = 0) => new Date(Date.now() + offset).toISOString()
 
 /** `dir` holds the transcript a CLI writes. */
@@ -62,32 +64,33 @@ export function agentCliPayloads(agentId: AgentId, dir: string, session = 's'): 
   const inTurn = (id = 't1') => { turn = id }
 
   if (agentId === 'claude-code') {
-    const hook = (name: string, extra: object = {}) => ({ hook_event_name: name, session_id: session, transcript_path: transcript, prompt_id: turn, ...extra })
+    const said = (name: string, extra: object = {}) => ({ hook_event_name: name, session_id: session, transcript_path: transcript, ...extra })
+    /** Of the turn that runs. */
+    const hook = (name: string, extra: object = {}) => said(name, { turn_id: turn, ...extra })
+    const begins = (prompt: string) => [said('UserPromptSubmit', { prompt }), hook('TurnStart', { prompt })]
     const bash = (id: string, command = 'sleep 12') => ({ tool_use_id: id, tool_name: 'Bash', tool_input: { command, description: `Run ${id}` } })
+    const asks = (call: { tool_use_id: string }) => [hook('PreToolUse', call), hook('Ask', { ...call, ask_id: call.tool_use_id })]
     const agent = { agent_id: 'sub-1', agent_type: 'general-purpose' }
     const running = [{ id: 'sub-1', type: 'subagent', status: 'running', description: 'Look around' }]
     let working: object[] = []
     return {
-      start: (id) => { inTurn(id); return [hook('UserPromptSubmit', { prompt: 'go' })] },
+      start: (id) => { inTurn(id); return begins('go') },
       tool: (id, command) => [hook('PreToolUse', bash(id, command))],
       toolDone: (id, { command, output = '', exit = 0 } = {}) => [exit === 0
         ? hook('PostToolUse', { ...bash(id, command), tool_response: { stdout: output, stderr: '', interrupted: false } })
         : hook('PostToolUseFailure', { ...bash(id, command), error: `Exit code ${exit}\n${output}` })],
-      end: () => [hook('Stop', { background_tasks: working })],
-      ask: () => [hook('PreToolUse', { tool_use_id: 'q', tool_name: 'AskUserQuestion', tool_input: { questions } })],
-      answer: () => [hook('PostToolUse', { tool_use_id: 'q', tool_name: 'AskUserQuestion' })],
-      compact: () => { inTurn('c1'); return [hook('PreCompact', { trigger: 'manual' })] },
-      compacted: () => [hook('SessionStart', { source: 'compact' }), hook('PostCompact', { trigger: 'manual' })],
-      fail: (message) => [hook('StopFailure', { error: 'unknown', last_assistant_message: message })],
-      interrupt: () => [hook('Interrupt', { reason: 'stop' })],
-      permit: () => [
-        hook('PreToolUse', { tool_use_id: 'p', ...remove }), hook('PermissionRequest', remove),
-        hook('Notification', { notification_type: 'permission_prompt', message: 'Claude needs your permission to use Bash' }),
-      ],
-      allowed: () => [hook('PostToolUse', { tool_use_id: 'p', ...remove })],
+      end: () => [hook('TurnEnd', { background_tasks: working })],
+      ask: () => asks({ tool_use_id: 'q', tool_name: 'AskUserQuestion', tool_input: { questions } } as { tool_use_id: string }),
+      answer: () => [hook('AskEnd', { ask_id: 'q' }), hook('PostToolUse', { tool_use_id: 'q', tool_name: 'AskUserQuestion' })],
+      compact: () => [said('PreCompact', { trigger: 'manual' })],
+      compacted: () => [said('SessionStart', { source: 'compact' }), said('PostCompact', { trigger: 'manual' }), said('State', { state: 'idle' })],
+      fail: (message) => [hook('TurnEnd', { error: message })],
+      interrupt: () => [hook('TurnEnd', { interrupted: true })],
+      permit: () => asks({ tool_use_id: 'p', ...remove }),
+      allowed: () => [hook('AskEnd', { ask_id: 'p' }), hook('PostToolUse', { tool_use_id: 'p', ...remove })],
       // Said by the agent that compacts.
-      compactFailed: (message) => [hook('StopFailure', { agent_id: 'compactor', last_assistant_message: message })],
-      compactCancelled: () => [],
+      compactFailed: (message) => [said('StopFailure', { agent_id: 'compactor', last_assistant_message: message }), said('State', { state: 'idle' })],
+      compactCancelled: () => [said('State', { state: 'idle' })],
       subagent: {
         id: 'sub-1',
         start: () => {
@@ -101,62 +104,55 @@ export function agentCliPayloads(agentId: AgentId, dir: string, session = 's'): 
       },
       background: {
         leave: (id, command) => [hook('PreToolUse', bash(id, command)), hook('PostToolUse', { ...bash(id, command), tool_response: { stdout: '', stderr: '', backgroundTaskId: `task-${id}` } })],
-        end: (id, command) => [hook('Stop', { background_tasks: [{ id: `task-${id}`, type: 'shell', status: 'running', description: `Run ${id}`, command }] })],
+        end: (id, command) => [hook('TurnEnd', { background_tasks: [{ id: `task-${id}`, type: 'shell', status: 'running', description: `Run ${id}`, command }] })],
         // It starts a turn of its own to say so.
         done: (id) => {
           inTurn(`after-${id}`)
-          return [hook('UserPromptSubmit', { prompt: `<task-notification>\n<task-id>task-${id}</task-id>\n<status>completed</status>\n<summary>Background command "Run ${id}" completed (exit code 0)</summary>\n</task-notification>` }), hook('Stop', { background_tasks: [] })]
+          return [...begins(`<task-notification>\n<task-id>task-${id}</task-id>\n<status>completed</status>\n<summary>Background command "Run ${id}" completed (exit code 0)</summary>\n</task-notification>`), hook('TurnEnd', { background_tasks: [] })]
         },
       },
     }
   }
 
   if (agentId === 'codex') {
-    const hook = (name: string, extra: object = {}) => ({ hook_event_name: name, session_id: session, turn_id: turn, transcript_path: transcript, ...extra })
+    const said = (name: string, extra: object = {}) => ({ hook_event_name: name, session_id: session, cwd: dir, transcript_path: transcript, ...extra })
+    /** Of the turn that runs. */
+    const hook = (name: string, extra: object = {}) => said(name, { turn_id: turn, ...extra })
     const bash = (id: string, command = 'sleep 12') => ({ tool_use_id: id, tool_name: 'Bash', tool_input: { command } })
-    const ended = (type: string, id: string, extra: object = {}) => ({ timestamp: at(), type: 'event_msg', payload: { type, turn_id: id, ...extra } })
-    const commandEnded = (id: string, output: string, exit: number) => record(ended('item_completed', turn, {
-      item: { type: 'CommandExecution', id, status: exit === 0 ? 'completed' : 'failed', aggregated_output: output, exit_code: exit },
-    }))
-    const agent = { agent_id: 'sub-1', agent_type: 'default', turn_id: 'sub-turn' }
+    /** One that ran on ended after its turn. */
+    const late = (id: string, output: string, extra: object = {}) => said('PostToolUse', { ...bash(id), tool_response: { output, ...extra } })
+    const agent = { agent_id: 'sub-1', turn_id: 'sub-turn' }
     const running = new Set<string>()
     return {
-      start: (id) => { inTurn(id); return [hook('UserPromptSubmit', { prompt: 'go' })] },
+      start: (id) => { inTurn(id); return [hook('TurnStart')] },
       tool: (id, command) => { running.add(id); return [hook('PreToolUse', bash(id, command))] },
-      // The hook does not say how it ended, the rollout does.
-      toolDone: (id, { command, output = '', exit = 0 } = {}) => {
-        running.delete(id)
-        commandEnded(id, output, exit)
-        return [hook('PostToolUse', { ...bash(id, command), tool_response: output })]
-      },
-      end: () => [hook('Stop')],
-      ask: () => [hook('PreToolUse', { tool_use_id: 'q', tool_name: 'request_user_input', tool_input: { questions } })],
-      answer: () => [hook('PostToolUse', { tool_use_id: 'q', tool_name: 'request_user_input' })],
-      compact: () => { inTurn('c1'); return [hook('PreCompact', { trigger: 'manual' })] },
-      compacted: () => [hook('PostCompact', { trigger: 'manual' })],
-      // No hook: the CLI only writes it down.
-      fail: (message) => record(ended('task_complete', turn, { error: { message } })),
-      // It declines what still ran.
-      interrupt: () => { for (const id of running) commandEnded(id, '', 1); running.clear(); return [hook('Interrupt')] },
-      permit: () => [hook('PermissionRequest', { cwd: dir, ...remove })],
-      allowed: () => [hook('PreToolUse', { tool_use_id: 'p', ...remove }), hook('PostToolUse', { tool_use_id: 'p', ...remove })],
-      compactFailed: (message) => record(ended('task_complete', 'c1', { error: { message } })),
-      compactCancelled: () => [hook('Interrupt')],
+      toolDone: (id, { command, output = '', exit = 0 } = {}) => { running.delete(id); return [hook('PostToolUse', { ...bash(id, command), tool_response: { output, ...(exit === 0 ? {} : { status: 'failed' }) } })] },
+      end: () => [hook('TurnEnd')],
+      ask: () => [hook('Ask', { ask_id: `${session}:1`, tool_use_id: 'q', answerable: false, tool_name: 'request_user_input', tool_input: { questions } })],
+      answer: () => [said('AskEnd', { ask_id: `${session}:1` })],
+      compact: () => { inTurn('c1'); return [hook('PreCompact')] },
+      compacted: () => [hook('PostCompact'), hook('TurnEnd')],
+      fail: (message) => [hook('TurnEnd', { error: JSON.stringify({ error: { type: 'invalid_request_error', message } }) })],
+      // What still ran is said to end once it does, here at once.
+      interrupt: () => { const ran = [...running]; running.clear(); return [hook('TurnEnd', { interrupted: true }), ...ran.map((id) => late(id, '', { status: 'failed' }))] },
+      permit: () => [hook('PreToolUse', { tool_use_id: 'p', ...remove }), hook('Ask', { ask_id: `${session}:2`, tool_use_id: 'p', answerable: true, ...remove })],
+      allowed: () => [said('AskEnd', { ask_id: `${session}:2` }), hook('PostToolUse', { tool_use_id: 'p', ...remove, tool_response: { output: '' } })],
+      compactFailed: (message) => [hook('TurnEnd', { error: message })],
+      compactCancelled: () => [hook('TurnEnd', { interrupted: true })],
       subagent: {
         id: 'sub-1',
         start: () => {
-          const call = { tool_use_id: 'spawn', tool_name: 'collaborationspawn_agent', tool_input: { task_name: 'look', message: 'Look at it all' } }
-          return [hook('PreToolUse', call), hook('PostToolUse', { ...call, tool_response: '{"task_name":"/root/look"}' })]
+          const call = { tool_use_id: 'spawn', tool_name: 'spawn_agent', tool_input: { description: 'look' } }
+          return [hook('PreToolUse', call), hook('PostToolUse', { ...call, tool_response: { output: '' } }), hook('SubagentStart', agent)]
         },
         tool: (id) => [hook('PreToolUse', { ...agent, ...bash(id) })],
-        toolDone: (id, output) => [hook('PostToolUse', { ...agent, ...bash(id), tool_response: output })],
-        end: () => [],
+        toolDone: (id, output) => [hook('PostToolUse', { ...agent, ...bash(id), tool_response: { output } })],
+        end: () => [hook('SubagentStop', agent)],
       },
       background: {
-        // Yielded from: started, and no end.
         leave: (id, command) => [hook('PreToolUse', bash(id, command))],
-        end: () => [hook('Stop')],
-        done: (id) => commandEnded(id, 'All good\n', 0),
+        end: () => [hook('TurnEnd')],
+        done: (id) => [late(id, 'All good\n')],
       },
     }
   }
@@ -173,14 +169,14 @@ export function agentCliPayloads(agentId: AgentId, dir: string, session = 's'): 
       tool: (id, command) => [part(id, 'running', command ? { input: { command } } : {})],
       toolDone: (id, { command, output = '', exit = 0 } = {}) => [part(id, 'completed', { output, metadata: { output, exit }, ...(command ? { input: { command } } : {}) })],
       end: () => [idle()],
-      ask: () => [event('question.asked', { questions })],
-      answer: () => [event('question.replied')],
+      ask: () => [event('question.asked', { requestID: 'que_q', questions })],
+      answer: () => [event('question.replied', { requestID: 'que_q' })],
       compact: () => [event('message.part.updated', { part: { type: 'compaction', auto: false } }), event('session.status', { status: { type: 'busy' } })],
       compacted: () => [event('session.compacted'), idle()],
       fail: (message) => [event('session.error', { error: { name: 'APIError', data: { message } } }), idle()],
       interrupt: () => [event('session.error', { error: { name: 'MessageAbortedError', data: { message: 'Aborted' } } }), idle()],
-      permit: () => [part('p', 'running'), event('permission.asked', { permission: 'bash', metadata: { command: 'rm -rf build' } })],
-      allowed: () => [event('permission.replied'), part('p', 'completed')],
+      permit: () => [part('p', 'running'), event('permission.asked', { requestID: 'per_p', callID: 'p', permission: 'bash', metadata: { command: 'rm -rf build' } })],
+      allowed: () => [event('permission.replied', { requestID: 'per_p' }), part('p', 'completed')],
       compactFailed: (message) => self.fail(message),
       compactCancelled: () => self.interrupt(),
       subagent: {
@@ -210,15 +206,15 @@ export function agentCliPayloads(agentId: AgentId, dir: string, session = 's'): 
       ...call(id, command), result: { content: [{ type: 'text', text: output }] }, isError: exit !== 0, executed: true,
     })],
     end: () => [event('agent_settled', { aborted: false })],
-    ask: () => [event('ui_prompt_start', { title: 'Which color?' })],
-    answer: () => [event('ui_prompt_end', { idle: false })],
+    ask: () => [event('ui_prompt_start', { title: QUESTION.question, prompt: { id: 'prompt-q', kind: 'select', title: QUESTION.question, options: ['Red', 'Blue'] }, calls: [{ id: 'q', name: 'question', input: QUESTION }] })],
+    answer: () => [event('ui_prompt_end', { prompt: { id: 'prompt-q' }, idle: false })],
     compact: () => [event('session_before_compact', { reason: 'manual' })],
     compacted: () => [event('session_compact', { reason: 'manual' })],
     fail: (message) => [event('agent_settled', { aborted: false, error: message })],
     interrupt: () => [event('agent_settled', { aborted: true })],
     // Pi asks through its extensions, in their words.
-    permit: () => [event('ui_prompt_start', { title: 'rm -rf build' })],
-    allowed: () => [event('ui_prompt_end', { idle: false })],
+    permit: () => [event('ui_prompt_start', { title: 'Run it?', prompt: { id: 'prompt-p', kind: 'confirm', title: 'Run it?' }, calls: [{ id: 'p', name: 'bash', input: { command: 'rm -rf build' } }] })],
+    allowed: () => [event('ui_prompt_end', { prompt: { id: 'prompt-p' }, idle: false })],
     compactFailed: (message) => [event('session_compact_failed', { reason: 'manual', error: message })],
     compactCancelled: () => [event('session_compact_failed', { reason: 'manual', aborted: true })],
     subagent: {

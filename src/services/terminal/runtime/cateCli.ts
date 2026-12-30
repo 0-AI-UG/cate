@@ -9,9 +9,12 @@ import { writeFileAtomic } from '@kernel/state/node'
 import { shQuote } from '@runtime/daemon/contract'
 import type { EnvContributor } from './extensions'
 
-/** Prepends `dir` to the env's PATH, whatever its case (Windows uses `Path`). */
+/** The env's name for PATH (Windows uses `Path`). */
+export const pathKey = (env: Readonly<Record<string, string>>): string => Object.keys(env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH'
+
+/** Prepends `dir` to the env's PATH. */
 export function prependPath(env: Readonly<Record<string, string>>, dir: string): Record<string, string> {
-  const key = Object.keys(env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH'
+  const key = pathKey(env)
   return { [key]: env[key] ? dir + path.delimiter + env[key] : dir }
 }
 

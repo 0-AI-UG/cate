@@ -34,7 +34,7 @@ final class ChatScrollingUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--chat-scroll-fixture", "--chat-media-fixture"]
         app.launch()
-        let steps = app.buttons.matching(NSPredicate(format: "label CONTAINS '13 steps'")).firstMatch
+        let steps = app.buttons.matching(NSPredicate(format: "label CONTAINS '14 steps'")).firstMatch
         XCTAssertTrue(steps.waitForExistence(timeout: 15))
         let reply = app.staticTexts["The header overlaps the list."]
         XCTAssertTrue(reply.waitForExistence(timeout: 5))
@@ -55,6 +55,66 @@ final class ChatScrollingUITests: XCTestCase {
         expectation(for: NSPredicate { _, _ in abs(reply.frame.minY - below) <= 1 }, evaluatedWith: nil)
         waitForExpectations(timeout: 5)
         XCTAssertEqual(steps.frame.minY, row, accuracy: 1, "Closing the steps moved their row")
+    }
+
+    /// An edit shows while the steps are folded, and opens to its lines.
+    @MainActor
+    func testAnEditShowsTheLinesItChanged() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--chat-scroll-fixture", "--chat-media-fixture"]
+        app.launch()
+        let edit = app.buttons.matching(NSPredicate(format: "label CONTAINS 'src/header.css' AND label CONTAINS '2 lines added, 1 lines removed'")).firstMatch
+        XCTAssertTrue(edit.waitForExistence(timeout: 15))
+        XCTAssertFalse(app.staticTexts["+  top: 0;"].exists)
+        edit.tap()
+        XCTAssertTrue(app.staticTexts["+  top: 0;"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["-  position: absolute;"].exists)
+    }
+
+    @MainActor
+    func testTappingAnImageShowsItLargeOverTheChat() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--chat-scroll-fixture", "--chat-media-fixture"]
+        app.launch()
+        let preview = app.buttons["Image"].firstMatch
+        XCTAssertTrue(preview.waitForExistence(timeout: 15))
+        for _ in 0..<5 where !preview.isHittable { app.swipeDown() }
+        preview.tap()
+        let large = app.images["chat-image"]
+        XCTAssertTrue(large.waitForExistence(timeout: 5))
+        XCTAssertEqual(large.frame.width, app.frame.width, accuracy: 1)
+        XCTAssertTrue(app.buttons["Open on canvas"].isHittable)
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        app.buttons["Close"].tap()
+        XCTAssertTrue(large.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(preview.isHittable, "The chat did not stay where it was")
+        // A drag down closes it too.
+        preview.tap()
+        XCTAssertTrue(large.waitForExistence(timeout: 5))
+        large.swipeDown()
+        XCTAssertTrue(large.waitForNonExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testAPermissionIsAnsweredInTheChatWithTheWholeCommandInView() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--chat-scroll-fixture", "--chat-ask-fixture"]
+        app.launch()
+        let result = app.staticTexts["scroll-position-result"]
+        for (button, said) in [("Allow", "Answered allow"), ("Deny", "Answered deny")] {
+            app.buttons["Ask permission"].tap()
+            let request = app.staticTexts["ask-request"]
+            XCTAssertTrue(request.waitForExistence(timeout: 10))
+            XCTAssertTrue(request.label.hasSuffix("npm run build"))
+            XCTAssertTrue(app.buttons[button].isHittable)
+            app.buttons[button].tap()
+            XCTAssertTrue(request.waitForNonExistence(timeout: 5))
+            XCTAssertEqual(result.label, said)
+        }
     }
 
     @MainActor

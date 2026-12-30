@@ -6,6 +6,37 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+### Added
+
+- **Answer an agent in the phone chat**: allow or deny a command, shown whole. It works the same for Claude Code, Codex, OpenCode and Pi, and denying always stops the turn. Questions are answered in the terminal, one tap away.
+- **What an agent changed** shows in the phone chat: each edit and new file with its added and removed lines, for Claude Code, Codex, OpenCode and Pi. Needs this version on the computer.
+
+### Changed
+
+- **Cate talks to Claude Code, Codex, OpenCode and Pi directly** instead of guessing from their hooks. When a turn starts and ends and what an agent asks comes from the agent itself. Answers from a chat go to the very question they are for, also while someone types in the terminal, and Codex, OpenCode and Pi take prompts and interrupts without keystrokes.
+- **Codex needs no hook approval any more**, and works with Cate in every folder. In Cate's terminals `codex` runs on a server of its own that Cate follows. Cate no longer writes to a project's `.codex/hooks.json`, and takes its old entries out. `codex exec` and a Codex started by its full path run as without Cate, so their status is not shown.
+- **Claude Code 2.1.287 or later** is needed for Cate's integration. Cate no longer writes to a project's `.claude/settings.local.json`, and takes its old entries out.
+- **Images in a phone chat** open large over the chat, to zoom into and drag away. **Open on canvas** there opens the file in a panel, as a tap did before.
+- **Image previews** in a phone chat load faster: the computer sends large PNG and JPEG files as small previews, and the whole image only when you open it.
+
+### Fixed
+
+- **"Compacting" no longer blocks a chat**: Claude Code now summarizes long conversations ahead of time and never says that it is done. The chat then showed "Compacting" and held back every message.
+- **Prompts typed in Claude's terminal while it works** show in the chat. They were missing before.
+- **Claude going on with a waiting prompt**, also after an interrupt, shows as working in the chat instead of idle.
+- **A command Codex killed on an interrupt** no longer shows as running in the background.
+- **An agent's status no longer gets stuck**: when Claude Code, Codex or Pi itself says that it is done, asks something or works again, Cate goes by that if its other signals missed it. Threads, notifications, the chat and `cate agent` follow, and waiting prompts go out.
+- **Chats and threads that stood still after a reconnect** go on. A chat missed all new messages then, and threads kept their old status.
+- **A prompt sent now** always goes out, also when the end of the interrupted turn is never seen. Stopping OpenCode also works a few seconds after an earlier stop.
+- **`cate agent wait`** returns when an agent asks for an approval or has a question, and `cate agent list` says so. It no longer returns between a turn and the next one that follows at once.
+- **A Codex command you deny** no longer shows as running in the background for a moment.
+- **The phone app recovers** when iOS ends its connection process in the background: open chats and terminals go on instead of standing still.
+- **The phone's terminal** fills the space down to the keys, without the gap, and fades out there.
+- **An agent that asks several questions**, or for several commands at once, keeps showing that it asks until the last one is answered.
+- **A terminal in use on another device** no longer shows in the wrong size on the phone before saying so.
+- **A terminal is in use on the phone** only while you look at it there. Opening the agent's chat over it now gives it back to the desktop.
+- **Installing an agent or signing in** happens once at a time per computer. Settings shows it whichever workspace runs it, with its terminal and Cancel, also while no workspace is open.
+
 ## [iOS 0.1.9 (37)] - 2026-12-29
 
 Needs Cate 2.2.0-beta.11 or later on the computer, like 0.1.8.
@@ -910,7 +941,6 @@ This beta rebuilds Cate around workspace runtimes. Each open workspace now runs 
 
 - **Settings split into Device and Workspace tabs**, so it is clear which settings follow the device and which belong to the workspace.
 - **Open dialog** with a workspace picker, and a new **What's New** page.
-- **Keep awake** button to keep the computer running a workspace awake.
 - **`cate serve`** serves a folder as a workspace runtime from the command line.
 
 ### Changed
@@ -1194,7 +1224,6 @@ Cate 1.7 brings T3 conversations into the canvas, adds multi-file change reviews
 - **Review-time Git actions**: stage, unstage, discard, commit, push, and open pull requests from eligible reviews across local, SSH, and WSL workspaces.
 - **Terminal-agent orchestration**: use Cate CLI to create, inspect, message, review, and manage visible coding-agent workers, including nested workers and isolated worktrees, with separate read and control permissions.
 - **Kiro CLI support**: detect and orchestrate Kiro alongside the other supported terminal coding agents, including follow-ups and session resume.
-- **Keep awake**: prevent automatic system sleep while Cate is running with a session-only canvas control shared across windows.
 - **Browser password saving**: save or update submitted credentials after explicit confirmation, or add credentials manually in the password manager.
 - **Panel shortcuts and skill sources**: rename focused panels with a customizable shortcut, copy absolute or workspace-relative paths from tab menus, and browse additional popular skill repositories.
 
@@ -1230,7 +1259,6 @@ This beta brings T3 conversations into Cate, improves worktree-aware panels and 
 
 - **T3 chat panels**: use the bundled T3 chat interface with native provider settings, authentication, custom models, and separate provider accounts.
 - **Conversation switching**: start or resume chats from the canvas action bar or the compact selector beside a panel's worktree selector.
-- **Keep awake**: prevent automatic system sleep while Cate is running with a session-only canvas control shared across windows.
 - **Browser password saving**: save or update submitted credentials after explicit native confirmation, or add credentials manually in the password manager.
 - **More skill sources**: browse additional popular skill repositories from Cate's skill catalog.
 

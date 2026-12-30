@@ -62,21 +62,6 @@ describe('agent activity controls', () => {
     stop()
   })
 
-  it('shows hook approval separately from integration On and automatic tool approvals', async () => {
-    inspectHooks.mockResolvedValue([{ agentId: 'codex', displayName: 'Codex', folderPresent: true, injected: true, hookTrust: 'approval-required', approvalDetection: { source: 'config', mode: 'automatic', detail: 'test' } }])
-    await render(<HookHarness workspaceId="ws" />, install())
-    const row = host.querySelector('[data-agent-hook-id="codex"]')!
-    expect(row.textContent).toContain('Cate integration needs approval')
-    expect(row.textContent).toContain('/hooks')
-    expect(row.textContent).toContain('Automatic')
-    expect(row.querySelector('[aria-label="Codex Cate integration status"] span')?.getAttribute('style')).toContain('--activity-orange')
-    expect(row.querySelector('[aria-label="Codex Cate integration"]')?.getAttribute('aria-checked')).toBe('true')
-    inspectHooks.mockResolvedValue([{ agentId: 'codex', displayName: 'Codex', folderPresent: true, injected: true, hookTrust: 'trusted' }])
-    await act(async () => host.querySelector<HTMLButtonElement>('button')!.click())
-    expect(row.textContent).not.toContain('Cate integration needs approval')
-    expect(row.querySelector('[aria-label="Codex Cate integration status"] span')?.getAttribute('style')).toContain('--git-added')
-  })
-
   it('shows when the hooks will be installed', async () => {
     inspectHooks.mockResolvedValue([{ agentId: 'claude-code', displayName: 'Claude Code', folderPresent: false, injected: false }])
     await render(<HookHarness workspaceId="ws" />, install())
@@ -117,34 +102,16 @@ describe('agent activity controls', () => {
     expect(host.querySelector('[aria-label="Codex Cate integration"]')?.getAttribute('aria-checked')).toBe('false')
   })
 
-  it.each([
-    ['automatic', 'Automatic'], ['manual', 'Manual'], ['unknown', 'Unknown'],
-  ])('shows a short read-only approval label for %s', async (mode, label) => {
-    inspectHooks.mockResolvedValue([{
-      agentId: 'codex', displayName: 'Codex', folderPresent: true, injected: true,
-      approvalDetection: { source: 'config', mode, detail: '/home/test/.codex/config.toml' },
-    }])
-    await render(<HookHarness workspaceId="ws" />, install())
-    expect(host.textContent).toContain(`Approvals${label}`)
-    expect(host.textContent).not.toContain('/home/test/.codex/config.toml')
-    expect(host.querySelector('[title="/home/test/.codex/config.toml"]')).not.toBeNull()
-    expect(host.querySelector('[aria-label="Codex approval mode"]')).toBeNull()
-    expect(host.querySelector('[aria-label="Codex Cate integration"]')).not.toBeNull()
-    expect(set).not.toHaveBeenCalled()
-    expect(host.textContent).not.toContain('human permission-prompt notification')
-  })
-
-  it('refreshes detected configuration', async () => {
+  it('checks again on a refresh', async () => {
     inspectHooks.mockResolvedValue([])
     await render(<HookHarness workspaceId="ws" />, install())
-    expect(host.textContent).toContain('ApprovalsUnknown')
-    inspectHooks.mockResolvedValue([{
-      agentId: 'codex', displayName: 'Codex', folderPresent: true, injected: true,
-      approvalDetection: { source: 'config', mode: 'manual', detail: 'Codex default: approvals_reviewer = user' },
-    }])
+    const row = host.querySelector('[data-agent-hook-id="codex"]')!
+    expect(row.textContent).toContain('Installs when a terminal opens')
+    inspectHooks.mockResolvedValue([{ agentId: 'codex', displayName: 'Codex', folderPresent: true, injected: true }])
     await act(async () => { [...host.querySelectorAll('button')].find((b) => b.textContent === 'Refresh detection')!.click() })
     expect(inspectHooks).toHaveBeenCalledTimes(2)
-    expect(host.textContent).toContain('ApprovalsManual')
+    expect(row.textContent).toContain('Cate integration installed')
+    expect(row.querySelector('[aria-label="Codex Cate integration status"] span')?.getAttribute('style')).toContain('--git-added')
     expect(set).not.toHaveBeenCalled()
   })
 })

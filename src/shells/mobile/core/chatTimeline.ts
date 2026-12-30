@@ -194,6 +194,7 @@ export function createChatTimeline(first: string | null = null): ChatTimeline {
           .map((prompt) => ({ id: prompt.id, text: promptText(prompt), message: PROMPT_NOT_TAKEN })),
         turn: open ? { state } : null,
         now: nowOf(conversation, open ? state : null),
+        ask: open || conversation?.activity?.kind !== 'asking' ? null : conversation.ask ?? null,
         items,
       }
     },

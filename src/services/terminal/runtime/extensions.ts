@@ -1,6 +1,7 @@
 // Extension points of the terminal service. Other runtime modules (the api
 // router, agents, T3) plug in here, so terminal never imports them.
 
+import type { ProgramStatus } from './programStatus'
 import type { LaunchIntent, TerminalActivity } from '../contract'
 import type { ProcTree } from './procScan'
 
@@ -57,3 +58,4 @@ export interface ActivityScan {
 }
 
 export type ActivityObserver = (scan: ActivityScan) => void
+export type ProgramStatusObserver = (terminalId: string, status: ProgramStatus) => void

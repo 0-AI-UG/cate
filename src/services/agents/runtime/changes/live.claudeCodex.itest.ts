@@ -1,13 +1,14 @@
 import { describe, expect, test } from 'vitest'
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
-import { assertCapturedEdit, LIVE_AGENT_CHANGES } from './liveHarness'
+import { assertCapturedEdit, LIVE_AGENT_CHANGES, runLiveTui } from './liveHarness'
 import { createMockChangeFixture, MOCK_EDIT_PROMPT } from './liveMock'
-import { createAgentChangesStore } from './store'
 
-// Provider config (including project trust) is in the fixture's CODEX_HOME.
-const codexArgs = ['exec', '--ephemeral', '--ignore-rules', '--sandbox', 'workspace-write',
-  '--dangerously-bypass-hook-trust', '-c', 'approval_policy="never"', MOCK_EDIT_PROMPT]
+/** In its terminal, the only place Cate follows Codex, until its turn ended. */
+const runCodex = (fixture: Awaited<ReturnType<typeof createMockChangeFixture>>): Promise<void> => runLiveTui('codex', fixture.args, {
+  cwd: fixture.cwd, env: fixture.env, renderScreen: true, timeout: 60_000,
+  complete: () => fixture.posts.some(({ body }) => (body as { payload?: { hook_event_name?: string } }).payload?.hook_event_name === 'TurnEnd'),
+})
 
 describe.skipIf(!LIVE_AGENT_CHANGES)('real CLI recorded changes', () => {
   test('Claude native Edit reaches shipped authenticated ingestion and durable history', { timeout: 150_000 }, async () => {
@@ -27,22 +28,17 @@ describe.skipIf(!LIVE_AGENT_CHANGES)('real CLI recorded changes', () => {
       { name: 'apply_patch', arguments: '*** Begin Patch\n*** Update File: target.txt\n@@\n-before\n+after\n*** End Patch' },
     ])
     try {
-      const output = await fixture.run('codex', codexArgs)
-      if (process.env.CATE_LIVE_KEEP_FIXTURES === '1') await writeFile(path.join(fixture.cwd, '..', 'cli-output.json'), JSON.stringify(output), { mode: 0o600 })
+      await runCodex(fixture)
       await assertCapturedEdit(fixture, 'codex')
     } finally { await fixture.close() }
   })
 
   test('Codex real multi-file patch preserves Unicode edits, creation, deletion coverage and rename attribution', { timeout: 150_000 }, async () => {
     const patch = '*** Begin Patch\n*** Update File: nested/é.txt\n@@\n first\n-before\n+after\n last\n*** Add File: created.txt\n+created\n*** Delete File: obsolete.txt\n*** Update File: rename-before.txt\n*** Move to: rename-after.txt\n@@\n-old-name\n+new-name\n*** End Patch'
-    const fixture = await createMockChangeFixture('codex', () => [{ name: 'apply_patch', arguments: patch }])
+    const fixture = await createMockChangeFixture('codex', () => [{ name: 'apply_patch', arguments: patch }], MOCK_EDIT_PROMPT,
+      { 'nested/é.txt': 'first\nbefore\nlast\n', 'obsolete.txt': 'deleted-before-image\n', 'rename-before.txt': 'old-name\n' })
     try {
-      await mkdir(path.join(fixture.cwd, 'nested'))
-      await writeFile(path.join(fixture.cwd, 'nested', 'é.txt'), 'first\nbefore\nlast\n')
-      await writeFile(path.join(fixture.cwd, 'obsolete.txt'), 'deleted-before-image\n')
-      await writeFile(path.join(fixture.cwd, 'rename-before.txt'), 'old-name\n')
-      const output = await fixture.run('codex', codexArgs)
-      if (process.env.CATE_LIVE_KEEP_FIXTURES === '1') await writeFile(path.join(fixture.cwd, '..', 'cli-output.json'), JSON.stringify(output), { mode: 0o600 })
+      await runCodex(fixture)
       expect(await readFile(path.join(fixture.cwd, 'nested', 'é.txt'), 'utf8')).toBe('first\nafter\nlast\n')
       expect(await readFile(path.join(fixture.cwd, 'created.txt'), 'utf8')).toBe('created\n')
       expect(await readFile(path.join(fixture.cwd, 'rename-after.txt'), 'utf8')).toBe('new-name\n')
@@ -68,7 +64,7 @@ describe.skipIf(!LIVE_AGENT_CHANGES)('real CLI recorded changes', () => {
       expect(changedLines('rename-before.txt', 'delete')).toEqual(['old-name'])
       expect(changedLines('rename-after.txt', 'add')).toEqual(['new-name'])
       expect(changedLines('obsolete.txt', 'delete')).toEqual(['deleted-before-image'])
-      expect(await createAgentChangesStore(fixture.historyDir).list(fixture.cwd)).toEqual(records)
+      expect(await fixture.reopened()).toEqual(records)
     } finally { await fixture.close() }
   })
 })

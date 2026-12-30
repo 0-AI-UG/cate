@@ -3,7 +3,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { setMachineResolver, setWorkspaceResolver } from '@kernel/rpc/client'
 import { installClientUi } from '@kernel/interaction'
-import { AGENTS, type AgentClisState, type AgentSetupSnapshot, type AgentAvailability } from '@services/agents/contract'
+import { AGENTS, type AgentClisState, type AgentSetupOperation, type AgentSetupSnapshot, type AgentAvailability } from '@services/agents/contract'
 import { AgentSpawnFlyout } from './AgentSpawnFlyout'
 import { AgentSetupSettings } from './AgentSetupSettings'
 import { machineSettingsTable } from '@panels/settings'
@@ -26,6 +26,7 @@ describe('AI & Agents settings', () => {
   let availabilityStream: ReturnType<typeof fakeStream<ChannelEvent<AgentAvailability, AgentAvailability>>>
   let clisStream: ReturnType<typeof fakeStream<ChannelEvent<AgentClisState, AgentClisState>>>
   let serverSnapshot: AgentSetupSnapshot
+  let operations: AgentSetupOperation[] = []
   let revision = 0
   let clisRevision = 0
   /** The machine's half: the CLIs without what a workspace adds. */
@@ -33,16 +34,17 @@ describe('AI & Agents settings', () => {
     if (!clisRevision) clisStream.emit({ kind: 'snapshot', rev: clisRevision++, snapshot: state })
     else clisStream.emit({ kind: 'change', rev: clisRevision++, change: state })
   }
-  const publish = (snapshot: AgentSetupSnapshot) => {
+  const publish = (snapshot: AgentSetupSnapshot, changed = operations) => {
     serverSnapshot = snapshot
-    publishClis({ agents: snapshot.agents.map(({ hooksReady: _hooks, ...cli }) => cli), error: null })
+    operations = changed
+    publishClis({ agents: snapshot.agents.map(({ hooksReady: _hooks, ...cli }) => cli), operations, error: null })
     const state: AgentAvailability = { snapshot, types: snapshot.agents.map((agent) => ({ agentId: agent.agentId, displayName: agent.displayName, ready: agent.installation.status === 'installed' && agent.hooksReady && agent.authentication.status !== 'signed-out' })), refreshing: false, error: null }
     if (!revision) availabilityStream.emit({ kind: 'snapshot', rev: revision++, snapshot: state })
     else availabilityStream.emit({ kind: 'change', rev: revision++, change: state })
   }
   const inspect = async () => {
     try { publish(await setupInspect()) }
-    catch { publishClis({ agents: null, error: 'Could not inspect the agents on this computer. Try refreshing.' }) }
+    catch { publishClis({ agents: null, operations, error: 'Could not inspect the agents on this computer. Try refreshing.' }) }
   }
   let settingsRevision = 1
   let settingsStream: ReturnType<typeof fakeStream>
@@ -52,7 +54,6 @@ describe('AI & Agents settings', () => {
   const setupCancel = vi.fn()
 
   const snapshot = (): AgentSetupSnapshot => ({
-    operations: [],
     agents: AGENTS.map((agent) => ({
       agentId: agent.id,
       displayName: agent.displayName,
@@ -65,7 +66,7 @@ describe('AI & Agents settings', () => {
     })),
   })
 
-  async function render(workspaceId: string | null = 'ws', onOpenSetupTerminal?: (panelId: string) => Promise<boolean>) {
+  async function render(workspaceId: string | null = 'ws', onOpenSetupTerminal?: (operation: { workspaceId: string; panelId: string }) => Promise<boolean>) {
     await act(async () => { root.render(<AgentSetupSettings machine="this" workspaceId={workspaceId} onOpenSetupTerminal={onOpenSetupTerminal} />) })
     await act(async () => { await inspect(); settingsStream.emit({ kind: 'snapshot', rev: 1, snapshot: { ...machineSettingsTable.defaults } }) })
   }
@@ -88,6 +89,7 @@ describe('AI & Agents settings', () => {
     availabilityStream = fakeStream()
     clisStream = fakeStream()
     revision = 0
+    operations = []
     clisRevision = 0
     settingsRevision = 1
     setupCancel.mockResolvedValue({ ok: true })
@@ -95,9 +97,9 @@ describe('AI & Agents settings', () => {
     document.body.appendChild(host)
     root = createRoot(host)
     const runtime = { agents: { inspectHooks, availability: () => availabilityStream.sub,
-      setupBegin: async (input: unknown) => { const operation = await setupBegin(input); publish({ ...serverSnapshot, operations: [operation] }); return operation },
-      setupCancel: async (input: { operationId: string }) => { const result = await setupCancel(input); publish({ ...serverSnapshot, operations: serverSnapshot.operations.map((op) => op.id === input.operationId ? { ...op, status: 'cancelled' } : op) }); return result } } }
-    const machine = { agentClis: { state: () => clisStream.sub }, settings: { set: setSetting, subscribe: settingsSubscribe } }
+      setupBegin: async (input: unknown) => { const operation = await setupBegin(input); publish(serverSnapshot, [operation]); return operation } } }
+    const machine = { agentClis: { state: () => clisStream.sub,
+      setupCancel: async (input: { operationId: string }) => { const result = await setupCancel(input); publish(serverSnapshot, operations.map((op) => op.id === input.operationId ? { ...op, status: 'cancelled' } : op)); return result } }, settings: { set: setSetting, subscribe: settingsSubscribe } }
     const stops = [
       setWorkspaceResolver((id) => id === 'ws' ? runtime as never : null),
       setMachineResolver((key) => key === 'this' ? machine as never : null),
@@ -133,15 +135,6 @@ describe('AI & Agents settings', () => {
     expect(row('codex').querySelector('[aria-label="Codex Cate integration"]')).not.toBeNull()
   })
 
-  it('does not call an installed signed-in Codex ready while its hooks need approval', async () => {
-    inspectHooks.mockResolvedValue([{ agentId: 'codex', displayName: 'Codex', folderPresent: true, injected: true, hookTrust: 'approval-required' }])
-    await render()
-    expect(row('codex').querySelector('h3')?.textContent).toContain('Cate integration needs approval')
-    expect(row('codex').querySelector('h3')?.textContent).not.toContain('Ready')
-    await expand('codex')
-    expect(row('codex').textContent).toContain('/hooks')
-  })
-
   it('distinguishes an unreadable identity from signed out and keeps downloads available', async () => {
     const state = snapshot()
     state.agents[0].authentication = { status: 'unknown', detail: 'The CLI does not expose account identity.' }
@@ -172,11 +165,9 @@ describe('AI & Agents settings', () => {
 
 
 
-  it('recovers running setup progress after reopening settings', async () => {
-    const state = snapshot()
-    state.operations = [{ id: 'existing-login', agentId: 'codex', action: 'login', status: 'running', message: 'Complete the existing sign-in terminal.', startedAt: new Date().toISOString() }]
-    setupInspect.mockResolvedValue(state)
-    await render()
+  it.each(['ws', null])('shows and cancels a setup another workspace runs, with workspace %s open', async (workspaceId) => {
+    operations = [{ id: 'existing-login', workspaceId: 'other', agentId: 'codex', action: 'login', status: 'running', message: 'Complete the existing sign-in terminal.', startedAt: new Date().toISOString() }]
+    await render(workspaceId)
     expect(row('codex').textContent).toContain('Signing in')
     await act(async () => { button(row('codex'), 'Cancel').click() })
     expect(setupCancel).toHaveBeenCalledWith({ operationId: 'existing-login' })
@@ -184,19 +175,15 @@ describe('AI & Agents settings', () => {
   })
 
   it.each(['running', 'failed'] as const)('opens the native setup terminal for a %s operation', async (status) => {
-    const state = snapshot()
-    state.operations = [{ id: 'native-login', agentId: 'codex', action: 'login', status, panelId: 'login-terminal', startedAt: new Date().toISOString() }]
-    setupInspect.mockResolvedValue(state)
+    operations = [{ id: 'native-login', workspaceId: 'other', agentId: 'codex', action: 'login', status, panelId: 'login-terminal', startedAt: new Date().toISOString() }]
     const open = vi.fn().mockResolvedValue(true)
     await render('ws', open)
     await act(async () => { button(row('codex'), 'Open setup terminal').click() })
-    expect(open).toHaveBeenCalledWith('login-terminal')
+    expect(open).toHaveBeenCalledWith({ workspaceId: 'other', panelId: 'login-terminal' })
   })
 
   it('explains when the setup terminal was closed before navigation', async () => {
-    const state = snapshot()
-    state.operations = [{ id: 'native-login', agentId: 'codex', action: 'login', status: 'failed', panelId: 'closed-terminal', startedAt: new Date().toISOString() }]
-    setupInspect.mockResolvedValue(state)
+    operations = [{ id: 'native-login', workspaceId: 'other', agentId: 'codex', action: 'login', status: 'failed', panelId: 'closed-terminal', startedAt: new Date().toISOString() }]
     await render('ws', async () => false)
     await act(async () => { button(row('codex'), 'Open setup terminal').click() })
     expect(row('codex').textContent).toContain('The setup terminal is no longer open.')

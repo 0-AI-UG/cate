@@ -22,11 +22,11 @@ const patch = (file: string, after = 'new') => `diff --git a/${file} b/${file}\n
 // `start` is the payload announcing the call, for the CLIs that send one.
 const adapters = [
   { id: 'claude-code', tool: 'Edit',
-    lifecycle: (start: boolean, session: string) => ({ hook_event_name: start ? 'UserPromptSubmit' : 'Stop', session_id: session }),
+    lifecycle: (start: boolean, session: string) => ({ hook_event_name: start ? 'TurnStart' : 'TurnEnd', session_id: session }),
     start: (input: unknown, session: string, call: string) => ({ hook_event_name: 'PreToolUse', session_id: session, tool_use_id: call, tool_name: 'Edit', tool_input: input }),
     wrap: (input: unknown, output: unknown, session: string, call: string) => ({ hook_event_name: 'PostToolUse', session_id: session, tool_use_id: call, tool_name: 'Edit', tool_input: input, tool_response: output }) },
   { id: 'codex', tool: 'apply_patch',
-    lifecycle: (start: boolean, session: string) => ({ hook_event_name: start ? 'UserPromptSubmit' : 'Stop', session_id: session }),
+    lifecycle: (start: boolean, session: string) => ({ hook_event_name: start ? 'TurnStart' : 'TurnEnd', session_id: session }),
     start: (input: unknown, session: string, call: string) => ({ hook_event_name: 'PreToolUse', session_id: session, tool_use_id: call, tool_name: 'apply_patch', tool_input: input }),
     wrap: (input: unknown, output: unknown, session: string, call: string) => ({ hook_event_name: 'PostToolUse', session_id: session, tool_use_id: call, tool_name: 'apply_patch', tool_input: input, tool_response: output }) },
   { id: 'opencode', tool: 'edit',
@@ -96,24 +96,6 @@ describe.each(adapters)('$id capture contract', (adapter) => {
     await turn('', patch('a.ts'))
     expect(await hooks.listChanges('/repo')).toEqual([])
   })
-
-  if (adapter.start) it.skipIf(process.platform === 'win32')('runs the materialized stdin bridge through HTTP to durable capture', async () => {
-    const calls: Array<[string, AgentToolUse]> = []
-    hooks.onToolUse((terminalId, use) => { if (use.phase === 'end') calls.push([terminalId, use]) })
-    const env = await hooks.envForPty('one', { PATH: process.env.PATH ?? '' })
-    const endpoint = await hooks.endpoint()
-    const bridge = (payload: unknown) => new Promise<void>((resolve, reject) => {
-      const child = execFile(path.join(endpoint.dir, `cate-hook-bridge-${adapter.id}`), [], { env, timeout: 10000 }, (error) => error ? reject(error) : resolve())
-      child.stdin!.end(JSON.stringify(payload))
-    })
-    const input = { file_path: 'bridge.ts', old_string: 'a', new_string: 'b' }
-    await bridge(adapter.start(input, 'bridge-session', 'bridge-call'))
-    patches.push(patch('bridge.ts'))
-    await bridge(adapter.wrap(input, {}, 'bridge-session', 'bridge-call'))
-    expect((await hooks.listChanges('/repo')).flatMap((record) => record.files)).toMatchObject([{ path: 'bridge.ts', additions: 1, deletions: 1 }])
-    // The same call is the panel's chat step, named by the file.
-    expect(calls.map(([terminalId, call]) => [terminalId, agentStepWords({ name: call.name!, input: call.input, output: call.result }, '/repo')])).toEqual([['one', { tool: 'Edit', subject: 'bridge.ts' }]])
-  })
 })
 
 it('executes the generated OpenCode plugin and gives a subagent\'s writes to its parent\'s turn', async () => {
@@ -123,13 +105,15 @@ it('executes the generated OpenCode plugin and gives a subagent\'s writes to its
   const status = (type: string) => `await bridge.event({ event: { type: 'session.status', properties: { sessionID: 'parent', status: { type: '${type}' } } } });`
   const script = `
     const { CateHookBridge } = await import(${JSON.stringify('data:text/javascript;base64,' + Buffer.from(plugin).toString('base64'))});
-    const bridge = await CateHookBridge();
+    const bridge = await CateHookBridge({ client: {} });
     ${status('busy')}
     await bridge.event({ event: { type: 'session.created', properties: { info: { id: 'child', parentID: 'parent' } } } });
     await bridge.event({ event: { type: 'message.part.updated', properties: { part: { sessionID: 'child', type: 'tool', tool: 'edit', callID: 'edit', state: { status: 'completed', input: { filePath: 'plugin.ts', oldString: 'old', newString: 'new' } } } } } });
     await bridge.event({ event: { type: 'message.part.updated', properties: { part: { sessionID: 'child', type: 'tool', tool: 'bash', callID: 'running', state: { status: 'running', input: { command: 'npm test' } } } } } });
     await bridge.event({ event: { type: 'message.part.updated', properties: { part: { sessionID: 'child', type: 'tool', tool: 'bash', callID: 'refused', state: { status: 'error', input: { command: 'rm -rf build' }, error: 'The user rejected permission to use this specific tool call.' } } } } });
     ${status('idle')}
+    // Its side of the link waits on.
+    setTimeout(() => process.exit(0), 500)
   `
   const calls: AgentToolUse[] = []
   hooks.onToolUse((_terminalId, use) => calls.push(use))

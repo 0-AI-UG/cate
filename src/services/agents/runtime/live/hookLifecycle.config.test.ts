@@ -11,15 +11,20 @@ test('real CLI scenarios cover every hook Cate installs', () => {
     for (const name of exercised) expect(NATIVE_HOOK_KINDS[name], `normalized expectation: ${name}`).toBeDefined()
     const installed: string[] = []
     for (const file of spec.projectFiles ?? []) {
-      const content = file.build(null, { bridgeCommand: '/fixture/cate-hook-bridge' })!
+      if (!file.build) continue
+      const content = file.build(null)!
       if (agent === 'opencode') {
         installed.push(...JSON.parse(content.match(/const TRACKED = new Set\((\[[^\n]+\])\)/)![1]))
-      } else if (agent === 'pi') {
-        installed.push(...[...content.matchAll(/pi\.on\("([^"]+)"/g)].map((match) => match[1]).filter((name) => !['tool_execution_update', 'agent_end'].includes(name)))
       } else {
-        const { hooks } = JSON.parse(content)
-        installed.push(...(Array.isArray(hooks) ? hooks.map((hook: { trigger: string }) => hook.trigger) : Object.keys(hooks)))
+        installed.push(...[...content.matchAll(/pi\.on\("([^"]+)"/g)].map((match) => match[1]).filter((name) => !['tool_execution_update', 'agent_end'].includes(name)))
       }
+    }
+    for (const content of Object.values(spec.launcher?.files ?? {})) {
+      installed.push(...[...content.matchAll(/hook_event_name: ([^,}]+)/g)].flatMap((match) => [...match[1].matchAll(/"(\w+)"/g)].map((name) => name[1])))
+    }
+    // What the module posts of its own, and the hooks it passes on.
+    for (const content of Object.values(spec.module?.files ?? {})) {
+      installed.push(...[...content.matchAll(/hook_event_name: "(\w+)"/g), ...content.matchAll(/on\("classic\.(\w+)"(?:(?!\n {2}on\()[\s\S])*?forward\(/g)].map((match) => match[1]))
     }
     expect([...exercised].sort(), agent).toEqual([...new Set(installed)].sort())
   }

@@ -98,7 +98,8 @@ describe('a replacement session', () => {
 })
 
 describe('agents whose first sessionId-bearing event is already persisted', () => {
-  it.each(['codex', 'opencode'] as const)('%s stamps on session-start', (agentId) => {
+  it('opencode stamps on session-start', () => {
+    const agentId = 'opencode'
     ingestAgentSessionStamp(runtime, ev(tid, agentId, 'session-start', 'id-1', '/w'))
     expect(stamps(tid)).toEqual([{ agentId, sessionId: 'id-1', cwd: '/w' }])
   })
@@ -135,9 +136,9 @@ describe('cwd fallback (payloads that carry no cwd)', () => {
 })
 
 describe('emit mechanics', () => {
-  it.each(['session-title', 'input-submit'] as const)('ignores %s because it does not change resume identity', (kind) => {
+  it('ignores a title because it does not change resume identity', () => {
     ingestAgentSessionStamp(runtime, {
-      ...ev(tid, 'codex', kind, 'id-1', '/w'),
+      ...ev(tid, 'codex', 'session-title', 'id-1', '/w'),
       title: 'Fix terminal titles',
     })
     expect(stamps(tid)).toEqual([])
@@ -160,7 +161,7 @@ describe('emit mechanics', () => {
     ingestAgentSessionStamp(runtime, ev(tid, 'codex', 'turn-start', 'id-1', '/w'))
     clearAgentSessionStamp(tid)
     expect(stamps(tid)).toEqual([{ agentId: 'codex', sessionId: 'id-1', cwd: '/w' }, null])
-    ingestAgentSessionStamp(runtime, ev(tid, 'codex', 'session-start', 'id-2', '/w'))
+    ingestAgentSessionStamp(runtime, ev(tid, 'codex', 'turn-start', 'id-2', '/w'))
     expect(stamps(tid).at(-1)).toEqual({ agentId: 'codex', sessionId: 'id-2', cwd: '/w' })
   })
 })

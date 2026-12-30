@@ -12,7 +12,7 @@
 import type { PowerState, KeepAwakeDuration } from '@runtime/power/contract'
 import type { PushStatus } from '@runtime/push/contract'
 import type { FolderListing } from '@runtime/workspaces/contract'
-import type { AgentFilePreview, AgentHooksIssue, AgentId, AgentPhase, AgentStatus, AgentStep, AgentSubagent, AgentTypeInfo, ChangedLines } from '@services/agents/contract'
+import type { AgentAnswer, AgentAsk, AgentFilePreview, AgentHooksIssue, AgentId, AgentPhase, AgentStatus, AgentStep, AgentSubagent, AgentTypeInfo, ChangedLines } from '@services/agents/contract'
 import type { BrowserCredentialSuggestion, BrowserCredentialFill, BrowserCredentialSaveInput, BrowserCredentialSaveDisposition, BrowserCredentialSaveResult, LinkOpenTarget } from '@services/browser/contract'
 import type { Point, RegionGrowth } from '@workspace/canvas/contract'
 import type { PlacementSubject, RelationEnd } from '@workspace/document/contract'
@@ -112,10 +112,12 @@ export type MobileStreamEvent =
  *  draws (before the screen, and on every change); `reset` clears the screen; `output` is bytes (base64; UTF-8 may
  *  split between chunks); `state` is the panel's PTY state as the view shows
  *  it; `held` is the device whose size the PTY has while it is not this
- *  view's, or null. */
+ *  view's, or null; `settled` is whether the screen is laid out as it stays:
+ *  before, the view shows nothing of it. */
 export type MobileTerminalEvent =
   | { terminalId: string; kind: 'size'; cols: number; rows: number }
   | { terminalId: string; kind: 'held'; by: TerminalHolder | null }
+  | { terminalId: string; kind: 'settled'; settled: boolean }
   | { terminalId: string; kind: 'reset' }
   | { terminalId: string; kind: 'output'; data: string }
   | { terminalId: string; kind: 'state'; status: 'starting' | 'running' | 'exited' | 'failed'; text: string | null }
@@ -524,6 +526,9 @@ export interface MobileChat {
   /** What happens at this moment; null when nothing does and nothing is
    *  left to say: the agent waits for a prompt, or is gone. */
   now: MobileChatNow | null
+  /** What it asks, to answer in the chat (`agents.answer`); null when it asks
+   *  nothing, or something only its terminal can answer. */
+  ask: AgentAsk | null
   items: MobileChatItem[]
 }
 
@@ -771,7 +776,7 @@ export interface MobileCoreMethods {
   'agents.watch': { params: { viewId: string; workspaceId: string; panelId: string; subagentId?: string; pending?: string }; result: null }
   /** A file an item of a watched chat carries (`files`, a step's `file`), to
    *  preview; null when it cannot be shown. */
-  'agents.preview': { params: { workspaceId: string; panelId: string; subagentId?: string; id: string }; result: AgentFilePreview | null }
+  'agents.preview': { params: { workspaceId: string; panelId: string; subagentId?: string; id: string; maxPixels?: number }; result: AgentFilePreview | null }
   /** Opens such a file where files open, reusing a panel showing it; answers
    *  with the panel, or null. */
   'agents.openFile': { params: { workspaceId: string; panelId: string; subagentId?: string; id: string }; result: string | null }
@@ -795,6 +800,9 @@ export interface MobileCoreMethods {
     params: { workspaceId: string; near?: string; name: string; data: string }
     result: { ok: true; path: string } | { ok: false; message: string }
   }
+  /** Answers what the agent asks (`MobileChat.ask`, by its id); ok once the
+   *  agent has the answer. */
+  'agents.answer': { params: { workspaceId: string; panelId: string; askId: string; answer: AgentAnswer }; result: MobileActionResult }
   /** Stops the agent's turn (Esc, Ctrl-C); the agent stays. */
   'agents.interrupt': { params: { workspaceId: string; panelId: string }; result: MobileActionResult }
   /** The agent CLIs in registry order and whether the workspace root is a

@@ -21,7 +21,7 @@ it('keeps the latest source title after rename, close and restart, including con
   const listeners = new Set<() => void>()
   const terminals: AgentTerminals = {
     state: () => null, panelIds: () => [], onChange: () => () => {},
-    send: async () => ({ ok: true }), interrupt: async () => ({ ok: true }), interruptible: () => null,
+    send: async () => ({ ok: true }), interrupt: async () => ({ ok: true }), ask: () => null, answer: async () => ({ ok: true as const }), interruptible: () => null,
     conversation: async () => null, conversationStamp: async () => null, subagents: async () => [], image: async () => null,
     onStep: () => () => {}, onConversationReset: () => () => {}, notePromptsPending: () => {}, dispose() {},
   }
@@ -67,7 +67,7 @@ it('reads a source\'s conversation on from the last prompt, afresh after a reset
   const terminals: AgentTerminals = {
     state: (panelId) => ({ panelId, agentId: 'codex', agentName: 'Codex', label: 'Codex', status: 'running', present, canReceivePrompt: true, session: null }),
     panelIds: () => [], onChange: (listener) => { const before = change; change = (id) => { before(id); listener(id) }; return () => {} },
-    send: async () => ({ ok: true }), interrupt: async () => ({ ok: true }), interruptible: () => null,
+    send: async () => ({ ok: true }), interrupt: async () => ({ ok: true }), ask: () => null, answer: async () => ({ ok: true as const }), interruptible: () => null,
     conversation: async (_panelId, log) => { logs.push(log); return null }, conversationStamp: async () => null, subagents: async () => [], image: async () => null,
     onStep: () => () => {}, onConversationReset: (listener) => { const before = reset; reset = (id) => { before(id); listener(id) }; return () => {} },
     notePromptsPending: () => {}, dispose() {},

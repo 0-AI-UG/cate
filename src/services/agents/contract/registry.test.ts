@@ -21,15 +21,6 @@ describe('agent registry coverage', () => {
     expect(agentDisplayName('grok' as AgentId)).toBe('grok')
   })
 
-  test('native prompt context is gated to CLIs with a supported submit hook', () => {
-    expect(Object.fromEntries(AGENTS.map((agent) => [agent.id, agent.promptContextHook]))).toEqual({
-      'claude-code': 'additional-context',
-      codex: 'additional-context',
-      opencode: 'endpoint',
-      pi: 'endpoint',
-    })
-  })
-
   test('hook files go into the folder that says the agent is used', () => {
     for (const { id, configFolder } of AGENTS) {
       expect(agentHookFolder(id)).toBe(configFolder)

@@ -42,7 +42,8 @@ export function watchAgentChat(workspaceId: string, panelId: string, { subagentI
 
   const connect = () => {
     const next = tryWorkspaceFor(workspaceId)
-    if (next === runtime && (mirror || !next)) return
+    // Refused while the connection came back: it would show nothing new again.
+    if (next === runtime && (mirror || !next)) { mirror?.reopen(); return }
     mirror?.dispose()
     mirror = null
     runtime = next
