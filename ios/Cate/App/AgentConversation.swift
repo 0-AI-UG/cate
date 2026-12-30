@@ -263,7 +263,7 @@ private extension ChatItemData {
 enum ChatCache {
     private static var memory: [String: [ChatItemData]] = [:]
     private static var saving: [String: Task<Void, Never>] = [:]
-    /// Match the core's initial page, including each message's step group.
+    /// Match the core's initial page, including the steps before each message.
     private static func latestPage(_ items: [ChatItemData]) -> [ChatItemData] {
         let messages = items.indices.filter { items[$0].kind == "prompt" || items[$0].kind == "reply" }
         guard messages.count > 10 else { return items }

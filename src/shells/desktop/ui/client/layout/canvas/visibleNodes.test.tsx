@@ -46,6 +46,25 @@ it('budgets offscreen mounts and lets exposed nodes jump the queue in creation o
   } finally { dispose() }
 })
 
+it('mounts all it shows at once when the canvas comes on screen, and the rest one per frame', () => {
+  const { store, render, mounted, frame, dispose } = testMounts([0, 300, 600, 1100, 1150])
+  try {
+    render()
+    expect(mounted()).toBe('n0,n1,n2')
+    frame()
+    expect(mounted()).toBe('n0,n1,n2,n3')
+    dispose()
+  } finally { store.getState().dispose() }
+  // Its size may only come once it is in the page.
+  const late = testMounts([0, 300, 600, 1100])
+  try {
+    late.store.getState().setContainerSize({ width: 0, height: 0 })
+    late.render()
+    act(() => late.store.getState().setContainerSize({ width: 1000, height: 800 }))
+    expect(late.mounted()).toBe('n0,n1,n2')
+  } finally { late.dispose() }
+})
+
 it('prefetches new nodes during pan and prunes trailing nodes after settling', () => {
   const { store, render, mounted, frame, dispose } = testMounts([0, 1200, 1650, 2150, 5000])
   try {

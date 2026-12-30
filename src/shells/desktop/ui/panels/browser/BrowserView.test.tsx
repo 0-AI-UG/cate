@@ -92,15 +92,17 @@ afterEach(() => {
 })
 
 describe('BrowserView', () => {
-  it('shows a placeholder until the first snapshot', () => {
+  it('shows its bars and a spinner until the first snapshot', () => {
     render(null)
-    expect(host.textContent).toContain('Loading')
+    expect(host.querySelector('[role="status"][aria-label="Loading browser"]')).not.toBeNull()
+    expect(host.querySelector('[aria-label="Back"]')).not.toBeNull()
   })
 
   it('waits for the workspace partition, then renders once it is prepared', () => {
     preparing.add('ws')
     render(snapshotOf([tab({ url: 'https://a.test/' })]))
-    expect(host.textContent).toContain('Loading')
+    expect(host.querySelector('[role="status"][aria-label="Loading browser"]')).not.toBeNull()
+    expect(host.textContent).toContain('https://a.test/')
     expect(host.querySelector('[data-browser-webview-slot]')).toBeNull()
 
     preparing.delete('ws')

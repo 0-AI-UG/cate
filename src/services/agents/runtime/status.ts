@@ -72,9 +72,8 @@ export interface AgentStatusChange {
   previous: AgentStatus
   agentId: AgentId | null
   /** Set when the change should reach the user: a turn ended or the agent, or
-   *  one it started, blocked on a permission (then `permission` says what it
-   *  asks). The latter also when it already waited at its prompt: `status` is
-   *  then `previous`. */
+   *  one it started, asks the person something (then `permission` says what). The latter also when it already waited at its prompt, or works on:
+   *  `status` is then `previous`. */
   attention?: { permission?: string }
 }
 
@@ -133,6 +132,8 @@ interface Tracker {
   asks: OpenAsk[]
   /** What it would go on with, at its prompt; until something else starts. */
   offer: OpenAsk | null
+  /** What it asks while it works on, oldest first; until another turn starts. */
+  standing: OpenAsk[]
   /** Rejects late lifecycle events from the last completed turn. */
   endedTurnId: string | null
   status: AgentStatus
@@ -183,6 +184,8 @@ export interface AgentStatusMachine {
   openAsk(terminalId: string): string | null
   /** What it offers to go on with, at its prompt. */
   offer(terminalId: string): string | null
+  /** What it asks without waiting for the answer. */
+  standing(terminalId: string): string | null
   /** At its normal prompt: proven by a hook, or booted with no hook yet.
    *  Excludes a mid-turn permission prompt even though both show as waiting. */
   canReceivePrompt(terminalId: string): boolean
@@ -215,6 +218,9 @@ const answered = (t: Tracker): void => {
 }
 
 const offerOf = (t: Tracker): OpenAsk | null => t.turnActive || t.compacting ? null : t.offer
+
+/** What a person can answer now, what the agent waits for first. */
+const openOf = (t: Tracker): OpenAsk | undefined => t.asks[0] ?? offerOf(t) ?? t.standing[0]
 
 /** Which one is on the screen is not known when different agents ask. */
 const unclear = (t: Tracker): boolean => t.asks.some(({ by }) => by !== t.asks[0].by)
@@ -255,6 +261,7 @@ const idle = (t: Tracker): void => {
   t.interrupted = false
   t.onlyCompacts = false
   t.offer = null
+  t.standing = []
 }
 
 function activityOf(t: Tracker): AgentStatusActivity | null {
@@ -267,7 +274,8 @@ function activityOf(t: Tracker): AgentStatusActivity | null {
   }
   if (t.offer) return { kind: 'asking', message: permissionBody(t.offer.text) }
   if (t.error !== null) return { kind: 'failed', message: t.error }
-  return t.interrupted ? { kind: 'interrupted' } : null
+  if (t.interrupted) return { kind: 'interrupted' }
+  return t.standing.length ? { kind: 'asking', message: permissionBody(t.standing[0].text) } : null
 }
 
 export function createAgentStatusMachine(onChange: (change: AgentStatusChange) => void, now: () => number = () => Date.now()): AgentStatusMachine {
@@ -288,6 +296,7 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
         askedBy: null,
         asks: [],
         offer: null,
+        standing: [],
         background: new Map(),
         endedAgents: new Set(),
         workingAgents: null,
@@ -448,6 +457,10 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
         // Over with it, unless the CLI runs it as a turn, which ends itself.
         if (event.compacting === false && !t.turnActive) t.onlyCompacts = false
         recompute(event.terminalId)
+        if (event.ask && event.askId && !t.standing.some(({ id }) => id === event.askId)) {
+          t.standing.push({ id: event.askId, text: event.permission, content: event.ask })
+          onChange({ terminalId: event.terminalId, status: t.status, previous: t.status, agentId: t.agentId, attention: { permission: permissionBody(event.permission) } })
+        }
         break
       case 'turn-start': {
         const again = sameAgent && t.turnActive && AGENT_HOOK_SPECS[event.agentId].repeatsTurnStart === true
@@ -463,6 +476,7 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
         t.turnActive = true
         t.activeTurnId ??= event.turnId ?? null
         settleAsks(t, (ask) => !ask.by && settles(event, ask))
+        t.standing = t.standing.filter(({ id }) => id !== event.askId)
         update()
         break
       case 'turn-end': {
@@ -535,7 +549,7 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
   return {
     noteHookEvent(event) {
       const t = trackerFor(event.terminalId)
-      const does = () => JSON.stringify([activityOf(t), t.asks[0]?.id, t.asks.length, [...t.background], [...t.endedAgents]])
+      const does = () => JSON.stringify([activityOf(t), t.asks[0]?.id, t.asks.length, t.standing.map(({ id }) => id), [...t.background], [...t.endedAgents]])
       const before = does()
       note(t, event)
       return does() !== before
@@ -598,17 +612,21 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
 
     ask(terminalId) {
       const t = trackers.get(terminalId)
-      const open = t && !t.askedBy && !unclear(t) ? t.asks[0] ?? offerOf(t) : undefined
+      const open = t && !t.askedBy && !unclear(t) ? openOf(t) : undefined
       return open?.content ? { id: open.id, ...open.content } : null
     },
     openAsk(terminalId) {
       const t = trackers.get(terminalId)
-      return t ? (t.asks[0] ?? offerOf(t))?.id ?? null : null
+      return t ? openOf(t)?.id ?? null : null
     },
     offer(terminalId) {
       const t = trackers.get(terminalId)
       const offer = t && offerOf(t)
       return offer ? permissionBody(offer.text) : null
+    },
+    standing(terminalId) {
+      const standing = trackers.get(terminalId)?.standing.at(-1)
+      return standing ? permissionBody(standing.text) : null
     },
     canReceivePrompt(terminalId) {
       const t = trackers.get(terminalId)

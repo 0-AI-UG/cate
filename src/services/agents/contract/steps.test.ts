@@ -34,6 +34,20 @@ describe('agent step groups', () => {
     ])
   })
 
+  it('puts a step after the reply it came after, also the last one, and those reported late by their time', () => {
+    const groups = agentStepGroups(conversation({ messages, steps: [step('Bash', 27), step('Edit', 13), step('Read', 12)] }))
+    expect(groups).toEqual([
+      { before: 2, steps: [step('Read', 12), step('Edit', 13)], ghost: false },
+      { before: 5, steps: [step('Bash', 27)], ghost: false },
+    ])
+  })
+
+  it('puts a step before a finished turn\'s last reply of the same instant', () => {
+    expect(agentStepGroups(conversation({ messages, steps: [step('Bash', 25)] }))).toEqual([
+      { before: 4, steps: [step('Bash', 25)], ghost: false },
+    ])
+  })
+
   it('puts the running turn\'s steps at its end and names its last one', () => {
     const running = conversation({ status: 'running', messages: messages.slice(0, 4), steps: [step('Read', 21), step('Bash', 22)] })
     expect(agentStepGroups(running)).toEqual([{ before: 4, steps: [step('Read', 21), step('Bash', 22)], ghost: false }])

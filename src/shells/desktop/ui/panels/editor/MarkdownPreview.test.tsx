@@ -33,7 +33,7 @@ it('opens a clicked link from its panel instead of navigating the app', async ()
   host.remove()
 })
 
-it('reads a workspace image through its runtime, never the device disk', async () => {
+it('reads a workspace image through the runtime, never the device disk', async () => {
   h.readBinary.mockResolvedValue(new Uint8Array([137, 80, 78, 71]))
   const createObjectURL = vi.fn(() => 'blob:preview/1')
   const revokeObjectURL = vi.fn()

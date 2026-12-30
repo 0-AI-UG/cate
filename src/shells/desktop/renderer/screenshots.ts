@@ -1,7 +1,7 @@
 // The canvas screenshot port (`screenCapture`) over the desktop capture IPC:
 // main keeps the one recent list, OS captures from the screenshot folder and
 // annotated copies stored in a workspace, and sends it to every window.
-// Annotated copies are read through their workspace's runtime.
+// Annotated copies are read through their workspace.
 
 import type { RecentScreenshot, ScreenshotPort } from '../ui/client/layout/canvas'
 import { fileRefs } from '@workspace/files/client'

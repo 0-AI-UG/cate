@@ -227,21 +227,21 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
       if (disposed || pendingAttention.get(terminalId) !== timer) return
       pendingAttention.delete(terminalId)
       const panelId = panelOf(terminalId)
-      if (!panelId || status.status(terminalId) !== 'waitingForInput') return
+      if (!panelId) return
       const phase = phaseOf(panelId)
       if (permission !== undefined) {
         // Answered meanwhile.
-        if (phase !== 'blocked') return
+        if (phase !== 'blocked' && status.standing(terminalId) !== permission) return
       } else {
         // `changed` announces it when that is over.
-        if (phase === 'running' || phase === 'blocked') return
+        if (status.status(terminalId) !== 'waitingForInput' || phase === 'running' || phase === 'blocked') return
         turnOver.delete(terminalId)
       }
       const agentId = status.agentId(terminalId)
       notifications.publish(agentAttentionNotification({
         panelId,
         agentName: agentId ? AGENT_DEFS[agentId].displayName : null,
-        permission: permission ?? status.offer(terminalId) ?? undefined,
+        permission: permission ?? status.offer(terminalId) ?? status.standing(terminalId) ?? undefined,
       }))
     }, AGENT_WAIT_SETTLE_MS)
     pendingAttention.set(terminalId, timer)

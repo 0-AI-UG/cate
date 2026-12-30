@@ -29,35 +29,32 @@ final class ChatScrollingUITests: XCTestCase {
     }
 
     @MainActor
-    func testOpeningStepsLeavesTheirRowInPlaceAndClosingComesBack() {
+    func testEveryStepHasARowThatOpensInPlace() {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["--chat-scroll-fixture", "--chat-media-fixture"]
         app.launch()
-        let steps = app.buttons.matching(NSPredicate(format: "label CONTAINS '14 steps'")).firstMatch
-        XCTAssertTrue(steps.waitForExistence(timeout: 15))
-        let reply = app.staticTexts["The header overlaps the list."]
-        XCTAssertTrue(reply.waitForExistence(timeout: 5))
-        // Folded, what still runs shows, and the last line says what works on.
+        XCTAssertTrue(app.staticTexts["The header overlaps the list."].waitForExistence(timeout: 15))
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Start the dev server' AND value == 'running'")).firstMatch.exists)
         XCTAssertTrue(app.staticTexts["1 agent and 1 command running in background"].waitForExistence(timeout: 5))
-        let row = steps.frame.minY
-        let below = reply.frame.minY
-        steps.tap()
-        let first = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Check part 1,' OR label CONTAINS 'npm run check-1'")).firstMatch
-        XCTAssertTrue(first.waitForExistence(timeout: 5))
-        XCTAssertEqual(steps.frame.minY, row, accuracy: 1, "Opening the steps moved their row")
-        // A step opens to its whole command and what came of it.
-        first.tap()
-        XCTAssertTrue(app.staticTexts["npm run check-1\nnpm run lint"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["All good"].exists)
-        steps.tap()
-        expectation(for: NSPredicate { _, _ in abs(reply.frame.minY - below) <= 1 }, evaluatedWith: nil)
-        waitForExpectations(timeout: 5)
-        XCTAssertEqual(steps.frame.minY, row, accuracy: 1, "Closing the steps moved their row")
+        let step = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Check part 11'")).firstMatch
+        for _ in 0..<5 where !step.isHittable { app.swipeDown(velocity: .slow) }
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Check part 10'")).firstMatch.exists)
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label CONTAINS '14 steps'")).firstMatch.exists)
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        let row = step.frame.minY
+        // It opens to its whole command and what came of it.
+        step.tap()
+        XCTAssertTrue(app.staticTexts["npm run check-11\nnpm run lint"].waitForExistence(timeout: 5))
+        XCTAssertEqual(step.frame.minY, row, accuracy: 1, "Opening the step moved its row")
+        step.tap()
+        XCTAssertTrue(app.staticTexts["npm run check-11\nnpm run lint"].waitForNonExistence(timeout: 5))
+        XCTAssertEqual(step.frame.minY, row, accuracy: 1, "Closing the step moved its row")
     }
 
-    /// An edit shows while the steps are folded, and opens to its lines.
+    /// An edit opens to its lines.
     @MainActor
     func testAnEditShowsTheLinesItChanged() {
         continueAfterFailure = false
@@ -66,6 +63,7 @@ final class ChatScrollingUITests: XCTestCase {
         app.launch()
         let edit = app.buttons.matching(NSPredicate(format: "label CONTAINS 'src/header.css' AND label CONTAINS '2 lines added, 1 lines removed'")).firstMatch
         XCTAssertTrue(edit.waitForExistence(timeout: 15))
+        for _ in 0..<3 where !edit.isHittable { app.swipeDown(velocity: .slow) }
         XCTAssertFalse(app.staticTexts["+  top: 0;"].exists)
         edit.tap()
         XCTAssertTrue(app.staticTexts["+  top: 0;"].waitForExistence(timeout: 5))
@@ -79,8 +77,10 @@ final class ChatScrollingUITests: XCTestCase {
         app.launchArguments = ["--chat-scroll-fixture", "--chat-media-fixture"]
         app.launch()
         let preview = app.buttons["Image"].firstMatch
-        XCTAssertTrue(preview.waitForExistence(timeout: 15))
-        for _ in 0..<5 where !preview.isHittable { app.swipeDown() }
+        XCTAssertTrue(app.staticTexts["The header overlaps the list."].waitForExistence(timeout: 15))
+        // Above the steps, so not drawn yet.
+        for _ in 0..<8 where !(preview.exists && preview.isHittable) { app.swipeDown() }
+        XCTAssertTrue(preview.isHittable)
         preview.tap()
         let large = app.images["chat-image"]
         XCTAssertTrue(large.waitForExistence(timeout: 5))
@@ -146,6 +146,9 @@ final class ChatScrollingUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["--chat-scroll-fixture", "--chat-ask-fixture"]
         app.launch()
+        // A narrow phone has no room for it beside the others.
+        XCTAssertTrue(app.buttons["Ask permission"].waitForExistence(timeout: 15))
+        if !app.buttons["Ask questions"].exists { app.buttons["More"].tap() }
         app.buttons["Ask questions"].tap()
         let send = app.buttons["Answer"]
         XCTAssertTrue(send.waitForExistence(timeout: 10))

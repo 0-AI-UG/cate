@@ -1,11 +1,22 @@
-import React, { useCallback } from 'react'
-import { LoadingState } from '../../kernel/interaction'
+import React, { useCallback, useMemo } from 'react'
+import type { PanelRecord } from '@workspace/document/contract'
 import type { PanelViewProps } from '../../client/host/views'
-import type { ReviewOp, ReviewSnapshot } from '@panels/review/contract'
+import { defaultReviewState, reviewRepoPath, type ReviewOp, type ReviewSnapshot } from '@panels/review/contract'
 import AgentChangesView from './AgentChangesView'
 
-export default function ReviewView({ workspaceId, panelId, snapshot, send }: PanelViewProps<ReviewSnapshot, ReviewOp>) {
+/** Before the session's first snapshot: the review's own bar, and the wait
+ *  where its changes go. */
+const waitingFor = (fields: PanelRecord['fields']): ReviewSnapshot => ({
+  review: defaultReviewState(reviewRepoPath(fields)),
+  recorded: { loading: true, error: null, files: [], panels: [] },
+  loading: false,
+  agentBusy: false,
+  error: null,
+  reveal: null,
+})
+
+export default function ReviewView({ workspaceId, panelId, record, snapshot, send }: PanelViewProps<ReviewSnapshot, ReviewOp>) {
   const sendOp = useCallback((op: ReviewOp) => send(op), [send])
-  if (!snapshot) return <LoadingState label="Loading review panel" className="h-full p-4 text-xs" />
-  return <AgentChangesView workspaceId={workspaceId} panelId={panelId} snapshot={snapshot} send={sendOp} />
+  const waiting = useMemo(() => waitingFor(record.fields), [record.fields])
+  return <AgentChangesView workspaceId={workspaceId} panelId={panelId} snapshot={snapshot ?? waiting} send={sendOp} />
 }

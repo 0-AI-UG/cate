@@ -98,6 +98,17 @@ function itemText(content: unknown): string {
   }).join('\n\n').trim()
 }
 
+/** A message that answers questions Codex asked while it worked on, in words. */
+function answerWords(text: string): string {
+  const replies = /^<send_user_message_question_reply>\s*(\[.*\])\s*<\/send_user_message_question_reply>$/s.exec(text)?.[1]
+  if (!replies) return text
+  try {
+    const said = (JSON.parse(replies) as unknown[]).map(object).filter((reply) => typeof reply?.answer === 'string')
+    if (!said.length) return text
+    return said.length === 1 ? String(said[0]!.answer) : said.map((reply) => `${String(reply!.question)}\n${String(reply!.answer)}`).join('\n\n')
+  } catch { return text }
+}
+
 /** The images of a UI user message, in order: the files (`local_image`) and
  *  `data:` URLs (`image`) of an item's content, or a legacy message's
  *  `local_images` and `images`. */
@@ -135,6 +146,7 @@ const parseConversation = conversationParser({}, (record, _state, edits) => {
     role = payload.type === 'user_message' ? 'user' : 'assistant'
     text = typeof payload.message === 'string' ? payload.message.trim() : ''
   }
+  if (role === 'user') text = answerWords(text)
   // A file is its own id; one inside the rollout is `<timestamp>#<index>`.
   const images = role === 'user' ? userImages(payload).flatMap((image, index) =>
     path.isAbsolute(image) ? [image] : dataUrlImage(image) ? [`${String(record.timestamp)}#${index}`] : []) : []

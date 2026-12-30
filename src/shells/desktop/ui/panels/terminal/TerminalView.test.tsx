@@ -260,6 +260,42 @@ describe('TerminalView', () => {
     expect(xterms[0].disposed).toBe(true)
   })
 
+  it('leaves the terminal to other screens while nobody can see it here', () => {
+    let window_: DocumentVisibilityState = 'visible'
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => window_)
+    let seen: (entries: Array<{ isIntersecting: boolean }>) => void = () => {}
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(listener: typeof seen) { seen = listener }
+      observe() {}
+      disconnect() {}
+    })
+    try {
+      const { show } = process_.proxy
+      const turn = (state: DocumentVisibilityState) => { window_ = state; dispatch(document as never, new Event('visibilitychange')) }
+      const scroll = (isIntersecting: boolean) => act(() => seen([{ isIntersecting }]))
+      const shown = () => (show.mock.calls as unknown as Array<[{ shown: boolean }]>).map(([params]) => params.shown)
+      render(<TerminalView {...props(snapshotOf())} />)
+      act(() => { for (const l of process_.attaches[0].events) l({ kind: 'screen', viewer: 'v1', data: '$', cols: 80, rows: 24, holder: null, mine: false }) })
+      expect(shown()).toEqual([])
+      // The window is minimized or covered, and comes back.
+      turn('hidden')
+      turn('visible')
+      expect(shown()).toEqual([false, true])
+      // Panned away on the canvas, or behind a maximized pane.
+      scroll(false)
+      expect(shown()).toEqual([false, true, false])
+      // Only once both are over is it looked at again.
+      turn('hidden')
+      scroll(true)
+      expect(shown()).toEqual([false, true, false])
+      turn('visible')
+      expect(shown()).toEqual([false, true, false, true])
+    } finally {
+      visibility.mockRestore()
+      vi.unstubAllGlobals()
+    }
+  })
+
   describe('coming back to a terminal', () => {
     const at = (patch: Partial<TerminalSnapshot> = {}) => <TerminalView {...props(snapshotOf(patch))} workspaceId="parks" />
     const tell = (attach: number, event: unknown) => act(() => { for (const l of process_.attaches[attach].events) l(event) })

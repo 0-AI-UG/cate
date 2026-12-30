@@ -15,11 +15,12 @@ import {
   RotateCw as ArrowClockwise,
   Star,
 } from 'lucide-react'
-import { Button, isMacKeyboard, PanelCenteredState, panelMayTakeFocus, POPOVER_SURFACE, Spinner, IconButton } from '../../kernel/interaction'
+import { Button, ContentLoading, isMacKeyboard, PanelCenteredState, panelMayTakeFocus, POPOVER_SURFACE, Spinner, IconButton } from '../../kernel/interaction'
 import { clientUi } from '@kernel/interaction'
 import { useWorkspace } from '../../kernel/rpc'
 import { clientIdentity } from '@client/connections'
 import { usePanelView } from '../../client/document'
+import type { PanelRecord } from '@workspace/document/contract'
 import type { PanelViewProps } from '../../client/host/views'
 import { stageSurface } from '../../client/host/surfaceRegistry'
 import { BROWSER_NEW_TAB_URL, browserShortcutFor, queryBrowserHistoryEntries, type BrowserShortcutAction } from '@services/browser/contract'
@@ -121,10 +122,34 @@ function ErrorOverlay({ title, description, buttonLabel, onRetry }: { title: str
 
 const noSubscribe = () => () => {}
 const noVersion = () => 0
+const ignore = () => {}
 
-export default function BrowserView({ workspaceId, panelId, snapshot, send, visible, focused }: PanelViewProps<BrowserSnapshot, BrowserOp>) {
+/** The browser before its session and its pages' store are there: its bars with
+ *  what is known, and the wait where the page goes. */
+function BrowserWaiting({ record, snapshot }: { record: PanelRecord; snapshot: BrowserSnapshot | null }) {
+  const url = typeof record.fields.url === 'string' ? record.fields.url : BROWSER_NEW_TAB_URL
+  const tabs = snapshot?.tabs ?? [{ id: 'waiting', url, title: record.title }]
+  const activeTabId = snapshot?.activeTabId ?? 'waiting'
+  const address = tabs.find((tab) => tab.id === activeTabId)?.url ?? url
+  return (
+    <div className="flex h-full w-full flex-col">
+      <div aria-hidden="true" className="pointer-events-none shrink-0" {...{ inert: '' }}>
+        <BrowserTabStrip tabs={tabs} activeTabId={activeTabId} onSelect={ignore} onClose={ignore} onNewTab={ignore} onTogglePin={ignore} />
+        <div className="flex h-[var(--bar-h)] items-center gap-1 border-b border-subtle bg-surface-1 px-[var(--bar-pad)]">
+          <IconButton label="Back" bar disabled><ArrowLeft size={14} /></IconButton>
+          <IconButton label="Forward" bar disabled><ArrowRight size={14} /></IconButton>
+          <IconButton label="Reload" bar disabled><ArrowClockwise size={14} /></IconButton>
+          <span className="min-w-0 flex-1 truncate px-3 text-center text-sm text-primary">{!isStartPage(address) && address}</span>
+        </div>
+      </div>
+      <ContentLoading label="Loading browser" className="min-h-0 flex-1" />
+    </div>
+  )
+}
+
+export default function BrowserView({ workspaceId, panelId, record, snapshot, send, visible, focused }: PanelViewProps<BrowserSnapshot, BrowserOp>) {
   const partition = useSyncExternalStore(subscribeBrowserPartitions, () => browserPartition(workspaceId))
-  if (!snapshot || !partition) return <PanelCenteredState icon={<Spinner size={18} />} title="Loading" />
+  if (!snapshot || !partition) return <BrowserWaiting record={record} snapshot={snapshot} />
   return <BrowserContent workspaceId={workspaceId} panelId={panelId} partition={partition} snapshot={snapshot} send={send} visible={visible} focused={focused} />
 }
 

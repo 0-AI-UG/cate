@@ -244,6 +244,7 @@ function turnStarts(threadId, turn) {
   turns.add(turn.id)
   if (compacts.delete(threadId)) return
   offers.delete(threadId)
+  for (const [askId, ask] of beside) if (ask.threadId === threadId) beside.delete(askId)
   if (!at.agent_id) show(threads.get(threadId))
   post({ hook_event_name: at.agent_id ? "SubagentStart" : "TurnStart", ...at, turn_id: turn.id })
 }
@@ -343,6 +344,42 @@ function settled(askId) {
   post({ hook_event_name: "AskEnd", ...ask.at, ask_id: askId })
 }
 
+/** The questions it asks while it works on, by their id as Cate knows it. They
+ *  stay open after its turn. An answer is a message of the person's, from the
+ *  terminal, which sends one for each question, as from Cate. */
+const beside = new Map()
+const REPLY = "<send_user_message_question_reply>", REPLY_END = "</send_user_message_question_reply>"
+/** questions: with the id an answer names each by. */
+function asksBeside(threadId, questions, turnId) {
+  const at = from(threadId), askId = questions[0].id
+  // The terminal shows none of an agent it started either.
+  if (!at || at.agent_id || beside.has(askId)) return
+  beside.set(askId, { threadId, questions })
+  post({ hook_event_name: "Ask", ...at, turn_id: turnId, ask_id: askId, standing: true, tool_name: "request_user_input",
+    tool_input: { questions: questions.map(({ title, options }) => ({ question: title, options: options?.map((label) => ({ label })) })) } })
+  void answered(askId, () => beside.has(askId)).then((said) => {
+    if (!said) return
+    const text = [REPLY, JSON.stringify(questions.map(({ id, title }, index) => ({ answer: said.answers[index].join(", "), question: title, questionItemId: id }))), REPLY_END].join("\n")
+    const expectedTurnId = threads.get(threadId)?.turnId
+    if (!expectedTurnId) return prompt(threadId, text)
+    // Its turn may end just now.
+    call("turn/steer", { threadId, expectedTurnId, input: [{ type: "text", text, text_elements: [] }] }).catch(() => prompt(threadId, text))
+  })
+}
+function saidBeside(threadId, { content }, turnId) {
+  const text = content?.find(({ type }) => type === "text")?.text ?? ""
+  if (!text.startsWith(REPLY)) return
+  let replied
+  try { replied = new Set(JSON.parse(text.slice(REPLY.length, text.lastIndexOf(REPLY_END))).map((one) => one.questionItemId)) } catch { return }
+  for (const [askId, ask] of [...beside]) {
+    const left = ask.questions.filter(({ id }) => !replied.has(id))
+    if (ask.threadId !== threadId || left.length === ask.questions.length) continue
+    beside.delete(askId)
+    post({ hook_event_name: "AskEnd", ...from(threadId), turn_id: turnId, ask_id: askId })
+    if (left.length) asksBeside(threadId, left, turnId)
+  }
+}
+
 // ---- What Cate wants
 
 /** Of the ask when given; null when nothing for now, and undefined when there
@@ -434,6 +471,10 @@ function heard({ id, method, params }) {
       return item(threadId, params.item, params.turnId, false, params.startedAtMs)
     case "item/completed":
       if (params.item.type === "plan") plans.set(threadId, params.item.text)
+      if (params.item.type === "agentMessage" && params.item.questions?.length) {
+        return asksBeside(threadId, params.item.questions.map((one, index) => ({ ...one, id: JSON.stringify(["request_user_input_async", params.item.id, index]) })), params.turnId)
+      }
+      if (params.item.type === "userMessage") return saidBeside(threadId, params.item, params.turnId)
       patches.delete(params.item.id)
       return item(threadId, params.item, params.turnId, true)
     case "serverRequest/resolved": return settled(threadId + ":" + params.requestId)

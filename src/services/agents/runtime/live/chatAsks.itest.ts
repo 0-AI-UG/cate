@@ -95,6 +95,60 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('what an agent asks, a
       expect(await chat.answer({ kind: 'answers', answers: [['Red'], ['Hall']] }, id)).toMatchObject({ ok: false })
     }))
 
+    describe.skipIf(agentId !== 'codex')('a question it does not wait for', () => {
+      /** The newer models ask so, outside plan mode. */
+      const beside = (requests: string[], work: Promise<void>, run: (session: ChatSession) => Promise<void>) => withAgent(agentId, (request) => {
+        if (!request.includes('CATE_STATE') || request.includes('thread_title')) return undefined
+        requests.push(request)
+        return requests.length === 1 ? { type: 'tool', id: 'call_ask', name: 'request_user_input_async', arguments: { questions: [{ title: 'Which color?', options: ['Red', 'Blue'] }, { title: 'Which name?' }] } }
+          : requests.length === 2 ? { type: 'text', text: 'WORKED', hold: work } : { type: 'text', text: 'DONE' }
+      }, run, { cliArgs: ['-m', 'gpt-6.3-astra'] })
+      const open = { ask: { kind: 'questions', standing: true, questions: [{ question: 'Which color?', options: [{ label: 'Red' }, { label: 'Blue' }], own: true }, { question: 'Which name?', options: [], own: true }] } }
+      const answers = { kind: 'answers' as const, answers: [['Blue'], ['Sky "light"']] }
+
+      live.each(['while it works', 'after its turn'])('is answered %s', { timeout: 120_000 }, (when) => {
+        const requests: string[] = []
+        let finish = () => {}
+        const work = new Promise<void>((resolve) => { finish = resolve })
+        return beside(requests, work, async ({ chat, shows, screen }) => {
+          await shows({ ...open, status: 'running' }, 'Which color?')
+          if (when === 'after its turn') {
+            finish()
+            await shows({ ...open, turn: null, canReceivePrompt: true }, 'WORKED')
+          }
+          expect(await Promise.all([chat.answer(answers), pause(1000).then(finish)])).toMatchObject([{ ok: true }, undefined])
+          await shows({ ...over, now: null }, 'DONE')
+          // Its terminal takes them as its own, and asks no more.
+          expect(screen()).toMatch(/Re: Which color\?[^]*Re: Which name\?/)
+          expect(screen()).not.toContain('to answer')
+          expect(requests.at(-1)).toContain('send_user_message_question_reply')
+          expect(requests.at(-1)).toContain('Sky')
+        })
+      })
+
+      live('asks on what its terminal has not answered', { timeout: 120_000 }, () => {
+        const requests: string[] = []
+        let finish = () => {}
+        const work = new Promise<void>((resolve) => { finish = resolve })
+        // It works on after the first answer.
+        return withAgent(agentId, (request) => {
+          if (!request.includes('CATE_STATE') || request.includes('thread_title')) return undefined
+          requests.push(request)
+          return requests.length === 1 ? { type: 'tool', id: 'call_ask', name: 'request_user_input_async', arguments: { questions: QUESTIONS.map(({ question, options }) => ({ title: question, options: options.map(({ label }) => label) })) } }
+            : { type: 'text', text: 'WORKED', hold: work }
+        }, async ({ chat, shows }) => {
+          await shows({ status: 'running', ask: { kind: 'questions', questions: [{ question: 'Which color?' }, { question: 'Which rooms?' }] } }, 'to answer')
+          await pause(700)
+          chat.type('\x1b[1;2D')
+          await pause(500)
+          chat.type('\r')
+          await vi.waitFor(() => expect(chat.chat().ask).toMatchObject({ questions: [{ question: 'Which rooms?' }] }), { timeout: 10_000 })
+          expect(chat.chat().ask).not.toMatchObject({ questions: [{}, {}] })
+          finish()
+        }, { cliArgs: ['-m', 'gpt-6.3-astra'] })
+      })
+    })
+
     // Pi has no permissions of its own.
     live.skipIf(agentId === 'pi')('runs the like without asking once it is always allowed', { timeout: 120_000 }, () => {
       let turn = 0

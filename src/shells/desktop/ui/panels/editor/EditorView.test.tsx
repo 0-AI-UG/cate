@@ -40,7 +40,7 @@ vi.mock('monaco-editor', () => {
       create: () => {
         let current: any = null
         const editor = {
-          getModel: () => current, setModel: (m: any) => { current = m }, layout: vi.fn(), focus: vi.fn(), dispose: vi.fn(),
+          getModel: () => current, setModel: (m: any) => { current = m }, layout: vi.fn(), render: vi.fn(), focus: vi.fn(), dispose: vi.fn(),
           updateOptions: vi.fn(), revealLineInCenter: vi.fn(), setPosition: vi.fn(),
         }
         h.editors.push(editor)
@@ -63,14 +63,15 @@ vi.mock('y-monaco', () => ({
     destroy() {}
   },
 }))
-vi.mock('@kernel/rpc/client', () => ({ workspaceFor: () => ({ file: {}, vcs: { fileWebUrl: h.fileWebUrl } }), subscribeProxies: () => () => {} }))
+vi.mock('@kernel/rpc/client', () => ({ workspaceFor: () => ({ file: {}, vcs: { fileWebUrl: h.fileWebUrl } }), tryWorkspaceFor: () => null, subscribeProxies: () => () => {} }))
 vi.mock('@client/document', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@client/document')>()
   let clientState = actual.createClientStateStore()
+  const doc = { ...createDocument(), worktrees: { 'wt-2': { id: 'wt-2', path: '/work/.cate/worktrees/two', color: '' } } } as unknown as ReturnType<typeof createDocument>
   h.resetClientState = () => { clientState = actual.createClientStateStore() }
   return {
     ...actual,
-    documentStoreFor: () => ({ propose: h.propose, getSnapshot: () => createDocument() }),
+    documentStoreFor: () => ({ propose: h.propose, getSnapshot: () => doc, subscribe: () => () => {} }),
     clientStateFor: () => clientState,
   }
 })
@@ -103,6 +104,7 @@ vi.mock('../../workspace/repository', () => ({
 vi.mock('./FilePreview', () => ({ default: () => <div data-testid="file-preview" /> }))
 
 import EditorView from './EditorView'
+import './CodeEditor'
 
 // A Mac keyboard: `command` keys are Cmd.
 Object.defineProperty(navigator, 'platform', { value: 'MacIntel', configurable: true })
@@ -111,6 +113,7 @@ Object.defineProperty(navigator, 'platform', { value: 'MacIntel', configurable: 
 declareActions({ saveFile: { title: 'Save', key: storedShortcut('s', { command: true }) } })
 
 const ROOT = '/work'
+const WORKTREE = '/work/.cate/worktrees/two'
 let host: HTMLDivElement
 let root: Root
 let sent: EditorOp[]
@@ -181,9 +184,27 @@ afterEach(async () => {
 })
 
 describe('EditorView', () => {
-  it('shows loading until the first snapshot', async () => {
+  it('shows its bar and files while the file loads, and a spinner only in the place of the file', async () => {
+    const loading = () => host.querySelector('[role="status"][aria-label="Loading file"]')
+    const record = { worktreeId: 'wt-2', fields: { filePath: `${WORKTREE}/src/a.ts` } }
+    await show(null, record)
+    expect(loading()).not.toBeNull()
+    expect(host.textContent).toContain('src/a.ts')
+    expect(host.textContent).toContain('Explorer')
+    expect(button('Files sidebar').disabled).toBe(false)
+    const explorer = host.querySelector('aside')
+
+    h.contents[`${WORKTREE}/src/a.ts`] = 'const a = 2'
+    await show(snapshotOf({ filePath: `${WORKTREE}/src/a.ts`, checkout: WORKTREE }), record)
+    expect(loading()).toBeNull()
+    expect(host.querySelector('aside')).toBe(explorer)
+    expect(h.editors[0].getModel().getValue()).toBe('const a = 2')
+  })
+
+  it('shows a spinner for a panel whose file is not known yet', async () => {
     await show(null)
-    expect(host.textContent).toContain('Loading file')
+    expect(host.querySelector('[role="status"][aria-label="Loading file"]')).not.toBeNull()
+    expect(button('Show sidebar only')).toBeTruthy()
   })
 
   it('binds Monaco to the buffer text through y-monaco', async () => {

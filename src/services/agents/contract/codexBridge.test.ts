@@ -232,6 +232,53 @@ describe.skipIf(process.platform === 'win32')('the bridge', () => {
     await vi.waitFor(() => expect(codex.got).toContainEqual({ method: 'fake/answered', params: { answers: { a: { answers: ['Red'] }, b: { answers: ['user_note: Sky'] } } } }), soon)
   })
 
+  describe('a question it asks while it works on', () => {
+    const asks = async () => {
+      const codex = await start()
+      const turn = (await codex.prompt('go'))?.turn
+      codex.tell('item/completed', { item: { type: 'agentMessage', id: 'q', text: 'Which?', delivery: 'async', questions: [{ title: 'Which?', options: ['Red', 'Blue'] }, { title: 'Name?', options: null }] } })
+      return { codex, turn }
+    }
+    const said = { kind: 'answers', answers: [['Red'], ['Sky "light"']] }
+    const reply = '<send_user_message_question_reply>\n' + JSON.stringify([
+      { answer: 'Red', question: 'Which?', questionItemId: '["request_user_input_async","q",0]' },
+      { answer: 'Sky "light"', question: 'Name?', questionItemId: '["request_user_input_async","q",1]' },
+    ]) + '\n</send_user_message_question_reply>'
+
+    it('is answered into the turn that runs, as its terminal does', async () => {
+      const { codex, turn } = await asks()
+      await hears('SessionStart', 'TurnStart', 'Ask')
+      answers.set('Ask', said)
+      await vi.waitFor(() => expect(codex.got).toContainEqual({ method: 'fake/steer', params: { text: reply, turn } }), soon)
+    })
+
+    it('is answered with a turn of its own after that', async () => {
+      const { codex } = await asks()
+      codex.ends()
+      await hears('SessionStart', 'TurnStart', 'Ask', 'TurnEnd')
+      answers.set('Ask', said)
+      await vi.waitFor(() => expect(codex.got).toContainEqual({ method: 'fake/take', params: { text: reply } }), soon)
+    })
+
+    it('is over once the terminal answered it, not with any other message', async () => {
+      const { codex } = await asks()
+      const message = (text: string) => codex.tell('item/completed', { item: { type: 'userMessage', id: 'u', content: [{ type: 'text', text }] } })
+      message('go on')
+      message(reply)
+      await hears('SessionStart', 'TurnStart', 'Ask', 'AskEnd')
+    })
+
+    it('asks on what the terminal has not answered yet', async () => {
+      const { codex } = await asks()
+      const message = (index: number) => codex.tell('item/completed', { item: { type: 'userMessage', id: 'u', content: [{ type: 'text',
+        text: `<send_user_message_question_reply>\n${JSON.stringify([{ answer: 'x', question: 'y', questionItemId: `["request_user_input_async","q",${index}]` }])}\n</send_user_message_question_reply>` }] } })
+      message(0)
+      await hears('SessionStart', 'TurnStart', 'Ask', 'AskEnd', 'Ask')
+      message(1)
+      await hears('SessionStart', 'TurnStart', 'Ask', 'AskEnd', 'Ask', 'AskEnd')
+    })
+  })
+
   describe('a plan', () => {
     const mode = (name: string) => ({ collaborationMode: { mode: name, settings: { model: 'm', reasoning_effort: 'high' } } })
     /** Codex worked, and ends a turn in plan mode with a plan. */

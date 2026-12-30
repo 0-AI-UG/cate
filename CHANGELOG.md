@@ -10,21 +10,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 - **Answer an agent in the phone chat**: allow or deny a command, shown whole. It works the same for Claude Code, Codex, OpenCode and Pi, and denying always stops the turn.
 - **Always allow from the phone**, when the agent offers it. The button says exactly what is allowed from then on, and for how long.
-- **Answer an agent's questions in the phone chat**: pick one or several options, or write your own answer.
+- **Answer an agent's questions in the phone chat**: pick one or several options, or write your own answer. That includes the questions Codex's newer models ask while they work on, which stay open after the turn.
 - **Approve a plan in the phone chat**: read it, start on it, or say what to change. For Claude Code and Codex, the ones that plan.
 - **What an agent changed** shows in the phone chat: each edit and new file with its added and removed lines, for Claude Code, Codex, OpenCode and Pi. Needs this version on the computer.
 
 ### Changed
 
+- **Every tool call in a phone chat has its own row**, with its image under it, instead of folding into one "14 steps" row. It shows commands, files read, written and edited, searches, the web and questions, not an agent's own housekeeping such as looking up tools.
 - **Cate talks to Claude Code, Codex, OpenCode and Pi directly** instead of guessing from their hooks. When a turn starts and ends and what an agent asks comes from the agent itself. Answers from a chat go to the very question they are for, also while someone types in the terminal, and Codex, OpenCode and Pi take prompts and interrupts without keystrokes.
 - **Codex needs no hook approval any more**, and works with Cate in every folder. In Cate's terminals `codex` runs on a server of its own that Cate follows. Cate no longer writes to a project's `.codex/hooks.json`, and takes its old entries out. `codex exec` and a Codex started by its full path run as without Cate, so their status is not shown.
 - **Nothing of Cate's in your projects any more**: OpenCode and Pi get Cate's code with the terminal too, not as a file in `.opencode` or `.pi`. All four agents work with Cate in every folder, not only in the workspace, and Cate takes its old files out. OpenCode started with a configuration of your own in `OPENCODE_CONFIG_CONTENT` keeps it.
 - **Claude Code 2.1.287 or later** is needed for Cate's integration. Cate no longer writes to a project's `.claude/settings.local.json`, and takes its old entries out.
 - **Images in a phone chat** open large over the chat, to zoom into and drag away. **Open on canvas** there opens the file in a panel, as a tap did before.
 - **Image previews** in a phone chat load faster: the computer sends large PNG and JPEG files as small previews, and the whole image only when you open it.
+- **Switching workspaces** shows the canvas with all its panels and terminals in the first frame, instead of empty terminals and panels appearing one after another.
+- **Loading panels** keep their own bar and file tree while a file, a browser page or a review is on its way, with a spinner only where the content goes. The first file opened in a window shows its panel sooner.
+- **Terminals fade in** once they have their size, on the desktop and the phone, instead of flashing.
 
 ### Fixed
 
+- **Tool calls in a phone chat** always show in the order things happened. One could stay above a message that came before it, or above the last reply when it ran after it.
 - **"Compacting" no longer blocks a chat**: Claude Code now summarizes long conversations ahead of time and never says that it is done. The chat then showed "Compacting" and held back every message.
 - **Prompts typed in Claude's terminal while it works** show in the chat. They were missing before.
 - **Claude going on with a waiting prompt**, also after an interrupt, shows as working in the chat instead of idle.
@@ -40,6 +45,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - **An agent that asks several questions**, or for several commands at once, keeps showing that it asks until the last one is answered.
 - **A terminal in use on another device** no longer shows in the wrong size on the phone before saying so.
 - **A terminal is in use on the phone** only while you look at it there. Opening the agent's chat over it now gives it back to the desktop.
+- **A terminal nobody can see** (its window minimized or covered, its panel panned out of view or behind a maximized pane) is no longer in use there, so another computer or the phone can have it.
+- **Split panels on a canvas** show their terminals on two computers at once, like every other canvas panel.
+- **Keep awake** is one state per computer: the button no longer resets for a moment when you switch between its workspaces. Its shortcut also works while no workspace is open.
 - **Installing an agent or signing in** happens once at a time per computer. Settings shows it whichever workspace runs it, with its terminal and Cancel, also while no workspace is open.
 
 ## [iOS 0.1.9 (37)] - 2026-12-29
@@ -946,6 +954,7 @@ This beta rebuilds Cate around workspace runtimes. Each open workspace now runs 
 
 - **Settings split into Device and Workspace tabs**, so it is clear which settings follow the device and which belong to the workspace.
 - **Open dialog** with a workspace picker, and a new **What's New** page.
+- **Keep awake** button to keep the computer running a workspace awake.
 - **`cate serve`** serves a folder as a workspace runtime from the command line.
 
 ### Changed
@@ -1229,6 +1238,7 @@ Cate 1.7 brings T3 conversations into the canvas, adds multi-file change reviews
 - **Review-time Git actions**: stage, unstage, discard, commit, push, and open pull requests from eligible reviews across local, SSH, and WSL workspaces.
 - **Terminal-agent orchestration**: use Cate CLI to create, inspect, message, review, and manage visible coding-agent workers, including nested workers and isolated worktrees, with separate read and control permissions.
 - **Kiro CLI support**: detect and orchestrate Kiro alongside the other supported terminal coding agents, including follow-ups and session resume.
+- **Keep awake**: prevent automatic system sleep while Cate is running with a session-only canvas control shared across windows.
 - **Browser password saving**: save or update submitted credentials after explicit confirmation, or add credentials manually in the password manager.
 - **Panel shortcuts and skill sources**: rename focused panels with a customizable shortcut, copy absolute or workspace-relative paths from tab menus, and browse additional popular skill repositories.
 
@@ -1264,6 +1274,7 @@ This beta brings T3 conversations into Cate, improves worktree-aware panels and 
 
 - **T3 chat panels**: use the bundled T3 chat interface with native provider settings, authentication, custom models, and separate provider accounts.
 - **Conversation switching**: start or resume chats from the canvas action bar or the compact selector beside a panel's worktree selector.
+- **Keep awake**: prevent automatic system sleep while Cate is running with a session-only canvas control shared across windows.
 - **Browser password saving**: save or update submitted credentials after explicit native confirmation, or add credentials manually in the password manager.
 - **More skill sources**: browse additional popular skill repositories from Cate's skill catalog.
 

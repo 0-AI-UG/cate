@@ -137,6 +137,8 @@ for (const zoom of [1, 1.5]) {
       const drawn = await recorded(page)
       console.log('switch', zoom, JSON.stringify(drawn))
       for (const { nodeId } of terminals) expect(drawn[nodeId]!.sizes).toEqual(before[nodeId]!.sizes)
+      // All in the same frame, not one after another.
+      expect(new Set(terminals.map(({ nodeId }) => drawn[nodeId]!.firstFrame)).size).toBe(1)
     }
     await expect(page.locator('[data-terminal-render-box] .xterm[data-built-once]')).toHaveCount(TERMINALS)
     for (const { panelId } of terminals) await expectTerminalText(page, panelId, /PRINTER \d+ resizes=\[\] END/)

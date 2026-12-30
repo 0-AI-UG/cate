@@ -7,7 +7,7 @@
 import { defineActions, storedShortcut } from '@kernel/interaction/contract'
 import { tryMachineFor } from '@kernel/rpc/client'
 import { clientStateFor, documentStoreFor } from '@client/document'
-import { machineOf } from '@client/machines'
+import { machineOf, THIS_MACHINE } from '@client/machines'
 import { closePanel, dockLeaf, focusPanel, registerActions, type ActionBinding, type ActionContext } from '@client/host'
 import {
   activeCanvasId,
@@ -130,8 +130,11 @@ function focusedNodePanel(canvas: ActiveCanvas): string | null {
   return dockLeaf(node.dock, clientStateFor(canvas.workspaceId)?.getSnapshot().activeTabs) ?? null
 }
 
+/** Of the shown workspace's machine; this one while none is shown. */
+const powerOf = (workspaceId: string | null) => tryMachineFor(workspaceId ? machineOf(workspaceId) : THIS_MACHINE)?.power
+
 async function toggleKeepAwake(workspaceId: string | null): Promise<void> {
-  const power = workspaceId ? tryMachineFor(machineOf(workspaceId))?.power : undefined
+  const power = powerOf(workspaceId)
   if (!power) return
   const state = await power.get()
   await power.set({ duration: state.requested ? false : null })
@@ -181,7 +184,7 @@ export function canvasActionBindings(): { [K in keyof typeof CANVAS_ACTIONS]: Ac
     toggleCanvasToolbar: toolbar('toggleCanvasToolbar'),
     toggleKeepAwake: {
       run: ({ workspaceId }) => toggleKeepAwake(workspaceId),
-      enabled: ({ workspaceId }) => !!workspaceId && !!tryMachineFor(machineOf(workspaceId))?.power,
+      enabled: ({ workspaceId }) => !!powerOf(workspaceId),
     },
   }
 }

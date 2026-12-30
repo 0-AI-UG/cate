@@ -168,6 +168,15 @@ export default function TerminalView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, ptyId, processProxy])
 
+  useEffect(() => {
+    const area = containerRef.current
+    const live = liveRef.current
+    if (!ready || !area || !live || typeof IntersectionObserver === 'undefined') return
+    const observer = new IntersectionObserver((entries) => live.setInView(entries[entries.length - 1]!.isIntersecting))
+    observer.observe(area)
+    return () => observer.disconnect()
+  }, [ready])
+
   // ---- Focus ----------------------------------------------------------------
 
   // Every focus call on this panel (becoming focused, or re-focused from its
@@ -417,6 +426,15 @@ export default function TerminalView({
     }
   }, [waiting])
   const spinning = waiting && slow
+  const visible = settled && !spinning
+  // Fades in after a frame without it; one that is there from the first frame
+  // (a parked terminal) does not.
+  const [fades, setFades] = useState(false)
+  useEffect(() => {
+    if (visible || fades) return
+    const raf = requestAnimationFrame(() => setFades(true))
+    return () => cancelAnimationFrame(raf)
+  }, [visible, fades])
 
   return (
     <div className="relative w-full h-full flex flex-col" onKeyDown={onKeyDown}>
@@ -456,7 +474,9 @@ export default function TerminalView({
         >
           <div
             ref={renderBoxRef}
-            data-terminal-render-box=""
+            data-terminal-render-box={panelId}
+            // Comes with the cover's card.
+            className={preview ? 'soft-fade-in' : undefined}
             style={{
               position: 'absolute',
               top: 0,
@@ -467,7 +487,9 @@ export default function TerminalView({
               transform: `scale(${scaleX}, ${scaleY})`,
               transformOrigin: '0 0',
               // Not `visibility`: a hidden terminal cannot take focus.
-              opacity: settled && !spinning ? 1 : 0,
+              opacity: visible ? 1 : 0,
+              // Gone at once: what it shows is about to change.
+              transition: visible && fades ? 'opacity 150ms ease-out' : undefined,
               ['--cell-scale' as string]: String(cellScale.w),
               ...(preview ? small() : {}),
             }}
@@ -483,7 +505,7 @@ export default function TerminalView({
               onUse={useHere}
             />
           )}
-          {spinning && <LoadingState size={14} label={starting ? 'Starting terminal' : null} className="absolute inset-0 text-xs" />}
+          {spinning && <LoadingState size={14} label={starting ? 'Starting terminal' : null} className="absolute inset-0 text-xs soft-fade-in" />}
           {failed && (
             <div className="absolute inset-0 z-50 flex items-center justify-center bg-surface-1/85 backdrop-blur-sm">
               <div className="max-w-md mx-6 rounded-lg border border-subtle bg-surface-3 p-4 text-center">

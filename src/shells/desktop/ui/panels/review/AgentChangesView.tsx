@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react'
 import { Crosshair, GitCompareArrows, Search, X } from 'lucide-react'
-import { LoadingState, MenuButton, MoreIcon, Tooltip, IconButton, Button, iconButtonClassName, ICON_BUTTON_OPEN } from '../../kernel/interaction'
+import { ContentLoading, LoadingState, MenuButton, MoreIcon, Tooltip, IconButton, Button, iconButtonClassName, ICON_BUTTON_OPEN } from '../../kernel/interaction'
 import { clientUi, errorMessage } from '@kernel/interaction'
 import { useDocument } from '../../client/document'
 import type { AgentId } from '@services/agents/contract'
@@ -176,7 +176,7 @@ export default function AgentChangesView({ workspaceId, panelId, snapshot, send 
     {pending && !files.length && <LoadingState label="Loading agent changes" className="p-4 text-xs" />}
     {error && <p role="alert" className="px-3 py-2 text-xs text-danger">{error} <Button variant="link" disabled={loading} onClick={() => void send({ kind: 'refresh' })}>Retry</Button></p>}
     <div ref={root} data-review-scroll className="relative min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto">
-      {loading && !pending && !files.length && <LoadingState label="Loading recorded changes" className="h-full p-4 text-xs" />}
+      {loading && !pending && !files.length && <ContentLoading label="Loading recorded changes" className="h-full" />}
       {!loading && !error && !files.length && <div data-review-empty role="status" className="flex h-full w-full items-center justify-center px-6 py-8 text-center">
         <div data-review-empty-content className="max-w-sm">
           <GitCompareArrows size={28} className="mx-auto mb-3 text-muted" />

@@ -18,7 +18,7 @@
 // agents that did not finish.
 
 import path from 'node:path'
-import { diffAgentConversation, type AgentBackgroundWork, type AgentConversation, type AgentConversationChange, type AgentFilePreview, type AgentStep, type AgentSubagent } from '../contract'
+import { diffAgentConversation, stepShown, type AgentBackgroundWork, type AgentConversation, type AgentConversationChange, type AgentFilePreview, type AgentStep, type AgentSubagent } from '../contract'
 import type { AgentTerminals } from './core'
 import { createSentFiles, readPreview, withReplyFiles, type SentFiles } from './files'
 import type { AgentPanels } from './panels'
@@ -331,7 +331,7 @@ export function createAgentConversations(deps: AgentConversationsDeps): AgentCon
   /** A subagent's steps, and the one it is at. */
   const subagentSteps = (key: string, working: boolean): Pick<AgentConversation, 'steps' | 'activity'> => {
     const own = stepsOf(key)
-    const step = working ? own.findLast(({ state, background }) => state === 'running' && !background) : undefined
+    const step = working ? own.findLast((one) => one.state === 'running' && !one.background && stepShown(one)) : undefined
     return { steps: own, activity: step ? { kind: 'tool', tool: step.tool, ...(step.subject ? { subject: step.subject } : {}) } : null }
   }
 

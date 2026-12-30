@@ -3,7 +3,9 @@
 // keep-mounted nodes (native surfaces, whose guest would reload) are exempt.
 // Mounting one can take longer than a frame, so while the camera glides only
 // the exempt ones mount, and not one created just now (a new terminal costs
-// several frames); the rest show as a NodeFrame until it lands.
+// several frames); the rest show as a NodeFrame until it lands. A canvas that
+// comes on screen (a workspace or tab switched to) mounts all it shows before
+// its first frame: one longer frame, not panels popping in one after another.
 
 import { useLayoutEffect, useState, useSyncExternalStore } from 'react'
 import { createStore } from 'zustand/vanilla'
@@ -118,6 +120,8 @@ export function useMountedNodeIds(store: CanvasViewStore, keepMounted: ReadonlyS
     let queue: NodeId[] = []
     let publishedNodes: CanvasView['nodes'] | undefined
     const mounted = new Set(mounts.getState())
+    /** Nothing was drawn at the canvas's size yet. */
+    let arriving = true
     /** Created and not mounted yet. */
     const created = new Set<NodeId>()
 
@@ -148,6 +152,10 @@ export function useMountedNodeIds(store: CanvasViewStore, keepMounted: ReadonlyS
       // The person is about to type in the focused one.
       const focused = focusedNodeId(state)
       if (focused && queue.includes(focused)) queue = [focused, ...queue.filter((id) => id !== focused)]
+      if (arriving && state.containerSize.width > 0 && state.containerSize.height > 0) {
+        arriving = false
+        for (const id of visible.inViewport) mounted.add(id)
+      }
       if (moving) {
         if (byHand) for (const id of visible.inViewport) mounted.add(id)
         for (const id of mounted) if (!state.nodes[id]) mounted.delete(id)

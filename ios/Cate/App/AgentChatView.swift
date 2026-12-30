@@ -468,7 +468,13 @@ private struct ConversationList: View {
             })
         }
         for item in items {
-            let revision = MessageRevision(kind: item.kind.rawValue, text: item.text, sent: item.sent, ghost: item.ghost, steps: item.steps,
+            if item.kind == .steps, !item.ghost {
+                for step in item.steps {
+                    rows.append(row("step:\(step.key)", revision: step) { AgentStepRow(step: step) })
+                }
+                continue
+            }
+            let revision = MessageRevision(kind: item.kind.rawValue, text: item.text, sent: item.sent, ghost: item.ghost,
                                            files: item.files, subagents: item.subagents)
             guard item.kind == .reply else {
                 rows.append(row(item.id, revision: revision) { ItemRow(item: item) })
@@ -553,7 +559,6 @@ private struct ConversationList: View {
         let text: String
         let sent: Bool
         let ghost: Bool
-        let steps: [AgentStep]
         let files: [String]
         let subagents: [Subagent]
     }
@@ -778,7 +783,7 @@ private struct AttentionCard: View {
 }
 
 /// An item that is one row: the person's prompts in a bubble on the right, a
-/// turn's steps, its subagents. Your own prompts
+/// turn's subagents, steps from before they were kept. Your own prompts
 /// show at once: they were on screen already, as sent. Long press copies a
 /// message.
 private struct ItemRow: View {
@@ -794,7 +799,7 @@ private struct ItemRow: View {
         case .reply:
             EmptyView() // Rows of its own (`ConversationList.rows`).
         case .steps:
-            AgentStepsRow(item: item)
+            GhostSteps() // The others are rows of their own (`ConversationList.rows`).
         case .subagents:
             SubagentsRow(subagents: item.subagents)
         }

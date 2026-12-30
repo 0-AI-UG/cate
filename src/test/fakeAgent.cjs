@@ -76,6 +76,7 @@ function codexServer() {
         tell('thread/status/changed', { threadId: thread.id, status: { type: 'active' } })
         tell('turn/started', { threadId: thread.id, turn: { id: turn, status: 'inProgress', items: [] } })
         return
+      case 'turn/steer': send(tui, { method: 'fake/steer', params: { text: params.input[0].text, turn: params.expectedTurnId } }); reply({}); return
       case 'turn/interrupt': send(tui, { method: 'fake/stop' }); reply({}); return
       case 'fake/tell':
         if (params.asks) for (const other of clients) { if (other !== tui) send(other, { id: ++lastId, method: params.method, params: { threadId: thread.id, turnId: turn, ...params.params } }) }

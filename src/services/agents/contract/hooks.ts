@@ -73,7 +73,8 @@ export interface AgentHookEvent {
   /** Present only for session-title events. */
   title?: string
   /** What the agent asks, in a few words, when the CLI says. With `turn-end`,
-   *  what it offers to go on with: it is at its prompt all the same. */
+   *  what it offers to go on with: it is at its prompt all the same. With
+   *  `activity`, what it asks while it works on. */
   permission?: string
   /** The same for a client that lets the person answer there; absent when only
    *  the terminal can. */
@@ -643,7 +644,11 @@ const codexSpec: AgentHookSpec = {
         // Its plan mode ends with the turn, and a menu of the terminal's.
         ...(str(p.plan) ? { ...planned(p.plan), askId: str(p.ask_id) ?? undefined } : {}),
       }
-      case 'Ask': return { kind: 'permission-wait', ...base, ...asked(p, codexAlways(p)) }
+      case 'Ask': {
+        const what = asked(p, codexAlways(p))
+        if (p.standing !== true) return { kind: 'permission-wait', ...base, ...what }
+        return what.ask?.kind === 'questions' ? { kind: 'activity', ...base, ...what, ask: { ...what.ask, standing: true } } : null
+      }
       case 'AskEnd': return { kind: 'turn-resume', ...base, askId: str(p.ask_id) ?? undefined }
       case 'PreToolUse': return { kind: 'turn-resume', ...base, ...hookTool(p) }
       // One that ends after its turn says nothing about the turn that runs.

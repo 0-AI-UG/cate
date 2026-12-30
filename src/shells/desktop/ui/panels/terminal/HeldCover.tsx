@@ -101,12 +101,12 @@ export function HeldCover({ workspaceId, panelId, holder, natural, background, o
       onMouseDown={(e) => e.stopPropagation()}
     >
       {preview && (
-        <div data-terminal-held-screen="" aria-hidden="true" className={`shrink-0 border border-subtle px-4 py-[18px] shadow-2xl ${holder.kind === 'phone' ? 'rounded-[28px]' : 'rounded-[20px]'}`} style={{ backgroundColor: background }}>
+        <div data-terminal-held-screen="" aria-hidden="true" className={`soft-fade-in shrink-0 border border-subtle px-4 py-[18px] shadow-2xl ${holder.kind === 'phone' ? 'rounded-[28px]' : 'rounded-[20px]'}`} style={{ backgroundColor: background }}>
           <div ref={slotRef} style={{ width: preview.width, height: preview.height }} />
         </div>
       )}
       {shown && (
-        <div role="status" className="flex flex-col items-center gap-3.5 text-center">
+        <div role="status" className="soft-fade-in flex flex-col items-center gap-3.5 text-center">
           <div>
             <div className="flex items-center justify-center gap-1.5 text-[15px] font-semibold text-primary">
               <Device size={15} aria-hidden="true" className="shrink-0" />

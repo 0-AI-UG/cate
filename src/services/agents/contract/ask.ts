@@ -42,6 +42,8 @@ export interface AgentQuestionsAsk {
   questions: AgentQuestion[]
   /** What it is about, when the questions do not say. */
   detail?: string
+  /** The agent works on meanwhile, and they stay open after its turn. */
+  standing?: true
 }
 
 export type AgentAskContent = AgentPermissionAsk | AgentPlanAsk | AgentQuestionsAsk

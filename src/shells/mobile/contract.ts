@@ -545,13 +545,14 @@ export interface MobileChatNow {
 }
 
 /** A chat's item. Ids stay while the chat grows: a message's is its place,
- *  a step group's the message it shows before. */
+ *  that of steps and subagents the message they show before, and which of
+ *  several there (`s3`, `s3.1`). */
 export type MobileChatItem =
   /** The person's prompt; `sent` false while it is on its way (the
    *  runtime is sending it) and the conversation does not show it yet. */
   | { kind: 'prompt'; id: string; text: string; sent: boolean; files?: string[] }
   | { kind: 'reply'; id: string; text: string; createdAt?: string; files?: string[] }
-  /** Steps the agent took; a ghost stands for steps from before the runtime
+  /** Steps the agent took one after another; a ghost stands for steps from before the runtime
    *  kept them. */
   | { kind: 'steps'; id: string; steps: AgentStep[]; ghost: boolean }
   /** Agents the agent started; the chat of each is watched with its id. */

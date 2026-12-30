@@ -187,6 +187,32 @@ describe.each(AGENTS.map(({ id }) => id))('the chat of %s', (agentId) => {
     expect(harness.chat().ask).toBeNull()
   }))
 
+  // Codex alone asks and works on.
+  it.runIf(agentId === 'codex').concurrent('offers a question it does not wait for, while it works and after its turn', inChat(agentId, async ({ harness, cli, say, shows, running }) => {
+    await say(cli.start())
+    const [ask] = cli.ask() as [Record<string, unknown>]
+    const open = { ask: { id: 'q1', kind: 'questions', questions: [{ question: 'Which color?' }] } }
+    await say([{ ...ask, ask_id: 'q1', standing: true }])
+    await running(null)
+    await shows(open)
+    await vi.waitFor(() => expect(harness.notifications).toMatchObject([{ kind: 'agent.needsPermission', body: expect.stringContaining('Which color?') }]), { timeout: 4000 })
+    await say(cli.tool('a'))
+    await running(tool)
+    await shows(open)
+    await say(cli.toolDone('a'))
+    harness.reply('Which color?')
+    await say(cli.end())
+    await shows({ ...open, turn: null, now: { kind: 'asking' }, canReceivePrompt: true })
+    const answering = harness.answer({ kind: 'answers', answers: [['Blue']] })
+    await vi.waitFor(() => expect(harness.did).toEqual(['answer:[["Blue"]]']), { timeout: 4000 })
+    // No key goes to the terminal: Esc would stop a turn.
+    expect(harness.written).toEqual([])
+    await say(cli.start('t2'))
+    expect(await answering).toEqual({ ok: true })
+    await running(null)
+    expect(harness.chat().ask).toBeNull()
+  }))
+
   it.concurrent('says why a turn failed, until the next one', inChat(agentId, async ({ cli, say, shows, running }) => {
     await say(cli.start())
     await running(null)

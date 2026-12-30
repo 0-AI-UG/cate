@@ -164,7 +164,8 @@ describe.each(AGENTS.map(({ id }) => id))('a chat with %s', (agentId) => {
     await say(subagent.tool('deep'))
     await vi.waitFor(() => expect(own()).toMatchObject({ status: 'running', now: { kind: 'tool', text: 'Bash · sleep 12'.replace('sleep 12', agentId === 'claude-code' || agentId === 'opencode' ? 'Run deep' : 'sleep 12') } }), { timeout: 4000 })
     expect(steps(own())).toMatchObject([{ id: 'deep', state: 'running' }])
-    expect(steps().map(({ id }) => id)).toEqual(['spawn'])
+    // The agent's own row stands for the call that started it.
+    expect(steps().map(({ id }) => id)).toEqual([])
     // The row it opens from says it too.
     await vi.waitFor(() => expect(harness.chat().items.find(({ kind }) => kind === 'subagents')).toMatchObject({ subagents: [{ finished: false, doing: 'Bash · sleep 12' }] }), { timeout: 4000 })
 
@@ -176,7 +177,7 @@ describe.each(AGENTS.map(({ id }) => id))('a chat with %s', (agentId) => {
     await vi.waitFor(() => expect(own()).toMatchObject({ status: 'finished', turn: null, now: null }), { timeout: 4000 })
     await finishes('Looked.')
     await shows({ turn: null, now: null, canReceivePrompt: true })
-    expect(steps()).toMatchObject([{ id: 'spawn', state: 'done' }])
+    expect(steps()).toEqual([])
   }))
 })
 

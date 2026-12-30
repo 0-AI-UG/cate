@@ -52,3 +52,13 @@ export function LoadingState({ label = 'Loading', size = 18, className = '', del
     </div>
   )
 }
+
+/** Covers the place of content that is on its way, inside a panel whose own
+ *  bars already show: a spinner in its middle, over the panel's background. */
+export function ContentLoading({ label, className = '' }: { label: string; className?: string }) {
+  return (
+    <div className={`soft-fade-in flex items-center justify-center text-muted ${className}`} aria-busy="true">
+      <Spinner size={18} label={label} />
+    </div>
+  )
+}

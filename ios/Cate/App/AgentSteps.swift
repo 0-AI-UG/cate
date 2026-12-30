@@ -1,102 +1,23 @@
-// The steps of an agent's turn (the tool calls its hooks reported). What still
-// runs always shows, with what it does and for how long; what ended folds into
-// one compact row: how many, which tools. A step opens to the whole command
-// and the end of what came of it, an edit to the lines it changed; the latest
-// edits show while the rest is folded. A ghost stands where steps ran before the
-// runtime kept them: something happened there, not what.
+// The steps of an agent's turn (the tool calls its hooks reported), each a row
+// of its own: what it does or did, for how long, and the file it made or
+// looked at. A step opens to the whole command and the end of what came of
+// it, an edit to the lines it changed. A ghost stands where steps ran before
+// the runtime kept them: something happened there, not what.
 
 import SwiftUI
 
-struct AgentStepsRow: View {
-    let item: AgentConversation.Item
-
-    /// The files the steps made or looked at, each once, the latest ones.
-    private var files: [String] {
-        var seen = Set<String>()
-        return Array(item.steps.compactMap(\.file).filter { seen.insert($0).inserted }.suffix(6))
-    }
+struct AgentStepRow: View {
+    let step: AgentStep
 
     var body: some View {
-        if item.ghost {
-            GhostSteps()
-        } else {
-            VStack(alignment: .leading, spacing: 8) {
-                StepList(steps: item.steps)
-                // What it looked at or made, without opening the steps.
-                ChatFiles(ids: files, imageSide: 88)
-            }
+        VStack(alignment: .leading, spacing: 8) {
+            StepLine(step: step)
+            ChatFiles(ids: step.file.map { [$0] } ?? [], imageSide: 88)
         }
     }
 }
 
-private struct StepList: View {
-    let steps: [AgentStep]
-    @Environment(\.resizeChatRow) private var resizeRow
-    @State private var open = false
-
-    var body: some View {
-        let failed = steps.count { $0.state == "failed" }
-        VStack(alignment: .leading, spacing: 6) {
-            // One alone needs no count.
-            if steps.count > 1 {
-                Button {
-                    resizeRow { open.toggle() }
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "wrench.and.screwdriver")
-                            .font(.footnote)
-                            .foregroundStyle(.theme(\.textMuted))
-                            .frame(width: 16)
-                        Text("\(steps.count) steps")
-                            .foregroundStyle(.theme(\.textSecondary))
-                            .contentTransition(.numericText(value: Double(steps.count)))
-                            .animation(.snappy, value: steps.count)
-                        Text(failed > 0 ? "\(failed) failed · \(tools)" : tools)
-                            .foregroundStyle(.theme(\.textMuted))
-                            .lineLimit(1)
-                            .contentTransition(.opacity)
-                            .animation(.easeInOut(duration: 0.2), value: tools)
-                        Spacer(minLength: 0)
-                        Image(systemName: "chevron.right")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.theme(\.textMuted))
-                            .rotationEffect(.degrees(open ? 90 : 0))
-                    }
-                    .font(.subheadline)
-                    .padding(.vertical, 4)
-                    .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .accessibilityHint(open ? "Hides the steps" : "Shows the steps")
-            }
-            // Folded, what runs, the latest edits and what came last still show.
-            ForEach(open || steps.count == 1 ? steps : folded, id: \.key) { step in
-                StepLine(step: step)
-            }
-        }
-    }
-
-    private var folded: [AgentStep] {
-        let edits = Set(steps.filter { $0.edits != nil }.suffix(3).map(\.key))
-        return steps.filter { $0.running || $0 == steps.last || edits.contains($0.key) }
-    }
-
-    /// Which tools ran, most used first: "Bash ×5 · Read ×3".
-    private var tools: String {
-        var counts: [String: Int] = [:]
-        var order: [String] = []
-        for step in steps {
-            if counts[step.tool] == nil { order.append(step.tool) }
-            counts[step.tool, default: 0] += 1
-        }
-        return order
-            .sorted { counts[$0]! > counts[$1]! }
-            .map { counts[$0]! > 1 ? "\($0) ×\(counts[$0]!)" : $0 }
-            .joined(separator: " · ")
-    }
-}
-
-private extension AgentStep {
+extension AgentStep {
     /// A CLI may use a call's id again.
     var key: String { "\(id ?? "")\0\(at)" }
 }
@@ -298,7 +219,7 @@ struct ElapsedText: View {
 }
 
 /// Steps ran here, before this runtime started keeping them.
-private struct GhostSteps: View {
+struct GhostSteps: View {
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "wrench.and.screwdriver")

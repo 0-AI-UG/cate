@@ -101,6 +101,16 @@ describe('Codex session conversation', () => {
       ])
   })
 
+  it('says the answers to what Codex asked in words', async () => {
+    const reply = (...replies: object[]) => ({ type: 'item_completed', item: { type: 'UserMessage', content: [{ type: 'text', text: `<send_user_message_question_reply>\n${JSON.stringify(replies)}\n</send_user_message_question_reply>` }] } })
+    const file = await writeRollout('sessions/2026/12/30', 'answers-1', [
+      line('2026-12-30T10:00:00.000Z', 'event_msg', reply({ answer: 'Red', question: 'Which color?', questionItemId: 'q' })),
+      line('2026-12-30T10:00:01.000Z', 'event_msg', reply({ answer: 'Red', question: 'Which color?' }, { answer: 'Hall', question: 'Which room?' })),
+    ])
+    await expect(codexSessionStore.conversation({ session: { agentId: 'codex', sessionId: 'answers-1', transcriptPath: file }, homeDir }))
+      .resolves.toMatchObject([{ text: 'Red' }, { text: 'Which color?\nRed\n\nWhich room?\nHall' }])
+  })
+
   it('keeps the images of a prompt: files by path, others by an id their bytes are read with', async () => {
     const file = await writeRollout('sessions/2026/09/28', 'images-1', [
       line('2026-09-28T10:00:00.000Z', 'event_msg', { type: 'item_completed', item: { type: 'UserMessage', content: [

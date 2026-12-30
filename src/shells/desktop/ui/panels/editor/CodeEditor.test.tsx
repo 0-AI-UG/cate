@@ -1,7 +1,7 @@
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { CodeEditor } from './CodeEditor'
+import CodeEditor from './CodeEditor'
 import { monaco } from './monacoSetup'
 
 const state = vi.hoisted(() => ({ theme: { editor: { base: 'vs-dark', tokens: [], colors: {} } }, listeners: new Set<(theme: unknown) => void>(), editors: [] as { updateOptions: ReturnType<typeof vi.fn>; dispose: ReturnType<typeof vi.fn> }[] }))
