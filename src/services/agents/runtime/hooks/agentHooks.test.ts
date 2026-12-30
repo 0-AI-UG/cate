@@ -6,6 +6,7 @@ import { mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync, rmSyn
 import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { afterAll, describe, expect, test, vi } from 'vitest'
 import {
   createAgentHooks,
@@ -472,7 +473,7 @@ describe('withoutInheritedHookIdentity', () => {
       CATE_PATH_FIRST: [at('pi'), at('codex')].join(path.delimiter),
       CATE_HOOK_NODE: '/node',
       CLAUDE_CODE_PLUGIN_DIRS: at('claude-code'),
-      OPENCODE_CONFIG_CONTENT: JSON.stringify({ model: 'a/b', plugin: [`file://${at('opencode')}/cate-hook.js`] }),
+      OPENCODE_CONFIG_CONTENT: JSON.stringify({ model: 'a/b', plugin: [pathToFileURL(path.join(at('opencode'), 'cate-hook.js')).href] }),
       UNSET: undefined,
     })).toEqual({ PATH: '/bin', OPENCODE_CONFIG_CONTENT: '{"model":"a/b"}' })
   })
