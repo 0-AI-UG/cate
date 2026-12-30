@@ -275,9 +275,13 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent full 
               }
               if (scenario === 'session-metadata') return posts.some((post) => post.type === 'session_tree') && posts.some((post) => post.type === 'session_info_changed')
               if (scenario === 'session-end') return events.some((event) => event.kind === 'session-end')
-              if (scenario === 'session-reset') return resetPromptSent && conversationResets > 0
-                && events.filter((event) => event.kind === 'turn-end').length >= 2
-                && screen.replace(/\s/g, '').includes(followupAnswer!)
+              if (scenario === 'session-reset') {
+                const current = events.findLast((event) => event.kind === 'turn-start')
+                return resetPromptSent && conversationResets > 0
+                  && events.filter((event) => event.kind === 'turn-end').length >= 2
+                  && screen.replace(/\s/g, '').includes(followupAnswer!)
+                  && Boolean((await readSession(agentId, env, directory, current!))?.some((message) => message.text.includes(resetPrompt)))
+              }
               const lastStart = events.findLastIndex((event) => event.kind === 'turn-start')
               return (scenario !== 'interrupt' || recoverySubmitted && events.filter((event) => event.kind === 'turn-start').length >= 2)
                 && events.slice(lastStart + 1).some((event) => event.kind === 'turn-end')
