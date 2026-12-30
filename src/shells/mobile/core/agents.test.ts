@@ -225,14 +225,14 @@ describe('mobile actions', () => {
         .resolves.toEqual({ ok: false, message: 'The agent is not running.' })
 
       // What it asks shows while it asks, and is answered here.
-      const ask = { id: 'k', request: 'npm test' }
+      const ask = { id: 'k', kind: 'permission' as const, request: 'npm test' }
       const asking = { kind: 'asking' as const, text: 'npm test' }
       const activity = { kind: 'asking' as const, message: 'npm test' }
       conversation.emit({ kind: 'change', rev: 6, change: { status: 'waitingForInput', activity, ask } })
       expect(events.at(-1)).toMatchObject({ turn: null, now: asking, ask })
-      const given = { workspaceId: 'ws', panelId: 'p1', askId: 'k', answer: 'allow' as const }
+      const given = { workspaceId: 'ws', panelId: 'p1', askId: 'k', answer: { kind: 'allow' as const } }
       await expect(actions['agents.answer'](given)).resolves.toEqual({ ok: true })
-      expect(answer).toHaveBeenCalledWith({ panelId: 'p1', askId: 'k', answer: 'allow' })
+      expect(answer).toHaveBeenCalledWith({ panelId: 'p1', askId: 'k', answer: { kind: 'allow' } })
       answer.mockRejectedValueOnce(new RpcError('rejected', 'It was answered in its terminal meanwhile.'))
       await expect(actions['agents.answer'](given)).resolves.toEqual({ ok: false, message: 'It was answered in its terminal meanwhile.' })
       // The next one alike is another to answer; then only the terminal can.

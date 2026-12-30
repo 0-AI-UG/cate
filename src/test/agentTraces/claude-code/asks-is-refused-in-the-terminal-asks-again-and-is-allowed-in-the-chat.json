@@ -31,7 +31,7 @@
     {"hook":{"session_id":"9dfe09e6-8df1-444b-9e98-929a639865e8","transcript_path":"/work/claude/projects/-private-tmp-cate-states-claude-code-GWzEYZ-repo/9dfe09e6-8df1-444b-9e98-929a639865e8.jsonl","cwd":"/work/repo","hook_event_name":"Ask","turn_id":"943c3bae-2734-45b5-9471-5991894933c9","ask_id":"call_CATE_B1","tool_use_id":"call_CATE_B1","tool_name":"Bash","tool_input":{"command":"touch b.txt","description":"Work"}}},
     {"messages":[{"role":"user","text":"CATE_STATE: go.","createdAt":"2026-12-29T22:43:52.860Z"},{"role":"user","text":"CATE_B1 next","createdAt":"2026-12-29T22:43:55.776Z"}]},
     {"shows":{"chat":{"status":"waitingForInput","canReceivePrompt":false,"now":{"kind":"asking"},"ask":{"request":"touch b.txt"}},"phase":"blocked"}},
-    {"answered":"allow"},
+    {"answered":{"kind":"allow"}},
     {"did":"answer:allow"},
     {"declared":"working"},
     {"hook":{"session_id":"9dfe09e6-8df1-444b-9e98-929a639865e8","transcript_path":"/work/claude/projects/-private-tmp-cate-states-claude-code-GWzEYZ-repo/9dfe09e6-8df1-444b-9e98-929a639865e8.jsonl","cwd":"/work/repo","hook_event_name":"AskEnd","turn_id":"943c3bae-2734-45b5-9471-5991894933c9","ask_id":"call_CATE_B1"}},

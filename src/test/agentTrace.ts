@@ -29,9 +29,12 @@ export interface AgentTrace { agentId: AgentId; cli: string; story: string; entr
 
 export const TRACES = path.join(import.meta.dirname, 'agentTraces')
 
+const answerWords = (answer: AgentAnswer): string =>
+  answer.kind === 'allow' ? answer.always ? 'always' : 'allow' : answer.kind === 'answers' ? JSON.stringify(answer.answers) : answer.kind === 'revise' ? `revise ${answer.text}` : 'deny'
+
 /** A command Cate gave an agent, as a trace says it. */
 export const commandWords = (command: AgentCommand): string =>
-  command.kind === 'prompt' ? `prompt:${command.text}` : command.kind === 'answer' ? `answer:${command.answer}` : command.kind
+  command.kind === 'prompt' ? `prompt:${command.text}` : command.kind === 'answer' ? `answer:${answerWords(command.answer)}` : command.kind
 
 export interface AgentTraceRecorder {
   add(entry: AgentTraceEntry): void

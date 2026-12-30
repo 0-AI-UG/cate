@@ -27,7 +27,7 @@
     {"messages":[{"role":"user","text":"CATE_STATE: go.","createdAt":"2026-12-30T10:28:49.130Z"},{"role":"user","text":"CATE_B1 next","createdAt":"2026-12-30T10:28:51.783Z"}]},
     {"declared":"blocked"},
     {"shows":{"chat":{"status":"waitingForInput","canReceivePrompt":false,"now":{"kind":"asking"},"ask":{"request":"touch b.txt"}},"phase":"blocked"}},
-    {"answered":"allow"},
+    {"answered":{"kind":"allow"}},
     {"did":"answer:allow"},
     {"hook":{"hook_event_name":"AskEnd","session_id":"01a2c67e-ce71-7443-a250-fc9c4253c4a6","transcript_path":"/work/codex/sessions/2026/12/30/rollout-2026-12-30T11-28-48-01a2c67e-ce71-7443-a250-fc9c4253c4a6.jsonl","cwd":"/work/repo","ask_id":"01a2c67e-ce71-7443-a250-fc9c4253c4a6:1"}},
     {"declared":"working"},

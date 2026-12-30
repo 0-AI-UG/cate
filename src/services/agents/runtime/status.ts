@@ -131,6 +131,8 @@ interface Tracker {
   onlyCompacts: boolean
   /** What is asked and not answered, the one on the screen first. */
   asks: OpenAsk[]
+  /** What it would go on with, at its prompt; until something else starts. */
+  offer: OpenAsk | null
   /** Rejects late lifecycle events from the last completed turn. */
   endedTurnId: string | null
   status: AgentStatus
@@ -177,6 +179,8 @@ export interface AgentStatusMachine {
   ask(terminalId: string): AgentAsk | null
   /** The id of what waits for an answer now, whoever can give it. */
   openAsk(terminalId: string): string | null
+  /** What it offers to go on with, at its prompt. */
+  offer(terminalId: string): string | null
   /** At its normal prompt: proven by a hook, or booted with no hook yet.
    *  Excludes a mid-turn permission prompt even though both show as waiting. */
   canReceivePrompt(terminalId: string): boolean
@@ -207,6 +211,8 @@ const answered = (t: Tracker): void => {
   t.askedBy = null
   t.asks = []
 }
+
+const offerOf = (t: Tracker): OpenAsk | null => t.turnActive || t.compacting ? null : t.offer
 
 /** Which one is on the screen is not known when different agents ask. */
 const unclear = (t: Tracker): boolean => t.asks.some(({ by }) => by !== t.asks[0].by)
@@ -246,6 +252,7 @@ const idle = (t: Tracker): void => {
   t.error = null
   t.interrupted = false
   t.onlyCompacts = false
+  t.offer = null
 }
 
 function activityOf(t: Tracker): AgentStatusActivity | null {
@@ -256,6 +263,7 @@ function activityOf(t: Tracker): AgentStatusActivity | null {
     const tool = [...t.tools.values()].at(-1)
     return tool ? { kind: 'tool', ...tool } : null
   }
+  if (t.offer) return { kind: 'asking', message: permissionBody(t.offer.text) }
   if (t.error !== null) return { kind: 'failed', message: t.error }
   return t.interrupted ? { kind: 'interrupted' } : null
 }
@@ -277,6 +285,7 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
         turnActive: false,
         askedBy: null,
         asks: [],
+        offer: null,
         background: new Map(),
         endedAgents: new Set(),
         workingAgents: null,
@@ -476,6 +485,7 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
         // So is a compaction: no work of the agent's finished.
         const silent = event.silent || t.interrupted || t.onlyCompacts
         t.onlyCompacts = false
+        t.offer = event.ask ? { id: event.askId ?? randomUUID(), text: event.permission, content: event.ask } : null
         update(silent ? undefined : {})
         break
       }
@@ -581,12 +591,17 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
 
     ask(terminalId) {
       const t = trackers.get(terminalId)
-      const open = t && !t.askedBy && !unclear(t) ? t.asks[0] : undefined
+      const open = t && !t.askedBy && !unclear(t) ? t.asks[0] ?? offerOf(t) : undefined
       return open?.content ? { id: open.id, ...open.content } : null
     },
     openAsk(terminalId) {
       const t = trackers.get(terminalId)
-      return t?.asks[0]?.id ?? null
+      return t ? (t.asks[0] ?? offerOf(t))?.id ?? null : null
+    },
+    offer(terminalId) {
+      const t = trackers.get(terminalId)
+      const offer = t && offerOf(t)
+      return offer ? permissionBody(offer.text) : null
     },
     canReceivePrompt(terminalId) {
       const t = trackers.get(terminalId)

@@ -89,9 +89,9 @@ describe('agent activity coordinator (hook FSM + presence edges)', () => {
 
   describe('several commands asked for at once', () => {
     const asks = (agentId: AgentId, name: string, by?: string) => noteAgentHookEvent({
-      ...hookEvent('permission-wait', agentId), permission: name, ask: { request: name }, askId: name, ...(by ? { subagent: { id: by } } : {}),
+      ...hookEvent('permission-wait', agentId), permission: name, ask: { kind: 'permission', request: name }, askId: name, ...(by ? { subagent: { id: by } } : {}),
     })
-    const shown = () => machine.ask(PTY)?.request ?? null
+    const shown = () => { const ask = machine.ask(PTY); return ask?.kind === 'permission' ? ask.request : null }
     const answered = (agentId: AgentId, name: string) => noteAgentHookEvent({ ...hookEvent('turn-resume', agentId), askId: name })
     const begin = (agentId: AgentId) => {
       noteAgentPresence(PTY, true)
@@ -124,6 +124,30 @@ describe('agent activity coordinator (hook FSM + presence edges)', () => {
     expect(notify).toHaveBeenCalledWith(
       expect.objectContaining({ title: 'Claude Code needs input' }),
     )
+  })
+
+  describe('a plan it offers as its turn ends', () => {
+    const plan = { kind: 'plan', plan: '# Paint' } as const
+    const offers = () => {
+      noteAgentPresence(PTY, true)
+      noteAgentHookEvent(hookEvent('turn-start', 'codex'))
+      noteAgentHookEvent({ ...hookEvent('turn-end', 'codex'), permission: 'The plan is ready.', ask: plan, askId: 'plan:t1' })
+    }
+
+    it('is open at a prompt that takes any other', () => {
+      offers()
+      expect(state()).toBe('waitingForInput')
+      expect(machine.ask(PTY)).toEqual({ ...plan, id: 'plan:t1' })
+      expect(machine.offer(PTY)).toBe('The plan is ready.')
+      expect(machine.canReceivePrompt(PTY)).toBe(true)
+    })
+
+    it.each(['turn-start', 'session-start', 'session-end'] as const)('is gone with the next %s', (kind) => {
+      offers()
+      noteAgentHookEvent({ ...hookEvent(kind, 'codex'), ...(kind === 'session-start' ? { sessionId: 'other', conversationReset: true } : {}) })
+      expect(machine.ask(PTY)).toBeNull()
+      expect(machine.offer(PTY)).toBeNull()
+    })
   })
 
   it('ignores approval and resume events arriving after their turn ended', () => {

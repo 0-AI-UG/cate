@@ -9,7 +9,7 @@
 // works, or asks, interrupts it and goes next, even with this app away; what
 // other agents sent it waits for its turn and shows as queued. A prompt the
 // agent did not take shows as failed, as it may still be in its terminal's
-// input, and holds the others until a turn starts or it is taken back. A permission is answered here (AgentAskCard); a
+// input, and holds the others until a turn starts or it is taken back. What it asks is answered here (AgentAskCard); a
 // question in the agent's terminal, which the chat opens.
 // The header names the workspace and worktree. The changed-line counts open
 // the agent's filtered review, and Terminal opens its panel. The composer
@@ -581,15 +581,15 @@ private struct ConversationList: View {
     }
 
     /// Answers what the agent asks; the card says when it did not get there.
-    private func send(_ answer: String, to ask: ChatAsk) {
+    private func send(_ answer: ChatAnswer, to ask: ChatAsk) {
         guard let conversation, !answering.sending else { return }
         #if DEBUG
-        if conversation.panelId == "scroll-fixture" { ChatScrollProbe.shared.report = "Answered \(answer)"; conversation.showFixtureAsk(nil); return }
+        if conversation.panelId == "scroll-fixture" { ChatScrollProbe.shared.report = "Answered \(String(decoding: (try? JSONSerialization.data(withJSONObject: answer.params, options: .sortedKeys)) ?? Data(), as: UTF8.self))"; conversation.showFixtureAsk(nil); return }
         #endif
         answering.begin(ask)
         Task {
             let result = await core.action("agents.answer", [
-                "workspaceId": workspaceId, "panelId": conversation.panelId, "askId": ask.id, "answer": answer,
+                "workspaceId": workspaceId, "panelId": conversation.panelId, "askId": ask.id, "answer": answer.params,
             ])
             answering.end(result.ok ? nil : result.message ?? "The answer did not go through.")
         }

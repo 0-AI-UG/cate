@@ -34,11 +34,11 @@ describe('what Cate wants from an agent', () => {
   it('an answer goes to its ask, until that is settled', async () => {
     const links = createAgentLinks()
     const [one, two] = ['one', 'two'].map((id) => links.next('t', id, here()))
-    expect(await links.give('t', { kind: 'answer', answer: 'allow' }, 'two')).toBe(true)
-    expect(await two).toEqual({ kind: 'answer', answer: 'allow' })
+    expect(await links.give('t', { kind: 'answer', answer: { kind: 'allow' } }, 'two')).toBe(true)
+    expect(await two).toEqual({ kind: 'answer', answer: { kind: 'allow' } })
     links.settled('t', 'one')
     expect(await one).toBeNull()
-    expect(await links.give('t', { kind: 'answer', answer: 'allow' }, 'one')).toBe(false)
+    expect(await links.give('t', { kind: 'answer', answer: { kind: 'allow' } }, 'one')).toBe(false)
   })
 
   it('goes to who came last when two wait in one place, and tells the first', async () => {

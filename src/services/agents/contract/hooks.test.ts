@@ -65,7 +65,7 @@ describe('claude spec', () => {
 
   test('what it asks waits under the id its answer goes to, and ends under it', () => {
     const call = { tool_name: 'Bash', tool_use_id: 'c1', tool_input: { command: 'touch x' }, ask_id: 'c1', ...base }
-    expect(norm('claude-code', { hook_event_name: 'Ask', ...call })).toMatchObject({ kind: 'permission-wait', permission: 'touch x', ask: { request: 'touch x' }, askId: 'c1' })
+    expect(norm('claude-code', { hook_event_name: 'Ask', ...call })).toMatchObject({ kind: 'permission-wait', permission: 'touch x', ask: { kind: 'permission', request: 'touch x' }, askId: 'c1' })
     expect(norm('claude-code', { hook_event_name: 'Ask', agent_id: 'child', ...call })).toMatchObject({ kind: 'permission-wait', askId: 'c1' })
     expect(norm('claude-code', { hook_event_name: 'AskEnd', ask_id: 'c1', ...base })).toMatchObject({ kind: 'turn-resume', askId: 'c1' })
   })
@@ -137,11 +137,16 @@ describe('codex spec', () => {
     })
     expect(norm('codex', {
       hook_event_name: 'Ask', ...base, turn_id: 'turn-1', ask_id: 's:4', tool_name: 'Bash', tool_input: { command: 'touch needs-approval.txt' },
-    })).toMatchObject({ kind: 'permission-wait', turnId: 'turn-1', askId: 's:4', permission: 'touch needs-approval.txt', ask: { request: 'touch needs-approval.txt' } })
-    // One Cate cannot answer is only said.
-    const question = norm('codex', { hook_event_name: 'Ask', ...base, ask_id: 's:5', answerable: false, tool_name: 'request_user_input', tool_input: { questions: [{ question: 'Which color?' }] } })
-    expect(question).toMatchObject({ kind: 'permission-wait', permission: 'Which color?' })
-    expect(question?.ask).toBeUndefined()
+    })).toMatchObject({ kind: 'permission-wait', turnId: 'turn-1', askId: 's:4', permission: 'touch needs-approval.txt', ask: { kind: 'permission', request: 'touch needs-approval.txt' } })
+    const asks = (question: object, extra: object = {}) => norm('codex', { hook_event_name: 'Ask', ...base, ask_id: 's:5', ...extra, tool_name: 'request_user_input', tool_input: { questions: [{ question: 'Which color?', ...question }] } })
+    expect(asks({})).toMatchObject({ kind: 'permission-wait', permission: 'Which color?', ask: { kind: 'questions', questions: [{ question: 'Which color?', options: [], own: true }] } })
+    // One Cate cannot answer, and a secret, is only said.
+    for (const only of [asks({}, { answerable: false }), asks({ isSecret: true })]) {
+      expect(only).toMatchObject({ kind: 'permission-wait', permission: 'Which color?' })
+      expect(only?.ask).toBeUndefined()
+    }
+    expect(norm('codex', { hook_event_name: 'TurnEnd', ...base, turn_id: 'turn-1', plan: '# Paint', ask_id: 'plan:turn-1' }))
+      .toMatchObject({ kind: 'turn-end', ask: { kind: 'plan', plan: '# Paint' }, askId: 'plan:turn-1' })
     expect(norm('codex', { hook_event_name: 'AskEnd', ask_id: 's:4', ...base })).toMatchObject({ kind: 'turn-resume', askId: 's:4' })
     expect(
       norm('codex', { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'touch x' }, ...base })

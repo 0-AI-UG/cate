@@ -6,7 +6,7 @@
 import { mkdir } from 'node:fs/promises'
 import path from 'node:path'
 import { panelDefinition } from '@panels/definitions'
-import { AGENT_DEFS, AGENT_HOOK_SPECS, agentPhase, normalizeAgentHookPayload, type AgentAnswer, type AgentConversation, type AgentConversationMessage, type AgentHookEvent, type AgentId, type AgentPhase, type AgentSendResult, type AgentSessionLocator, type AgentSubagent, type AgentToolUse } from '@services/agents/contract'
+import { AGENT_DEFS, agentPhase, normalizeAgentHookPayload, type AgentAnswer, type AgentConversation, type AgentConversationMessage, type AgentHookEvent, type AgentId, type AgentPhase, type AgentSendResult, type AgentSessionLocator, type AgentSubagent, type AgentToolUse } from '@services/agents/contract'
 import { createAgentApiHandlers } from '@services/agents/runtime/api'
 import { createAgentsCore } from '@services/agents/runtime/core'
 import type { AgentStarter } from '@services/agents/runtime/start'
@@ -265,7 +265,7 @@ export async function createAgentChatHarness(agentId: AgentId, directory: string
       if (askId || (response.status !== 200 && response.status !== 204)) return
     }
   }
-  const takesCommands = !cli && !!AGENT_HOOK_SPECS[agentId].takes
+  const takesCommands = !cli
   if (takesCommands) void waitsFor().catch(() => {})
   watch()
 

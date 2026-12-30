@@ -128,7 +128,7 @@ export function agentCliPayloads(agentId: AgentId, dir: string, session = 's'): 
       tool: (id, command) => { running.add(id); return [hook('PreToolUse', bash(id, command))] },
       toolDone: (id, { command, output = '', exit = 0 } = {}) => { running.delete(id); return [hook('PostToolUse', { ...bash(id, command), tool_response: { output, ...(exit === 0 ? {} : { status: 'failed' }) } })] },
       end: () => [hook('TurnEnd')],
-      ask: () => [hook('Ask', { ask_id: `${session}:1`, tool_use_id: 'q', answerable: false, tool_name: 'request_user_input', tool_input: { questions } })],
+      ask: () => [hook('Ask', { ask_id: `${session}:1`, tool_use_id: 'q', answerable: true, tool_name: 'request_user_input', tool_input: { questions } })],
       answer: () => [said('AskEnd', { ask_id: `${session}:1` })],
       compact: () => { inTurn('c1'); return [hook('PreCompact')] },
       compacted: () => [hook('PostCompact'), hook('TurnEnd')],

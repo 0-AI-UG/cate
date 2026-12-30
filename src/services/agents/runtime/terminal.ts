@@ -17,6 +17,7 @@ import {
   AGENT_INTERRUPT_INPUT,
   AGENT_LAUNCH,
   agentAttentionNotification,
+  answersAsk,
   agentForLaunchCommand,
   agentLaunchCommand,
   runsAnywhere,
@@ -241,7 +242,7 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
       notifications.publish(agentAttentionNotification({
         panelId,
         agentName: agentId ? AGENT_DEFS[agentId].displayName : null,
-        permission,
+        permission: permission ?? status.offer(terminalId) ?? undefined,
       }))
     }, AGENT_WAIT_SETTLE_MS)
     pendingAttention.set(terminalId, timer)
@@ -408,7 +409,7 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
   }))
 
   /** What its agent's Cate code takes from Cate; the rest is typed. */
-  const takes = (terminalId: string): AgentHookSpec['takes'] => {
+  const takes = (terminalId: string): AgentHookSpec['takes'] | undefined => {
     const agentId = status.agentId(terminalId)
     return agentId ? AGENT_HOOK_SPECS[agentId].takes : undefined
   }
@@ -667,8 +668,15 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
     onOutput: (listener: () => void) => terminal.onOutput((id) => { if (id === terminalId) listener() }),
   })
 
+  /** A menu its terminal shows over an offer would stay, and could be answered
+   *  again there. */
+  const closeMenu = (terminalId: string, agentId: AgentId | null): void => {
+    const key = agentId && AGENT_HOOK_SPECS[agentId].leftoverMenu
+    if (key && status.offer(terminalId)) terminal.write(terminalId, key)
+  }
+
   const interrupt = async (terminalId: string, agentId: AgentId): Promise<AgentSendResult> => {
-    const interrupts = AGENT_HOOK_SPECS[agentId].takes?.interrupts
+    const interrupts = AGENT_HOOK_SPECS[agentId].takes.interrupts
     const command = () => hooks.command(terminalId, { kind: 'interrupt', sessionId: stamps.latest(terminalId)?.sessionId })
     if (interrupts === true) return await command() ? { ok: true } : { ok: false, error: 'The agent did not take the interrupt. Look at its terminal.' }
     const stops = status.interruptible(terminalId)
@@ -679,7 +687,7 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
     setTimeout(() => {
       off()
       // The key went to something else on the screen.
-      if (interrupts && stops && !ended && !disposed && status.interruptible(terminalId) === 'turn') void command()
+      if (stops && !ended && !disposed && status.interruptible(terminalId) === 'turn') void command()
     }, INTERRUPT_TAKEN_MS).unref?.()
     return { ok: true }
   }
@@ -738,6 +746,7 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
       // the CLI's own and may start none (`/compact`, `/clear`).
       const started = command ? Promise.resolve(true) : nextTurnStart(terminalId)
       if (input.context) attachmentContext.set(terminalId, input.context)
+      closeMenu(terminalId, status.agentId(terminalId))
       const sessionId = takes(terminalId)?.prompts && sessionOf(panelId, terminalId)?.sessionId
       const sent = command || !sessionId ? submit(panelId, input.text)
         : hooks.command(terminalId, { kind: 'prompt', text: input.text.trim(), sessionId })
@@ -782,9 +791,11 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
       if (!terminalId || !agentId || ask?.id !== askId || answering.has(terminalId)) {
         return { ok: false, error: 'The agent does not ask this any more, or it is being answered in its terminal.' }
       }
+      if (!answersAsk(ask, answer)) return { ok: false, error: 'This is no answer to what the agent asks.' }
       answering.add(terminalId)
       changed(terminalId)
       try {
+        closeMenu(terminalId, agentId)
         const asked = {
           open: () => liveTerminal(panelId) === terminalId && status.openAsk(terminalId) === askId,
           running: () => liveTerminal(panelId) === terminalId && status.interruptible(terminalId) !== null,

@@ -153,10 +153,10 @@ describe('agentHooks capability', () => {
     test('reach the agent that waits in that terminal, and each ask its own answer', async () => {
       const { cap, ask } = await setUp()
       const prompt = ask({}), answer = ask({ askId: 'a1' })
-      expect(await cap.command('t', { kind: 'answer', answer: 'deny' }, 'a1')).toBe(true)
+      expect(await cap.command('t', { kind: 'answer', answer: { kind: 'deny' } }, 'a1')).toBe(true)
       expect(await cap.command('t', { kind: 'prompt', text: 'go', sessionId: 's' })).toBe(true)
       expect(await (await prompt).json()).toEqual({ kind: 'prompt', text: 'go', sessionId: 's' })
-      expect(await (await answer).json()).toEqual({ kind: 'answer', answer: 'deny' })
+      expect(await (await answer).json()).toEqual({ kind: 'answer', answer: { kind: 'deny' } })
     })
 
     test('go to nobody without that terminal\'s token, and to no CLI that takes none', async () => {

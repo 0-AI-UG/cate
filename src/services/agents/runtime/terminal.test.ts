@@ -1230,7 +1230,7 @@ describe('terminal agents: a prompt on its way', () => {
     await hook(end)
     expect(agents.panels.state('term')).toMatchObject({ status: 'waitingForInput', canReceivePrompt: true })
     terminal.writes.length = 0
-    if (AGENT_HOOK_SPECS[agentId].takes?.prompts) takesCommands(env, agentId)
+    if (AGENT_HOOK_SPECS[agentId].takes.prompts) takesCommands(env, agentId)
     return { start: () => hook(start), end: () => hook(end) }
   }
 
@@ -1239,7 +1239,7 @@ describe('terminal agents: a prompt on its way', () => {
     expect(agents.send('term', 'do it')).toMatchObject({ state: 'sending' })
     await vi.waitFor(() => expect(typed()).toEqual(['do it']))
     // A CLI that takes commands has nothing typed into it.
-    await vi.waitFor(() => expect(terminal.writes.map((write) => write.data)).toEqual(AGENT_HOOK_SPECS[fixture.agentId].takes?.prompts ? [] : ['\x1b[200~do it\x1b[201~', '\r']))
+    await vi.waitFor(() => expect(terminal.writes.map((write) => write.data)).toEqual(AGENT_HOOK_SPECS[fixture.agentId].takes.prompts ? [] : ['\x1b[200~do it\x1b[201~', '\r']))
     await agent.start()
     await vi.waitFor(() => expect(prompts()).toEqual([]))
   })

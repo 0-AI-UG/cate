@@ -28,7 +28,7 @@
     {"declared":"blocked"},
     {"hook":{"type":"ui_prompt_start","sessionId":"01a2c3f9-9fca-75e8-a908-d4244799cd1f","cwd":"/work/repo","transcriptPath":"/work/pi/sessions/--private-tmp-cate-states-pi-v4IsKg-repo--/2026-12-29T22-44-06-218Z_01a2c3f9-9fca-75e8-a908-d4244799cd1f.jsonl","turnId":"9d09dfd4-64f2-44d3-9e2b-da215afa8607","reason":"ui_prompt","title":"Allow command?","prompt":{"id":"f3a7cc89-a57e-49af-b47c-cf15e2447217","kind":"confirm","title":"Allow command?","message":"touch b.txt"},"calls":[{"id":"call_CATE_B1","name":"bash","input":{"command":"touch b.txt"}}]}},
     {"shows":{"chat":{"status":"waitingForInput","canReceivePrompt":false,"now":{"kind":"asking"},"ask":{"request":"touch b.txt"}},"phase":"blocked"}},
-    {"answered":"allow"},
+    {"answered":{"kind":"allow"}},
     {"did":"answer:allow"},
     {"declared":"working"},
     {"hook":{"type":"ui_prompt_end","sessionId":"01a2c3f9-9fca-75e8-a908-d4244799cd1f","cwd":"/work/repo","transcriptPath":"/work/pi/sessions/--private-tmp-cate-states-pi-v4IsKg-repo--/2026-12-29T22-44-06-218Z_01a2c3f9-9fca-75e8-a908-d4244799cd1f.jsonl","turnId":"9d09dfd4-64f2-44d3-9e2b-da215afa8607","reason":"ui_prompt","prompt":{"id":"f3a7cc89-a57e-49af-b47c-cf15e2447217","kind":"confirm","title":"Allow command?","message":"touch b.txt"},"idle":false}},

@@ -8,7 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
-- **Answer an agent in the phone chat**: allow or deny a command, shown whole. It works the same for Claude Code, Codex, OpenCode and Pi, and denying always stops the turn. Questions are answered in the terminal, one tap away.
+- **Answer an agent in the phone chat**: allow or deny a command, shown whole. It works the same for Claude Code, Codex, OpenCode and Pi, and denying always stops the turn.
+- **Always allow from the phone**, when the agent offers it. The button says exactly what is allowed from then on, and for how long.
+- **Answer an agent's questions in the phone chat**: pick one or several options, or write your own answer.
+- **Approve a plan in the phone chat**: read it, start on it, or say what to change. For Claude Code and Codex, the ones that plan.
 - **What an agent changed** shows in the phone chat: each edit and new file with its added and removed lines, for Claude Code, Codex, OpenCode and Pi. Needs this version on the computer.
 
 ### Changed

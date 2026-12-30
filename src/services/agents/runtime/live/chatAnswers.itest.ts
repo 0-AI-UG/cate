@@ -4,7 +4,7 @@
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, test, vi } from 'vitest'
-import { type AgentId } from '../../contract'
+import type { AgentAsk, AgentId } from '../../contract'
 import type { MockHookReply } from './hookMockProvider'
 import { selectHookSmokeAgents } from './hookSmoke.config'
 import { pause, withAgent, type ChatSession } from './liveChatFixture'
@@ -32,6 +32,7 @@ const makes = (agentId: AgentId, replies: Call[][], then?: MockHookReply) => {
     },
   }
 }
+const commandOf = (ask: AgentAsk | null) => ask?.kind === 'permission' ? ask.request : undefined
 const over = { turn: null, ask: null, canReceivePrompt: true }
 const asking = (ask: object | null) => ({ status: 'waitingForInput', turn: null, canReceivePrompt: false, now: { kind: 'asking' }, ask })
 const permission = (file: string) => asking({ request: `touch ${file}` })
@@ -48,7 +49,7 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('answering an agent fr
       const model = makes(agentId, [[touch('a.txt')[agentId]]])
       return withAgent(agentId, model.reply, async (session) => {
         await session.shows(permission('a.txt'), 'touch a.txt')
-        expect(await session.chat.answer('allow')).toEqual({ ok: true })
+        expect(await session.chat.answer({ kind: 'allow' })).toEqual({ ok: true })
         await session.shows({ ...over, now: null }, 'DONE')
         expect(made(session, 'a.txt')).toEqual([true])
       }, { asks: true })
@@ -59,7 +60,7 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('answering an agent fr
       const model = makes(agentId, [[touch('a.txt')[agentId]]], { type: 'text', text: 'going on', hold: true })
       return withAgent(agentId, model.reply, async (session) => {
         await session.shows(permission('a.txt'), 'touch a.txt')
-        expect(await session.chat.answer('deny')).toEqual({ ok: true })
+        expect(await session.chat.answer({ kind: 'deny' })).toEqual({ ok: true })
         await session.shows({ ...over, now: { kind: 'interrupted' } })
         await pause(1500)
         expect(session.chat.chat()).toMatchObject({ ...over, now: { kind: 'interrupted' } })
@@ -73,7 +74,7 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('answering an agent fr
       return withAgent(agentId, model.reply, async (session) => {
         const { chat, shows, screen } = session
         // Codex shows them in an order of its own; each answer goes to its request.
-        const dialog = () => agentId === 'codex' ? chat.chat().ask?.request : screen().match(/touch \w\.txt/g)?.at(-1)
+        const dialog = () => agentId === 'codex' ? commandOf(chat.chat().ask) : screen().match(/touch \w\.txt/g)?.at(-1)
         const asked: string[] = []
         await shows({ now: { kind: 'asking' } })
         while (asked.length < files.length) {
@@ -86,8 +87,8 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('answering an agent fr
           const { ask } = chat.chat()
           // What the chat offers is what the terminal shows, or it offers nothing.
           if (ask) {
-            expect(ask.request).toBe(shown)
-            expect(await chat.answer('allow')).toEqual({ ok: true })
+            expect(commandOf(ask)).toBe(shown)
+            expect(await chat.answer({ kind: 'allow' })).toEqual({ ok: true })
           } else chat.type('\r')
           asked.push(shown)
           expect(files.filter((file) => made(session, file)[0] && !asked.includes(`touch ${file}`))).toEqual([])
@@ -108,9 +109,9 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('answering an agent fr
         chat.type('\x1b[B')
         await pause(500)
         expect(chat.chat().ask?.id).toBe(id)
-        expect(await chat.answer('allow', id)).toEqual({ ok: true })
+        expect(await chat.answer({ kind: 'allow' }, id)).toEqual({ ok: true })
         await shows({ ...over, now: null }, 'DONE')
-        expect(await chat.answer('allow', id)).toMatchObject({ ok: false })
+        expect(await chat.answer({ kind: 'allow' }, id)).toMatchObject({ ok: false })
         expect(made(session, 'a.txt')).toEqual([true])
       }, { asks: true })
     })

@@ -177,6 +177,7 @@ const door = net.createServer((near) => {
     if (method === "thread/compact/start") compacts.add(params.threadId)
     else if (method?.startsWith("thread/")) opening.set(id, method)
     const prompt = method === "turn/start" || method === "turn/steer"
+    if (params?.collaborationMode?.mode === "default") working.set(params.threadId, params.collaborationMode)
     if (!prompt && !waits) return passes(frame)
     waits++
     going = going.then(() => prompt ? giveContext(params.threadId) : undefined).then(() => { waits--; passes(frame) })
@@ -239,6 +240,11 @@ function show(thread) {
 }
 
 const turns = new Set()
+/** How the person last let each session work, for when its plan is approved. */
+const working = new Map()
+/** The plan a running turn wrote, and what Cate calls the offer to go on with
+ *  the last one, by session. */
+const plans = new Map(), offers = new Map()
 /** Sessions the person compacts: Codex runs that as a turn, but it is none. */
 const compacts = new Set()
 function turnStarts(threadId, turn) {
@@ -246,6 +252,7 @@ function turnStarts(threadId, turn) {
   if (!at || turns.has(turn.id)) return
   turns.add(turn.id)
   if (compacts.delete(threadId)) return
+  offers.delete(threadId)
   if (!at.agent_id) show(threads.get(threadId))
   post({ hook_event_name: at.agent_id ? "SubagentStart" : "TurnStart", ...at, turn_id: turn.id })
 }
@@ -254,7 +261,11 @@ function turnEnds(threadId, turn) {
   if (!at) return
   turnStarts(threadId, turn)
   if (at.agent_id) return post({ hook_event_name: "SubagentStop", ...at })
-  post({ hook_event_name: "TurnEnd", ...at, turn_id: turn.id, ...(turn.status === "interrupted" ? { interrupted: true } : {}), ...(turn.status === "failed" ? { error: turn.error?.message ?? "The request failed." } : {}) })
+  const plan = plans.get(threadId)
+  plans.delete(threadId)
+  const askId = plan && turn.status === "completed" ? "plan:" + turn.id : undefined
+  if (askId) void offer(threadId, askId)
+  post({ hook_event_name: "TurnEnd", ...at, turn_id: turn.id, ...(askId ? { plan, ask_id: askId } : {}), ...(turn.status === "interrupted" ? { interrupted: true } : {}), ...(turn.status === "failed" ? { error: turn.error?.message ?? "The request failed." } : {}) })
 }
 
 /** The command itself, which the server gives in one word of its shell's. */
@@ -302,21 +313,37 @@ function asked(request) {
   const askId = params.threadId + ":" + id
   if (!at || asks.has(askId)) return
   const command = method === "item/commandExecution/requestApproval", files = method === "item/fileChange/requestApproval"
+  const questions = method === "item/tool/requestUserInput" ? params.questions : undefined
+  const rule = command ? params.proposedExecpolicyAmendment ?? undefined : undefined
   const words = command ? { tool_name: "Bash", tool_input: { command: ran(params.command), description: params.reason ?? undefined } }
     : files ? { tool_name: "apply_patch", tool_input: { changes: patches.get(params.itemId) } }
-    : method === "item/tool/requestUserInput" ? { tool_name: "request_user_input", tool_input: { questions: params.questions } }
+    : questions ? { tool_name: "request_user_input", tool_input: { questions } }
     : { tool_name: "request_permissions", tool_input: { reason: params.reason ?? params.message ?? undefined } }
+  const answerable = command || files || !!questions
   asks.set(askId, { id, at })
-  post({ hook_event_name: "Ask", ...at, turn_id: params.turnId, ask_id: askId, tool_use_id: params.itemId, answerable: command || files, ...words })
-  if (command || files) void answer(askId)
+  post({ hook_event_name: "Ask", ...at, turn_id: params.turnId, ask_id: askId, tool_use_id: params.itemId, answerable, ...words,
+    rule, for_session: files || (command && !params.networkApprovalContext) })
+  if (answerable) void answered(askId, () => asks.has(askId)).then((said) => {
+    if (said) socket?.send(JSON.stringify({ id, result: questions ? { answers: Object.fromEntries(questions.map((one, index) => [one.id, { answers: said.answers[index].map((text) => worded(one, text)) }])) }
+      : { decision: said.kind !== "allow" ? "cancel" : !said.always ? "accept" : rule ? { acceptWithExecpolicyAmendment: { execpolicy_amendment: rule } } : "acceptForSession" } }))
+  })
 }
+/** As the terminal gives it: the person's own words are a note. */
+const worded = ({ options }, text) => options?.some(({ label }) => label === text) ? text : "user_note: " + text
 /** Cate's answer, unless it is given in the terminal before. */
-async function answer(askId) {
-  while (asks.has(askId)) {
+async function answered(askId, open) {
+  while (open()) {
     const next = await command(askId)
-    if (next === undefined) return
-    if (next?.kind === "answer" && asks.has(askId)) return socket?.send(JSON.stringify({ id: asks.get(askId).id, result: { decision: next.answer === "allow" ? "accept" : "cancel" } }))
+    if (next === undefined) return undefined
+    if (next?.kind === "answer" && open()) return next.answer
   }
+}
+/** Goes on from a plan as the person says, unless a turn starts before. */
+async function offer(threadId, askId) {
+  offers.set(threadId, askId)
+  const said = await answered(askId, () => offers.get(threadId) === askId)
+  if (said?.kind === "revise") prompt(threadId, said.text)
+  if (said?.kind === "allow") prompt(threadId, "Implement the plan.", working.get(threadId))
 }
 function settled(askId) {
   const ask = asks.get(askId)
@@ -350,6 +377,11 @@ async function giveContext(threadId) {
     if (text) await Promise.race([call("thread/inject_items", { threadId, items: [{ type: "message", role: "developer", content: [{ type: "input_text", text }] }] }), sleep(5000)])
   } catch { /* A prompt goes without it. */ }
 }
+/** As the person's; collaborationMode: how the session works from here on. */
+function prompt(threadId, text, collaborationMode) {
+  void giveContext(threadId).then(() => call("turn/start", { threadId, input: [{ type: "text", text, text_elements: [] }], ...(collaborationMode ? { collaborationMode } : {}) }))
+    .then(() => join(threadId)).catch(() => {})
+}
 async function obey() {
   if (await command(undefined, true) !== null) return
   for (;;) {
@@ -357,7 +389,7 @@ async function obey() {
     if (next === undefined) return
     const threadId = next?.sessionId ?? shown
     if (!threadId) continue
-    if (next?.kind === "prompt") void giveContext(threadId).then(() => call("turn/start", { threadId, input: [{ type: "text", text: next.text, text_elements: [] }] })).then(() => join(threadId)).catch(() => {})
+    if (next?.kind === "prompt") prompt(threadId, next.text)
     const turnId = threads.get(threadId)?.turnId
     if (next?.kind === "interrupt" && turnId) void call("turn/interrupt", { threadId, turnId }).catch(() => {})
   }
@@ -409,7 +441,10 @@ function heard({ id, method, params }) {
     case "item/started":
       if (params.item.type === "fileChange") patches.set(params.item.id, params.item.changes)
       return item(threadId, params.item, params.turnId, false, params.startedAtMs)
-    case "item/completed": patches.delete(params.item.id); return item(threadId, params.item, params.turnId, true)
+    case "item/completed":
+      if (params.item.type === "plan") plans.set(threadId, params.item.text)
+      patches.delete(params.item.id)
+      return item(threadId, params.item, params.turnId, true)
     case "serverRequest/resolved": return settled(threadId + ":" + params.requestId)
   }
 }

@@ -96,7 +96,7 @@ async function context($, sessionId) {
 async function show(ask) {
   if (ask.shown) return
   ask.shown = true
-  await post({ hook_event_name: "Ask", turn_id: turnId, ask_id: ask.id, tool_use_id: ask.id, tool_name: ask.tool, tool_input: ask.input, agent_id: ask.agentId })
+  await post({ hook_event_name: "Ask", turn_id: turnId, ask_id: ask.id, tool_use_id: ask.id, tool_name: ask.tool, tool_input: ask.input, suggestions: ask.suggestions, agent_id: ask.agentId })
 }
 /** It is answered, or gone. */
 async function settle(id) {
@@ -115,6 +115,18 @@ async function answer($, ask) {
     if (next?.kind === "answer") return next.answer
   }
   return undefined
+}
+/** Cate's answer in Claude's terms. */
+function decided(said, { tool, input, suggestions }) {
+  if (said.kind === "deny") return { behavior: "deny", message: "The user denied this.", interrupt: true }
+  if (said.kind === "revise") return { behavior: "deny", message: "The user wants the plan changed before you start:\\n" + said.text }
+  if (said.kind === "answers") return { behavior: "allow",
+    updatedInput: { ...input, answers: Object.fromEntries(input.questions.map(({ question }, index) => [question, said.answers[index].join(", ")])) } }
+  const plan = tool === "ExitPlanMode"
+  return { behavior: "allow",
+    // A tool that is all about the person's word takes one only with its input.
+    ...(plan ? { updatedInput: input } : {}),
+    ...(said.always ? { updatedPermissions: plan ? [{ type: "setMode", mode: "acceptEdits", destination: "session" }] : suggestions } : {}) }
 }
 const waitsForPerson = () => state.status === "waiting" && state.waitingFor !== "dialog open" && state.waitingFor !== "goal proposal"
 /** One of Claude's own hooks, as it is; \`turn\`: the turn it is of. */
@@ -213,7 +225,7 @@ export const register = (on) => {
     const call = checked.find((one) => one.tool === e.tool_name && (one.agentId ?? "") === (e.agent_id ?? ""))
     if (!call) return next(e)
     checked = checked.filter((one) => one !== call)
-    const ask = { id: call.id, tool: e.tool_name, input: e.tool_input, agentId: e.agent_id, shown: false }
+    const ask = { id: call.id, tool: e.tool_name, input: e.tool_input, suggestions: e.permission_suggestions, agentId: e.agent_id, shown: false }
     ask.ended = new Promise((resolve) => { ask.over = () => resolve(undefined) })
     asks.set(ask.id, ask)
     // Refused, or interrupted: the engine lets go of the question.
@@ -224,9 +236,7 @@ export const register = (on) => {
     if (waitsForPerson()) await show(ask)
     // The dialog stays up meanwhile, and what is picked there counts too.
     const said = linked ? await answer($, ask) : undefined
-    if (said === "allow") return { decision: { behavior: "allow" } }
-    if (said === "deny") return { decision: { behavior: "deny", message: "The user denied this.", interrupt: true } }
-    return next(e)
+    return said ? { decision: decided(said, ask) } : next(e)
   })
 
   // Claude says this before the session is there to deliver it.

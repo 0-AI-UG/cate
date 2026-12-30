@@ -25,6 +25,6 @@ async function until(holds: () => boolean, ms: number): Promise<boolean> {
 /** Ok once the agent has the answer, and with a denial once its turn is over. */
 export async function answerTaken(terminal: AnswerTerminal, answer: AgentAnswer): Promise<AgentSendResult> {
   if (!await until(() => !terminal.open(), TAKEN_MS)) return { ok: false, error: 'The agent did not take the answer. Look at its terminal.' }
-  if (answer !== 'deny') return { ok: true }
+  if (answer.kind !== 'deny') return { ok: true }
   return await until(() => !terminal.running(), TAKEN_MS) ? { ok: true } : { ok: false, error: 'It was denied, but the agent works on. Look at its terminal.' }
 }

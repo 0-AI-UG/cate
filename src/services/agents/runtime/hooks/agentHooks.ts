@@ -353,7 +353,7 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
           }
           if (req.url === '/commands') {
             const { agentId, terminalId, pid } = body
-            if (typeof terminalId !== 'string' || !isAgentId(agentId) || !AGENT_HOOK_SPECS[agentId].takes
+            if (typeof terminalId !== 'string' || !isAgentId(agentId)
               || !tokenMatches(req.headers.authorization, secret, terminalId)) {
               res.statusCode = 401; res.end(); return
             }
@@ -444,7 +444,7 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
                 reportUses(terminalId, spec.toolUses(body.payload as Record<string, unknown>))
               }
               if (event) {
-                if (event.askId && event.kind !== 'permission-wait') links.settled(terminalId, event.askId)
+                if (event.askId && event.kind !== 'permission-wait' && !event.ask) links.settled(terminalId, event.askId)
                 emit(event)
               }
             })

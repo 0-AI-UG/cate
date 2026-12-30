@@ -11,6 +11,8 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CLAUDE_MODULE_FILES, CLAUDE_MODULE_ENV } from './claudeModule'
 
+const RULES = [{ type: 'addRules', behavior: 'allow', destination: 'session', rules: [{ toolName: 'Bash', ruleContent: 'ls:*' }] }]
+
 type Own = (e: unknown) => Promise<unknown>
 interface Engine { fire(event: string, e?: object, own?: Own, signal?: AbortSignal): Promise<unknown>; hooks: number }
 const { createClaudeEngine } = createRequire(import.meta.url)('../../../test/claudeEngine.cjs') as {
@@ -21,7 +23,7 @@ let dir: string, server: Server, env: Record<string, string>
 /** What Cate heard, as `Name` or `Name detail`. */
 let heard: string[]
 /** Cate's answer to one ask, and its next command. */
-let answers: Map<string, string>, commands: object[]
+let answers: Map<string, object>, commands: object[]
 let nested: boolean
 
 beforeEach(async () => {
@@ -71,9 +73,9 @@ async function session(abort?: (which: unknown) => void) {
     async start(turnId = 't1') { await state('busy'); await engine.fire('turn.start', { turnId, text: 'go' }) },
     end: (turnId = 't1', reason = 'answer') => engine.fire('turn.complete', { turnId, reason }),
     /** Claude asks about a command; resolves to what its hook decided. */
-    async asks(id: string, signal?: AbortSignal) {
-      await engine.fire('tool.check', { tool: 'Bash', tool_use_id: id }, async () => ({ decision: 'ask' }))
-      const decided = engine.fire('classic.PermissionRequest', { tool_name: 'Bash', tool_input: { command: 'ls' } }, async () => undefined, signal)
+    async asks(id: string, signal?: AbortSignal, tool = 'Bash', input: object = { command: 'ls' }, extra: object = {}) {
+      await engine.fire('tool.check', { tool, tool_use_id: id }, async () => ({ decision: 'ask' }))
+      const decided = engine.fire('classic.PermissionRequest', { tool_name: tool, tool_input: input, ...extra }, async () => undefined, signal)
       await state('waiting', 'permission prompt')
       return { decided }
     },
@@ -127,15 +129,38 @@ describe('a turn', () => {
 
 describe('what Claude asks', () => {
   it.each([
-    ['allow', { decision: { behavior: 'allow' } }],
-    ['deny', { decision: { behavior: 'deny', message: expect.any(String), interrupt: true } }],
-  ])('is answered by Cate: %s', async (answer, decision) => {
+    ['allow', {}, { behavior: 'allow' }],
+    ['allow', { always: true }, { behavior: 'allow', updatedPermissions: RULES }],
+    ['deny', {}, { behavior: 'deny', message: expect.any(String), interrupt: true }],
+  ])('is answered by Cate: %s %j', async (kind, extra, decision) => {
     const { asks, start } = await session()
     await start()
-    const { decided } = await asks('c1')
+    const { decided } = await asks('c1', undefined, 'Bash', { command: 'ls' }, { permission_suggestions: RULES })
     await hears(['State working', 'TurnStart', 'Ask c1'])
-    answers.set('c1', answer)
-    expect(await decided).toEqual(decision)
+    answers.set('c1', { kind, ...extra })
+    expect(await decided).toEqual({ decision })
+  })
+
+  it('gets the answers to its questions', async () => {
+    const { asks, start } = await session()
+    await start()
+    const input = { questions: [{ question: 'Which color?' }, { question: 'Which rooms?' }] }
+    const { decided } = await asks('q', undefined, 'AskUserQuestion', input)
+    answers.set('q', { kind: 'answers', answers: [['Sky'], ['Hall', 'Bath']] })
+    expect(await decided).toEqual({ decision: { behavior: 'allow', updatedInput: { ...input, answers: { 'Which color?': 'Sky', 'Which rooms?': 'Hall, Bath' } } } })
+  })
+
+  it.each([
+    // It plans on: no interrupt.
+    [{ kind: 'revise', text: 'Blue' }, { behavior: 'deny', message: expect.stringMatching(/\nBlue$/) }],
+    [{ kind: 'allow' }, { behavior: 'allow', updatedInput: { plan: '# Paint' } }],
+    [{ kind: 'allow', always: true }, { behavior: 'allow', updatedInput: { plan: '# Paint' }, updatedPermissions: [{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }] }],
+  ])('gets the word on its plan: %j', async (answer, decision) => {
+    const { asks, start } = await session()
+    await start()
+    const { decided } = await asks('p', undefined, 'ExitPlanMode', { plan: '# Paint' })
+    answers.set('p', answer)
+    expect(await decided).toEqual({ decision })
   })
 
   it('is over once the person answered in the terminal, or refused', async () => {

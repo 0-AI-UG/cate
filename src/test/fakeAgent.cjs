@@ -67,7 +67,7 @@ function codexServer() {
         return
       case 'thread/inject_items': context = params.items[0].content[0].text; reply({}); return
       case 'turn/start':
-        if (client !== tui) { send(tui, { method: 'fake/take', params: { text: params.input[0].text } }); reply({}); return }
+        if (client !== tui) { send(tui, { method: 'fake/take', params: { text: params.input[0].text, collaborationMode: params.collaborationMode } }); reply({}); return }
         turn = randomUUID(); saved = true
         reply({ turn, context })
         context = null

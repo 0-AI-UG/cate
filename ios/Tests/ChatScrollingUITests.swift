@@ -105,16 +105,63 @@ final class ChatScrollingUITests: XCTestCase {
         app.launchArguments = ["--chat-scroll-fixture", "--chat-ask-fixture"]
         app.launch()
         let result = app.staticTexts["scroll-position-result"]
-        for (button, said) in [("Allow", "Answered allow"), ("Deny", "Answered deny")] {
+        for (button, said) in [("Allow", #"Answered {"kind":"allow"}"#), ("Deny", #"Answered {"kind":"deny"}"#), ("Always allow", #"Answered {"always":true,"kind":"allow"}"#)] {
             app.buttons["Ask permission"].tap()
             let request = app.staticTexts["ask-request"]
             XCTAssertTrue(request.waitForExistence(timeout: 10))
             XCTAssertTrue(request.label.hasSuffix("npm run build"))
+            XCTAssertEqual(app.staticTexts["ask-always"].label, "Commands that start with git push, in this project")
             XCTAssertTrue(app.buttons[button].isHittable)
             app.buttons[button].tap()
             XCTAssertTrue(request.waitForNonExistence(timeout: 5))
             XCTAssertEqual(result.label, said)
         }
+    }
+
+    @MainActor
+    func testAPlanIsStartedOrChangedInTheChat() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--chat-scroll-fixture", "--chat-ask-fixture"]
+        app.launch()
+        let result = app.staticTexts["scroll-position-result"]
+        app.buttons["Ask plan"].tap()
+        XCTAssertTrue(app.buttons["Start"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Change plan"].isEnabled)
+        app.buttons["Start"].tap()
+        XCTAssertTrue(app.buttons["Start"].waitForNonExistence(timeout: 5))
+        XCTAssertEqual(result.label, #"Answered {"kind":"allow"}"#)
+        app.buttons["Ask plan"].tap()
+        let change = app.descendants(matching: .any).matching(NSPredicate(format: "placeholderValue == 'What to change'")).firstMatch
+        XCTAssertTrue(change.waitForExistence(timeout: 5))
+        change.tap()
+        change.typeText("Green")
+        XCTAssertFalse(app.buttons["Start"].isEnabled)
+        app.buttons["Change plan"].tap()
+        XCTAssertTrue(change.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(result.label, #"Answered {"kind":"revise","text":"Green"}"#)
+    }
+
+    @MainActor
+    func testQuestionsAreAnsweredTogetherInTheChat() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--chat-scroll-fixture", "--chat-ask-fixture"]
+        app.launch()
+        app.buttons["Ask questions"].tap()
+        let send = app.buttons["Answer"]
+        XCTAssertTrue(send.waitForExistence(timeout: 10))
+        app.buttons["Red"].tap()
+        XCTAssertFalse(send.isEnabled)
+        app.buttons["Bath"].tap()
+        app.buttons["Hall"].tap()
+        XCTAssertTrue(send.isEnabled)
+        // Own words take the place of the one option.
+        let own = app.descendants(matching: .any).matching(NSPredicate(format: "placeholderValue == 'Something else'")).firstMatch
+        own.tap()
+        own.typeText("Sky")
+        XCTAssertFalse(app.buttons["Red"].isSelected)
+        send.tap()
+        XCTAssertTrue(send.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["scroll-position-result"].label, #"Answered {"answers":[["Sky"],["Hall","Bath"]],"kind":"answers"}"#)
     }
 
     @MainActor

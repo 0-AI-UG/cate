@@ -20,8 +20,8 @@ const alive = (pid: number) => { try { process.kill(pid, 0); return true } catch
 
 let dir: string, folder: string, agents: FakeAgents, server: Server, env: Record<string, string>
 /** What Cate heard, as `Name` or `Name detail`; its next commands; its answers
- *  by ask; the context the next prompt takes along. */
-let heard: string[], commands: object[], answers: Map<string, string>, context: string
+ *  by what was asked; the context the next prompt takes along. */
+let heard: string[], commands: object[], answers: Map<string, object>, context: string
 let stops: Array<() => void>
 /** Every start of the real `codex`, by its arguments. */
 const starts = () => existsSync(path.join(dir, 'starts')) ? readFileSync(path.join(dir, 'starts'), 'utf8').trim().split('\n') : []
@@ -43,14 +43,14 @@ beforeEach(async () => {
       const body = JSON.parse(text) as { payload: Record<string, unknown>; askId?: string; hello?: boolean }
       const reply = (status: number, value?: string) => { response.writeHead(status); response.end(value) }
       if (request.url === '/hook') {
-        const { hook_event_name: name, tool_input: input, interrupted, error } = body.payload
-        heard.push([name, (input as { command?: string } | undefined)?.command ?? (interrupted ? 'interrupted' : error)].filter(Boolean).join(' '))
+        const { hook_event_name: name, tool_input: input, interrupted, error, plan } = body.payload
+        heard.push([name, (input as { command?: string } | undefined)?.command ?? (plan ? 'plan' : interrupted ? 'interrupted' : error)].filter(Boolean).join(' '))
         reply(204)
       } else if (request.url === '/prompt-context') { reply(200, context); context = '' }
       else if (body.hello) reply(204)
       else {
         const look = setInterval(() => {
-          const answer = body.askId ? [...answers].find(([command]) => heard.includes(`Ask ${command}`)) : undefined
+          const answer = body.askId ? [...answers].find(([asked]) => heard.includes(asked)) : undefined
           const command = body.askId ? answer && { kind: 'answer', answer: answer[1] } : commands.shift()
           if (command) { clearInterval(look); reply(200, JSON.stringify(command)) }
         }, 10)
@@ -156,8 +156,8 @@ describe.skipIf(process.platform === 'win32')('the bridge', () => {
     let turn: unknown
     return {
       got, tell, call,
-      prompt: async (text: string) => {
-        const said = await call('turn/start', { threadId: 'th', input: [{ type: 'text', text }] })
+      prompt: async (text: string, extra: object = {}) => {
+        const said = await call('turn/start', { threadId: 'th', input: [{ type: 'text', text }], ...extra })
         turn = said?.turn
         return said
       },
@@ -206,9 +206,67 @@ describe.skipIf(process.platform === 'win32')('the bridge', () => {
     await hears('SessionStart', 'TurnStart', 'Ask rm a')
     codex.tell('serverRequest/resolved', {})
     await hears('SessionStart', 'TurnStart', 'Ask rm a', 'AskEnd')
-    answers.set('rm b', 'allow')
+    answers.set('Ask rm b', { kind: 'allow' })
     codex.tell('item/commandExecution/requestApproval', { itemId: 'c2', command: 'rm b' }, true)
     await vi.waitFor(() => expect(codex.got).toContainEqual({ method: 'fake/answered', params: { decision: 'accept' } }), soon)
+  })
+
+  it.each([
+    ['allows the like by the rule Codex proposes', { proposedExecpolicyAmendment: ['rm'] }, { kind: 'allow', always: true }, { acceptWithExecpolicyAmendment: { execpolicy_amendment: ['rm'] } }],
+    ['allows it for the session without one', {}, { kind: 'allow', always: true }, 'acceptForSession'],
+    ['denies it and stops', {}, { kind: 'deny' }, 'cancel'],
+  ])('%s', async (_name, extra, answer, decision) => {
+    const codex = await start()
+    await codex.prompt('go')
+    answers.set('Ask rm a', answer)
+    codex.tell('item/commandExecution/requestApproval', { itemId: 'c1', command: 'rm a', ...extra }, true)
+    await vi.waitFor(() => expect(codex.got).toContainEqual({ method: 'fake/answered', params: { decision } }), soon)
+  })
+
+  it('answers its questions, own words as a note', async () => {
+    const codex = await start()
+    await codex.prompt('go')
+    answers.set('Ask', { kind: 'answers', answers: [['Red'], ['Sky']] })
+    const options = [{ label: 'Red', description: '' }]
+    codex.tell('item/tool/requestUserInput', { itemId: 'q', questions: [{ id: 'a', question: 'Which?', options }, { id: 'b', question: 'Which?', options }] }, true)
+    await vi.waitFor(() => expect(codex.got).toContainEqual({ method: 'fake/answered', params: { answers: { a: { answers: ['Red'] }, b: { answers: ['user_note: Sky'] } } } }), soon)
+  })
+
+  describe('a plan', () => {
+    const mode = (name: string) => ({ collaborationMode: { mode: name, settings: { model: 'm', reasoning_effort: 'high' } } })
+    /** Codex worked, and ends a turn in plan mode with a plan. */
+    const planned = async (status = 'completed') => {
+      const codex = await start()
+      await codex.prompt('go', mode('default'))
+      codex.ends()
+      await hears('SessionStart', 'TurnStart', 'TurnEnd')
+      await codex.prompt('plan', mode('plan'))
+      codex.tell('item/completed', { item: { type: 'plan', id: 'p', text: '# Paint' } })
+      codex.ends(status)
+      return codex
+    }
+    const upTo = ['SessionStart', 'TurnStart', 'TurnEnd', 'TurnStart', 'TurnEnd plan']
+
+    it.each([
+      ['is started on, working as before it', { kind: 'allow' }, { text: 'Implement the plan.', ...mode('default') }],
+      ['is changed in plan mode', { kind: 'revise', text: 'Blue' }, { text: 'Blue' }],
+    ])('%s', async (_name, answer, params) => {
+      answers.set('TurnEnd plan', answer)
+      const codex = await planned()
+      await vi.waitFor(() => expect(codex.got).toContainEqual({ method: 'fake/take', params }), soon)
+    })
+
+    it('is offered no more once the terminal went on, nor after a turn that was stopped', async () => {
+      const codex = await planned()
+      await hears(...upTo)
+      await codex.prompt('something else')
+      await hears(...upTo, 'TurnStart')
+      answers.set('TurnEnd plan', { kind: 'allow' })
+      codex.tell('item/completed', { item: { type: 'plan', id: 'p', text: '# Paint' } })
+      codex.ends('interrupted')
+      await hears(...upTo, 'TurnStart', 'TurnEnd interrupted')
+      expect(codex.got.filter(({ method }) => method === 'fake/take')).toEqual([])
+    })
   })
 
   it('stops the turn that runs', async () => {

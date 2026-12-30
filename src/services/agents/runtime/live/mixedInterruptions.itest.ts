@@ -95,7 +95,7 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('chat and terminal in 
       // Once: OpenCode's second Esc would dismiss the next question.
       session.chat.type('\x1b')
       await everywhere(session, asking('b.txt'), 'blocked', 'touch b.txt')
-      expect(await session.chat.answer('allow')).toEqual({ ok: true })
+      expect(await session.chat.answer({ kind: 'allow' })).toEqual({ ok: true })
       await everywhere(session, { ...idle, now: null }, 'attention', 'answered CATE_B1')
       expect(['a.txt', 'b.txt'].map((file) => existsSync(path.join(session.cwd, file)))).toEqual([false, true])
     }, true)

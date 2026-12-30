@@ -46,9 +46,9 @@ async function addPiSubagents(home: string): Promise<void> {
   await writeFile(path.join(home, 'agents/scout.md'), '---\nname: scout\ndescription: Looks around\n---\nLook around.\n')
 }
 
-/** `asks`: every command asks the person first. `cliEnv`: more environment for
+/** `asks`: every command asks the person first. `mode`: Claude's permission mode. `files`: put into the checkout. `tools`: more tools for Pi. `cliEnv`: more environment for
  *  the CLI. `cliArgs`: more arguments for the CLI. */
-export async function withAgent(agentId: AgentId, reply: (request: string) => MockHookReply | undefined, run: (session: ChatSession) => Promise<void>, { asks = false, cliEnv = {}, cliArgs = [], trace }: { trace?: string; asks?: boolean; cliEnv?: Record<string, string>; cliArgs?: string[] } = {}): Promise<void> {
+export async function withAgent(agentId: AgentId, reply: (request: string) => MockHookReply | undefined, run: (session: ChatSession) => Promise<void>, { asks = false, mode = 'default', files = {}, tools = [], cliEnv = {}, cliArgs = [], trace }: { trace?: string; asks?: boolean; mode?: string; files?: Record<string, string>; tools?: string[]; cliEnv?: Record<string, string>; cliArgs?: string[] } = {}): Promise<void> {
   const directory = await realpath(await mkdtemp(path.join(process.platform === 'darwin' ? '/tmp' : tmpdir(), `cate-states-${agentId}-`)))
   const cwd = path.join(directory, 'repo')
   const homeDir = path.join(directory, 'store-home')
@@ -69,13 +69,17 @@ export async function withAgent(agentId: AgentId, reply: (request: string) => Mo
       configure: async () => {
         const env = { ...cleanHookEnv(), ...cliEnv }
         args = (await configureHookCli(agentId, directory, cwd, env, provider, PROMPT)).args
-        if (agentId === 'claude-code') args.unshift('--permission-mode', 'default', ...(asks ? [] : ['--allowedTools', 'Bash(sleep:*),Bash(echo:*),Agent']))
+        if (agentId === 'claude-code') args.unshift('--permission-mode', mode, ...(asks ? [] : ['--allowedTools', 'Bash(sleep:*),Bash(echo:*),Agent']))
         args.unshift(...cliArgs)
         if (asks) await askFirst(agentId, cwd)
+        for (const [name, text] of Object.entries(files)) {
+          await mkdir(path.dirname(path.join(cwd, name)), { recursive: true })
+          await writeFile(path.join(cwd, name), text)
+        }
         if (agentId === 'codex') await appendFile(path.join(env.CODEX_HOME, 'config.toml'), '\n[features]\nmulti_agent_v2 = true\n')
         if (agentId === 'pi') {
           await addPiSubagents(env.PI_CODING_AGENT_DIR)
-          args[args.indexOf('--tools') + 1] += ',subagent'
+          args[args.indexOf('--tools') + 1] += `,${['subagent', ...tools].join()}`
           // Keep almost nothing, so a short session has something to compact.
           const file = path.join(env.PI_CODING_AGENT_DIR, 'settings.json')
           await writeFile(file, JSON.stringify({ ...JSON.parse(await readFile(file, 'utf8')), compaction: { keepRecentTokens: 1 } }))

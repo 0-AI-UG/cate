@@ -9,7 +9,7 @@
 // CLIs by the agent hook contract suite; the shapes here follow it. Pure.
 
 import type { AgentId } from './registry'
-import { permissionAsk, promptAsk, type AgentAskContent } from './ask'
+import { covers, permissionAsk, planAsk, promptAsk, questionsAsk, type AgentAskContent } from './ask'
 import { toolName, toolRequest } from './tools'
 import { CODEX_LAUNCHER_FILES, CODEX_LAUNCHER_FOLDER } from './codexBridge'
 import { CLAUDE_MODULE_ENV, CLAUDE_MODULE_FILES, CLAUDE_MODULE_FOLDER } from './claudeModule'
@@ -70,10 +70,11 @@ export interface AgentHookEvent {
   conversationReset?: true
   /** Present only for session-title events. */
   title?: string
-  /** permission-wait only: what the agent asks to do, when the CLI says. */
+  /** What the agent asks, in a few words, when the CLI says. With `turn-end`,
+   *  what it offers to go on with: it is at its prompt all the same. */
   permission?: string
-  /** permission-wait only: the same for a client that lets
-   *  the person answer there; absent when only the terminal can. */
+  /** The same for a client that lets the person answer there; absent when only
+   *  the terminal can. */
   ask?: AgentAskContent
   /** The CLI's id of what is asked, and with `turn-resume` of what was
    *  answered; without one, an answer is to all it asks. */
@@ -234,7 +235,11 @@ export interface AgentHookSpec {
    *  what it asks (`runtime/hooks/links.ts`); everything else is typed.
    *  `prompts` go to a session, so the first one, which opens it, is typed.
    *  `interrupts: 'afterKey'`: only when the person's key did nothing. */
-  takes?: { prompts?: true; interrupts: true | 'afterKey' }
+  takes: { prompts?: true; interrupts: true | 'afterKey' }
+  /** The key that closes the menu of an offer (`turn-end` with `ask`) its
+   *  terminal leaves open when a client goes on from there; nothing where it
+   *  was closed already. */
+  leftoverMenu?: string
   /** Normalize one raw payload posted by this agent's bridge. Null = drop
    *  (an event Cate doesn't track). */
   normalize(payload: Record<string, unknown>): NormalizedHookFields | null
@@ -275,14 +280,23 @@ function permission(detail: unknown): Pick<AgentHookEvent, 'permission'> {
   return typeof detail === 'string' && detail.trim() ? { permission: detail.trim() } : {}
 }
 
-/** The same with what a client can answer. */
-function requested(name: string | null, input: unknown): Pick<AgentHookEvent, 'permission' | 'ask'> {
-  const ask = permissionAsk(name, input)
+/** The same with what a client can answer; `always`: what else it can allow. */
+function requested(name: string | null, input: unknown, always?: string): Pick<AgentHookEvent, 'permission' | 'ask'> {
+  const ask = permissionAsk(name, input, always)
   return { ...permission(toolRequest(name, input)), ...(ask ? { ask } : {}) }
 }
 
 /** What a question tool asks. */
-const questioned = (input: unknown): Pick<AgentHookEvent, 'permission'> => ({ permission: question(input) })
+function questioned(input: unknown): Pick<AgentHookEvent, 'permission' | 'ask'> {
+  const ask = questionsAsk(input)
+  return { permission: question(input), ...(ask ? { ask } : {}) }
+}
+
+/** A plan that waits for the person's word. */
+function planned(plan: unknown, always?: string): Pick<AgentHookEvent, 'permission' | 'ask'> {
+  const ask = planAsk(plan, always)
+  return { permission: 'The plan is ready for your approval.', ...(ask ? { ask } : {}) }
+}
 
 /** The turn id a payload carries, in any CLI's spelling. */
 function payloadTurnId(p: Record<string, unknown>): string | undefined {
@@ -341,10 +355,10 @@ function snakeCaseToolUse(p: Record<string, unknown>, phase: AgentToolUse['phase
 
 /** What a payload of Cate's code in the CLI asks (claude, codex): the call's
  *  id, and what a client can answer. */
-const asked = (p: Record<string, unknown>): Pick<AgentHookEvent, 'permission' | 'ask' | 'askId' | 'askCall'> => ({
+const asked = (p: Record<string, unknown>, always?: string): Pick<AgentHookEvent, 'permission' | 'ask' | 'askId' | 'askCall'> => ({
   ...(toolName(str(p.tool_name) ?? '') === 'Question' ? questioned(p.tool_input)
-    : p.tool_name === 'ExitPlanMode' ? permission('The plan is ready for your approval.')
-    : requested(str(p.tool_name), p.tool_input)),
+    : p.tool_name === 'ExitPlanMode' ? planned(obj(p.tool_input).plan, always)
+    : requested(str(p.tool_name), p.tool_input, always)),
   ...(p.answerable === false ? { ask: undefined } : {}),
   askId: str(p.ask_id) ?? undefined, askCall: str(p.tool_use_id) ?? undefined,
 })
@@ -521,7 +535,7 @@ const claudeSpec: AgentHookSpec = {
         ...(p.interrupted === true ? { interrupted: true as const } : p.error !== undefined ? { error: words(p.error) ?? 'The request failed.' } : {}),
       }
       case 'State': return p.state === 'working' || p.state === 'blocked' || p.state === 'idle' ? { kind: 'activity', ...base, state: p.state } : null
-      case 'Ask': return { kind: 'permission-wait', ...base, ...asked(p) }
+      case 'Ask': return { kind: 'permission-wait', ...base, ...asked(p, claudeAlways(p)) }
       case 'AskEnd': return { kind: 'turn-resume', ...base, askId: str(p.ask_id) ?? undefined }
       case 'UserPromptSubmit': {
         const ended = endedTasks(p.prompt)
@@ -567,6 +581,25 @@ const claudeSpec: AgentHookSpec = {
   },
 }
 
+const CLAUDE_SCOPES: Readonly<Record<string, string>> = {
+  session: 'until this session ends', localSettings: 'in this project', projectSettings: 'in this project', userSettings: 'in every project',
+}
+
+/** What Claude's own "don't ask again" changes (`suggestions`); nothing when
+ *  Cate cannot tell all of it. */
+function claudeAlways(p: Record<string, unknown>): string | undefined {
+  if (p.tool_name === 'ExitPlanMode') return 'Edits to files, until this session ends'
+  const updates = (Array.isArray(p.suggestions) ? p.suggestions : []).map(obj).map((update): string | null => {
+    const scope = CLAUDE_SCOPES[str(update.destination) ?? '']
+    if (!scope) return null
+    if (update.type === 'setMode' && update.mode === 'acceptEdits') return `Edits to files, ${scope}`
+    if (update.type === 'addDirectories' && Array.isArray(update.directories)) return `Work in ${update.directories.join(', ')}, ${scope}`
+    if (update.type !== 'addRules' || update.behavior !== 'allow' || !Array.isArray(update.rules)) return null
+    return `${update.rules.map(obj).map(({ toolName: tool, ruleContent }) => covers(str(tool) ?? 'Tool', str(ruleContent) ?? undefined)).join('; ')}, ${scope}`
+  })
+  return updates.length && updates.every((update) => update !== null) ? updates.join('. ') : undefined
+}
+
 // ---------------------------------------------------------------------------
 // codex: each terminal's Codex has a server of its own, and Cate's client of
 // it (codexBridge.ts) says what the server knows of its turns, calls and
@@ -585,7 +618,15 @@ function failure(error: unknown): string {
   return words(said) ?? words(error) ?? 'The request failed.'
 }
 
+/** What `acceptForSession`, or the rule Codex proposes, allows from now on. */
+function codexAlways(p: Record<string, unknown>): string | undefined {
+  if (Array.isArray(p.rule)) return `Commands that start with ${p.rule.join(' ')}, in every project`
+  return p.for_session !== true ? undefined
+    : p.tool_name === 'apply_patch' ? 'Edits to these files, until this session ends' : 'This command, until this session ends'
+}
+
 const codexSpec: AgentHookSpec = {
+  leftoverMenu: '\x1b',
   reportsAtLaunch: true,
   takes: { prompts: true, interrupts: true },
   asksAtOnce: true,
@@ -606,8 +647,10 @@ const codexSpec: AgentHookSpec = {
       case 'TurnEnd': return {
         kind: 'turn-end', ...base,
         ...(p.interrupted === true ? { interrupted: true as const } : p.error !== undefined ? { error: failure(p.error) } : {}),
+        // Its plan mode ends with the turn, and a menu of the terminal's.
+        ...(str(p.plan) ? { ...planned(p.plan), askId: str(p.ask_id) ?? undefined } : {}),
       }
-      case 'Ask': return { kind: 'permission-wait', ...base, ...asked(p) }
+      case 'Ask': return { kind: 'permission-wait', ...base, ...asked(p, codexAlways(p)) }
       case 'AskEnd': return { kind: 'turn-resume', ...base, askId: str(p.ask_id) ?? undefined }
       case 'PreToolUse': return { kind: 'turn-resume', ...base, ...hookTool(p) }
       // One that ends after its turn says nothing about the turn that runs.
@@ -642,6 +685,12 @@ const codexSpec: AgentHookSpec = {
 // The plugin forwards only the four bus events Cate tracks; the bus is
 // otherwise chatty (message parts, plugin.added, catalog.updated…).
 // ---------------------------------------------------------------------------
+
+/** What its "always" allows: the patterns it names, while its server runs. */
+function opencodeAlways(p: Record<string, unknown>): string | undefined {
+  const patterns = Array.isArray(p.always) ? p.always.filter((pattern) => typeof pattern === 'string') : []
+  return patterns.length ? `${patterns.map((pattern) => covers(str(p.permission) ?? 'Tool', pattern)).join('; ')}, until OpenCode closes` : undefined
+}
 
 const OPENCODE_PLUGIN_SOURCE = `// cate-hook — generated by Cate (agent hook injection); do not edit.
 // Inert outside Cate terminals: it no-ops unless the CATE_HOOK_* env vars are set.
@@ -707,16 +756,24 @@ async function obey(client) {
   }
 }
 const asked = new Set()
-/** Cate's answer to a permission, unless it is given in the terminal before. */
-async function answer(client, sessionID, permissionID) {
-  asked.add(permissionID)
-  while (asked.has(permissionID)) {
-    const next = await command(permissionID)
-    if (next === undefined) return
-    if (next?.kind !== "answer") continue
-    await client.postSessionIdPermissionsPermissionId({ path: { id: sessionID, permissionID }, body: { response: next.answer === "allow" ? "once" : "reject" } })
-    return
+/** Cate's answer, unless it is given in the terminal before. */
+async function answered(id) {
+  asked.add(id)
+  while (asked.has(id)) {
+    const next = await command(id)
+    if (next === undefined) return undefined
+    if (next?.kind === "answer") return next.answer
   }
+}
+async function permit(client, sessionID, permissionID) {
+  const answer = await answered(permissionID)
+  if (answer) await client.postSessionIdPermissionsPermissionId({ path: { id: sessionID, permissionID },
+    body: { response: answer.kind !== "allow" ? "reject" : answer.always ? "always" : "once" } })
+}
+/** The client plugins get has no call of its own for this one. */
+async function reply(client, requestID) {
+  const answer = await answered(requestID)
+  if (answer) await client._client.post({ url: "/question/{requestID}/reply", path: { requestID }, body: { answers: answer.answers }, headers: { "content-type": "application/json" } })
 }
 export const CateHookBridge = async ({ client }) => {
   if (!ENDPOINT || !TOKEN) return {}
@@ -736,8 +793,9 @@ export const CateHookBridge = async ({ client }) => {
       // Of a message's updates only an abort says something.
       const aborted = event.type === "message.updated" ? props.info?.error : null
       if (event.type === "message.updated" && aborted?.name !== "MessageAbortedError") return
-      if (event.type === "permission.asked") void answer(client, props.sessionID, props.id).catch(() => {})
-      if (event.type === "permission.replied") asked.delete(props.requestID)
+      if (event.type === "permission.asked") void permit(client, props.sessionID, props.id).catch(() => {})
+      if (event.type === "question.asked") void reply(client, props.id).catch(() => {})
+      if (/^(permission|question)\\.re/.test(event.type)) asked.delete(props.requestID)
       if (event.type === "session.status" && props.status?.type === "busy" && !SUBAGENT_SESSIONS.has(props.sessionID)) active = props.sessionID
       let sessionID = props.sessionID ?? props.part?.sessionID ?? (aborted ? props.info.sessionID : props.info?.id) ?? null
       if (sessionID && event.type === "session.created" && props.info?.parentID) {
@@ -774,6 +832,7 @@ export const CateHookBridge = async ({ client }) => {
           directory: props.info?.directory ?? null,
           permission: props.permission ?? null,
           metadata: props.metadata ?? null,
+          always: props.always ?? null,
           questions: props.questions ?? null,
           requestID: props.requestID ?? (/\\.asked$/.test(event.type) ? props.id : null) ?? null,
           callID: props.tool?.callID ?? null,
@@ -842,7 +901,7 @@ const opencodeSpec: AgentHookSpec = {
       case 'question.asked': return { kind: 'permission-wait', ...base, ...own(questioned(p)), ...asked }
       case 'question.replied':
       case 'question.rejected': return { kind: 'turn-resume', ...base, ...id }
-      case 'permission.asked': return { kind: 'permission-wait', ...base, ...own(requested(str(p.permission), p.metadata)), ...asked }
+      case 'permission.asked': return { kind: 'permission-wait', ...base, ...own(requested(str(p.permission), p.metadata, opencodeAlways(p))), ...asked }
       // A "reject" ends the turn as an interrupt of the person's does: the
       // session goes idle right after, with no word of why.
       case 'permission.replied': return { kind: 'turn-resume', ...base, ...id, ...(p.reply === 'reject' ? { interrupted: true as const } : {}) }
@@ -997,7 +1056,7 @@ export default function (pi) {
   const noted = (ctx) => {
     if (!ctx.hasUI || prompts.has(ctx.ui)) return
     prompts.add(ctx.ui)
-    for (const kind of ["select", "confirm"]) {
+    for (const kind of ["select", "confirm", "input"]) {
       const ask = ctx.ui[kind]
       ctx.ui[kind] = (title, asked, options) => {
         const dismissed = new AbortController()
@@ -1007,11 +1066,13 @@ export default function (pi) {
           const entry = { prompt, close: (answer) => {
             open.delete(entry)
             const [yes, no] = kind === "select" ? asked : [true, false]
-            resolve(answer === "allow" ? yes : answer === "deny" || kind === "confirm" ? no : undefined)
+            entry.said = { value: answer?.kind === "answers" ? answer.answers[0][0] : answer?.kind === "allow" ? yes : answer || kind === "confirm" ? no : undefined }
             dismissed.abort()
           } }
           open.add(entry)
-          ask(title, asked, { ...options, signal }).then((said) => { open.delete(entry); resolve(said) }, (error) => { open.delete(entry); reject(error) })
+          // Only once it is off the screen: Pi takes a prompt that opens before
+          // for a part of this one, and reports neither.
+          ask(title, asked, { ...options, signal }).then((said) => { open.delete(entry); resolve(entry.said ? entry.said.value : said) }, (error) => { open.delete(entry); reject(error) })
           void (async () => {
             while (open.has(entry)) {
               const next = await command(prompt.id)
@@ -1019,7 +1080,7 @@ export default function (pi) {
               if (next?.kind !== "answer" || !open.has(entry)) continue
               entry.close(next.answer)
               // A denial also stops the turn.
-              if (next.answer === "deny") stop(ctx)
+              if (next.answer.kind === "deny") stop(ctx)
             }
           })()
         })
@@ -1109,7 +1170,7 @@ const promptId = (p: Record<string, unknown>): Pick<AgentHookEvent, 'askId'> => 
 function piAsk(p: Record<string, unknown>): Pick<AgentHookEvent, 'permission' | 'ask' | 'askId' | 'askCall'> {
   const call = Array.isArray(p.calls) && p.calls.length ? obj(p.calls.at(-1)) : null
   const ask = promptAsk(p.prompt, call)
-  return { ...promptId(p), permission: ask?.request ?? str(p.title) ?? 'The agent asks you a question.', ...(ask ? { ask } : {}), ...(str(call?.id) ? { askCall: str(call?.id)! } : {}) }
+  return { ...promptId(p), permission: (ask?.kind === 'permission' ? ask.request : ask?.kind === 'questions' ? ask.questions[0].question : str(p.title)) ?? 'The agent asks you a question.', ...(ask ? { ask } : {}), ...(str(call?.id) ? { askCall: str(call?.id)! } : {}) }
 }
 
 const piSpec: AgentHookSpec = {

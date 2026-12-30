@@ -677,12 +677,69 @@ struct ChatNow: Decodable, Hashable, Sendable {
     var busy: Bool { !["asking", "failed", "interrupted"].contains(kind) }
 }
 
-/// What an agent asks to be allowed, to answer in the chat (`agents.answer`).
+/// What an agent asks, to answer in the chat (`agents.answer`).
 struct ChatAsk: Decodable, Hashable, Sendable {
+    struct Option: Decodable, Hashable, Sendable {
+        let label: String
+        var description: String? = nil
+    }
+    struct Question: Decodable, Hashable, Sendable {
+        let question: String
+        var header: String? = nil
+        /// None when it is answered in the person's own words.
+        let options: [Option]
+        /// Several options may be picked.
+        var multiple: Bool? = nil
+        /// The person's own words are an answer too.
+        var own: Bool? = nil
+    }
+    enum Content: Hashable, Sendable {
+        /// The whole command, or the tool and what it works on.
+        case permission(request: String, detail: String?)
+        /// Markdown.
+        case plan(String)
+        case questions([Question], detail: String?)
+    }
+
     let id: String
-    /// The whole command, or the tool and what it works on.
-    let request: String
-    var detail: String? = nil
+    let content: Content
+    /// All that is allowed from now on by allowing it always; nil when it
+    /// cannot be.
+    var always: String? = nil
+}
+
+extension ChatAsk {
+    private enum Key: String, CodingKey { case id, kind, request, detail, always, plan, questions }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: Key.self)
+        let detail = try values.decodeIfPresent(String.self, forKey: .detail)
+        id = try values.decode(String.self, forKey: .id)
+        always = try values.decodeIfPresent(String.self, forKey: .always)
+        switch try values.decode(String.self, forKey: .kind) {
+        case "permission": content = .permission(request: try values.decode(String.self, forKey: .request), detail: detail)
+        case "plan": content = .plan(try values.decode(String.self, forKey: .plan))
+        case "questions": content = .questions(try values.decode([Question].self, forKey: .questions), detail: detail)
+        case let kind: throw DecodingError.dataCorruptedError(forKey: .kind, in: values, debugDescription: "No ask \(kind)")
+        }
+    }
+}
+
+/// The person's answer to a `ChatAsk` (`AgentAnswer`).
+enum ChatAnswer: Hashable, Sendable {
+    case allow(always: Bool)
+    case deny
+    case revise(String)
+    case answers([[String]])
+
+    var params: [String: Any] {
+        switch self {
+        case let .allow(always): always ? ["kind": "allow", "always": true] : ["kind": "allow"]
+        case .deny: ["kind": "deny"]
+        case let .revise(text): ["kind": "revise", "text": text]
+        case let .answers(answers): ["kind": "answers", "answers": answers]
+        }
+    }
 }
 
 /// What changed in a followed agent chat (`agents.watch`'s `chat` event):
