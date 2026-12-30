@@ -23,9 +23,7 @@
   <a href="https://github.com/0-AI-UG/cate/stargazers"><img src="https://img.shields.io/github/stars/0-AI-UG/cate?style=flat-square" alt="Stars" /></a>
 </p>
 
-<p align="center">
-  <img src="assets/cate-canvas.gif" alt="Agents, terminaux, éditeurs et navigateurs sur un même canevas Cate" width="900" />
-</p>
+https://github.com/user-attachments/assets/989d702c-8346-46f4-866f-f2a7c7061f74
 
 <p align="center">
   <a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.fr.md">Français</a> · <a href="README.de.md">Deutsch</a>
