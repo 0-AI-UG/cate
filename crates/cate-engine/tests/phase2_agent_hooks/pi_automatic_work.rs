@@ -44,10 +44,11 @@ async fn report_private_pi_automatic_work() {
         gate("settle").await;
         post("agent_settled", "continued", None).await;
         ack("settle");
-        read_terminal_bytes(format!("\x1b[200~{QUEUED}\x1b[201~").as_bytes()).await;
-        print!("{QUEUED}");
-        std::io::stdout().flush().unwrap();
-        read_terminal_bytes(b"\r").await;
+        // It is handed to Cate's code in Pi, not typed.
+        let command = AgentCode::from_env().command("pi", None).await;
+        assert_eq!(command["kind"], "prompt", "{command}");
+        assert_eq!(command["text"], QUEUED, "{command}");
+        assert_no_terminal_input();
         ack("queued-delivered");
 
         gate("queued-submit").await;
@@ -152,16 +153,6 @@ fn assert_no_terminal_input() {
         0,
         "native PTY received an unexpected dispatch"
     );
-}
-
-async fn read_terminal_bytes(expected: &[u8]) {
-    let mut actual = vec![0; expected.len()];
-    let mut offset = 0;
-    while offset < actual.len() {
-        offset += std::io::stdin().read(&mut actual[offset..]).unwrap();
-        tokio::task::yield_now().await;
-    }
-    assert_eq!(actual, expected);
 }
 
 async fn post(event: &str, turn: &str, submission: Option<(&str, &str)>) {

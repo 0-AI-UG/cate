@@ -370,31 +370,19 @@ async fn a_different_executable_at_the_verified_pid_retires_provider_presence() 
 
 #[tokio::test]
 #[ignore = "spawned only inside a disposable explicitly launched command"]
-async fn unregistered_presence_hook_child() {
+async fn unregistered_presence_child() {
     if !hook_fixture_child_requested() {
         return;
     }
     timeout(Duration::from_secs(8), async {
-        let code = AgentCode::from_env();
-        for (provider, status) in [("claude-code", 204), ("invented-provider", 400)] {
-            let body = serde_json::json!({
-                "agentId": provider,
-                "terminalId": code.terminal,
-                "pid": std::process::id(),
-                "payload": {
-                    "hook_event_name": "TurnStart",
-                    "session_id": "c0ef7122-5d5c-481e-9387-568fe3731bcc",
-                    "prompt": "Check the fixture",
-                    "cwd": std::env::current_dir().unwrap(),
-                },
-            });
-            assert_eq!(code.post("/hook", &body).await.0, status, "{provider}");
-        }
-        fs::write("unregistered-hook-refused", b"").unwrap();
+        // A command that is no agent gets no way to report.
+        assert!(std::env::var_os("CATE_HOOK_ENDPOINT").is_none());
+        assert!(std::env::var_os("CATE_HOOK_TOKEN").is_none());
+        fs::write("unregistered-command-unreached", b"").unwrap();
         wait_for_file(Path::new("unregistered-command-can-exit")).await;
     })
     .await
-    .expect("unregistered command's private hook requests did not settle");
+    .expect("unregistered command's look did not settle");
 }
 
 #[tokio::test]
@@ -410,7 +398,7 @@ async fn a_command_with_provider_filename_cannot_register_agent_presence() {
         script(
             &claude,
             r#"
-CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact agent_panels::unregistered_presence_hook_child
+CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact agent_panels::unregistered_presence_child
 "#,
         );
         let config = EngineConfig::new(&workspace, &root.join("d")).unwrap();
@@ -476,7 +464,7 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact agent_panels:
             panic!("private command did not start: {:?}", reply.outcome);
         };
         assert_eq!(reply.session, session);
-        wait_for_file(&workspace.join("unregistered-hook-refused")).await;
+        wait_for_file(&workspace.join("unregistered-command-unreached")).await;
         let live = peer
             .request::<terminal::Sessions>(&())
             .await

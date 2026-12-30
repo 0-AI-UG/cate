@@ -105,6 +105,16 @@ async fn authenticated_hook_receipts_preserve_provider_authority_and_committed_a
                 "pid": owned_pid, "payload": said("TurnEnd")});
             assert_eq!(stranger.post("/hook", &body).await.0, 401);
         }
+        // Nor the terminal's own for a CLI Cate does not know.
+        let own = AgentCode {
+            endpoint: endpoint.clone(),
+            token: token.clone(),
+            terminal: terminal.clone(),
+            pid: owned_pid,
+        };
+        let body = json!({"agentId": "invented-provider", "terminalId": terminal,
+            "pid": owned_pid, "payload": said("TurnEnd")});
+        assert_eq!(own.post("/hook", &body).await.0, 400);
         let after_refusal = observer.request::<agent::Activity>(&()).await;
         assert_eq!(after_refusal.cursor, running.cursor);
         assert_eq!(after_refusal.entries, running.entries);

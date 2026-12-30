@@ -4,14 +4,16 @@ use serde_json::json;
 
 const SESSION: &str = "11111111-2222-4333-8444-555555555555";
 
-/// The CLI a person types: it reports the hooks the test hands it, as the
-/// hook commands Cate wrote would.
+/// The CLI a person types: it reports the hooks the test hands it, as
+/// Cate's code in it would.
 #[tokio::test]
 #[ignore = "spawned only inside a disposable shell"]
 async fn typed_claude_child() {
     if !hook_fixture_child_requested() {
         return;
     }
+    let env: BTreeMap<String, String> = std::env::vars().collect();
+    fs::write("typed-env", serde_json::to_vec(&env).unwrap()).unwrap();
     for (id, event) in ["SessionStart", "TurnStart"].into_iter().enumerate() {
         while !Path::new(&format!("report-{id}")).is_file() {
             sleep(Duration::from_millis(10)).await;
@@ -41,18 +43,15 @@ async fn shows(peer: &mut ActivityPeer, status: Option<AgentStatus>) {
 }
 
 #[tokio::test]
-async fn a_shell_starts_with_the_hooks_of_the_agents_in_use_and_shows_the_one_typed_into_it() {
+async fn a_shell_starts_with_cates_code_and_shows_the_agent_typed_into_it() {
     timeout(Duration::from_secs(30), async {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
         let workspace = fixture.root().join("p");
         let home = fixture.root().join("home");
         fs::create_dir(&workspace).unwrap();
         fs::create_dir_all(workspace.join(".git/info")).unwrap();
-        // A folder alone puts an agent in use; Pi is off.
-        fs::create_dir(workspace.join(".opencode")).unwrap();
+        // Pi is off.
         fs::create_dir(&home).unwrap();
-        let bridge = fixture.root().join("cate");
-        script(&bridge, "exit 0");
         let typed = fixture.root().join("typed-claude");
         let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
         choose_before_start(&config, AgentProvider::Pi, AgentHookMode::Off);
@@ -113,17 +112,6 @@ async fn a_shell_starts_with_the_hooks_of_the_agents_in_use_and_shows_the_one_ty
             panic!("no shell: {opened:?}");
         };
 
-        // Claude Code has its CLI, OpenCode its folder; Pi is off and Codex
-        // has neither.
-        assert!(workspace.join(".claude/settings.local.json").is_file());
-        assert!(workspace.join(".opencode/plugin/cate-hook.js").is_file());
-        assert!(!workspace.join(".pi").exists());
-        assert!(!workspace.join(".codex").exists());
-        let excluded = fs::read_to_string(workspace.join(".git/info/exclude")).unwrap();
-        assert_eq!(
-            excluded,
-            "/.claude/settings.local.json\n/.opencode/plugin/cate-hook.js\n"
-        );
         assert!(
             peer.request::<agent::Activity>(&())
                 .await
@@ -156,6 +144,18 @@ async fn a_shell_starts_with_the_hooks_of_the_agents_in_use_and_shows_the_one_ty
         }
         fs::write(workspace.join("leave"), b"").unwrap();
         shows(&mut peer, None).await;
+
+        // The shell carried Cate's code to what was typed into it, for the
+        // agents that are on; nothing was written into the project for it.
+        let env: BTreeMap<String, String> =
+            serde_json::from_slice(&fs::read(workspace.join("typed-env")).unwrap()).unwrap();
+        assert!(env["CLAUDE_CODE_PLUGIN_DIRS"].contains("cate-hook-claude"));
+        assert!(env["OPENCODE_CONFIG_CONTENT"].contains("cate-hook-opencode"));
+        assert!(!env["PATH"].contains("cate-hook-pi"), "{}", env["PATH"]);
+        for written in [".claude", ".codex", ".pi", ".opencode/plugin"] {
+            assert!(!workspace.join(written).exists(), "{written}");
+        }
+        assert!(!workspace.join(".git/info/exclude").exists());
 
         drop(peer);
         shutdown.send(()).unwrap();

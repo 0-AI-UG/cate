@@ -265,7 +265,7 @@ fn lifecycle(provider: AgentProvider, session: &str) -> [Value; 3] {
 
 fn bash(event: &str) -> Value {
     json!({"hook_event_name":event, "session_id":SESSION, "turn_id":"turn-1", "tool_name":"Bash",
-        "ask_id":"ask", "prompt":"Run it"})
+        "ask_id":"ask", "tool_use_id":"call", "prompt":"Run it"})
 }
 
 #[tokio::test]
@@ -305,7 +305,7 @@ async fn check_bash_approval(provider: AgentProvider) {
         provider,
         [
             step(bash("TurnStart"), Running),
-            step(bash("Ask"), Running),
+            attention(bash("Ask"), AwaitingApproval, Attention::Permission),
             step(bash("PreToolUse"), Running),
         ],
     )
@@ -320,23 +320,6 @@ async fn codex_approved_bash_remains_running_after_pre_tool_use() {
 #[tokio::test]
 async fn claude_approved_bash_remains_running_after_pre_tool_use() {
     check_bash_approval(AgentProvider::ClaudeCode).await;
-}
-
-#[tokio::test]
-async fn ambiguous_bash_permission_checks_stay_silent_until_the_turn_boundary() {
-    for provider in [AgentProvider::Codex, AgentProvider::ClaudeCode] {
-        check(
-            provider,
-            [
-                step(bash("TurnStart"), Running),
-                step(bash("Ask"), Running),
-                step(bash("Ask"), Running),
-                step(bash("Ask"), Running),
-                attention(bash("TurnEnd"), Idle, Attention::Input),
-            ],
-        )
-        .await;
-    }
 }
 
 #[tokio::test]
@@ -358,6 +341,7 @@ async fn claude_denied_permission_and_failed_tool_reports_resume_silently() {
         check(
             AgentProvider::ClaudeCode,
             [
+                step(bash("TurnStart"), Running),
                 attention(bash("Ask"), AwaitingApproval, Attention::Permission),
                 step(bash(event), Running),
             ],

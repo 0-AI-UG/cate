@@ -100,7 +100,15 @@ async fn post_session_and_turn_start_for_activity_admission() {
         if admitted {
             wait_for_file(Path::new("allow-owned-hooks")).await;
         }
-        for event in ["SessionStart", "TurnStart"] {
+        // A command that is no agent gets no way to report.
+        if !admitted {
+            assert!(std::env::var_os("CATE_HOOK_ENDPOINT").is_none());
+            assert!(std::env::var_os("CATE_HOOK_TOKEN").is_none());
+        }
+        for event in ["SessionStart", "TurnStart"]
+            .into_iter()
+            .filter(|_| admitted)
+        {
             let payload = serde_json::json!({
                 "hook_event_name": event,
                 "session_id": "11111111-2222-4333-8444-555555555555",
@@ -114,7 +122,7 @@ async fn post_session_and_turn_start_for_activity_admission() {
             if admitted {
                 "owned-hooks-accepted"
             } else {
-                "early-hooks-posted"
+                "early-command-unreached"
             },
             b"",
         )
@@ -215,7 +223,7 @@ async fn session_and_turn_hooks_publish_running_only_for_an_admitted_native_agen
         assert!(matches!(ordinary.outcome, LaunchOutcome::Started { .. }));
         let empty = peer.request::<agent::Activity>(&()).await;
         assert!(empty.entries.is_empty());
-        wait_for_file(&workspace.join("early-hooks-posted")).await;
+        wait_for_file(&workspace.join("early-command-unreached")).await;
         assert_eq!(peer.request::<agent::Activity>(&()).await, empty);
 
         let target = launch_terminal(
