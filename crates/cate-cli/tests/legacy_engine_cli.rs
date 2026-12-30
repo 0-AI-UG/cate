@@ -322,13 +322,12 @@ mod caller {
     }
 
     fn exchange<M: RpcMethod>(arguments: &[&str], params: &M::Params, reply: Reply) -> Output {
-        exchange_with_input::<M>(arguments, &[], None, params, reply)
+        exchange_with_input::<M>(arguments, &[], params, reply)
     }
 
     fn exchange_with_input<M: RpcMethod>(
         arguments: &[&str],
         input: &[u8],
-        hook_provider: Option<&str>,
         params: &M::Params,
         reply: Reply,
     ) -> Output {
@@ -336,7 +335,6 @@ mod caller {
             &Endpoint::new(),
             arguments,
             input,
-            hook_provider,
             params,
             reply,
         )
@@ -346,7 +344,6 @@ mod caller {
         fixture: &Endpoint,
         arguments: &[&str],
         input: &[u8],
-        hook_provider: Option<&str>,
         params: &M::Params,
         reply: Reply,
     ) -> Output {
@@ -354,7 +351,6 @@ mod caller {
             fixture,
             arguments,
             input,
-            hook_provider,
             params,
             reply,
             None,
@@ -367,7 +363,6 @@ mod caller {
         fixture: &Endpoint,
         arguments: &[&str],
         input: &[u8],
-        hook_provider: Option<&str>,
         params: &M::Params,
         reply: Reply,
         stored: Option<(&str, &[u8])>,
@@ -384,11 +379,6 @@ mod caller {
             .env("CATE_TOKEN", token.as_str())
             .env("TMPDIR", &fixture.0)
             .current_dir(&fixture.0);
-        if let Some(provider) = hook_provider {
-            command
-                .env("CATE_HOOK_PROVIDER", provider)
-                .env("CATE_AGENT_PROVIDER", provider);
-        }
 
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -465,104 +455,6 @@ mod caller {
         })
     }
 
-    fn prompt_hook_output(provider: &str) -> Output {
-        use cate_protocol::external_api::{AgentHookReply, AgentHookReport, ReportAgentHook};
-
-        let payload = serde_json::json!({
-            "hook_event_name":"UserPromptSubmit",
-            "session_id":"fixture-session",
-            "prompt":"Check the linked panel",
-        });
-        exchange_with_input::<ReportAgentHook>(
-            &["agent-hook"],
-            &serde_json::to_vec(&payload).unwrap(),
-            Some(provider),
-            &AgentHookReport {
-                provider: cate_model::AgentProvider::ALL
-                    .into_iter()
-                    .find(|known| known.as_str() == provider),
-                payload: payload.as_object().unwrap().clone(),
-            },
-            ReportAgentHook::reply(&AgentHookReply {
-                prompt_context: Some("Read the linked panel before answering.".into()),
-            })
-            .unwrap(),
-        )
-    }
-
-    /// Cate leaves the hook files of an agent it no longer supports in the
-    /// repository; that agent still runs them in a plain terminal.
-    #[test]
-    fn a_leftover_hook_of_a_former_agent_reports_nothing_and_succeeds() {
-        let output = Command::new(env!("CARGO_BIN_EXE_cate"))
-            .arg("agent-hook")
-            .env_clear()
-            .env("CATE_SOCKET", "/nonexistent/cate.sock")
-            .env(
-                "CATE_TOKEN",
-                CallerToken::new(&"0".repeat(32), [32; 32])
-                    .unwrap()
-                    .as_str(),
-            )
-            .env("CATE_HOOK_PROVIDER", "kiro")
-            .stdin(std::process::Stdio::null())
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{}", stderr(&output));
-        assert!(output.stdout.is_empty() && output.stderr.is_empty());
-    }
-
-    #[test]
-    fn a_hook_file_run_by_hand_is_silent_where_no_runtime_takes_it() {
-        // Outside Cate, and in a Cate terminal whose runtime refuses it.
-        for environment in [
-            vec![],
-            vec![
-                ("CATE_SOCKET", "/nonexistent/cate.sock".to_owned()),
-                (
-                    "CATE_TOKEN",
-                    CallerToken::new(&"0".repeat(32), [32; 32])
-                        .unwrap()
-                        .as_str()
-                        .to_owned(),
-                ),
-            ],
-        ] {
-            let mut child = Command::new(env!("CARGO_BIN_EXE_cate"))
-                .arg("agent-hook")
-                .env_clear()
-                .envs(environment)
-                .env("CATE_HOOK_PROVIDER", "claude-code")
-                .stdin(std::process::Stdio::piped())
-                .stdout(std::process::Stdio::piped())
-                .stderr(std::process::Stdio::piped())
-                .spawn()
-                .unwrap();
-            std::io::Write::write_all(&mut child.stdin.take().unwrap(), b"{}").unwrap();
-            let output = child.wait_with_output().unwrap();
-            assert!(output.status.success(), "{}", stderr(&output));
-            assert!(output.stdout.is_empty() && output.stderr.is_empty());
-        }
-    }
-
-    #[test]
-    fn claude_and_codex_prompt_hooks_emit_the_exact_additional_context_envelope() {
-        for provider in ["claude-code", "codex"] {
-            let output = prompt_hook_output(provider);
-            assert!(output.status.success(), "{}", stderr(&output));
-            assert!(output.stderr.is_empty());
-            assert_eq!(
-                serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap(),
-                serde_json::json!({
-                    "hookSpecificOutput": {
-                        "hookEventName":"UserPromptSubmit",
-                        "additionalContext":"Read the linked panel before answering.",
-                    }
-                })
-            );
-        }
-    }
-
     #[test]
     fn native_editor_open_admits_a_workspace_relative_file_line_and_column() {
         use cate_protocol::{
@@ -598,7 +490,6 @@ mod caller {
                 &fixture,
                 arguments,
                 &[],
-                None,
                 &EditorOpenRequest {
                     path: FilePath::Utf8(path.to_str().unwrap().into()),
                     line,
@@ -711,7 +602,6 @@ mod caller {
                 &fixture,
                 &arguments,
                 &[],
-                None,
                 &request,
                 CreatePanel::reply(&created).unwrap(),
             );
@@ -1218,7 +1108,6 @@ mod caller {
             fixture,
             arguments,
             &[],
-            None,
             &BrowserDriveRequest {
                 tab: None,
                 target: None,

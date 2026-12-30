@@ -108,14 +108,7 @@ fn typed_args_accept_optional_selector_defaults_and_refuse_invalid_shapes() {
 }
 
 #[test]
-fn only_a_declared_opaque_payload_accepts_unregistered_argument_keys() {
-    let payload = json!({"toolName": "fixture", "provider_field": {"emit": false}});
-    let accepted =
-        api::ReportAgentHook::decode_params(json!({"payload": payload.clone()})).unwrap();
-    assert_eq!(json!(accepted.payload), payload);
-    assert!(
-        api::ReportAgentHook::decode_params(json!({"payload": payload, "emit": false})).is_err()
-    );
+fn an_unregistered_argument_key_is_refused() {
     assert!(
         api::InspectTerminal::decode_params(json!({"selector": "term-a", "emit": false})).is_err()
     );
