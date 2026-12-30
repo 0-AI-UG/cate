@@ -1,14 +1,10 @@
 use cate_model::{
-    AgentActivity, AgentApprovalMode, AgentProvider, AgentStatus, agent_tool_uses,
-    normalize_agent_hook,
+    AgentActivity, AgentProvider, AgentStatus, agent_tool_uses, normalize_agent_hook,
 };
 use serde_json::{Value, json};
 
 fn post(activity: &mut AgentActivity, payload: &Value) {
-    activity.observe_hook(
-        normalize_agent_hook(AgentProvider::Pi, payload).unwrap(),
-        AgentApprovalMode::Unknown,
-    );
+    activity.observe_hook(normalize_agent_hook(AgentProvider::Pi, payload).unwrap());
 }
 
 #[test]
@@ -35,10 +31,7 @@ fn pi_stays_busy_through_extension_dialogs_and_rejects_stale_settlement() {
     let stale = payload("agent_settled", "turn-1");
     assert!(
         activity
-            .observe_hook(
-                normalize_agent_hook(AgentProvider::Pi, &stale).unwrap(),
-                AgentApprovalMode::Unknown,
-            )
+            .observe_hook(normalize_agent_hook(AgentProvider::Pi, &stale).unwrap())
             .is_none()
     );
     assert_eq!(activity.status(), AgentStatus::Running);
@@ -46,7 +39,7 @@ fn pi_stays_busy_through_extension_dialogs_and_rejects_stale_settlement() {
     aborted["aborted"] = true.into();
     let interrupted = normalize_agent_hook(AgentProvider::Pi, &aborted).unwrap();
     assert!(interrupted.interrupted);
-    activity.observe_hook(interrupted, AgentApprovalMode::Unknown);
+    activity.observe_hook(interrupted);
     assert!(activity.can_receive_prompt());
     assert_eq!(activity.waiting_completion(), None);
 }

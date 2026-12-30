@@ -227,7 +227,7 @@ fn opencode(payload: &Value) -> Vec<AgentToolUse> {
             .flatten(),
         failed: ended && (state["status"] == "error" || exit.is_some_and(|exit| exit != 0)),
         cwd: owned(&payload["directory"]),
-        subagent: owned(&payload["parentSessionID"]).and_then(|_| owned(&payload["sessionID"])),
+        subagent: owned(&payload["parentID"]).and_then(|_| owned(&payload["sessionID"])),
     }]
 }
 
@@ -319,25 +319,4 @@ pub fn agent_tool_uses(provider: AgentProvider, payload: &Value) -> Vec<AgentToo
         AgentProvider::OpenCode => opencode(payload),
         AgentProvider::Pi => pi(payload),
     }
-}
-
-/// The command a line of a Codex rollout says ended. The rollout records
-/// every command's end with its exit code, also of one left in the
-/// background, whose end no hook reports.
-pub fn codex_ended_command(record: &Value) -> Option<AgentToolUse> {
-    let payload = &record["payload"];
-    let item = &payload["item"];
-    if payload["type"] != "item_completed" || item["type"] != "CommandExecution" {
-        return None;
-    }
-    let call = owned(&item["id"])?;
-    let declined = item["status"] == "declined";
-    Some(AgentToolUse {
-        output: output_text(&item["aggregated_output"])
-            .or_else(|| declined.then(|| "Not allowed.".into())),
-        failed: declined
-            || item["status"] == "failed"
-            || item["exit_code"].as_i64().is_some_and(|code| code != 0),
-        ..AgentToolUse::ended(Some(call), None)
-    })
 }

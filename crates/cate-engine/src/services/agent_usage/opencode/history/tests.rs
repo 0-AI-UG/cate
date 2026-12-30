@@ -60,7 +60,6 @@ impl Fixture {
                 "OPENCODE_DB".into(),
                 self.database.to_str().unwrap().into(),
             )]),
-            hook_bridge: None,
         }
     }
 
@@ -274,7 +273,6 @@ fn opencode_history_reads_installed_projected_usage() {
     let profile = AgentLaunchProfile {
         executable: "/unused/opencode".into(),
         environment: BTreeMap::from([("OPENCODE_DB".into(), database.to_str().unwrap().into())]),
-        hook_bridge: None,
     };
     let mut history =
         HistoricalOpenCodeUsage::discover_scoped(&profile, &workspace, std::iter::empty()).unwrap();

@@ -21,13 +21,10 @@ mod trust;
 pub(crate) use trust::CallerScope;
 pub(crate) use trust::CallerTargetError;
 pub(crate) use trust::ConversationFeeds;
-pub(crate) use trust::HookPeer;
+pub(crate) use trust::HookSource;
 pub(crate) use trust::TerminalLaunchScope;
 pub(crate) use trust::TrustedHistoricalUsage;
 pub(crate) use trust::process_directory;
-pub(crate) use trust::{
-    AgentClis, MovingAgent, ProcessLifetime, TerminalProcessLaunch, TerminalWork,
-};
 pub(crate) use trust::{
     CaptureFailure, CaptureOptions, CaptureOutput, MAX_CAPTURE_BYTES, MAX_CAPTURE_TIME,
 };
@@ -37,4 +34,5 @@ pub use trust::{
     TrustedHistoricalCodexUsage, TrustedProcess, TrustedProcessError, TrustedProcessId,
     TrustedProcessSpec, TrustedProcessStatus,
 };
+pub(crate) use trust::{MovingAgent, ProcessLifetime, TerminalProcessLaunch, TerminalWork};
 pub(crate) use trust::{PromptSkills, SkillRead};

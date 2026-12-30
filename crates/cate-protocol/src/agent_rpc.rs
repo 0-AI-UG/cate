@@ -47,8 +47,17 @@ crate::rpc::methods! {
 pub struct AnswerRequest {
     pub terminal: TerminalResource,
     /// The id of what is answered.
-    pub ask: u64,
+    pub ask: String,
     pub answer: cate_model::AgentAnswer,
+}
+
+impl AnswerRequest {
+    pub fn valid(&self) -> bool {
+        self.terminal.valid()
+            && !self.ask.is_empty()
+            && self.ask.len() <= 1024
+            && self.answer.valid()
+    }
 }
 
 /// The most bytes of one file sent to go with a prompt.
@@ -431,15 +440,10 @@ impl ActivitySnapshot {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AgentHooksIssue {
-    /// It runs without Cate's hooks.
+    /// It runs without Cate's code.
     Off,
-    /// It runs outside the checkout its terminal opened in, where Cate
-    /// installs its hooks.
-    Outside,
-    /// Its CLI has not approved Cate's hooks.
-    NeedsApproval,
-    /// Its CLI does not say whether it runs them: it may be showing a
-    /// question of its own.
+    /// It opened and has said nothing: it may be showing a question of its
+    /// own, or need an update.
     Unconfirmed,
 }
 
@@ -448,8 +452,6 @@ impl AgentHooksIssue {
     pub const fn code(self) -> &'static str {
         match self {
             Self::Off => "agent-integration-off",
-            Self::Outside => "agent-outside-workspace",
-            Self::NeedsApproval => "agent-integration-needs-approval",
             Self::Unconfirmed => "agent-integration-unconfirmed",
         }
     }
@@ -458,8 +460,6 @@ impl AgentHooksIssue {
     pub const fn label(self) -> &'static str {
         match self {
             Self::Off => "Cate integration off",
-            Self::Outside => "Outside the workspace",
-            Self::NeedsApproval => "Cate integration needs approval",
             Self::Unconfirmed => "Cate integration not confirmed",
         }
     }
@@ -470,12 +470,8 @@ impl AgentHooksIssue {
             Self::Off => format!(
                 "{agent} runs without Cate integration, so its status and connected panels do not reach Cate."
             ),
-            Self::Outside => format!(
-                "{agent} runs outside the workspace, where Cate's integration is not installed, so its status and connected panels do not reach Cate."
-            ),
-            Self::NeedsApproval => format!("{agent} has not approved Cate integration yet."),
             Self::Unconfirmed => format!(
-                "{agent} has not confirmed Cate integration yet. It may be asking something in its terminal."
+                "{agent} has not confirmed Cate integration yet. It may be asking something in its terminal, or need an update."
             ),
         }
     }
@@ -486,14 +482,8 @@ impl AgentHooksIssue {
             Self::Off => {
                 "turn on its Cate integration (Settings), or type into it with cate terminal type"
             }
-            Self::Outside => {
-                "it runs outside the workspace, where Cate installs no hooks; start it inside the workspace, or type into it with cate terminal type"
-            }
-            Self::NeedsApproval => {
-                "approve Cate's hooks in the agent, or type into it with cate terminal type"
-            }
             Self::Unconfirmed => {
-                "it may be showing a question; check its screen with cate terminal read"
+                "it may be showing a question, or need an update; check its screen with cate terminal read"
             }
         }
     }

@@ -49,7 +49,6 @@ impl Fixture {
                 "CLAUDE_CONFIG_DIR".to_owned(),
                 self.home.to_str().unwrap().to_owned(),
             )]),
-            hook_bridge: None,
         }
     }
 

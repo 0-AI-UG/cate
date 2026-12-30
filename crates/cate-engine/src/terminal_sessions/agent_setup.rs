@@ -495,7 +495,6 @@ mod tests {
         let profile = AgentLaunchProfile {
             executable: executable.clone(),
             environment: BTreeMap::from([("FIXTURE_EMAIL".into(), "dev@example.test".into())]),
-            hook_bridge: None,
         };
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()

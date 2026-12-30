@@ -64,7 +64,6 @@ crate::rpc::methods! {
     InterruptAgent, INTERRUPT_AGENT, "api.agent.interrupt", AgentPromptTarget => (), ExternalApi, 5000;
     StartAgent, START_AGENT, "api.agent.start", AgentStartRequest => AgentStarted, ExternalApi, 90000;
     ListAgentTypes, LIST_AGENT_TYPES, "api.agent.types", () => Vec<AgentType>, ExternalApi, 90000;
-    ReportAgentHook, REPORT_AGENT_HOOK, "api.agent.hook", AgentHookReport => AgentHookReply, ExternalApi, 5000;
     BrowserTabs, BROWSER_TABS, "api.browser.tabs", BrowserTabsRequest => BrowserTabsReply, ExternalApi, 5000;
     BrowserEdit, BROWSER_EDIT, "api.browser.edit", BrowserEditRequest => BrowserEditReply, ExternalApi, 5000;
     BrowserDrive, BROWSER_DRIVE, "api.browser.drive", BrowserDriveRequest => BrowserDriveReply, ExternalApi, 15000;
@@ -85,19 +84,6 @@ pub struct StoreOutputRequest {
 #[serde(deny_unknown_fields)]
 pub struct StoredOutput {
     pub path: String,
-}
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AgentHookReport {
-    /// The CLI whose hook reports, which a shell's terminal does not say.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub provider: Option<cate_model::AgentProvider>,
-    pub payload: serde_json::Map<String, serde_json::Value>,
-}
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AgentHookReply {
-    pub prompt_context: Option<String>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

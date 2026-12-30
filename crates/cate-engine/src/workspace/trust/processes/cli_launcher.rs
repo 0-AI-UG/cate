@@ -1,6 +1,7 @@
 //! `cate` in a terminal: a launcher of the terminal's own, first on its PATH,
 //! that runs the CLI of this install against this runtime with this token.
-//! Shell snapshots of agents keep PATH, so the launcher carries both.
+//! Shell snapshots of agents keep PATH, so the launcher carries both. The
+//! launchers of the agent CLIs come right after it.
 
 use std::{
     collections::BTreeMap,
@@ -13,14 +14,15 @@ use std::{
 
 /// Where the launchers of a workspace are, below its private data.
 pub(crate) const DIRECTORY: &str = "cli";
-/// PATH of a terminal that was given none.
-const SYSTEM_PATH: &str = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
-
-/// The launcher of one terminal. Dropping it removes it, unless a newer
+/// The folder of one terminal's launcher and the startup files that keep it
+/// first. Dropping it removes it, unless a newer
 /// terminal of the same panel wrote its own since.
 pub(super) struct Launcher {
     directory: PathBuf,
+    /// Says whose folder it is: the launcher, or that there is none.
     script: Vec<u8>,
+    /// First on the PATH, in this order.
+    first: Vec<PathBuf>,
 }
 
 impl Drop for Launcher {
@@ -40,9 +42,10 @@ impl Launcher {
     pub(super) fn write(
         data: &Path,
         panel: &str,
-        cli: &Path,
+        cli: Option<&Path>,
         socket: &OsStr,
         token: &str,
+        agents: &[PathBuf],
     ) -> io::Result<Self> {
         // The name becomes a folder, and the folder a PATH entry.
         let named = !matches!(panel, "" | "." | "..")
@@ -50,25 +53,38 @@ impl Launcher {
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'));
         let directory = data.join(DIRECTORY).join(panel);
-        let (Some(bin), Some(cli), Some(socket)) =
-            (directory.to_str(), cli.to_str(), socket.to_str())
-        else {
-            return Err(io::Error::other("a launcher path is not text"));
-        };
-        if !named || bin.contains(':') {
+        let mut first = agents.to_vec();
+        if cli.is_some() {
+            first.insert(0, directory.clone());
+        }
+        let text = |path: &Path| path.to_str().is_some_and(|path| !path.contains(':'));
+        if !named || !text(&directory) || !first.iter().all(|folder| text(folder)) {
             return Err(io::Error::other("no launcher folder for this terminal"));
         }
         private_directory(&data.join(DIRECTORY))?;
         private_directory(&directory)?;
-        let script = format!(
-            "#!/bin/sh\nexport CATE_SOCKET={}\nexport CATE_TOKEN={}\nexec {} \"$@\"\n",
-            quote(socket),
-            quote(token),
-            quote(cli),
-        )
+        let script = match cli {
+            Some(cli) => {
+                let (Some(cli), Some(socket)) = (cli.to_str(), socket.to_str()) else {
+                    return Err(io::Error::other("a launcher path is not text"));
+                };
+                format!(
+                    "#!/bin/sh\nexport CATE_SOCKET={}\nexport CATE_TOKEN={}\nexec {} \"$@\"\n",
+                    quote(socket),
+                    quote(token),
+                    quote(cli),
+                )
+            }
+            // The commands of the CLI are off.
+            None => format!("#!/bin/sh\n# {token}\necho 'cate: command not found' >&2\nexit 127\n"),
+        }
         .into_bytes();
         replace(&directory, "cate", &script)?;
-        Ok(Self { directory, script })
+        Ok(Self {
+            directory,
+            script,
+            first,
+        })
     }
 
     /// Put the launcher first on the terminal's PATH. A shell of its own also
@@ -79,14 +95,16 @@ impl Launcher {
         args: &mut Vec<OsString>,
         environment: &mut BTreeMap<OsString, OsString>,
     ) -> io::Result<()> {
-        let bin = self.directory.to_str().expect("checked when written");
-        let mut path = OsString::from(bin);
-        path.push(":");
-        match environment.get(OsStr::new("PATH")) {
-            Some(before) if !before.is_empty() => path.push(before),
-            _ => path.push(SYSTEM_PATH),
+        crate::agent_hooks::put_first(&self.first, environment);
+        let first: Vec<&str> = self
+            .first
+            .iter()
+            .map(|folder| folder.to_str().expect("checked when written"))
+            .collect();
+        if first.is_empty() {
+            return Ok(());
         }
-        environment.insert("PATH".into(), path);
+        let bins = quote(&first.join(":"));
         let Some(name) = shell.and_then(Path::file_name).and_then(OsStr::to_str) else {
             return Ok(());
         };
@@ -105,14 +123,16 @@ impl Launcher {
                 }
                 let folder = self.directory.join("zsh");
                 private_directory(&folder)?;
-                let bin = quote(bin);
+                let bins = first.iter().map(|bin| quote(bin)).collect::<Vec<_>>();
+                let bins = bins.join(" ");
                 replace(
                     &folder,
                     ".zshenv",
                     format!(
                         "if (( ${{+CATE_ZDOTDIR}} )); then ZDOTDIR=$CATE_ZDOTDIR; unset CATE_ZDOTDIR; else unset ZDOTDIR; fi\n\
                          if [[ -r ${{ZDOTDIR-$HOME}}/.zshenv ]]; then source ${{ZDOTDIR-$HOME}}/.zshenv; fi\n\
-                         _cate_path() {{ path=({bin} ${{path:#{bin}}}) }}\n\
+                         typeset -ga _cate_first; _cate_first=({bins})\n\
+                         _cate_path() {{ path=($_cate_first ${{path:|_cate_first}}) }}\n\
                          _cate_path\n\
                          if [[ -o interactive ]]; then typeset -ga precmd_functions; precmd_functions+=(_cate_path); fi\n"
                     )
@@ -133,19 +153,22 @@ impl Launcher {
                 replace(
                     &self.directory,
                     "bashrc",
-                    format!("{profile}PATH={}:\"$PATH\"\n", quote(bin)).as_bytes(),
+                    format!("{profile}PATH={bins}:\"$PATH\"\n").as_bytes(),
                 )?;
                 // A login shell reads no rcfile, so the file reads the profile.
                 args.retain(|arg| arg != "-l" && arg != "--login");
                 args.splice(0..0, ["--rcfile".into(), file.into()]);
             }
             "fish" => {
-                let bin = bin.replace('\\', "\\\\").replace('\'', "\\'");
+                let bins = first
+                    .iter()
+                    .map(|bin| format!("'{}'", bin.replace('\\', "\\\\").replace('\'', "\\'")));
+                let bins = bins.collect::<Vec<_>>().join(" ");
                 args.splice(
                     0..0,
                     [
                         "--init-command".into(),
-                        format!("set -gx PATH '{bin}' $PATH").into(),
+                        format!("set -gx PATH {bins} $PATH").into(),
                     ],
                 );
             }
@@ -160,8 +183,7 @@ impl Launcher {
                     format!(
                         "if [ -n \"${{CATE_ENV-}}\" ]; then ENV=$CATE_ENV; unset CATE_ENV; \
                          if [ -r \"$ENV\" ]; then . \"$ENV\"; fi; else unset ENV; fi\n\
-                         PATH={}:\"$PATH\"; export PATH\n",
-                        quote(bin)
+                         PATH={bins}:\"$PATH\"; export PATH\n"
                     )
                     .as_bytes(),
                 )?;
@@ -220,6 +242,8 @@ mod tests {
         let cli = root.join("install/cate");
         program(&cli, "#!/bin/sh\necho \"$CATE_SOCKET $CATE_TOKEN $*\"\n");
         program(&root.join("foreign/cate"), "#!/bin/sh\necho foreign\n");
+        program(&root.join("foreign/pi"), "#!/bin/sh\necho foreign\n");
+        program(&root.join("agents/pi"), "#!/bin/sh\necho followed\n");
         let home = root.join("home");
         fs::create_dir(&home).unwrap();
         // Every startup file puts the other `cate` in front.
@@ -255,9 +279,10 @@ mod tests {
             let launcher = Launcher::write(
                 root,
                 "panel-1",
-                &cli,
+                Some(&cli),
                 OsStr::new("/a socket's/path"),
                 "token",
+                &[root.join("agents")],
             )
             .unwrap();
             let mut args: Vec<OsString> = args.into_iter().map(Into::into).collect();
@@ -286,12 +311,12 @@ mod tests {
                 .stdin
                 .take()
                 .unwrap()
-                .write_all(b"cate panel list\nexit\n")
+                .write_all(b"cate panel list\npi\nexit\n")
                 .unwrap();
             let said = child.wait_with_output().unwrap();
             let said = String::from_utf8_lossy(&said.stdout);
             assert!(
-                said.contains("/a socket's/path token panel list"),
+                said.contains("/a socket's/path token panel list") && said.contains("followed"),
                 "{shell:?} {args:?}: {said}"
             );
         }
@@ -305,9 +330,10 @@ mod tests {
             Launcher::write(
                 root,
                 "panel",
-                Path::new("/bin/true"),
+                Some(Path::new("/bin/true")),
                 OsStr::new("s"),
                 token,
+                &[],
             )
             .unwrap()
         };
@@ -322,9 +348,7 @@ mod tests {
         drop(newer);
         assert!(!file.parent().unwrap().exists());
         for name in ["", ".", "..", "a/b"] {
-            assert!(
-                Launcher::write(root, name, Path::new("/bin/true"), OsStr::new("s"), "t").is_err()
-            );
+            assert!(Launcher::write(root, name, None, OsStr::new("s"), "t", &[]).is_err());
         }
     }
 }

@@ -23,9 +23,8 @@ fn claude_lifecycle_keeps_verified_session_identity_and_classifies_clear() {
     use AgentHookKind::*;
     for (name, reason, kind, reset) in [
         ("SessionStart", "", SessionStart, false),
-        ("UserPromptSubmit", "", TurnStart, false),
-        ("Stop", "", TurnEnd, false),
-        ("StopFailure", "", TurnEnd, false),
+        ("TurnStart", "", TurnStart, false),
+        ("TurnEnd", "", TurnEnd, false),
         ("SessionEnd", "clear", SessionEnd, true),
         ("SessionEnd", "logout", SessionEnd, false),
     ] {
@@ -41,22 +40,26 @@ fn codex_lifecycle_binds_turn_for_permission_checks_and_interrupts() {
     use AgentHookKind::*;
     for (name, kind) in [
         ("SessionStart", SessionStart),
-        ("UserPromptSubmit", TurnStart),
-        ("PermissionRequest", PermissionCheck),
+        ("TurnStart", TurnStart),
+        ("Ask", PermissionWait),
         ("PreToolUse", TurnResume),
         ("PostToolUse", TurnResume),
-        ("Stop", TurnEnd),
-        ("Interrupt", TurnEnd),
+        ("TurnEnd", TurnEnd),
+        ("Interrupted", TurnEnd),
     ] {
         let mut payload = json!({"hook_event_name":name, "session_id":SESSION,
             "cwd":"/workspace", "transcript_path":"/private/codex/sessions/rollout.jsonl",
             "tool_name":"Bash", "tool_input":{"command":"printf ready"}});
-        if matches!(name, "UserPromptSubmit" | "PermissionRequest" | "Interrupt") {
+        if matches!(name, "TurnStart" | "Ask" | "PostToolUse" | "Interrupted") {
             payload["turn_id"] = TURN.into();
+        }
+        if name == "Interrupted" {
+            payload["hook_event_name"] = "TurnEnd".into();
+            payload["interrupted"] = true.into();
         }
         let event = evidence(AgentProvider::Codex, &payload, kind, SESSION);
         assert_eq!(event.turn_id, payload["turn_id"].as_str());
-        assert_eq!(event.interrupted, name == "Interrupt");
+        assert_eq!(event.interrupted, name == "Interrupted");
     }
 }
 
@@ -100,29 +103,20 @@ fn provider_hook_interrupts_settle_their_turns_without_guessing_other_interrupt_
     for (provider, payload) in [
         (
             Codex,
-            json!({"hook_event_name":"Interrupt","session_id":SESSION,"turn_id":TURN}),
-        ),
-        (
-            OpenCode,
-            json!({"type":"session.v2.activity","status":"idle","sessionID":"ses_1"}),
+            json!({"hook_event_name":"TurnEnd","session_id":SESSION,"turn_id":TURN,"interrupted":true}),
         ),
         (
             Pi,
             json!({"type":"agent_settled","sessionId":SESSION,"turnId":TURN,"aborted":true}),
         ),
     ] {
-        let session = if provider == OpenCode {
-            "ses_1"
-        } else {
-            SESSION
-        };
-        let event = evidence(provider, &payload, AgentHookKind::TurnEnd, session);
+        let event = evidence(provider, &payload, AgentHookKind::TurnEnd, SESSION);
         assert!(
-            event.interrupted || event.silent,
+            event.interrupted,
             "{provider:?} reported a normal completion"
         );
     }
-    let claude = json!({"hook_event_name":"Interrupt","session_id":SESSION});
+    let claude = json!({"hook_event_name":"TurnEnd","session_id":SESSION,"interrupted":true});
     let event = normalize_agent_hook(ClaudeCode, &claude).unwrap();
     assert!(event.interrupted);
 }

@@ -15,11 +15,9 @@ use super::{
 };
 use crate::native_ui::design::ui_px;
 use cate_desktop::DesktopWorkspace;
-use cate_model::{AgentApprovalMode, AgentHookMode, AgentProvider, PanelId, with_agent_hook_mode};
+use cate_model::{AgentHookMode, AgentProvider, PanelId, with_agent_hook_mode};
 use cate_protocol::runtime_rpc::{AgentSetupRun, AgentSetupStatus};
-use cate_protocol::terminal_rpc::{
-    AgentApproval, AgentInstallation, AgentSetup, AgentSetupAction, AgentSignIn,
-};
+use cate_protocol::terminal_rpc::{AgentInstallation, AgentSetup, AgentSetupAction, AgentSignIn};
 use gpui_kit::{
     AnyElement, Context, IntoElement, SharedString, Window, base::Disableable,
     component::switch::Switch, div, img, prelude::*,
@@ -32,7 +30,7 @@ pub(super) fn status(installed: Option<bool>, mode: Option<AgentHookMode>) -> &'
         (None, _) | (_, None) => "Checking…",
         (Some(false), _) => "Not found on this computer's terminal PATH",
         (Some(true), Some(AgentHookMode::Off)) => "Off for new terminals",
-        (Some(true), Some(AgentHookMode::On)) => "Installs when a terminal opens",
+        (Some(true), Some(AgentHookMode::On)) => "On for new terminals",
     }
 }
 
@@ -100,51 +98,6 @@ pub(super) fn download_url(provider: AgentProvider) -> &'static str {
         AgentProvider::Codex => "https://developers.openai.com/codex/cli/",
         AgentProvider::OpenCode => "https://opencode.ai/docs/",
         AgentProvider::Pi => "https://pi.dev",
-    }
-}
-
-/// How Cate tells a person's approval from an automatic one for each CLI
-/// (legacy `AGENT_APPROVAL_DETECTION`): the short label a row shows and the
-/// detail behind it. Codex's mode is Unknown until the workspace's
-/// configuration read answers (`approval_summary`).
-pub(super) fn approval_detection(provider: AgentProvider) -> (&'static str, &'static str) {
-    match provider {
-        AgentProvider::Codex => ("Unknown", "Configuration has not been read."),
-        AgentProvider::ClaudeCode => (
-            "Unknown",
-            "Uses the CLI's human permission-prompt notification.",
-        ),
-        AgentProvider::OpenCode => (
-            "Unknown",
-            "Uses the CLI's permission request and response events.",
-        ),
-        AgentProvider::Pi => (
-            "Automatic",
-            "Pi runs tools without built-in approvals; extension UI prompt events report human waits.",
-        ),
-    }
-}
-
-/// The approval line of a provider row: Codex's mode once the workspace's
-/// configuration was read (legacy inspection with approvals), with where it
-/// came from as the detail; otherwise the provider's fixed detection.
-pub(super) fn approval_summary(
-    provider: AgentProvider,
-    approval: Option<&AgentApproval>,
-) -> (&'static str, SharedString) {
-    match approval.filter(|_| provider == AgentProvider::Codex) {
-        Some(approval) => (
-            match approval.mode {
-                AgentApprovalMode::Automatic => "Automatic",
-                AgentApprovalMode::Manual => "Manual",
-                AgentApprovalMode::Unknown => "Unknown",
-            },
-            approval.detail.clone().into(),
-        ),
-        None => {
-            let (label, detail) = approval_detection(provider);
-            (label, detail.into())
-        }
     }
 }
 
@@ -247,8 +200,7 @@ impl WorkspacesView {
 
 /// The Agents section of the Providers settings page.
 /// `folder` is the shown workspace when it is on the computer: starting an
-/// install or sign-in and Codex's approvals need one there. What runs shows
-/// without.
+/// install or sign-in needs one there. What runs shows without.
 pub(super) fn render(
     screen: &AgentSpawnScreen,
     computer: &str,
@@ -411,18 +363,6 @@ pub(super) fn render(
                             theme.text_secondary
                         }),
                     )
-                    .child({
-                        let (label, detail) = approval_summary(provider, screen.approval.as_ref());
-                        div()
-                            .id(SharedString::from(format!(
-                                "agent-approvals-{}",
-                                provider.as_str()
-                            )))
-                            .text_size(ui_px(metrics::TEXT_XS))
-                            .text_color(theme.text_muted)
-                            .child(format!("Approvals: {label}"))
-                            .tip(detail)
-                    })
                     .when_some(setup_line, |column, line| {
                         column.child(
                             div()
@@ -595,37 +535,6 @@ mod tests {
     }
 
     #[test]
-    fn approval_rows_show_a_short_label_and_keep_the_detail_aside() {
-        for provider in AgentProvider::ALL {
-            let (label, detail) = approval_detection(provider);
-            assert!(["Automatic", "Manual", "Unknown"].contains(&label));
-            assert!(!detail.is_empty() && !label.contains(detail));
-        }
-        assert_eq!(approval_detection(AgentProvider::Pi).0, "Automatic");
-        assert_eq!(approval_detection(AgentProvider::Codex).0, "Unknown");
-    }
-
-    #[test]
-    fn a_read_codex_approval_replaces_the_unknown_summary_with_its_source() {
-        let read = AgentApproval {
-            mode: AgentApprovalMode::Manual,
-            detail: "Codex default: approvals_reviewer = user".into(),
-        };
-        assert_eq!(
-            approval_summary(AgentProvider::Codex, Some(&read)),
-            ("Manual", "Codex default: approvals_reviewer = user".into())
-        );
-        let (label, detail) = approval_summary(AgentProvider::Codex, None);
-        assert_eq!(
-            (label, detail.as_ref()),
-            approval_detection(AgentProvider::Codex)
-        );
-        // The read describes Codex only.
-        let (label, _) = approval_summary(AgentProvider::Pi, Some(&read));
-        assert_eq!(label, "Automatic");
-    }
-
-    #[test]
     fn every_agent_offers_its_official_https_download() {
         for provider in AgentProvider::ALL {
             assert!(
@@ -641,7 +550,7 @@ mod tests {
         assert!(status(Some(false), Some(AgentHookMode::On)).contains("Not found"));
         assert_eq!(
             status(Some(true), Some(AgentHookMode::On)),
-            "Installs when a terminal opens"
+            "On for new terminals"
         );
         assert!(status(Some(true), Some(AgentHookMode::Off)).contains("Off"));
         let screen = AgentSpawnScreen {

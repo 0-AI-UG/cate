@@ -84,7 +84,6 @@ async fn historical_codex_usage_scopes_real_worktree_and_revalidates_git_and_tru
                         "CODEX_HOME".into(),
                         home.to_str().unwrap().into(),
                     )]),
-                    hook_bridge: None,
                 },
             ),
             (
@@ -95,7 +94,6 @@ async fn historical_codex_usage_scopes_real_worktree_and_revalidates_git_and_tru
                         "CLAUDE_CONFIG_DIR".into(),
                         claude_home.to_str().unwrap().into(),
                     )]),
-                    hook_bridge: None,
                 },
             ),
             (
@@ -106,7 +104,6 @@ async fn historical_codex_usage_scopes_real_worktree_and_revalidates_git_and_tru
                         "OPENCODE_DB".into(),
                         opencode_database.to_str().unwrap().into(),
                     )]),
-                    hook_bridge: None,
                 },
             ),
             (
@@ -117,7 +114,6 @@ async fn historical_codex_usage_scopes_real_worktree_and_revalidates_git_and_tru
                         "PI_CODING_AGENT_DIR".into(),
                         pi_home.to_str().unwrap().into(),
                     )]),
-                    hook_bridge: None,
                 },
             ),
         ]))

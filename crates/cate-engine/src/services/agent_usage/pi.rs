@@ -505,7 +505,6 @@ mod tests {
                 "PI_CODING_AGENT_DIR".to_owned(),
                 home.to_str().unwrap().to_owned(),
             )]),
-            hook_bridge: None,
         };
         let mut history =
             HistoricalPiUsage::discover_scoped(&profile, &workspace, std::iter::empty()).unwrap();

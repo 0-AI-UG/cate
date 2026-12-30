@@ -1,5 +1,5 @@
 use super::{
-    AgentAsk, AgentAskContent, AgentAskSource, AgentBackgroundKind, AgentBackgroundWork,
+    AgentAsk, AgentAskContent, AgentBackgroundKind, AgentBackgroundWork, AgentDeclaredState,
     AgentHookEvent, AgentHookKind, AgentProvider, MAX_BACKGROUND_WORK, MAX_SUBAGENT_TITLE_CHARS,
     steps::{one_line, relative_subject, tool_name, tool_request, tool_subject},
     tool_uses::ended_tasks,
@@ -17,15 +17,6 @@ pub enum AgentStatus {
     Running,
     AwaitingApproval,
     Exited,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum AgentApprovalMode {
-    #[default]
-    Unknown,
-    Automatic,
-    Manual,
 }
 
 /// What a panel's agent does beyond its status, the same for every CLI. None
@@ -130,15 +121,14 @@ pub struct AgentActivity {
     retired_turn: Option<String>,
     /// What is asked and not answered, the one on the screen first.
     asks: Vec<OpenAsk>,
-    /// How many of `asks` were answered, not known which.
-    asks_given: usize,
+    /// What it would go on with, at its prompt; until something else starts.
+    offer: Option<OpenAsk>,
+    /// What it asks while it works on, oldest first; until another turn starts.
+    standing: Vec<OpenAsk>,
     /// What is asked now, as a notification says it.
     asked_text: Option<String>,
-    /// The CLI's config sends its permission checks to a person.
-    manual: bool,
+    /// Names what a CLI gives no id.
     next_ask: u64,
-    /// The runtime's clock in milliseconds, as it last told it.
-    now: u64,
     completed_turns: u64,
     /// The running calls, oldest first, by the CLI's id.
     tools: Vec<Tool>,
@@ -183,39 +173,39 @@ struct Background {
 
 /// Something the agent, or one it started, asks and nobody answered yet.
 struct OpenAsk {
-    id: u64,
-    /// The CLI's own id of it.
-    key: Option<String>,
+    /// The CLI's own id of it, when it has one.
+    id: String,
     /// The tool call that asks, when it started already.
     call: Option<String>,
     text: Option<String>,
     /// What a client can answer.
     content: Option<AgentAskContent>,
-    /// A person answers it for sure, not only maybe.
-    confirmed: bool,
-    /// A hook reports its answer.
-    reported: bool,
     /// The agent this one started that asks. Its question neither makes the
     /// turn run nor ends it.
     by: Option<String>,
-    /// When its turn came to be on the screen.
-    since: Option<u64>,
-    /// The person typed since it opened: what is picked there is not known.
-    touched: bool,
+}
+
+impl OpenAsk {
+    fn shown(&self) -> String {
+        shown(
+            self.text.as_deref().unwrap_or("Waiting for your approval."),
+            PERMISSION_DETAIL_CHARS,
+        )
+    }
 }
 
 /// What an event that the turn runs on says about `ask`.
 fn settles(event: &AgentHookEvent<'_>, ask: &OpenAsk) -> bool {
-    if event.ask_id.is_some() {
-        return ask.key.as_deref() == event.ask_id;
+    if let Some(id) = event.ask_id {
+        return ask.id == id;
     }
     let Some(tool) = event.tool else { return true };
     // Another call may start or end beside the one that asks.
     if let Some(call) = &ask.call {
-        let one_by_one = event.provider.definition().asks_at_once.is_none();
+        let one_by_one = !event.provider.definition().asks_at_once;
         return call == tool.id || (!tool.done && one_by_one);
     }
-    !tool.done || !ask.reported
+    !tool.done
 }
 
 impl AgentActivity {
@@ -228,11 +218,10 @@ impl AgentActivity {
             active_turn: None,
             retired_turn: None,
             asks: Vec::new(),
-            asks_given: 0,
+            offer: None,
+            standing: Vec::new(),
             asked_text: None,
-            manual: false,
             next_ask: 0,
-            now: 0,
             completed_turns: 0,
             tools: Vec::new(),
             background: Vec::new(),
@@ -246,19 +235,6 @@ impl AgentActivity {
             waiting_after_completion: false,
             session_fence: None,
         }
-    }
-
-    /// Numbers what it asks from `first` on, so that an answer meant for an
-    /// earlier agent in the same terminal never fits.
-    pub fn numbering_asks_from(mut self, first: u64) -> Self {
-        self.next_ask = first;
-        self
-    }
-
-    /// The runtime's clock in milliseconds. Told ahead of every hook and
-    /// input: how long something is asked counts by it.
-    pub fn set_now(&mut self, now: u64) {
-        self.now = self.now.max(now);
     }
 
     pub fn provider(&self) -> AgentProvider {
@@ -295,12 +271,21 @@ impl AgentActivity {
                     .map(|subject| relative_subject(subject, checkouts)),
             });
         }
+        let asking = |ask: &OpenAsk| AgentWork::Asking {
+            message: ask.shown(),
+        };
+        if let Some(offer) = &self.offer {
+            return Some(asking(offer));
+        }
         if let Some(message) = &self.failure {
             return Some(AgentWork::Failed {
                 message: message.clone(),
             });
         }
-        self.interrupted.then_some(AgentWork::Interrupted)
+        if self.interrupted {
+            return Some(AgentWork::Interrupted);
+        }
+        self.standing.first().map(asking)
     }
 
     /// The commands that run on in the background, oldest first.
@@ -315,6 +300,11 @@ impl AgentActivity {
                 started_at: work.started_at.clone(),
             })
             .collect()
+    }
+
+    /// Whether agents it started run on beside its turn, as the CLI says.
+    pub fn agents_run_on(&self) -> bool {
+        self.background.iter().any(|work| work.agent)
     }
 
     /// The calls that run, each with whether it does so in the background.
@@ -338,18 +328,6 @@ impl AgentActivity {
                 .is_some_and(|working| !working.contains(id))
     }
 
-    /// A call the CLI's record says ended, which no hook told.
-    pub fn call_ended(&mut self, call: &str) {
-        self.tools.retain(|tool| tool.id != call);
-        self.background
-            .retain(|work| work.call.as_deref() != Some(call));
-    }
-
-    /// The commands it left running were killed without a word.
-    pub fn commands_killed(&mut self) {
-        self.background.retain(|work| work.agent);
-    }
-
     /// The completion sequence while the agent is waiting after that turn.
     pub fn waiting_completion(&self) -> Option<u64> {
         (self.waiting_after_completion && self.status() == AgentStatus::Idle)
@@ -365,41 +343,46 @@ impl AgentActivity {
     /// What the agent asks now that a client can answer for the person; none
     /// when nothing is asked or only the terminal can.
     pub fn ask(&self) -> Option<AgentAsk> {
-        let open = self.answerable()?;
+        let open = self.open().filter(|_| self.asked_by().is_none())?;
+        if self.unclear() {
+            return None;
+        }
         Some(AgentAsk {
-            id: open.id,
+            id: open.id.clone(),
             content: open.content.clone()?,
         })
     }
 
-    fn answerable(&self) -> Option<&OpenAsk> {
-        let open = self.asks.first().filter(|_| self.waits())?;
-        (open.by.is_none() && !open.touched && !self.unclear() && open.content.is_some())
-            .then_some(open)
-    }
-
-    /// Changes whenever what a client offers to answer does.
-    pub fn ask_state(&self) -> (Option<u64>, usize, usize) {
-        let open = self.answerable().map(|open| open.id);
-        (open, self.asks.len(), self.asks_given)
-    }
-
     /// The id of what waits for an answer now, whoever can give it.
-    pub fn open_ask(&self) -> Option<u64> {
-        self.asks.first().filter(|_| self.waits()).map(|ask| ask.id)
+    pub fn open_ask(&self) -> Option<&str> {
+        self.open().map(|ask| ask.id.as_str())
     }
 
-    /// For how many milliseconds what is asked had to get to the screen.
-    pub fn asked_for(&self) -> u64 {
-        let since = self.asks.first().and_then(|ask| ask.since);
-        self.now.saturating_sub(since.unwrap_or(self.now))
-    }
-
-    /// The person typed into the terminal.
-    pub fn typed(&mut self) {
-        if let Some(open) = self.asks.first_mut() {
-            open.touched = true;
+    /// What a person can answer now, what the agent waits for first.
+    fn open(&self) -> Option<&OpenAsk> {
+        if self.status == AgentStatus::Exited {
+            return None;
         }
+        let first = self.asks.first();
+        first
+            .or_else(|| self.offered())
+            .or_else(|| self.standing.first())
+    }
+
+    fn offered(&self) -> Option<&OpenAsk> {
+        (self.offer.as_ref()).filter(|_| !self.turn_active() && !self.compacting)
+    }
+
+    /// What it offers to go on with, at its prompt.
+    pub fn offer(&self) -> Option<String> {
+        self.offered().map(OpenAsk::shown)
+    }
+
+    /// What it asked last without waiting for the answer, and its id.
+    pub fn standing(&self) -> Option<(&str, String)> {
+        self.standing
+            .last()
+            .map(|ask| (ask.id.as_str(), ask.shown()))
     }
 
     /// Which turn of this process the agent is in or ended last, from 1.
@@ -422,6 +405,36 @@ impl AgentActivity {
         }
     }
 
+    /// It would take what is typed as a prompt, at once or after its turn: it is
+    /// up, and no question is open that the Enter would answer.
+    pub fn takes_typing(&self) -> bool {
+        !self.waits() && !matches!(self.status, AgentStatus::Unknown | AgentStatus::Exited)
+    }
+
+    /// What must have happened when the CLI declares `state` and its events
+    /// left it otherwise; none when they agree. That it works says nothing
+    /// about a turn: Claude Code says so too while only a command it left runs
+    /// on.
+    pub fn contradicts(&self, state: AgentDeclaredState) -> Option<AgentHookEvent<'static>> {
+        use AgentDeclaredState as State;
+        if self.status == AgentStatus::Exited {
+            return None;
+        }
+        let event = |kind| Some(AgentHookEvent::bare(self.provider, kind, None));
+        let own = self.asks.iter().any(|ask| ask.by.is_none());
+        match state {
+            State::Blocked if self.asks.is_empty() => event(AgentHookKind::PermissionWait),
+            State::Working if own && self.asked_by().is_none() => event(AgentHookKind::TurnResume),
+            State::Blocked | State::Working => None,
+            _ if !self.turn_active() && !self.compacting && !own => None,
+            _ => event(AgentHookKind::TurnEnd).map(|mut ended| {
+                ended.interrupted = state == State::Idle;
+                ended.error = (state == State::Error).then(|| "The request failed.".into());
+                ended
+            }),
+        }
+    }
+
     pub fn can_receive_prompt(&self) -> bool {
         self.status() == AgentStatus::Idle && self.session_fence.is_none()
     }
@@ -434,33 +447,24 @@ impl AgentActivity {
 
     /// Apply one ordered hook. Returns whether the conversation projection
     /// needs a new generation, including resets that preserve the session ID.
-    pub fn observe(&mut self, event: AgentHookEvent<'_>, approvals: AgentApprovalMode) -> bool {
-        self.observe_hook(event, approvals) == Some(true)
+    pub fn observe(&mut self, event: AgentHookEvent<'_>) -> bool {
+        self.observe_hook(event) == Some(true)
     }
 
     /// Returns a reset flag for accepted events. Rejected hooks cannot update
     /// projections that share the provider lifecycle.
-    pub fn observe_hook(
-        &mut self,
-        event: AgentHookEvent<'_>,
-        approvals: AgentApprovalMode,
-    ) -> Option<bool> {
+    pub fn observe_hook(&mut self, event: AgentHookEvent<'_>) -> Option<bool> {
         use AgentHookKind as Hook;
         use AgentStatus as Status;
 
         if event.provider != self.provider || self.status == Status::Exited {
             return None;
         }
-        // Claude names a prompt entered as a turn ends after that turn: its
-        // own has an id not known yet, and any end is its.
-        let mut event = event;
-        if self.provider == AgentProvider::ClaudeCode
-            && event.kind == Hook::TurnStart
-            && !self.turn_active()
-            && event.turn_id.is_some()
-            && event.turn_id == self.retired_turn.as_deref()
-        {
-            event.turn_id = None;
+        if let Some(state) = event.state {
+            let mut said = self.contradicts(state)?;
+            said.session_id = event.session_id;
+            said.at = event.at;
+            return self.observe_hook(said);
         }
         let beginning = matches!(event.kind, Hook::SessionStart | Hook::TurnStart);
         let different_session = self
@@ -511,12 +515,12 @@ impl AgentActivity {
 
         // What a sub-agent says is no turn edge.
         if let Some(child) = event.subagent {
-            self.note_subagent(event, child, approvals);
+            self.note_subagent(&event, child);
             return Some(different_session || event.conversation_reset);
         }
         if event.kind != Hook::SessionStart
             && !event.conversation_reset
-            && !self.accepts_turn(event)
+            && !self.accepts_turn(&event)
             // The CLI confirms the question of an agent that works on.
             && !(event.kind == Hook::PermissionWait && self.asked_by().is_some())
         {
@@ -548,9 +552,17 @@ impl AgentActivity {
             }
             _ => {}
         }
-        self.note_work(event);
+        self.note_work(&event);
         match event.kind {
             Hook::Activity => {
+                if event.ask.is_some()
+                    && let Some(id) = event.ask_id
+                    && !self.standing.iter().any(|ask| ask.id == id)
+                    && self.standing.len() < MAX_RUNNING_TOOLS
+                {
+                    let asked = self.asked(&event, None);
+                    self.standing.push(asked);
+                }
                 if event.compacting == Some(false) && !self.turn_active() {
                     self.only_compacts = false;
                 }
@@ -584,6 +596,7 @@ impl AgentActivity {
                     self.tools.clear();
                     self.compacting = false;
                     self.only_compacts = false;
+                    self.offer = event.ask.is_some().then(|| self.asked(&event, None));
                     if !self.turn_active() {
                         // Ended all the same: what comes late of it is old.
                         if let Some(ended) = self
@@ -628,79 +641,21 @@ impl AgentActivity {
                 self.adopt_turn(event.turn_id);
                 self.status = Status::Running;
                 self.settle(|ask| ask.by.is_none() && settles(&event, ask));
-            }
-            Hook::PermissionCheck => {
-                self.adopt_turn(event.turn_id);
-                self.status = Status::Running;
-                self.note_approvals(approvals);
-                // Never less than a wait a person was confirmed to be asked
-                // for, unless the CLI asks several at once.
-                let confirmed = (self.asks.iter()).any(|ask| ask.by.is_none() && ask.confirmed);
-                if !confirmed || self.provider.definition().asks_at_once.is_some() {
-                    self.open(&event, None);
-                }
+                self.standing
+                    .retain(|ask| Some(ask.id.as_str()) != event.ask_id);
             }
             Hook::PermissionWait => {
                 if self.asked_by().is_none() {
                     self.adopt_turn(event.turn_id);
                     self.status = Status::Running;
                 }
-                // With nothing of its own to ask it confirms what is asked
-                // already, which said what for in the words of the call.
-                let confirms = event.tool.is_none()
-                    && event.ask.is_none()
-                    && event.ask_id.is_none()
-                    && !event.answer_reported;
-                match self.asks.first_mut().filter(|_| confirms) {
-                    Some(open) => {
-                        open.confirmed = true;
-                        if open.text.is_none() {
-                            open.text = event.permission.map(str::to_owned);
-                        }
-                        self.note_asked();
-                    }
-                    None => self.open(&event, None),
-                }
+                self.note_ask(&event, None);
             }
         }
         if self.turn_active() {
             self.waiting_after_completion = false;
         }
         Some(different_session || event.conversation_reset)
-    }
-
-    /// An ordered PTY submission answers what is asked, unless a hook tells of
-    /// the answer or whose question it was is not known.
-    pub fn input_submitted(&mut self) {
-        let Some(first) = self.asks.first() else {
-            return;
-        };
-        let unclear = self.unclear();
-        if first.reported || unclear && !self.any_order() {
-            return;
-        }
-        // The answer to a sub-agent's question leaves the turn as it was.
-        if first.by.is_none() {
-            self.status = AgentStatus::Running;
-        }
-        if unclear {
-            self.asks_given += 1;
-            let asks = std::mem::take(&mut self.asks);
-            self.now_asks(asks);
-            return;
-        }
-        let first = first.id;
-        self.settle(|ask| ask.id == first);
-    }
-
-    /// Esc or Ctrl-C alone ends a compaction no hook ends; a turn's interrupt
-    /// has its own report, also when the CLI compacts in a turn.
-    pub fn input_cancelled(&mut self) {
-        if self.compacting && !self.turn_active() {
-            self.compacting = false;
-            self.only_compacts = false;
-            self.interrupted = true;
-        }
     }
 
     pub fn process_exited(&mut self) {
@@ -716,7 +671,7 @@ impl AgentActivity {
         self.status = AgentStatus::Exited;
     }
 
-    fn accepts_turn(&self, event: AgentHookEvent<'_>) -> bool {
+    fn accepts_turn(&self, event: &AgentHookEvent<'_>) -> bool {
         if let Some(turn) = event.turn_id {
             // Only a tool that starts in an ended turn opens it again (a stop
             // hook of the person's sent the agent on), never after an
@@ -739,12 +694,7 @@ impl AgentActivity {
         true
     }
 
-    fn note_subagent(
-        &mut self,
-        event: AgentHookEvent<'_>,
-        child: super::AgentHookSubagent<'_>,
-        approvals: AgentApprovalMode,
-    ) {
+    fn note_subagent(&mut self, event: &AgentHookEvent<'_>, child: super::AgentHookSubagent<'_>) {
         if child.done {
             self.agent_ended(child.id);
         } else if child.started {
@@ -752,14 +702,22 @@ impl AgentActivity {
             if let Some(working) = &mut self.working_agents {
                 working.insert(child.id.to_owned());
             }
+            if child.runs_on {
+                self.leave_running(Background {
+                    id: child.id.to_owned(),
+                    call: None,
+                    agent: true,
+                    title: "Agent".into(),
+                    started_at: event.at.to_owned(),
+                });
+            }
         }
-        if event.kind == AgentHookKind::PermissionCheck {
-            self.note_approvals(approvals);
-            self.open(&event, Some(child.id));
+        if event.kind == AgentHookKind::PermissionWait {
+            self.note_ask(event, Some(child.id));
         } else {
             // It goes on, or ended: its question was answered.
             self.settle(|ask| {
-                ask.by.as_deref() == Some(child.id) && (child.done || settles(&event, ask))
+                ask.by.as_deref() == Some(child.id) && (child.done || settles(event, ask))
             });
         }
     }
@@ -905,9 +863,11 @@ impl AgentActivity {
         self.only_compacts = false;
         self.failure = None;
         self.interrupted = false;
+        self.offer = None;
+        self.standing.clear();
     }
 
-    fn note_work(&mut self, event: AgentHookEvent<'_>) {
+    fn note_work(&mut self, event: &AgentHookEvent<'_>) {
         if let Some(call) = event.tool {
             self.only_compacts = false;
             // It works on after what looked like the end.
@@ -921,6 +881,11 @@ impl AgentActivity {
                 .tools
                 .iter()
                 .filter(|tool| tool.name == "Bash")
+                // One still asked for never ran.
+                .filter(|tool| {
+                    let asked = |ask: &OpenAsk| ask.call.as_deref() == Some(&tool.id);
+                    !self.asks.iter().any(asked)
+                })
                 .map(|tool| Background {
                     id: tool.id.clone(),
                     call: Some(tool.id.clone()),
@@ -960,32 +925,21 @@ impl AgentActivity {
         if let Some(compacting) = event.compacting {
             self.compacting = compacting;
         }
-        if let Some(error) = event.compaction_error
+        if let Some(error) = &event.compaction_error
             && self.compacting
         {
             self.compacting = false;
             self.only_compacts = false;
             self.failure = Some(shown(error, MAX_FAILURE_CHARS));
         }
-        if let Some(error) = event.error {
+        if let Some(error) = &event.error {
             self.failure = Some(shown(error, MAX_FAILURE_CHARS));
         }
         self.interrupted |= event.interrupted;
     }
 
-    fn note_approvals(&mut self, approvals: AgentApprovalMode) {
-        if approvals != AgentApprovalMode::Unknown {
-            self.manual =
-                self.provider == AgentProvider::Codex && approvals == AgentApprovalMode::Manual;
-        }
-    }
-
-    /// A person answers what is asked: confirmed, or a check of a CLI whose
-    /// config says so.
     fn waits(&self) -> bool {
-        self.asks
-            .first()
-            .is_some_and(|ask| ask.confirmed || self.manual)
+        !self.asks.is_empty()
     }
 
     /// The agent this one started that asks, when it is not the turn.
@@ -993,36 +947,19 @@ impl AgentActivity {
         self.asks.first()?.by.as_deref()
     }
 
-    fn any_order(&self) -> bool {
-        self.provider.definition().asks_at_once == Some(super::AsksAtOnce::AnyOrder)
-    }
-
-    /// Which one is on the screen is not known: the CLI does not say in what
-    /// order it shows several, or whose question it shows when different
-    /// agents ask.
+    /// Which one is on the screen is not known when different agents ask.
     fn unclear(&self) -> bool {
-        self.asks.len() > 1
-            && (self.any_order() || self.asks.iter().any(|ask| ask.by != self.asks[0].by))
+        self.asks.iter().any(|ask| ask.by != self.asks[0].by)
     }
 
     /// What is asked from now on, the one on the screen first.
     fn now_asks(&mut self, asks: Vec<OpenAsk>) {
         self.asks = asks;
-        if self.asks_given >= self.asks.len() {
-            self.asks.clear();
-            self.asks_given = 0;
-        }
-        let now = self.now;
-        if let Some(first) = self.asks.first_mut() {
-            first.since.get_or_insert(now);
-        }
-        self.note_asked();
-    }
-
-    fn note_asked(&mut self) {
         self.asked_text = if self.unclear() {
-            let open = self.asks.len() - self.asks_given;
-            (open > 1).then(|| format!("{open} requests wait for your approval."))
+            Some(format!(
+                "{} requests wait for your approval.",
+                self.asks.len()
+            ))
         } else {
             let text = self.asks.first().and_then(|ask| ask.text.as_deref());
             text.map(|text| shown(text, PERMISSION_DETAIL_CHARS))
@@ -1032,63 +969,48 @@ impl AgentActivity {
     /// Those `over` says are answered go; the next one is asked.
     fn settle(&mut self, over: impl Fn(&OpenAsk) -> bool) {
         let mut left = std::mem::take(&mut self.asks);
-        let before = left.len();
         left.retain(|ask| !over(ask));
-        self.asks_given = self.asks_given.saturating_sub(before - left.len());
         self.now_asks(left);
+    }
+
+    /// What `event` asks, `by` an agent this one started.
+    fn asked(&mut self, event: &AgentHookEvent<'_>, by: Option<&str>) -> OpenAsk {
+        let id = event.ask_id.map_or_else(
+            || {
+                self.next_ask = self.next_ask.wrapping_add(1);
+                format!("cate-{}", self.next_ask)
+            },
+            str::to_owned,
+        );
+        OpenAsk {
+            id,
+            call: event.ask_call.map(str::to_owned),
+            text: event.permission.clone(),
+            content: event.ask.clone(),
+            by: by.map(str::to_owned),
+        }
     }
 
     /// Something is asked, `by` an agent this one started. Beside what the same
     /// agent asks already only when the CLI asks several at once: any other
     /// asks again, or the last answer was not seen.
-    fn open(&mut self, event: &AgentHookEvent<'_>, by: Option<&str>) {
-        let at_once = self.provider.definition().asks_at_once.is_some();
+    fn note_ask(&mut self, event: &AgentHookEvent<'_>, by: Option<&str>) {
+        let at_once = self.provider.definition().asks_at_once;
         let mut asks = std::mem::take(&mut self.asks);
         asks.retain(|ask| ask.by.as_deref() != by || at_once);
-        let again = event
-            .ask_id
-            .is_some_and(|id| asks.iter().any(|ask| ask.key.as_deref() == Some(id)));
-        if again || asks.len() == MAX_RUNNING_TOOLS {
-            self.now_asks(asks);
-            return;
-        }
-        let content = event.ask.and_then(AgentAskSource::content);
-        // A prompt of Pi's names only its title; what it asks says more.
-        let text = match (&content, event.ask) {
-            (Some(content), Some(AgentAskSource::Prompt { .. })) => Some(content.request.clone()),
-            _ => event.permission.map(str::to_owned).or_else(|| {
-                event
-                    .request
-                    .and_then(|(tool, input)| tool_request(tool, input))
-            }),
-        };
-        let call = event
-            .ask_call
-            .map(str::to_owned)
-            .or_else(|| event.ask.and_then(AgentAskSource::call))
-            .or_else(|| {
+        let mut ask = self.asked(event, by);
+        if asks.len() < MAX_RUNNING_TOOLS && !asks.iter().any(|other| other.id == ask.id) {
+            if ask.call.is_none() {
                 // Of two calls alike each asks for itself.
                 let asking = |tool: &&Tool| {
-                    let asked = |ask: &OpenAsk| ask.call.as_deref() == Some(&tool.id);
-                    tool.request.is_some() && tool.request == text && !asks.iter().any(asked)
+                    let taken = |other: &OpenAsk| other.call.as_deref() == Some(&tool.id);
+                    tool.request.is_some() && tool.request == ask.text && !asks.iter().any(taken)
                 };
                 let tool = self.tools.iter().rfind(asking);
-                tool.map(|tool| tool.id.clone())
-            });
-        let id = self.next_ask;
-        self.next_ask = self.next_ask.wrapping_add(1);
-        asks.push(OpenAsk {
-            id,
-            key: event.ask_id.map(str::to_owned),
-            call,
-            text,
-            content,
-            confirmed: event.kind == AgentHookKind::PermissionWait,
-            reported: event.answer_reported,
-            by: by.map(str::to_owned),
-            since: None,
-            touched: false,
-        });
+                ask.call = tool.map(|tool| tool.id.clone());
+            }
+            asks.push(ask);
+        }
         self.now_asks(asks);
     }
 }

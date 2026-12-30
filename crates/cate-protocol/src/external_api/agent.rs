@@ -1,5 +1,5 @@
 use super::*;
-use crate::agent_rpc::{AgentHooksIssue, PromptState, valid_prompt_text};
+use crate::agent_rpc::{PromptState, valid_prompt_text};
 use std::{fmt, num::NonZeroU64, str::FromStr};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -121,9 +121,9 @@ pub struct AgentRun {
     pub agent_id: cate_model::AgentProvider,
     pub state: cate_model::AgentStatus,
     pub can_receive_prompt: bool,
-    /// Why no prompt goes out until a person acts.
+    /// Why it goes on only once a person acts, as `code: what to do`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub blocked: Option<AgentHooksIssue>,
+    pub blocked: Option<String>,
     pub prompts: AgentPromptCounts,
 }
 

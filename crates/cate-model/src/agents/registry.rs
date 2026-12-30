@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-/// Whether an agent CLI works with Cate (its hooks).
+/// Whether an agent CLI works with Cate.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AgentHookMode {
@@ -86,12 +86,13 @@ impl From<AgentProvider> for RecordedAgent {
     }
 }
 
-/// How a CLI shows several requests that wait together.
+/// What Cate's code inside a CLI does with an interrupt it is given.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AsksAtOnce {
-    InOrder,
-    /// In one the CLI does not say.
-    AnyOrder,
+pub enum TakesInterrupt {
+    AtOnce,
+    /// Only when the person's key did nothing: its own abort leaves a running
+    /// command behind.
+    AfterKey,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,8 +101,9 @@ pub struct AgentProviderDefinition {
     pub executable: &'static str,
     /// Some CLIs announce a session before its resume data exists.
     pub resumable_at_session_start: bool,
-    /// Its hooks report it at its prompt as it opens. One that sends none
-    /// until its first prompt counts as at its prompt once it has booted.
+    /// Cate's code in it reports it at its prompt as it opens. One that says
+    /// nothing until its first prompt counts as at its prompt once it has
+    /// booted.
     pub reports_at_launch: bool,
     /// One PTY byte per key, in the order the provider expects.
     pub interrupt_keys: &'static [u8],
@@ -109,14 +111,16 @@ pub struct AgentProviderDefinition {
     pub skill_name_matches_directory: bool,
     /// The agents it starts run inside its tool calls: none outlives a turn.
     pub agents_end_with_turn: bool,
-    /// Several calls of one reply ask at once, each reported right away. The
-    /// others ask one after another.
-    pub asks_at_once: Option<AsksAtOnce>,
-    /// An interrupt may kill a command or leave it running, and the CLI says
-    /// neither: its processes do.
-    pub kills_unsaid: bool,
-    /// The agent works on when a request is denied; the others stop.
-    pub continues_after_denial: bool,
+    /// Several calls of one reply ask at once, each reported right away and
+    /// shown in order. The others ask one after another.
+    pub asks_at_once: bool,
+    /// Cate's code in it submits a prompt to its session. Everywhere else, and
+    /// for the first prompt, which opens the session, it is typed.
+    pub takes_prompts: bool,
+    pub takes_interrupts: TakesInterrupt,
+    /// The key that closes the menu of an offer its terminal leaves open when
+    /// a client goes on from there; nothing where it was closed already.
+    pub leftover_menu: Option<&'static [u8]>,
     resume: &'static [&'static str],
 }
 
@@ -136,7 +140,7 @@ impl AgentProvider {
         let (display_name, executable, resumable_at_session_start, resume): (_, _, _, &[_]) =
             match self {
                 Self::ClaudeCode => ("Claude Code", "claude", false, &["--resume"]),
-                Self::Codex => ("Codex", "codex", true, &["resume"]),
+                Self::Codex => ("Codex", "codex", false, &["resume"]),
                 Self::OpenCode => ("OpenCode", "opencode", true, &["--session"]),
                 Self::Pi => ("Pi", "pi", false, &["--session"]),
             };
@@ -149,7 +153,7 @@ impl AgentProvider {
             display_name,
             executable,
             resumable_at_session_start,
-            reports_at_launch: matches!(self, Self::ClaudeCode | Self::Pi),
+            reports_at_launch: !matches!(self, Self::OpenCode),
             interrupt_keys,
             project_skills: match self {
                 Self::ClaudeCode => ".claude/skills",
@@ -159,13 +163,16 @@ impl AgentProvider {
             },
             skill_name_matches_directory: matches!(self, Self::ClaudeCode),
             agents_end_with_turn: matches!(self, Self::Pi),
-            asks_at_once: match self {
-                Self::Codex => Some(AsksAtOnce::AnyOrder),
-                Self::OpenCode => Some(AsksAtOnce::InOrder),
-                Self::ClaudeCode | Self::Pi => None,
+            asks_at_once: !matches!(self, Self::Pi),
+            takes_prompts: !matches!(self, Self::ClaudeCode),
+            takes_interrupts: match self {
+                Self::ClaudeCode => TakesInterrupt::AfterKey,
+                _ => TakesInterrupt::AtOnce,
             },
-            kills_unsaid: matches!(self, Self::Codex),
-            continues_after_denial: matches!(self, Self::Pi),
+            leftover_menu: match self {
+                Self::Codex => Some(b"\x1b"),
+                _ => None,
+            },
             resume,
         }
     }

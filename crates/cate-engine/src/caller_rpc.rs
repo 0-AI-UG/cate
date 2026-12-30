@@ -1,4 +1,4 @@
-use crate::{DocumentHandle, TrustError, TrustHandle, TrustedProcessError, workspace::HookPeer};
+use crate::{DocumentHandle, TrustError, TrustHandle, TrustedProcessError};
 use cate_protocol::{CallerToken, Reply, RpcError, RpcErrorCode, RpcMethod, external_api as api};
 use cate_transport::{RpcRequest, RpcService};
 use std::{io, sync::Arc, time::Duration};
@@ -45,29 +45,15 @@ impl CallerAdmission {
             skills,
         }
     }
-    pub async fn admit(
-        &self,
-        token: CallerToken,
-        peer: Option<HookPeer>,
-    ) -> io::Result<Arc<CallerService>> {
+    pub async fn admit(&self, token: CallerToken) -> io::Result<Arc<CallerService>> {
         // The server owns the absolute five-second admission deadline.
-        let hook_only = loop {
+        loop {
             match self.trust.authorize_cli_caller(&token, None).await {
-                Ok(_) => break false,
+                Ok(_) => break,
                 Err(TrustedProcessError::Trust(TrustError::Capacity)) => {
                     tokio::time::sleep(Duration::from_millis(5)).await
                 }
                 Err(_) => {
-                    if let Some(peer) = peer {
-                        match self.trust.authorize_agent_caller(&token, peer).await {
-                            Ok(()) => break true,
-                            Err(TrustedProcessError::Trust(TrustError::Capacity)) => {
-                                tokio::time::sleep(Duration::from_millis(5)).await;
-                                continue;
-                            }
-                            Err(_) => {}
-                        }
-                    }
                     // With the CLI off a terminal's own caller is still
                     // heard, so that each call names the setting refusing it.
                     let off = !self.trust.cli_policy().enabled;
@@ -78,7 +64,7 @@ impl CallerAdmission {
                             .await
                             .is_ok()
                     {
-                        break false;
+                        break;
                     }
                     return Err(io::Error::new(
                         io::ErrorKind::PermissionDenied,
@@ -86,13 +72,11 @@ impl CallerAdmission {
                     ));
                 }
             }
-        };
+        }
         Ok(Arc::new(CallerService {
             trust: self.trust.clone(),
             document: self.document.clone(),
             token,
-            peer,
-            hook_only,
             presence: self.presence.clone(),
             sessions: self.sessions.clone(),
             pages: self.pages.clone(),
@@ -106,8 +90,6 @@ pub(crate) struct CallerService {
     trust: TrustHandle,
     document: DocumentHandle,
     token: CallerToken,
-    peer: Option<HookPeer>,
-    hook_only: bool,
     presence: crate::PresenceOwner,
     sessions: Option<crate::TerminalSessions>,
     pages: Option<crate::browser_data_rpc::PageOperationRouter>,
@@ -297,9 +279,6 @@ impl RpcService for CallerService {
         api::METHODS
     }
     async fn call(&self, request: RpcRequest) -> Reply {
-        if self.hook_only && request.method != api::REPORT_AGENT_HOOK {
-            return error(RpcErrorCode::Unauthorized);
-        }
         let method = request.method;
         let request = match api::Call::decode(method, request.params) {
             Ok(request) => request,
@@ -319,7 +298,7 @@ impl RpcService for CallerService {
             api::Call::ListAgents(()) => agent_reply::<api::ListAgents>(
                 self.agent_runs(api::AGENT_LIST)
                     .await
-                    .map(|runs| runs.into_iter().map(|(_, run)| run).collect()),
+                    .map(|runs| runs.into_iter().map(|(_, run, _)| run).collect()),
             ),
             api::Call::StartAgent(request) => {
                 agent_reply::<api::StartAgent>(self.start_agent(request).await)
@@ -413,29 +392,6 @@ impl RpcService for CallerService {
                         .caller_interrupt_agent(&self.token, observed, binding)
                         .await,
                 )
-            }
-            api::Call::ReportAgentHook(report) => {
-                let Some(peer) = self.peer else {
-                    return error(RpcErrorCode::Unauthorized);
-                };
-                match self
-                    .trust
-                    .observe_agent_hook(
-                        &self.token,
-                        peer,
-                        report.provider,
-                        serde_json::Value::Object(report.payload),
-                        &self.document,
-                    )
-                    .await
-                {
-                    Ok(reply) => api::ReportAgentHook::reply(&reply)
-                        .expect("agent hook acknowledgement serializes"),
-                    Err(TrustedProcessError::Trust(TrustError::Storage)) => {
-                        error(RpcErrorCode::Internal)
-                    }
-                    Err(cause) => auth_error(cause),
-                }
             }
             api::Call::PrepareTerminal(request) => {
                 if !request.valid() {

@@ -54,9 +54,6 @@ impl TrustHandle {
         let Some(entry) = entries.get_mut(&id).filter(|entry| !entry.finished) else {
             return Ok(None);
         };
-        if entry.session_agent().is_none() {
-            return Ok(None);
-        }
         let (Some(agent), Some(screen)) = (entry.agent.as_mut(), entry.screen.as_ref()) else {
             return Ok(None);
         };

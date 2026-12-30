@@ -333,7 +333,7 @@ impl TerminalSessions {
                             .map(|(key, value)| (key.into(), value.into()))
                             .collect(),
                     };
-                    (spec, None, Some((provider, profile.hook_bridge.clone())))
+                    (spec, None, Some(provider))
                 }
             };
             let mut receipt = slot.continuation.lock().unwrap_or_else(|p| p.into_inner());
@@ -378,16 +378,9 @@ impl TerminalSessions {
                     .continue_terminal_owned(spec, request.source, scope, complete)
                     .await
             }
-            Some((provider, hook_bridge)) => {
+            Some(provider) => {
                 trust
-                    .resume_agent_terminal_owned(
-                        spec,
-                        request.source,
-                        scope,
-                        provider,
-                        hook_bridge,
-                        complete,
-                    )
+                    .resume_agent_terminal_owned(spec, request.source, scope, provider, complete)
                     .await
             }
         };

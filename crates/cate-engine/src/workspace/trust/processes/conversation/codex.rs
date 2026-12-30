@@ -12,8 +12,33 @@ use std::{
 };
 
 mod lineage;
-pub(super) mod open_rollout;
 pub(super) use lineage::Selection as Lineage;
+
+/// A message that answers questions Codex asked while it worked on, in words.
+pub(super) fn answer_words(text: &str) -> String {
+    const TAG: &str = "send_user_message_question_reply";
+    let words = || {
+        let inner = text
+            .strip_prefix(&format!("<{TAG}>"))?
+            .strip_suffix(&format!("</{TAG}>"))?;
+        let replies: Vec<serde_json::Value> = serde_json::from_str(inner.trim()).ok()?;
+        let said: Vec<_> = replies
+            .iter()
+            .filter_map(|reply| Some((reply["question"].as_str(), reply["answer"].as_str()?)))
+            .collect();
+        match said[..] {
+            [] => None,
+            [(_, answer)] => Some(answer.to_owned()),
+            _ => Some(
+                said.iter()
+                    .map(|(question, answer)| format!("{}\n{answer}", question.unwrap_or_default()))
+                    .collect::<Vec<_>>()
+                    .join("\n\n"),
+            ),
+        }
+    };
+    words().unwrap_or_else(|| text.to_owned())
+}
 
 const INDEX: &str = "session_index.jsonl";
 
@@ -572,6 +597,22 @@ mod tests {
     use cate_protocol::{external_api::TerminalResource, terminal_rpc::SessionId};
     use serde_json::json;
     use std::{collections::BTreeMap, fmt::Write as _, fs, os::unix::fs::symlink};
+
+    #[test]
+    fn answers_to_standing_questions_show_in_words() {
+        let reply = |replies: &str| {
+            answer_words(&format!(
+                "<send_user_message_question_reply>\n{replies}\n</send_user_message_question_reply>"
+            ))
+        };
+        assert_eq!(reply(r#"[{"question":"Name?","answer":"Sky"}]"#), "Sky");
+        assert_eq!(
+            reply(r#"[{"question":"A?","answer":"1"},{"question":"B?","answer":"2"}]"#),
+            "A?\n1\n\nB?\n2"
+        );
+        assert!(reply("[]").contains("question_reply"));
+        assert_eq!(answer_words("plain"), "plain");
+    }
 
     #[test]
     fn legacy_codex_rollout_decodes_old_visible_events_in_order() {

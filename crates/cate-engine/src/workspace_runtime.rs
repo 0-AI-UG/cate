@@ -151,6 +151,7 @@ impl Workspace {
             )?;
             let prompted: std::sync::Weak<crate::skills::Skills> = Arc::downgrade(&skills);
             trust.handle().set_prompt_skills(prompted);
+            trust.handle().connect_agents(document.handle.clone());
             Ok::<_, io::Error>((resources, presence, files, trust, (settings, told), skills))
         }
         .await;

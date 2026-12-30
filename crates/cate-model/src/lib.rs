@@ -4,16 +4,17 @@
 pub const PRODUCT_VERSION: &str = env!("CARGO_PKG_VERSION");
 mod agents;
 pub use agents::{
-    AgentActivity, AgentAnswer, AgentApprovalMode, AgentAsk, AgentAskContent, AgentAskSource,
-    AgentBackgroundKind, AgentBackgroundWork, AgentFileEdit, AgentHookEvent, AgentHookKind,
-    AgentHookMode, AgentHookTool, AgentProvider, AgentProviderDefinition, AgentStatus, AgentStep,
-    AgentStepLog, AgentStepState, AgentSubagent, AgentToolCall, AgentToolPhase, AgentToolUse,
-    AgentWork, Interruptible, MAX_ASK_BYTES, MAX_BACKGROUND_WORK, MAX_FAILURE_CHARS,
-    MAX_FILE_ID_BYTES, MAX_STEP_DETAIL_CHARS, MAX_STEP_ID_BYTES, MAX_STEP_OUTPUT_CHARS,
-    MAX_STEP_SUBJECT_CHARS, MAX_SUBAGENT_DOING_CHARS, MAX_SUBAGENT_TITLE_CHARS, MAX_SUBAGENTS,
-    PERMISSION_DETAIL_CHARS, RecordedAgent, agent_tool_call, agent_tool_is_command,
-    agent_tool_uses, agents_off, codex_ended_command, normalize_agent_hook, preview_type_of,
-    tool_name, valid_file_id, with_agent_hook_mode,
+    AgentActivity, AgentAnswer, AgentAsk, AgentAskContent, AgentBackgroundKind,
+    AgentBackgroundWork, AgentDeclaredState, AgentFileEdit, AgentHookEvent, AgentHookKind,
+    AgentHookMode, AgentHookTool, AgentProvider, AgentProviderDefinition, AgentQuestion,
+    AgentQuestionOption, AgentStatus, AgentStep, AgentStepLog, AgentStepState, AgentSubagent,
+    AgentToolCall, AgentToolPhase, AgentToolUse, AgentWork, Interruptible, MAX_ASK_BYTES,
+    MAX_ASK_ID_BYTES, MAX_BACKGROUND_WORK, MAX_FAILURE_CHARS, MAX_FILE_ID_BYTES,
+    MAX_STEP_DETAIL_CHARS, MAX_STEP_ID_BYTES, MAX_STEP_OUTPUT_CHARS, MAX_STEP_SUBJECT_CHARS,
+    MAX_SUBAGENT_DOING_CHARS, MAX_SUBAGENT_TITLE_CHARS, MAX_SUBAGENTS, PERMISSION_DETAIL_CHARS,
+    RecordedAgent, TakesInterrupt, agent_tool_call, agent_tool_is_command, agent_tool_uses,
+    agents_off, normalize_agent_hook, preview_type_of, step_shown, tool_name, tool_shown,
+    valid_file_id, with_agent_hook_mode,
 };
 
 mod document;

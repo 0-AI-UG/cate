@@ -8,7 +8,7 @@ use crate::{
     machine_runtime::MachineLink,
     machine_socket::MachineSocket,
     network_home::NetworkHome,
-    server::{Answered, Arrival, Handed, hook_peer},
+    server::{Answered, Arrival, Handed},
     workspace::{Computer, LidTools, MachineSettings, PowerOwner},
 };
 use cate_foundation::device_id;
@@ -355,7 +355,6 @@ async fn connection(
     mut stopped: watch::Receiver<Stopping>,
 ) -> io::Result<()> {
     let workspaces = &control.workspaces;
-    let peer = hook_peer(&stream);
     let greeting = tokio::select! {
         biased;
         _ = stopped.wait_for(|stopped| *stopped != Stopping::No) => return Ok(()),
@@ -389,7 +388,7 @@ async fn connection(
         Some(Ok((handed, hold))) => {
             let connection = greeting.answer(deadline).await?;
             // A workspace that closed meanwhile drops the connection.
-            let local = Box::new(Answered { connection, peer });
+            let local = Box::new(Answered { connection });
             let _ = handed.send((Handed::Local(local), hold)).await;
             Ok(())
         }

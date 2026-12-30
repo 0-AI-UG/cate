@@ -1,6 +1,8 @@
 use super::CallerService;
 use cate_model::{PanelId, PanelKind};
-use cate_protocol::{RpcError, RpcErrorCode as Code, external_api as api};
+use cate_protocol::{
+    RpcError, RpcErrorCode as Code, agent_notices::AGENT_WAIT_SETTLE, external_api as api,
+};
 use tokio::time::{Duration, Instant, sleep, sleep_until};
 
 fn error(code: Code, message: &str) -> RpcError {
@@ -10,11 +12,11 @@ fn error(code: Code, message: &str) -> RpcError {
     }
 }
 
+/// A terminal's number, its agent, and since when that waits on the person.
+type Run = (u64, api::AgentRun, Option<std::time::Instant>);
+
 impl CallerService {
-    pub(super) async fn agent_runs(
-        &self,
-        command: api::ApiCommand,
-    ) -> Result<Vec<(u64, api::AgentRun)>, RpcError> {
+    pub(super) async fn agent_runs(&self, command: api::ApiCommand) -> Result<Vec<Run>, RpcError> {
         let snapshot = self
             .document
             .snapshot()
@@ -68,7 +70,7 @@ impl CallerService {
                 Err(cause) => return Err(cause),
             };
             let agents = if request.panels.is_empty() {
-                runs.into_iter().map(|(_, run)| run).collect::<Vec<_>>()
+                runs
             } else {
                 if targets.is_none() {
                     let terminals = self.terminal_panels().await?;
@@ -80,22 +82,32 @@ impl CallerService {
                     .iter()
                     .map(|target| {
                         runs.iter()
-                            .find(|(terminal, _)| terminal == target)
-                            .map(|(_, run)| run.clone())
+                            .find(|(terminal, _, _)| terminal == target)
+                            .cloned()
                     })
                     .collect::<Option<Vec<_>>>()
                     .ok_or_else(|| error(Code::Gone, "agent terminal exited or was replaced"))?
             };
-            let ready = agents.iter().all(api::AgentRun::ready_for_wait);
+            // The next turn may follow at once, so what waits must last.
+            let lasts = |(_, run, since): &Run| match since {
+                _ if !run.ready_for_wait() => None,
+                Some(since) => Some(Instant::from_std(*since) + AGENT_WAIT_SETTLE),
+                None => Some(Instant::now()),
+            };
+            let from = agents
+                .iter()
+                .map(lasts)
+                .try_fold(Instant::now(), |at, lasts| Some(at.max(lasts?)));
+            let ready = from.is_some_and(|from| from <= Instant::now());
             if ready || Instant::now() >= deadline {
                 return Ok(api::AgentWaitReply {
-                    agents,
+                    agents: agents.into_iter().map(|(_, run, _)| run).collect(),
                     timed_out: !ready,
                 });
             }
             tokio::select! {
                 _ = changes.changed() => {}
-                _ = sleep_until(deadline) => {}
+                _ = sleep_until(from.map_or(deadline, |from| from.min(deadline))) => {}
             }
         }
     }
@@ -104,21 +116,22 @@ impl CallerService {
 /// `terminals`: every terminal panel, to tell one without an agent apart from
 /// a missing panel.
 fn resolve_targets(
-    runs: &[(u64, api::AgentRun)],
+    runs: &[Run],
     panels: &[String],
     terminals: &[PanelId],
 ) -> Result<Vec<u64>, RpcError> {
     let mut targets = Vec::with_capacity(panels.len());
     for panel in panels {
-        let terminal = if let Some((terminal, _)) =
-            runs.iter().find(|(_, run)| run.panel_id.as_str() == panel)
+        let terminal = if let Some((terminal, ..)) = runs
+            .iter()
+            .find(|(_, run, _)| run.panel_id.as_str() == panel)
         {
             *terminal
         } else {
             let mut matches = runs
                 .iter()
-                .filter(|(_, run)| run.panel_id.as_str().starts_with(panel));
-            let Some((terminal, _)) = matches.next() else {
+                .filter(|(_, run, _)| run.panel_id.as_str().starts_with(panel));
+            let Some((terminal, ..)) = matches.next() else {
                 let mut named = terminals
                     .iter()
                     .filter(|terminal| terminal.as_str().starts_with(panel));

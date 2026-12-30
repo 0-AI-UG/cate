@@ -247,10 +247,9 @@ pub use computer_agents::ComputerConfig;
 mod terminal_sessions;
 #[cfg(unix)]
 pub use terminal_sessions::{
-    AgentLaunch, AgentLaunchProfile, CodexApproval, LoginCaptureFailure, LoginCaptureOutcome,
-    LoginCaptureRequest, LoginCaptureSummary, MAX_TERMINAL_SESSIONS, TerminalSessionError,
-    TerminalSessionId, TerminalSessionInfo, TerminalSessionState, TerminalSessions,
-    read_codex_approval,
+    AgentLaunch, AgentLaunchProfile, LoginCaptureFailure, LoginCaptureOutcome, LoginCaptureRequest,
+    LoginCaptureSummary, MAX_TERMINAL_SESSIONS, TerminalSessionError, TerminalSessionId,
+    TerminalSessionInfo, TerminalSessionState, TerminalSessions,
 };
 
 #[cfg(unix)]

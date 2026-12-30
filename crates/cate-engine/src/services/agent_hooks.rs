@@ -1,62 +1,95 @@
-use cate_foundation::{ConfinedFileWriter, FileContentVersion, FileReplacementState};
+//! Cate's own code inside the agent CLIs. It lies in the workspace's data,
+//! never in a project, and a terminal's environment brings each CLI to it: a
+//! variable the CLI reads, or a launcher under the CLI's own name first on the
+//! PATH. There it reports to [`endpoint`] and waits for what Cate wants of the
+//! agent ([`links`]).
+
+#[path = "agent_hooks/endpoint.rs"]
+pub(crate) mod endpoint;
+#[path = "agent_hooks/leftover.rs"]
+mod leftover;
+#[path = "agent_hooks/links.rs"]
+pub(crate) mod links;
+
 use cate_model::AgentProvider;
-use serde_json::{Map, Value, json};
-use std::{io, path::Path};
-#[path = "agent_hook_dedicated.rs"]
-mod dedicated;
+pub(crate) use leftover::clean as clean_checkout;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ffi::{OsStr, OsString},
+    fs, io,
+    os::unix::{ffi::OsStrExt, fs::PermissionsExt},
+    path::{Path, PathBuf},
+    sync::{Mutex, PoisonError},
+};
 
-const MAX_SETTINGS_BYTES: usize = 1024 * 1024;
+/// Where Cate's code is, below a workspace's private data. A running CLI reads
+/// its files there, so they stay.
+const DIRECTORY: &str = "agents/hooks";
 
-struct HookSettings {
-    path: &'static str,
-    events: &'static [&'static str],
+const ENDPOINT: &str = "CATE_HOOK_ENDPOINT";
+const TOKEN: &str = "CATE_HOOK_TOKEN";
+const TERMINAL: &str = "CATE_TERMINAL_ID";
+/// The `cate` that runs what a launcher starts.
+const CLI: &str = "CATE_HOOK_CLI";
+const OPENCODE_CONFIG: &str = "OPENCODE_CONFIG_CONTENT";
+const OPENCODE_PLUGIN: &str = "cate-hook-opencode/cate-hook.js";
+
+/// PATH of a terminal that was given none.
+const SYSTEM_PATH: &str = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
+
+type Environment = BTreeMap<OsString, OsString>;
+
+/// What brings a CLI to its folder.
+enum Via {
+    Launcher,
+    /// A list of folders.
+    Folders(&'static str),
+    /// OpenCode's configuration, which it reads beside the person's files.
+    OpenCodeConfig,
 }
 
-fn settings(provider: AgentProvider) -> io::Result<HookSettings> {
-    let (path, events): (_, &[_]) = match provider {
-        AgentProvider::ClaudeCode => (
-            ".claude/settings.local.json",
-            &[
-                "SessionStart",
-                "UserPromptSubmit",
-                "PermissionRequest",
-                "Notification",
-                "PreToolUse",
-                "PostToolUse",
-                "PostToolUseFailure",
-                "PermissionDenied",
-                "Stop",
-                "StopFailure",
-                "Interrupt",
-                "PreCompact",
-                "PostCompact",
-                "SessionEnd",
-                "SubagentStart",
-                "SubagentStop",
+struct Code {
+    folder: &'static str,
+    via: Via,
+    files: &'static [(&'static str, &'static str)],
+}
+
+const fn code(provider: AgentProvider) -> Code {
+    match provider {
+        AgentProvider::ClaudeCode => Code {
+            folder: "cate-hook-claude",
+            via: Via::Folders("CLAUDE_CODE_PLUGIN_DIRS"),
+            files: &[
+                (
+                    ".claude-plugin/plugin.json",
+                    "{\n  \"name\": \"cate\",\n  \"version\": \"1.0.0\",\n  \"description\": \"Connects Claude Code to Cate.\"\n}\n",
+                ),
+                (
+                    "hooks/hooks.json",
+                    "{\n  \"modules\": [\n    \"./register.ts\"\n  ]\n}\n",
+                ),
+                ("hooks/register.ts", include_str!("agent_hooks/claude.ts")),
             ],
-        ),
-        AgentProvider::Codex => (
-            ".codex/hooks.json",
-            &[
-                "SessionStart",
-                "UserPromptSubmit",
-                "PermissionRequest",
-                "PreToolUse",
-                "PostToolUse",
-                "PreCompact",
-                "PostCompact",
-                "Stop",
-                "Interrupt",
+        },
+        AgentProvider::Codex => Code {
+            folder: "cate-hook-codex",
+            via: Via::Launcher,
+            files: &[("codex", include_str!("agent_hooks/codex.sh"))],
+        },
+        AgentProvider::OpenCode => Code {
+            folder: "cate-hook-opencode",
+            via: Via::OpenCodeConfig,
+            files: &[("cate-hook.js", include_str!("agent_hooks/opencode.js"))],
+        },
+        AgentProvider::Pi => Code {
+            folder: "cate-hook-pi",
+            via: Via::Launcher,
+            files: &[
+                ("pi", include_str!("agent_hooks/pi.sh")),
+                ("cate-hook.ts", include_str!("agent_hooks/pi.ts")),
             ],
-        ),
-        _ => {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "workspace hooks are unavailable for this provider",
-            ));
-        }
-    };
-    Ok(HookSettings { path, events })
+        },
+    }
 }
 
 /// The agent's own folder in a checkout: it is in use there.
@@ -69,440 +102,250 @@ pub(crate) const fn folder(provider: AgentProvider) -> &'static str {
     }
 }
 
-fn invalid() -> io::Error {
-    io::Error::new(
-        io::ErrorKind::InvalidData,
-        "invalid workspace hook settings",
-    )
+/// What a terminal's environment brings to Cate's code.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(crate) struct Reach {
+    pub agents: BTreeSet<AgentProvider>,
+    /// The folders of the launchers, which stay first on the PATH.
+    pub launchers: Vec<PathBuf>,
 }
 
-/// The main checkout of the linked Git worktree whose top folder is `folder`:
-/// its `.git` file points at `.git/worktrees/<name>`, whose `commondir` leads
-/// to the main checkout's `.git`. Codex reads the hooks there.
-pub(crate) fn main_checkout(folder: &Path) -> Option<std::path::PathBuf> {
-    let pointer = std::fs::read_to_string(folder.join(".git")).ok()?;
-    let git = folder.join(pointer.lines().next()?.strip_prefix("gitdir:")?.trim());
-    let common = std::fs::read_to_string(git.join("commondir")).ok()?;
-    let common = git.join(common.trim()).canonicalize().ok()?;
-    let main = (common.file_name()? == ".git").then(|| common.parent())??;
-    Some(main.to_path_buf())
+pub(crate) struct AgentHooks {
+    directory: PathBuf,
+    key: [u8; 32],
+    /// Where the endpoint listens, once a terminal needed it.
+    url: Mutex<Option<String>>,
+    pub links: links::Links,
 }
 
-pub(crate) fn configure(
-    root: &Path,
-    provider: AgentProvider,
-    bridge: Option<&Path>,
-) -> io::Result<bool> {
-    configure_in(root, None, provider, bridge)
-}
-
-pub(crate) fn configure_matching(
-    root: &Path,
-    identity: (u64, u64),
-    provider: AgentProvider,
-    bridge: Option<&Path>,
-) -> io::Result<bool> {
-    configure_in(root, Some(identity), provider, bridge)
-}
-
-fn configure_in(
-    root: &Path,
-    expected_identity: Option<(u64, u64)>,
-    provider: AgentProvider,
-    bridge: Option<&Path>,
-) -> io::Result<bool> {
-    let bridge = bridge.map(bridge_path).transpose()?;
-    let writer = match expected_identity {
-        Some(identity) => ConfinedFileWriter::open_matching(root, identity),
-        None => ConfinedFileWriter::open(root),
-    }?;
-    let settings = if matches!(provider, AgentProvider::OpenCode | AgentProvider::Pi) {
-        None
-    } else {
-        Some(settings(provider)?)
-    };
-    let changed = match &settings {
-        None => dedicated::configure(&writer, provider, bridge)?,
-        Some(settings) => configure_shared(&writer, settings, provider, bridge)?,
-    };
-    // Ours stays out of the project's Git status.
-    if bridge.is_some() {
-        exclude(
-            root,
-            settings.map_or_else(|| dedicated::path(provider), |settings| settings.path),
-        );
+impl AgentHooks {
+    pub(crate) fn new(data: &Path) -> io::Result<Self> {
+        let mut key = [0; 32];
+        cate_foundation::fill_random(&mut key)?;
+        Ok(Self {
+            directory: data.join(DIRECTORY),
+            key,
+            url: Mutex::new(None),
+            links: links::Links::default(),
+        })
     }
-    Ok(changed)
+
+    fn url(&self) -> std::sync::MutexGuard<'_, Option<String>> {
+        self.url.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The token a terminal's posts must carry. A process can report for its
+    /// own terminal alone.
+    fn token(&self, terminal: u64) -> String {
+        cate_foundation::hmac_sha256(&self.key, terminal.to_string().as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    }
+
+    fn accepts(&self, terminal: u64, token: &str) -> bool {
+        let mut tag = [0; 32];
+        if token.len() != 64 || !token.is_ascii() {
+            return false;
+        }
+        for (byte, digits) in tag.iter_mut().zip(token.as_bytes().chunks_exact(2)) {
+            let Some(read) = std::str::from_utf8(digits)
+                .ok()
+                .and_then(|digits| u8::from_str_radix(digits, 16).ok())
+            else {
+                return false;
+            };
+            *byte = read;
+        }
+        cate_foundation::verify_hmac_sha256(&self.key, terminal.to_string().as_bytes(), &tag)
+    }
+
+    /// Writes what changed only: a running CLI loads a file anew when it is
+    /// written.
+    fn write_files(&self) -> io::Result<()> {
+        for provider in AgentProvider::ALL {
+            let Code { folder, via, files } = code(provider);
+            for (name, text) in files {
+                let file = self.directory.join(folder).join(name);
+                if fs::read(&file).ok().as_deref() != Some(text.as_bytes()) {
+                    fs::create_dir_all(file.parent().expect("a file in its folder"))?;
+                    let next = file.with_extension("next");
+                    fs::write(&next, text)?;
+                    fs::rename(next, &file)?;
+                }
+                if matches!(via, Via::Launcher) {
+                    fs::set_permissions(&file, fs::Permissions::from_mode(0o755))?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The environment of a terminal, with what brings the agents that are
+    /// `on` to Cate's code. Without the endpoint it reaches none.
+    pub(crate) fn plant(
+        &self,
+        terminal: u64,
+        cli: Option<&Path>,
+        on: impl Fn(AgentProvider) -> bool,
+        environment: &mut Environment,
+    ) -> Reach {
+        without_inherited(environment);
+        let mut reach = Reach::default();
+        let Some(url) = self.url().clone() else {
+            return reach;
+        };
+        environment.insert(ENDPOINT.into(), url.into());
+        environment.insert(TOKEN.into(), self.token(terminal).into());
+        environment.insert(TERMINAL.into(), terminal.to_string().into());
+        if let Some(cli) = cli {
+            environment.insert(CLI.into(), cli.into());
+        }
+        for provider in AgentProvider::ALL.into_iter().filter(|agent| on(*agent)) {
+            let Code { folder, via, .. } = code(provider);
+            let folder = self.directory.join(folder);
+            match via {
+                // Codex's launcher runs a command of the CLI's.
+                Via::Launcher if provider == AgentProvider::Codex && cli.is_none() => continue,
+                Via::Launcher => reach.launchers.push(folder),
+                Via::Folders(name) => {
+                    let mut value = environment.remove(OsStr::new(name)).unwrap_or_default();
+                    if !value.is_empty() {
+                        value.push(":");
+                    }
+                    value.push(folder);
+                    environment.insert(name.into(), value);
+                }
+                Via::OpenCodeConfig => {
+                    let Some(value) = self.opencode_config(environment) else {
+                        continue;
+                    };
+                    environment.insert(OPENCODE_CONFIG.into(), value.into());
+                }
+            }
+            reach.agents.insert(provider);
+        }
+        reach
+    }
+
+    /// The person's configuration with Cate's plugin; none when it does not
+    /// parse and so cannot be kept.
+    fn opencode_config(&self, environment: &Environment) -> Option<String> {
+        let mut config = match environment.get(OsStr::new(OPENCODE_CONFIG)) {
+            Some(value) => opencode_config(value.to_str()?)?,
+            None => serde_json::Map::new(),
+        };
+        let plugin = file_url(&self.directory.join(OPENCODE_PLUGIN));
+        let plugins = config
+            .entry("plugin")
+            .or_insert_with(|| serde_json::json!([]));
+        plugins.as_array_mut()?.push(plugin.into());
+        serde_json::to_string(&config).ok()
+    }
+
+    /// The launcher that runs `provider`, when that is how Cate reaches it.
+    pub(crate) fn launcher(&self, provider: AgentProvider) -> Option<PathBuf> {
+        let Code { folder, via, files } = code(provider);
+        matches!(via, Via::Launcher).then(|| self.directory.join(folder).join(files[0].0))
+    }
 }
 
-fn configure_shared(
-    writer: &ConfinedFileWriter,
-    settings: &HookSettings,
-    provider: AgentProvider,
-    bridge: Option<&str>,
-) -> io::Result<bool> {
-    let marker = format!("CATE_HOOK_PROVIDER={} ", provider.as_str());
-    let command = bridge.map(|path| shell_command(&marker, path));
-    let path = Path::new(settings.path);
-    let existing = read_settings(writer, path)?;
-    if existing.is_none() && command.is_none() {
-        return Ok(false);
+fn file_url(path: &Path) -> String {
+    let mut url = "file://".to_owned();
+    for &byte in path.as_os_str().as_bytes() {
+        match byte {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => {
+                url.push(byte as char);
+            }
+            _ => url.push_str(&format!("%{byte:02X}")),
+        }
     }
-    let original: Map<String, Value> = match &existing {
-        Some(bytes) => serde_json::from_slice(bytes).map_err(|_| invalid())?,
-        None => Map::new(),
-    };
-    let mut document = original.clone();
-    edit(
-        &mut document,
-        settings,
-        provider,
-        &marker,
-        command.as_deref(),
-    )?;
-    if document == original {
-        return Ok(false);
-    }
-    let bytes = json_bytes(&document)?;
-    publish(writer, path, existing.as_deref(), &bytes)?;
-    Ok(true)
+    url
 }
 
-/// Names `file` of the checkout `folder` in its repository's
-/// `info/exclude`, which every linked worktree shares. Best effort.
-fn exclude(folder: &Path, file: &str) {
-    let Some(repository) = folder
-        .ancestors()
-        .find(|folder| folder.join(".git").exists())
-    else {
+/// `folders` first on the environment's PATH.
+pub(crate) fn put_first(folders: &[PathBuf], environment: &mut Environment) {
+    if folders.is_empty() {
         return;
+    }
+    let mut path = OsString::new();
+    for folder in folders {
+        path.push(folder);
+        path.push(":");
+    }
+    match environment.get(OsStr::new("PATH")) {
+        Some(before) if !before.is_empty() => path.push(before),
+        _ => path.push(SYSTEM_PATH),
+    }
+    environment.insert("PATH".into(), path);
+}
+
+/// The configuration without Cate's plugin.
+fn opencode_config(value: &str) -> Option<serde_json::Map<String, serde_json::Value>> {
+    let mut config = match value {
+        "" => serde_json::Map::new(),
+        value => serde_json::from_str::<serde_json::Map<_, _>>(value).ok()?,
     };
-    let mut git = repository.join(".git");
-    if git.is_file() {
-        let Some(linked) = std::fs::read_to_string(&git).ok().and_then(|text| {
-            Some(
-                text.lines()
-                    .next()?
-                    .strip_prefix("gitdir:")?
-                    .trim()
-                    .to_owned(),
-            )
-        }) else {
+    match config.get_mut("plugin") {
+        Some(serde_json::Value::Array(plugins)) => {
+            let own = format!("/{OPENCODE_PLUGIN}");
+            plugins.retain(|plugin| !plugin.as_str().is_some_and(|one| one.ends_with(&own)));
+            if plugins.is_empty() {
+                config.remove("plugin");
+            }
+        }
+        Some(_) => {
+            config.remove("plugin");
+        }
+        None => {}
+    }
+    Some(config)
+}
+
+/// Takes out what a terminal of Cate's gave this process: an app started in one
+/// inherits it, and it is never valid for a child of its own.
+pub(crate) fn without_inherited(environment: &mut Environment) {
+    for name in [ENDPOINT, TOKEN, TERMINAL, CLI] {
+        environment.remove(OsStr::new(name));
+    }
+    let mut strip = |name: &str, folder: &str| {
+        let Some(value) = environment.get(OsStr::new(name)).and_then(|v| v.to_str()) else {
             return;
         };
-        git = repository.join(linked);
-    }
-    if let Ok(common) = std::fs::read_to_string(git.join("commondir")) {
-        git = git.join(common.trim());
-    }
-    let Some(relative) = folder
-        .strip_prefix(repository)
-        .ok()
-        .and_then(|relative| relative.join(file).to_str().map(str::to_owned))
-    else {
-        return;
+        let own = |one: &&str| Path::new(one).file_name() != Some(OsStr::new(folder));
+        if !value.contains(folder) {
+            return;
+        }
+        let left = value.split(':').filter(own).collect::<Vec<_>>().join(":");
+        if left.is_empty() {
+            environment.remove(OsStr::new(name));
+        } else {
+            environment.insert(name.into(), left.into());
+        }
     };
-    let line = format!("/{relative}");
-    let path = git.join("info/exclude");
-    let mut text = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
-        Err(_) => return,
-    };
-    if text.lines().any(|existing| existing == line) {
-        return;
+    let mut config = false;
+    for provider in AgentProvider::ALL {
+        let Code { folder, via, .. } = code(provider);
+        match via {
+            Via::Launcher => strip("PATH", folder),
+            Via::Folders(name) => strip(name, folder),
+            Via::OpenCodeConfig => config = true,
+        }
     }
-    if !text.is_empty() && !text.ends_with('\n') {
-        text.push('\n');
-    }
-    text.push_str(&line);
-    text.push('\n');
-    if std::fs::create_dir_all(git.join("info")).is_ok() {
-        let _ = std::fs::write(path, text);
-    }
-}
-
-fn bridge_path(path: &Path) -> io::Result<&str> {
-    path.to_str()
-        .filter(|p| !p.contains(['\0', '\n', '\r']))
-        .filter(|_| crate::terminal_shell::absolute(path))
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid hook bridge path"))
-}
-
-fn shell_command(marker: &str, path: &str) -> String {
-    format!("{marker}'{}' agent-hook", path.replace('\'', "'\\''"))
-}
-
-fn read_settings(writer: &ConfinedFileWriter, path: &Path) -> io::Result<Option<Vec<u8>>> {
-    match writer.read_unaliased(path, MAX_SETTINGS_BYTES) {
-        Ok(bytes) => Ok(Some(bytes)),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error),
-    }
-}
-
-fn json_bytes(value: &impl serde::Serialize) -> io::Result<Vec<u8>> {
-    let mut bytes = serde_json::to_vec_pretty(value).map_err(io::Error::other)?;
-    bytes.push(b'\n');
-    Ok(bytes)
-}
-
-fn publish(
-    writer: &ConfinedFileWriter,
-    path: &Path,
-    existing: Option<&[u8]>,
-    bytes: &[u8],
-) -> io::Result<()> {
-    if bytes.len() > MAX_SETTINGS_BYTES {
-        return Err(invalid());
-    }
-    let replacement = FileContentVersion::of(bytes);
-    let plan = if let Some(existing) = existing {
-        writer.prepare(path, FileContentVersion::of(existing), replacement)?
-    } else {
-        writer.ensure_directories(path.parent().expect("provider settings has a parent"))?;
-        writer.prepare_recreate(path, FileContentVersion::of(&[]), replacement)?
-    };
-    writer.stage(&plan, bytes)?;
-    if !matches!(
-        writer.publish(&plan)?,
-        FileReplacementState::Published { .. }
-    ) {
-        return Err(io::Error::new(
-            io::ErrorKind::Interrupted,
-            "hook settings changed during publication",
-        ));
-    }
-    writer.cleanup(&plan, true)
-}
-
-fn edit(
-    document: &mut Map<String, Value>,
-    settings: &HookSettings,
-    provider: AgentProvider,
-    marker: &str,
-    command: Option<&str>,
-) -> io::Result<()> {
-    if command.is_none() && !document.contains_key("hooks") {
-        return Ok(());
-    }
-    // An empty array names no hooks; legacy replaced it with the event map.
-    if document
-        .get("hooks")
-        .and_then(Value::as_array)
-        .is_some_and(Vec::is_empty)
+    let name = OsStr::new(OPENCODE_CONFIG);
+    if config
+        && let Some(value) = environment.get(name).and_then(|value| value.to_str())
+        && value.contains(OPENCODE_PLUGIN)
+        && let Some(left) = opencode_config(value)
     {
-        document.insert("hooks".into(), json!({}));
-    }
-    let hooks = document
-        .entry("hooks")
-        .or_insert_with(|| json!({}))
-        .as_object_mut()
-        .ok_or_else(invalid)?;
-    let owned = |entry: &Value| {
-        entry["command"]
-            .as_str()
-            .is_some_and(|command| command.starts_with(marker) && command.ends_with("' agent-hook"))
-    };
-    for event in settings.events {
-        if command.is_none() && !hooks.contains_key(*event) {
-            continue;
-        }
-        let entries = hooks
-            .entry(*event)
-            .or_insert_with(|| json!([]))
-            .as_array_mut()
-            .ok_or_else(invalid)?;
-        let before = entries.len();
-        entries.retain_mut(|group| {
-            let only_hooks = group.as_object().is_some_and(|group| group.len() == 1);
-            let Some(commands) = group.get_mut("hooks").and_then(Value::as_array_mut) else {
-                return true;
-            };
-            let count = commands.len();
-            commands.retain(|entry| !owned(entry));
-            !(only_hooks && count > 0 && commands.is_empty())
-        });
-        if let Some(command) = command {
-            let entry = match provider {
-                AgentProvider::Codex => {
-                    json!({"type":"command","command":command,"timeout":if *event == "Interrupt" { 3 } else { 60 }})
-                }
-                AgentProvider::ClaudeCode => json!({"type":"command","command":command}),
-                AgentProvider::OpenCode | AgentProvider::Pi => {
-                    unreachable!("extension provider")
-                }
-            };
-            entries.push(json!({"hooks":[entry]}));
-        } else if before > 0 && entries.is_empty() {
-            hooks.remove(*event);
-        }
-    }
-    Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use cate_test_support::TestRun;
-    use std::{
-        fs,
-        os::unix::fs::{MetadataExt, symlink},
-    };
-
-    #[test]
-    fn hooks_refuse_a_replaced_checkout_even_when_the_path_is_canonical() {
-        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
-        let root = fixture.root().canonicalize().unwrap().join("checkout");
-        fs::create_dir(&root).unwrap();
-        let metadata = fs::symlink_metadata(&root).unwrap();
-        let expected = (metadata.dev(), metadata.ino());
-        let original = root.with_file_name("original-checkout");
-        fs::rename(&root, &original).unwrap();
-        fs::create_dir(&root).unwrap();
-        assert_eq!(
-            configure_matching(
-                &root,
-                expected,
-                AgentProvider::Codex,
-                Some(Path::new("/fixture/cate"))
-            )
-            .unwrap_err()
-            .kind(),
-            io::ErrorKind::PermissionDenied,
-        );
-        for directory in [root, original] {
-            assert!(!directory.join(".codex").exists());
-        }
-    }
-
-    #[test]
-    fn shared_hooks_can_be_relocated_and_removed_without_overwriting_user_entries() {
-        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
-        for (provider, path, event, existing) in [
-            (
-                AgentProvider::Codex,
-                ".codex/hooks.json",
-                "Stop",
-                json!({"hooks":{
-                    "Stop":[{"hooks":[{"type":"command","command":"local task"}]}],
-                    "Other":[{"hooks":[{"command":"untouched"}]}]
-                }}),
-            ),
-            (
-                AgentProvider::ClaudeCode,
-                ".claude/settings.local.json",
-                "Stop",
-                json!({"permissions":{"allow":["Read"]},"hooks":{
-                    "Stop":[{"matcher":"custom","hooks":[{"type":"command","command":"local task"}]}],
-                    "Other":[{"hooks":[{"command":"untouched"}]}]
-                }}),
-            ),
-        ] {
-            let root = &fs::canonicalize(fixture.root()).unwrap();
-            let path = root.join(path);
-            fs::create_dir(path.parent().unwrap()).unwrap();
-            fs::write(&path, serde_json::to_vec(&existing).unwrap()).unwrap();
-            let first = Path::new("/Applications/Cate Preview.app/cate");
-            assert!(configure(root, provider, Some(first)).unwrap());
-            let installed = fs::read(&path).unwrap();
-            assert!(!configure(root, provider, Some(first)).unwrap());
-            assert_eq!(fs::read(&path).unwrap(), installed);
-            assert!(
-                configure(
-                    root,
-                    provider,
-                    Some(Path::new("/Applications/Cate.app/cate"))
-                )
-                .unwrap()
-            );
-            let relocated: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-            let entries = relocated["hooks"][event].as_array().unwrap();
-            assert_eq!(entries.len(), 2);
-            assert_eq!(entries[0], existing["hooks"][event][0]);
-            assert!(configure(root, provider, None).unwrap());
-            assert_eq!(
-                serde_json::from_slice::<Value>(&fs::read(&path).unwrap()).unwrap(),
-                existing
-            );
-            assert!(!configure(root, provider, None).unwrap());
-            assert!(path.parent().unwrap().read_dir().unwrap().count() == 1);
-        }
-    }
-
-    #[test]
-    fn malformed_settings_and_aliases_are_left_intact() {
-        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
-        let root = &fs::canonicalize(fixture.root()).unwrap();
-        let other = root.join("other");
-        fs::create_dir(&other).unwrap();
-        let bridge = Path::new("/Applications/Cate.app/cate");
-        symlink("other", root.join(".codex")).unwrap();
-        assert!(configure(root, AgentProvider::Codex, Some(bridge)).is_err());
-        assert!(!other.join("hooks.json").exists());
-        fs::remove_file(root.join(".codex")).unwrap();
-        fs::create_dir(root.join(".codex")).unwrap();
-        let path = root.join(".codex/hooks.json");
-        let invalid = br#"{"hooks":["not an event map"]}"#;
-        fs::write(&path, invalid).unwrap();
-        assert!(configure(root, AgentProvider::Codex, Some(bridge)).is_err());
-        assert_eq!(fs::read(&path).unwrap(), invalid);
-    }
-
-    #[test]
-    fn dedicated_layouts_update_and_remove_only_cate_files() {
-        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
-        let root = fs::canonicalize(fixture.root()).unwrap();
-        for (provider, name, marker) in [
-            (
-                AgentProvider::OpenCode,
-                ".opencode/plugin/cate-hook.js",
-                "permission.replied",
-            ),
-            (
-                AgentProvider::Pi,
-                ".pi/extensions/cate-hook.ts",
-                "agent_settled",
-            ),
-        ] {
-            let path = root.join(name);
-            assert!(!configure(&root, provider, None).unwrap());
-            let first = Path::new("/Applications/Cate Preview.app/cate");
-            assert!(configure(&root, provider, Some(first)).unwrap());
-            let installed = fs::read_to_string(&path).unwrap();
-            assert!(installed.contains(marker));
-            assert!(installed.contains(first.to_str().unwrap()));
-            assert!(!configure(&root, provider, Some(first)).unwrap());
-            let neighbor = path.with_file_name("user-hook");
-            fs::write(&neighbor, b"user hook").unwrap();
-            assert!(
-                configure(
-                    &root,
-                    provider,
-                    Some(Path::new("/Applications/Cate.app/cate"))
-                )
-                .unwrap()
-            );
-            assert!(configure(&root, provider, None).unwrap());
-            assert!(!path.exists());
-            assert_eq!(fs::read(&neighbor).unwrap(), b"user hook");
-            assert_eq!(path.parent().unwrap().read_dir().unwrap().count(), 1);
-            fs::write(&path, b"user-managed").unwrap();
-            assert!(configure(&root, provider, Some(first)).is_err());
-            assert!(configure(&root, provider, None).is_err());
-            assert_eq!(fs::read(&path).unwrap(), b"user-managed");
+        if left.is_empty() {
+            environment.remove(name);
+        } else if let Ok(left) = serde_json::to_string(&left) {
+            environment.insert(name.into(), left.into());
         }
     }
 }
 
 #[cfg(test)]
-#[path = "agent_hooks/legacy_contract_tests.rs"]
-mod legacy_contract_tests;
-
-#[cfg(test)]
-#[path = "agent_hooks/phase2_agent_hooks_contract.rs"]
-mod phase2_agent_hooks;
-
-#[cfg(test)]
-#[path = "agent_hooks/phase2_hook_lifecycle_matrix.rs"]
-mod phase2_hook_lifecycle_matrix;
+#[path = "agent_hooks/tests.rs"]
+mod tests;

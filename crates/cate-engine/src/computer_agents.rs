@@ -309,7 +309,7 @@ impl ComputerAgentsOwner {
             // Too much for a process: the shell's own environment stays.
             let _ = shell.merge_login(captured.as_ref().clone());
         }
-        agent_discovery::discover(shell.environment(), None)
+        agent_discovery::discover(shell.environment())
     }
 
     pub(crate) fn set_profiles(&self, profiles: BTreeMap<AgentProvider, AgentLaunchProfile>) {

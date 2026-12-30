@@ -2,7 +2,7 @@
 //! connected to its panel, read when the prompt goes. The model decides what
 //! of it is new and how much fits.
 
-use super::{AgentEntry, Entry, HookPeer, Inner, State, TrustHandle, agent_entry};
+use super::{AgentEntry, Entry, HookSource, Inner, State, TrustHandle, hook_entry};
 use crate::{DocumentHandle, TextBuffers, repository::worktrees::editor::write_draft};
 use cate_model::{
     BROWSER_NEW_TAB_URL, BrowserPanelState, Document, FilePath, PanelId, PanelKind,
@@ -222,8 +222,7 @@ impl TrustHandle {
     /// when something went.
     pub(super) async fn consume_relation_context(
         &self,
-        digest: [u8; 32],
-        peer: HookPeer,
+        source: HookSource,
         request: Request,
         document: &DocumentHandle,
     ) -> Option<String> {
@@ -250,7 +249,7 @@ impl TrustHandle {
         // next prompt to send the same again.
         let _ = self
             .caller_work(move |inner, state| {
-                let agent = agent_entry(inner, state, digest, peer).ok();
+                let agent = hook_entry(inner, state, source).ok();
                 let Some(agent) = agent.and_then(|entry| entry.agent.as_mut()) else {
                     return;
                 };

@@ -14,8 +14,6 @@ use tokio::{
     time::timeout,
 };
 
-#[path = "approval.rs"]
-mod approval;
 #[path = "auth_cli.rs"]
 mod auth_cli;
 #[path = "authenticated.rs"]

@@ -122,6 +122,33 @@ fn patched(patch: &str) -> Vec<(String, Vec<String>)> {
         .collect()
 }
 
+/// The files Codex's server says it edits: a new or deleted file's text, else a
+/// diff.
+pub(super) fn reported(input: &Value) -> Option<Vec<(String, Vec<String>)>> {
+    let changes = input["changes"].as_array()?.iter();
+    Some(
+        changes
+            .filter_map(|change| {
+                let moved = change["kind"]["move_path"].as_str();
+                let path = moved.or_else(|| change["path"].as_str())?.trim().to_owned();
+                let lines = lines_of(change["diff"].as_str().unwrap_or_default());
+                let mark = match change["kind"]["type"].as_str() {
+                    Some("add") => '+',
+                    Some("delete") => '-',
+                    _ => {
+                        let first = lines.iter().position(|line| line.starts_with("@@"));
+                        return Some((path, hunk_lines(lines[first.unwrap_or(0)..].iter())));
+                    }
+                };
+                Some((
+                    path,
+                    lines.iter().map(|line| format!("{mark}{line}")).collect(),
+                ))
+            })
+            .collect(),
+    )
+}
+
 /// The lines of one file, as the CLI reports or asks for them.
 fn file_lines(input: &Value, result: &Value) -> Option<Vec<String>> {
     if let Some(hunks) = (result["structuredPatch"].as_array()).filter(|hunks| !hunks.is_empty()) {
@@ -189,6 +216,7 @@ pub(super) fn call_edits(
     let input = parsed.as_ref().unwrap_or(input);
     let files = match patch_text(input) {
         Some(patch) => patched(patch),
+        None if input["changes"].is_array() => reported(input).unwrap_or_default(),
         None => ["file_path", "filePath", "path"]
             .into_iter()
             .find_map(|field| input[field].as_str())

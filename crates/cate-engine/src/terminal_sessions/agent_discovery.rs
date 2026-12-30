@@ -12,29 +12,16 @@ use std::{
 /// Bounds the PATH walk; longer PATH values are truncated, not rejected.
 const MAX_PATH_ENTRIES: usize = 64;
 
+#[derive(Default)]
 pub(crate) struct Discovery {
-    hook_bridge: Option<PathBuf>,
     pub found: BTreeMap<AgentProvider, AgentLaunchProfile>,
 }
 
 impl Discovery {
-    pub fn new(hook_bridge: Option<PathBuf>) -> Self {
-        Self {
-            hook_bridge,
-            found: BTreeMap::new(),
-        }
-    }
-
-    pub fn hook_bridge(&self) -> Option<PathBuf> {
-        self.hook_bridge.clone().filter(|bridge| executable(bridge))
-    }
-
     /// Re-resolve every provider against the shell environment. Without a
     /// shell nothing is launchable, so nothing is found.
     pub fn refresh(&mut self, environment: Option<&BTreeMap<String, String>>) {
-        self.found = environment
-            .map(|environment| discover(environment, self.hook_bridge.as_deref()))
-            .unwrap_or_default();
+        self.found = environment.map(discover).unwrap_or_default();
     }
 }
 
@@ -64,9 +51,7 @@ pub(crate) fn find(environment: &BTreeMap<String, String>, name: &str) -> Option
 
 pub(crate) fn discover(
     environment: &BTreeMap<String, String>,
-    hook_bridge: Option<&Path>,
 ) -> BTreeMap<AgentProvider, AgentLaunchProfile> {
-    let hook_bridge = hook_bridge.filter(|bridge| executable(bridge));
     AgentProvider::ALL
         .into_iter()
         .filter_map(|provider| {
@@ -77,7 +62,6 @@ pub(crate) fn discover(
                 AgentLaunchProfile {
                     executable: found,
                     environment: environment.clone(),
-                    hook_bridge: hook_bridge.map(Path::to_path_buf),
                 },
             ))
         })
@@ -108,8 +92,6 @@ mod tests {
         script(&second.join("claude"), 0o755);
         // A directory with the provider's name is not a CLI.
         std::fs::create_dir(first.join("pi")).unwrap();
-        let bridge = root.root().join("cate");
-        script(&bridge, 0o755);
         let environment = BTreeMap::from([
             (
                 "PATH".to_owned(),
@@ -118,7 +100,7 @@ mod tests {
             ("HOME".to_owned(), root.root().display().to_string()),
         ]);
 
-        let mut discovery = Discovery::new(Some(bridge.clone()));
+        let mut discovery = Discovery::default();
         discovery.refresh(Some(&environment));
 
         assert_eq!(
@@ -128,16 +110,10 @@ mod tests {
         let codex = &discovery.found[&AgentProvider::Codex];
         assert_eq!(codex.executable, first.join("codex"));
         assert_eq!(codex.environment, environment);
-        assert_eq!(codex.hook_bridge.as_deref(), Some(bridge.as_path()));
         assert_eq!(
             discovery.found[&AgentProvider::ClaudeCode].executable,
             second.join("claude")
         );
-
-        // A missing bridge leaves hooks to the saved Auto/Off policy.
-        let mut unbridged = Discovery::new(Some(root.root().join("missing-cate")));
-        unbridged.refresh(Some(&environment));
-        assert!(unbridged.found.values().all(|p| p.hook_bridge.is_none()));
 
         discovery.refresh(None);
         assert!(discovery.found.is_empty());

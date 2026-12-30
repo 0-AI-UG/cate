@@ -1,4 +1,4 @@
-use super::{HookPeer, Inner, State, TrustError, TrustHandle};
+use super::{HookSource, Inner, State, TrustError, TrustHandle};
 use crate::runtime_rpc::{Freeze, Quiet};
 use crate::terminal_screen::vt::{VtChunk, VtTap};
 use crate::terminal_screen::{
@@ -10,7 +10,7 @@ use cate_model::{AgentProvider, PanelId};
 use cate_protocol::{runtime_rpc::WorkKind, trust_rpc::TrustHealth};
 use std::time::Instant;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     ffi::OsString,
     fs, io,
     os::unix::{ffi::OsStrExt, fs::MetadataExt, process::CommandExt},
@@ -31,22 +31,23 @@ mod closed_agents;
 mod connected_editors;
 mod context;
 mod conversation;
+mod declared;
 mod directories;
 pub(crate) use closed_agents::{KEPT as KEPT_AGENT, ReturnedAgent};
 pub(crate) use conversation::ConversationFeeds;
 mod interrupt;
-mod killed;
 mod links;
 pub(crate) use links::working_directory as process_directory;
 mod moves;
 mod nested;
 pub(crate) use moves::MovingAgent;
-mod outside_agents;
 mod programs;
 mod prompts;
+mod reports;
 mod resume;
 mod shell_directories;
 mod terminal_read;
+mod typed_agents;
 pub(crate) use caller::CallerScope;
 use caller::Credential;
 pub(crate) use capture::{
@@ -228,7 +229,6 @@ struct NativeStart {
     capture: Option<CaptureOptions>,
     kind: ProcessKind,
     prompt: Option<String>,
-    hook_bridge: Option<PathBuf>,
 }
 struct TerminalCheckout {
     id: cate_model::WorktreeId,
@@ -333,7 +333,6 @@ pub(crate) enum TerminalProcessLaunch {
         provider: cate_model::AgentProvider,
         /// Queued for the agent, which gets it once it is at its prompt.
         prompt: Option<String>,
-        hook_bridge: Option<PathBuf>,
     },
 }
 type ScreenLifetime = Arc<Mutex<watch::Receiver<bool>>>;
@@ -344,21 +343,29 @@ struct ShellStart {
     binding: Option<resume::Binding>,
 }
 
-/// Put `cate` on the PATH of a terminal. Without it the terminal still opens.
+/// Puts `cate` and the launchers of the agent CLIs first on the PATH of a
+/// terminal. Without them the terminal still opens.
 fn launch_with_cli(
     inner: &Inner,
     panel: &PanelId,
     kind: &ProcessKind,
     token: &cate_protocol::CallerToken,
+    launchers: &[PathBuf],
     spec: &mut crate::TrustedProcessSpec,
 ) -> Option<cli_launcher::Launcher> {
-    let cli = inner.cli.get().filter(|cli| cli.is_file())?;
+    let cli = (inner.settings.cli_policy().enabled)
+        .then(|| inner.cli())
+        .flatten();
+    if cli.is_none() && launchers.is_empty() {
+        return None;
+    }
     let launched = cli_launcher::Launcher::write(
         inner._endpoint.paths().directory(),
         panel.as_str(),
         cli,
         inner._endpoint.caller_socket().as_os_str(),
         token.as_str(),
+        launchers,
     )
     .and_then(|launcher| {
         let mut with = spec.clone();
@@ -377,6 +384,28 @@ fn launch_with_cli(
         .ok()
 }
 
+/// Has the launcher of `provider` run the CLI `spec` names: it looks for it on
+/// the PATH, behind Cate's own folders.
+fn run_launcher(inner: &Inner, provider: AgentProvider, spec: &mut TrustedProcessSpec) {
+    let Some(launcher) = inner.agent_hooks.launcher(provider) else {
+        return;
+    };
+    let found = spec
+        .environment
+        .get(std::ffi::OsStr::new("PATH"))
+        .and_then(|path| {
+            std::env::split_paths(path)
+                .map(|folder| folder.join(provider.definition().executable))
+                .find(|file| file.is_file())
+        });
+    let program = std::mem::replace(&mut spec.program, launcher);
+    if found.as_deref() != Some(&program)
+        && let Some(folder) = program.parent()
+    {
+        crate::agent_hooks::put_first(&[folder.to_owned()], &mut spec.environment);
+    }
+}
+
 struct Entry {
     /// An agent reports for this terminal, started by Cate or typed into it.
     reported: Arc<AtomicBool>,
@@ -386,9 +415,11 @@ struct Entry {
     child: Option<Child>,
     kind: ProcessKind,
     agent: Option<AgentEntry>,
+    /// The agents that are connected to Cate in this terminal.
+    reach: BTreeSet<AgentProvider>,
     pty: Option<NativePty>,
     checkout: Option<fs::File>,
-    /// The checkout it started in, where Cate installs hooks.
+    /// The checkout it started in.
     launch_root: PathBuf,
     /// A document shell panel's launch root and its saved directory.
     directory: Option<directories::LaunchDirectory>,
@@ -411,10 +442,13 @@ struct AgentEntry {
     boot: boot::Boot,
     /// Could take a prompt when its clients were last told.
     receivable: (bool, Option<cate_protocol::agent_rpc::AgentHooksIssue>),
-    confirm_interrupt: Option<interrupt::Confirmation>,
+    /// An interrupt on its way to the CLI.
+    abort: Option<interrupt::Abort>,
     /// Since when it works, for an interrupt to wait until the CLI runs the
     /// turn.
     running_since: Option<Instant>,
+    /// Since when it waits on the person without a break.
+    waits_since: std::cell::Cell<Option<Instant>>,
     transcript: Option<conversation::Transcript>,
     resume_binding: Option<resume::Binding>,
     /// The session the resume store names for this panel, and whether a hook
@@ -427,14 +461,9 @@ struct AgentEntry {
     progress: conversation::PiProgress,
     /// The agents it started that work on beside its prompt.
     workers: conversation::Workers,
-    killed: killed::Killed,
-    /// An answer is being typed into it for the person, and one of its keys
-    /// right now.
+    /// An answer is on its way to it for the person.
     answering: bool,
-    writing_answer: bool,
-    /// A Codex agent with Cate's hooks in its checkout: how to ask Codex
-    /// about its configuration.
-    codex_hooks: Option<Arc<crate::terminal_sessions::CodexHookProbe>>,
+    declared: declared::Declared,
     /// The checkouts its conversation moved between, until a prompt told it.
     moved: Option<(PathBuf, PathBuf)>,
     /// A CLI a person typed into the shell: the process group it runs in,
@@ -457,6 +486,47 @@ fn step_time() -> String {
 }
 
 impl AgentEntry {
+    /// One that just opened and has said nothing yet.
+    fn new(
+        session: cate_protocol::terminal_rpc::SessionId,
+        provider: AgentProvider,
+        connected: bool,
+    ) -> Self {
+        Self {
+            session,
+            activity: cate_model::AgentActivity::new(provider),
+            prompts: prompts::Queue::default(),
+            context: context::Memory::default(),
+            boot: boot::Boot::new(provider, connected),
+            receivable: (false, None),
+            abort: None,
+            running_since: None,
+            waits_since: Default::default(),
+            transcript: None,
+            resume_binding: None,
+            stamped: None,
+            stamp_due: false,
+            steps: Default::default(),
+            steps_since: step_time(),
+            progress: Default::default(),
+            workers: Default::default(),
+            answering: false,
+            declared: Default::default(),
+            moved: None,
+            typed: None,
+            folder_of: None,
+            files: Default::default(),
+            nested: Default::default(),
+        }
+    }
+
+    /// The key that closes the menu its terminal shows over an offer.
+    fn open_menu(&self) -> Option<&'static [u8]> {
+        self.activity
+            .offer()
+            .and(self.activity.provider().definition().leftover_menu)
+    }
+
     fn reporter<'a>(
         &'a self,
         provider: AgentProvider,
@@ -478,8 +548,34 @@ impl AgentEntry {
         self.boot.issue(&self.activity)
     }
 
-    /// Refuses a prompt that nothing could ever take. Hooks that are not
-    /// confirmed may still turn out to work, so that prompt waits.
+    /// Why it goes on only once a person acts.
+    fn blocked(&self) -> Option<String> {
+        if let Some(issue) = self.hooks_issue() {
+            return Some(format!("{}: {}", issue.code(), issue.hint()));
+        }
+        (self.status() == cate_model::AgentStatus::AwaitingApproval).then(|| {
+            let asks = self.activity.permission();
+            format!(
+                "agent-asks: {} (answer in Cate, or look with cate terminal read)",
+                asks.unwrap_or("it waits for an answer")
+            )
+        })
+    }
+
+    fn note_wait(&self) {
+        use cate_model::AgentStatus;
+        let waits = match self.status() {
+            AgentStatus::Idle => !self.works_beside(),
+            AgentStatus::AwaitingApproval => true,
+            _ => self.hooks_issue().is_some(),
+        };
+        let since = self.waits_since.get();
+        self.waits_since
+            .set(waits.then(|| since.unwrap_or_else(Instant::now)));
+    }
+
+    /// Refuses a prompt that nothing could ever take. An agent that is not
+    /// confirmed may still be, so that prompt waits.
     fn takes_prompts(&self) -> Result<(), cate_protocol::RpcError> {
         use cate_protocol::agent_rpc::AgentHooksIssue;
         match self.hooks_issue() {
@@ -561,8 +657,7 @@ impl AgentEntry {
         progress.insert(call.to_owned(), Arc::new(payload["details"].clone()));
     }
 
-    /// A hook's tool calls: its steps, and the commands whose end only the
-    /// CLI's record says.
+    /// The steps of a report's tool calls.
     fn note_hook_tools(
         &mut self,
         provider: AgentProvider,
@@ -571,9 +666,6 @@ impl AgentEntry {
         workspace: &Path,
     ) -> bool {
         let uses = cate_model::agent_tool_uses(provider, payload);
-        if let Some(transcript) = &mut self.transcript {
-            transcript.watch_calls(&uses, payload);
-        }
         self.note_tools(uses, at, &[workspace])
     }
 
@@ -743,9 +835,7 @@ impl Entry {
                 )));
             }
         }
-        let written = pty.write(bytes).map_err(TrustedProcessError::Io)?;
-        self.note_agent_input(&bytes[..written]);
-        Ok(written)
+        pty.write(bytes).map_err(TrustedProcessError::Io)
     }
     fn resize(&mut self, size: NativePtySize) -> Result<(), TrustedProcessError> {
         if let Some(screen) = &self.screen {
@@ -763,7 +853,7 @@ impl Entry {
         }
         Ok(())
     }
-    fn drive_agent_prompt(&mut self) {
+    fn drive_agent_prompt(&mut self, terminal: u64, links: &crate::agent_hooks::links::Links) {
         if self.child.is_none()
             || self
                 .credential
@@ -774,7 +864,19 @@ impl Entry {
             return;
         }
         let Some(agent) = &mut self.agent else { return };
-        let idle = agent.can_receive_prompt();
+        let idle = agent.can_receive_prompt()
+            || agent.prompts.goes_anyway(Instant::now()) && agent.activity.takes_typing();
+        let takes = agent.activity.provider().definition().takes_prompts;
+        let link = prompts::Link {
+            prompt: (agent.activity.session_id())
+                .filter(|_| takes)
+                .map(|session| prompts::To {
+                    links,
+                    terminal,
+                    session,
+                }),
+            menu: agent.open_menu(),
+        };
         match (&self.screen, &mut self.pty) {
             (Some(screen), Some(pty)) if screen.input_ready() => {
                 let (revision, bracketed) = screen.prompt_input_state();
@@ -783,6 +885,7 @@ impl Entry {
                     revision,
                     bracketed,
                     idle,
+                    link,
                 );
             }
             _ => agent.prompts.input_unavailable(idle),
@@ -798,7 +901,7 @@ impl Entry {
                 transcript.retire_caption();
             }
             agent.prompts = prompts::Queue::default();
-            agent.confirm_interrupt = None;
+            agent.abort = None;
         }
         if !self.finished
             && self.child.is_none()
@@ -931,7 +1034,7 @@ pub(super) struct Processes {
     entries: BTreeMap<TrustedProcessId, Entry>,
     programs: programs::ForegroundNames,
     shell_directories: shell_directories::ShellDirectories,
-    outside_agents: outside_agents::OutsideAgents,
+    typed_agents: typed_agents::TypedAgents,
     closed_agents: closed_agents::ClosedAgents,
 }
 
@@ -1006,14 +1109,6 @@ impl Entry {
             .ok_or(TrustedProcessError::Unknown)
     }
 
-    /// The agent whose hooks report for this terminal. One merely seen
-    /// running outside its checkout is none.
-    fn session_agent(&self) -> Option<&AgentEntry> {
-        self.agent
-            .as_ref()
-            .filter(|agent| matches!(self.kind, ProcessKind::Agent(_)) || agent.typed.is_some())
-    }
-
     /// The work this terminal runs: an agent in a turn, or a program other
     /// than the shell at its prompt.
     fn work(&self) -> Option<WorkKind> {
@@ -1031,7 +1126,7 @@ impl Entry {
                 .as_ref()
                 .is_some_and(|agent| {
                     agent.status() == cate_model::AgentStatus::Running
-                        || agent.confirm_interrupt.is_some()
+                        || agent.abort.is_some()
                         || agent.prompts.retains(agent.can_receive_prompt())
                         || agent.wants_interrupt()
                 })
@@ -1161,8 +1256,11 @@ impl Inner {
         let screen = stamp.screen()?;
         let next = state.processes.next.checked_add(1)?;
         let id = TrustedProcessId(next);
-        let mut activity = answers::new_activity(provider);
-        activity.process_exited();
+        let mut agent = AgentEntry::new(caller.session.clone(), provider, false);
+        agent.activity.process_exited();
+        agent.transcript = Some(transcript);
+        agent.resume_binding = Some(binding);
+        agent.stamped = Some(stamp.transcript.clone());
         let screen_open = caller.screen_open.map(|open| Arc::new(Mutex::new(open)));
         let stop = Arc::new(AtomicBool::new(false));
         let leased = Arc::new(AtomicBool::new(true));
@@ -1175,33 +1273,8 @@ impl Inner {
                 credential: None,
                 child: None,
                 kind: ProcessKind::Agent(provider),
-                agent: Some(AgentEntry {
-                    session: caller.session.clone(),
-                    activity,
-                    prompts: prompts::Queue::default(),
-                    context: context::Memory::default(),
-                    boot: boot::Boot::new(provider, false, None),
-                    receivable: (false, None),
-                    confirm_interrupt: None,
-                    running_since: None,
-                    transcript: Some(transcript),
-                    resume_binding: Some(binding),
-                    stamped: Some(stamp.transcript.clone()),
-                    stamp_due: false,
-                    steps: Default::default(),
-                    steps_since: step_time(),
-                    progress: Default::default(),
-                    workers: Default::default(),
-                    killed: Default::default(),
-                    answering: false,
-                    writing_answer: false,
-                    codex_hooks: None,
-                    moved: None,
-                    typed: None,
-                    folder_of: None,
-                    files: Default::default(),
-                    nested: Default::default(),
-                }),
+                agent: Some(agent),
+                reach: BTreeSet::new(),
                 pty: None,
                 launch_root: cwd.to_owned(),
                 checkout: checkout.map(|checkout| checkout.directory),
@@ -1248,6 +1321,9 @@ impl Inner {
         Ok(())
     }
     pub(super) fn process_activity_changed(&self, state: &State) {
+        for entry in state.processes.entries.values() {
+            entry.agent.iter().for_each(|agent| agent.note_wait());
+        }
         self.edit_captures.end(|source| {
             !state.processes.entries.values().any(|entry| {
                 !entry.finished
@@ -1547,29 +1623,34 @@ pub(crate) enum CallerTargetError {
     Conflict,
     Exhausted,
 }
+/// The workspace may still run processes, and the ones that ended are gone.
+fn verify_processes(inner: &Inner, state: &mut State) -> Result<(), TrustedProcessError> {
+    let current = inner.verify(state).map_err(TrustedProcessError::Trust)?;
+    if !current.trusted || !current.decided || current.health != TrustHealth::Ready {
+        return Err(TrustedProcessError::Untrusted);
+    }
+    inner.verify_process_root(state)?;
+    let reaped = state.processes.reap(inner._endpoint.paths().directory());
+    inner.process_activity_changed(state);
+    reaped.map_err(|_| {
+        inner.block();
+        TrustedProcessError::Trust(TrustError::Work)
+    })
+}
+
 fn authorize_caller<'a>(
     inner: &Inner,
     state: &'a mut State,
     digest: [u8; 32],
     command: Option<Option<cate_protocol::external_api::ApiCommand>>,
 ) -> Result<&'a mut Credential, TrustedProcessError> {
-    let current = inner.verify(state).map_err(TrustedProcessError::Trust)?;
-    if !current.trusted || !current.decided || current.health != TrustHealth::Ready {
-        return Err(TrustedProcessError::Untrusted);
-    }
-    inner.verify_process_root(state)?;
     if let Some(command) = command {
         let policy = inner.settings.cli_policy();
         if !policy.enabled || command.is_some_and(|command| !policy.allows(command.opt_in)) {
             return Err(TrustedProcessError::Untrusted);
         }
     }
-    let reaped = state.processes.reap(inner._endpoint.paths().directory());
-    inner.process_activity_changed(state);
-    reaped.map_err(|_| {
-        inner.block();
-        TrustedProcessError::Trust(TrustError::Work)
-    })?;
+    verify_processes(inner, state)?;
     state
         .processes
         .entries
@@ -1589,242 +1670,52 @@ fn authorize_caller<'a>(
         .ok_or(TrustedProcessError::Unknown)
 }
 
-/// The parent session of a sub-agent's hook payload. Claude Code and Codex
-/// mark a sub-agent with `agent_id`.
-/// What an agent reports of work beside its own turn: the parts of an
-/// OpenCode session it started, and a running Pi call's progress.
-fn works_beside(
-    provider: AgentProvider,
-    payload: &serde_json::Value,
-    active: Option<&str>,
-) -> bool {
-    let Some(active) = active else {
-        return false;
-    };
-    match provider {
-        AgentProvider::OpenCode => {
-            payload["type"] == "message.part.updated"
-                && payload["parentSessionID"] == active
-                && payload["sessionID"].as_str().is_some_and(|id| id != active)
-        }
-        AgentProvider::Pi => {
-            payload["type"] == "tool_execution_update" && payload["sessionId"] == active
-        }
-        _ => false,
-    }
-}
-
-fn child_agent_session(provider: AgentProvider, payload: &serde_json::Value) -> Option<&str> {
-    match provider {
-        AgentProvider::ClaudeCode | AgentProvider::Codex
-            if payload["agent_id"]
-                .as_str()
-                .is_some_and(|id| !id.is_empty()) =>
-        {
-            payload["session_id"].as_str()
-        }
-        _ => None,
-    }
-}
-
-fn agent_entry<'a>(
+/// The live terminal a report of Cate's code in an agent CLI is about. The
+/// endpoint proved that it comes from there.
+fn hook_entry<'a>(
     inner: &Inner,
     state: &'a mut State,
-    digest: [u8; 32],
-    peer: HookPeer,
+    source: HookSource,
 ) -> Result<&'a mut Entry, TrustedProcessError> {
     if !inner.process_admission.load(Ordering::Acquire) {
         return Err(TrustedProcessError::Closing);
     }
-    authorize_caller(inner, state, digest, None)?;
-    let entry = state
+    verify_processes(inner, state)?;
+    state
         .processes
         .entries
-        .values_mut()
-        .find(|entry| {
-            entry.agent.is_some()
+        .get_mut(&TrustedProcessId(source.terminal))
+        .filter(|entry| {
+            entry.child.is_some()
+                && entry.status.exit.is_none()
+                && !entry.stop.load(Ordering::Acquire)
                 && entry
                     .credential
                     .as_ref()
-                    .is_some_and(|credential| credential.digest == digest)
+                    .is_some_and(|credential| credential.session().is_some())
         })
-        .ok_or(TrustedProcessError::Unknown)?;
-    let child = entry.child.as_ref().ok_or(TrustedProcessError::Unknown)?;
-    let owner = rustix::process::Pid::from_child(child);
-    let provider = entry.provider()?;
-    if !peer.belongs_to(owner, provider) {
+        .ok_or(TrustedProcessError::Unknown)
+}
+
+/// The same with the agent `provider` that runs there. The first report of a
+/// CLI a person typed into a shell opens it.
+fn hook_agent<'a>(
+    inner: &Inner,
+    state: &'a mut State,
+    source: HookSource,
+    provider: AgentProvider,
+) -> Result<&'a mut Entry, TrustedProcessError> {
+    let entry = hook_entry(inner, state, source)?;
+    if entry.reach.contains(&provider) {
+        inner.open_typed_agent(entry, provider);
+    }
+    // A CLI the agent runs as a tool is not the agent.
+    if entry.provider()? != provider {
         return Err(TrustedProcessError::Unknown);
     }
     Ok(entry)
 }
 
-/// The first hook of a CLI a person typed into a shell: from then on it is an
-/// agent like any other, until it leaves the foreground.
-fn open_typed_agent(
-    inner: &Inner,
-    state: &mut State,
-    digest: [u8; 32],
-    peer: HookPeer,
-    provider: AgentProvider,
-) -> Result<(), TrustedProcessError> {
-    if !inner.process_admission.load(Ordering::Acquire) || !inner.settings.hooks_on(provider) {
-        return Ok(());
-    }
-    authorize_caller(inner, state, digest, None)?;
-    let Some(entry) = state.processes.entries.values_mut().find(|entry| {
-        matches!(entry.kind, ProcessKind::Shell)
-            && entry
-                .credential
-                .as_ref()
-                .is_some_and(|credential| credential.digest == digest)
-    }) else {
-        return Ok(());
-    };
-    let group = entry.foreground_group();
-    let (Some(group), Some(child)) = (group, entry.child.as_ref()) else {
-        return Ok(());
-    };
-    if entry
-        .agent
-        .as_ref()
-        .is_some_and(|agent| agent.typed == Some(group))
-        || !peer.belongs_to(rustix::process::Pid::from_child(child), provider)
-    {
-        return Ok(());
-    }
-    let Some(session) = entry.credential.as_ref().and_then(Credential::session) else {
-        return Ok(());
-    };
-    let route = prompts::FileRoute::of(provider, true);
-    let takes_files = route != prompts::FileRoute::None;
-    let shell = entry.shell.as_deref();
-    let transcript = shell.and_then(|shell| {
-        conversation::Transcript::configured(provider, &shell.launch, &entry.launch_root)
-    });
-    let resume_binding = shell.and_then(|shell| shell.binding.clone());
-    // Codex's approval mode is read from its configuration, which takes the
-    // CLI to ask.
-    let codex = (provider == AgentProvider::Codex)
-        .then(|| {
-            inner
-                .agent_clis
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .codex
-                .clone()
-        })
-        .flatten();
-    let codex_hooks = codex.zip(shell).map(|(program, shell)| {
-        let mut launch = shell.launch.clone();
-        launch.program = program;
-        Arc::new(codex_hook_probe(&launch, &entry.launch_root))
-    });
-    entry.agent = Some(AgentEntry {
-        session,
-        activity: answers::new_activity(provider),
-        prompts: prompts::Queue::new(
-            inner.agent_changes.clone(),
-            takes_files.then_some(entry.launch_root.as_path()),
-            route,
-        ),
-        context: context::Memory::default(),
-        boot: boot::Boot::new(provider, true, None),
-        receivable: (false, None),
-        confirm_interrupt: None,
-        running_since: None,
-        transcript,
-        resume_binding,
-        stamped: None,
-        stamp_due: false,
-        steps: Default::default(),
-        steps_since: step_time(),
-        progress: Default::default(),
-        workers: Default::default(),
-        killed: Default::default(),
-        answering: false,
-        writing_answer: false,
-        codex_hooks,
-        moved: None,
-        typed: Some(group),
-        folder_of: None,
-        files: Default::default(),
-        nested: Default::default(),
-    });
-    entry.reported.store(true, Ordering::Release);
-    inner.edit_captures.agent_started(&entry.launch_root);
-    inner.agent_changes.send_replace(());
-    Ok(())
-}
-
-/// Writes Cate's hooks for the agent into its checkout, and returns whether
-/// they are there.
-fn prepare_agent(
-    settings: &crate::workspace::SettingsView,
-    provider: cate_model::AgentProvider,
-    bridge: Option<&std::path::Path>,
-    spec: &mut TrustedProcessSpec,
-    root: &Path,
-    identity: (u64, u64),
-    workspace: &Path,
-) -> Result<bool, TrustedProcessError> {
-    use cate_model::AgentProvider;
-    if !settings.hooks_on(provider) {
-        spec.environment
-            .remove(std::ffi::OsStr::new("CATE_AGENT_PROVIDER"));
-        match crate::agent_hooks::configure_matching(root, identity, provider, None) {
-            Ok(_) => return Ok(false),
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Ok(false),
-            Err(error) => return Err(TrustedProcessError::Io(error)),
-        }
-    }
-    spec.environment
-        .insert("CATE_AGENT_PROVIDER".into(), provider.as_str().into());
-    if provider == AgentProvider::Codex {
-        spec.environment
-            .entry("CODEX_EXEC_SERVER_URL".into())
-            .or_default();
-    }
-    if !spec.valid() {
-        return Err(TrustedProcessError::InvalidCommand);
-    }
-    if let Some(bridge) = bridge {
-        crate::agent_hooks::configure_matching(root, identity, provider, Some(bridge))
-            .map_err(TrustedProcessError::Io)?;
-        // In a linked worktree Codex reads the main checkout's. Only inside
-        // the workspace, which is all the person trusted.
-        if provider == AgentProvider::Codex
-            && let Some(main) = crate::agent_hooks::main_checkout(root)
-            && main.starts_with(workspace)
-        {
-            crate::agent_hooks::configure(&main, provider, Some(bridge))
-                .map_err(TrustedProcessError::Io)?;
-        }
-    }
-    Ok(bridge.is_some())
-}
-/// The agent's CLI and launch environment without Cate's own terminal
-/// variables (its socket and caller credential), for `hooks/list`.
-fn codex_hook_probe(
-    spec: &TrustedProcessSpec,
-    cwd: &Path,
-) -> crate::terminal_sessions::CodexHookProbe {
-    let environment = spec
-        .environment
-        .iter()
-        .filter_map(|(name, value)| Some((name.to_str()?, value.to_str()?)))
-        .filter(|(name, _)| !name.starts_with("CATE_"))
-        .map(|(name, value)| (name.to_owned(), value.to_owned()))
-        .collect();
-    crate::terminal_sessions::CodexHookProbe {
-        profile: crate::AgentLaunchProfile {
-            executable: spec.program.clone(),
-            environment,
-            hook_bridge: None,
-        },
-        cwd: cwd.to_owned(),
-        approvals: Default::default(),
-    }
-}
 impl TrustHandle {
     pub(crate) async fn caller_terminal_stop(
         &self,
@@ -2003,60 +1894,53 @@ impl TrustHandle {
     ) -> Result<cate_protocol::terminal_rpc::SessionId, TrustedProcessError> {
         self.caller_identity(token, Some(command)).await
     }
-    pub(crate) async fn authorize_agent_caller(
-        &self,
-        token: &cate_protocol::CallerToken,
-        peer: HookPeer,
-    ) -> Result<(), TrustedProcessError> {
-        let digest = caller::digest(token);
-        self.caller_work(move |inner, state| {
-            agent_entry(inner, state, digest, peer)?;
-            Ok(())
-        })
-        .await
-        .map_err(TrustedProcessError::Trust)?
+    /// Has Cate's code ready for the agents of a terminal that starts now.
+    async fn open_agent_hooks(&self) {
+        if let Some(document) = self.inner.document.get() {
+            self.inner.agent_hooks.open(self, document).await;
+        }
     }
 
+    /// The document whose panels an agent's prompt context is read from.
+    pub(crate) fn connect_agents(&self, document: crate::DocumentHandle) {
+        let _ = self.inner.document.set(document);
+    }
+
+    /// Whether the agent that comes for commands is the terminal's own, and
+    /// none that runs inside it.
+    pub(crate) async fn agent_says_hello(
+        &self,
+        source: HookSource,
+        provider: AgentProvider,
+    ) -> bool {
+        self.process_work(move |inner, state| {
+            let entry = hook_entry(inner, state, source)?;
+            if entry.agent.is_none() {
+                inner.open_typed_agent(entry, provider);
+            }
+            let Some(agent) = &mut entry.agent else {
+                // Not seen in the foreground yet.
+                return Ok::<_, TrustedProcessError>(true);
+            };
+            let child = entry.child.as_ref().ok_or(TrustedProcessError::Unknown)?;
+            let owner = rustix::process::Pid::from_child(child);
+            Ok(agent.activity.provider() == provider
+                && !agent
+                    .nested
+                    .is_inside(source.pid, owner, provider, None, false))
+        })
+        .await
+        .is_ok_and(|own| own.unwrap_or(false))
+    }
+
+    /// Takes what an agent reports.
     pub(crate) async fn observe_agent_hook(
         &self,
-        token: &cate_protocol::CallerToken,
-        peer: HookPeer,
-        reported: Option<AgentProvider>,
+        source: HookSource,
+        provider: AgentProvider,
         payload: serde_json::Value,
         document: &crate::DocumentHandle,
-    ) -> Result<cate_protocol::external_api::AgentHookReply, TrustedProcessError> {
-        let digest = caller::digest(token);
-        if let Some(provider) = reported {
-            self.process_work_with_capacity(true, move |inner, state| {
-                open_typed_agent(inner, state, digest, peer, provider)
-            })
-            .await
-            .map_err(TrustedProcessError::Trust)??;
-        }
-        // Whether a Codex permission check waits for a person comes from its
-        // resolved config, read outside the worker (legacy `approvalConfig`).
-        let approvals = if cate_model::normalize_agent_hook(AgentProvider::Codex, &payload)
-            .is_some_and(|event| event.kind == cate_model::AgentHookKind::PermissionCheck)
-        {
-            let probe = self
-                .process_work_with_capacity(true, move |inner, state| {
-                    let entry = agent_entry(inner, state, digest, peer)?;
-                    Ok::<_, TrustedProcessError>(
-                        entry
-                            .agent
-                            .as_ref()
-                            .and_then(|agent| agent.codex_hooks.clone()),
-                    )
-                })
-                .await
-                .map_err(TrustedProcessError::Trust)??;
-            match probe {
-                Some(probe) => crate::terminal_sessions::codex_approval_mode(&probe).await,
-                None => cate_model::AgentApprovalMode::Unknown,
-            }
-        } else {
-            cate_model::AgentApprovalMode::Unknown
-        };
+    ) -> Result<(), TrustedProcessError> {
         let opens_span = super::agent_edits::opens_span(&payload);
         let panels = if opens_span {
             document.snapshot().await.ok()
@@ -2064,333 +1948,75 @@ impl TrustHandle {
             None
         };
         // An agent reports a moment once, so it waits for a busy worker.
-        let (mut reply, relation_panel, root, introduce, moved) = self
-            .process_work_with_capacity(true, move |inner, state| {
-                let mut relation_panel = None;
-                let mut introduce = false;
-                let mut moved = None;
-                let entry = agent_entry(inner, state, digest, peer)?;
+        let root = self
+            .process_work(move |inner, state| {
+                let entry = hook_agent(inner, state, source, provider)?;
                 let root = entry.launch_root.clone();
-                let provider = entry.provider()?;
-                let mut reply = cate_protocol::external_api::AgentHookReply::default();
-                // A CLI the agent runs as a tool is not the agent.
-                if reported.is_some_and(|reported| reported != provider) {
-                    return Ok((reply, None, root, false, None));
-                }
-                if provider == AgentProvider::OpenCode && payload["type"] == "cate.prompt.submit" {
-                    let agent = entry.agent.as_mut().expect("agent launch owns activity");
-                    if let Some(session) = payload["sessionID"].as_str()
-                        && agent.activity.session_id() == Some(session)
-                        && let Some(prompt) = payload["prompt"].as_str()
-                        && cate_protocol::agent_rpc::valid_prompt_text(prompt)
-                    {
-                        relation_panel = Some(context::Request::of(agent));
-                        introduce = !agent.prompts.introduced;
-                        moved = agent.moved.take();
-                        if agent.can_receive_prompt() {
-                            reply.prompt_context =
-                                agent.prompts.confirm_opencode_attachment(prompt);
-                        }
-                        inner.process_activity_changed(state);
-                    }
-                    return Ok::<_, TrustedProcessError>((
-                        reply,
-                        relation_panel,
-                        root,
-                        introduce,
-                        moved,
-                    ));
-                }
-                // An agent run inside this one: what it edits counts, the
-                // rest is about an agent of its own.
-                if let Some(child) = entry.child.as_ref() {
-                    let owner = rustix::process::Pid::from_child(child);
-                    let session = payload["session_id"]
-                        .as_str()
-                        .or_else(|| payload["sessionId"].as_str())
-                        .or_else(|| payload["sessionID"].as_str());
-                    let starts = cate_model::normalize_agent_hook(provider, &payload)
-                        .is_some_and(|event| event.kind == cate_model::AgentHookKind::SessionStart);
-                    let agent = entry.agent.as_mut().expect("agent launch owns activity");
-                    if agent
-                        .nested
-                        .is_inside(peer, owner, provider, session, starts)
-                    {
-                        inner.edit_captures.observe(
-                            &agent.reporter(provider, &entry.launch_root),
-                            None,
-                            &payload,
-                            panels.as_deref(),
-                        );
-                        return Ok((reply, relation_panel, root, introduce, moved));
-                    }
-                }
-                let beside = entry.agent.as_ref().is_some_and(|agent| {
-                    works_beside(provider, &payload, agent.activity.session_id())
-                });
-                if beside && let Some(agent) = &mut entry.agent {
-                    // A sub-agent's calls, or a running call's progress, are
-                    // chat steps and ask for a look at the checkout, without
-                    // changing activity or letting a tool event select a
-                    // session.
-                    if provider == AgentProvider::Pi {
-                        agent.note_progress(&payload);
-                        inner.agent_changes.send_replace(());
-                    }
-                    if agent.note_hook_tools(
-                        provider,
-                        &payload,
-                        &step_time(),
-                        inner._endpoint.paths().workspace(),
-                    ) {
-                        inner.agent_changes.send_replace(());
-                    }
-                    inner.edit_captures.observe(
-                        &agent.reporter(provider, &entry.launch_root),
-                        None,
-                        &payload,
-                        panels.as_deref(),
-                    );
-                } else if let Some(event) = cate_model::normalize_agent_hook(provider, &payload)
-                    .filter(|event| event.subagent.is_none())
-                {
-                    let agent = entry.agent.as_mut().expect("agent launch owns activity");
-                    let projected_opencode = provider == AgentProvider::OpenCode
-                        && payload["type"] == "session.v2.activity";
-                    if projected_opencode && agent.activity.session_id() != event.session_id {
-                        return Ok((reply, relation_panel, root, introduce, moved));
-                    }
-                    // The first hook of a CLI that reports none until its
-                    // first prompt may be that prompt's turn start.
-                    let was_idle = agent.activity.can_receive_prompt()
-                        || agent.activity.status() == cate_model::AgentStatus::Unknown;
-                    let was_in_turn = agent.activity.in_turn();
-                    agent.activity.set_now(answers::now_ms());
-                    let before = (
-                        agent.activity.work(&[]),
-                        agent.activity.background_commands(),
-                        agent.activity.ask_state(),
-                    );
-                    let now = step_time();
-                    let mut event = event;
-                    event.at = &now;
-                    let Some(reset) = agent.activity.observe_hook(event, approvals) else {
-                        return Ok((reply, relation_panel, root, introduce, moved));
-                    };
-                    agent.note_running();
-                    if event.kind == cate_model::AgentHookKind::SessionStart
-                        && !agent.activity.in_turn()
-                    {
-                        agent.boot.session_reported(Instant::now());
-                    } else {
-                        agent.boot.hook_reported();
-                    }
-                    // What only says what the turn does names no transcript.
-                    if event.kind != cate_model::AgentHookKind::Activity {
-                        agent.note_folder(
-                            agent.activity.session_id().map(str::to_owned).as_deref(),
-                            &payload,
-                            &root,
-                        );
-                        if let Some(transcript) = &mut agent.transcript
-                            && transcript.observe(
-                                event.kind,
-                                agent.activity.session_id(),
-                                reset,
-                                &payload,
-                            )
-                        {
-                            inner.agent_changes.send_replace(());
-                        }
-                        agent.stamp_due = true;
-                    }
-                    if let Some(transcript) = &mut agent.transcript {
-                        use cate_model::AgentHookKind as Hook;
-                        if matches!(event.kind, Hook::SessionStart | Hook::SessionEnd) {
-                            transcript.stop_queued_watch();
-                        }
-                        // A tool or a question says itself that the next turn
-                        // runs.
-                        let goes_on = !was_in_turn
-                            && transcript.watches_queued()
-                            && match event.kind {
-                                Hook::TurnResume => event.tool.is_some_and(|tool| !tool.done),
-                                kind => {
-                                    matches!(kind, Hook::PermissionCheck | Hook::PermissionWait)
-                                }
-                            };
-                        let starts = event.kind == Hook::TurnStart;
-                        if (goes_on || starts || event.compacting == Some(true))
-                            && agent.activity.in_turn()
-                        {
-                            let queued =
-                                goes_on || was_in_turn && (starts || transcript.watches_queued());
-                            transcript.watch_interrupt(event.turn_id, queued);
-                        }
-                    }
-                    if reset {
-                        agent.context.reset();
-                        agent.prompts.introduced = false;
-                        agent.steps.clear();
-                        agent.progress = Default::default();
-                        conversation::lock_files(&agent.files).reset();
-                        agent.steps_since = step_time();
-                    }
-                    let stepped = agent.note_hook_tools(
-                        provider,
-                        &payload,
-                        &now,
-                        inner._endpoint.paths().workspace(),
-                    );
-                    let settled = agent.settle_steps();
-                    let after = (
-                        agent.activity.work(&[]),
-                        agent.activity.background_commands(),
-                        agent.activity.ask_state(),
-                    );
-                    if stepped || settled || after != before {
-                        inner.agent_changes.send_replace(());
-                    }
-                    if reset || !agent.activity.in_turn() {
-                        agent.confirm_interrupt = None;
-                    }
-                    if reset && provider == AgentProvider::OpenCode {
-                        agent.prompts.forget_admission();
-                    }
-                    let pi_submit = provider == AgentProvider::Pi
-                        && payload["type"] == "before_agent_start"
-                        && payload["messageType"] == "user"
-                        && payload["prompt"].is_string();
-                    if (was_idle || pi_submit)
-                        && !event.automatic
-                        && event.compacting != Some(true)
-                        && (provider != AgentProvider::Pi || pi_submit)
-                        && event.kind == cate_model::AgentHookKind::TurnStart
-                        && agent.activity.is_running()
-                    {
-                        let submitted = (pi_submit
-                            || (matches!(
-                                provider,
-                                AgentProvider::Codex | AgentProvider::ClaudeCode
-                            ) && payload["hook_event_name"] == "UserPromptSubmit"))
-                            .then(|| payload["prompt"].as_str())
-                            .flatten();
-                        reply.prompt_context = agent.prompts.started_turn(provider, submitted);
-                        if let Some((text, files)) = agent.prompts.take_sent() {
-                            conversation::lock_files(&agent.files).sent(text, files);
-                        }
-                    }
-                    // Every prompt's turn start takes the relation context
-                    // (legacy `encodedPromptContext`); OpenCode asks through
-                    // its own submit report.
-                    if event.kind == cate_model::AgentHookKind::TurnStart
-                        && !event.automatic
-                        && provider != AgentProvider::OpenCode
-                        && (provider != AgentProvider::Pi || pi_submit)
-                    {
-                        relation_panel = Some(context::Request::of(agent));
-                        introduce = !agent.prompts.introduced;
-                        moved = agent.moved.take();
-                    }
-                    let agent = entry.agent.as_ref().expect("agent launch owns activity");
-                    inner.edit_captures.observe(
-                        &agent.reporter(provider, &entry.launch_root),
-                        Some(&event),
-                        &payload,
-                        panels.as_deref(),
-                    );
-                    inner.process_activity_changed(state);
-                } else if let Some(session) = child_agent_session(provider, &payload)
-                    && let Some(agent) = &mut entry.agent
-                    && agent.activity.session_id() == Some(session)
-                {
-                    // A sub-agent's hooks say nothing about the parent's turn,
-                    // only that it asks the person, and its tool calls are
-                    // that conversation's.
-                    let now = step_time();
-                    agent.activity.set_now(answers::now_ms());
-                    let before = (agent.activity.status(), agent.activity.ask_state());
-                    if let Some(mut event) = cate_model::normalize_agent_hook(provider, &payload) {
-                        event.at = &now;
-                        agent.activity.observe_hook(event, approvals);
-                    }
-                    let mut stepped = agent.note_hook_tools(
-                        provider,
-                        &payload,
-                        &now,
-                        inner._endpoint.paths().workspace(),
-                    );
-                    if payload["hook_event_name"] == "SubagentStop"
-                        && let Some(id) = payload["agent_id"].as_str()
-                    {
-                        stepped |= agent.steps.settle_subagent(id, &now);
-                    }
-                    let after = (agent.activity.status(), agent.activity.ask_state());
-                    if stepped || after != before {
-                        inner.agent_changes.send_replace(());
-                    }
-                    inner.edit_captures.observe(
-                        &agent.reporter(provider, &entry.launch_root),
-                        None,
-                        &payload,
-                        panels.as_deref(),
-                    );
-                    inner.process_activity_changed(state);
-                }
-                Ok((reply, relation_panel, root, introduce, moved))
+                entry.observe_hook(inner, source, provider, &payload, panels.as_deref())?;
+                inner.agent_changes.send_replace(());
+                inner.process_activity_changed(state);
+                Ok::<_, TrustedProcessError>(root)
             })
             .await
             .map_err(TrustedProcessError::Trust)??;
         if opens_span {
             self.inner.edit_captures.watched(&root).await;
         }
-        let introduction = match introduce {
-            true => self.introduce_skills(digest, peer, root).await,
-            false => None,
-        };
-        if let Some(panel) = relation_panel {
-            // Compiled at the last moment, so relation edits made right
-            // before the submit are honored (legacy `promptContext.consume`).
-            let relations = self
-                .consume_relation_context(digest, peer, panel, document)
-                .await;
-            reply.prompt_context = match (relations, reply.prompt_context.take()) {
-                (Some(relations), Some(attachments)) => {
-                    Some(format!("{relations}\n\n{attachments}"))
+        Ok(())
+    }
+
+    /// What goes to the agent with the prompt it is about to take.
+    pub(crate) async fn agent_prompt_context(
+        &self,
+        source: HookSource,
+        provider: AgentProvider,
+        session: Option<String>,
+        document: &crate::DocumentHandle,
+    ) -> Option<String> {
+        let (request, files, moved, introduce) = self
+            .process_work(move |inner, state| {
+                let entry = hook_agent(inner, state, source, provider)?;
+                let root = entry.launch_root.clone();
+                let agent = entry.agent.as_mut().expect("looked up with its agent");
+                if session.is_some_and(|session| agent.nested.has(&session)) {
+                    return Err(TrustedProcessError::Unknown);
                 }
-                (relations, attachments) => relations.or(attachments),
-            };
-        }
-        if let Some(skills) = introduction {
-            reply.prompt_context = Some(match reply.prompt_context.take() {
-                Some(context) => format!("{context}\n\n{skills}"),
-                None => skills,
-            });
-        }
-        if let Some((from, to)) = moved {
-            let note = moves::note(&from, &to);
-            reply.prompt_context = Some(match reply.prompt_context.take() {
-                Some(context) => format!("{note}\n\n{context}"),
-                None => note,
-            });
-        }
-        Ok(reply)
+                Ok::<_, TrustedProcessError>((
+                    context::Request::of(agent),
+                    agent.prompts.take_file_context(),
+                    agent.moved.take(),
+                    (!agent.prompts.introduced).then_some(root),
+                ))
+            })
+            .await
+            .ok()?
+            .ok()?;
+        let skills = match introduce {
+            Some(root) => self.introduce_skills(source, root).await,
+            None => None,
+        };
+        // Compiled at the last moment, so relation edits made right before the
+        // submit are honored.
+        let relations = self
+            .consume_relation_context(source, request, document)
+            .await;
+        let moved = moved.map(|(from, to)| moves::note(&from, &to));
+        let context: Vec<_> = [moved, relations, files, skills]
+            .into_iter()
+            .flatten()
+            .collect();
+        (!context.is_empty()).then(|| context.join("\n\n"))
     }
 
     /// The skills every agent gets, for the first prompt of a conversation.
     /// Without its files the next prompt asks again.
-    async fn introduce_skills(
-        &self,
-        digest: [u8; 32],
-        peer: HookPeer,
-        folder: PathBuf,
-    ) -> Option<String> {
+    async fn introduce_skills(&self, source: HookSource, folder: PathBuf) -> Option<String> {
         let skills = self.inner.prompt_skills.get()?.upgrade()?;
         let block = skills.introduction(folder).await?;
         // A busy worker leaves the next prompt to say it again.
         let _ = self
-            .process_work_with_capacity(true, move |inner, state| {
-                if let Ok(entry) = agent_entry(inner, state, digest, peer)
+            .process_work(move |inner, state| {
+                if let Ok(entry) = hook_entry(inner, state, source)
                     && let Some(agent) = &mut entry.agent
                 {
                     agent.prompts.introduced = true;
@@ -2804,7 +2430,6 @@ impl TrustHandle {
                 capture: None,
                 kind: ProcessKind::Other,
                 prompt: None,
-                hook_bridge: None,
             },
             |result| result,
         )
@@ -2844,15 +2469,13 @@ impl TrustHandle {
         launch: TerminalProcessLaunch,
         complete: impl FnOnce(Result<TrustedProcess, TrustedProcessError>) -> T + Send + 'static,
     ) -> Result<T, TrustedProcessError> {
-        let (kind, prompt, hook_bridge) = match launch {
-            TerminalProcessLaunch::Other => (ProcessKind::Other, None, None),
-            TerminalProcessLaunch::Command => (ProcessKind::Command, None, None),
-            TerminalProcessLaunch::Shell => (ProcessKind::Shell, None, None),
-            TerminalProcessLaunch::Agent {
-                provider,
-                prompt,
-                hook_bridge,
-            } => (ProcessKind::Agent(provider), prompt, hook_bridge),
+        let (kind, prompt) = match launch {
+            TerminalProcessLaunch::Other => (ProcessKind::Other, None),
+            TerminalProcessLaunch::Command => (ProcessKind::Command, None),
+            TerminalProcessLaunch::Shell => (ProcessKind::Shell, None),
+            TerminalProcessLaunch::Agent { provider, prompt } => {
+                (ProcessKind::Agent(provider), prompt)
+            }
         };
         self.start_native_owned(
             spec,
@@ -2864,7 +2487,6 @@ impl TrustHandle {
                 capture: None,
                 kind,
                 prompt,
-                hook_bridge,
             },
             complete,
         )
@@ -2887,7 +2509,6 @@ impl TrustHandle {
                 capture: None,
                 kind: ProcessKind::Shell,
                 prompt: None,
-                hook_bridge: None,
             },
             complete,
         )
@@ -2899,7 +2520,6 @@ impl TrustHandle {
         source: cate_protocol::terminal_screen::Cursor,
         scope: TerminalLaunchScope,
         provider: AgentProvider,
-        hook_bridge: Option<PathBuf>,
         complete: impl FnOnce(Result<TrustedProcess, TrustedProcessError>) -> T + Send + 'static,
     ) -> Result<T, TrustedProcessError> {
         self.start_native_owned(
@@ -2912,7 +2532,6 @@ impl TrustHandle {
                 capture: None,
                 kind: ProcessKind::Agent(provider),
                 prompt: None,
-                hook_bridge,
             },
             complete,
         )
@@ -2938,7 +2557,6 @@ impl TrustHandle {
                 capture: Some(options),
                 kind: ProcessKind::Other,
                 prompt: None,
-                hook_bridge: None,
             },
             complete,
         )
@@ -2958,10 +2576,12 @@ impl TrustHandle {
             capture,
             kind,
             prompt,
-            hook_bridge,
         } = start;
         if !spec.valid() {
             return Err(TrustedProcessError::InvalidCommand);
+        }
+        if size.is_some() || continuation.is_some() {
+            self.open_agent_hooks().await;
         }
         self.process_work(move |inner, state| {
             let result = (|| {
@@ -3094,6 +2714,21 @@ impl TrustHandle {
                     .as_ref()
                     .and_then(|caller| caller.screen_open.clone())
                     .map(|open| Arc::new(Mutex::new(open)));
+                let plain = matches!(kind, ProcessKind::Other | ProcessKind::Command);
+                let reach = match caller.is_some() && size.is_some() && !plain {
+                    true => inner.agent_hooks.plant(
+                        id.number(),
+                        inner.cli(),
+                        |provider| inner.settings.hooks_on(provider),
+                        &mut spec.environment,
+                    ),
+                    false => {
+                        crate::agent_hooks::without_inherited(&mut spec.environment);
+                        Default::default()
+                    }
+                };
+                // How the CLI itself runs, for its stores and resuming it.
+                let launch = spec.clone();
                 let credential = if let Some(scope) = caller {
                     if size.is_none()
                         || (screen.is_none() && continuation.is_none())
@@ -3117,12 +2752,18 @@ impl TrustHandle {
                     if !spec.valid() {
                         return Err(TrustedProcessError::InvalidCommand);
                     }
-                    if size.is_some() && inner.settings.cli_policy().enabled {
+                    if size.is_some() {
+                        if let ProcessKind::Agent(provider) = &kind
+                            && reach.agents.contains(provider)
+                        {
+                            run_launcher(inner, *provider, &mut spec);
+                        }
                         credential.launcher = launch_with_cli(
                             inner,
                             &credential.scope.session.panel,
                             &kind,
                             &token,
+                            &reach.launchers,
                             &mut spec,
                         );
                     }
@@ -3184,36 +2825,13 @@ impl TrustHandle {
                     }
                 }
                 if size.is_some() {
-                    let clis = inner
-                        .agent_clis
-                        .lock()
-                        .unwrap_or_else(|p| p.into_inner())
-                        .clone();
-                    let codex = super::agent_policy::prepare_checkout(
-                        &inner.settings,
-                        &clis,
-                        match kind {
-                            ProcessKind::Agent(provider) => Some(provider),
-                            _ => None,
-                        },
+                    let root = inner._endpoint.paths().workspace();
+                    crate::agent_hooks::clean_checkout(
                         cwd,
-                        checkout_identity.unwrap_or(inner.root_identity),
-                        inner._endpoint.paths().workspace(),
-                        spec.environment
-                            .get(std::ffi::OsStr::new("HOME"))
-                            .map(Path::new),
+                        Some(checkout_identity.unwrap_or(inner.root_identity)),
                     );
-                    if matches!(kind, ProcessKind::Shell) {
-                        // Only an agent Cate starts names itself; a shell's
-                        // hooks say which CLI reports.
-                        spec.environment
-                            .remove(std::ffi::OsStr::new("CATE_AGENT_PROVIDER"));
-                        // Codex's own exec server would run hooks elsewhere.
-                        if codex {
-                            spec.environment
-                                .entry("CODEX_EXEC_SERVER_URL".into())
-                                .or_default();
-                        }
+                    if cwd != root {
+                        crate::agent_hooks::clean_checkout(root, Some(inner.root_identity));
                     }
                 }
                 // A resumed agent goes on in the folder of its session.
@@ -3243,78 +2861,37 @@ impl TrustHandle {
                             .scope
                             .session
                             .clone();
-                        // Without its hooks a resumed agent could not prove
-                        // its session.
-                        if resume_agent && !inner.settings.hooks_on(provider) {
+                        let connected = reach.agents.contains(&provider);
+                        // Not connected, a resumed agent could not prove its
+                        // session.
+                        if resume_agent && !connected {
                             return Err(TrustedProcessError::Unknown);
                         }
-                        let installed = prepare_agent(
-                            &inner.settings,
-                            provider,
-                            hook_bridge.as_deref(),
-                            &mut spec,
-                            cwd,
-                            checkout_identity.unwrap_or(inner.root_identity),
-                            inner._endpoint.paths().workspace(),
-                        )?;
                         // Nor could a prompt be confirmed.
-                        if prompt.is_some() && !installed {
+                        if prompt.is_some() && !connected {
                             return Err(TrustedProcessError::AgentHooksOff);
                         }
-                        Some({
-                            let file_route = prompts::FileRoute::of(provider, installed);
-                            let takes_files = file_route != prompts::FileRoute::None
-                                && cate_foundation::ConfinedDirectory::open(cwd)
-                                    .and_then(|directory| directory.durable_identity())
-                                    .is_ok_and(|(identity, _)| {
-                                        identity == checkout_identity.unwrap_or(inner.root_identity)
-                                    });
-                            let codex_hooks = (provider == AgentProvider::Codex && installed)
-                                .then(|| Arc::new(codex_hook_probe(&spec, cwd)));
-                            let mut prompts = prompts::Queue::new(
-                                inner.agent_changes.clone(),
-                                takes_files.then_some(cwd),
-                                file_route,
-                            );
-                            if let Some(prompt) = &prompt {
-                                prompts.start_with(prompt.clone());
-                            }
-                            AgentEntry {
-                                session,
-                                activity: answers::new_activity(provider),
-                                prompts,
-                                context: context::Memory::default(),
-                                boot: boot::Boot::new(provider, installed, codex_hooks.clone()),
-                                receivable: (false, None),
-                                confirm_interrupt: None,
-                                running_since: None,
-                                transcript: conversation::Transcript::configured(
-                                    provider, &spec, cwd,
-                                )
-                                .map(|mut transcript| {
-                                    if let Some(folder) = &folder {
-                                        transcript.start_in(folder.clone());
-                                    }
-                                    transcript
-                                }),
-                                resume_binding: resume_binding.clone(),
-                                stamped: None,
-                                stamp_due: false,
-                                steps: Default::default(),
-                                steps_since: step_time(),
-                                progress: Default::default(),
-                                workers: Default::default(),
-                                killed: Default::default(),
-                                answering: false,
-                                writing_answer: false,
-                                codex_hooks,
-                                moved: None,
-                                typed: None,
-                                folder_of: None,
-                                files: Default::default(),
-                                nested: Default::default(),
-                            }
-                        })
+                        let mut agent = AgentEntry::new(session, provider, connected);
+                        let takes_files = connected
+                            && cate_foundation::ConfinedDirectory::open(cwd)
+                                .and_then(|directory| directory.durable_identity())
+                                .is_ok_and(|(identity, _)| {
+                                    identity == checkout_identity.unwrap_or(inner.root_identity)
+                                });
+                        agent.prompts = prompts::Queue::new(
+                            inner.agent_changes.clone(),
+                            takes_files.then_some(cwd),
+                        );
+                        if let Some(prompt) = &prompt {
+                            agent.prompts.start_with(prompt.clone());
+                        }
+                        agent.transcript =
+                            conversation::Transcript::configured(provider, &launch, cwd);
+                        if let (Some(transcript), Some(folder)) = (&mut agent.transcript, &folder) {
+                            transcript.start_in(folder.clone());
+                        }
+                        agent.resume_binding = resume_binding.clone();
+                        Some(agent)
                     }
                     _ => None,
                 };
@@ -3395,7 +2972,7 @@ impl TrustHandle {
                 }
                 let shell = matches!(kind, ProcessKind::Shell).then(|| {
                     Box::new(ShellStart {
-                        launch: spec.clone(),
+                        launch,
                         binding: resume_binding.clone(),
                     })
                 });
@@ -3466,6 +3043,7 @@ impl TrustHandle {
                         child: Some(child),
                         kind,
                         agent,
+                        reach: reach.agents,
                         pty,
                         launch_root: cwd.to_owned(),
                         checkout: checkout.map(|checkout| checkout.directory),
@@ -3833,11 +3411,12 @@ impl TrustHandle {
             } else {
                 state.processes.stop_all()
             };
-            state
-                .processes
-                .observe_outside_agents(inner._endpoint.paths().directory());
+            inner.observe_typed_agents(state);
             let now = Instant::now();
             for entry in state.processes.entries.values_mut() {
+                if entry.drive_declared(now) {
+                    inner.settled(entry);
+                }
                 if let (Some(agent), Some(screen)) = (&mut entry.agent, &entry.screen) {
                     agent.boot.observe_input(screen.reads_input(), now);
                 }
@@ -3846,13 +3425,13 @@ impl TrustHandle {
                 && result.is_ok()
                 && state.processes.entries.values().any(|entry| {
                     entry.agent.as_ref().is_some_and(|agent| {
-                        agent.confirm_interrupt.is_some()
+                        agent.abort.is_some()
                             || agent.prompts.retains(agent.can_receive_prompt())
                             || agent.wants_interrupt()
                             || agent
                                 .transcript
                                 .as_ref()
-                                .is_some_and(conversation::Transcript::needs_drive)
+                                .is_some_and(conversation::Transcript::resume_pending)
                     })
                 })
                 && inner.process_admission.load(Ordering::Acquire)
@@ -3862,18 +3441,16 @@ impl TrustHandle {
                     && current.health == TrustHealth::Ready
                     && inner.verify_process_root(state).is_ok()
                 {
-                    for entry in state.processes.entries.values_mut() {
-                        if entry.drive_transcript() {
-                            if let Some(agent) = &entry.agent
-                                && !agent.activity.in_turn()
-                            {
-                                inner.edit_captures.end(|source| *source == agent.session);
-                            }
+                    for (id, entry) in &mut state.processes.entries {
+                        if let Some(agent) = &mut entry.agent
+                            && let Some(transcript) = &mut agent.transcript
+                            && transcript.resume_pending()
+                            && transcript.retry_resume()
+                        {
+                            agent.stamp_due = true;
                             inner.agent_changes.send_replace(());
                         }
-                        entry.drive_interrupt();
-                        entry.drive_send_now();
-                        entry.drive_agent_prompt();
+                        inner.drive_agent(id.number(), entry);
                     }
                 }
             }
@@ -3887,13 +3464,7 @@ impl TrustHandle {
                 .typing_long_prompt
                 .store(half_typed, Ordering::Release);
             if allowed && result.is_ok() {
-                handle.ask_hook_trust(state);
                 handle.look_at_workers(state);
-                for entry in state.processes.entries.values_mut() {
-                    if entry.settle_killed(now) {
-                        inner.agent_changes.send_replace(());
-                    }
-                }
                 // An agent can come to take a prompt without a status change.
                 for agent in state
                     .processes

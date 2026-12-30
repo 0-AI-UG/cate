@@ -134,10 +134,11 @@ impl Captures {
                 || format!("turn-{}", agent.activity.turn_ordinal()),
                 str::to_owned,
             );
-        let open = |spans: &mut Spans, call: Option<String>, tool: Option<String>| {
+        let open = |spans: &mut Spans, call: Option<(String, String)>, started: Option<i64>| {
+            let (call, tool) = call.unzip();
             let panel =
                 document.and_then(|snapshot| snapshot.document.panels.get(&agent.source.panel));
-            spans.open(Span {
+            let span = Span {
                 root: agent.root.to_owned(),
                 source: agent.source.clone(),
                 provider: agent.provider,
@@ -149,7 +150,8 @@ impl Captures {
                     .map(|panel| panel.title.clone())
                     .filter(|title| valid_title(title)),
                 worktree: panel.and_then(|panel| panel.worktree.clone()),
-            });
+            };
+            spans.open(span, started.map(|ms| ms.saturating_mul(1_000_000)));
         };
         let own = |span: &Span| span.source == *agent.source && span.conversation == conversation;
         let mut spans = self.spans();
@@ -162,7 +164,7 @@ impl Captures {
             let name = call.call_id.filter(|id| valid_id(id));
             let name = name.map_or_else(|| call.tool.clone(), str::to_owned);
             if call.started {
-                open(&mut spans, Some(name), Some(call.tool));
+                open(&mut spans, Some((name, call.tool)), call.started_ms);
             } else {
                 spans.close(|span| own(span) && span.call.as_ref() == Some(&name));
                 // Also what a turn did so far is recorded call by call.

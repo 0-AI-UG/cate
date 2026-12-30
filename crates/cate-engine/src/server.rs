@@ -48,7 +48,6 @@ pub(crate) enum Handed {
 /// A connection the machine accepted and answered.
 pub(crate) struct Answered {
     pub(crate) connection: NegotiatedConnection<UnixStream>,
-    pub(crate) peer: Option<crate::workspace::HookPeer>,
 }
 
 enum Arrived {
@@ -69,16 +68,6 @@ impl Arrivals {
             },
         }
     }
-}
-
-/// What the machine observes of a local peer before its hello is read.
-pub(crate) fn hook_peer(stream: &UnixStream) -> Option<crate::workspace::HookPeer> {
-    stream
-        .peer_cred()
-        .ok()
-        .and_then(|credentials| credentials.pid())
-        .and_then(|pid| u32::try_from(pid).ok())
-        .map(|pid| crate::workspace::HookPeer::observe(pid, stream))
 }
 
 /// Bounded aggregate diagnostics, without peer input or private content.
@@ -404,15 +393,13 @@ impl RuntimeEndpoint {
                     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
                     peers.spawn(async move {
                         let handshake = async {
-                            let (connection, peer) = match arrived {
+                            let connection = match arrived {
                                 Arrived::Stream(stream) => {
-                                    let peer = hook_peer(&stream);
-                                    let connection = NegotiatedConnection::accept(
+                                    NegotiatedConnection::accept(
                                         stream, VersionInfo::default(), deadline,
-                                    ).await?;
-                                    (connection, peer)
+                                    ).await?
                                 }
-                                Arrived::Answered(answered) => (answered.connection, answered.peer),
+                                Arrived::Answered(answered) => answered.connection,
                                 Arrived::Network(_) => unreachable!("served above"),
                             };
                             if (connection.peer_bulk().is_some() || connection.peer_tunnel().is_some()) && (resources.is_none() || connection.compatibility()!=Compatibility::Compatible) {
@@ -426,7 +413,7 @@ impl RuntimeEndpoint {
                             } else { None };
                             let caller = if connection.compatibility() == Compatibility::Compatible {
                                 match connection.peer_caller().cloned() {
-                                    Some(token) => Some(callers.ok_or_else(||io::Error::new(io::ErrorKind::PermissionDenied,"caller API unavailable"))?.admit(token, peer).await?),
+                                    Some(token) => Some(callers.ok_or_else(||io::Error::new(io::ErrorKind::PermissionDenied,"caller API unavailable"))?.admit(token).await?),
                                     None => None,
                                 }
                             } else { None };

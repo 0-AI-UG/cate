@@ -275,7 +275,6 @@ mod tests {
         let profile = AgentLaunchProfile {
             executable: program,
             environment: [("LOG".to_owned(), log.to_str().unwrap().to_owned())].into(),
-            hook_bridge: None,
         };
 
         opencode_import(&profile, "ses_1", &root).await.unwrap();

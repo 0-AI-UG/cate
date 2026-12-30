@@ -1,3 +1,4 @@
+mod program_status;
 mod read;
 mod search;
 pub(crate) mod vt;
@@ -209,6 +210,7 @@ impl HistoryExtras {
 }
 pub(crate) struct TerminalScreen {
     vt_filter: vt::Filter,
+    program: program_status::ProgramStatus,
     vt_taps: vt::Taps,
     changes: tokio::sync::watch::Sender<ScreenRevision>,
     term: Term<Listener>,
@@ -272,6 +274,7 @@ impl TerminalScreen {
 
         self.parser = Processor::new();
         self.vt_filter = Default::default();
+        self.program = Default::default();
         self.vt_taps.restart();
         for mode in [
             SwapScreenAndSetRestoreCursor,
@@ -760,6 +763,7 @@ impl TerminalScreen {
         );
         Ok(Self {
             vt_filter: Default::default(),
+            program: Default::default(),
             vt_taps: Default::default(),
             changes: tokio::sync::watch::channel(ScreenRevision {
                 revision: 0,
@@ -827,11 +831,19 @@ impl TerminalScreen {
         if bytes.len() > 16 * 1024 {
             return self.fail(TerminalScreenError::Limit);
         }
+        for _ in 0..self.program.feed(bytes) {
+            let reply = Event::PtyWrite(program_status::REPLY.into());
+            self.events.send_event(reply);
+        }
         self.parser.advance(&mut self.term, bytes);
         let mut shown = Vec::with_capacity(bytes.len());
         self.vt_filter.feed(bytes, &mut shown);
         self.vt_taps.push(&shown);
         self.finish()
+    }
+    /// What programs declared of themselves since the last look.
+    pub(crate) fn take_program_status(&mut self) -> Vec<(String, cate_model::AgentDeclaredState)> {
+        self.program.take()
     }
     pub(crate) fn flush_expired(&mut self) -> Result<(), TerminalScreenError> {
         if self.blocked {

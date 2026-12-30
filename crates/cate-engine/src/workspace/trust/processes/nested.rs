@@ -1,9 +1,8 @@
 //! An agent CLI run inside the panel's agent (`claude -p` in one of its
-//! commands) inherits its terminal and posts the same hooks. What it does is
-//! its own: it must not take the place of the agent it runs in (legacy
-//! `notePost`).
+//! commands) inherits its terminal and reports the same. What it does is
+//! its own: it must not take the place of the agent it runs in.
 
-use super::{super::HookPeer, programs};
+use super::{super::hook_source, programs};
 use cate_model::AgentProvider;
 use rustix::process::{Pid, test_kill_process};
 use std::collections::BTreeSet;
@@ -22,16 +21,16 @@ pub(super) struct Nested {
 }
 
 impl Nested {
-    /// The process of the terminal's agent, once known.
-    pub(super) fn agent(&self) -> Option<u32> {
-        self.agent
+    /// Whether `session` is known as an inside agent's.
+    pub(super) fn has(&self, session: &str) -> bool {
+        self.inside.contains(session)
     }
 
-    /// Whether the hook `peer` posted for `session` comes from an agent that
-    /// runs inside the terminal's own, whose child process is `owner`.
+    /// Whether what `pid` reports for `session` comes from an agent that runs
+    /// inside the terminal's own, whose child process is `owner`.
     pub(super) fn is_inside(
         &mut self,
-        peer: HookPeer,
+        pid: Option<u32>,
         owner: Pid,
         provider: AgentProvider,
         session: Option<&str>,
@@ -52,15 +51,16 @@ impl Nested {
                 return true;
             }
         }
-        let found = peer.first_above(owner, |pid| {
-            programs::program_name(pid).is_some_and(|name| provider.matches_process_name(&name))
+        let found = pid.and_then(|pid| {
+            hook_source::first_above(pid, owner, |pid| {
+                programs::program_name(pid).is_some_and(|name| provider.matches_process_name(&name))
+            })
         });
         let Some(found) = found else {
             return false;
         };
-        let inside = registered.is_some_and(|agent| {
-            agent != found && super::super::hook_peer::runs_under(found, agent)
-        });
+        let inside =
+            registered.is_some_and(|agent| agent != found && hook_source::runs_under(found, agent));
         if !inside && registered != Some(found) {
             *self = Self {
                 agent: Some(found),

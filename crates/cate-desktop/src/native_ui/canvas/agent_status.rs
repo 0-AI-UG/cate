@@ -224,10 +224,7 @@ impl WorkspaceCanvas {
             let issue = activity.hooks_issue(entry)?;
             let next = match issue {
                 AgentHooksIssue::Off => "Click to fix.",
-                AgentHooksIssue::Outside => "Start it inside the workspace.",
-                AgentHooksIssue::NeedsApproval | AgentHooksIssue::Unconfirmed => {
-                    "Approve them in the agent, or click for settings."
-                }
+                AgentHooksIssue::Unconfirmed => "Look at the terminal, or click for settings.",
             };
             Some((issue.label(), format!("{} {next}", issue.describe(name))))
         });

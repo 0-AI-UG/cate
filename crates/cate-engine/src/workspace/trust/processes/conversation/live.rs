@@ -1,6 +1,6 @@
 use super::{
     Code, ConfinedAppendStamp, ConfinedDirectory, ReadPlan, RpcError, TranscriptStamp, TrustHandle,
-    api, codex, error, prompts, read_page_from, read_with_archive_retry, rpc, shown_plan,
+    api, codex, error, plan, prompts, read_page_from, read_with_archive_retry, rpc,
     transcript_stamp,
 };
 use cate_model::{AgentProvider, AgentStatus};
@@ -381,8 +381,7 @@ impl TrustHandle {
             let read = transcript
                 .source
                 .as_ref()
-                .or(transcript.open_rollout.as_ref())
-                .map(|_| shown_plan(entry, terminal.clone()).map(|(read, _)| read))
+                .map(|_| plan(entry, terminal.clone()).map(|(read, _)| read))
                 .transpose()?;
             let checkouts: Vec<&str> = [
                 entry.launch_root.to_str(),
@@ -425,49 +424,11 @@ impl TrustHandle {
         .map_err(prompts::worker_error)?
     }
 
-    /// Finds the session of a Codex process that sent no hook yet.
-    async fn look_for_open_rollout(
-        &self,
-        terminal: &api::TerminalResource,
-    ) -> Result<(), RpcError> {
-        let target = terminal.clone();
-        let ask = self
-            .process_work(move |inner, state| {
-                let entry =
-                    prompts::live_agent(inner, state, &target.session, Some(target.terminal))
-                        .ok()?;
-                let group = entry.pty.as_ref()?.foreground_process_group()?;
-                let transcript = entry.agent.as_mut()?.transcript.as_mut()?;
-                transcript
-                    .ask_open_rollout()
-                    .then(|| (transcript.root.clone(), group))
-            })
-            .await
-            .map_err(prompts::worker_error)?;
-        let Some((root, group)) = ask else {
-            return Ok(());
-        };
-        let found = tokio::task::spawn_blocking(move || codex::open_rollout::find(&root, group))
-            .await
-            .map_err(|_| error(Code::Internal, "open rollout lookup failed"))?;
-        let target = terminal.clone();
-        self.process_work(move |inner, state| {
-            let entry = prompts::live_agent(inner, state, &target.session, Some(target.terminal))?;
-            if let Some(transcript) = entry.agent.as_mut().and_then(|a| a.transcript.as_mut()) {
-                transcript.show_open_rollout(found);
-            }
-            Ok(())
-        })
-        .await
-        .map_err(prompts::worker_error)?
-    }
-
     async fn observe_conversation(
         &self,
         terminal: api::TerminalResource,
         previous: Option<&Observation>,
     ) -> Result<Observation, RpcError> {
-        self.look_for_open_rollout(&terminal).await?;
         let (expected, state, told) = self.observation_plan(terminal.clone(), Vec::new()).await?;
         let Some(read) = expected.read.clone() else {
             return Ok(Observation {

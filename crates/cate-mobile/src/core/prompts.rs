@@ -214,12 +214,9 @@ pub(super) async fn answer(
     terminal: TerminalResource,
     answer: Answer,
 ) -> Value {
-    let Ok(ask) = answer.ask_id.parse() else {
-        return refused("The agent does not ask this any more.");
-    };
     let request = rpc::AnswerRequest {
         terminal,
-        ask,
+        ask: answer.ask_id,
         answer: answer.answer,
     };
     match workspace.call::<rpc::Answer>(&request).await {

@@ -16,6 +16,9 @@ pub struct AgentToolCall<'a> {
     /// The CLI's own name for this call, the same at its start and its end.
     pub call_id: Option<&'a str>,
     pub started: bool,
+    /// When it started (milliseconds of the epoch), from a CLI that does not
+    /// wait for Cate.
+    pub started_ms: Option<i64>,
 }
 
 impl AgentProvider {
@@ -65,6 +68,7 @@ pub fn agent_tool_call(provider: AgentProvider, payload: &Value) -> Option<Agent
         tool: one_line(tool.as_str()?, MAX_STEP_TOOL_CHARS)?,
         call_id: call.as_str().filter(|id| !id.is_empty()),
         started,
+        started_ms: payload["started_at_ms"].as_i64().filter(|_| started),
     })
 }
 
@@ -79,6 +83,7 @@ mod tests {
             tool: tool.into(),
             call_id: Some("call"),
             started,
+            started_ms: None,
         }
     }
 
@@ -97,7 +102,7 @@ mod tests {
                 agent_tool_call(provider, &hook("PostToolUse")),
                 Some(call("session", "Bash", false))
             );
-            assert_eq!(agent_tool_call(provider, &hook("Stop")), None);
+            assert_eq!(agent_tool_call(provider, &hook("TurnEnd")), None);
             // A sub-agent's call belongs to the session it works for.
             let mut child = hook("PreToolUse");
             child["agent_id"] = "child".into();

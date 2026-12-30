@@ -27,7 +27,6 @@ impl Fixture {
                 "CODEX_HOME".to_owned(),
                 home.to_str().unwrap().to_owned(),
             )]),
-            hook_bridge: None,
         };
         Self {
             _run: run,

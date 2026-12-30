@@ -1,8 +1,10 @@
 use super::{
     AgentEntry, Entry, Inner, State, TrustHandle, TrustedProcessError, authorize_caller, caller,
 };
-use crate::terminal_sessions::CallerTerminalBinding;
-use cate_model::AgentProvider;
+use crate::{
+    agent_hooks::links::{self, Command, Links},
+    terminal_sessions::CallerTerminalBinding,
+};
 use cate_protocol::{
     CallerToken, RpcError, RpcErrorCode as Code, agent_rpc::*, external_api as api,
     terminal_rpc::SessionId, trust_rpc::TrustHealth,
@@ -17,9 +19,13 @@ use std::{
 };
 use tokio::sync::watch;
 
-/// An interrupt at a question can end the question alone (Pi's extensions):
-/// how long the turn may go on after it before it is interrupted again.
-const DISMISSED: Duration = Duration::from_millis(1500);
+/// An interrupted turn is over by now. If it still seems to run, its end was
+/// missed: the prompt goes out all the same.
+const STOPPED: Duration = Duration::from_secs(5);
+/// How long the agent has to start the turn of a prompt it was given.
+const CONFIRMED: Duration = Duration::from_secs(10);
+/// How soon a prompt that was not taken is tried again.
+const RETRY: Duration = Duration::from_secs(1);
 /// How long the agent's output must rest to count as its answer to a paste.
 const ANSWER_QUIET: Duration = Duration::from_millis(100);
 /// Most a paste waits for that answer before its Enter goes anyway (a program
@@ -35,37 +41,6 @@ const SHARED_WAIT: Duration = Duration::from_secs(3);
 /// Room for `MAX_PROMPT_FILES` paths of 400 bytes.
 const MAX_FILE_CONTEXT_BYTES: usize = 8 * 1024;
 
-/// How the files of a prompt reach the agent (legacy `agentPromptInput`).
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub(super) enum FileRoute {
-    /// The agent takes no files.
-    #[default]
-    None,
-    /// Its submit hook takes them as context with the turn.
-    SubmitHook,
-    /// Its plugin takes them as context with the turn.
-    Plugin,
-    /// It has no submit hook to take them: their paths are typed after the
-    /// text.
-    Typed,
-}
-
-impl FileRoute {
-    pub(super) fn of(provider: AgentProvider, hook_bridge: bool) -> Self {
-        match provider {
-            AgentProvider::OpenCode if hook_bridge => Self::Plugin,
-            AgentProvider::OpenCode => Self::None,
-            AgentProvider::ClaudeCode | AgentProvider::Codex | AgentProvider::Pi => {
-                if hook_bridge {
-                    Self::SubmitHook
-                } else {
-                    Self::Typed
-                }
-            }
-        }
-    }
-}
-
 #[derive(Default)]
 pub(super) struct Queue {
     revision: u64,
@@ -80,10 +55,8 @@ pub(super) struct Queue {
     files: BTreeMap<u64, Vec<String>>,
     /// The text and files of the prompt that last started a turn with any.
     sent: Option<(String, Vec<String>)>,
-    file_route: FileRoute,
     text_files: bool,
     attachment_checkout: Option<String>,
-    opencode_admitted: bool,
     /// Editors share their files with the agent, so each prompt waits until
     /// they are written.
     shares_files: bool,
@@ -93,13 +66,21 @@ pub(super) struct Queue {
     unprepared: Option<Instant>,
     /// This conversation was given the skills every agent gets.
     pub(super) introduced: bool,
-    /// The prompt sent now the agent was last interrupted for, and after a
-    /// question when to look again. Once for each prompt: a second Ctrl-C or
-    /// Esc at a CLI's prompt quits it or opens a menu.
-    interrupted: Option<(u64, Option<Instant>)>,
+    /// The prompt sent now the agent was last interrupted for, and when. Once
+    /// for each prompt: a second Ctrl-C or Esc at a CLI's prompt quits it or
+    /// opens a menu.
+    interrupted: Option<(u64, Instant)>,
+    /// When a prompt that was not taken is tried again.
+    retry: Option<Instant>,
+    /// The context of the head's files was given with its turn.
+    files_given: bool,
 }
 
 enum Delivery {
+    /// Waits for Cate's code in the CLI to come for it.
+    Handing {
+        deadline: Instant,
+    },
     Paste {
         bytes: Vec<u8>,
         offset: usize,
@@ -119,9 +100,7 @@ enum Delivery {
     Submitted {
         deadline: Instant,
     },
-    Failed {
-        submitted: bool,
-    },
+    Failed,
 }
 
 /// The paths an agent gets for `files`: those of the checkout, and absolute
@@ -149,8 +128,7 @@ fn resolve_files(checkout: &str, files: &[String]) -> Result<Vec<String>, RpcErr
     Ok(paths)
 }
 
-/// What a submit hook gives the agent with the turn (legacy
-/// `agentPromptInput`).
+/// What the agent gets of a prompt's files as context with the turn.
 fn file_context(paths: &[String]) -> String {
     format!("Files attached to this prompt:\n- {}", paths.join("\n- "))
 }
@@ -162,16 +140,27 @@ fn error(code: Code) -> RpcError {
     }
 }
 
+/// How a prompt reaches the CLI beside its input.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Link<'a> {
+    /// Where Cate's code in it takes prompts; typed otherwise.
+    pub prompt: Option<To<'a>>,
+    /// Closes the menu of an offer its terminal leaves open.
+    pub menu: Option<&'static [u8]>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct To<'a> {
+    pub links: &'a Links,
+    pub terminal: u64,
+    pub session: &'a str,
+}
+
 impl Queue {
-    pub(super) fn new(
-        agent_changes: watch::Sender<()>,
-        attachment_cwd: Option<&Path>,
-        file_route: FileRoute,
-    ) -> Self {
+    pub(super) fn new(agent_changes: watch::Sender<()>, attachment_cwd: Option<&Path>) -> Self {
         Self {
             agent_changes: Some(agent_changes),
-            file_route,
-            text_files: attachment_cwd.is_some() && file_route != FileRoute::None,
+            text_files: attachment_cwd.is_some(),
             attachment_checkout: attachment_cwd
                 .and_then(Path::to_str)
                 .filter(|path| valid_prompt_attachment_checkout(path))
@@ -206,34 +195,23 @@ impl Queue {
         .then_some(head.id)
     }
 
-    /// Whether the agent is to be interrupted for the next prompt, now or once
-    /// a dismissed question had time to end the turn.
+    /// Whether the agent is to be interrupted for the next prompt.
     pub(super) fn wants_interrupt(&self) -> bool {
-        self.next_now().is_some_and(|id| match self.interrupted {
-            Some((done, again)) => done != id || again.is_some(),
-            None => true,
-        })
+        self.next_now()
+            .is_some_and(|id| self.interrupted.is_none_or(|(done, _)| done != id))
     }
 
-    pub(super) fn interrupt_due(&self, now: Instant) -> bool {
-        self.wants_interrupt()
-            && !matches!(self.interrupted, Some((id, Some(again)))
-                if Some(id) == self.next_now() && now < again)
+    /// The agent was interrupted for the next prompt.
+    pub(super) fn interrupted(&mut self, now: Instant) {
+        self.interrupted = self.next_now().map(|id| (id, now));
     }
 
-    /// The agent was interrupted for the next prompt, at a `question` or in
-    /// its turn.
-    pub(super) fn interrupted(&mut self, question: bool, now: Instant) {
-        if let Some(id) = self.next_now() {
-            self.interrupted = Some((id, question.then(|| now + DISMISSED)));
-        }
-    }
-
-    /// There is nothing left to stop.
-    pub(super) fn nothing_to_interrupt(&mut self) {
-        if let Some((_, again)) = &mut self.interrupted {
-            *again = None;
-        }
+    /// Whether the head goes out although the turn it stopped seems to run.
+    pub(super) fn goes_anyway(&self, now: Instant) -> bool {
+        self.interrupted_for_head()
+            && self
+                .interrupted
+                .is_some_and(|(_, at)| now.duration_since(at) >= STOPPED)
     }
 
     /// Whether the agent was interrupted for the head of the queue.
@@ -241,19 +219,6 @@ impl Queue {
         self.items
             .first()
             .is_some_and(|head| self.interrupted.is_some_and(|(id, _)| id == head.id))
-    }
-
-    /// Whether `submitted` is the head of the queue. One sent after an
-    /// interrupt may follow what the CLI had put back in its input.
-    fn submits_head(&self, submitted: &str) -> bool {
-        let head = &self.items[0].text;
-        if !self.interrupted_for_head() {
-            return matches_submitted(head, submitted);
-        }
-        let head = head.replace("\r\n", "\n").replace('\r', "\n");
-        let submitted = submitted.replace("\r\n", "\n").replace('\r', "\n");
-        let (head, submitted) = (head.trim(), submitted.trim());
-        submitted == head || submitted.ends_with(&format!("\n{head}"))
     }
 
     /// Whether a prompt is on its way to the agent.
@@ -427,7 +392,6 @@ impl Queue {
                 }
                 if index == 0 {
                     self.delivery = None;
-                    self.opencode_admitted = false;
                 }
                 self.files.remove(id);
                 self.items.remove(index);
@@ -455,7 +419,10 @@ impl Queue {
 
     pub(super) fn retains(&self, idle: bool) -> bool {
         self.blocks_input()
-            || matches!(self.delivery, Some(Delivery::Submitted { .. }))
+            || matches!(
+                self.delivery,
+                Some(Delivery::Handing { .. } | Delivery::Submitted { .. })
+            )
             || (idle
                 && self
                     .items
@@ -465,86 +432,39 @@ impl Queue {
 
     pub(super) fn input_unavailable(&mut self, idle: bool) {
         if self.retains(idle) {
-            self.fail(matches!(self.delivery, Some(Delivery::Submitted { .. })));
+            self.fail();
         }
     }
 
-    pub(super) fn started_turn(
-        &mut self,
-        provider: AgentProvider,
-        submitted: Option<&str>,
-    ) -> Option<String> {
+    /// A turn started that somebody's prompt began: the head was taken, and
+    /// what sat in the input went with it.
+    pub(super) fn started_turn(&mut self) {
         if matches!(
             self.delivery,
-            Some(Delivery::Submitted { .. } | Delivery::Failed { submitted: true })
-        ) && let Some(revision) = self.revision.checked_add(1)
-        {
-            let head = &self.items[0];
-            // Typed paths went with the text: there is nothing left to give.
-            let attachments = self
-                .files
-                .get(&head.id)
-                .filter(|_| self.file_route != FileRoute::Typed);
-            let opencode_attachment = provider == AgentProvider::OpenCode && attachments.is_some();
-            // After the deadline, a manual Pi turn can reach this hook.
-            // Its reported text must confirm the failed submission.
-            let confirmed = if opencode_attachment {
-                self.opencode_admitted
-            } else if attachments.is_some()
-                || (provider == AgentProvider::Pi && head.state == PromptState::Failed)
-            {
-                submitted.is_some_and(|prompt| self.submits_head(prompt))
-            } else {
-                true
-            };
-            if !confirmed {
-                if attachments.is_some() {
-                    self.fail(true);
-                }
-                return None;
-            }
-            let context = attachments
-                .filter(|_| !opencode_attachment)
-                .map(|files| file_context(files));
-            self.sent = self
-                .files
-                .remove(&head.id)
-                .map(|files| (head.text.clone(), files));
-            self.items.remove(0);
+            Some(Delivery::Submitted { .. } | Delivery::Failed)
+        ) {
+            let head = self.items.remove(0);
+            self.sent = self.files.remove(&head.id).map(|files| (head.text, files));
             self.delivery = None;
-            self.opencode_admitted = false;
-            self.publish_revision(revision);
-            return context;
+            self.files_given = false;
+            self.publish_revision(self.revision + 1);
         }
-        None
+    }
+
+    /// The files of the prompt on its way, as context for the turn it starts.
+    /// Once: they do not go with a later prompt.
+    pub(super) fn take_file_context(&mut self) -> Option<String> {
+        if !matches!(self.delivery, Some(Delivery::Submitted { .. })) || self.files_given {
+            return None;
+        }
+        let files = self.files.get(&self.items.first()?.id)?;
+        self.files_given = true;
+        Some(file_context(files))
     }
 
     /// What the turn that just started was sent with, once.
     pub(super) fn take_sent(&mut self) -> Option<(String, Vec<String>)> {
         self.sent.take()
-    }
-
-    /// The conversation its plugin admitted files to is gone.
-    pub(super) fn forget_admission(&mut self) {
-        self.opencode_admitted = false;
-    }
-
-    pub(super) fn confirm_opencode_attachment(&mut self, prompt: &str) -> Option<String> {
-        if self.file_route != FileRoute::Plugin
-            || self.opencode_admitted
-            || !matches!(self.delivery, Some(Delivery::Submitted { .. }))
-        {
-            return None;
-        }
-        let head = self.items.first()?;
-        let context = file_context(self.files.get(&head.id)?);
-        if !self.submits_head(prompt) {
-            return None;
-        }
-        // Retain the submitted head until OpenCode reports that the turn has
-        // started. Message admission alone must not advance the next prompt.
-        self.opencode_admitted = true;
-        Some(context)
     }
 
     fn state(&mut self, state: PromptState) {
@@ -558,11 +478,13 @@ impl Queue {
         revision: u64,
         bracketed: bool,
         idle: bool,
+        link: Link<'_>,
     ) {
         let now = Instant::now();
         if self.delivery.is_none()
             && pty.is_some()
             && idle
+            && self.retry.is_none_or(|at| now >= at)
             && let Some(head) = self.items.first()
         {
             if self.shares_files && self.prepared != Some(head.id) {
@@ -572,6 +494,18 @@ impl Queue {
                 }
             }
             self.unprepared = None;
+            self.retry = None;
+            if let (Some(key), Some(pty)) = (link.menu, &mut pty) {
+                let _ = pty.write(key);
+            }
+            if link.prompt.is_some() && !self.heads_slash_command() {
+                self.delivery = Some(Delivery::Handing {
+                    deadline: now + links::TAKEN,
+                });
+                self.state(PromptState::Sending);
+                return self.hand(link.prompt, now);
+            }
+            let head = &self.items[0];
             let mut text = head.text.replace("\r\n", "\n");
             // An interrupted CLI may have put a prompt back in its input (one
             // a person typed, or one it had not answered yet): this one goes
@@ -583,11 +517,6 @@ impl Queue {
             {
                 text.insert(0, '\n');
             }
-            if self.file_route == FileRoute::Typed
-                && let Some(files) = self.files.get(&head.id)
-            {
-                text = format!("{text}\n\n{}", files.join("\n"));
-            }
             // A CLI just opened may not have turned bracketed paste on yet,
             // and its lines would be sent one by one.
             let unsafe_lines = !bracketed && text.contains(['\r', '\n']);
@@ -596,9 +525,9 @@ impl Queue {
                 return;
             }
             self.unbracketed = None;
-            if unsafe_lines || (!self.text_files && self.files.contains_key(&head.id)) {
+            if unsafe_lines {
                 self.state(PromptState::Failed);
-                self.delivery = Some(Delivery::Failed { submitted: false });
+                self.delivery = Some(Delivery::Failed);
                 return;
             }
             let mut bytes = Vec::new();
@@ -621,6 +550,15 @@ impl Queue {
             None => Some(0),
         };
         match self.delivery.take() {
+            Some(Delivery::Handing { deadline }) if idle && now < deadline => {
+                self.delivery = Some(Delivery::Handing { deadline });
+                self.hand(link.prompt, now);
+            }
+            // Nobody came for it: it waits again, first in line.
+            Some(Delivery::Handing { .. }) => {
+                self.retry = Some(now + RETRY);
+                self.state(PromptState::Queued);
+            }
             Some(Delivery::Paste {
                 bytes,
                 offset,
@@ -641,7 +579,7 @@ impl Queue {
                         deadline: if n > 0 { now + PASTE_STALL } else { deadline },
                     })
                 }
-                None => self.fail(false),
+                None => self.fail(),
             },
             Some(Delivery::Enter {
                 revision: before,
@@ -668,12 +606,7 @@ impl Queue {
                             self.items.remove(0);
                             self.publish_revision(self.revision + 1);
                         }
-                        Some(1) => {
-                            self.delivery = Some(Delivery::Submitted {
-                                deadline: now + Duration::from_secs(15),
-                            });
-                            self.state(PromptState::AwaitingConsumption);
-                        }
+                        Some(1) => self.submitted(now),
                         Some(0) if now < deadline + Duration::from_secs(5) => {
                             self.delivery = Some(Delivery::Enter {
                                 revision,
@@ -681,16 +614,43 @@ impl Queue {
                                 deadline,
                             });
                         }
-                        _ => self.fail(false),
+                        _ => self.fail(),
                     }
                 }
             }
-            Some(Delivery::Submitted { deadline }) if now >= deadline => self.fail(true),
+            Some(Delivery::Submitted { deadline }) if now >= deadline => self.fail(),
             // Readiness lost before any byte reached the terminal: nothing
             // to clear there, so the head waits again in its place.
             Some(Delivery::Paste { offset: 0, .. }) if !idle => self.state(PromptState::Queued),
-            Some(Delivery::Paste { .. } | Delivery::Enter { .. }) => self.fail(false),
+            Some(Delivery::Paste { .. } | Delivery::Enter { .. }) => self.fail(),
             current => self.delivery = current,
+        }
+    }
+
+    fn submitted(&mut self, now: Instant) {
+        self.files_given = false;
+        self.delivery = Some(Delivery::Submitted {
+            deadline: now + CONFIRMED,
+        });
+        self.state(PromptState::AwaitingConsumption);
+    }
+
+    /// Gives the head to Cate's code in the CLI if that waits right now.
+    fn hand(&mut self, to: Option<To<'_>>, now: Instant) {
+        let Some(To {
+            links,
+            terminal,
+            session,
+        }) = to
+        else {
+            return;
+        };
+        let command = Command::Prompt {
+            text: self.items[0].text.trim().to_owned(),
+            session_id: session.to_owned(),
+        };
+        if links.hand(terminal, None, command) {
+            self.submitted(now);
         }
     }
 
@@ -711,14 +671,10 @@ impl Queue {
         head.files == 0 && head.text.trim_start().starts_with('/')
     }
 
-    fn fail(&mut self, submitted: bool) {
+    fn fail(&mut self) {
         self.state(PromptState::Failed);
-        self.delivery = Some(Delivery::Failed { submitted });
+        self.delivery = Some(Delivery::Failed);
     }
-}
-
-fn matches_submitted(queued: &str, submitted: &str) -> bool {
-    queued.replace("\r\n", "\n").replace('\r', "\n") == submitted
 }
 
 fn accepted(result: io::Result<usize>) -> Option<usize> {
@@ -840,7 +796,7 @@ impl TrustHandle {
         token: &CallerToken,
         snapshot: Arc<cate_protocol::DocumentSnapshot>,
         command: api::ApiCommand,
-    ) -> Result<Vec<(u64, api::AgentRun)>, RpcError> {
+    ) -> Result<Vec<(u64, api::AgentRun, Option<Instant>)>, RpcError> {
         let digest = caller::digest(token);
         self.caller_work(move |inner, state| {
             let caller = authorize_caller(inner, state, digest, Some(Some(command)))
@@ -872,13 +828,14 @@ impl TrustHandle {
                             agent_id: agent.activity.provider(),
                             state: agent.status(),
                             can_receive_prompt: agent.can_receive_prompt(),
-                            blocked: agent.hooks_issue(),
+                            blocked: agent.blocked(),
                             prompts: agent.prompts.counts(),
                         },
+                        agent.waits_since.get(),
                     ))
                 })
                 .collect();
-            runs.sort_unstable_by(|(_, a), (_, b)| a.panel_id.cmp(&b.panel_id));
+            runs.sort_unstable_by(|(_, a, _), (_, b, _)| a.panel_id.cmp(&b.panel_id));
             Ok(runs)
         })
         .await
@@ -1279,7 +1236,7 @@ mod tests {
         assert_eq!(after.prompts[1].id, last);
         assert!(!queue.blocks_input() && queue.retains(false));
 
-        queue.drive(None, 0, true, true);
+        queue.drive(None, 0, true, true, Link::default());
         assert_eq!(queue.items[0].state, PromptState::Failed);
         assert_eq!(queue.items[1].state, PromptState::Queued);
         assert!(!queue.blocks_input());
@@ -1312,19 +1269,10 @@ mod tests {
         assert_eq!(texts, ["Now", "Then this", "Later"]);
         assert_eq!(queue.items[2].id, later);
         assert!(queue.wants_interrupt());
-        queue.interrupted(false, Instant::now());
+        let now = Instant::now();
+        queue.interrupted(now);
         assert!(!queue.wants_interrupt(), "once for each prompt");
-    }
-
-    #[test]
-    fn only_agents_without_a_submit_hook_get_file_paths_typed() {
-        use AgentProvider::*;
-        for provider in [ClaudeCode, Codex, Pi] {
-            assert!(FileRoute::of(provider, true) == FileRoute::SubmitHook);
-            assert!(FileRoute::of(provider, false) == FileRoute::Typed);
-        }
-        assert!(FileRoute::of(OpenCode, true) == FileRoute::Plugin);
-        assert!(FileRoute::of(OpenCode, false) == FileRoute::None);
+        assert!(!queue.goes_anyway(now) && queue.goes_anyway(now + STOPPED));
     }
 
     fn attach(queue: &mut Queue, text: &str, files: &[&str]) -> Result<PromptQueue, RpcError> {
@@ -1339,52 +1287,77 @@ mod tests {
         )
     }
 
-    #[test]
-    fn a_plugin_gets_the_paths_with_the_first_prompt_and_nothing_types_them() {
-        let run = cate_test_support::TestRun::new().unwrap();
-        let checkout = run.root().canonicalize().unwrap();
-        fs::write(checkout.join("photo.png"), [0xff, 0x00]).unwrap();
-        let mut queue = Queue::new(
-            watch::channel(()).0,
-            Some(&checkout),
-            FileRoute::of(AgentProvider::OpenCode, true),
-        );
-        attach(&mut queue, "Look", &["photo.png"]).unwrap();
-        queue.delivery = Some(Delivery::Submitted {
+    fn submitted() -> Option<Delivery> {
+        Some(Delivery::Submitted {
             deadline: Instant::now() + Duration::from_secs(1),
-        });
-        let context = queue.confirm_opencode_attachment("Look").unwrap();
-        assert!(context.ends_with("photo.png"));
-        assert!(queue.started_turn(AgentProvider::OpenCode, None).is_none());
-        assert!(queue.items.is_empty() && queue.files.is_empty());
+        })
     }
 
     #[test]
-    fn typed_file_paths_follow_the_prompt_and_go_with_it() {
+    fn a_prompt_waits_for_cates_code_to_come_for_it_and_goes_back_when_nobody_does() {
+        let links = Links::default();
+        let link = Link {
+            prompt: Some(To {
+                links: &links,
+                terminal: 7,
+                session: "session",
+            }),
+            menu: None,
+        };
+        let mut queue = Queue::default();
+        let head = enqueue(&mut queue, "Go on");
+        queue.delivery = Some(Delivery::Handing {
+            deadline: Instant::now() + links::TAKEN,
+        });
+        queue.state(PromptState::Sending);
+        queue.drive(None, 0, true, true, link);
+        assert_eq!(queue.items[0].state, PromptState::Sending);
+        assert!(!queue.blocks_input() && queue.retains(false));
+        queue.delivery = Some(Delivery::Handing {
+            deadline: Instant::now(),
+        });
+        queue.drive(None, 0, true, true, link);
+        assert_eq!(queue.items[0].state, PromptState::Queued);
+        assert_eq!(queue.items[0].id, head);
+        assert!(queue.retry.is_some());
+    }
+
+    #[test]
+    fn files_go_as_context_with_the_turn_their_prompt_starts() {
         let run = cate_test_support::TestRun::new().unwrap();
         let checkout = run.root().canonicalize().unwrap();
         fs::write(checkout.join("photo.png"), [0xff, 0x00]).unwrap();
-        let mut queue = Queue::new(
-            watch::channel(()).0,
-            Some(&checkout),
-            FileRoute::of(AgentProvider::Codex, false),
-        );
+        let mut queue = Queue::new(watch::channel(()).0, Some(&checkout));
         assert!(attach(&mut queue, "No such file", &["missing.txt"]).is_err());
         let queued = attach(&mut queue, "  ", &["photo.png"]).unwrap();
         assert_eq!(queued.prompts[0].text, FILES_ONLY_PROMPT);
         assert_eq!(queued.prompts[0].files, 1);
+        assert!(queue.take_file_context().is_none(), "not on its way yet");
+        queue.delivery = submitted();
+        let context = queue.take_file_context().unwrap();
         let path = checkout.join("photo.png").to_str().unwrap().to_owned();
-        assert_eq!(queue.files[&queued.prompts[0].id], [path]);
-
-        queue.delivery = Some(Delivery::Submitted {
-            deadline: Instant::now() + Duration::from_secs(1),
-        });
-        assert!(queue.started_turn(AgentProvider::Codex, None).is_none());
+        assert_eq!(context, format!("Files attached to this prompt:\n- {path}"));
+        assert!(queue.take_file_context().is_none(), "once");
+        queue.started_turn();
+        assert_eq!(queue.take_sent().unwrap().1, [path]);
         assert!(queue.items.is_empty() && queue.files.is_empty());
     }
 
     #[test]
-    fn a_submit_hook_gets_up_to_twenty_paths_from_the_checkout_or_outside() {
+    fn a_started_turn_clears_a_prompt_that_was_not_taken() {
+        let mut queue = Queue::default();
+        enqueue(&mut queue, "Lost in a dialog");
+        let next = enqueue(&mut queue, "Next");
+        queue.started_turn();
+        assert_eq!(queue.items.len(), 2, "nothing was sent yet");
+        queue.fail();
+        queue.started_turn();
+        assert_eq!(queue.items[0].id, next);
+        assert!(queue.delivery.is_none());
+    }
+
+    #[test]
+    fn an_agent_gets_up_to_twenty_paths_from_the_checkout_or_outside() {
         let run = cate_test_support::TestRun::new().unwrap();
         let root = run.root().canonicalize().unwrap();
         let checkout = root.join("checkout");
@@ -1399,21 +1372,14 @@ mod tests {
         }
         files.push(outside.to_str().unwrap().into());
         let files: Vec<_> = files.iter().map(String::as_str).collect();
-        let provider = AgentProvider::ClaudeCode;
-        let mut queue = Queue::new(
-            watch::channel(()).0,
-            Some(&checkout),
-            FileRoute::of(provider, true),
-        );
+        let mut queue = Queue::new(watch::channel(()).0, Some(&checkout));
         let mut many = files.clone();
         many.push("file-1.txt");
         assert!(attach(&mut queue, "Too many", &many).is_err());
         assert!(attach(&mut queue, "A directory", &[checkout.to_str().unwrap()]).is_err());
         attach(&mut queue, "Look", &files).unwrap();
-        queue.delivery = Some(Delivery::Submitted {
-            deadline: Instant::now() + Duration::from_secs(1),
-        });
-        let context = queue.started_turn(provider, Some("Look")).unwrap();
+        queue.delivery = submitted();
+        let context = queue.take_file_context().unwrap();
         let mut lines = context.lines();
         assert_eq!(lines.next(), Some("Files attached to this prompt:"));
         let lines: Vec<_> = lines.collect();
@@ -1423,7 +1389,6 @@ mod tests {
             format!("- {}", checkout.join("file-1.txt").display())
         );
         assert_eq!(lines[19], format!("- {}", outside.display()));
-        assert!(queue.files.is_empty());
     }
 
     #[test]
@@ -1439,11 +1404,7 @@ mod tests {
             fs::write(checkout.join(file), "text").unwrap();
         }
         let files: Vec<_> = files.iter().map(String::as_str).collect();
-        let mut queue = Queue::new(
-            watch::channel(()).0,
-            Some(&checkout),
-            FileRoute::of(AgentProvider::Codex, true),
-        );
+        let mut queue = Queue::new(watch::channel(()).0, Some(&checkout));
         let refused = attach(&mut queue, "Look", &files).err().unwrap();
         assert_eq!(refused.code, Code::InvalidRequest);
         assert!(refused.message.contains("attach fewer"));
@@ -1463,7 +1424,7 @@ mod tests {
         });
         queue.state(PromptState::Sending);
 
-        queue.drive(None, 0, true, false);
+        queue.drive(None, 0, true, false, Link::default());
 
         assert_eq!(
             queue

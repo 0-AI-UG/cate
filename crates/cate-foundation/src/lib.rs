@@ -70,7 +70,7 @@ pub use local_runtime_command::{
 #[cfg(unix)]
 pub use native_pty::{NativePty, NativePtySize};
 #[cfg(target_os = "macos")]
-pub use portable_pty::{NativeProcessIdentity, NativeProcessPeer};
+pub use portable_pty::NativeProcessIdentity;
 #[cfg(unix)]
 mod engine_archive;
 #[cfg(unix)]

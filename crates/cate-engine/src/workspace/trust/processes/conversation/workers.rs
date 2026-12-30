@@ -2,7 +2,7 @@
 //! own session store: the one source every CLI has. Looked at when its turn
 //! ends, and on until none works.
 
-use super::{super::AgentEntry, ReadPlan, TrustHandle, shown_plan, subagents};
+use super::{super::AgentEntry, ReadPlan, TrustHandle, plan, subagents};
 use cate_model::{AgentBackgroundKind, AgentBackgroundWork, AgentStatus, AgentSubagent};
 use cate_protocol::external_api as api;
 use std::{
@@ -97,7 +97,7 @@ impl TrustHandle {
                 terminal: id.number(),
             };
             let progress = agent.progress.clone();
-            let Ok((read, _)) = shown_plan(entry, target) else {
+            let Ok((read, _)) = plan(entry, target) else {
                 continue;
             };
             let Some(agent) = &mut entry.agent else {

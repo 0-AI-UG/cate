@@ -5,14 +5,13 @@ mod agent_activity;
 mod agent_edits;
 mod agent_policy;
 mod historical_usage;
-mod hook_peer;
+mod hook_source;
 mod processes;
-pub(crate) use agent_policy::AgentClis;
 use cate_foundation::{ConfinedDirectory, ConfinedFileWriter, JsonStore, StoreError};
 use cate_protocol::trust_rpc::{TrustChange, TrustCursor, TrustHealth, TrustSnapshot};
 pub use historical_usage::TrustedHistoricalCodexUsage;
 pub(crate) use historical_usage::TrustedHistoricalUsage;
-pub(crate) use hook_peer::HookPeer;
+pub(crate) use hook_source::HookSource;
 pub(crate) use processes::CallerScope;
 pub(crate) use processes::CallerTargetError;
 pub(crate) use processes::ConversationFeeds;
@@ -148,7 +147,10 @@ struct Inner {
     cleanup_requested: Arc<AtomicBool>,
     /// A prompt longer than a terminal takes at once is being typed.
     typing_long_prompt: AtomicBool,
-    agent_clis: Mutex<agent_policy::AgentClis>,
+    /// Cate's code in the agent CLIs.
+    pub(crate) agent_hooks: Arc<crate::agent_hooks::AgentHooks>,
+    /// What an agent's prompt context is read from, once the workspace has it.
+    document: std::sync::OnceLock<crate::DocumentHandle>,
     /// The `cate` of this install, which every terminal gets.
     cli: std::sync::OnceLock<std::path::PathBuf>,
     root_identity: (u64, u64),
@@ -1105,30 +1107,6 @@ impl TrustHandle {
             .await
             .map_err(skill_worker_unavailable)?
     }
-
-    /// Install or remove the selected provider's workspace hook entries.
-    /// The bridge executable is supplied by the native host.
-    pub async fn configure_agent_hooks(
-        &self,
-        provider: cate_model::AgentProvider,
-        bridge: Option<std::path::PathBuf>,
-    ) -> Result<bool, TrustedProcessError> {
-        self.process_work(move |inner, state| {
-            let current = inner.verify(state).map_err(TrustedProcessError::Trust)?;
-            if !current.trusted || !current.decided || current.health != TrustHealth::Ready {
-                return Err(TrustedProcessError::Untrusted);
-            }
-            inner.verify_process_root(state)?;
-            crate::agent_hooks::configure(
-                inner._endpoint.paths().workspace(),
-                provider,
-                bridge.as_deref(),
-            )
-            .map_err(TrustedProcessError::Io)
-        })
-        .await
-        .map_err(TrustedProcessError::Trust)?
-    }
 }
 /// Sole decision owner. Current services may observe decisions; concrete trusted
 /// resource starts and joined revocation still need their own owner integration.
@@ -1235,7 +1213,11 @@ impl RuntimeEndpoint {
                 patch_history: Default::default(),
                 cleanup_requested: Arc::new(AtomicBool::new(false)),
                 typing_long_prompt: AtomicBool::new(false),
-                agent_clis: Default::default(),
+                agent_hooks: Arc::new(
+                    crate::agent_hooks::AgentHooks::new(self.paths().directory())
+                        .map_err(io::Error::other)?,
+                ),
+                document: std::sync::OnceLock::new(),
                 cli: std::sync::OnceLock::new(),
                 root_identity,
                 settings,
@@ -1287,6 +1269,14 @@ impl Drop for TrustOwner {
     }
 }
 impl Inner {
+    /// The `cate` of this install, while it is there.
+    fn cli(&self) -> Option<&std::path::Path> {
+        self.cli
+            .get()
+            .map(|cli| cli.as_path())
+            .filter(|cli| cli.is_file())
+    }
+
     fn git_grant(&self) -> std::sync::MutexGuard<'_, crate::repository::GitGrant> {
         self.git_grant
             .lock()

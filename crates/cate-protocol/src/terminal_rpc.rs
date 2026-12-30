@@ -28,7 +28,6 @@ crate::rpc::methods! {
     ContinueShell, CONTINUE_SHELL, "terminal.continue", ContinueShellRequest => ContinueShellReply, Workspace, 10000;
     Shell, SHELL, "terminal.shell", ShellLaunchRequest => ShellLaunchReply, Workspace, 10000;
     AgentProviders, AGENT_PROVIDERS, "agent.providers", () => Vec<cate_model::AgentProvider>, Workspace, 1000;
-    AgentApprovals, AGENT_APPROVALS, "agent.approvals", () => AgentApproval, Workspace, 10000;
     LaunchAgent, LAUNCH_AGENT, "agent.launch", AgentLaunchRequest => LaunchReply, Workspace, 10000;
     ResumeAgent, RESUME_AGENT, "agent.resume", ResumeAgentRequest => ResumeAgentReply, Workspace, 10000;
     Stop, STOP, "terminal.stop", StopRequest => StopReply, Workspace, 5000;

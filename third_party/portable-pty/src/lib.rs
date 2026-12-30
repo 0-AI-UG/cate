@@ -53,7 +53,7 @@ pub use cmdbuilder::CommandBuilder;
 #[cfg(target_os = "macos")]
 mod process_identity;
 #[cfg(target_os = "macos")]
-pub use process_identity::{NativeProcessIdentity, NativeProcessPeer};
+pub use process_identity::NativeProcessIdentity;
 
 #[cfg(unix)]
 pub mod unix;

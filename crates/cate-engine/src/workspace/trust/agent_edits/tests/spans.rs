@@ -63,14 +63,14 @@ fn a_file_belongs_to_the_call_that_ran_when_it_changed() {
     let mut spans = Spans::default();
     let started = spans.now();
     assert_eq!(owners(&mut spans, started, None), []);
-    spans.open(span("one", "first"));
+    spans.open(span("one", "first"), None);
     // Written right after the call started.
     let early = spans.last + 1;
     settle(&mut spans);
     ends(&mut spans, "first");
     let between = settle(&mut spans);
     settle(&mut spans);
-    spans.open(span("two", "second"));
+    spans.open(span("two", "second"), None);
     let late = settle(&mut spans);
     ends(&mut spans, "second");
     settle(&mut spans);
@@ -98,8 +98,8 @@ fn a_file_belongs_to_the_call_that_ran_when_it_changed() {
 #[test]
 fn agents_that_ran_at_once_both_get_a_file_and_it_says_so() {
     let mut spans = Spans::default();
-    spans.open(span("one", "first"));
-    spans.open(span("two", "second"));
+    spans.open(span("one", "first"), None);
+    spans.open(span("two", "second"), None);
     let written = settle(&mut spans);
     ends(&mut spans, "first");
     let started = spans.now();
@@ -112,9 +112,9 @@ fn agents_that_ran_at_once_both_get_a_file_and_it_says_so() {
 #[test]
 fn of_one_agents_calls_the_latest_has_a_file() {
     let mut spans = Spans::default();
-    spans.open(span("one", "task"));
+    spans.open(span("one", "task"), None);
     settle(&mut spans);
-    spans.open(span("one", "inner"));
+    spans.open(span("one", "inner"), None);
     let written = settle(&mut spans);
     ends(&mut spans, "inner");
     let started = spans.now();
@@ -130,7 +130,7 @@ fn a_file_without_a_stamp_changed_between_two_snapshots() {
     let first = settle(&mut spans);
     assert_eq!(owners(&mut spans, first, None), []);
     settle(&mut spans);
-    spans.open(span("one", "move"));
+    spans.open(span("one", "move"), None);
     ends(&mut spans, "move");
     let started = settle(&mut spans);
     // Gone, or older than the last snapshot, which did not have it.
@@ -145,8 +145,8 @@ fn a_file_without_a_stamp_changed_between_two_snapshots() {
 #[test]
 fn a_repeated_start_opens_no_second_span_and_a_repeated_end_none_at_all() {
     let mut spans = Spans::default();
-    spans.open(span("one", "call"));
-    spans.open(span("one", "call"));
+    spans.open(span("one", "call"), None);
+    spans.open(span("one", "call"), None);
     assert_eq!(spans.spans.len(), 1);
     ends(&mut spans, "call");
     assert!(!spans.close(|_| true) && !spans.any_open());
@@ -176,7 +176,7 @@ fn a_checkout_has_one_snapshot_at_a_time_and_one_more_for_all_asked_meanwhile() 
 fn a_stamp_in_whole_seconds_still_finds_the_call_that_started_in_that_second() {
     let mut spans = Spans::default();
     let started = spans.now();
-    spans.open(span("one", "call"));
+    spans.open(span("one", "call"), None);
     ends(&mut spans, "call");
     let second = spans.last - spans.last % SECOND;
     let found = owners(&mut spans, started, Some(second));

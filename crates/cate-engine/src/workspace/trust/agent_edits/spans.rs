@@ -92,8 +92,9 @@ impl Spans {
         self.last
     }
 
-    /// A span of the same name that is still open goes on.
-    pub(super) fn open(&mut self, span: Span) {
+    /// A span of the same name that is still open goes on. `started`: when it
+    /// began, from a CLI that tells it late.
+    pub(super) fn open(&mut self, span: Span, started: Option<Time>) {
         let known = self.spans.iter().any(|open| {
             open.end.is_none()
                 && open.span.source == span.source
@@ -101,7 +102,8 @@ impl Spans {
                 && open.span.call == span.call
         });
         if !known {
-            let start = self.now();
+            let now = self.now();
+            let start = started.map_or(now, |started| started.min(now));
             self.spans.push(Timed {
                 span,
                 start,

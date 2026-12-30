@@ -541,7 +541,6 @@ mod tests {
         AgentLaunchProfile {
             executable,
             environment: BTreeMap::from([("PATH".into(), "/usr/bin:/bin".into())]),
-            hook_bridge: None,
         }
     }
 

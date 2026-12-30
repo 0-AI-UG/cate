@@ -106,19 +106,19 @@ fn enqueue(queue: &mut Queue, text: &str) -> u64 {
 
 fn submit(queue: &mut Queue, terminal: &mut Terminal, text: &str) {
     assert_eq!(queue.items[0].text, text);
-    queue.drive(Some(&mut terminal.pty), 1, false, true);
+    queue.drive(Some(&mut terminal.pty), 1, false, true, Link::default());
     assert_eq!(queue.items[0].state, PromptState::Sending);
     let revision = queue.revision;
-    queue.drive(Some(&mut terminal.pty), 1, false, true);
+    queue.drive(Some(&mut terminal.pty), 1, false, true, Link::default());
     assert_eq!(
         queue.revision, revision,
         "duplicate ready must not submit another prompt"
     );
     // The agent answers the paste; its Enter goes once that rested.
-    queue.drive(Some(&mut terminal.pty), 2, false, true);
+    queue.drive(Some(&mut terminal.pty), 2, false, true, Link::default());
     assert_eq!(queue.items[0].state, PromptState::Sending);
     sleep(ANSWER_QUIET);
-    queue.drive(Some(&mut terminal.pty), 2, false, true);
+    queue.drive(Some(&mut terminal.pty), 2, false, true, Link::default());
     assert_eq!(queue.items[0].state, PromptState::AwaitingConsumption);
     assert_eq!(terminal.line(), format!("received:{text}"));
 }
@@ -128,7 +128,7 @@ fn expire_submitted(queue: &mut Queue, terminal: &mut Terminal) {
         panic!("the physical prompt must be submitted before expiring its deadline");
     };
     *deadline = Instant::now();
-    queue.drive(Some(&mut terminal.pty), 2, false, true);
+    queue.drive(Some(&mut terminal.pty), 2, false, true, Link::default());
     assert_eq!(queue.items[0].state, PromptState::Failed);
 }
 
@@ -140,12 +140,7 @@ fn a_ready_native_terminal_takes_one_attachment_prompt_and_confirms_consumption(
     fs::create_dir(&workspace).unwrap();
     fs::write(workspace.join("context.txt"), b"Exact private text\n").unwrap();
     let mut terminal = Terminal::open(&workspace);
-    let provider = AgentProvider::Pi;
-    let mut queue = Queue::new(
-        watch::channel(()).0,
-        Some(&workspace),
-        FileRoute::of(provider, true),
-    );
+    let mut queue = Queue::new(watch::channel(()).0, Some(&workspace));
     let receipt = change(
         &mut queue,
         PromptAction::EnqueueWithFiles {
@@ -157,7 +152,8 @@ fn a_ready_native_terminal_takes_one_attachment_prompt_and_confirms_consumption(
     .unwrap();
     assert_eq!(receipt.prompts[0].files, 1);
     submit(&mut queue, &mut terminal, "fix it");
-    let context = queue.started_turn(provider, Some("fix it")).unwrap();
+    let context = queue.take_file_context().unwrap();
+    queue.started_turn();
     assert_eq!(
         context,
         format!(
@@ -177,7 +173,7 @@ fn a_native_terminal_receives_three_queued_prompts_in_distinct_ready_intervals()
         enqueue(&mut queue, text);
     }
     let before = queue.revision;
-    queue.drive(Some(&mut terminal.pty), 1, false, false);
+    queue.drive(Some(&mut terminal.pty), 1, false, false, Link::default());
     assert_eq!(queue.revision, before);
     for (index, text) in ["one", "two", "three"].into_iter().enumerate() {
         submit(&mut queue, &mut terminal, text);
@@ -187,17 +183,17 @@ fn a_native_terminal_receives_three_queued_prompts_in_distinct_ready_intervals()
                 .iter()
                 .all(|prompt| prompt.state == PromptState::Queued)
         );
-        queue.started_turn(AgentProvider::Pi, Some(text));
+        queue.started_turn();
         assert_eq!(queue.items.len(), 2 - index);
         let before = queue.revision;
-        queue.drive(Some(&mut terminal.pty), 3, false, false);
+        queue.drive(Some(&mut terminal.pty), 3, false, false, Link::default());
         assert_eq!(queue.revision, before);
     }
     assert!(queue.items.is_empty());
 }
 
 #[test]
-fn a_failed_native_prompt_blocks_the_successor_until_a_matching_late_turn() {
+fn a_failed_native_prompt_blocks_the_successor_until_a_late_turn() {
     let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
     let mut terminal = Terminal::open(fixture.root());
     let mut queue = Queue::default();
@@ -206,19 +202,18 @@ fn a_failed_native_prompt_blocks_the_successor_until_a_matching_late_turn() {
     submit(&mut queue, &mut terminal, "go");
     expire_submitted(&mut queue, &mut terminal);
     let before = queue.revision;
-    queue.drive(Some(&mut terminal.pty), 3, false, true);
-    queue.started_turn(AgentProvider::Pi, Some("unrelated"));
+    queue.drive(Some(&mut terminal.pty), 3, false, true, Link::default());
     assert_eq!(queue.revision, before);
     assert_eq!(queue.items[0].id, first);
     assert_eq!(queue.items[1].state, PromptState::Queued);
 
-    queue.started_turn(AgentProvider::Pi, Some("go"));
+    queue.started_turn();
     assert_eq!(queue.items.len(), 1);
     assert_eq!(queue.items[0].id, next);
-    queue.drive(Some(&mut terminal.pty), 3, false, false);
+    queue.drive(Some(&mut terminal.pty), 3, false, false, Link::default());
     assert_eq!(queue.items[0].state, PromptState::Queued);
     submit(&mut queue, &mut terminal, "next");
-    queue.started_turn(AgentProvider::Pi, Some("next"));
+    queue.started_turn();
     assert!(queue.items.is_empty());
 }
 
@@ -251,7 +246,7 @@ fn a_native_prompt_can_be_withdrawn_while_queued_or_failed_but_not_in_flight() {
         matches!(change(&mut queue, PromptAction::Withdraw { id: first }), Err(error) if error.code == Code::Gone)
     );
     submit(&mut queue, &mut terminal, "last");
-    queue.started_turn(AgentProvider::Pi, Some("last"));
+    queue.started_turn();
     assert!(queue.items.is_empty());
 }
 
@@ -261,15 +256,27 @@ fn enter_waits_until_a_start_screen_still_drawing_has_rested() {
     let mut terminal = Terminal::open(fixture.root());
     let mut queue = Queue::default();
     enqueue(&mut queue, "go");
-    queue.drive(Some(&mut terminal.pty), 1, false, true);
+    queue.drive(Some(&mut terminal.pty), 1, false, true, Link::default());
     for revision in 2..6 {
-        queue.drive(Some(&mut terminal.pty), revision, false, true);
+        queue.drive(
+            Some(&mut terminal.pty),
+            revision,
+            false,
+            true,
+            Link::default(),
+        );
         sleep(ANSWER_QUIET / 2);
-        queue.drive(Some(&mut terminal.pty), revision, false, true);
+        queue.drive(
+            Some(&mut terminal.pty),
+            revision,
+            false,
+            true,
+            Link::default(),
+        );
         assert_eq!(queue.items[0].state, PromptState::Sending);
     }
     sleep(ANSWER_QUIET);
-    queue.drive(Some(&mut terminal.pty), 5, false, true);
+    queue.drive(Some(&mut terminal.pty), 5, false, true, Link::default());
     assert_eq!(queue.items[0].state, PromptState::AwaitingConsumption);
     assert_eq!(terminal.line(), "received:go");
 }
@@ -280,14 +287,14 @@ fn enter_goes_anyway_to_a_terminal_that_never_answers_a_paste() {
     let mut terminal = Terminal::open(fixture.root());
     let mut queue = Queue::default();
     enqueue(&mut queue, "go");
-    queue.drive(Some(&mut terminal.pty), 1, false, true);
+    queue.drive(Some(&mut terminal.pty), 1, false, true, Link::default());
     sleep(ANSWER_QUIET * 2);
-    queue.drive(Some(&mut terminal.pty), 1, false, true);
+    queue.drive(Some(&mut terminal.pty), 1, false, true, Link::default());
     let Some(Delivery::Enter { deadline, .. }) = &mut queue.delivery else {
         panic!("a paste without an answer must wait before its Enter");
     };
     *deadline = Instant::now();
-    queue.drive(Some(&mut terminal.pty), 1, false, true);
+    queue.drive(Some(&mut terminal.pty), 1, false, true, Link::default());
     assert_eq!(queue.items[0].state, PromptState::AwaitingConsumption);
     assert_eq!(terminal.line(), "received:go");
 }

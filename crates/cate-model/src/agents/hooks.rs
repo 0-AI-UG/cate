@@ -1,4 +1,12 @@
-use super::{AgentAskSource, AgentProvider, tool_uses::claude_task};
+//! What Cate's code inside each agent CLI posts, read into one event stream.
+//! Raw payloads are read here, in `tool_uses` and in `tool_calls` alone.
+
+use super::{
+    AgentAskContent, AgentProvider,
+    ask::{covers, permission_ask, plan_ask, prompt_ask, questions_ask},
+    steps::{tool_name, tool_request},
+    tool_uses::claude_task,
+};
 use serde_json::Value;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -7,14 +15,25 @@ pub enum AgentHookKind {
     SessionEnd,
     TurnStart,
     TurnEnd,
+    /// The turn runs: a request was answered, or a tool call started or ended.
     TurnResume,
-    PermissionCheck,
+    /// The CLI asks the person, and will say when that is answered.
     PermissionWait,
     /// Says what the agent does, without starting or ending a turn.
     Activity,
 }
 
+/// The CLI's own word on what it does now, whatever was reported before.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentDeclaredState {
+    Working,
+    Blocked,
+    Idle,
+    Done,
+    Error,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentHookEvent<'a> {
     pub provider: AgentProvider,
     pub kind: AgentHookKind,
@@ -23,20 +42,16 @@ pub struct AgentHookEvent<'a> {
     pub conversation_reset: bool,
     pub reopens_cleared_session: bool,
     pub interrupted: bool,
-    /// What a permission check or wait asks to do, in the CLI's own words
-    /// (legacy `permission`): trimmed, never empty.
-    pub permission: Option<&'a str>,
-    /// The call a permission check asks about: the tool's name and input.
-    pub request: Option<(&'a str, &'a Value)>,
+    /// What the agent asks, in a few words: trimmed, never empty. With a turn's
+    /// end, what it offers to go on with: it is at its prompt all the same.
+    /// With `Activity`, what it asks while it works on.
+    pub permission: Option<String>,
     /// The same for a client that lets the person answer there; none when only
     /// the terminal can.
-    pub ask: Option<AgentAskSource<'a>>,
+    pub ask: Option<AgentAskContent>,
     /// The CLI's id of what is asked, and with a turn that goes on of what was
     /// answered; without one, an answer is to all it asks.
     pub ask_id: Option<&'a str>,
-    /// A hook reports the answer, so the Enter typed for it says nothing yet
-    /// (it may only pick the first of several).
-    pub answer_reported: bool,
     /// The tool call that asks, when it started already.
     pub ask_call: Option<&'a str>,
     /// A tool call that started, or ended.
@@ -45,16 +60,17 @@ pub struct AgentHookEvent<'a> {
     pub compacting: Option<bool>,
     /// A compaction failed, in the CLI's words; nothing for an agent that is
     /// not compacting.
-    pub compaction_error: Option<&'a str>,
+    pub compaction_error: Option<String>,
     /// The turn failed, in the CLI's words.
-    pub error: Option<&'a str>,
+    pub error: Option<String>,
     /// Neither a completion nor an interrupt: a dialog of the CLI's own
-    /// closed, or it cannot say how the turn ended. No attention.
+    /// closed. No attention.
     pub silent: bool,
     /// A turn the CLI started itself (background work ended): no prompt
     /// anyone sent was taken.
     pub automatic: bool,
-    /// The agent this hook is about, one this one started: its asking and its
+    pub state: Option<AgentDeclaredState>,
+    /// The agent this event is about, one this one started: its asking and its
     /// end say nothing about the turn.
     pub subagent: Option<AgentHookSubagent<'a>>,
     /// turn-end: all that still runs in the background, when the CLI says
@@ -65,19 +81,21 @@ pub struct AgentHookEvent<'a> {
     /// turn-end: commands whose end the CLI did not report run on in the
     /// background.
     pub commands_run_on: bool,
-    /// The runtime's clock as it took the hook, empty when it gave none.
+    /// The runtime's clock as it took the event, empty when it gave none.
     pub at: &'a str,
 }
 
-/// An agent the panel's agent started, as one of its hooks names it.
+/// An agent the panel's agent started, as an event names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AgentHookSubagent<'a> {
     pub id: &'a str,
     pub started: bool,
+    /// Beside the turn that started it, and after it.
+    pub runs_on: bool,
     pub done: bool,
 }
 
-/// A tool call as a lifecycle hook reports it.
+/// A tool call as an event reports it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AgentHookTool<'a> {
     /// The CLI's id for the call.
@@ -91,7 +109,7 @@ pub struct AgentHookTool<'a> {
 }
 
 impl<'a> AgentHookEvent<'a> {
-    /// A turn edge the runtime read itself, with nothing else to say.
+    /// An event with nothing else to say.
     pub fn bare(provider: AgentProvider, kind: AgentHookKind, session_id: Option<&'a str>) -> Self {
         Self {
             provider,
@@ -102,10 +120,8 @@ impl<'a> AgentHookEvent<'a> {
             reopens_cleared_session: false,
             interrupted: false,
             permission: None,
-            request: None,
             ask: None,
             ask_id: None,
-            answer_reported: false,
             ask_call: None,
             tool: None,
             compacting: None,
@@ -113,12 +129,37 @@ impl<'a> AgentHookEvent<'a> {
             error: None,
             silent: false,
             automatic: false,
+            state: None,
             subagent: None,
             background: None,
             notification: None,
             commands_run_on: false,
             at: "",
         }
+    }
+
+    /// What is asked: its words, and what a client can answer.
+    fn asks(&mut self, permission: Option<String>, ask: Option<AgentAskContent>) {
+        self.permission = permission;
+        self.ask = ask.filter(AgentAskContent::valid);
+    }
+
+    fn questioned(&mut self, input: &Value, standing: bool) {
+        let first = words(&input["questions"][0]["question"]);
+        let said = first.unwrap_or("The agent asks you a question.").to_owned();
+        self.asks(Some(said), questions_ask(input, standing));
+    }
+
+    fn planned(&mut self, plan: &Value, always: Option<String>) {
+        let said = "The plan is ready for your approval.".to_owned();
+        self.asks(Some(said), plan_ask(plan, always));
+    }
+
+    fn requested(&mut self, name: &str, input: &Value, always: Option<String>) {
+        self.asks(
+            tool_request(name, input),
+            permission_ask(name, input, always),
+        );
     }
 }
 
@@ -132,15 +173,8 @@ fn words(value: &Value) -> Option<&str> {
         .filter(|text| !text.is_empty())
 }
 
-/// The question a question tool asks first, in any CLI's spelling.
-fn question(input: &Value) -> &str {
-    words(&input["questions"][0]["question"]).unwrap_or("The agent asks you a question.")
-}
-
-/// A question tool that asks; its hooks report the answer.
-fn questioned<'a>(event: &mut AgentHookEvent<'a>, input: &'a Value) {
-    event.permission = Some(question(input));
-    event.answer_reported = true;
+fn failed(value: &Value) -> String {
+    words(value).unwrap_or("The request failed.").to_owned()
 }
 
 /// The tool of a snake_case payload (claude, codex).
@@ -155,8 +189,8 @@ fn snake_tool(payload: &Value, done: bool) -> Option<AgentHookTool<'_>> {
     })
 }
 
-/// Interpret lifecycle evidence after the runtime has authenticated the provider and PTY.
-/// The payload itself supplies no terminal or process authority.
+/// Read what was posted, once the runtime has authenticated the provider and
+/// the terminal. The payload itself supplies no terminal or process authority.
 pub fn normalize_agent_hook(
     provider: AgentProvider,
     payload: &Value,
@@ -170,89 +204,112 @@ pub fn normalize_agent_hook(
     };
     let mut event = AgentHookEvent::bare(provider, AgentHookKind::Activity, session_id);
     match provider {
-        ClaudeCode | Codex => snake_hook(&mut event, payload)?,
-        OpenCode => opencode_hook(&mut event, payload)?,
-        Pi => pi_hook(&mut event, payload)?,
+        ClaudeCode | Codex => snake_event(&mut event, payload)?,
+        OpenCode => opencode_event(&mut event, payload)?,
+        Pi => pi_event(&mut event, payload)?,
     }
-    let projected_opencode = provider == OpenCode && payload["type"] == "session.v2.activity";
     let claude_end = provider == ClaudeCode && event.kind == AgentHookKind::SessionEnd;
     // A sub-agent's turn ids are its own.
-    if !projected_opencode && !claude_end && event.subagent.is_none() {
-        event.turn_id = ["turn_id", "turnId", "prompt_id", "promptId"]
+    if !claude_end && event.subagent.is_none() {
+        event.turn_id = ["turn_id", "turnId"]
             .into_iter()
             .find_map(|field| payload[field].as_str());
     }
     Some(event)
 }
 
-fn snake_hook<'a>(event: &mut AgentHookEvent<'a>, payload: &'a Value) -> Option<()> {
+fn snake_event<'a>(event: &mut AgentHookEvent<'a>, payload: &'a Value) -> Option<()> {
     use AgentHookKind::*;
     let claude = event.provider == AgentProvider::ClaudeCode;
     let name = payload["hook_event_name"].as_str()?;
-    // Sub-agents inherit the terminal and post with their own id.
+    // Sub-agents post with their own id.
     if let Some(id) = payload["agent_id"].as_str().filter(|id| !id.is_empty()) {
-        return child_hook(event, payload, id, name);
+        return child_event(event, payload, id, name);
     }
     event.kind = match name {
         "SessionStart" => SessionStart,
-        "UserPromptSubmit" => {
-            // What Claude submits itself when background work ends.
-            event.notification = payload["prompt"]
-                .as_str()
-                .filter(|prompt| claude && prompt.contains("<task-notification>"));
-            event.automatic = event.notification.is_some();
+        "TurnStart" => {
+            // A turn nobody's prompt started: background work ended, or it
+            // goes on.
+            event.automatic =
+                claude && words(&payload["prompt"]).is_none_or(|said| said.contains(NOTIFICATION));
             TurnStart
+        }
+        "TurnEnd" => {
+            event.interrupted = payload["interrupted"] == true;
+            if !event.interrupted && !payload["error"].is_null() {
+                event.error = Some(match claude {
+                    true => failed(&payload["error"]),
+                    false => provider_failure(&payload["error"]),
+                });
+            }
+            event.background = claude.then(|| &payload["background_tasks"]);
+            // A command Codex yielded from runs on.
+            event.commands_run_on = !claude;
+            // Its plan mode ends with the turn, and a menu of the terminal's.
+            if !claude && words(&payload["plan"]).is_some() {
+                event.planned(&payload["plan"], None);
+                event.ask_id = words(&payload["ask_id"]);
+            }
+            TurnEnd
+        }
+        "State" if claude => {
+            event.state = Some(match payload["state"].as_str()? {
+                "working" => AgentDeclaredState::Working,
+                "blocked" => AgentDeclaredState::Blocked,
+                "idle" => AgentDeclaredState::Idle,
+                _ => return None,
+            });
+            Activity
+        }
+        "Ask" => {
+            let always = match claude {
+                true => claude_always(payload),
+                false => codex_always(payload),
+            };
+            let standing = !claude && payload["standing"] == true;
+            asked(event, payload, always, standing);
+            if !standing {
+                PermissionWait
+            } else if matches!(event.ask, Some(AgentAskContent::Questions { .. })) {
+                Activity
+            } else {
+                return None;
+            }
+        }
+        "AskEnd" => {
+            event.ask_id = words(&payload["ask_id"]);
+            TurnResume
+        }
+        // What Claude submits itself when background work ends.
+        "UserPromptSubmit" if claude => {
+            event.notification = Some(
+                payload["prompt"]
+                    .as_str()
+                    .filter(|prompt| prompt.contains(NOTIFICATION))?,
+            );
+            Activity
         }
         "PreToolUse" => {
             event.tool = snake_tool(payload, false);
-            match payload["tool_name"].as_str() {
-                // Both are a question to the person, told seconds before
-                // Claude's notification.
-                Some("AskUserQuestion") if claude => {
-                    questioned(event, &payload["tool_input"]);
-                    event.ask_call = words(&payload["tool_use_id"]);
-                    PermissionWait
-                }
-                Some("ExitPlanMode") if claude => {
-                    event.permission = Some("The plan is ready for your approval.");
-                    PermissionWait
-                }
-                Some("request_user_input") if !claude => {
-                    questioned(event, &payload["tool_input"]);
-                    event.ask_call = words(&payload["tool_use_id"]);
-                    PermissionWait
-                }
-                _ => TurnResume,
-            }
+            TurnResume
         }
         "PostToolUse" => {
             event.tool = snake_tool(payload, true);
             if claude && let Some(tool) = &mut event.tool {
                 tool.background = claude_task(payload);
             }
-            TurnResume
+            // One of Codex's that ends after its turn says nothing about the
+            // turn that runs.
+            if claude || !payload["turn_id"].is_null() {
+                TurnResume
+            } else {
+                Activity
+            }
         }
         "PostToolUseFailure" | "PermissionDenied" if claude => {
             event.tool = snake_tool(payload, true);
             TurnResume
-        }
-        "Stop" => {
-            event.background = claude.then(|| &payload["background_tasks"]);
-            // A command Codex yielded from runs on.
-            event.commands_run_on = !claude;
-            TurnEnd
-        }
-        "StopFailure" if claude => {
-            event.error = words(&payload["last_assistant_message"])
-                .or_else(|| words(&payload["error"]))
-                .or(Some("The request failed."));
-            event.background = Some(&payload["background_tasks"]);
-            TurnEnd
-        }
-        "Interrupt" => {
-            event.interrupted = true;
-            event.commands_run_on = !claude;
-            TurnEnd
         }
         // Claude also summarizes on its own, mostly ahead of time beside the
         // turn or while it idles, uses that at a later prompt or never, and
@@ -267,26 +324,6 @@ fn snake_hook<'a>(event: &mut AgentHookEvent<'a>, payload: &'a Value) -> Option<
             event.conversation_reset = payload["reason"] == "clear";
             SessionEnd
         }
-        // The two questions wait already.
-        "PermissionRequest"
-            if claude
-                && matches!(
-                    payload["tool_name"].as_str(),
-                    Some("AskUserQuestion" | "ExitPlanMode")
-                ) =>
-        {
-            return None;
-        }
-        "PermissionRequest" => {
-            let tool = payload["tool_name"].as_str().unwrap_or("");
-            event.request = Some((tool, &payload["tool_input"]));
-            event.ask = Some(AgentAskSource::Permission(tool, &payload["tool_input"]));
-            PermissionCheck
-        }
-        "Notification" if claude && payload["notification_type"] == "permission_prompt" => {
-            event.permission = words(&payload["message"]);
-            PermissionWait
-        }
         _ => return None,
     };
     event.reopens_cleared_session =
@@ -294,19 +331,44 @@ fn snake_hook<'a>(event: &mut AgentHookEvent<'a>, payload: &'a Value) -> Option<
     Some(())
 }
 
+const NOTIFICATION: &str = "<task-notification>";
+
+/// What a payload of Cate's code in the CLI asks (claude, codex).
+fn asked<'a>(
+    event: &mut AgentHookEvent<'a>,
+    payload: &'a Value,
+    always: Option<String>,
+    standing: bool,
+) {
+    let (name, input) = (words(&payload["tool_name"]), &payload["tool_input"]);
+    let name = name.unwrap_or_default();
+    if tool_name(name) == "Question" {
+        event.questioned(input, standing);
+    } else if name == "ExitPlanMode" {
+        event.planned(&input["plan"], always);
+    } else {
+        event.requested(name, input, always);
+    }
+    if payload["answerable"] == false {
+        event.ask = None;
+    }
+    event.ask_id = words(&payload["ask_id"]);
+    event.ask_call = words(&payload["tool_use_id"]);
+}
+
 /// What an agent the panel's agent started says about itself (claude, codex):
 /// what it asks, that it goes on, that it ended.
-fn child_hook<'a>(
+fn child_event<'a>(
     event: &mut AgentHookEvent<'a>,
     payload: &'a Value,
     id: &'a str,
     name: &str,
 ) -> Option<()> {
-    use AgentHookKind::*;
     let claude = event.provider == AgentProvider::ClaudeCode;
     let mut child = AgentHookSubagent {
         id,
         started: false,
+        runs_on: false,
         done: false,
     };
     match name {
@@ -315,16 +377,22 @@ fn child_hook<'a>(
         "StopFailure" if claude => {
             event.compaction_error = words(&payload["last_assistant_message"])
                 .or_else(|| words(&payload["error"]))
-                .or(Some("Compaction failed."));
+                .or(Some("Compaction failed."))
+                .map(str::to_owned);
             return Some(());
         }
-        "PermissionRequest" => {
-            let tool = payload["tool_name"].as_str().unwrap_or("");
-            event.request = Some((tool, &payload["tool_input"]));
-            event.kind = PermissionCheck;
+        // Answered in the terminal.
+        "Ask" => {
+            asked(event, payload, None, false);
+            event.ask = None;
+            event.kind = AgentHookKind::PermissionWait;
         }
+        "AskEnd" => event.ask_id = words(&payload["ask_id"]),
         "SubagentStop" => child.done = true,
-        "SubagentStart" => child.started = true,
+        "SubagentStart" => {
+            child.started = true;
+            child.runs_on = !claude;
+        }
         "PreToolUse" => event.tool = snake_tool(payload, false),
         "PostToolUse" | "PostToolUseFailure" | "PermissionDenied" => {
             event.tool = snake_tool(payload, true);
@@ -335,27 +403,98 @@ fn child_hook<'a>(
     Some(())
 }
 
-fn opencode_hook<'a>(event: &mut AgentHookEvent<'a>, payload: &'a Value) -> Option<()> {
+/// What Claude's own "don't ask again" changes (`suggestions`); nothing when
+/// Cate cannot tell all of it.
+fn claude_always(payload: &Value) -> Option<String> {
+    if payload["tool_name"] == "ExitPlanMode" {
+        return Some("Edits to files, until this session ends".into());
+    }
+    let updates = payload["suggestions"]
+        .as_array()?
+        .iter()
+        .map(|update| {
+            let scope = match update["destination"].as_str()? {
+                "session" => "until this session ends",
+                "localSettings" | "projectSettings" => "in this project",
+                "userSettings" => "in every project",
+                _ => return None,
+            };
+            let what = match update["type"].as_str()? {
+                "setMode" if update["mode"] == "acceptEdits" => "Edits to files".to_owned(),
+                "addDirectories" => {
+                    let folders = (update["directories"].as_array()?.iter())
+                        .map(Value::as_str)
+                        .collect::<Option<Vec<_>>>()?;
+                    format!("Work in {}", folders.join(", "))
+                }
+                "addRules" if update["behavior"] == "allow" => {
+                    let rules = update["rules"].as_array()?.iter().map(|rule| {
+                        covers(
+                            rule["toolName"].as_str().unwrap_or("Tool"),
+                            rule["ruleContent"].as_str(),
+                        )
+                    });
+                    rules.collect::<Vec<_>>().join("; ")
+                }
+                _ => return None,
+            };
+            Some(format!("{what}, {scope}"))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    (!updates.is_empty()).then(|| updates.join(". "))
+}
+
+/// What accepting for the session, or the rule Codex proposes, allows from now
+/// on.
+fn codex_always(payload: &Value) -> Option<String> {
+    if let Some(rule) = payload["rule"].as_array() {
+        let rule = rule
+            .iter()
+            .map(Value::as_str)
+            .collect::<Option<Vec<_>>>()?
+            .join(" ");
+        return Some(format!("Commands that start with {rule}, in every project"));
+    }
+    (payload["for_session"] == true).then(|| {
+        match payload["tool_name"] == "apply_patch" {
+            true => "Edits to these files, until this session ends",
+            false => "This command, until this session ends",
+        }
+        .to_owned()
+    })
+}
+
+/// What OpenCode's "always" allows: the patterns it names, while its server
+/// runs.
+fn opencode_always(payload: &Value) -> Option<String> {
+    let tool = payload["permission"].as_str().unwrap_or("Tool");
+    let patterns = (payload["always"].as_array()?.iter())
+        .filter_map(Value::as_str)
+        .map(|pattern| covers(tool, Some(pattern)))
+        .collect::<Vec<_>>();
+    (!patterns.is_empty()).then(|| format!("{}, until OpenCode closes", patterns.join("; ")))
+}
+
+/// Why a turn of Codex's failed, in the provider's own words when they come as
+/// its JSON.
+fn provider_failure(error: &Value) -> String {
+    let said = error
+        .as_str()
+        .and_then(|text| serde_json::from_str::<Value>(text).ok())
+        .and_then(|error| words(&error["error"]["message"]).map(str::to_owned));
+    said.unwrap_or_else(|| failed(error))
+}
+
+fn opencode_event<'a>(event: &mut AgentHookEvent<'a>, payload: &'a Value) -> Option<()> {
     use AgentHookKind::*;
+    // An agent it started: its calls are its own.
+    if words(&payload["parentID"]).is_some() {
+        return None;
+    }
     event.kind = match payload["type"].as_str()? {
         "session.created" => SessionStart,
         "session.status" if payload["status"]["type"] == "busy" => TurnStart,
         "session.status" if payload["status"]["type"] == "idle" => TurnEnd,
-        "session.v2.activity" => {
-            let session = payload["sessionID"].as_str()?.strip_prefix("ses_")?;
-            if session.is_empty() || !session.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
-                return None;
-            }
-            match payload["status"].as_str()? {
-                "running" => TurnStart,
-                // Coordinator inactivity does not prove the turn succeeded.
-                "idle" => {
-                    event.silent = true;
-                    TurnEnd
-                }
-                _ => return None,
-            }
-        }
         // Not every abort brings a session error: its message always says it.
         "message.updated" if payload["error"]["name"] == "MessageAbortedError" => {
             event.interrupted = true;
@@ -367,9 +506,8 @@ fn opencode_hook<'a>(event: &mut AgentHookEvent<'a>, payload: &'a Value) -> Opti
             if error["name"] == "MessageAbortedError" {
                 event.interrupted = true;
             } else {
-                event.error = words(&error["data"]["message"])
-                    .or_else(|| words(&error["name"]))
-                    .or(Some("The request failed."));
+                let said = words(&error["data"]["message"]).map(str::to_owned);
+                event.error = Some(said.unwrap_or_else(|| failed(&error["name"])));
             }
             Activity
         }
@@ -377,8 +515,7 @@ fn opencode_hook<'a>(event: &mut AgentHookEvent<'a>, payload: &'a Value) -> Opti
             event.compacting = Some(false);
             Activity
         }
-        // A sub-agent's parts are its own.
-        "message.part.updated" if payload["parentSessionID"].is_null() => {
+        "message.part.updated" => {
             let part = &payload["part"];
             // The session goes busy only after this part.
             if part["type"] == "compaction" {
@@ -389,10 +526,9 @@ fn opencode_hook<'a>(event: &mut AgentHookEvent<'a>, payload: &'a Value) -> Opti
                 if part["type"] != "tool" || !matches!(status, "running" | "completed" | "error") {
                     return None;
                 }
-                let name = words(&part["tool"])?;
                 event.tool = Some(AgentHookTool {
                     id: words(&part["callID"])?,
-                    name,
+                    name: words(&part["tool"])?,
                     input: &part["state"]["input"],
                     done: status != "running",
                     background: None,
@@ -401,14 +537,12 @@ fn opencode_hook<'a>(event: &mut AgentHookEvent<'a>, payload: &'a Value) -> Opti
             }
         }
         "permission.asked" => {
-            let tool = words(&payload["permission"]).unwrap_or("");
-            event.request = Some((tool, &payload["metadata"]));
-            event.ask = Some(AgentAskSource::Permission(tool, &payload["metadata"]));
-            event.answer_reported = true;
+            let tool = words(&payload["permission"]).unwrap_or_default();
+            event.requested(tool, &payload["metadata"], opencode_always(payload));
             PermissionWait
         }
         "question.asked" => {
-            questioned(event, payload);
+            event.questioned(payload, false);
             PermissionWait
         }
         // A rejected permission ends the turn as an interrupt of the person's
@@ -423,16 +557,15 @@ fn opencode_hook<'a>(event: &mut AgentHookEvent<'a>, payload: &'a Value) -> Opti
     if matches!(event.kind, PermissionWait | TurnResume) {
         event.ask_id = words(&payload["requestID"]);
         event.ask_call = words(&payload["callID"]);
-        // What an agent it started asks is answered in the terminal, and what
-        // the plugin could not send whole.
-        if payload["fromSubagent"] == true || payload["cut"] == true {
+        // What an agent it started asks is answered in the terminal.
+        if payload["fromSubagent"] == true {
             event.ask = None;
         }
     }
     Some(())
 }
 
-fn pi_hook<'a>(event: &mut AgentHookEvent<'a>, payload: &'a Value) -> Option<()> {
+fn pi_event<'a>(event: &mut AgentHookEvent<'a>, payload: &'a Value) -> Option<()> {
     use AgentHookKind::*;
     let call = |done| {
         Some(AgentHookTool {
@@ -447,7 +580,7 @@ fn pi_hook<'a>(event: &mut AgentHookEvent<'a>, payload: &'a Value) -> Option<()>
         if payload["aborted"] == true {
             event.interrupted = true;
         } else {
-            event.error = words(&payload["error"]);
+            event.error = words(&payload["error"]).map(str::to_owned);
         }
     };
     event.kind = match payload["type"].as_str()? {
@@ -477,21 +610,32 @@ fn pi_hook<'a>(event: &mut AgentHookEvent<'a>, payload: &'a Value) -> Option<()>
             }
         }
         "ui_prompt_start" => {
-            event.permission = words(&payload["title"]).or(Some("The agent asks you a question."));
-            event.answer_reported = true;
-            if payload["cut"] != true {
-                event.ask = Some(AgentAskSource::Prompt {
-                    prompt: &payload["prompt"],
-                    calls: &payload["calls"],
-                });
-            }
+            // It is about the call that started last.
+            let about = payload["calls"].as_array().and_then(|calls| calls.last());
+            let ask = prompt_ask(&payload["prompt"], about);
+            let said = match &ask {
+                Some(AgentAskContent::Permission { request, .. }) => Some(request.clone()),
+                Some(AgentAskContent::Questions { questions, .. }) => {
+                    questions.first().map(|asked| asked.question.clone())
+                }
+                _ => words(&payload["title"]).map(str::to_owned),
+            };
+            event.asks(
+                said.or_else(|| Some("The agent asks you a question.".into())),
+                ask,
+            );
+            event.ask_id = words(&payload["prompt"]["id"]);
+            event.ask_call = about.and_then(|call| words(&call["id"]));
             PermissionWait
         }
         "ui_prompt_end" if payload["idle"] == true => {
             event.silent = true;
             TurnEnd
         }
-        "ui_prompt_end" => TurnResume,
+        "ui_prompt_end" => {
+            event.ask_id = words(&payload["prompt"]["id"]);
+            TurnResume
+        }
         "tool_execution_start" => {
             event.tool = Some(call(false)?);
             Activity

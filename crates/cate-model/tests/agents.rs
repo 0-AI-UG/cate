@@ -6,7 +6,7 @@ fn every_provider_builds_the_legacy_resume_arguments() {
     use AgentProvider::*;
     let cases: [(_, _, _, _, &[_]); 4] = [
         (ClaudeCode, "claude-code", "claude", false, &["--resume"]),
-        (Codex, "codex", "codex", true, &["resume"]),
+        (Codex, "codex", "codex", false, &["resume"]),
         (OpenCode, "opencode", "opencode", true, &["--session"]),
         (Pi, "pi", "pi", false, &["--session"]),
     ];
@@ -22,10 +22,7 @@ fn every_provider_builds_the_legacy_resume_arguments() {
         assert_eq!(definition.executable, executable);
         assert!(provider.matches_process_name(executable));
         assert_eq!(definition.resumable_at_session_start, resumable);
-        assert_eq!(
-            definition.reports_at_launch,
-            matches!(provider, ClaudeCode | Pi)
-        );
+        assert_eq!(definition.reports_at_launch, provider != OpenCode);
         assert_eq!(
             definition.resume_args("ses_a-0").unwrap(),
             [resume, &["ses_a-0"]].concat()
@@ -46,14 +43,14 @@ fn all_provider_lifecycle_adapters_preserve_session_and_turn_identity() {
     for (provider, start, end, interrupted) in [
         (
             ClaudeCode,
-            json!({"hook_event_name":"UserPromptSubmit","session_id":"session","turn_id":"turn"}),
-            json!({"hook_event_name":"Stop","session_id":"session","turn_id":"turn"}),
+            json!({"hook_event_name":"TurnStart","session_id":"session","turn_id":"turn"}),
+            json!({"hook_event_name":"TurnEnd","session_id":"session","turn_id":"turn"}),
             false,
         ),
         (
             Codex,
-            json!({"hook_event_name":"UserPromptSubmit","session_id":"session","turn_id":"turn"}),
-            json!({"hook_event_name":"Interrupt","session_id":"session","turn_id":"turn"}),
+            json!({"hook_event_name":"TurnStart","session_id":"session","turn_id":"turn"}),
+            json!({"hook_event_name":"TurnEnd","session_id":"session","turn_id":"turn","interrupted":true}),
             true,
         ),
         (
@@ -89,12 +86,7 @@ fn lifecycle_adapters_distinguish_approval_evidence_resets_and_unrelated_events(
     for (provider, payload, expected) in [
         (
             ClaudeCode,
-            json!({"hook_event_name":"PermissionRequest"}),
-            Some((PermissionCheck, false)),
-        ),
-        (
-            ClaudeCode,
-            json!({"hook_event_name":"Notification","notification_type":"permission_prompt"}),
+            json!({"hook_event_name":"Ask"}),
             Some((PermissionWait, false)),
         ),
         (
@@ -103,13 +95,8 @@ fn lifecycle_adapters_distinguish_approval_evidence_resets_and_unrelated_events(
             Some((SessionEnd, true)),
         ),
         (
-            ClaudeCode,
-            json!({"hook_event_name":"Notification","notification_type":"idle_prompt"}),
-            None,
-        ),
-        (
             Codex,
-            json!({"hook_event_name":"Stop","agent_id":"child"}),
+            json!({"hook_event_name":"TurnEnd","agent_id":"child"}),
             None,
         ),
         (
@@ -139,34 +126,6 @@ fn lifecycle_adapters_distinguish_approval_evidence_resets_and_unrelated_events(
                 .map(|event| (event.kind, event.conversation_reset)),
             expected,
             "{provider:?} {payload}"
-        );
-    }
-}
-
-#[test]
-fn opencode_projected_activity_has_an_exact_session_and_no_success_claim() {
-    use AgentHookKind::{TurnEnd, TurnStart};
-    let provider = AgentProvider::OpenCode;
-    for (status, kind, silent) in [("running", TurnStart, false), ("idle", TurnEnd, true)] {
-        let payload = json!({
-            "type": "session.v2.activity", "sessionID": "ses_fixture7", "status": status,
-            "turnId": "unattributed",
-        });
-        let event = normalize_agent_hook(provider, &payload).unwrap();
-        assert_eq!(event.kind, kind);
-        assert_eq!(event.session_id, Some("ses_fixture7"));
-        assert_eq!(event.turn_id, None);
-        assert_eq!(event.silent, silent);
-    }
-    for payload in [
-        json!({"type":"session.v2.activity","status":"running"}),
-        json!({"type":"session.v2.activity","sessionID":"ses_","status":"running"}),
-        json!({"type":"session.v2.activity","sessionID":"ses_fixture7","status":"complete"}),
-        json!({"type":"session.next.step.ended","sessionID":"ses_fixture7","finish":"stop"}),
-    ] {
-        assert!(
-            normalize_agent_hook(provider, &payload).is_none(),
-            "{payload}"
         );
     }
 }

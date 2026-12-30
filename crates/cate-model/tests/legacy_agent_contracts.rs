@@ -84,7 +84,11 @@ fn assert_events(
         let mut payload = base.clone();
         payload[field] = json!(name);
         let event = normalize_agent_hook(provider, &payload);
-        assert_eq!(event.map(|event| event.kind), kind, "{provider:?}: {name}");
+        assert_eq!(
+            event.as_ref().map(|event| event.kind),
+            kind,
+            "{provider:?}: {name}"
+        );
         if let Some(event) = event {
             assert_eq!(event.provider, provider);
             assert_eq!(event.session_id, Some("session"));
@@ -103,27 +107,28 @@ fn claude_and_codex_track_tool_resume_and_drop_subagent_stop_reports() {
             json!({"session_id":"session"}),
             &[
                 ("SessionStart", Some(SessionStart)),
-                ("UserPromptSubmit", Some(TurnStart)),
+                ("TurnStart", Some(TurnStart)),
                 ("PreToolUse", Some(TurnResume)),
-                ("PostToolUse", Some(TurnResume)),
-                ("PermissionRequest", Some(PermissionCheck)),
-                ("Stop", Some(TurnEnd)),
+                (
+                    "PostToolUse",
+                    Some(if provider == Codex {
+                        Activity
+                    } else {
+                        TurnResume
+                    }),
+                ),
+                ("Ask", Some(PermissionWait)),
+                ("TurnEnd", Some(TurnEnd)),
             ],
         );
         assert!(
             normalize_agent_hook(
                 provider,
-                &json!({"hook_event_name":"Stop","session_id":"session","agent_id":"child"})
+                &json!({"hook_event_name":"TurnEnd","session_id":"session","agent_id":"child"})
             )
             .is_none()
         );
     }
-    assert_events(
-        ClaudeCode,
-        "hook_event_name",
-        json!({"session_id":"session"}),
-        &[("StopFailure", Some(TurnEnd))],
-    );
     for reason in ["clear", "logout"] {
         let payload =
             json!({"hook_event_name":"SessionEnd","session_id":"session","reason":reason});
@@ -131,7 +136,8 @@ fn claude_and_codex_track_tool_resume_and_drop_subagent_stop_reports() {
         assert_eq!(event.kind, SessionEnd);
         assert_eq!(event.conversation_reset, reason == "clear");
     }
-    let payload = json!({"hook_event_name":"Interrupt","session_id":"session","turn_id":"turn-1"});
+    let payload = json!({"hook_event_name":"TurnEnd","session_id":"session","turn_id":"turn-1",
+        "interrupted":true});
     let interrupt = normalize_agent_hook(Codex, &payload).unwrap();
     assert_eq!(interrupt.kind, TurnEnd);
     assert_eq!(interrupt.turn_id, Some("turn-1"));

@@ -4,14 +4,14 @@
 
 use cate_model::{
     AgentAsk, AgentBackgroundKind, AgentBackgroundWork, AgentStatus, AgentStep, AgentStepState,
-    AgentSubagent, AgentWork,
+    AgentSubagent, AgentWork, step_shown, tool_shown,
 };
 use cate_protocol::agent_rpc::{ConversationMessage, ConversationRole, PromptState, QueuedPrompt};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-/// How coarsely a CLI's store may date a prompt, in seconds.
-const STORE_PRECISION: i64 = 60;
+/// How coarsely a CLI's store may date a message, in milliseconds.
+const STORE_PRECISION: i64 = 60_000;
 const NOT_TAKEN: &str = "The agent did not take it. It may still be in its terminal's input.";
 
 /// What the runtime says of one agent right now.
@@ -56,8 +56,6 @@ struct Held {
 pub(super) struct Timeline {
     /// A new agent's first prompt, on its way with the agent.
     first: Option<String>,
-    /// The number of messages before which each step shows.
-    anchors: BTreeMap<String, u64>,
     /// The prompts being sent or taken that the conversation does not show
     /// yet, oldest first: a quick turn may be over before its CLI's store has
     /// the prompt.
@@ -69,26 +67,26 @@ pub(super) struct Timeline {
     seen: u64,
 }
 
-fn seconds(at: Option<&str>) -> Option<i64> {
+fn millis(at: Option<&str>) -> Option<i64> {
     let time: jiff::Timestamp = at?.parse().ok()?;
-    Some(time.as_second())
+    Some(time.as_millisecond())
 }
 
 /// A step under its message: before which, and none for a ghost.
 struct Group<'a> {
     before: u64,
-    steps: Vec<(String, &'a AgentStep)>,
+    steps: Vec<&'a AgentStep>,
     ghost: bool,
 }
 
 /// Where a chat shows its steps: each under the turn it ran in, between the
-/// replies it came between; an answered turn from before the runtime kept
-/// steps shows a ghost.
+/// replies it came between, and those after the last one at the turn's end; an
+/// answered turn from before the runtime kept steps shows a ghost.
 fn step_groups(conversation: &Conversation) -> Vec<Group<'_>> {
     let Conversation {
         messages, start, ..
     } = conversation;
-    let time = |message: &ConversationMessage| seconds(message.timestamp.as_deref());
+    let time = |message: &ConversationMessage| millis(message.timestamp.as_deref());
     // (index into messages or -1, the turn's time, a ghost's own time)
     let mut turns: Vec<(isize, i64, Option<i64>)> = Vec::new();
     let mut last = i64::MIN;
@@ -107,18 +105,18 @@ fn step_groups(conversation: &Conversation) -> Vec<Group<'_>> {
     if turns.is_empty() {
         turns.push((-1, i64::MIN, Some(i64::MAX)));
     }
-    let mut steps_of: Vec<Vec<(String, &AgentStep)>> = turns.iter().map(|_| Vec::new()).collect();
-    for step in &conversation.steps {
-        let Some(at) = seconds(Some(&step.at)) else {
+    let mut steps_of: Vec<Vec<&AgentStep>> = turns.iter().map(|_| Vec::new()).collect();
+    for step in conversation.steps.iter().filter(|step| step_shown(step)) {
+        let Some(at) = millis(Some(&step.at)) else {
             continue;
         };
         if let Some(turn) = turns.iter().rposition(|turn| turn.1 <= at) {
-            steps_of[turn].push((format!("{}\0{}", step.at, step.id), step));
+            steps_of[turn].push(step);
         }
     }
-    let since = seconds(conversation.steps_since.as_deref()).unwrap_or(i64::MIN);
+    let since = millis(conversation.steps_since.as_deref()).unwrap_or(i64::MIN);
     let mut groups: Vec<Group<'_>> = Vec::new();
-    for (i, steps) in steps_of.into_iter().enumerate() {
+    for (i, mut steps) in steps_of.into_iter().enumerate() {
         let turn = turns[i];
         let end = turns
             .get(i + 1)
@@ -128,25 +126,30 @@ fn step_groups(conversation: &Conversation) -> Vec<Group<'_>> {
         let reply = (after..end)
             .rev()
             .find(|&index| messages[index].role == ConversationRole::Assistant);
+        // A last reply without an exact time says nothing against coming last.
+        let exact = reply
+            .and_then(|reply| time(&messages[reply]))
+            .is_some_and(|replied| replied % STORE_PRECISION != 0);
         let fallback = match reply {
-            Some(reply) if !running => reply,
+            Some(reply) if !running && !exact => reply,
             _ => end,
         };
+        // A call may be reported after one that started later.
+        steps.sort_by_key(|step| millis(Some(&step.at)));
         if steps.is_empty() {
-            if !running
-                && reply.is_some()
+            if let Some(reply) = reply.filter(|_| !running)
                 && turn.2.unwrap_or(turn.1) < since.saturating_sub(STORE_PRECISION)
             {
                 groups.push(Group {
-                    before: start + fallback as u64,
+                    before: start + reply as u64,
                     steps: Vec::new(),
                     ghost: true,
                 });
             }
             continue;
         }
-        for (key, step) in steps {
-            let at = seconds(Some(&step.at)).unwrap_or(i64::MAX);
+        for step in steps {
+            let at = millis(Some(&step.at)).unwrap_or(i64::MAX);
             let before = (after..end)
                 .find(|&index| {
                     messages[index].role == ConversationRole::Assistant
@@ -156,11 +159,11 @@ fn step_groups(conversation: &Conversation) -> Vec<Group<'_>> {
             let before = start + before as u64;
             match groups.last_mut() {
                 Some(group) if group.before == before && !group.ghost => {
-                    group.steps.push((key, step));
+                    group.steps.push(step);
                 }
                 _ => groups.push(Group {
                     before,
-                    steps: vec![(key, step)],
+                    steps: vec![step],
                     ghost: false,
                 }),
             }
@@ -174,16 +177,51 @@ fn step_groups(conversation: &Conversation) -> Vec<Group<'_>> {
 fn subagents_by_place(conversation: &Conversation) -> BTreeMap<u64, Vec<&AgentSubagent>> {
     let messages = &conversation.messages;
     let mut places: BTreeMap<u64, Vec<&AgentSubagent>> = BTreeMap::new();
-    for subagent in &conversation.subagents {
-        let started = seconds(Some(&subagent.started_at));
+    let mut started: Vec<_> = conversation.subagents.iter().collect();
+    started.sort_by_key(|subagent| millis(Some(&subagent.started_at)));
+    for subagent in started {
+        let started = millis(Some(&subagent.started_at));
         let next = messages.iter().position(|message| {
-            let at = seconds(message.timestamp.as_deref());
+            let at = millis(message.timestamp.as_deref());
             matches!((at, started), (Some(at), Some(started)) if at > started)
         });
         let place = conversation.start + next.unwrap_or(messages.len()) as u64;
         places.entry(place).or_default().push(subagent);
     }
     places
+}
+
+/// The steps and the agents that show before message `before`, by when they
+/// started: together as far as nothing of the other kind lies between.
+fn in_order(before: u64, steps: Vec<&AgentStep>, subagents: Vec<&AgentSubagent>) -> Vec<Value> {
+    let mut work: Vec<(Option<i64>, &str, Value)> = steps
+        .into_iter()
+        .map(|step| (millis(Some(&step.at)), "steps", json!(step)))
+        .chain(subagents.into_iter().map(|agent| {
+            let at = millis(Some(&agent.started_at));
+            (at, "subagents", json!(agent))
+        }))
+        .collect();
+    work.sort_by_key(|(at, ..)| *at);
+    let mut counts = BTreeMap::new();
+    work.chunk_by(|(_, a, _), (_, b, _)| a == b)
+        .map(|part| {
+            let kind = part[0].1;
+            let nth = counts.entry(kind).and_modify(|nth| *nth += 1).or_insert(0);
+            let prefix = if kind == "steps" { "s" } else { "a" };
+            let id = match nth {
+                0 => format!("{prefix}{before}"),
+                nth => format!("{prefix}{before}.{nth}"),
+            };
+            let work: Vec<_> = part.iter().map(|(_, _, one)| one).collect();
+            let mut item = json!({ "kind": kind, "id": id });
+            item[kind] = json!(work);
+            if kind == "steps" {
+                item["ghost"] = json!(false);
+            }
+            item
+        })
+        .collect()
 }
 
 /// Without the pictures it shows from this computer's files: they are
@@ -251,6 +289,9 @@ fn background_text(work: &[AgentBackgroundWork]) -> String {
     format!("{} running in background", parts.join(" and "))
 }
 
+/// A call that starts an agent, which shows on its own.
+const AGENT: &str = "Agent";
+
 /// What the chat's last line says (Electron's `nowOf`).
 fn now(conversation: &Conversation, turn: Option<&str>) -> Option<Value> {
     let line = |kind: &str, text: String| Some(json!({ "kind": kind, "text": text }));
@@ -273,10 +314,20 @@ fn now(conversation: &Conversation, turn: Option<&str>) -> Option<Value> {
                     .steps
                     .iter()
                     .filter(|step| step.state == AgentStepState::Running && !step.background)
+                    // It may wait for an agent it started, which is no step.
+                    .filter(|step| step_shown(step) || step.tool == AGENT)
                     .collect();
                 let step = running
                     .iter()
                     .rfind(|step| step.tool == *tool && step.subject == *subject);
+                // Of a tool the chat does not show, nothing; what runs beside
+                // it, though.
+                let shown = step.is_some() || tool == AGENT || tool_shown(tool);
+                let (tool, subject) = match running.last() {
+                    _ if shown => (tool, subject),
+                    Some(beside) => (&beside.tool, &beside.subject),
+                    None => return line("thinking", "Thinking".into()),
+                };
                 let about = step
                     .and_then(|step| step.description.as_ref())
                     .or(subject.as_ref());
@@ -316,7 +367,7 @@ fn now(conversation: &Conversation, turn: Option<&str>) -> Option<Value> {
 /// `MobileChat.ask`: its content beside its id.
 fn shown_ask(ask: &AgentAsk) -> Value {
     let mut shown = json!(ask.content);
-    shown["id"] = json!(ask.id.to_string());
+    shown["id"] = json!(ask.id);
     shown
 }
 
@@ -397,49 +448,26 @@ impl Timeline {
             });
         }
 
-        let mut anchors = BTreeMap::new();
-        let mut by_anchor: BTreeMap<u64, Vec<Value>> = BTreeMap::new();
+        let mut by_anchor: BTreeMap<u64, Vec<&AgentStep>> = BTreeMap::new();
         let mut ghosts = std::collections::BTreeSet::new();
         for group in step_groups(conversation) {
             if group.ghost {
                 ghosts.insert(group.before);
-                continue;
-            }
-            for (key, step) in group.steps {
-                // Where it first showed, unless its own prompt was recorded since.
-                let first = self.anchors.get(&key).copied().unwrap_or(group.before);
-                let late = first < group.before
-                    && (first.max(offset)..group.before)
-                        .any(|index| user(&messages[(index - offset) as usize]));
-                let before = if late { group.before } else { first }.min(count);
-                if before >= from {
-                    by_anchor.entry(before).or_default().push(json!(step));
-                }
-                anchors.insert(key, before);
+            } else {
+                by_anchor.insert(group.before, group.steps);
             }
         }
-        self.anchors = anchors;
 
         let mut items = Vec::new();
         let mut subagents = subagents_by_place(conversation);
         let mut steps_at = |items: &mut Vec<Value>, before: u64| {
             let steps = by_anchor.remove(&before);
-            let ghost = steps.is_none() && ghosts.contains(&before);
-            if steps.is_some() || ghost {
-                items.push(json!({
-                    "kind": "steps",
-                    "id": format!("s{before}"),
-                    "steps": steps.unwrap_or_default(),
-                    "ghost": ghost,
-                }));
+            if steps.is_none() && ghosts.contains(&before) {
+                let id = format!("s{before}");
+                items.push(json!({ "kind": "steps", "id": id, "steps": [], "ghost": true }));
             }
-            if let Some(started) = subagents.remove(&before) {
-                items.push(json!({
-                    "kind": "subagents",
-                    "id": format!("a{before}"),
-                    "subagents": started,
-                }));
-            }
+            let started = subagents.remove(&before).unwrap_or_default();
+            items.extend(in_order(before, steps.unwrap_or_default(), started));
         };
         for index in from..count {
             let message = &messages[(index - offset) as usize];
@@ -502,9 +530,12 @@ impl Timeline {
             "turn": turn.map(|state| json!({ "state": state })),
         });
         head["now"] = json!(now(conversation, turn));
+        // One the agent does not wait for shows while it works, too.
         let asks =
             turn.is_none() && matches!(conversation.activity, Some(AgentWork::Asking { .. }));
-        head["ask"] = json!(conversation.ask.as_ref().filter(|_| asks).map(shown_ask));
+        let ask = conversation.ask.as_ref();
+        let ask = ask.filter(|ask| asks || ask.content.standing());
+        head["ask"] = json!(ask.map(shown_ask));
         Chat { head, items }
     }
 }
@@ -556,10 +587,11 @@ mod tests {
                 message: "Run: ls".into(),
             }),
             ask: Some(AgentAsk {
-                id: 7,
-                content: cate_model::AgentAskContent {
+                id: "7".into(),
+                content: cate_model::AgentAskContent::Permission {
                     request: "ls".into(),
                     detail: None,
+                    always: None,
                 },
             }),
             ..Conversation::default()
@@ -567,7 +599,7 @@ mod tests {
         let mut timeline = Timeline::default();
         assert_eq!(
             timeline.update(&conversation, 0).head["ask"],
-            json!({ "id": "7", "request": "ls" })
+            json!({ "id": "7", "kind": "permission", "request": "ls" })
         );
         conversation.status = Some(AgentStatus::Running);
         assert_eq!(timeline.update(&conversation, 0).head["ask"], Value::Null);
@@ -627,6 +659,65 @@ mod tests {
             .messages
             .push(message(ConversationRole::User, "two"));
         assert!(waiting(&mut timeline, &conversation).is_empty());
+    }
+
+    #[test]
+    fn calls_and_agents_show_in_the_order_they_happened() {
+        let step = |id: &str, tool: &str, at: &str| AgentStep {
+            id: id.into(),
+            state: AgentStepState::Done,
+            background: false,
+            tool: tool.into(),
+            subject: None,
+            description: None,
+            detail: None,
+            output: None,
+            edits: Vec::new(),
+            file: None,
+            at: format!("2026-01-01T00:{at}Z"),
+            ended_at: None,
+        };
+        let message = |role, at: &str| ConversationMessage {
+            role,
+            text: "text".into(),
+            timestamp: Some(format!("2026-01-01T00:{at}Z")),
+            truncated: false,
+            files: Vec::new(),
+        };
+        let agent = AgentSubagent {
+            started_at: "2026-01-01T00:01:03Z".into(),
+            ..serde_json::from_value(json!({
+                "id": "a", "title": "Look", "finished": true, "startedAt": ""
+            }))
+            .unwrap()
+        };
+        let mut conversation = Conversation {
+            status: Some(AgentStatus::Idle),
+            read: true,
+            messages: vec![
+                message(ConversationRole::User, "01:00"),
+                message(ConversationRole::Assistant, "01:10.5"),
+            ],
+            // Reported late, and one of the agent's own housekeeping.
+            steps: vec![
+                step("4", "Bash", "01:11"),
+                step("2", "Bash", "01:04"),
+                step("1", "Bash", "01:02"),
+                step("3", "ToolSearch", "01:05"),
+            ],
+            subagents: vec![agent],
+            ..Conversation::default()
+        };
+        let shown = |conversation: &Conversation| {
+            let items = Timeline::default().update(conversation, 0).items;
+            let ids = items.iter().map(|item| item["id"].as_str().unwrap());
+            ids.map(str::to_owned).collect::<Vec<_>>()
+        };
+        assert_eq!(shown(&conversation), ["m0", "s1", "a1", "s1.1", "m1", "s2"]);
+        // A store that dates to the minute does not say that calls came after
+        // the last reply.
+        conversation.messages[1].timestamp = Some("2026-01-01T00:01:00Z".into());
+        assert_eq!(shown(&conversation), ["m0", "s1", "m1", "a2"]);
     }
 
     #[test]

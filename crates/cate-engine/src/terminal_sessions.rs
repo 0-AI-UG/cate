@@ -15,12 +15,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
-mod agent_approval;
-pub(crate) use agent_approval::{ApprovalCache, codex_approval_mode};
-pub use agent_approval::{CodexApproval, read_codex_approval};
 pub(crate) mod agent_discovery;
-mod agent_hook_trust;
-pub(crate) use agent_hook_trust::{AgentHookTrust, CodexHookProbe, codex_hook_trust};
 pub(crate) mod agent_limits;
 pub(crate) mod agent_setup;
 mod continuation;
@@ -50,8 +45,6 @@ pub struct AgentLaunch {
     pub executable: std::path::PathBuf,
     pub environment: BTreeMap<std::ffi::OsString, std::ffi::OsString>,
     pub prompt: Option<String>,
-    /// Native bridge path for installing hooks under the saved workspace policy.
-    pub hook_bridge: Option<std::path::PathBuf>,
 }
 /// A launch target supplied by the runtime's host configuration.
 #[derive(Clone, serde::Deserialize)]
@@ -60,7 +53,6 @@ pub struct AgentLaunchProfile {
     pub executable: std::path::PathBuf,
     #[serde(default)]
     pub environment: BTreeMap<String, String>,
-    pub hook_bridge: Option<std::path::PathBuf>,
 }
 #[derive(Debug)]
 pub enum TerminalSessionError {
@@ -222,29 +214,6 @@ impl State {
             && !self.computer_login_merged
     }
 
-    /// The agent CLIs a terminal that starts now sets its checkout up for.
-    fn agent_clis(&mut self) -> crate::workspace::AgentClis {
-        self.refresh_agent_discovery();
-        let profiles = self.agent_profiles().into_iter().flatten();
-        crate::workspace::AgentClis {
-            // A folder alone puts an agent in use, with no CLI found at all.
-            bridge: self
-                .agent_discovery
-                .as_ref()
-                .and_then(agent_discovery::Discovery::hook_bridge)
-                .or_else(|| {
-                    profiles
-                        .clone()
-                        .find_map(|(_, profile)| profile.hook_bridge.clone())
-                }),
-            codex: profiles
-                .clone()
-                .find(|(provider, _)| **provider == AgentProvider::Codex)
-                .map(|(_, profile)| profile.executable.clone()),
-            installed: profiles.map(|(provider, _)| *provider).collect(),
-        }
-    }
-
     fn refresh_agent_discovery(&mut self) {
         if let Some(discovery) = &mut self.agent_discovery {
             discovery.refresh(self.shell.as_ref().map(|shell| shell.environment()));
@@ -302,10 +271,6 @@ impl TerminalSessions {
                 .and_then(|name| name.to_str())
                 != Some(provider.definition().executable)
                 || !executable(&profile.executable)
-                || profile
-                    .hook_bridge
-                    .as_deref()
-                    .is_some_and(|bridge| !executable(bridge))
                 || profile.environment.contains_key("CATE_SOCKET")
                 || profile.environment.contains_key("CATE_TOKEN")
                 || !spec.valid()
@@ -362,16 +327,13 @@ impl TerminalSessions {
         }
     }
 
-    pub(crate) fn enable_agent_discovery(
-        &self,
-        hook_bridge: Option<std::path::PathBuf>,
-    ) -> Result<(), TerminalSessionError> {
+    pub(crate) fn enable_agent_discovery(&self) -> Result<(), TerminalSessionError> {
         let mut state = self.0.lock().unwrap_or_else(|p| p.into_inner());
         ready(&state)?;
         if state.agent_launches.is_some() || state.agent_discovery.is_some() {
             return Err(TerminalSessionError::Conflict);
         }
-        state.agent_discovery = Some(agent_discovery::Discovery::new(hook_bridge));
+        state.agent_discovery = Some(agent_discovery::Discovery::default());
         Ok(())
     }
 
@@ -505,44 +467,6 @@ impl TerminalSessions {
         }))
     }
 
-    /// How Codex answers permission checks in the workspace checkout
-    /// (legacy Providers inspection with approvals): read fresh from its
-    /// resolved config each time. Runs the CLI, so the workspace must be
-    /// trusted.
-    pub(crate) async fn agent_approval(&self) -> Result<rpc::AgentApproval, TerminalSessionError> {
-        self.agent_providers()?;
-        let (profile, cwd) = {
-            let state = self.0.lock().unwrap_or_else(|p| p.into_inner());
-            let trust = ready(&state)?;
-            if !trust.current().trusted {
-                return Err(TerminalSessionError::Native(TrustedProcessError::Untrusted));
-            }
-            let profile = state
-                .agent_profiles()
-                .and_then(|profiles| profiles.get(&AgentProvider::Codex).cloned());
-            (profile, trust.workspace_root().to_owned())
-        };
-        let approval = match profile {
-            Some(profile) => agent_approval::read_codex_approval(&profile, &cwd).await,
-            None => CodexApproval {
-                mode: cate_model::AgentApprovalMode::Unknown,
-                detail: "Codex is not installed.".into(),
-            },
-        };
-        let reply = rpc::AgentApproval {
-            mode: approval.mode,
-            detail: approval.detail,
-        };
-        Ok(if reply.valid() {
-            reply
-        } else {
-            rpc::AgentApproval {
-                mode: reply.mode,
-                detail: "Codex resolved configuration".into(),
-            }
-        })
-    }
-
     pub(crate) fn configured_usage_profile(
         &self,
         provider: AgentProvider,
@@ -617,7 +541,6 @@ impl TerminalSessions {
             LaunchKind::Agent {
                 provider: request.provider,
                 prompt: request.prompt,
-                hook_bridge: profile.hook_bridge,
             },
         )
         .await
@@ -1153,7 +1076,6 @@ impl TerminalSessions {
             crate::workspace::TerminalProcessLaunch::Agent {
                 provider: launch.provider,
                 prompt: launch.prompt,
-                hook_bridge: launch.hook_bridge,
             },
         )
         .await
@@ -1352,9 +1274,8 @@ impl TerminalSessions {
         }
         let spec = launch_spec(&request)?;
         let (trust, job) = {
-            let mut state = self.0.lock().unwrap_or_else(|p| p.into_inner());
+            let state = self.0.lock().unwrap_or_else(|p| p.into_inner());
             let trust = ready(&state)?.clone();
-            trust.set_agent_clis(state.agent_clis());
             let slot = state
                 .sessions
                 .get(&request.session.panel)
@@ -1831,7 +1752,6 @@ enum LaunchKind {
     Agent {
         provider: cate_model::AgentProvider,
         prompt: Option<String>,
-        hook_bridge: Option<std::path::PathBuf>,
     },
 }
 impl LaunchKind {
@@ -1840,15 +1760,7 @@ impl LaunchKind {
         match self {
             Self::Command => Launch::Command,
             Self::Shell => Launch::Shell,
-            Self::Agent {
-                provider,
-                prompt,
-                hook_bridge,
-            } => Launch::Agent {
-                provider,
-                prompt,
-                hook_bridge,
-            },
+            Self::Agent { provider, prompt } => Launch::Agent { provider, prompt },
         }
     }
 }
@@ -3328,9 +3240,6 @@ mod tests {
             let executable = fixture_root.join("codex");
             fs::write(&executable, b"#!/bin/sh\n[ \"${1-}\" != app-server ] || exit 1\n/bin/pwd > \"$FIXTURE_OUTPUT\"\n").unwrap();
             fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
-            let bridge = fixture_root.join("hook-bridge");
-            fs::write(&bridge, b"#!/bin/sh\nexit 0\n").unwrap();
-            fs::set_permissions(&bridge, fs::Permissions::from_mode(0o700)).unwrap();
             let provider = cate_model::AgentProvider::Codex;
             sessions
                 .configure_agent_launches(BTreeMap::from([(
@@ -3341,7 +3250,6 @@ mod tests {
                             "FIXTURE_OUTPUT".into(),
                             agent_output.to_str().unwrap().into(),
                         )]),
-                        hook_bridge: Some(bridge),
                     },
                 )]))
                 .unwrap();

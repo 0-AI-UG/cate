@@ -1,7 +1,7 @@
 //! The steps an agent chat shows: tool calls the agent's hooks reported,
 //! read the same way for every CLI (legacy `agentStep`).
 
-use super::edits::{call_edits, patch_text};
+use super::edits::{call_edits, patch_text, reported};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -152,14 +152,23 @@ fn preview_of(tool: &str, input: &Value, checkouts: &[&str]) -> Option<String> {
     let patched = patch_text(input)
         .into_iter()
         .flat_map(str::lines)
-        .find_map(|line| {
+        .filter_map(|line| {
             ["*** Update File: ", "*** Add File: "]
                 .iter()
                 .find_map(|marker| line.strip_prefix(marker))
-                .map(str::trim)
-                .filter(|path| preview_type_of(path).is_some())
         });
-    let file = patched.or_else(|| {
+    let changed = input["changes"].as_array().into_iter().flatten();
+    let changed = changed
+        .filter(|change| change["kind"]["type"] != "delete")
+        .filter_map(|change| {
+            let moved = change["kind"]["move_path"].as_str();
+            moved.or_else(|| change["path"].as_str())
+        });
+    let edited = patched
+        .chain(changed)
+        .map(str::trim)
+        .find(|path| preview_type_of(path).is_some());
+    let file = edited.or_else(|| {
         let path = named()?;
         let kind = preview_type_of(path)?;
         (matches!(tool, "Edit" | "Write") || kind.starts_with("image/")).then_some(path)
@@ -207,9 +216,15 @@ pub(super) fn relative<'a>(path: &'a str, checkouts: &[&str]) -> &'a str {
         .unwrap_or(path)
 }
 
-/// The files an `apply_patch` envelope touches, as their checkout names
-/// them (legacy steps name an edit by the files it changed).
+/// The files a patch touches, as their checkout names them.
 fn patch_files(input: &Value, checkouts: &[&str]) -> Option<String> {
+    if let Some(changes) = reported(input) {
+        let files: Vec<&str> = changes
+            .iter()
+            .map(|(path, _)| relative(path, checkouts))
+            .collect();
+        return (!files.is_empty()).then(|| files.join(", "));
+    }
     let patch = patch_text(input)?;
     let mut files: Vec<&str> = Vec::new();
     for line in patch.lines() {
@@ -338,6 +353,22 @@ fn subject_of(input: &Value, checkouts: &[&str]) -> Option<String> {
         _ => return None,
     };
     one_line(&text, MAX_STEP_SUBJECT_CHARS)
+}
+
+/// Whether a chat shows `step`. Any tool not named here is the agent's own
+/// business (looking up tools, messages between agents, its to-do list) or
+/// shows otherwise (an agent it started has a row of its own), unless it
+/// changed a file or made one to look at.
+pub fn step_shown(step: &AgentStep) -> bool {
+    tool_shown(&step.tool) || !step.edits.is_empty() || step.file.is_some()
+}
+
+/// Whether every call of `tool` shows, as a step names it.
+pub fn tool_shown(tool: &str) -> bool {
+    matches!(
+        tool,
+        "Bash" | "Read" | "Write" | "Edit" | "Search" | "Web" | "Question"
+    )
 }
 
 /// Whether a CLI's tool of this name runs a shell command.

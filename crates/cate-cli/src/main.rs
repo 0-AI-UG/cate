@@ -19,7 +19,6 @@ mod panel;
 mod serve;
 mod terminal_input;
 
-const AGENT_HOOK_COMMAND: &str = "agent-hook";
 /// Run by Cate's launcher for Codex; its words are Codex's own, not this CLI's.
 const CODEX_BRIDGE_COMMAND: &str = "codex-bridge";
 const BROWSER_TAB_ARG: &str = "tab";
@@ -41,7 +40,6 @@ struct ShellInput {
     history_lines: u16,
 }
 enum Input {
-    AgentHook(api::AgentHookReport),
     StoreOutput(api::StoreOutputRequest),
     AgentStart(api::AgentStartRequest),
     AgentTypes,
@@ -112,7 +110,6 @@ enum Output {
         action: Option<(&'static str, &'static str)>,
         seen: Option<PageResult>,
     },
-    AgentHook(api::AgentHookReply),
     StoredOutput(api::StoredOutput),
     AgentStarted(api::AgentStarted),
     AgentTypes(Vec<api::AgentType>),
@@ -232,7 +229,6 @@ impl Output {
     }
     fn json(&self) -> String {
         match self {
-            Self::AgentHook(reply) => serde_json::to_string(reply),
             Self::StoredOutput(r) => serde_json::to_string(r),
             Self::AgentStarted(r) => serde_json::to_string(r),
             Self::AgentTypes(r) => serde_json::to_string(r),
@@ -335,7 +331,7 @@ impl Output {
             }
             println!("ID\tSTATE\tPROMPTS\tPROVIDER\tTITLE");
             for run in runs {
-                let state = run.blocked.map_or_else(
+                let state = run.blocked.as_deref().map_or_else(
                     || match run.state {
                         // Open, but not at its prompt yet.
                         AgentStatus::Unknown => "starting",
@@ -344,7 +340,7 @@ impl Output {
                         AgentStatus::AwaitingApproval => "awaiting approval",
                         AgentStatus::Exited => "exited",
                     },
-                    |issue| issue.code(),
+                    |why| why.split_once(':').map_or(why, |(code, _)| code),
                 );
                 let counts = &run.prompts;
                 let prompts = [
@@ -367,7 +363,6 @@ impl Output {
             }
         }
         match self {
-            Self::AgentHook(_) => {}
             Self::StoredOutput(r) => println!("{}", r.path),
             Self::AgentStarted(started) => println!("{}", started.panel_id.as_str()),
             Self::AgentTypes(types) => {
@@ -852,7 +847,6 @@ fn commands() -> Command {
         .version(cate_model::PRODUCT_VERSION)
         .about("Cate workspace CLI")
         .subcommand_required(true)
-        .subcommand(Command::new(AGENT_HOOK_COMMAND).hide(true))
         .subcommand(
             Command::new(cate_protocol::api::VERSION)
                 .about("Show versions without connecting")
@@ -1363,15 +1357,6 @@ fn main() -> ExitCode {
     }
     let args = commands().get_matches();
     let (name, matches) = args.subcommand().expect("required command");
-    if name == AGENT_HOOK_COMMAND {
-        return match relay_agent_hook() {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) => {
-                eprintln!("cate: {error}");
-                ExitCode::FAILURE
-            }
-        };
-    }
     if name == cate_protocol::api::VERSION {
         if matches.get_flag("json") {
             let mut metadata = serde_json::json!(cate_protocol::VersionInfo::default());
@@ -2066,124 +2051,6 @@ fn editor_request(
     request.valid().then_some(request)
 }
 
-const MAX_HOOK_INPUT_BYTES: usize = 16 * 1024 * 1024;
-
-/// Leaves out the old text of a whole file, which Claude Code repeats beside
-/// the hunks of an edit: the runtime takes at most 1 MiB in one report.
-fn shorten_hook(payload: &mut serde_json::Map<String, serde_json::Value>) {
-    if let Some(serde_json::Value::Object(response)) = payload.get_mut("tool_response")
-        && response
-            .get("structuredPatch")
-            .is_some_and(|patch| patch.is_array())
-    {
-        response.remove("originalFile");
-    }
-    // A result too long to send is shown by its end.
-    if serde_json::to_vec(payload).is_ok_and(|bytes| bytes.len() > cate_protocol::MAX_CONTROL_BYTES)
-        && let Some(response) = payload.get_mut("tool_response")
-    {
-        keep_ends(response);
-    }
-}
-
-/// Cuts the long texts a result shows to their ends; other fields stay
-/// whole, so an input that is too large for another reason is still refused.
-fn keep_ends(response: &mut serde_json::Value) {
-    const MAX: usize = 4000;
-    let cut = |text: &mut String| {
-        if text.len() > MAX {
-            let mut start = text.len() - MAX;
-            while !text.is_char_boundary(start) {
-                start += 1;
-            }
-            text.drain(..start);
-        }
-    };
-    match response {
-        serde_json::Value::String(text) => cut(text),
-        serde_json::Value::Array(blocks) => blocks.iter_mut().for_each(keep_ends),
-        serde_json::Value::Object(fields) => {
-            for field in ["stdout", "stderr", "output", "content", "text"] {
-                if let Some(value) = fields.get_mut(field) {
-                    keep_ends(value);
-                }
-            }
-        }
-        _ => {}
-    }
-}
-
-fn relay_agent_hook() -> std::io::Result<()> {
-    use std::io::{self, Read, Write};
-
-    let mut bytes = Vec::new();
-    io::stdin()
-        .lock()
-        .take(MAX_HOOK_INPUT_BYTES as u64 + 1)
-        .read_to_end(&mut bytes)?;
-    let too_large = || {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            "agent hook payload is too large",
-        )
-    };
-    if bytes.len() > MAX_HOOK_INPUT_BYTES {
-        return Err(too_large());
-    }
-    let mut provider = None;
-    // An agent Cate started names itself; one typed by hand names none.
-    let mut typed = false;
-    if let Some(hook) = std::env::var_os("CATE_HOOK_PROVIDER") {
-        provider = cate_model::AgentProvider::ALL
-            .into_iter()
-            .find(|provider| hook == provider.as_str());
-        let started = std::env::var_os("CATE_AGENT_PROVIDER").filter(|name| !name.is_empty());
-        typed = started.is_none();
-        // Only the agent's own hooks count, and the files stay in a project
-        // a CLI may also run in outside Cate.
-        let outside = ["CATE_SOCKET", "CATE_TOKEN"]
-            .iter()
-            .any(|name| std::env::var_os(name).is_none());
-        if provider.is_none() || started.is_some_and(|started| started != hook) || typed && outside
-        {
-            return Ok(());
-        }
-    }
-    let mut payload = serde_json::from_slice(&bytes).map_err(|_| {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            "agent hook payload must be a JSON object",
-        )
-    })?;
-    if bytes.len() > cate_protocol::MAX_CONTROL_BYTES {
-        shorten_hook(&mut payload);
-        if serde_json::to_vec(&payload)?.len() > cate_protocol::MAX_CONTROL_BYTES {
-            return Err(too_large());
-        }
-    }
-    let report = api::AgentHookReport { provider, payload };
-    let reply = match query(Input::AgentHook(report)) {
-        Ok(Output::AgentHook(reply)) => reply,
-        Ok(_) => unreachable!("hook requests return hook replies"),
-        // A runtime that does not take it must not show as the CLI's error.
-        Err(_) if typed => return Ok(()),
-        Err(error) => return Err(error),
-    };
-    if let Some(context) = reply.prompt_context {
-        let mut stdout = io::stdout().lock();
-        serde_json::to_writer(
-            &mut stdout,
-            &serde_json::json!({
-                "hookSpecificOutput": {
-                    "hookEventName": "UserPromptSubmit",
-                    "additionalContext": context
-                }
-            }),
-        )?;
-        stdout.flush()?;
-    }
-    Ok(())
-}
 /// Where the runtime kept what is too big or binary to print.
 fn store_output(name: &str, bytes: &[u8]) -> Result<String, String> {
     use base64::{Engine, engine::general_purpose::STANDARD};
@@ -2809,12 +2676,6 @@ mod native {
                             call::<api::StoreOutput>(&mut read, &mut write, &mut next, &request)
                                 .await?;
                         Ok(Output::StoredOutput(stored))
-                    }
-                    Input::AgentHook(report) => {
-                        let reply =
-                            call::<api::ReportAgentHook>(&mut read, &mut write, &mut next, &report)
-                                .await?;
-                        Ok(Output::AgentHook(reply))
                     }
                     Input::AgentSend(request) => {
                         let receipt = call::<api::SendAgentPrompt>(

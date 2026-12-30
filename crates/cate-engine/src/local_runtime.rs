@@ -206,17 +206,14 @@ impl LocalRuntime {
         Ok(())
     }
     /// Without a host catalog, offer installed provider CLIs found on the
-    /// terminal shell's PATH. `hook_bridge` is the Cate CLI shipped beside the engine.
-    pub fn enable_agent_discovery(
-        &mut self,
-        hook_bridge: Option<std::path::PathBuf>,
-    ) -> Result<(), crate::TerminalSessionError> {
+    /// terminal shell's PATH.
+    pub fn enable_agent_discovery(&mut self) -> Result<(), crate::TerminalSessionError> {
         self.workspace
             .terminals
             .as_ref()
             .ok_or(crate::TerminalSessionError::NotReady)?
             .0
-            .enable_agent_discovery(hook_bridge)
+            .enable_agent_discovery()
     }
     /// Put `cli`, the `cate` of this install, on the PATH of every terminal.
     pub fn use_cli(&self, cli: std::path::PathBuf) {

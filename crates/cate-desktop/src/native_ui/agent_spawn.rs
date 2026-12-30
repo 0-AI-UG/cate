@@ -37,9 +37,6 @@ pub(super) struct AgentSpawnScreen {
     pub hooks_changing: bool,
     /// Each agent CLI's installation and sign-in, once the runtime probed them.
     pub setups: Option<Vec<AgentSetup>>,
-    /// How Codex answers permission checks in this workspace, read while
-    /// Settings › Providers is open.
-    pub approval: Option<cate_protocol::terminal_rpc::AgentApproval>,
     /// A setup terminal is being opened.
     pub setup_opening: bool,
     /// Settings › Providers is open, so the probes are kept current.
@@ -205,7 +202,6 @@ impl AgentSpawn {
         self.refresh_setups = None;
         if watched && let Some(client) = client {
             self.refresh(client);
-            client.request_agent_approval();
             self.refresh_setups = Some(tokio::time::Instant::now() + SETUP_REFRESH);
         }
     }
@@ -365,7 +361,6 @@ impl AgentSpawn {
             self.retry_setups = None;
             self.retry_lines = None;
             self.screen.setups = None;
-            self.screen.approval = None;
             self.screen.changed_lines.clear();
             if epoch.is_some() {
                 client.request_agent_providers();
@@ -404,12 +399,8 @@ impl AgentSpawn {
         if self.retry_setups.is_some_and(|at| at <= now) {
             self.retry_setups = (!client.request_agent_setups()).then(|| now + PROVIDER_RETRY);
         }
-        if let Some(Ok(approval)) = client.take_agent_approval() {
-            self.screen.approval = Some(approval);
-        }
         if self.refresh_setups.is_some_and(|at| at <= now) {
             self.refresh(client);
-            client.request_agent_approval();
             self.refresh_setups = Some(now + SETUP_REFRESH);
         }
         self.reconcile_changed_lines(client, epoch.is_some(), now);

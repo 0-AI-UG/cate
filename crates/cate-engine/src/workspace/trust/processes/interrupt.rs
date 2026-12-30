@@ -1,20 +1,36 @@
-use super::{Entry, TrustHandle, TrustedProcessError, conversation::Unreported, prompts};
-use crate::terminal_sessions::CallerTerminalBinding;
+//! Stopping an agent's turn, or dismissing what it asks, by the person or for
+//! a prompt sent now. Cate's code in the CLI does it, except where that leaves
+//! a running command behind: there the person's own key goes first.
+
+use super::{Entry, Inner, TrustHandle, TrustedProcessError, answers::refused, prompts};
+use crate::{
+    agent_hooks::links::{self, Command, Links},
+    terminal_sessions::CallerTerminalBinding,
+};
+use cate_model::{Interruptible, TakesInterrupt};
 use cate_protocol::{CallerToken, RpcError, RpcErrorCode as Code, external_api as api};
 use std::{
     io,
     time::{Duration, Instant},
 };
 
-const CONFIRMATION_GAP: Duration = Duration::from_millis(500);
-/// A CLI says that a turn starts before it runs it: Claude takes an interrupt
-/// in between without ever saying that the turn ended.
+/// A CLI says that a turn starts before it runs it: it takes an interrupt in
+/// between without ever saying that the turn ended.
 const BEGAN: Duration = Duration::from_secs(1);
+/// How soon after its key an interrupted turn has ended.
+const KEY_TAKEN: Duration = Duration::from_secs(1);
+/// How long one that was not taken stays, for who waits for it to see.
+const TOLD: Duration = Duration::from_secs(1);
 
-pub(super) struct Confirmation {
-    key: u8,
+/// An interrupt that Cate's code in the CLI is to do.
+pub(super) struct Abort {
     due: Instant,
     expires: Instant,
+    /// The turn it is for.
+    turns: (u64, u64),
+    /// The key went to something else on the screen: only a turn is left to
+    /// stop.
+    after_key: bool,
 }
 
 fn rejection(code: Code, message: &str) -> RpcError {
@@ -25,62 +41,56 @@ fn rejection(code: Code, message: &str) -> RpcError {
 }
 
 impl Entry {
-    pub(super) fn interrupt_agent(&mut self) -> Result<(), RpcError> {
+    /// Begins it: with the key, or as [`Entry::drive_abort`] is due at once.
+    fn interrupt_agent(&mut self) -> Result<(), RpcError> {
         let Some(agent) = &self.agent else {
             return Err(rejection(Code::Gone, "agent is unavailable"));
         };
         if !agent.activity.in_turn() {
             return Err(rejection(Code::Conflict, "agent has no active turn"));
         }
-        if agent.confirm_interrupt.is_some() || agent.prompts.blocks_input() {
+        if agent.abort.is_some() || agent.prompts.blocks_input() {
             return Err(rejection(
                 Code::Conflict,
                 "agent terminal input is already in progress",
             ));
         }
-        let provider = agent.activity.provider();
-        let [first, rest @ ..] = provider.definition().interrupt_keys else {
-            return Err(rejection(
-                Code::Internal,
-                "agent interrupt keys are unavailable",
-            ));
-        };
-        if !self.write_interrupt_key(*first)? {
-            return Err(rejection(
-                Code::ResourceExhausted,
-                "agent terminal input is busy",
-            ));
+        let turns = agent.activity.turns();
+        let definition = agent.activity.provider().definition();
+        let after_key = definition.takes_interrupts == TakesInterrupt::AfterKey;
+        let mut due = Instant::now();
+        if after_key {
+            self.write_interrupt_keys(definition.interrupt_keys)?;
+            due += KEY_TAKEN;
         }
-        if let Some(key) = rest.first() {
-            let due = Instant::now() + CONFIRMATION_GAP;
-            self.agent
-                .as_mut()
-                .expect("verified agent")
-                .confirm_interrupt = Some(Confirmation {
-                key: *key,
-                due,
-                expires: due + Duration::from_secs(2),
-            });
-        }
+        let agent = self.agent.as_mut().expect("verified agent");
+        agent.abort = Some(Abort {
+            due,
+            expires: due + links::TAKEN,
+            turns,
+            after_key,
+        });
         Ok(())
     }
 
-    fn write_interrupt_key(&mut self, key: u8) -> Result<bool, RpcError> {
+    fn write_interrupt_keys(&mut self, keys: &[u8]) -> Result<(), RpcError> {
         if !self
             .visible_screen()
             .is_some_and(super::TerminalScreen::input_ready)
         {
             return Err(rejection(Code::Gone, "agent terminal is unavailable"));
         }
-        match self.write_input(&[key]) {
-            Ok(n) => Ok(n == 1),
+        let busy = || rejection(Code::ResourceExhausted, "agent terminal input is busy");
+        match self.write_input(keys) {
+            Ok(count) if count == keys.len() => Ok(()),
+            Ok(_) => Err(busy()),
             Err(TrustedProcessError::Io(error))
                 if matches!(
                     error.kind(),
                     io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
                 ) =>
             {
-                Ok(false)
+                Err(busy())
             }
             Err(_) => Err(rejection(
                 Code::Internal,
@@ -89,156 +99,58 @@ impl Entry {
         }
     }
 
-    /// Applies the turn edges that PTY input itself proves. Enter can answer
-    /// a pending approval, which Claude Code and Codex do not hook.
-    pub(super) fn note_agent_input(&mut self, written: &[u8]) {
-        let Some(agent) = &mut self.agent else {
+    /// Hands a due interrupt to the CLI, as long as there is something to
+    /// stop.
+    pub(super) fn drive_abort(&mut self, terminal: u64, links: &Links) {
+        let Some(agent) = &mut self.agent else { return };
+        let Some(abort) = &agent.abort else { return };
+        let now = Instant::now();
+        let left = match agent.activity.interruptible() {
+            Some(Interruptible::Question) => !abort.after_key,
+            Some(Interruptible::Turn) => true,
+            None => false,
+        };
+        if !left || agent.activity.turns() != abort.turns || now >= abort.expires + TOLD {
+            agent.abort = None;
             return;
-        };
-        agent.activity.set_now(super::answers::now_ms());
-        if !agent.writing_answer && super::answers::is_typed(written) {
-            agent.activity.typed();
         }
-        if written.contains(&b'\r') {
-            agent.activity.input_submitted();
-            agent.note_running();
-        }
-        // Esc and Ctrl-C alone, as a terminal or the kitty keyboard protocol
-        // sends them.
-        if matches!(written, b"\x1b" | b"\x03" | b"\x1b[27u" | b"\x1b[99;5u") {
-            agent.activity.input_cancelled();
-            agent.note_running();
+        let session_id = agent.activity.session_id().map(str::to_owned);
+        if (abort.due..abort.expires).contains(&now)
+            && links.hand(terminal, None, Command::Interrupt { session_id })
+        {
+            agent.abort = None;
         }
     }
 
-    /// Transcript work for the process driver: a pending Claude Code resume
-    /// proof, and ending a turn whose provider recorded a user interrupt
-    /// without a hook. Returns whether agent state changed.
-    pub(super) fn drive_transcript(&mut self) -> bool {
-        let Some(agent) = &mut self.agent else {
-            return false;
-        };
-        let Some(transcript) = &mut agent.transcript else {
-            return false;
-        };
-        let proven = transcript.resume_pending() && transcript.retry_resume();
-        agent.stamp_due |= proven;
-        let ended = transcript.ended_calls();
-        let mut changed = proven;
-        for used in &ended {
-            // A sub-agent's call was never among the turn's.
-            if used.subagent.is_none()
-                && let Some(call) = &used.call_id
-            {
-                agent.activity.call_ended(call);
-                changed = true;
-            }
-        }
-        changed |= agent.note_tools(ended, &super::step_time(), &[]);
-        let Some(transcript) = &mut agent.transcript else {
-            return changed;
-        };
-        if !agent.activity.in_turn() {
-            transcript.stop_interrupt_watch();
-            return transcript.queued_began() && agent.begin_queued() || changed;
-        }
-        if !transcript.watches_interrupt() {
-            return changed;
-        }
-        let Some(end) = transcript.unreported_end() else {
-            return changed;
-        };
-        transcript.stop_interrupt_watch();
-        let provider = agent.activity.provider();
-        let session = agent.activity.session_id().map(str::to_owned);
-        let mut ending = cate_model::AgentHookEvent::bare(
-            provider,
-            cate_model::AgentHookKind::TurnEnd,
-            session.as_deref(),
-        );
-        match &end {
-            Unreported::Interrupted => ending.interrupted = true,
-            Unreported::Failed(message) => ending.error = Some(message),
-            Unreported::Finished => {}
-        }
-        let ended = agent
-            .activity
-            .observe_hook(ending, cate_model::AgentApprovalMode::Unknown);
-        if ended.is_none() || agent.activity.in_turn() {
-            return changed;
-        }
-        // The next turn begins anew, so its first second is left alone too.
-        agent.note_running();
-        agent.confirm_interrupt = None;
-        agent.settle_steps();
-        true
-    }
-
-    /// Stops the turn, or dismisses the question, for a prompt sent now, with
-    /// the keys that interrupt and no others: nothing that could answer.
+    /// Stops the turn, or dismisses the question, for a prompt sent now. Once
+    /// for each prompt.
     pub(super) fn drive_send_now(&mut self) {
         let Some(agent) = &mut self.agent else { return };
         let now = Instant::now();
-        if agent.answering || agent.can_receive_prompt() || !agent.prompts.interrupt_due(now) {
-            return;
-        }
-        let Some(stops) = agent.activity.interruptible() else {
-            agent.prompts.nothing_to_interrupt();
-            return;
-        };
-        if agent
-            .running_since
-            .is_some_and(|since| now.duration_since(since) < BEGAN)
+        if agent.answering
+            || !agent.wants_interrupt()
+            || agent
+                .running_since
+                .is_some_and(|since| now.duration_since(since) < BEGAN)
         {
             return;
         }
         // Busy input: the next round tries again.
-        if self.interrupt_agent().is_ok() {
-            let question = stops == cate_model::Interruptible::Question;
-            if let Some(agent) = &mut self.agent {
-                agent.prompts.interrupted(question, now);
-            }
-        }
-    }
-
-    pub(super) fn drive_interrupt(&mut self) {
-        let Some(agent) = &mut self.agent else { return };
-        let Some(confirmation) = agent.confirm_interrupt.take() else {
-            return;
-        };
-        let now = Instant::now();
-        if !agent.activity.in_turn() || now >= confirmation.expires {
-            return;
-        }
-        if now < confirmation.due || self.write_interrupt_key(confirmation.key) == Ok(false) {
-            self.agent
-                .as_mut()
-                .expect("verified agent")
-                .confirm_interrupt = Some(confirmation);
+        if self.interrupt_agent().is_ok()
+            && let Some(agent) = &mut self.agent
+        {
+            agent.prompts.interrupted(now);
         }
     }
 }
 
-impl super::AgentEntry {
-    /// The CLI went on with a prompt from its own queue; no hook says so.
-    fn begin_queued(&mut self) -> bool {
-        let session = self.activity.session_id().map(str::to_owned);
-        let start = cate_model::AgentHookEvent::bare(
-            self.activity.provider(),
-            cate_model::AgentHookKind::TurnStart,
-            session.as_deref(),
-        );
-        let began = self
-            .activity
-            .observe_hook(start, cate_model::AgentApprovalMode::Unknown);
-        if began.is_none() || !self.activity.in_turn() {
-            return false;
-        }
-        self.note_running();
-        if let Some(transcript) = &mut self.transcript {
-            transcript.watch_interrupt(None, true);
-        }
-        true
+impl Inner {
+    /// Drives what an agent was asked to do, before its next prompt.
+    pub(super) fn drive_agent(&self, terminal: u64, entry: &mut Entry) {
+        let links = &self.agent_hooks.links;
+        entry.drive_abort(terminal, links);
+        entry.drive_send_now();
+        entry.drive_agent_prompt(terminal, links);
     }
 }
 
@@ -250,6 +162,7 @@ impl TrustHandle {
         if !target.valid() {
             return Err(rejection(Code::InvalidRequest, "invalid agent terminal"));
         }
+        let resource = target.clone();
         self.process_work(move |inner, state| {
             let result = prompts::live_agent(inner, state, &target.session, Some(target.terminal))?
                 .interrupt_agent();
@@ -257,7 +170,8 @@ impl TrustHandle {
             result
         })
         .await
-        .map_err(prompts::worker_error)?
+        .map_err(prompts::worker_error)??;
+        self.interrupt_taken(resource).await
     }
 
     pub(crate) async fn caller_interrupt_agent(
@@ -266,13 +180,51 @@ impl TrustHandle {
         observed: api::TargetCursor,
         binding: CallerTerminalBinding,
     ) -> Result<(), RpcError> {
-        self.with_caller_agent_terminal(
-            token,
-            observed,
-            binding,
-            api::AGENT_INTERRUPT,
-            |entry, _| entry.interrupt_agent(),
-        )
-        .await
+        let resource = self
+            .with_caller_agent_terminal(
+                token,
+                observed,
+                binding,
+                api::AGENT_INTERRUPT,
+                |entry, resource| entry.interrupt_agent().map(|()| resource),
+            )
+            .await?;
+        self.interrupt_taken(resource).await
+    }
+
+    /// Waits until the CLI has the interrupt. A key counts as taken: what it
+    /// did is seen, and what it did not do is done later.
+    async fn interrupt_taken(&self, target: api::TerminalResource) -> Result<(), RpcError> {
+        loop {
+            let id = super::TrustedProcessId(target.terminal);
+            let waits = self
+                .process_work(move |inner, state| {
+                    let Some(entry) = state.processes.entries.get_mut(&id) else {
+                        return Ok(false);
+                    };
+                    let now = Instant::now();
+                    let late = |entry: &Entry| {
+                        let agent = entry.agent.as_ref()?;
+                        let abort = agent.abort.as_ref().filter(|abort| !abort.after_key)?;
+                        Some(now >= abort.expires)
+                    };
+                    if late(entry) == Some(true) {
+                        if let Some(agent) = &mut entry.agent {
+                            agent.abort = None;
+                        }
+                        return Err(refused(
+                            "The agent did not take the interrupt. Look at its terminal.",
+                        ));
+                    }
+                    entry.drive_abort(id.number(), &inner.agent_hooks.links);
+                    Ok(late(entry).is_some())
+                })
+                .await
+                .map_err(prompts::worker_error)??;
+            if !waits {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
     }
 }

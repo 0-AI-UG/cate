@@ -27,6 +27,9 @@ sha2.workspace = true
 alacritty_terminal.workspace = true
 gix.workspace = true
 gix-discover.workspace = true
+http-body-util.workspace = true
+hyper = { workspace = true, features = ["server", "http1"] }
+hyper-util = { workspace = true, features = ["tokio"] }
 image.workspace = true
 jiff.workspace = true
 nix = { workspace = true, features = ["user"] }
@@ -43,9 +46,6 @@ sysinfo.workspace = true
 
 [dev-dependencies]
 cate-desktop.workspace = true
-http-body-util.workspace = true
-hyper = { workspace = true, features = ["server", "http1"] }
-hyper-util = { workspace = true, features = ["tokio"] }
 rustix = { workspace = true, features = ["termios"] }
 cate-client.workspace = true
 cate-connect = { path = "../cate-connect" }

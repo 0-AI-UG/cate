@@ -30,7 +30,6 @@ const HEADER_BYTES: usize = 64 * 1024;
 /// How long Claude Code may take to write a reported transcript.
 const RESUME_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
 /// Legacy `probeAfter`: between two looks at a Codex process's open files.
-const OPEN_ROLLOUT_INTERVAL: std::time::Duration = std::time::Duration::from_secs(3);
 const SCAN_BYTES: usize = 2 * 1024 * 1024;
 const MESSAGE_BYTES: usize = rpc::MAX_CONVERSATION_MESSAGE_BYTES;
 const PAGE_BYTES: usize = rpc::MAX_CONVERSATION_PAGE_BYTES;
@@ -49,7 +48,6 @@ mod shrink;
 mod stream;
 mod subagents;
 mod workers;
-pub(super) use claude::Unreported;
 pub(super) use files::{SharedFiles, lock as lock_files};
 pub(crate) use live::ConversationFeeds;
 pub(super) use subagents::PiProgress;
@@ -66,17 +64,8 @@ pub(super) struct Transcript {
     generation: u64,
     caption_current: Arc<AtomicBool>,
     source: Option<Source>,
-    /// What a Codex process has open while no hook named its session: shown,
-    /// and good for nothing else.
-    open_rollout: Option<Source>,
-    /// When the process was last asked for it.
-    open_rollout_asked: Option<std::time::Instant>,
     resume: Option<Arc<TranscriptProof>>,
     codex_archive: Option<codex::ArchiveProof>,
-    interrupt_watch: Option<claude::InterruptWatch>,
-    queued_watch: Option<claude::QueuedWatch>,
-    /// Boxed: it pins a file, and this lies on many stacks.
-    call_watch: Option<Box<claude::CallWatch>>,
     /// Until when a verified Claude Code source may still supply its proof.
     resume_pending: Option<std::time::Instant>,
     cursor_key: [u8; 32],
@@ -205,13 +194,8 @@ impl Transcript {
             generation: 1,
             caption_current: Arc::new(AtomicBool::new(true)),
             source: None,
-            open_rollout: None,
-            open_rollout_asked: None,
             resume: None,
             codex_archive: None,
-            interrupt_watch: None,
-            queued_watch: None,
-            call_watch: None,
             resume_pending: None,
             cursor_key,
         })
@@ -226,45 +210,7 @@ impl Transcript {
         &self.workspace
     }
 
-    /// Whether to ask the Codex process for its open rollout now.
-    fn ask_open_rollout(&mut self) -> bool {
-        let due = self.provider == AgentProvider::Codex
-            && self.source.is_none()
-            && self
-                .open_rollout_asked
-                .is_none_or(|asked| asked.elapsed() >= OPEN_ROLLOUT_INTERVAL);
-        if due {
-            self.open_rollout_asked = Some(std::time::Instant::now());
-        }
-        due
-    }
-
-    /// Shows `found`, unless a hook named the session meanwhile.
-    fn show_open_rollout(&mut self, found: Option<Source>) {
-        if self.source.is_none() && self.open_rollout != found {
-            self.open_rollout = found;
-            self.generation = self.generation.saturating_add(1);
-        }
-    }
-
     pub(super) fn observe(
-        &mut self,
-        kind: AgentHookKind,
-        session: Option<&str>,
-        reset: bool,
-        payload: &Value,
-    ) -> bool {
-        let changed = self.observe_source(kind, session, reset, payload);
-        if let Some(shown) = self.source.as_ref().and(self.open_rollout.take())
-            && !reset
-            && self.source.as_ref() != Some(&shown)
-        {
-            self.generation = self.generation.saturating_add(1);
-        }
-        changed
-    }
-
-    fn observe_source(
         &mut self,
         kind: AgentHookKind,
         session: Option<&str>,
@@ -275,11 +221,8 @@ impl Transcript {
             self.retire_caption();
             self.caption_current = Arc::new(AtomicBool::new(true));
             self.source = None;
-            self.open_rollout = None;
             self.resume = None;
             self.codex_archive = None;
-            self.interrupt_watch = None;
-            self.queued_watch = None;
             self.resume_pending = None;
             self.generation = self.generation.saturating_add(1);
         }
@@ -415,118 +358,6 @@ impl Transcript {
         self.source = Some(source);
         self.codex_archive = Some(proof);
         true
-    }
-
-    /// Starts watching a turn for an end its CLI reports in no hook. Only
-    /// records appended after this point can end the turn. `queued`: more
-    /// prompts may wait in the CLI, so another turn may follow unsaid.
-    pub(super) fn watch_interrupt(&mut self, turn: Option<&str>, queued: bool) {
-        let source = self
-            .source
-            .as_ref()
-            .filter(|_| queued && self.provider == AgentProvider::ClaudeCode);
-        self.queued_watch = source.and_then(|source| {
-            claude::QueuedWatch::start(&self.root, &source.relative, &source.session)
-        });
-        self.interrupt_watch = self.source.as_ref().and_then(|source| {
-            let witness = match self.provider {
-                AgentProvider::ClaudeCode => claude::Witness::ClaudeEnd {
-                    session: source.session.clone(),
-                    since: jiff::Timestamp::now(),
-                },
-                AgentProvider::Codex => claude::Witness::CodexEnd {
-                    turn: turn.map(str::to_owned),
-                },
-                AgentProvider::OpenCode | AgentProvider::Pi => return None,
-            };
-            claude::InterruptWatch::start(&self.root, &source.relative, witness)
-        });
-    }
-
-    /// Watches the commands a Codex hook announced for their end in the
-    /// rollout, which no hook may report.
-    pub(super) fn watch_calls(&mut self, uses: &[cate_model::AgentToolUse], payload: &Value) {
-        if self.provider != AgentProvider::Codex {
-            return;
-        }
-        // A sub-agent's calls are in a rollout of its own.
-        let relative = payload["transcript_path"]
-            .as_str()
-            .and_then(|path| Path::new(path).strip_prefix(&self.root).ok())
-            .map(Path::to_owned)
-            .or_else(|| self.source.as_ref().map(|source| source.relative.clone()));
-        let Some(relative) = relative else {
-            return;
-        };
-        for used in uses {
-            let Some(call) = &used.call_id else { continue };
-            let command = used
-                .name
-                .as_deref()
-                .is_some_and(cate_model::agent_tool_is_command);
-            if used.phase != cate_model::AgentToolPhase::Start {
-                if let Some(watch) = &mut self.call_watch {
-                    watch.returned(call);
-                }
-            } else if command {
-                if !self.call_watch.as_ref().is_some_and(|w| w.is(&relative)) {
-                    self.call_watch = claude::CallWatch::start(&self.root, &relative).map(Box::new);
-                }
-                if let Some(watch) = &mut self.call_watch {
-                    watch.started(call.clone(), used.subagent.clone());
-                }
-            }
-        }
-    }
-
-    pub(super) fn ended_calls(&mut self) -> Vec<cate_model::AgentToolUse> {
-        self.call_watch
-            .as_mut()
-            .filter(|watch| watch.waits())
-            .map(|watch| watch.ended())
-            .unwrap_or_default()
-    }
-
-    /// Whether the process driver has transcript work: an interrupt watch
-    /// or a Claude Code resume proof that its file has not supplied yet.
-    pub(super) fn watches_interrupt(&self) -> bool {
-        self.interrupt_watch.is_some()
-    }
-
-    pub(super) fn needs_drive(&self) -> bool {
-        self.interrupt_watch.is_some()
-            || self.queued_watch.is_some()
-            || self.resume_pending.is_some()
-            || self.call_watch.as_ref().is_some_and(|watch| watch.waits())
-    }
-
-    pub(super) fn stop_interrupt_watch(&mut self) {
-        self.interrupt_watch = None;
-    }
-
-    /// Whether another turn may follow the last one unsaid.
-    pub(super) fn watches_queued(&self) -> bool {
-        self.queued_watch.is_some()
-    }
-
-    pub(super) fn stop_queued_watch(&mut self) {
-        self.queued_watch = None;
-    }
-
-    /// Whether a turn began with a prompt that waited in the CLI.
-    pub(super) fn queued_began(&mut self) -> bool {
-        let began = (self.queued_watch.as_mut()).map(claude::QueuedWatch::began);
-        if began == Some(None) {
-            self.queued_watch = None;
-        }
-        began == Some(Some(true))
-    }
-
-    /// How the watched turn ended, once the CLI recorded it.
-    pub(super) fn unreported_end(&mut self) -> Option<claude::Unreported> {
-        self.interrupt_watch
-            .as_mut()
-            .and_then(claude::InterruptWatch::observe)
     }
 
     pub(super) fn retire_caption(&self) {
@@ -1015,21 +846,6 @@ fn plan(entry: &Entry, target: api::TerminalResource) -> Result<(ReadPlan, Agent
     Ok(plan_for(agent, transcript, source, target))
 }
 
-/// The conversation to show, which for Codex may still lack its first hook.
-fn shown_plan(
-    entry: &Entry,
-    target: api::TerminalResource,
-) -> Result<(ReadPlan, AgentStatus), RpcError> {
-    let agent = entry.agent.as_ref().expect("verified agent session");
-    match &agent.transcript {
-        Some(transcript) if transcript.source.is_none() => match &transcript.open_rollout {
-            Some(source) => Ok(plan_for(agent, transcript, source.clone(), target)),
-            None => plan(entry, target),
-        },
-        _ => plan(entry, target),
-    }
-}
-
 fn plan_for(
     agent: &super::AgentEntry,
     transcript: &Transcript,
@@ -1063,11 +879,7 @@ fn message(line: &[u8]) -> Option<rpc::ConversationMessage> {
     let (role, text) = match payload["type"].as_str()? {
         "user_message" => (
             User,
-            payload["message"]
-                .as_str()
-                .unwrap_or_default()
-                .trim()
-                .to_owned(),
+            codex::answer_words(payload["message"].as_str().unwrap_or_default().trim()),
         ),
         "agent_message" => (Assistant, payload["message"].as_str()?.trim().to_owned()),
         "item_completed" => {
@@ -1084,7 +896,16 @@ fn message(line: &[u8]) -> Option<rpc::ConversationMessage> {
                 .filter_map(|part| part["text"].as_str())
                 .collect::<Vec<_>>()
                 .join("\n\n");
-            (role, text.trim().to_owned())
+            let text = text.trim();
+            let answered = role == User;
+            (
+                role,
+                if answered {
+                    codex::answer_words(text)
+                } else {
+                    text.to_owned()
+                },
+            )
         }
         _ => return None,
     };
@@ -1713,7 +1534,7 @@ impl TrustHandle {
             self.caller_work(move |inner, state| {
                 let (session, terminal) = (target.session.clone(), target.terminal);
                 let entry = prompts::live_agent(inner, state, &session, Some(terminal))?;
-                shown_plan(entry, target).map(|(plan, _)| plan)
+                plan(entry, target).map(|(plan, _)| plan)
             })
             .await
             .map_err(prompts::worker_error)?
@@ -1758,7 +1579,7 @@ impl TrustHandle {
     ) -> Result<(ReadPlan, AgentStatus), RpcError> {
         self.process_work(move |inner, state| {
             let entry = prompts::live_agent(inner, state, &target.session, Some(target.terminal))?;
-            shown_plan(entry, target)
+            plan(entry, target)
         })
         .await
         .map_err(prompts::worker_error)?
@@ -1781,7 +1602,7 @@ impl TrustHandle {
                 binding,
                 api::AGENT_READ,
                 |entry, target| {
-                    shown_plan(entry, target).map_err(|cause| match cause.code {
+                    plan(entry, target).map_err(|cause| match cause.code {
                         Code::Gone => error(
                             Code::Gone,
                             "no-agent-session: the agent has not reported its conversation yet; \
@@ -1799,7 +1620,7 @@ impl TrustHandle {
                 observed,
                 recheck,
                 api::AGENT_READ,
-                |entry, target| shown_plan(entry, target),
+                |entry, target| plan(entry, target),
             )
             .await?;
         let mut page = Self::conversation_page(initial, current, state, messages, older)?;
@@ -1814,7 +1635,7 @@ impl TrustHandle {
             .process_work(move |inner, state| {
                 let entry =
                     prompts::live_agent(inner, state, &target.session, Some(target.terminal))?;
-                let folder = shown_plan(entry, target)?.0.workspace;
+                let folder = plan(entry, target)?.0.workspace;
                 let agent = entry.agent.as_ref().expect("verified agent session");
                 Ok((agent.files.clone(), folder))
             })
@@ -1923,7 +1744,7 @@ impl TrustHandle {
                 return Err(error(Code::Gone, "the conversation shows no such file"));
             }
             let agent_files = agent.files.clone();
-            let (plan, _) = shown_plan(entry, terminal)?;
+            let (plan, _) = plan(entry, terminal)?;
             let source = if id.starts_with('/') {
                 let attached = lock_files(&agent_files).attached_folder(&id);
                 let mut file = PathBuf::from(&id);
