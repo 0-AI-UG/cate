@@ -29,6 +29,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - **Chats and threads that stood still after a reconnect** go on. A chat missed all new messages then, and threads kept their old status.
 - **A prompt sent now** always goes out, also when the end of the interrupted turn is never seen. Stopping OpenCode also works a few seconds after an earlier stop.
 - **`cate agent wait`** returns when an agent asks for an approval or has a question, and `cate agent list` says so. It no longer returns between a turn and the next one that follows at once.
+- **An agent whose subagents still work** no longer asks for attention for a moment when its own turn ends.
 - **A Codex command you deny** no longer shows as running in the background for a moment.
 - **The phone app recovers** when iOS ends its connection process in the background: open chats and terminals go on instead of standing still.
 - **The phone's terminal** fills the space down to the keys, without the gap, and fades out there.

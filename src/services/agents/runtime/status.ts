@@ -158,6 +158,8 @@ export interface AgentStatusMachine {
   activity(terminalId: string): AgentStatusActivity | null
   /** The commands that run on in the background. */
   background(terminalId: string): Array<{ id: string; name: string; input: unknown; startedAt: string }>
+  /** The agents it started that run on beside its turn, as the CLI says. */
+  agents(terminalId: string): Array<{ id: string; name: string; input: unknown; startedAt: string }>
   /** The agent's calls that run, each with whether it does so in the
    *  background. */
   runningCalls(terminalId: string): Map<string, boolean>
@@ -338,7 +340,7 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
   }
 
   /** What an agent this one started says: it works on, asks, or ended. */
-  const noteSubagent = (t: Tracker, event: AgentHookEvent, { id, started, done }: NonNullable<AgentHookEvent['subagent']>): void => {
+  const noteSubagent = (t: Tracker, event: AgentHookEvent, { id, started, runsOn, done }: NonNullable<AgentHookEvent['subagent']>): void => {
     if (done) {
       t.endedAgents.add(id)
       t.workingAgents?.delete(id)
@@ -346,6 +348,7 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
     } else if (started) {
       t.endedAgents.delete(id)
       t.workingAgents?.add(id)
+      if (runsOn) t.background.set(id, { name: 'Agent', input: undefined, startedAt: startOf(now()), agent: true })
     }
     if (event.kind === 'permission-wait') {
       asks(t, event, id)
@@ -356,6 +359,10 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
       recompute(event.terminalId)
     }
   }
+
+  /** The commands, or the agents, that run on. */
+  const left = (terminalId: string, agents: boolean) => [...trackers.get(terminalId)?.background ?? []]
+    .flatMap(([id, { agent, name, input, startedAt }]) => !!agent === agents ? [{ id, name, input, startedAt }] : [])
 
   const note = (t: Tracker, event: AgentHookEvent): void => {
     // Metadata and delayed child or previous-session hooks cannot end or
@@ -528,8 +535,8 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
       const t = trackers.get(terminalId)
       return t ? activityOf(t) : null
     },
-    background: (terminalId) => [...trackers.get(terminalId)?.background ?? []]
-      .flatMap(([id, { agent, name, input, startedAt }]) => agent ? [] : [{ id, name, input, startedAt }]),
+    background: (terminalId) => left(terminalId, false),
+    agents: (terminalId) => left(terminalId, true),
     runningCalls: (terminalId) => {
       const t = trackers.get(terminalId)
       return new Map<string, boolean>(t ? [

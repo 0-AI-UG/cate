@@ -412,6 +412,28 @@ describe('terminal agents', () => {
     expect(notifications).toEqual([])
   })
 
+  // Seen live: until its session files were read, the thread asked for attention.
+  it.each(['claude-code', 'codex'] as const)('%s at its prompt never needs attention while an agent it started works, whatever its files say yet', async (agentId) => {
+    const phases: unknown[] = []
+    agents.panels.subscribe((change) => phases.push(agentPhase(change.term ?? undefined)))
+    const env = await terminal.spawn({ terminalId: 'pty-1', panelId: 'term', cwd: root })
+    terminal.scan('pty-1', 'term', agentId === 'codex' ? 'codex' : 'claude')
+    const say = (payload: object) => post(env, agentId, { session_id: 'sess-1', cwd: root, ...payload })
+    await say({ hook_event_name: 'TurnStart', turn_id: 't1', prompt: 'go' })
+    await say({ hook_event_name: 'SubagentStart', agent_id: 'sub-1' })
+    if (agentId === 'claude-code') await say({ hook_event_name: 'PostToolUse', turn_id: 't1', tool_name: 'Agent', tool_use_id: 'call', tool_input: { description: 'Look around' }, tool_response: { isAsync: true, agentId: 'sub-1' } })
+    phases.length = 0
+    await say({ hook_event_name: 'TurnEnd', turn_id: 't1', ...(agentId === 'claude-code' ? { background_tasks: [{ id: 'sub-1', type: 'subagent', status: 'running' }] } : {}) })
+    expect(agents.panels.state('term')).toMatchObject({ status: 'waitingForInput', canReceivePrompt: true, background: [{ id: 'sub-1', kind: 'agent', title: agentId === 'codex' ? 'Agent' : 'Look around' }] })
+    // Longer than its files are looked at again.
+    await new Promise((resolve) => setTimeout(resolve, 1_300))
+    expect(new Set(phases)).toEqual(new Set(['running']))
+    expect(notifications).toEqual([])
+    await say({ hook_event_name: 'SubagentStop', agent_id: 'sub-1' })
+    await vi.waitFor(() => expect(agentPhase(agents.panels.state('term') ?? undefined)).toBe('attention'), { timeout: 5_000 })
+    await vi.waitFor(() => expect(notifications).toMatchObject([{ kind: 'agent.needsInput' }]), { timeout: 5_000 })
+  })
+
   it('a hook post that registers the agent pid makes it present before any scan', async () => {
     // A started agent's fast first turn: every hook lands before the first
     // activity scan. The bridge (4243) posts; its parent is the agent.
