@@ -10,6 +10,8 @@ use std::{collections::BTreeMap, process::ExitCode};
 
 mod browser_page;
 mod canvas;
+#[cfg(unix)]
+mod codex_bridge;
 #[cfg(test)]
 mod named_commands;
 mod panel;
@@ -18,6 +20,8 @@ mod serve;
 mod terminal_input;
 
 const AGENT_HOOK_COMMAND: &str = "agent-hook";
+/// Run by Cate's launcher for Codex; its words are Codex's own, not this CLI's.
+const CODEX_BRIDGE_COMMAND: &str = "codex-bridge";
 const BROWSER_TAB_ARG: &str = "tab";
 const BROWSER_MINE_ARG: &str = "mine";
 const BROWSER_URL_ARG: &str = "url";
@@ -1344,6 +1348,19 @@ fn sent_note(state: api::PromptSent) -> &'static str {
 }
 
 fn main() -> ExitCode {
+    let mut words = std::env::args_os().skip(1);
+    if words
+        .next()
+        .is_some_and(|word| word == CODEX_BRIDGE_COMMAND)
+    {
+        #[cfg(unix)]
+        return codex_bridge::run(words.collect());
+        #[cfg(not(unix))]
+        {
+            eprintln!("cate: following Codex is not available on this platform");
+            return ExitCode::FAILURE;
+        }
+    }
     let args = commands().get_matches();
     let (name, matches) = args.subcommand().expect("required command");
     if name == AGENT_HOOK_COMMAND {

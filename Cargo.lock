@@ -701,7 +701,11 @@ dependencies = [
  "cate-test-support",
  "cate-transport",
  "clap",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "qrcodegen",
+ "rustix",
  "serde_json",
  "tokio",
 ]

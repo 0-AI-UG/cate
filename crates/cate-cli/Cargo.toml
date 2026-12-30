@@ -22,7 +22,11 @@ cate-transport.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 qrcodegen.workspace = true
-tokio = { workspace = true, features = ["net", "rt", "time"] }
+http-body-util.workspace = true
+hyper = { workspace = true, features = ["client", "http1"] }
+hyper-util = { workspace = true, features = ["tokio"] }
+rustix.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "rt", "signal", "sync", "time"] }
 
 [target.'cfg(unix)'.dev-dependencies]
 cate-test-support.workspace = true
