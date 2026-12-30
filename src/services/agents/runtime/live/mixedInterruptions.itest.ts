@@ -105,6 +105,8 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('chat and terminal in 
       let step = 0
       return withAgent(agentId, (request) => {
         if (!request.includes('CATE_STATE') || !request.includes(`"${TOOL[agentId]}"`)) return undefined
+        // A prompt typed while it is answered makes the CLI drop that answer and ask again.
+        if (step && !request.includes(`call_${step}`)) step--
         return step++ < 12 ? { ...shell(agentId, `sleep 0.4; echo step-${step}`), id: `call_${step}`, text: `Now step ${step}.` } as MockHookReply : { type: 'text', text: `All ${request.includes('CATE_D1') ? 'and D1 ' : ''}done.` }
       }, async (session) => {
         const seenAt = new Map<string, number>()
