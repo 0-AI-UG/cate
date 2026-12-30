@@ -342,7 +342,8 @@ async fn desktop_share_pairs_and_revokes_a_device_through_the_live_runtime() {
         Box::pin(owner.drive(device.workspaces())).await.unwrap();
         actions.await.unwrap();
         for mut child in device.finish_exit().await.unwrap() {
-            let status = timeout(Duration::from_secs(3), async {
+            // It stays for two seconds after its last client, then closes.
+            let status = timeout(Duration::from_secs(10), async {
                 loop {
                     if let Some(status) = child.try_wait().unwrap() {
                         break status;

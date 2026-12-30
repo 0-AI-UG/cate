@@ -29643,8 +29643,8 @@
           "test": "probes_run_a_fake_cli_with_its_launch_environment"
         },
         {
-          "path": "crates/cate-desktop/src/native_ui/agent_spawn.rs",
-          "test": "a_setup_terminal_is_done_when_stopped_exited_or_closed_and_fails_on_a_bad_exit"
+          "path": "crates/cate-engine/tests/machine_daemon/computer.rs",
+          "test": "an_agent_cli_is_set_up_once_at_a_time_on_the_computer"
         }
       ]
     },
@@ -30254,7 +30254,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks/status_integration.rs",
-          "test": "a_terminal_permission_answer_resumes_the_active_turn_before_any_further_hook"
+          "test": "a_terminal_permission_answer_resumes_the_active_turn_as_soon_as_the_cli_can_say_so"
         }
       ],
       "targets": [
@@ -31228,7 +31228,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks/terminal_steps.rs",
-          "test": "each_native_provider_keeps_its_active_turn_running_after_terminal_return"
+          "test": "terminal_return_answers_only_for_a_cli_that_does_not_report_its_answers"
         },
         {
           "source": {
@@ -53364,8 +53364,8 @@
           "test": "rows_offer_install_for_missing_cli_and_sign_in_once_installed"
         },
         {
-          "path": "crates/cate-desktop/src/native_ui/agent_spawn.rs",
-          "test": "a_setup_terminal_is_done_when_stopped_exited_or_closed_and_fails_on_a_bad_exit"
+          "path": "crates/cate-engine/tests/machine_daemon/computer.rs",
+          "test": "an_agent_cli_is_set_up_once_at_a_time_on_the_computer"
         },
         {
           "path": "crates/cate-desktop/src/document_session/agent_launch_requests.rs",
