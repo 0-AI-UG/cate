@@ -25,6 +25,7 @@
 
 <p align="center">
   <img src="assets/cate-canvas.gif" alt="Agents, terminals, editors and browsers on one Cate canvas" width="900" />
+https://github.com/user-attachments/assets/989d702c-8346-46f4-866f-f2a7c7061f74
 </p>
 
 <p align="center">
