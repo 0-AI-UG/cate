@@ -149,7 +149,6 @@ export async function withQueue(agentId: AgentId, options: {
     await writeFile(path.join(cwd, 'wait.sh'), 'echo > "started-$1"\nn=0\nwhile [ ! -f "release-$1" ] && [ $n -lt 600 ]; do sleep 0.1; n=$((n+1)); done\necho "released $1"\n')
     const env = cleanHookEnv()
     await runLiveCli('git', ['init', '-q'], { cwd, env })
-    await hooks.prepareWorkspace(cwd, {}, undefined, agentId)
     const { args } = await configureHookCli(agentId, directory, cwd, env, provider, START)
     if (agentId === 'claude-code') args.unshift('--permission-mode', 'default', ...(options.asks ? [] : ['--allowedTools', 'Bash(sh wait.sh:*)']))
     if (options.asks) await askFirst(agentId, cwd)
@@ -163,7 +162,7 @@ export async function withQueue(agentId: AgentId, options: {
     await mkdir(path.dirname(path.join(homeDir, at)), { recursive: true })
     await symlink(store, path.join(homeDir, at))
     hooks.registerChangeTerminal(terminalId, { cwd, panelId: terminalId })
-    const terminalEnv = await hooks.envForPty(terminalId, env, { [agentId]: 'on' }, cwd, undefined, agentId)
+    const terminalEnv = await hooks.envForPty(terminalId, env, { [agentId]: 'on' })
     let failed: unknown
     let up = (): void => {}
     if (agentId === 'opencode') {

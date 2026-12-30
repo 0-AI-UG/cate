@@ -18,7 +18,6 @@ import type {
   AgentConversationMessage,
   AgentFilePreview,
   AgentPrompt,
-  AgentHookAgentState,
   AgentHookConfig,
   AgentId,
   AgentSendResult,
@@ -144,7 +143,6 @@ export interface AgentsCore extends AgentsBase {
   readonly conversations: AgentConversations
   readonly prompts: AgentPrompts
   resolveCheckout(cwd: string | undefined): Promise<string>
-  inspectHooks(cwd?: string): Promise<AgentHookAgentState[]>
   panel(panelId: string): PanelAgentState | null
   /** Where a file the panel's conversation shows can be opened. */
   openable(panelId: string, id: string, subagentId?: string): Promise<{ path: string }>
@@ -283,10 +281,6 @@ export function createAgentsCore(deps: AgentsCoreDeps, createTerminals: (base: A
     cachedChanges(cwd) {
       const snapshot = hooks.cachedChanges(cwd)
       return snapshot?.records ? { revision: `${snapshot.revision}:${titleRevision}`, records: snapshot.records.map(resolve) } : undefined
-    },
-    async inspectHooks(cwd) {
-      deps.trust.requireTrusted()
-      return hooks.inspectWorkspace(await deps.resolveCheckout(cwd))
     },
     panel: (panelId) => panels.state(panelId),
     send(panelId, prompt, attachments, now) {

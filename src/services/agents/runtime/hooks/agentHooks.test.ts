@@ -2,14 +2,13 @@
 // written to disk, the loopback endpoint runs and workspace preparation
 // writes project hook files.
 
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, statSync, existsSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync, rmSync, statSync, existsSync } from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, describe, expect, test, vi } from 'vitest'
 import {
   createAgentHooks,
-  ensureGitExcluded,
   isRepoLocalCwd,
   withoutInheritedHookIdentity,
   type AgentHooks,
@@ -17,7 +16,7 @@ import {
 } from './agentHooks'
 import { AGENT_SESSION_STORES } from '../sessions'
 import { mainCheckoutOf } from './mainCheckout'
-import { AGENT_HOOK_SPECS, CATE_HOOK_MARKER, agentHookFolder, type AgentHookEvent } from '../../contract'
+import { AGENT_HOOK_SPECS, CATE_HOOK_MARKER, type AgentHookEvent, type AgentId } from '../../contract'
 
 const cleanups: Array<() => void> = []
 afterAll(() => {
@@ -94,16 +93,16 @@ describe('agentHooks capability', () => {
     expect(env.CATE_TERMINAL_ID).toBe('rpty-1-local')
     expect(env.CATE_HOOK_ENDPOINT).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/)
     expect(env.CATE_HOOK_TOKEN).toMatch(/^[0-9a-f]{64}$/)
-    // Untouched caller env survives; only Codex's launcher comes before PATH.
+    // Untouched caller env survives; only the launchers come before PATH.
     expect(env.HOME).toBe('/home/u')
     const { dir } = await cap.endpoint()
-    const launcher = path.join(dir, AGENT_HOOK_SPECS.codex.launcher!.folder)
-    expect(env.PATH).toBe([launcher, '/usr/bin:/bin'].join(path.delimiter))
-    expect(env.CATE_PATH_FIRST).toBe(launcher)
+    const launchers = env.CATE_PATH_FIRST.split(path.delimiter)
+    expect([...launchers].sort()).toEqual([AGENT_HOOK_SPECS.codex, AGENT_HOOK_SPECS.pi].map(({ code }) => path.join(dir, code.folder)).sort())
+    expect(env.PATH).toBe([...launchers, '/usr/bin:/bin'].join(path.delimiter))
     expect(env.CATE_HOOK_NODE).toBe(process.execPath)
 
-    // Beside Cate's own there is only where Claude finds Cate's module.
-    expect(Object.keys(env).filter((k) => !k.startsWith('CATE_')).sort()).toEqual(['CLAUDE_CODE_PLUGIN_DIRS', 'HOME', 'PATH'])
+    // Beside Cate's own there is only where Claude and OpenCode find Cate's code.
+    expect(Object.keys(env).filter((k) => !k.startsWith('CATE_')).sort()).toEqual(['CLAUDE_CODE_PLUGIN_DIRS', 'HOME', 'OPENCODE_CONFIG_CONTENT', 'PATH'])
 
     const env2 = await cap.envForPty('rpty-2-local', { PATH: '/bin' })
     // The token is PER TERMINAL — one pty's env spoofs nothing for another.
@@ -111,24 +110,32 @@ describe('agentHooks capability', () => {
     expect(env2.CATE_HOOK_TOKEN).not.toBe(env.CATE_HOOK_TOKEN)
   })
 
-  test('Codex gets Cate\'s launcher, a file to run, unless it is off', async () => {
+  test.each(['codex', 'pi'] as const)('%s gets Cate\'s launcher, a file to run, unless it is off', async (agentId) => {
     const cap = makeCap()
     const { dir } = await cap.endpoint()
-    const { folder, files } = AGENT_HOOK_SPECS.codex.launcher!
+    const { folder, files } = AGENT_HOOK_SPECS[agentId].code
     for (const [file, content] of Object.entries(files)) expect(readFileSync(path.join(dir, folder, file), 'utf-8')).toBe(content)
-    if (process.platform !== 'win32') expect(statSync(path.join(dir, folder, 'codex')).mode & 0o111).toBe(0o111)
-    const off = await cap.envForPty('t', { PATH: '/bin' }, { codex: 'off' })
-    expect(off.PATH).toBe('/bin')
-    expect(off).not.toHaveProperty('CATE_PATH_FIRST')
-    expect(await cap.hooksInstalled('/anywhere', 'codex', 't')).toBe(false)
+    if (process.platform !== 'win32') expect(statSync(path.join(dir, folder, agentId)).mode & 0o111).toBe(0o111)
+    const off = await cap.envForPty('t', { PATH: '/bin' }, { [agentId]: 'off' })
+    expect(off.PATH).not.toContain(folder)
+    expect(off.CATE_PATH_FIRST).not.toContain(folder)
+    expect(cap.hooksInstalled(agentId, 't')).toBe(false)
     await cap.envForPty('t2', { PATH: '/bin' })
-    expect(await cap.hooksInstalled('/anywhere', 'codex', 't2')).toBe(true)
+    expect(cap.hooksInstalled(agentId, 't2')).toBe(true)
+    // Nothing of any of them when all are off.
+    expect(Object.keys(await cap.envForPty('t3', { PATH: '/bin' }, { codex: 'off', pi: 'off', opencode: 'off', 'claude-code': 'off' })).filter((key) => !key.startsWith('CATE_HOOK_')).sort()).toEqual(['CATE_TERMINAL_ID', 'PATH'])
+  })
+
+  test('OpenCode whose configuration in the environment does not parse keeps it, and is not reached', async () => {
+    const cap = makeCap()
+    expect((await cap.envForPty('t', { OPENCODE_CONFIG_CONTENT: '{broken' })).OPENCODE_CONFIG_CONTENT).toBe('{broken')
+    expect(cap.hooksInstalled('opencode', 't')).toBe(false)
   })
 
   test('Claude gets Cate\'s module beside the person\'s own plugins, unless it is off', async () => {
     const cap = makeCap()
     const { dir } = await cap.endpoint()
-    const { folder, files } = AGENT_HOOK_SPECS['claude-code'].module!
+    const { folder, files } = AGENT_HOOK_SPECS['claude-code'].code
     const module = path.join(dir, folder)
     for (const [file, content] of Object.entries(files)) expect(readFileSync(path.join(module, file), 'utf-8')).toBe(content)
     const planted = async (env: Record<string, string>, config = {}) => (await cap.envForPty('t', env, config)).CLAUDE_CODE_PLUGIN_DIRS
@@ -319,41 +326,38 @@ describe('agentHooks capability', () => {
     expect(calls.length).toBe(3)
   })
 
-  const PLUGIN = path.join('.opencode', 'plugin', 'cate-hook.js')
-  /** What Cate once wrote into Codex's own hook file. */
-  const OLD_CODEX = { hooks: { SessionStart: [{ hooks: [{ type: 'command', command: `/old/${CATE_HOOK_MARKER}-bridge-codex` }] }] } }
-  const plantOldCodex = (cwd: string, extra: { hooks?: object } = {}) => {
-    mkdirSync(path.join(cwd, '.codex'), { recursive: true })
-    writeFileSync(path.join(cwd, '.codex', 'hooks.json'), JSON.stringify({ ...extra, hooks: { ...extra.hooks, ...OLD_CODEX.hooks } }))
+  /** What Cate once wrote into a checkout, beside what is the person's. */
+  const THEIRS = { permissions: { allow: ['Bash(ls:*)'] }, hooks: { Stop: [{ hooks: [{ type: 'command', command: 'user-thing' }] }] } }
+  const plantOld = (cwd: string) => {
+    const old = { ...THEIRS, hooks: { ...THEIRS.hooks, SessionStart: [{ hooks: [{ type: 'command', command: `/old/${CATE_HOOK_MARKER}-bridge` }] }] } }
+    for (const [file, content] of [
+      ['.claude/settings.local.json', JSON.stringify(old)], ['.codex/hooks.json', JSON.stringify(old)],
+      ['.opencode/plugin/cate-hook.js', `// ${CATE_HOOK_MARKER}`], ['.opencode/plugin/mine.js', '// mine'],
+      ['.pi/extensions/cate-hook.ts', `// ${CATE_HOOK_MARKER}`],
+    ]) {
+      mkdirSync(path.dirname(path.join(cwd, file)), { recursive: true })
+      writeFileSync(path.join(cwd, file), content)
+    }
   }
-  const codexFile = (cwd: string) => { try { return readFileSync(path.join(cwd, '.codex', 'hooks.json'), 'utf-8') } catch { return null } }
+  const has = (cwd: string, file: string) => existsSync(path.join(cwd, file))
+  const read = (cwd: string, file: string) => readFileSync(path.join(cwd, file), 'utf-8')
 
-  test('prepareWorkspace writes the hook files in use and git-excludes them', async () => {
+  test('takes out of a checkout what Cate once wrote there, and nothing else', async () => {
     const cap = makeCap()
-    const cwd = tmpDir('ws')
-    mkdirSync(path.join(cwd, '.git')) // enough of a repo for info/exclude
-    for (const id of ['claude-code', 'codex', 'opencode'] as const) mkdirSync(path.join(cwd, agentHookFolder(id)))
-
-    await cap.prepareWorkspace(cwd)
-    // Claude and Codex get Cate's code with the terminal, no file in the checkout.
-    expect(existsSync(path.join(cwd, '.claude', 'settings.local.json'))).toBe(false)
-    expect(codexFile(cwd)).toBeNull()
-    expect(readFileSync(path.join(cwd, PLUGIN), 'utf-8')).toContain(CATE_HOOK_MARKER)
-
-    // Idempotent: a second prepare does not duplicate exclude lines.
-    await cap.prepareWorkspace(cwd)
-    const exclude = readFileSync(path.join(cwd, '.git', 'info', 'exclude'), 'utf-8')
-    expect(exclude.split('\n').filter((l) => l === '/.opencode/plugin/cate-hook.js')).toHaveLength(1)
-    expect(exclude).not.toContain('.codex')
-  })
-
-  test.each(['on', 'off'] as const)('takes out what Cate once wrote into Codex\'s hook file and keeps the person\'s, set to %s', async (codex) => {
-    const cap = makeCap()
-    const cwd = tmpDir('ws-old-codex')
-    const theirs = { permissions: { allow: ['Bash(ls:*)'] }, hooks: { Stop: [{ hooks: [{ type: 'command', command: 'user-thing' }] }] } }
-    plantOldCodex(cwd, theirs)
-    await cap.prepareWorkspace(cwd, { codex })
-    expect(JSON.parse(codexFile(cwd)!)).toEqual(theirs)
+    const cwd = tmpDir('ws-old')
+    plantOld(cwd)
+    for (let twice = 0; twice < 2; twice++) {
+      await cap.cleanCheckout(cwd)
+      for (const file of ['.claude/settings.local.json', '.codex/hooks.json']) expect(JSON.parse(read(cwd, file))).toEqual(THEIRS)
+      expect([has(cwd, '.opencode/plugin/cate-hook.js'), has(cwd, '.pi/extensions/cate-hook.ts'), has(cwd, '.opencode/plugin/mine.js')]).toEqual([false, false, true])
+    }
+    // Broken files are the person's to mend, and nothing is made where nothing was.
+    writeFileSync(path.join(cwd, '.codex/hooks.json'), `{broken ${CATE_HOOK_MARKER}`)
+    await cap.cleanCheckout(cwd)
+    expect(read(cwd, '.codex/hooks.json')).toBe(`{broken ${CATE_HOOK_MARKER}`)
+    const empty = tmpDir('ws-empty')
+    await cap.cleanCheckout(empty)
+    expect(readdirSync(empty)).toEqual([])
   })
 
   describe('in a linked worktree', () => {
@@ -384,145 +388,33 @@ describe('agentHooks capability', () => {
       expect(await mainCheckoutOf(broken)).toBeNull()
     })
 
-    test('agents get their hooks only in the worktree; Cate\'s old ones for Codex go from the main checkout too', async () => {
+    test('cleans its main checkout too, but none outside the workspace', async () => {
       const { main, worktree } = checkouts()
-      const cap = makeCap({ installed: () => true })
-      plantOldCodex(main)
-      await cap.prepareWorkspace(worktree, {}, main)
-      expect(codexFile(main) ?? '').not.toContain(CATE_HOOK_MARKER)
-      expect(existsSync(path.join(worktree, '.pi'))).toBe(true)
-      for (const folder of ['.claude', '.opencode', '.pi']) expect(existsSync(path.join(main, folder)), folder).toBe(false)
-    })
-
-    test('never writes to a main checkout outside the workspace', async () => {
-      const { main, worktree } = checkouts()
-      const cap = makeCap({ installed: () => true })
-      plantOldCodex(main)
-      await cap.prepareWorkspace(worktree, {})
-      await cap.prepareWorkspace(worktree, {}, tmpDir('other-root'))
-      expect(codexFile(main)).toContain(CATE_HOOK_MARKER)
+      const cap = makeCap()
+      plantOld(main)
+      await cap.cleanCheckout(worktree)
+      await cap.cleanCheckout(worktree, tmpDir('other-root'))
+      expect(read(main, '.codex/hooks.json')).toContain(CATE_HOOK_MARKER)
+      await cap.cleanCheckout(worktree, main)
+      expect(read(main, '.codex/hooks.json')).not.toContain(CATE_HOOK_MARKER)
+      expect(has(main, '.pi/extensions/cate-hook.ts')).toBe(false)
     })
   })
 
-  test('prepareWorkspace never touches the user home dir or a non-absolute cwd', async () => {
-    // ~/.codex and ~/.claude are the CLIs' USER-GLOBAL config dirs — writing
-    // agent files there is exactly the policy isRepoLocalCwd enforces.
-    const home = os.homedir()
+  test('never touches the user home dir or a non-absolute cwd', async () => {
+    // ~/.codex and ~/.claude are the CLIs' own global config.
+    const home = tmpDir('home')
     expect(isRepoLocalCwd(home, home)).toBe(false)
     expect(isRepoLocalCwd(home + path.sep, home)).toBe(false) // trailing-slash spelling
     expect(isRepoLocalCwd('', home)).toBe(false)
     expect(isRepoLocalCwd('relative/path', home)).toBe(false)
     expect(isRepoLocalCwd(path.join(home, 'code', 'repo'), home)).toBe(true)
-
-    const cap = makeCap({ installed: () => true })
-    // The guard actually short-circuits prepareWorkspace: every agent is
-    // installed and would otherwise write into home, so a clean home subtree
-    // proves it.
-    await cap.prepareWorkspace(home)
-    await cap.prepareWorkspace('')
-    expect(existsSync(path.join(home, PLUGIN))).toBe(false)
-
-    // Sanity: the same capability still prepares a real workspace.
-    const cwd = tmpDir('ws-guard')
-    await cap.prepareWorkspace(cwd)
-    expect(existsSync(path.join(cwd, PLUGIN))).toBe(true)
-  })
-
-  test('prepareWorkspace never clobbers unparseable user hook files and skips CLIs with no folder', async () => {
-    const capAll = makeCap()
-    const cwd = tmpDir('ws2')
-    // Broken files are the person's to mend.
-    const files = [['.claude', 'settings.local.json'], ['.codex', 'hooks.json']]
-    for (const [folder, file] of files) {
-      mkdirSync(path.join(cwd, folder))
-      writeFileSync(path.join(cwd, folder, file), '{broken json')
-    }
-    await capAll.prepareWorkspace(cwd)
-    for (const file of files) expect(readFileSync(path.join(cwd, ...file), 'utf-8')).toBe('{broken json')
-
-    // No agent folders present and no CLI installed → nothing is written.
-    const capNone = makeCap()
-    const cwd2 = tmpDir('ws3')
-    await capNone.prepareWorkspace(cwd2)
-    expect(existsSync(path.join(cwd2, '.claude'))).toBe(false)
-    expect(existsSync(path.join(cwd2, '.codex'))).toBe(false)
-  })
-
-  test('of agents that are not installed, writes only for those whose config folder exists', async () => {
-    const cap = makeCap()
-    const cwd = tmpDir('ws-auto')
-    mkdirSync(path.join(cwd, '.git'))
-    mkdirSync(path.join(cwd, '.opencode')) // only opencode is "in use" here
-
-    await cap.prepareWorkspace(cwd) // no config → all on
-
-    expect(existsSync(path.join(cwd, PLUGIN))).toBe(true)
-    // The rest have no folder → auto skips them (no litter).
-    expect(existsSync(path.join(cwd, '.pi'))).toBe(false)
-  })
-
-  test('auto also uses the base workspace folder signal but writes only in the linked worktree', async () => {
-    const cap = makeCap()
-    const baseCwd = tmpDir('ws-auto-base')
-    const worktreeCwd = tmpDir('ws-auto-worktree')
-    mkdirSync(path.join(baseCwd, '.opencode'))
-    mkdirSync(path.join(worktreeCwd, '.git'))
-
-    await cap.prepareWorkspace(worktreeCwd, undefined, baseCwd)
-
-    expect(existsSync(path.join(worktreeCwd, PLUGIN))).toBe(true)
-    expect(existsSync(path.join(baseCwd, PLUGIN))).toBe(false)
-    // Other agents remain gated when their folder is absent in both checkouts.
-    expect(existsSync(path.join(worktreeCwd, '.pi'))).toBe(false)
-  })
-
-  test('opencode: writes the plugin file where it is in use, off removes it', async () => {
-    const cap = makeCap()
-    const everywhere = makeCap({ installed: (id) => id === 'opencode' })
-    const rel = path.join('.opencode', 'plugin', 'cate-hook.js')
-    const gated = tmpDir('ws-opencode-auto')
-
-    // Neither configured nor installed → no file (the ambient env var still covers it).
-    await cap.prepareWorkspace(gated)
-    expect(existsSync(path.join(gated, rel))).toBe(false)
-
-    // Installed, it is written even without the folder; it must land in opencode's scan
-    // glob (`{plugin,plugins}/*.{ts,js}`) and carry Cate's marker.
-    await everywhere.prepareWorkspace(gated)
-    expect(readFileSync(path.join(gated, rel), 'utf-8')).toContain(CATE_HOOK_MARKER)
-
-    await cap.prepareWorkspace(gated, { opencode: 'off' })
-    expect(existsSync(path.join(gated, rel))).toBe(false)
-
-    // .opencode present → injected, and a user's own plugin is left alone.
-    const used = tmpDir('ws-opencode-used')
-    mkdirSync(path.join(used, '.opencode', 'plugin'), { recursive: true })
-    writeFileSync(path.join(used, '.opencode', 'plugin', 'user.js'), '// mine\n')
-    await cap.prepareWorkspace(used)
-    expect(existsSync(path.join(used, rel))).toBe(true)
-    await cap.prepareWorkspace(used, { opencode: 'off' })
-    expect(existsSync(path.join(used, rel))).toBe(false)
-    expect(readFileSync(path.join(used, '.opencode', 'plugin', 'user.js'), 'utf-8')).toBe('// mine\n')
-  })
-
-  test('inspectWorkspace reports per-agent folder + injected state for the Settings UI', async () => {
-    const cap = makeCap()
-    const cwd = tmpDir('ws-inspect')
-    mkdirSync(path.join(cwd, '.git'))
-    mkdirSync(path.join(cwd, '.claude')) // folder present but left un-injected
-    mkdirSync(path.join(cwd, '.codex'))
-    await cap.prepareWorkspace(cwd, { codex: 'on', 'claude-code': 'off' })
-
-    const states = await cap.inspectWorkspace(cwd)
-    const byId = Object.fromEntries(states.map((s) => [s.agentId, s]))
-
-    expect(byId.codex).toMatchObject({ folderPresent: true, injected: true })
-    // Their code is Cate's own; whether it is used is the setting's word.
-    expect(byId['claude-code']).toMatchObject({ folderPresent: true, injected: true })
-    // opencode injects a repo file like every other agent.
-    expect(byId.opencode).toMatchObject({ folderPresent: false, injected: false })
-    // Every agent carries a display name for the UI.
-    expect(states.every((s) => s.displayName.length > 0)).toBe(true)
+    plantOld(home)
+    const cap = makeCap({ homeDir: home })
+    await cap.cleanCheckout(home)
+    await cap.cleanCheckout('')
+    expect(read(home, '.codex/hooks.json')).toContain(CATE_HOOK_MARKER)
+    expect(has(home, '.pi/extensions/cate-hook.ts')).toBe(true)
   })
 
   test('inspectFolders reads only the config folders', async () => {
@@ -532,13 +424,6 @@ describe('agentHooks capability', () => {
     const states = await cap.inspectFolders(cwd)
     expect(states.filter((s) => s.folderPresent).map((s) => s.agentId)).toEqual(['codex'])
     expect(await cap.inspectFolders(os.homedir())).toSatisfy((list: typeof states) => list.every((s) => !s.folderPresent))
-  })
-
-  test('inspectWorkspace touches no files for a home / relative cwd', async () => {
-    const cap = makeCap()
-    const states = await cap.inspectWorkspace(os.homedir())
-    expect(states.length).toBeGreaterThan(0) // still lists agents for the UI
-    expect(states.every((s) => !s.folderPresent && !s.injected)).toBe(true)
   })
 
   test('subscribe/unsubscribe stops delivery; dispose keeps the stable hooks dir', async () => {
@@ -562,31 +447,6 @@ describe('agentHooks capability', () => {
   })
 })
 
-describe('ensureGitExcluded', () => {
-  test('resolves a worktree .git file through gitdir + commondir', async () => {
-    const root = mkdtempSync(path.join(os.tmpdir(), 'cate-hooks-wt-'))
-    cleanups.push(() => rmSync(root, { recursive: true, force: true }))
-    // Main repo layout with a linked worktree, no real git needed.
-    const mainGit = path.join(root, 'main', '.git')
-    mkdirSync(path.join(mainGit, 'worktrees', 'wt'), { recursive: true })
-    const wt = path.join(root, 'wt')
-    mkdirSync(wt, { recursive: true })
-    writeFileSync(path.join(wt, '.git'), `gitdir: ${path.join(mainGit, 'worktrees', 'wt')}\n`)
-    writeFileSync(path.join(mainGit, 'worktrees', 'wt', 'commondir'), '../..\n')
-
-    await ensureGitExcluded(wt, ['.claude/settings.local.json'])
-    const exclude = readFileSync(path.join(mainGit, 'info', 'exclude'), 'utf-8')
-    expect(exclude).toContain('/.claude/settings.local.json')
-  })
-
-  test('a non-repo cwd is a silent no-op', async () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), 'cate-hooks-norepo-'))
-    cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
-    await expect(ensureGitExcluded(dir, ['.claude/settings.local.json'])).resolves.toBeUndefined()
-    expect(existsSync(path.join(dir, '.git'))).toBe(false)
-  })
-})
-
 describe('relocateSession', () => {
   test('runs no CLI once the workspace is not trusted', async () => {
     let trusted = true
@@ -605,15 +465,15 @@ describe('relocateSession', () => {
 
 describe('withoutInheritedHookIdentity', () => {
   test('strips the hook identity and what an agent spec plants; keeps user values', () => {
-    const { module } = AGENT_HOOK_SPECS['claude-code'], { launcher } = AGENT_HOOK_SPECS.codex
-    const own = path.join('/home/u/.cate/agent-hooks', launcher!.folder)
+    const at = (id: AgentId) => path.join('/home/u/.cate/agent-hooks', AGENT_HOOK_SPECS[id].code.folder)
     expect(withoutInheritedHookIdentity({
-      PATH: [own, '/bin'].join(path.delimiter),
+      PATH: [at('pi'), at('codex'), '/bin'].join(path.delimiter),
       CATE_TERMINAL_ID: 'pty-1',
-      CATE_PATH_FIRST: own,
+      CATE_PATH_FIRST: [at('pi'), at('codex')].join(path.delimiter),
       CATE_HOOK_NODE: '/node',
-      CLAUDE_CODE_PLUGIN_DIRS: `/home/u/.cate/agent-hooks/${module!.folder}`,
+      CLAUDE_CODE_PLUGIN_DIRS: at('claude-code'),
+      OPENCODE_CONFIG_CONTENT: JSON.stringify({ model: 'a/b', plugin: [`file://${at('opencode')}/cate-hook.js`] }),
       UNSET: undefined,
-    })).toEqual({ PATH: '/bin' })
+    })).toEqual({ PATH: '/bin', OPENCODE_CONFIG_CONTENT: '{"model":"a/b"}' })
   })
 })

@@ -18,9 +18,7 @@ import {
   AGENT_LAUNCH,
   agentAttentionNotification,
   answersAsk,
-  agentForLaunchCommand,
   agentLaunchCommand,
-  runsAnywhere,
   agentPhase,
   agentPromptInput,
   isAgentId,
@@ -29,6 +27,7 @@ import {
   resumeCommandForAgent,
   type AgentBackgroundWork,
   type AgentConversationMessage,
+  type AgentHooksIssue,
   type AgentHookSpec,
   type AgentId,
   type AgentPhase,
@@ -151,9 +150,9 @@ const SUBMIT_CONFIRM_MS = 10_000
 export const DECLARED_MS = 2_000
 /** How long connected editors may take to save before a prompt goes. */
 const CONTEXT_FLUSH_MS = 3_000
-/** An agent that reports as it opens but has not by this many looks is not
- *  confirmed, and the person is told: it may just have been slow. */
-const UNCONFIRMED_LOOKS = 2
+/** An agent that reports as it opens but has not by then is not confirmed, and
+ *  the person is told: it may just have been slow. */
+const UNCONFIRMED_MS = 15_000
 /** How soon after its key an interrupted turn has ended. */
 const INTERRUPT_TAKEN_MS = 1_000
 /** How often the agents an agent started are looked at while it is at its
@@ -196,9 +195,9 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
   const declared = new Map<string, { state: ProgramStatus['state']; timer?: ReturnType<typeof setTimeout> }>()
   /** Attachments consumed with the next native context injection. */
   const attachmentContext = new Map<string, string>()
-  /** Whether Cate's hooks are installed for an agent none came from yet,
-   *  looked at again until one does. `looks`: how often in a row they were. */
-  const hookFiles = new Map<string, { agentId: AgentId; installed: boolean | null; outside?: boolean; looks: number; checkedAt: number }>()
+  /** Since when an agent is there that nothing came from yet, and what was
+   *  last shown of that. */
+  const silent = new Map<string, { agentId: AgentId; since: number; shown?: AgentHooksIssue | null }>()
 
   const panelOf = (terminalId: string): string | null => terminals.get(terminalId)?.panelId ?? null
   /** Panels with prompts on their way (prompts.ts). */
@@ -336,7 +335,7 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
     attachmentContext.delete(terminalId)
     hookAgent.delete(terminalId)
     forgetDeclared(terminalId)
-    hookFiles.delete(terminalId)
+    silent.delete(terminalId)
     terminals.delete(terminalId)
     if (info?.panelId && panelTerminal.get(info.panelId) === terminalId) {
       // The panel keeps its stamp for restore; only the live link goes.
@@ -356,20 +355,14 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
         return rest
       })
     }
-    const launched = spawn.launch?.kind === AGENT_LAUNCH.start && isAgentId((spawn.launch.params as { agentId?: unknown })?.agentId)
-      ? AGENT_DEFS[(spawn.launch.params as { agentId: AgentId }).agentId]
-      : agentForLaunchCommand(spawn.executable)
     const saved = spawn.panelId ? stampsFile.get()[spawn.panelId] : undefined
     const restored = spawn.launch?.kind === TERMINAL_RESTORE_LAUNCH.kind && saved
       && saved.binding === bindingOf(document.panel(spawn.panelId!)) ? saved : undefined
     terminals.set(spawn.terminalId, { panelId: spawn.panelId, cwd, moved: restored?.moved })
     if (spawn.panelId) panelTerminal.set(spawn.panelId, spawn.terminalId)
     hooks.registerChangeTerminal(spawn.terminalId, { cwd, panelId: spawn.panelId ?? undefined })
-    const config = agents.settings.agentHookInjection()
-    // A worktree checkout's agent folders may exist only in the base checkout.
-    const baseCwd = cwd === agents.root ? undefined : agents.root
-    const env = await hooks.envForPty(spawn.terminalId, { ...spawn.env }, config, cwd, baseCwd, launched?.id)
-    await hooks.prepareWorkspace(cwd, config, baseCwd, launched?.id)
+    const env = await hooks.envForPty(spawn.terminalId, { ...spawn.env }, agents.settings.agentHookInjection())
+    await hooks.cleanCheckout(cwd, cwd === agents.root ? undefined : agents.root)
     registerPromptContext(spawn.terminalId)
     return env
   }))
@@ -431,7 +424,7 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
       if (info) info.moved = undefined
       hookAgent.delete(scan.terminalId)
       forgetDeclared(scan.terminalId)
-      hookFiles.delete(scan.terminalId)
+      silent.delete(scan.terminalId)
       stamps.clear(scan.terminalId)
     }
     // One rule for every agent CLI: open from launch, not from its first
@@ -439,16 +432,24 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
     const opened = openTerminalAgent(scan.activity, hook.agentId, hook.agentPresent)
     const agentId = opened?.id ?? hook.agentId
     const wasPresent = status.present(scan.terminalId)
-    status.notePresence(scan.terminalId, hook.agentPresent || opened !== null, !hook.agentPresent, agentId, bootsSilently(scan.terminalId, agentId), scan.readsInput)
+    status.notePresence(scan.terminalId, hook.agentPresent || opened !== null, !hook.agentPresent, agentId,
+      // It sends no hook until its first prompt, which it will report. One that
+      // reports as it opens is waited for: until then it may show a dialog.
+      !!agentId && !AGENT_HOOK_SPECS[agentId].reportsAtLaunch && hooks.hooksInstalled(agentId, scan.terminalId), scan.readsInput)
     if (hook.endedAgentPid !== undefined || (wasPresent && !status.present(scan.terminalId))) {
       hooks.changeAgentGone(scan.terminalId)
       steps.drop(scan.terminalId)
     }
-    if (status.present(scan.terminalId) && agentId && hookAgent.get(scan.terminalId) !== agentId) hooksMissing(scan.terminalId, agentId)
+    const quiet = status.present(scan.terminalId) && agentId && hookAgent.get(scan.terminalId) !== agentId ? agentId : null
+    if (!quiet) silent.delete(scan.terminalId)
+    else if (silent.get(scan.terminalId)?.agentId !== quiet) silent.set(scan.terminalId, { agentId: quiet, since: Date.now() })
     // An agent can come to take a prompt without a status change (a resume).
     const receivable = status.canReceivePrompt(scan.terminalId)
-    if (wasPresent !== status.present(scan.terminalId) || (info && info.receivable !== receivable)) {
+    const since = silent.get(scan.terminalId)
+    const issue = quiet && issueOf(scan.terminalId, quiet)
+    if (wasPresent !== status.present(scan.terminalId) || (info && info.receivable !== receivable) || (since && since.shown !== issue)) {
       if (info) info.receivable = receivable
+      if (since) since.shown = issue
       changed(scan.terminalId)
     }
   }))
@@ -546,56 +547,12 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
       : null
   }
 
-  /** The agent sends no hook until its first prompt, and its hook files are
-   *  installed, so a prompt it takes is reported. One that reports as it
-   *  opens is waited for: until then it may show a dialog. */
-  const bootsSilently = (terminalId: string, agentId: AgentId | null): boolean => {
-    const files = hookFiles.get(terminalId)
-    return !!agentId && !AGENT_HOOK_SPECS[agentId].reportsAtLaunch && files?.agentId === agentId && files.installed === true
-  }
-
-  /** Whether the terminal's shell has left the checkout it opened in
-   *  (`cd elsewhere && opencode`). Its hooks are only in the checkout, so
-   *  an agent started outside it cannot report. */
-  const runsOutside = async (terminalId: string, checkout: string): Promise<boolean> => {
-    const cwd = await terminal.cwd(terminalId).catch(() => null)
-    if (!cwd) return false
-    const relative = path.relative(checkout, cwd)
-    return relative.startsWith('..') || path.isAbsolute(relative)
-  }
-
-  /** An agent no hook came from, whose hook files are not installed in the
-   *  terminal's checkout. Unknown until inspected (not missing). */
-  const hooksMissing = (terminalId: string, agentId: AgentId): boolean => {
-    if (hookAgent.get(terminalId) === agentId) return false
-    const cached = hookFiles.get(terminalId)
-    const files = cached?.agentId === agentId ? cached : undefined
-    // A prompt waits for the answer: ask again soon.
-    const recheckMs = promptsPending.has(panelOf(terminalId) ?? '') ? 3_000 : 15_000
-    if (files && Date.now() - files.checkedAt < recheckMs) return files.installed === false
-    const cwd = terminals.get(terminalId)?.cwd
-    if (!cwd) return false
-    // Never a second check while one runs, however slow the CLI answers.
-    const entry = { installed: null, looks: 0, ...files, agentId, checkedAt: Infinity }
-    hookFiles.set(terminalId, entry)
-    void (runsAnywhere(agentId) ? Promise.resolve(false) : runsOutside(terminalId, cwd)).then(async (outside) => {
-      const installed = !outside && await hooks.hooksInstalled(cwd, agentId, terminalId)
-      if (hookFiles.get(terminalId) !== entry || hookAgent.get(terminalId) === agentId) return
-      entry.installed = installed
-      entry.outside = outside
-      entry.looks = installed ? entry.looks + 1 : 0
-      if (files?.installed !== installed || files?.outside !== outside || entry.looks === UNCONFIRMED_LOOKS) changed(terminalId)
-    }).catch(() => {}).finally(() => { entry.checkedAt = Date.now() })
-    return entry.installed === false
-  }
-
-  /** The panel state's hooks issue (`agentHooksIssue`) of a present agent. */
-  const hooksIssue = (terminalId: string, agentId: AgentId): Pick<PanelAgentState, 'hooksMissing' | 'hooksOutside' | 'hooksUnconfirmed'> => {
-    const missing = hooksMissing(terminalId, agentId)
-    const files = hookAgent.get(terminalId) === agentId ? undefined : hookFiles.get(terminalId)
-    if (files?.outside) return { hooksOutside: true }
-    if (missing) return { hooksMissing: true }
-    return files && AGENT_HOOK_SPECS[agentId].reportsAtLaunch && files.looks >= UNCONFIRMED_LOOKS ? { hooksUnconfirmed: true } : {}
+  /** Why nothing comes from a present agent (`agentHooksIssue`). */
+  const issueOf = (terminalId: string, agentId: AgentId): AgentHooksIssue | null => {
+    if (hookAgent.get(terminalId) === agentId) return null
+    if (!hooks.hooksInstalled(agentId, terminalId)) return 'off'
+    const quiet = silent.get(terminalId)
+    return AGENT_HOOK_SPECS[agentId].reportsAtLaunch && quiet?.agentId === agentId && Date.now() - quiet.since >= UNCONFIRMED_MS ? 'unconfirmed' : null
   }
 
   const backgroundOf = (terminalId: string): Pick<PanelAgentState, 'background'> => {
@@ -624,7 +581,7 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
     const agentId = status.agentId(terminalId)
     const def = agentId ? AGENT_DEFS[agentId] : null
     const agentName = present && def ? def.displayName : null
-    const issue = present && agentId ? hooksIssue(terminalId, agentId) : {}
+    const issue = present && agentId ? issueOf(terminalId, agentId) : null
     return {
       panelId,
       agentId,
@@ -632,15 +589,15 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
       // The agent id outlives the process; the label goes once it exits so
       // the panel shows the terminal again, the status stays.
       label: agentName,
-      contextPending: present && !!def && !issue.hooksMissing && !issue.hooksOutside && promptContext.pending(panelId),
+      contextPending: present && !!def && issue !== 'off' && promptContext.pending(panelId),
       // Starting with a prompt on its way: it works from the start, unless
       // its hooks hold the prompt back.
-      status: current === 'notRunning' && present && promptsPending.has(panelId) && !Object.keys(issue).length ? 'running' : current,
+      status: current === 'notRunning' && present && promptsPending.has(panelId) && !issue ? 'running' : current,
       present,
       ...(present ? { ...activityOf(terminalId), ...backgroundOf(terminalId) } : {}),
       canReceivePrompt: status.canReceivePrompt(terminalId),
       session: sessionOf(panelId, terminalId),
-      ...issue,
+      ...(issue === 'off' ? { hooksMissing: true } : issue === 'unconfirmed' ? { hooksUnconfirmed: true } : {}),
     }
   }
 

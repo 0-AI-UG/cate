@@ -26,7 +26,6 @@ const CONTROL = 'flex h-[var(--ctl-h)] min-w-0 shrink-0 items-center gap-1.5 rou
 
 const HOOKS_FIX: Record<AgentHooksIssue, string> = {
   off: 'Click to fix.',
-  outside: 'Start it inside the workspace.',
   unconfirmed: 'Look at the terminal, or click for settings.',
 }
 

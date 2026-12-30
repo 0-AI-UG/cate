@@ -1,6 +1,6 @@
 // Which agents a checkout can start, and the one pick when nobody named one.
 
-import { AGENTS, agentHooksOn, agentInUse, isAgentId, type AgentDef, type AgentHookConfig } from '../../contract'
+import { AGENTS, agentHooksOn, isAgentId, type AgentDef, type AgentHookConfig } from '../../contract'
 import type { AgentFolderState } from './agentHooks'
 
 interface AgentCliHookState {
@@ -44,9 +44,10 @@ export async function inspectAgentCliHooks(
   }))
 }
 
-/** Whether an agent in a checkout is one to offer: on, and in use there. */
+/** Whether an agent in a checkout is one to offer: on, and in use, by its
+ *  config folder there or its CLI on the computer. */
 export function agentReady(state: AgentCliHookState, hookConfig?: AgentHookConfig): boolean {
-  return agentHooksOn(hookConfig, state.agent.id) && agentInUse(state)
+  return agentHooksOn(hookConfig, state.agent.id) && (state.folderPresent || state.installed)
 }
 
 /**

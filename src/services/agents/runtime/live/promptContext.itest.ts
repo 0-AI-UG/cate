@@ -79,9 +79,8 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent relat
       try {
         await mkdir(cwd)
         await runLiveCli('git', ['init', '-q'], { cwd, env })
-        await hooks.prepareWorkspace(cwd, {}, undefined, agentId)
         const launch = await configureHookCli(agentId, directory, cwd, env, provider, 'CATE_CONTEXT_TURN_0')
-        const terminalEnv = await hooks.envForPty(terminalId, env, { [agentId]: 'on' }, cwd, undefined, agentId)
+        const terminalEnv = await hooks.envForPty(terminalId, env, { [agentId]: 'on' })
         let readyAt = 0, typedAt = 0, submitted = false
         let resetAt = 0, resetSubmitted = false
         const turnDone = (screen: string) => events.filter((event) => event.kind === 'turn-end').length >= step + 1
@@ -178,8 +177,7 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1' || process.env.CATE_LIV
         await mkdir(path.dirname(path.join(cwd, file)), { recursive: true })
         await writeFile(path.join(cwd, file), `---\nname: harbor-greeting\ndescription: ${description}\n---\n\nA harbor greeting is exactly this one line and nothing else:\n\n${answer}\n`)
         await runLiveCli('git', ['init', '-q'], { cwd, env })
-        await hooks.prepareWorkspace(cwd, {}, undefined, agentId)
-        const terminalEnv = await hooks.envForPty(terminal.id, env, { [agentId]: 'on' }, cwd, undefined, agentId)
+        const terminalEnv = await hooks.envForPty(terminal.id, env, { [agentId]: 'on' })
         const args = SKILL_RUNS[agentId]!('Write me a harbor greeting.', cwd, directory, terminalEnv)
         const { stdout } = await runLiveCli(AGENT_DEFS[agentId].command, args, { cwd, env: terminalEnv, timeout: 150_000 })
         expect(delivered, 'the hook delivered the reference').toHaveLength(1)

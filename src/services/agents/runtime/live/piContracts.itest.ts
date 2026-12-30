@@ -1,3 +1,4 @@
+import { withoutInheritedHookIdentity } from '../hooks/agentHooks'
 import { readFile, mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { snapshotProcessTree } from '@services/terminal/runtime'
@@ -234,17 +235,16 @@ describe.skipIf(!enabled)('installed Pi integration assumptions', () => {
     } finally { off(); await pi.close(); await fixture.close() }
   })
 
-  test.each(['outside-cate', 'hooks-off', 'untrusted'] as const)('%s does not activate the generated bridge', { timeout: 30_000 }, async (mode) => {
+  test.each(['outside-cate', 'hooks-off', 'untrusted'] as const)('%s: only a Cate terminal with Pi on reports, whether its project is trusted or not', { timeout: 30_000 }, async (mode) => {
     const fixture = await piContractFixture({ settings: { defaultProjectTrust: mode === 'untrusted' ? 'never' : 'always' } })
     try {
-      const env = { ...fixture.env }
+      const env = mode === 'hooks-off' ? await fixture.hooks.envForPty('off', withoutInheritedHookIdentity(fixture.env), { pi: 'off' }) : { ...fixture.env }
       if (mode === 'outside-cate') { delete env.CATE_HOOK_ENDPOINT; delete env.CATE_HOOK_TOKEN; delete env.CATE_TERMINAL_ID }
-      if (mode === 'hooks-off') await fixture.hooks.prepareWorkspace(fixture.cwd, { pi: 'off' })
       await mkdir(path.join(fixture.cwd, '.pi/skills/cate-contract'), { recursive: true })
       await writeFile(path.join(fixture.cwd, '.pi/skills/cate-contract/SKILL.md'), '---\nname: cate-contract\ndescription: CATE_SKILL_DISCOVERY\n---\nFixture skill.\n')
       const result = await runLiveCli(AGENT_DEFS.pi.command, ['--print', ...fixture.launch.args], { cwd: fixture.cwd, env })
       expect(result.stdout).toContain(fixture.provider.answer)
-      expect(fixture.events).toEqual([])
+      expect(fixture.events.map(({ kind }) => kind)).toEqual(mode === 'untrusted' ? expect.arrayContaining(['turn-start', 'turn-end']) : [])
       if (mode === 'untrusted') {
         expect(fixture.provider.inputText[0]).not.toContain('CATE_SKILL_DISCOVERY')
         await runLiveCli(AGENT_DEFS.pi.command, ['--print', '--approve', ...fixture.launch.args], { cwd: fixture.cwd, env })

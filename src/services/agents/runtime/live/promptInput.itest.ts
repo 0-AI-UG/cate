@@ -73,12 +73,11 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent takes
           await mkdir(path.dirname(image))
           await writeFile(image, Buffer.from(PNG_BASE64, 'base64'))
           await runLiveCli('git', ['init', '-q'], { cwd, env })
-          await hooks.prepareWorkspace(cwd, {}, undefined, agentId)
           const launch = await configureHookCli(agentId, directory, cwd, env, provider, 'CATE_FIRST reply briefly')
           if (agentId === 'claude-code') launch.args.unshift('--permission-mode', 'default')
           await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve))
           hooks.registerChangeTerminal(terminalId, { cwd, panelId: terminalId })
-          terminalEnv = await hooks.envForPty(terminalId, env, { [agentId]: 'on' }, cwd, undefined, agentId)
+          terminalEnv = await hooks.envForPty(terminalId, env, { [agentId]: 'on' })
           terminalEnv.CATE_HOOK_ENDPOINT = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`
 
           const outputListeners = new Set<() => void>()

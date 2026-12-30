@@ -18,7 +18,6 @@ describe('AI & Agents settings', () => {
   let stop = () => {}
   const openExternal = vi.fn()
   const setupInspect = vi.fn()
-  const inspectHooks = vi.fn()
   const setSetting = vi.fn(async ({ key, value }) => {
     settingsStream.emit({ kind: 'change', rev: ++settingsRevision, change: { [key]: value } })
     publish({ ...serverSnapshot, agents: serverSnapshot.agents.map((agent) => ({ ...agent, hooksReady: value[agent.agentId] !== 'off' })) })
@@ -84,7 +83,6 @@ describe('AI & Agents settings', () => {
       if (key === 'agentHookInjection') publish({ ...serverSnapshot, agents: serverSnapshot.agents.map((agent) => ({ ...agent, hooksReady: value[agent.agentId] !== 'off' })) })
     })
     setupInspect.mockResolvedValue(snapshot())
-    inspectHooks.mockResolvedValue([])
     settingsStream = fakeStream()
     availabilityStream = fakeStream()
     clisStream = fakeStream()
@@ -96,7 +94,7 @@ describe('AI & Agents settings', () => {
     host = document.createElement('div')
     document.body.appendChild(host)
     root = createRoot(host)
-    const runtime = { agents: { inspectHooks, availability: () => availabilityStream.sub,
+    const runtime = { agents: { availability: () => availabilityStream.sub,
       setupBegin: async (input: unknown) => { const operation = await setupBegin(input); publish(serverSnapshot, [operation]); return operation } } }
     const machine = { agentClis: { state: () => clisStream.sub,
       setupCancel: async (input: { operationId: string }) => { const result = await setupCancel(input); publish(serverSnapshot, operations.map((op) => op.id === input.operationId ? { ...op, status: 'cancelled' } : op)); return result } }, settings: { set: setSetting, subscribe: settingsSubscribe } }

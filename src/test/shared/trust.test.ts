@@ -62,7 +62,6 @@ describe.skipIf(process.platform === 'win32')('shared workspace: trust', () => {
       'agents.start': () => runtime.agents.start({ agentId: 'codex' }),
       'agents.types': () => runtime.agents.types(),
       'agents.setupBegin': () => runtime.agents.setupBegin({ agentId: 'codex', action: 'login' }),
-      'agents.inspectHooks': () => runtime.agents.inspectHooks({}),
       'skills.install': () => runtime.skills.install({ skill } as never),
       'skills.uninstall': () => runtime.skills.uninstall({ name: 's' }),
     }

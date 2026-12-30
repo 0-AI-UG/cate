@@ -55,14 +55,13 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent conti
         await runLiveCli('git', ['add', '.'], { cwd: repo, env })
         await runLiveCli('git', ['-c', 'user.name=Cate Live Test', '-c', 'user.email=cate-live@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-qnm', 'Fixture'], { cwd: repo, env })
         await runLiveCli('git', ['worktree', 'add', '-q', '-b', 'moved', worktree], { cwd: repo, env })
-        for (const cwd of [repo, worktree]) await hooks.prepareWorkspace(cwd, {}, undefined, agentId)
         const base = (await configureHookCli(agentId, directory, repo, env, provider, null, [worktree])).args
         if (agentId === 'claude-code') base.unshift('--allowed-tools=Bash')
 
         /** Opens the CLI, types `prompt` (if any) once `ready`, ends when `done`. */
         const run = async (cwd: string, args: string[], prompt: string | null, ready: (screen: string) => boolean, done: (own: AgentHookEvent[]) => boolean) => {
           const terminalId = `moved-${randomUUID()}`
-          const terminalEnv = secrets = await hooks.envForPty(terminalId, env, { [agentId]: 'on' }, cwd, undefined, agentId)
+          const terminalEnv = secrets = await hooks.envForPty(terminalId, env, { [agentId]: 'on' })
           const own = () => events.filter((event) => event.terminalId === terminalId)
           const listeners = new Set<() => void>()
           let write: (data: string) => void = () => {}

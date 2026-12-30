@@ -1,7 +1,6 @@
 import { channelStream, defineCapability, method } from '@kernel/rpc/contract'
 import type { AgentAnswer } from './ask'
 import type { AgentConversation, AgentConversationChange, AgentConversationPart, AgentFilePreview } from './conversation'
-import type { AgentHookAgentState } from './hooks'
 import type { PanelAgentState } from './session'
 import type { AgentId } from './registry'
 import type { AgentTypeInfo } from './launch'
@@ -59,7 +58,6 @@ export const agentsCapability = defineCapability('agents', {
      *  workspace. One already running, in any workspace, is returned instead. */
     setupBegin: method<{ agentId: AgentId; action: 'login' | 'install' }, AgentSetupOperation>({ mutates: true, timeoutMs: 60_000 }),
     /** Per-agent hook injection state of a checkout (defaults to the root). */
-    inspectHooks: method<{ cwd?: string }, AgentHookAgentState[]>(),
     /** The agent a panel hosts, or null. */
     panel: method<{ panelId: string }, PanelAgentState | null>(),
     /** The context that flows to the panel, exactly as it is sent, whether or

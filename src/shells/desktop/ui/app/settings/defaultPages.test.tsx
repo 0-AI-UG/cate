@@ -62,7 +62,7 @@ beforeEach(async () => {
     entries: [workspaceEntry('paired:m/w')],
     open: ['paired:m/w'],
     api: { this: machineApi(set.this), 'paired:m': machineApi(set.studio) },
-    runtime: { 'paired:m/w': { agents: { inspectHooks: async () => [], availability: () => fakeStream().sub }, workspace: { getTrust: async () => ({ trusted: true }) } } },
+    runtime: { 'paired:m/w': { agents: { availability: () => fakeStream().sub }, workspace: { getTrust: async () => ({ trusted: true }) } } },
   })
   host = document.createElement('div')
   document.body.appendChild(host)

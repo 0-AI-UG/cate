@@ -206,7 +206,6 @@ export async function createAgentChatHarness(agentId: AgentId, directory: string
   await mkdir(cwd, { recursive: true })
   let env: Record<string, string> = { PATH: '/usr/bin' }
   if (cli) {
-    await core.hooks.prepareWorkspace(cwd, {}, undefined, agentId)
     env = { ...await cli.configure() }
   }
   const scan = (pid: number, running: string | null) => {

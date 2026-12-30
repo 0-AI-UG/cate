@@ -32,6 +32,8 @@ const { randomUUID } = require('node:crypto')
 const [agentId, stateDir, ...args] = process.argv.slice(2)
 /** The server Cate's launcher gives codex. */
 const remote = args[0] === '--remote' ? args.splice(0, 4)[1] : undefined
+/** What Cate's launcher gives pi. */
+const extension = args[0] === '--extension' ? args.splice(0, 2)[1] : undefined
 const cwd = process.cwd()
 const at = (name) => path.join(stateDir, name)
 const log = (event, extra = {}) => fs.appendFileSync(at(`${agentId}.jsonl`), JSON.stringify({ event, ...extra }) + '\n')
@@ -317,8 +319,7 @@ const CLIS = {
       interruptKeys: '\x1b\x1b',
       worksIn: resumed && db.prepare('SELECT directory FROM session WHERE id = ?').get(resumed)?.directory,
       async open() {
-        const source = path.join(cwd, '.opencode', 'plugin', 'cate-hook.js')
-        if (fs.existsSync(source)) plugin = await (await importCopy(source)).CateHookBridge({ client })
+        for (const url of JSON.parse(process.env.OPENCODE_CONFIG_CONTENT ?? '{}').plugin ?? []) plugin = await (await importCopy(require('node:url').fileURLToPath(url))).CateHookBridge({ client })
       },
       async begin(prompt) {
         if (!created) {
@@ -360,8 +361,7 @@ const CLIS = {
     const cli = {
       interruptKeys: '\x1b',
       async open() {
-        const source = path.join(cwd, '.pi', 'extensions', 'cate-hook.ts')
-        if (fs.existsSync(source)) (await importCopy(source)).default({ on: (type, handler) => handlers.set(type, handler), sendUserMessage: (text) => cli.take(text) })
+        if (extension) (await importCopy(extension)).default({ on: (type, handler) => handlers.set(type, handler), sendUserMessage: (text) => cli.take(text) })
         if (!resumed) appendTo(transcript, { type: 'session', id: sessionId, cwd, timestamp: now() })
         await emit('session_start')
       },

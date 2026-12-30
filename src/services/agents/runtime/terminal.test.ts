@@ -230,15 +230,14 @@ describe('terminal agents', () => {
   })
 
   it.each(AGENTS.filter((agent) => AGENT_HOOK_SPECS[agent.id].reportsAtLaunch))('says when $displayName opened but reports nothing, as at its folder trust dialog', async ({ id, command }) => {
-    vi.spyOn(agents.hooks, 'hooksInstalled').mockResolvedValue(true)
+    vi.spyOn(agents.hooks, 'hooksInstalled').mockReturnValue(true)
     const env = await terminal.spawn({ terminalId: 'pty-1', panelId: 'term', cwd: root })
     agents.send('term', 'Fix it')
     terminal.scan('pty-1', 'term', command)
     // It may only be slow to open.
-    await vi.waitFor(() => expect(agents.hooks.hooksInstalled).toHaveBeenCalledTimes(1))
     expect(agents.panels.state('term')).toMatchObject({ status: 'running' })
     expect(agents.panels.state('term')?.hooksUnconfirmed).toBeUndefined()
-    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 4_000)
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 15_000)
     try {
       await vi.waitFor(() => {
         terminal.scan('pty-1', 'term', command)
@@ -251,7 +250,7 @@ describe('terminal agents', () => {
   })
 
   it('a just opened agent takes prompts once booted with its hooks installed, before its first hook', async () => {
-    const installed = vi.spyOn(agents.hooks, 'hooksInstalled').mockResolvedValue(true)
+    const installed = vi.spyOn(agents.hooks, 'hooksInstalled').mockReturnValue(true)
     await terminal.spawn({ terminalId: 'pty-1', panelId: 'term', cwd: root })
     procTree.nameByPid.set(1, 'opencode')
     terminal.scan('pty-1', 'term', 'opencode')
@@ -267,7 +266,7 @@ describe('terminal agents', () => {
       })
 
       // Hooks that cannot report never allow typing.
-      installed.mockResolvedValue(false)
+      installed.mockReturnValue(false)
       clock.mockReturnValue(start + 20_000)
       await vi.waitFor(() => {
         terminal.scan('pty-1', 'term', 'opencode')
@@ -279,7 +278,7 @@ describe('terminal agents', () => {
 
   it('an agent that reports as it opens is never typed into before it does', async () => {
     // Claude Code may show its folder trust dialog first: an Enter would answer it.
-    const installed = vi.spyOn(agents.hooks, 'hooksInstalled').mockResolvedValue(true)
+    const installed = vi.spyOn(agents.hooks, 'hooksInstalled').mockReturnValue(true)
     await terminal.spawn({ terminalId: 'pty-1', panelId: 'term', cwd: root })
     procTree.nameByPid.set(1, 'claude')
     terminal.scan('pty-1', 'term', 'claude')
@@ -338,28 +337,6 @@ describe('terminal agents', () => {
       vi.useRealTimers()
     }
     expect(notifications).toEqual([])
-  })
-
-  it('checks the hooks of a silent agent again only after 15 seconds', async () => {
-    const start = Date.now()
-    let now = start
-    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
-    const checkedAt: number[] = []
-    vi.spyOn(agents.hooks, 'hooksInstalled').mockImplementation(async () => { checkedAt.push(now - start); return false })
-    try {
-      await terminal.spawn({ terminalId: 'pty-1', panelId: 'term', cwd: root })
-      procTree.nameByPid.set(1, 'opencode')
-      terminal.scan('pty-1', 'term', 'opencode')
-      await vi.waitFor(() => expect(agents.panels.state('term')?.hooksMissing).toBe(true))
-      // Each check starts by looking where the agent runs.
-      const started = vi.spyOn(terminal.service, 'cwd')
-      now = start + 14_000
-      terminal.scan('pty-1', 'term', 'opencode')
-      expect(started).not.toHaveBeenCalled()
-      now = start + 16_000
-      terminal.scan('pty-1', 'term', 'opencode')
-      await vi.waitFor(() => expect(checkedAt).toEqual([0, 16_000]))
-    } finally { clock.mockRestore() }
   })
 
   it('plants the hook env on spawn and tracks the agent from hooks and presence', async () => {
@@ -524,7 +501,7 @@ describe('terminal agents', () => {
     })
 
     it.each(AGENTS)('$displayName without a conversation yet starts anew in the other checkout', async ({ id: agentId, command, displayName }) => {
-      vi.spyOn(agents.hooks, 'hooksInstalled').mockResolvedValue(true)
+      vi.spyOn(agents.hooks, 'hooksInstalled').mockReturnValue(true)
       const env = await terminal.spawn({ terminalId: 'pty-1', panelId: 'term', cwd: OLD })
       terminal.scan('pty-1', 'term', command)
       if (agentId === 'claude-code' || agentId === 'codex') await post(env, agentId, { hook_event_name: 'SessionStart', session_id: 'sess-1', cwd: OLD })
@@ -835,6 +812,7 @@ describe('terminal agents', () => {
   })
 
   it('flags an agent running without Cate hooks until one of its hooks arrives', async () => {
+    hookConfig = { opencode: 'off' }
     const env = await terminal.spawn({ terminalId: 'pty-1', panelId: 'term', cwd: root })
     terminal.scan('pty-1', 'term', 'opencode')
     await vi.waitFor(() => expect(agents.panels.state('term')).toMatchObject({ agentId: 'opencode', hooksMissing: true }), { timeout: 5_000 })
@@ -843,11 +821,10 @@ describe('terminal agents', () => {
     expect(agents.panels.state('term')).not.toHaveProperty('hooksMissing')
   })
 
-  it('does not flag an agent whose hook files are installed where it runs', async () => {
+  it('does not flag an agent its terminal brings to Cate\'s code', async () => {
     await terminal.spawn({ terminalId: 'pty-1', panelId: 'term', cwd: root })
-    // Claude's comes with the terminal, not with the checkout.
-    expect(await agents.hooks.hooksInstalled(root, 'claude-code', 'pty-1')).toBe(true)
-    expect(await agents.hooks.hooksInstalled(root, 'claude-code', 'pty-2')).toBe(false)
+    expect(agents.hooks.hooksInstalled('claude-code', 'pty-1')).toBe(true)
+    expect(agents.hooks.hooksInstalled('claude-code', 'pty-2')).toBe(false)
     terminal.scan('pty-1', 'term', 'claude')
     await new Promise((resolve) => setTimeout(resolve, 300))
     expect(agents.panels.state('term')).toMatchObject({ agentId: 'claude-code', present: true })
@@ -1374,74 +1351,17 @@ describe('terminal agents: a prompt on its way', () => {
     expect(terminal.writes).toEqual([])
   })
 
-  // Started by hand in its terminal: `cd elsewhere && opencode`. Cate installs
-  // hooks only in the checkout the terminal opened in, so an agent outside
-  // it reports no turn of the prompts it takes.
-  it('OpenCode run outside the terminal\'s checkout is never typed into', async () => {
-    const agentId = 'opencode'
-    const elsewhere = tmp('elsewhere')
-    // Hooks there would not count: Cate looks only in the checkout.
-    const installed = vi.spyOn(agents.hooks, 'hooksInstalled').mockResolvedValue(true)
+  it('OpenCode run outside the terminal\'s checkout takes prompts like any other', async () => {
     await terminal.spawn({ terminalId: 'pty-1', panelId: 'term', cwd: root })
-    terminal.cd('pty-1', elsewhere)
-    procTree.nameByPid.set(1, AGENT_DEFS[agentId].command)
-    terminal.scan('pty-1', 'term', AGENT_DEFS[agentId].command)
+    terminal.cd('pty-1', tmp('elsewhere'))
+    procTree.nameByPid.set(1, 'opencode')
+    terminal.scan('pty-1', 'term', 'opencode')
     const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + AGENT_BOOT_MS)
     try {
-      await vi.waitFor(() => {
-        terminal.scan('pty-1', 'term', AGENT_DEFS[agentId].command)
-        expect(agents.panels.state('term')).toMatchObject({ present: true, hooksOutside: true })
-      })
-      expect(agents.panels.state('term')?.canReceivePrompt).toBe(false)
-      expect(installed).not.toHaveBeenCalled()
+      terminal.scan('pty-1', 'term', 'opencode')
+      expect(agents.panels.state('term')).toMatchObject({ status: 'waitingForInput', canReceivePrompt: true })
       agents.send('term', 'task')
-      terminal.scan('pty-1', 'term', AGENT_DEFS[agentId].command)
-      await new Promise((resolve) => setTimeout(resolve, 50))
-      expect(terminal.writes).toEqual([])
-      expect(prompts()).toEqual(['task:queued'])
+      await vi.waitFor(() => expect(typed()).toEqual(['task']))
     } finally { clock.mockRestore() }
-  })
-
-  it('an agent run in a folder inside the terminal\'s checkout uses the checkout\'s hooks', async () => {
-    const sub = path.join(root, 'packages', 'app')
-    fs.mkdirSync(sub, { recursive: true })
-    const installed = vi.spyOn(agents.hooks, 'hooksInstalled').mockImplementation(async (cwd) => cwd === root)
-    await terminal.spawn({ terminalId: 'pty-1', panelId: 'term', cwd: root })
-    terminal.cd('pty-1', sub)
-    procTree.nameByPid.set(1, 'opencode')
-    terminal.scan('pty-1', 'term', 'opencode')
-    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + AGENT_BOOT_MS)
-    try {
-      await vi.waitFor(() => {
-        terminal.scan('pty-1', 'term', 'opencode')
-        expect(agents.panels.state('term')).toMatchObject({ status: 'waitingForInput', canReceivePrompt: true })
-      })
-    } finally { clock.mockRestore() }
-    expect(installed).toHaveBeenCalledWith(root, 'opencode', 'pty-1')
-    expect(agents.panels.state('term')).not.toHaveProperty('hooksMissing')
-  })
-
-  it('an agent back in the terminal\'s checkout after running outside it takes prompts', async () => {
-    const elsewhere = tmp('elsewhere')
-    vi.spyOn(agents.hooks, 'hooksInstalled').mockImplementation(async (cwd) => cwd === root)
-    await terminal.spawn({ terminalId: 'pty-1', panelId: 'term', cwd: root })
-    terminal.cd('pty-1', elsewhere)
-    procTree.nameByPid.set(1, 'opencode')
-    terminal.scan('pty-1', 'term', 'opencode')
-    let now = Date.now() + AGENT_BOOT_MS
-    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
-    try {
-      await vi.waitFor(() => {
-        terminal.scan('pty-1', 'term', 'opencode')
-        expect(agents.panels.state('term')).toMatchObject({ hooksOutside: true })
-      })
-      terminal.cd('pty-1', root)
-      now += 60_000
-      await vi.waitFor(() => {
-        terminal.scan('pty-1', 'term', 'opencode')
-        expect(agents.panels.state('term')).toMatchObject({ status: 'waitingForInput', canReceivePrompt: true })
-      })
-    } finally { clock.mockRestore() }
-    expect(agents.panels.state('term')).not.toHaveProperty('hooksOutside')
   })
 })

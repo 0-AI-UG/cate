@@ -21,10 +21,10 @@ describe('agent registry coverage', () => {
     expect(agentDisplayName('grok' as AgentId)).toBe('grok')
   })
 
-  test('hook files go into the folder that says the agent is used', () => {
+  test('an agent\'s own folder says that it is used', () => {
     for (const { id, configFolder } of AGENTS) {
       expect(agentHookFolder(id)).toBe(configFolder)
-      for (const { relPath } of AGENT_HOOK_SPECS[id].projectFiles ?? []) expect(relPath.split('/')[0]).toBe(configFolder)
+      expect(AGENT_HOOK_SPECS[id].leftover.relPath.split('/')[0]).toBe(configFolder)
     }
   })
 
@@ -34,7 +34,7 @@ describe('agent registry coverage', () => {
     for (const a of AGENTS) {
       const spec = AGENT_HOOK_SPECS[a.id]
       expect(spec, `${a.id} hook spec`).toBeTruthy()
-      expect(Boolean(spec.projectFiles?.length), `${a.id} has no injection channel`).toBe(true)
+      expect(Object.keys(spec.code.files).length > 0, `${a.id} has no injection channel`).toBe(true)
     }
   })
 

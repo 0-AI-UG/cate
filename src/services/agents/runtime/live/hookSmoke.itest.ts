@@ -45,14 +45,13 @@ describe.skipIf(!live)('installed agent hook smoke', () => {
       try {
         await mkdir(cwd)
         await runLiveCli('git', ['init', '-q'], { cwd, env })
-        await hooks.prepareWorkspace(cwd, {}, undefined, agentId)
         launch = await configureHookCli(agentId, directory, cwd, env, provider)
         const terminalIds = [0, 1].map((index) => `smoke-${agentId}-${index}-${randomUUID()}`)
         const completed = new Set<string>()
         let firstReady!: () => void
         const ready = new Promise<void>((resolve) => { firstReady = resolve })
         const run = async (terminalId: string) => {
-          const terminalEnv = await hooks.envForPty(terminalId, env, { [agentId]: 'on' }, cwd, undefined, agentId)
+          const terminalEnv = await hooks.envForPty(terminalId, env, { [agentId]: 'on' })
           await runLiveTui(command, launch!.args, {
             cwd, env: terminalEnv, timeout: 90_000, renderScreen: true,
             complete: (screen) => {
@@ -117,9 +116,8 @@ describe.skipIf(!live)('installed agent hook smoke', () => {
       try {
         await mkdir(cwd)
         await runLiveCli('git', ['init', '-q'], { cwd, env })
-        await hooks.prepareWorkspace(cwd, {}, undefined, agentId)
         const { args } = await configureHookCli(agentId, directory, cwd, env, provider, null)
-        const terminalEnv = await hooks.envForPty('script', env, { [agentId]: 'on' }, cwd, undefined, agentId)
+        const terminalEnv = await hooks.envForPty('script', env, { [agentId]: 'on' })
         const { stdout } = await runLiveCli(AGENT_DEFS[agentId].command, HEADLESS[agentId](args), { cwd, env: terminalEnv, timeout: 60_000 })
         expect(stdout).toContain(provider.answer)
         if (agentId === 'codex') expect(kinds).toEqual([])

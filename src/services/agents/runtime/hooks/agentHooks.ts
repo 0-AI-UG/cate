@@ -2,14 +2,14 @@
 // into a live event stream.
 //
 //   1. Materialize a stable hooks dir (`<data>/agents/hooks/`) with Cate's
-//      code for claude and codex. Its paths are in the env of terminals that
+//      code for each CLI. Its paths are in the env of terminals that
 //      outlive a daemon, and running CLIs watch its files, so a file is only
 //      written when its content changed.
 //   2. Plant the hook env on every PTY: endpoint, per-terminal derived token
 //      and CATE_TERMINAL_ID (the terminal <-> event correlation).
-//   3. Prepare workspace-scoped hook files (opencode, pi) when a PTY starts,
-//      point claude at its module in the hooks dir, and put codex's launcher
-//      there first on PATH, per `agentHookInjection`.
+//   3. Bring each CLI to its code there, by a variable or a launcher first on
+//      PATH, per `agentHookInjection`. Nothing is written into a checkout;
+//      what Cate once wrote there goes when a PTY starts.
 //   4. Ingest hook posts on a loopback HTTP endpoint, normalize them and emit
 //      AgentHookEvents to subscribers.
 //   5. Hand Cate's prompts, interrupts and answers to the agents whose Cate
@@ -40,18 +40,15 @@ import {
   AGENTS,
   AGENT_DEFS,
   AGENT_HOOK_SPECS,
-  CATE_HOOK_MARKER,
   CATE_HOOK_ENDPOINT_ENV,
   CATE_HOOK_NODE_ENV,
   CATE_HOOK_TOKEN_ENV,
   CATE_TERMINAL_ID_ENV,
   agentHookFolder,
   agentHooksOn,
-  agentInUse,
+  foldersWithout,
   isAgentId,
-  runsAnywhere,
   normalizeAgentHookPayload,
-  type AgentHookAgentState,
   type AgentHookConfig,
   type AgentHookEvent,
   type AgentHookSpec,
@@ -80,41 +77,22 @@ export interface AgentHooks {
   /** Resolve context at the actual injection boundary, after lifecycle events.
    *  A static value is useful for callers without a delivery policy. */
   setPromptContext(terminalId: string, context: string | null | ((agentId: AgentId, sessionId?: string) => Promise<string | null>)): void
-  /** The full spawn env for a PTY: hook endpoint + this terminal's derived
-   *  token + CATE_TERMINAL_ID=ptyId. Agent-agnostic (the per-agent tri-state
-   *  is enforced by prepareWorkspace, the only injection channel) and repo-free,
-   *  so it is planted unconditionally: a hook file that was never written
-   *  simply never reads it. Lazily boots the ingestion endpoint + hooks dir on
-   *  first use; returns `env` unchanged when hook setup fails (a plain shell is
-   *  always spawnable). */
-  envForPty(
-    ptyId: string,
-    env: Record<string, string>,
-    config?: AgentHookConfig,
-    cwd?: string,
-    baseCwd?: string,
-    launchedAgentId?: AgentId,
-  ): Promise<Record<string, string>>
-  /** Write (or, for 'off', remove) workspace-scoped hook files for the PTY's
-   *  cwd and keep the ones we wrote out of git status via .git/info/exclude.
-   *  An agent that is on gets them where it is in use (`agentInUse`; its
-   *  config folder may be in the optional base-workspace `baseCwd`), and
-   *  'off' strips any entries Cate previously wrote.
-   *  Best-effort and idempotent; never touches the user's home dir (~/.codex,
-   *  ~/.claude etc. are the CLIs' USER-GLOBAL config dirs — injection stays
-   *  repo-local). */
-  prepareWorkspace(cwd: string, config?: AgentHookConfig, baseCwd?: string, launchedAgentId?: AgentId): Promise<void>
-  /** Inspect a workspace's per-agent hook-file injection state (for the
-   *  Settings UI): which agents write repo files, whether each one's config
-   *  folder is already in the repo, and whether Cate has
-   *  injected there. Read-only; runs on the host that owns the workspace. */
-  inspectWorkspace(cwd: string): Promise<AgentHookAgentState[]>
+  /** The full spawn env for a PTY: hook endpoint, this terminal's derived
+   *  token, CATE_TERMINAL_ID=ptyId, and what brings each agent that is on to
+   *  Cate's code. Lazily boots the ingestion endpoint + hooks dir on first use;
+   *  returns `env` unchanged when hook setup fails (a plain shell is always
+   *  spawnable). */
+  envForPty(ptyId: string, env: Record<string, string>, config?: AgentHookConfig): Promise<Record<string, string>>
+  /** Takes out of a checkout what Cate once wrote there for the agents
+   *  (`leftover`), and out of `baseCwd` when that is its main checkout: in both
+   *  it would report a second time. Best-effort; never touches the user's home
+   *  dir, where the same paths are the CLIs' own global config. */
+  cleanCheckout(cwd: string, baseCwd?: string): Promise<void>
   /** Whether each agent's repo-local config folder is in a checkout, and its
    *  CLI on the computer: all readiness needs. */
   inspectFolders(cwd: string): Promise<AgentFolderState[]>
-  /** Whether one agent finds Cate's hooks from a terminal: in its checkout, or
-   *  wherever it runs when the terminal's environment brings them. */
-  hooksInstalled(cwd: string, agentId: AgentId, terminalId: string): Promise<boolean>
+  /** Whether a terminal's environment brings an agent to Cate's code. */
+  hooksInstalled(agentId: AgentId, terminalId: string): boolean
   /** Read the CLI's visible conversation from its own store on this host. */
   readConversation(session: AgentSessionLocator, conversationLog?: ConversationLog): Promise<AgentConversationMessage[] | null>
   /** Readies a session whose process is gone to continue in the checkout
@@ -150,7 +128,12 @@ export interface AgentHooks {
   dispose(): Promise<void>
 }
 
-export type AgentFolderState = Pick<AgentHookAgentState, 'agentId' | 'folderPresent'> & { installed: boolean }
+export interface AgentFolderState {
+  agentId: AgentId
+  /** The agent's own config folder (.claude, .codex, …) is in the checkout. */
+  folderPresent: boolean
+  installed: boolean
+}
 
 export interface AgentHooksDeps {
   /** Whether an agent's CLI is on the computer; without it, none is known to be. */
@@ -202,7 +185,7 @@ export function hookTokenForTerminal(secret: string, terminalId: string): string
   return createHmac('sha256', secret).update(terminalId).digest('hex')
 }
 
-/** Whether `cwd` is a place we may plant repo-local hook files: an absolute
+/** Whether `cwd` is a checkout, whose agent folders are its own: an absolute
  *  path that is NOT the user's home dir (~/.claude, ~/.codex etc. are the
  *  CLIs' USER-GLOBAL config dirs — off-limits) and not empty/relative (which
  *  would resolve against the daemon's own cwd). */
@@ -220,29 +203,6 @@ async function dirExists(dir: string): Promise<boolean> {
   }
 }
 
-/** Whether one agent's hooks go into a checkout: it is on and in use there. */
-async function hooksEnabled(
-  agentId: AgentId,
-  installed: boolean,
-  config: AgentHookConfig | undefined,
-  cwd: string | undefined,
-  baseCwd: string | undefined,
-  launchedAgentId: AgentId | undefined,
-): Promise<boolean> {
-  if (!agentHooksOn(config, agentId)) return false
-  if (agentInUse({ launched: launchedAgentId === agentId, installed })) return true
-  const folder = agentHookFolder(agentId)
-  return !!(
-    (cwd && await dirExists(path.join(cwd, folder))) ||
-    (baseCwd && await dirExists(path.join(baseCwd, folder)))
-  )
-}
-
-/** The folders a `PATH`-like variable lists, without Cate's: another Cate's
- *  terminal may have set it. */
-const withoutFolder = (listed: string | undefined, folder: string): string[] =>
-  (listed ?? '').split(path.delimiter).filter((one) => one && path.basename(one) !== folder)
-
 // A daemon launched from inside a Cate terminal inherits that terminal's
 // agent-hook identity. It is never valid for the daemon's own children: a
 // hooked PTY gets a fresh one from envForPty, and anything else (hook-less
@@ -252,12 +212,13 @@ const INHERITED_HOOK_IDENTITY = new Set([CATE_HOOK_ENDPOINT_ENV, CATE_HOOK_TOKEN
 export function withoutInheritedHookIdentity(env: NodeJS.ProcessEnv): Record<string, string> {
   const own = Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] =>
     entry[1] !== undefined && !INHERITED_HOOK_IDENTITY.has(entry[0])))
-  for (const { module, launcher } of Object.values(AGENT_HOOK_SPECS)) {
-    for (const [key, code] of [[PATH_FIRST_ENV, launcher], [pathKey(own), launcher], [module?.env, module]] as const) {
-      if (!key || !code || own[key] === undefined) continue
-      const folders = withoutFolder(own[key], code.folder)
-      if (folders.length) own[key] = folders.join(path.delimiter)
-      else delete own[key]
+  for (const { code: { folder, via } } of Object.values(AGENT_HOOK_SPECS)) {
+    const launched = (value: string) => foldersWithout(value, folder, path.delimiter).join(path.delimiter) || undefined
+    for (const [name, without] of via === 'launcher' ? [[PATH_FIRST_ENV, launched], [pathKey(own), launched]] as const : [[via.name, via.without]] as const) {
+      if (own[name] === undefined) continue
+      const value = without(own[name], path.delimiter)
+      if (value === undefined) delete own[name]
+      else own[name] = value
     }
   }
   return own
@@ -272,7 +233,7 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
   /** Sessions of agents that run inside a terminal's own, by terminal. */
   const nestedSessions = new Map<string, Set<string>>()
   /** The agents each terminal's environment brings Cate's code to. */
-  const anywhere = new Map<string, Set<AgentId>>()
+  const reaches = new Map<string, Set<AgentId>>()
   let ready: Promise<HookState> | null = null
   let disposed = false
   const promptContexts = new Map<string, string | ((agentId: AgentId, sessionId?: string) => Promise<string | null>)>()
@@ -477,12 +438,12 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
 
     const secret = randomBytes(32).toString('hex')
 
-    for (const { module, launcher } of Object.values(AGENT_HOOK_SPECS)) {
-      for (const [relPath, content] of Object.entries({ ...module?.files, ...launcher?.files })) {
+    for (const { code } of Object.values(AGENT_HOOK_SPECS)) {
+      for (const [relPath, content] of Object.entries(code.files)) {
         // A running CLI loads a file anew when it is written.
-        const file = path.join(dir, (module ?? launcher)!.folder, relPath)
+        const file = path.join(dir, code.folder, relPath)
         if (await readFile(file, 'utf-8').catch(() => null) !== content) await writeFileAtomic(file, content)
-        if (launcher) await chmod(file, 0o755)
+        if (code.via === 'launcher') await chmod(file, 0o755)
       }
     }
 
@@ -495,22 +456,11 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
     return { dir, url: `http://127.0.0.1:${port}`, secret, server }
   }
 
-  /** A repo hook file carrying Cate's marker. */
-  const injectedIn = async (agentId: AgentId, cwd: string): Promise<boolean> => {
-    const spec = AGENT_HOOK_SPECS[agentId]
-    for (const pf of spec.projectFiles ?? []) {
-      try {
-        if ((await readFile(path.join(cwd, pf.relPath), 'utf-8')).includes(CATE_HOOK_MARKER)) return true
-      } catch { /* absent — not injected via this path */ }
-    }
-    return false
-  }
-
   return {
     command: (terminalId, command, askId) => links.give(terminalId, command, askId),
     forgetTerminal(terminalId) {
       links.forget(terminalId)
-      anywhere.delete(terminalId)
+      reaches.delete(terminalId)
       titleTracker?.forget(terminalId)
       promptContexts.delete(terminalId)
       nestedSessions.delete(terminalId)
@@ -527,7 +477,7 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
     onChanges: (listener) => changes.onChange(listener),
     cachedChanges: (cwd) => changes.cached(cwd),
     readChanges: (cwd, knownRevision) => changes.readChanges(cwd, knownRevision),
-    async envForPty(ptyId, env, config, cwd, baseCwd, launchedAgentId) {
+    async envForPty(ptyId, env, config) {
       if (disposed) return env
       let state: HookState
       try {
@@ -539,89 +489,42 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
       out[CATE_HOOK_ENDPOINT_ENV] = state.url
       out[CATE_HOOK_TOKEN_ENV] = hookTokenForTerminal(state.secret, ptyId)
       out[CATE_TERMINAL_ID_ENV] = ptyId
-      for (const agent of AGENTS) {
-        const { module, launcher } = AGENT_HOOK_SPECS[agent.id]
-        if (!agentHooksOn(config, agent.id)) continue
-        if (launcher) {
-          const folder = path.join(state.dir, launcher.folder)
+      const reached = new Set<AgentId>()
+      for (const { id } of AGENTS) {
+        if (!agentHooksOn(config, id)) continue
+        const { folder: name, via } = AGENT_HOOK_SPECS[id].code
+        const folder = path.join(state.dir, name)
+        if (via === 'launcher') {
           Object.assign(out, prependPath(out, folder))
           // A shell's own startup files may put another folder before it.
-          out[PATH_FIRST_ENV] = [folder, ...withoutFolder(out[PATH_FIRST_ENV], launcher.folder)].join(path.delimiter)
+          out[PATH_FIRST_ENV] = [folder, ...foldersWithout(out[PATH_FIRST_ENV], name, path.delimiter)].join(path.delimiter)
           out[CATE_HOOK_NODE_ENV] = deps.nodePath ?? process.execPath
-          anywhere.set(ptyId, (anywhere.get(ptyId) ?? new Set()).add(agent.id))
+        } else {
+          const value = via.with(out[via.name], folder, path.delimiter)
+          if (value === null) continue
+          out[via.name] = value
         }
-        if (!module) continue
-        const folders = [...withoutFolder(out[module.env], module.folder), path.join(state.dir, module.folder)]
-        anywhere.set(ptyId, (anywhere.get(ptyId) ?? new Set()).add(agent.id))
-        out[module.env] = folders.join(path.delimiter)
+        reached.add(id)
       }
+      reaches.set(ptyId, reached)
       return out
     },
 
-    async prepareWorkspace(cwd, config, baseCwd, launchedAgentId) {
-      if (disposed) return
-      // Never plant (or strip) agent files in the user's home dir or against a
-      // non-absolute cwd — see isRepoLocalCwd.
-      if (!isRepoLocalCwd(cwd, homeDir)) return
-      const autoBaseCwd = baseCwd && isRepoLocalCwd(baseCwd, homeDir)
-        ? baseCwd
-        : undefined
-      let state: HookState
-      try {
-        state = await ensureReady()
-      } catch {
-        return
-      }
-      const excludeRels: string[] = []
-      // The workspace root when `cwd` is a linked worktree of it. Another main
-      // checkout is outside the workspace, so not Cate's to write to.
-      const mainCheckout = autoBaseCwd && await mainCheckoutOf(cwd) === autoBaseCwd ? autoBaseCwd : null
-      for (const agent of AGENTS) {
-        const spec = AGENT_HOOK_SPECS[agent.id]
-        if (!spec.projectFiles) continue
-        // What Cate writes no more it takes out of both.
-        const targets = spec.projectFiles.flatMap((pf) =>
-          (mainCheckout && !pf.build ? [cwd, mainCheckout] : [cwd]).map((dir) => ({ pf, filePath: path.join(dir, pf.relPath) })))
-        // 'off': reclaim anything we previously injected, then move on.
-        if (!agentHooksOn(config, agent.id)) {
-          for (const { pf, filePath } of targets) {
-            let existing: string
-            try {
-              existing = await readFile(filePath, 'utf-8')
-            } catch { continue /* absent — nothing to strip */ }
-            try {
-              const res = pf.strip?.(existing)
-              if (res && 'delete' in res) await unlink(filePath)
-              // An agent's own config file in the repo, in its format: not Cate state.
-              else if (res && 'content' in res && res.content !== existing) await writeFile(filePath, res.content)
-            } catch { /* best-effort — never block the terminal spawn */ }
-          }
-          continue
-        }
-        if (!await hooksEnabled(agent.id, installed(agent.id), config, cwd, autoBaseCwd, launchedAgentId)) continue
-        for (const { pf, filePath } of targets) {
-          let existing: string | null = null
+    async cleanCheckout(cwd, baseCwd) {
+      if (disposed || !isRepoLocalCwd(cwd, homeDir)) return
+      // Another main checkout is outside the workspace, so not Cate's to write to.
+      const main = baseCwd && isRepoLocalCwd(baseCwd, homeDir) && await mainCheckoutOf(cwd) === baseCwd ? [baseCwd] : []
+      for (const { leftover } of Object.values(AGENT_HOOK_SPECS)) {
+        for (const checkout of [cwd, ...main]) {
+          const file = path.join(checkout, leftover.relPath)
           try {
-            existing = await readFile(filePath, 'utf-8')
-          } catch { /* absent */ }
-          let wrote = false
-          try {
-            const next = pf.build ? pf.build(existing) : null
-            const own = existing !== null && !pf.build ? pf.strip?.(existing) : null
-            if (own && 'content' in own) await writeFile(filePath, own.content)
-            if (next !== null) {
-              await mkdir(path.dirname(filePath), { recursive: true })
-              // An agent's own config file in the repo, in its format: not Cate state.
-              await writeFile(filePath, next)
-              wrote = true
-            }
-          } catch { /* best-effort — never block the terminal spawn */ }
-          // Keep OUR file out of git status; a purely-user file we left alone
-          // is not ours to hide.
-          if (pf.build && (wrote || existing?.includes(CATE_HOOK_MARKER))) excludeRels.push(pf.relPath)
+            const left = leftover.strip(await readFile(file, 'utf-8'))
+            if (left && 'delete' in left) await unlink(file)
+            // An agent's own config file in the repo, in its format: not Cate state.
+            else if (left) await writeFile(file, left.content)
+          } catch { /* none there, or best-effort: never block the terminal spawn */ }
         }
       }
-      if (excludeRels.length > 0) await ensureGitExcluded(cwd, excludeRels)
     },
 
     async relocateSession(agentId, sessionId, to, env) {
@@ -669,25 +572,6 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
       return session.leafId === undefined ? stamps.join('|') : `${session.leafId ?? 'root'}|${stamps.join('|')}`
     },
 
-    async inspectWorkspace(cwd) {
-      const repoLocal = isRepoLocalCwd(cwd, homeDir)
-      const states: AgentHookAgentState[] = []
-      for (const agent of AGENTS) {
-        let folderPresent = false
-        let injected = false
-        // Only touch the filesystem for a real repo cwd (never ~ or a relative
-        // path — same policy as prepareWorkspace).
-        if (repoLocal) {
-          folderPresent = await dirExists(path.join(cwd, agentHookFolder(agent.id)))
-          const { module, launcher } = AGENT_HOOK_SPECS[agent.id]
-          const code = module ?? launcher
-          injected = code ? await dirExists(path.join(deps.hooksDir, code.folder)) : await injectedIn(agent.id, cwd)
-        }
-        states.push({ agentId: agent.id, displayName: agent.displayName, folderPresent, injected })
-      }
-      return states
-    },
-
     async inspectFolders(cwd) {
       const repoLocal = isRepoLocalCwd(cwd, homeDir)
       return await Promise.all(AGENTS.map(async (agent) => {
@@ -695,10 +579,7 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
       }))
     },
 
-    async hooksInstalled(cwd, agentId, terminalId) {
-      if (runsAnywhere(agentId)) return anywhere.get(terminalId)?.has(agentId) === true
-      return isRepoLocalCwd(cwd, homeDir) && await injectedIn(agentId, cwd)
-    },
+    hooksInstalled: (agentId, terminalId) => reaches.get(terminalId)?.has(agentId) === true,
 
     report(terminalId, agentId, did) {
       const event: AgentHookEvent = { terminalId, agentId, sessionId: null, ...did, raw: {} }
@@ -739,55 +620,4 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
       return changes.dispose()
     },
   }
-}
-
-/**
- * Add `/<rel>` anchors for the hook files to the repo's .git/info/exclude
- * (NEVER .gitignore — user repos stay byte-identical). Handles worktrees: a
- * `.git` FILE points at .git/worktrees/<name>, whose `commondir` locates the
- * shared git dir where info/exclude lives. Best-effort throughout — on any
- * failure the hook files merely show up as untracked.
- */
-export async function ensureGitExcluded(cwd: string, relPaths: string[]): Promise<void> {
-  try {
-    // Find the enclosing repo root (the dir holding `.git`).
-    let repoRoot: string | null = null
-    let dotGit: string | null = null
-    for (let dir = cwd; ; dir = path.dirname(dir)) {
-      const candidate = path.join(dir, '.git')
-      try {
-        await stat(candidate)
-        repoRoot = dir
-        dotGit = candidate
-        break
-      } catch { /* keep walking up */ }
-      if (dir === path.dirname(dir)) return // hit fs root — not a repo
-    }
-    // Resolve the git dir: a directory, or a worktree's `gitdir:` pointer file
-    // (then its commondir for the shared info/ dir).
-    let gitDir = dotGit!
-    if ((await stat(dotGit!)).isFile()) {
-      const m = (await readFile(dotGit!, 'utf-8')).match(/^gitdir:\s*(.+)\s*$/m)
-      if (!m) return
-      gitDir = path.resolve(repoRoot!, m[1].trim())
-    }
-    try {
-      const common = (await readFile(path.join(gitDir, 'commondir'), 'utf-8')).trim()
-      gitDir = path.resolve(gitDir, common)
-    } catch { /* no commondir — gitDir IS the common dir */ }
-
-    const excludePath = path.join(gitDir, 'info', 'exclude')
-    let existing = ''
-    try {
-      existing = await readFile(excludePath, 'utf-8')
-    } catch { /* absent — created below */ }
-    const lines = relPaths
-      .map((rel) => '/' + path.relative(repoRoot!, path.join(cwd, rel)).split(path.sep).join('/'))
-      .filter((line) => !line.startsWith('/..')) // cwd outside the repo — never write a bogus anchor
-      .filter((line) => !existing.split('\n').includes(line))
-    if (lines.length === 0) return
-    await mkdir(path.dirname(excludePath), { recursive: true })
-    const sep = existing.length === 0 || existing.endsWith('\n') ? '' : '\n'
-    await writeFile(excludePath, existing + sep + lines.join('\n') + '\n')
-  } catch { /* best-effort */ }
 }

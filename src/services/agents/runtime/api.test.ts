@@ -132,8 +132,6 @@ describe('cate.agent.*', () => {
   it('refuses a prompt no hook could confirm, saying why', async () => {
     terminal.set('term', { status: 'notRunning', present: true, canReceivePrompt: false, hooksMissing: true })
     await expect(rpcError(handlers.send({ targetPanelId: 'term', prompt: 'go' }, ctx()))).resolves.toMatch(/^agent-integration-off/)
-    terminal.set('term', { status: 'notRunning', present: true, canReceivePrompt: false, hooksOutside: true })
-    await expect(rpcError(handlers.send({ targetPanelId: 'term', prompt: 'go' }, ctx()))).resolves.toMatch(/^agent-outside-workspace/)
   })
 
   it('reads the panel\'s conversation', async () => {
@@ -269,7 +267,6 @@ describe('cate.agent.*', () => {
 
   it.each([
     [{ hooksMissing: true }, 'agent-integration-off'],
-    [{ hooksOutside: true }, 'agent-outside-workspace'],
     [{ hooksUnconfirmed: true }, 'agent-integration-unconfirmed'],
   ] as const)('a wait ends with why when only a person can go on: %o', async (issue, code) => {
     terminal.set('term', { status: 'notRunning', present: true, canReceivePrompt: false })

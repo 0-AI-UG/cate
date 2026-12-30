@@ -37,7 +37,9 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('what an agent asks, a
 
     /** The agent asks its questions; `requests`: what its model was sent. */
     const asking = (requests: string[], run: (session: ChatSession) => Promise<void>) => withAgent(agentId, (request) => {
-      if (!request.includes('CATE_STATE') || !request.includes(`"name":"${ASK[agentId]}"`) || (agentId === 'codex' && request.split(PROMPT).length <= 2)) return undefined
+      // Codex names its tool only in what plan mode tells the model, from the second prompt on.
+      const offered = agentId === 'codex' ? request.includes(ASK.codex) && request.split(PROMPT).length > 2 : request.includes(`"name":"${ASK[agentId]}"`)
+      if (!request.includes('CATE_STATE') || request.includes('thread_title') || !offered) return undefined
       requests.push(request)
       return requests.length > 1 ? { type: 'text', text: 'DONE' }
         : { type: 'tool', id: 'call_ask', name: ASK[agentId], arguments: agentId === 'pi' ? {} : { questions: QUESTIONS } }

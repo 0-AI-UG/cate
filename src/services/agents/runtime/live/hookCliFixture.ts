@@ -112,6 +112,7 @@ export async function askFirst(agentId: AgentId, cwd: string): Promise<void> {
     await writeFile(file, JSON.stringify({ ...JSON.parse(await readFile(file, 'utf8')), permission: { bash: 'ask' } }))
   } else if (agentId === 'pi') {
     // Pi has no permissions of its own: extensions ask.
+    await mkdir(path.join(cwd, '.pi/extensions'), { recursive: true })
     await writeFile(path.join(cwd, '.pi/extensions/cate-fixture.ts'), `export default function (pi) {
       pi.on("tool_call", async (event, ctx) => {
         if (event.toolName === "bash" && !await ctx.ui.confirm("Allow command?", event.input.command)) return { block: true, reason: "Denied by user" }

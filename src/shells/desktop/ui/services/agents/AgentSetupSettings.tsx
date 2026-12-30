@@ -28,7 +28,7 @@ export function AgentSetupSettings({ machine, workspaceId, onOpenSetupTerminal }
 }) {
   const api = useMachine(machine)
   const runtime = useWorkspace(workspaceId)
-  const hooks = useAgentHookSettings(machine, workspaceId)
+  const hooks = useAgentHookSettings(machine)
   const [expanded, setExpanded] = useState<AgentId | null>(null)
   const clis = useAgentClis(machine)
   const [errors, setErrors] = useState<Partial<Record<AgentId, string>>>({})

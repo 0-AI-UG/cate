@@ -406,45 +406,21 @@ describe.skipIf(process.platform === 'win32')('cate agent', () => {
     expect(third).toMatchObject({ text: 'third', context: null })
   }, 90_000)
 
-  // Seen live: a terminal opened in the checkout, then `cd elsewhere && opencode`.
-  // Cate inspected the hooks of the checkout, typed every prompt, and since
-  // the agent ran with no Cate hooks, reported each as not taken while it
-  // worked on it, holding the next prompt behind it.
-  it('OpenCode run by hand outside the workspace: send says why and types nothing', async () => {
+  // Cate's code comes with the terminal, not with the checkout.
+  it.each(['codex', 'opencode', 'pi'] as const)('%s run by hand outside the workspace takes prompts, and nothing is written there', async (agentId) => {
     const elsewhere = path.join(tmp, 'elsewhere')
     fs.mkdirSync(elsewhere)
     await shell('by-hand')
-    await type('by-hand', `cd ${elsewhere} && opencode`)
-    await press('by-hand', 'enter')
-    await until(async () => (await screen('by-hand')).includes('FAKE_AGENT_READY opencode'), 'opencode')
-    await until(async () => {
-      const state = await stateOf('by-hand')
-      return state?.blocked !== undefined || state?.canReceivePrompt
-    }, 'what it can take')
-    expect(await stateOf('by-hand')).toMatchObject({ agentId: 'opencode', canReceivePrompt: false, blocked: expect.stringContaining('agent-outside-workspace') })
-    expect(await ok('list')).toMatch(/by-hand\s+agent-outside-workspace/)
-    expect(await cate('send', 'by-hand', 'draw the scene')).toMatchObject({
-      code: 1, out: '', err: expect.stringMatching(/^cate: cate\.agent\.send: agent-outside-workspace: .*cate terminal type/),
-    })
-    // `wait` does not sit out its time: only a person can go on here.
-    expect(await json<{ timedOut: boolean }>('wait', 'by-hand', '--wait-timeout', '30000')).toMatchObject({ timedOut: false })
-    expect(agents.events('opencode').map((entry) => entry.event)).toEqual(['launch'])
-    expect(agents.events('opencode')[0].cwd).toBe(elsewhere)
-  }, 60_000)
-
-  it('Codex run by hand outside the workspace takes prompts: Cate starts it there too', async () => {
-    const elsewhere = path.join(tmp, 'elsewhere')
-    fs.mkdirSync(elsewhere)
-    await shell('by-hand')
-    await type('by-hand', `cd ${elsewhere} && codex`)
+    await type('by-hand', `cd ${elsewhere} && ${agentId}`)
     await press('by-hand', 'enter')
     await until(async () => (await stateOf('by-hand'))?.canReceivePrompt, 'the agent at its prompt')
     await ok('send', 'by-hand', 'draw the scene')
     await ok('wait', 'by-hand', '--wait-timeout', '30000')
-    expect(agents.prompts('codex')).toEqual(['draw the scene'])
+    expect(agents.prompts(agentId)).toEqual(['draw the scene'])
+    expect(fs.readdirSync(elsewhere)).toEqual([])
   }, 60_000)
 
-  it('Codex run by hand in a folder of the checkout takes prompts through the checkout\'s hooks', async () => {
+  it('Codex run by hand in a folder of the checkout takes prompts like any other', async () => {
     const sub = path.join(root, 'scenes')
     fs.mkdirSync(sub)
     await shell('by-hand')

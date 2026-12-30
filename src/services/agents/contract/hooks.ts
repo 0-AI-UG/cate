@@ -1,6 +1,7 @@
 // Agent hook declarations: the per-CLI specs that turn each agent CLI's
 // hook, extension or plugin surface into one normalized event stream. Each
-// entry says how hooks are injected (workspace files plus PTY env), how a raw payload normalizes into an AgentHookEvent, which
+// entry says how Cate's code reaches the CLI (through the terminal's
+// environment), how a raw payload normalizes into an AgentHookEvent, which
 // tool call it reports starting and completing (the spans change capture
 // attributes writes to), and how a user interrupt
 // ends a turn. Raw payloads are read here and nowhere else.
@@ -11,6 +12,7 @@
 import type { AgentId } from './registry'
 import { covers, permissionAsk, planAsk, promptAsk, questionsAsk, type AgentAskContent } from './ask'
 import { toolName, toolRequest } from './tools'
+import { launcherFiles } from './launcher'
 import { CODEX_LAUNCHER_FILES, CODEX_LAUNCHER_FOLDER } from './codexBridge'
 import { CLAUDE_MODULE_ENV, CLAUDE_MODULE_FILES, CLAUDE_MODULE_FOLDER } from './claudeModule'
 
@@ -179,24 +181,24 @@ export type NormalizedHookFields = Pick<AgentHookEvent, 'kind' | 'sessionId'> &
 // Injection declarations
 // ---------------------------------------------------------------------------
 
-/** Result of a projectFile's `strip`: leave it (null), delete an owned file,
- *  or rewrite a shared file without our entries. */
+/** Leave a file (null), delete Cate's own, or rewrite a shared one without
+ *  Cate's entries. */
 export type AgentHookStrip = null | { delete: true } | { content: string }
 
-/** Live per-agent injection state for one workspace, for the Settings UI.
- *  Produced by the runtime; clients import only the type. */
-export interface AgentHookAgentState {
-  agentId: AgentId
-  displayName: string
-  /** The agent's own config folder (.claude, .codex, …) exists in the repo. */
-  folderPresent: boolean
-  /** Cate's hooks for it are in place: its file in the repo, or its module. */
-  injected: boolean
+/** A variable that brings Cate's code to a CLI beside what the person has in
+ *  it themselves. `folder`: where the code is; what is there from another Cate
+ *  goes. */
+export interface AgentCodeVariable {
+  name: string
+  /** Its value with Cate's code; null when what is there cannot be kept. */
+  with(value: string | undefined, folder: string, delimiter: string): string | null
+  /** Its value without; undefined when that leaves nothing. */
+  without(value: string, delimiter: string): string | undefined
 }
 
-/** Whether Cate's code reaches the agent through the terminal, wherever it
- *  runs, rather than through files in its checkout. */
-export const runsAnywhere = (agentId: AgentId): boolean => !!(AGENT_HOOK_SPECS[agentId].module ?? AGENT_HOOK_SPECS[agentId].launcher)
+/** The folders a `PATH`-like variable lists, without Cate's of that name. */
+export const foldersWithout = (value: string | undefined, name: string, delimiter: string): string[] =>
+  (value ?? '').split(delimiter).filter((one) => one && one.split(/[\\/]/).filter(Boolean).at(-1) !== name)
 
 export interface AgentHookSpec {
   /** The commands of a turn that ends run on. */
@@ -205,32 +207,14 @@ export interface AgentHookSpec {
    *  until its first prompt counts as at its prompt once booted (the status
    *  machine's AGENT_BOOT_MS). */
   reportsAtLaunch: boolean
-  /**
-   * Workspace-scoped hook files (opencode's .opencode/plugin/cate-hook.js,
-   * pi's .pi/extensions/cate-hook.ts). `build` returns the file's new content
-   * given the existing one, or null to leave the file untouched.
-   */
-  projectFiles?: Array<{
-    relPath: string
-    /** Absent: Cate writes it no more, and only takes out what is its own. */
-    build?(existing: string | null): string | null
-    /**
-     * Inverse of `build` for the 'off' mode: remove Cate's entries from the
-     * existing file. Returns null to leave it untouched (nothing of ours is
-     * present), `{ delete: true }` to remove a file Cate owns outright,
-     * or `{ content }` to rewrite a SHARED file with only our
-     * entries stripped (every user entry preserved). Absent → 'off' cannot
-     * reclaim this file, so it is merely not refreshed.
-     */
-    strip?(existing: string): AgentHookStrip
-  }>
-  /** A module the CLI loads from Cate's own data folder instead, wherever it
-   *  runs: its files, by path under `folder`, and the variable that lists such
-   *  folders (`PATH`-like, shared with the person's own). */
-  module?: { folder: string; env: string; files: Readonly<Record<string, string>> }
-  /** A command of Cate's that runs the CLI, first on the PATH of Cate's
-   *  terminals: its files, executable, by path under `folder`. */
-  launcher?: { folder: string; files: Readonly<Record<string, string>> }
+  /** Cate's code for the CLI, in Cate's own data folder: its files, by path
+   *  under `folder`, and what of a terminal's environment brings them to it,
+   *  wherever it runs: a variable the CLI reads, or a launcher, a command of
+   *  Cate's under the CLI's own name, first on the PATH. */
+  code: { folder: string; files: Readonly<Record<string, string>>; via: 'launcher' | AgentCodeVariable }
+  /** What Cate once wrote into checkouts, and takes out of them: `strip` gives
+   *  the file without it, or null when there is nothing of Cate's. */
+  leftover: { relPath: string; strip(existing: string): AgentHookStrip }
   /** What Cate's code inside the CLI takes from Cate, besides the answers to
    *  what it asks (`runtime/hooks/links.ts`); everything else is typed.
    *  `prompts` go to a session, so the first one, which opens it, is typed.
@@ -265,10 +249,8 @@ export interface AgentHookSpec {
   repeatsTurnStart?: boolean
 }
 
-/** Marker every generated bridge/wrapper path contains — how the project-file
- *  merge recognizes (and refreshes) Cate's own entries when the bridge path
- *  changes (the hooks dir is stable across boots, but an app relocation or a
- *  file written by an older per-boot-dir version leaves stale paths behind). */
+/** In everything Cate generates for a CLI, and so in what it once wrote into
+ *  a checkout. */
 export const CATE_HOOK_MARKER = 'cate-hook'
 
 const str = (v: unknown): string | null => (typeof v === 'string' ? v : null)
@@ -413,6 +395,9 @@ interface HookGroup {
   [k: string]: unknown
 }
 
+/** A file that was all Cate's. */
+const ownFile = (existing: string): AgentHookStrip => existing.includes(CATE_HOOK_MARKER) ? { delete: true } : null
+
 interface SharedHooksJson {
   hooks?: Record<string, HookGroup[]>
   [k: string]: unknown
@@ -510,8 +495,12 @@ const claudeSpec: AgentHookSpec = {
   // Its own abort leaves a running command behind.
   takes: { interrupts: 'afterKey' },
   asksAtOnce: true,
-  module: { folder: CLAUDE_MODULE_FOLDER, env: CLAUDE_MODULE_ENV, files: CLAUDE_MODULE_FILES },
-  projectFiles: [{ relPath: '.claude/settings.local.json', strip: (existing) => stripSharedHooksFile(existing, CLAUDE_SETTINGS_EVENTS) }],
+  code: { folder: CLAUDE_MODULE_FOLDER, files: CLAUDE_MODULE_FILES, via: {
+    name: CLAUDE_MODULE_ENV,
+    with: (value, folder, delimiter) => [...foldersWithout(value, CLAUDE_MODULE_FOLDER, delimiter), folder].join(delimiter),
+    without: (value, delimiter) => foldersWithout(value, CLAUDE_MODULE_FOLDER, delimiter).join(delimiter) || undefined,
+  } },
+  leftover: { relPath: '.claude/settings.local.json', strip: (existing) => stripSharedHooksFile(existing, CLAUDE_SETTINGS_EVENTS) },
   normalize: (p) => {
     const base = {
       sessionId: str(p.session_id),
@@ -631,8 +620,8 @@ const codexSpec: AgentHookSpec = {
   takes: { prompts: true, interrupts: true },
   asksAtOnce: true,
   commandsRunOn: true,
-  launcher: { folder: CODEX_LAUNCHER_FOLDER, files: CODEX_LAUNCHER_FILES },
-  projectFiles: [{ relPath: '.codex/hooks.json', strip: (existing) => stripSharedHooksFile(existing, CODEX_HOOK_EVENTS) }],
+  code: { folder: CODEX_LAUNCHER_FOLDER, files: CODEX_LAUNCHER_FILES, via: 'launcher' },
+  leftover: { relPath: '.codex/hooks.json', strip: (existing) => stripSharedHooksFile(existing, CODEX_HOOK_EVENTS) },
   normalize: (p) => {
     const child = childAgent(p)
     if (child) return childAgentEvent(p, child)
@@ -668,19 +657,9 @@ const codexSpec: AgentHookSpec = {
 }
 
 // ---------------------------------------------------------------------------
-// opencode — an in-process plugin at <project>/.opencode/plugin/cate-hook.js.
-// opencode scans `{plugin,plugins}/*.{ts,js}` under every config directory it
-// resolves and imports each match at startup (verified against the 1.18.3
-// binary: a probe file in .opencode/plugin/ was loaded and received
-// session.created / session.status). Two contract details that
-// suite pins: the extension must be .js (.mjs is outside the glob), and EVERY
-// exported factory is invoked — not just the default — hence a single named
-// export here.
-//
-// This replaced an earlier OPENCODE_CONFIG_CONTENT ambient-env injection. The
-// repo file is the documented channel, it survives a user who sets that var
-// themselves, and it puts opencode on the same Auto/On/Off tri-state (and the
-// same ownership/strip rules) as every other agent.
+// opencode — an in-process plugin, which OPENCODE_CONFIG_CONTENT brings.
+// EVERY exported factory is invoked, not just the default, hence the single
+// named export.
 //
 // The plugin forwards only the four bus events Cate tracks; the bus is
 // otherwise chatty (message parts, plugin.added, catalog.updated…).
@@ -692,7 +671,35 @@ function opencodeAlways(p: Record<string, unknown>): string | undefined {
   return patterns.length ? `${patterns.map((pattern) => covers(str(p.permission) ?? 'Tool', pattern)).join('; ')}, until OpenCode closes` : undefined
 }
 
-const OPENCODE_PLUGIN_SOURCE = `// cate-hook — generated by Cate (agent hook injection); do not edit.
+const OPENCODE_PLUGIN_FOLDER = 'cate-hook-opencode', OPENCODE_PLUGIN_FILE = 'cate-hook.js'
+/** OpenCode's configuration from the environment, which it reads beside the
+ *  person's files, the plugins of all together. */
+const OPENCODE_CONFIG: AgentCodeVariable = {
+  name: 'OPENCODE_CONFIG_CONTENT',
+  with(value, folder) {
+    const config = opencodeConfig(value || '{}')
+    if (!config) return null
+    const file = `${folder}/${OPENCODE_PLUGIN_FILE}`.replaceAll('\\', '/')
+    return JSON.stringify({ ...config, plugin: [...config.plugin, `file://${file.startsWith('/') ? '' : '/'}${encodeURI(file)}`] })
+  },
+  without(value) {
+    const config = opencodeConfig(value)
+    if (!config) return value
+    const { plugin, ...rest } = config
+    return plugin.length || Object.keys(rest).length ? JSON.stringify({ ...rest, ...(plugin.length ? { plugin } : {}) }) : undefined
+  },
+}
+/** What the variable says, without Cate's plugin; null when it does not parse. */
+function opencodeConfig(value: string): { plugin: unknown[]; [key: string]: unknown } | null {
+  try {
+    const config: unknown = JSON.parse(value)
+    if (!config || typeof config !== 'object' || Array.isArray(config)) return null
+    const { plugin } = config as { plugin?: unknown }
+    return { ...config, plugin: (Array.isArray(plugin) ? plugin : []).filter((one) => !String(one).endsWith(`/${OPENCODE_PLUGIN_FOLDER}/${OPENCODE_PLUGIN_FILE}`)) }
+  } catch { return null }
+}
+
+const OPENCODE_PLUGIN_SOURCE = `// cate-hook — generated by Cate (agent integration); do not edit.
 // Inert outside Cate terminals: it no-ops unless the CATE_HOOK_* env vars are set.
 const ENDPOINT = process.env.${CATE_HOOK_ENDPOINT_ENV}
 const TOKEN = process.env.${CATE_HOOK_TOKEN_ENV}
@@ -852,18 +859,8 @@ const opencodeSpec: AgentHookSpec = {
   takes: { prompts: true, interrupts: true },
   asksAtOnce: true,
   reportsAtLaunch: false,
-  projectFiles: [
-    {
-      // `.js`, not `.mjs`: opencode's scan glob is `*.{ts,js}` only.
-      relPath: '.opencode/plugin/cate-hook.js',
-      // Cate owns this whole file (the header marker says so): rewrite on any
-      // drift and leave every other file in .opencode/plugin/ alone. The
-      // content is boot-independent (the endpoint rides in env), so an
-      // up-to-date file is never rewritten.
-      build: (existing) => (existing === OPENCODE_PLUGIN_SOURCE ? null : OPENCODE_PLUGIN_SOURCE),
-      strip: (existing) => (existing.includes(CATE_HOOK_MARKER) ? { delete: true } : null),
-    },
-  ],
+  code: { folder: OPENCODE_PLUGIN_FOLDER, files: { [OPENCODE_PLUGIN_FILE]: OPENCODE_PLUGIN_SOURCE }, via: OPENCODE_CONFIG },
+  leftover: { relPath: '.opencode/plugin/cate-hook.js', strip: ownFile },
   normalize: (p) => {
     // An agent it started: its calls are its own.
     if (str(p.parentID)) return null
@@ -944,7 +941,16 @@ const opencodeSpec: AgentHookSpec = {
 // Registry + normalization entry point
 // ---------------------------------------------------------------------------
 
-// Pi's project extension runs inside the CLI; no subprocess or global config.
+/** Its commands beside the agent itself, which take no extension. */
+const PI_COMMANDS = ['install', 'remove', 'uninstall', 'update', 'list', 'config', 'auth', 'mcp']
+const PI_EXTENSION_FILE = 'cate-hook.ts'
+const PI_LAUNCHER_SH = `case $1 in ${PI_COMMANDS.join('|')}) exec "$real" "$@" ;; esac
+exec "$real" --extension "\${0%/*}/${PI_EXTENSION_FILE}" "$@"
+`
+const PI_LAUNCHER_JS = `run(${JSON.stringify(PI_COMMANDS)}.includes(args[0]) ? args : ["--extension", path.join(here, "${PI_EXTENSION_FILE}"), ...args])
+`
+
+// Pi's extension runs inside the CLI; no subprocess or global config.
 // Target Pi >= 1.4: agent_settled includes retries, compaction and queued work.
 const PI_EXTENSION_SOURCE = `// cate-hook — generated by Cate; do not edit.
 /** Posts one after another, and again when Cate was too busy to answer: a lost
@@ -1177,11 +1183,8 @@ const piSpec: AgentHookSpec = {
   takes: { prompts: true, interrupts: true },
   reportsAtLaunch: true,
   agentsEndWithTurn: true,
-  projectFiles: [{
-    relPath: '.pi/extensions/cate-hook.ts',
-    build: (existing) => existing === PI_EXTENSION_SOURCE ? null : PI_EXTENSION_SOURCE,
-    strip: (existing) => existing.includes(CATE_HOOK_MARKER) ? { delete: true } : null,
-  }],
+  code: { folder: 'cate-hook-pi', files: { ...launcherFiles('pi', PI_LAUNCHER_SH, PI_LAUNCHER_JS), [PI_EXTENSION_FILE]: PI_EXTENSION_SOURCE }, via: 'launcher' },
+  leftover: { relPath: '.pi/extensions/cate-hook.ts', strip: ownFile },
   normalize: (p) => {
     const base = { sessionId: str(p.sessionId), cwd: str(p.cwd) ?? undefined,
       transcriptPath: str(p.transcriptPath) ?? undefined,

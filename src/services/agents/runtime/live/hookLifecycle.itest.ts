@@ -144,10 +144,10 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent full 
           if (scenario === 'session-reset') {
             await runLiveCli('git', ['-c', 'user.name=Cate fixture', '-c', 'user.email=cate@example.invalid', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', 'commit', '--allow-empty', '-qm', 'Fixture'], { cwd, env })
           }
-          await hooks.prepareWorkspace(cwd, {}, undefined, agentId)
           launch = await configureHookCli(agentId, directory, cwd, env, provider, 'CATE_LIFECYCLE: edit target.txt then finish.')
           if (agentId === 'pi') {
             const extension = path.join(cwd, '.pi/extensions/cate-fixture.ts')
+            await mkdir(path.dirname(extension), { recursive: true })
             await writeFile(extension, `export default function (pi) {
               pi.registerCommand("cate-metadata", { handler: async (_args, ctx) => {
                 const root = ctx.sessionManager.getBranch().find((entry) => entry.type === "message" && entry.message.role === "user")
@@ -175,7 +175,7 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent full 
           }
           await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve))
           hooks.registerChangeTerminal(terminalId, { cwd, panelId: terminalId })
-          const terminalEnv = await hooks.envForPty(terminalId, env, { [agentId]: 'on' }, cwd, undefined, agentId)
+          const terminalEnv = await hooks.envForPty(terminalId, env, { [agentId]: 'on' })
           terminalEnv.CATE_HOOK_ENDPOINT = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`
           let sessionCommandAt = 0, sessionCommandSent = false, sessionReadyAt = 0
           let resetPromptAt = 0, resetPromptSent = false, resetRequestBoundary = 0, resetsBeforePrompt = 0

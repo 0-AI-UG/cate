@@ -1,93 +1,52 @@
-// Cate integration (the hooks Cate installs for agent CLIs), shared by the
+// Cate integration (what connects agent CLIs with Cate), shared by the
 // unified Agents settings.
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { useWorkspace } from '../../kernel/rpc'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Toggle } from '../../kernel/interaction'
 import { machineSettingsFor, setMachineSetting, useMachineSetting } from '../../kernel/settings'
 import {
-  AGENTS, AGENT_DEFS, agentHooksOn,
-  type AgentDef, type AgentHookAgentState, type AgentHookConfig, type AgentId,
+  agentHooksOn,
+  type AgentHookConfig, type AgentId,
 } from '@services/agents/contract'
 
-export interface AgentHookRow {
-  agent: AgentDef
-  folderPresent: boolean
-  injected: boolean
-}
 export interface AgentHookController {
   available: boolean
   config: AgentHookConfig
-  rows: AgentHookRow[]
-  states: Partial<Record<AgentId, AgentHookRow>>
   loading: boolean
   error: string | null
-  refresh(): Promise<void>
   setOn(agentId: AgentId, on: boolean): Promise<void>
-}
-function agentHookRows(live: readonly AgentHookAgentState[]): AgentHookRow[] {
-  const byId = new Map(live.map((state) => [state.agentId, state]))
-  return AGENTS.map((agent) => ({ agent, folderPresent: byId.get(agent.id)?.folderPresent ?? false, injected: byId.get(agent.id)?.injected ?? false }))
-}
-function agentHookStatus(row: AgentHookRow, config: AgentHookConfig): string {
-  if (!agentHooksOn(config, row.agent.id)) return 'Off for new terminals'
-  return row.injected ? 'Cate integration installed' : 'Installs when a terminal opens'
 }
 function withHooks(config: AgentHookConfig, agentId: AgentId, on: boolean): AgentHookConfig {
   const { [agentId]: _chosen, ...others } = config
   return on ? others : { ...others, [agentId]: 'off' }
 }
 
-/** One settings subscription and one inspection for all of the agent rows:
- *  the machine's choices, and what they come to in a workspace open on it, if any. */
-export function useAgentHookSettings(machine: string, workspaceId: string | null): AgentHookController {
-  const runtime = useWorkspace(workspaceId)
-  const [rows, setRows] = useState(() => agentHookRows([]))
+/** One settings subscription for all of the agent rows. */
+export function useAgentHookSettings(machine: string): AgentHookController {
   const config = useMachineSetting(machine, 'agentHookInjection')
-  const [inspecting, setInspecting] = useState(false)
   const [settingsReady, setSettingsReady] = useState(false)
-  const [inspectionError, setInspectionError] = useState<string | null>(null)
-  const [writeError, setWriteError] = useState<string | null>(null)
-  const generation = useRef(0)
+  const [error, setError] = useState<string | null>(null)
   const active = useRef(true)
 
   useEffect(() => {
     active.current = true
-    setSettingsReady(false); setWriteError(null)
+    setSettingsReady(false); setError(null)
     const settings = machineSettingsFor(machine)
     let live = true
     void settings?.ready.then(() => { if (live) setSettingsReady(true) })
     return () => { live = false; active.current = false }
   }, [machine])
 
-  const refresh = useCallback(async () => {
-    const request = ++generation.current
-    setInspectionError(null)
-    if (!runtime) { setRows(agentHookRows([])); setInspecting(false); return }
-    setInspecting(true)
-    try {
-      const states = await runtime.agents.inspectHooks({})
-      if (active.current && generation.current === request) setRows(agentHookRows(states))
-    } catch {
-      if (active.current && generation.current === request) setInspectionError('Could not check Cate integration. Refresh agents to try again.')
-    } finally {
-      if (active.current && generation.current === request) setInspecting(false)
-    }
-  }, [runtime])
-  const invalidateInspection = useCallback(() => { generation.current++ }, [])
-  useEffect(() => { void refresh(); return invalidateInspection }, [refresh, invalidateInspection])
-
   const setOn = useCallback(async (agentId: AgentId, on: boolean) => {
     const settings = machineSettingsFor(machine)
     if (!settings) return
-    setWriteError(null)
+    setError(null)
     try {
       await setMachineSetting(machine, 'agentHookInjection', withHooks(settings.get('agentHookInjection'), agentId, on))
     } catch {
-      if (active.current) setWriteError('Could not update Cate integration. Try again.')
+      if (active.current) setError('Could not update Cate integration. Try again.')
     }
   }, [machine])
-  const states = useMemo(() => Object.fromEntries(rows.map((row) => [row.agent.id, row])), [rows])
-  return { available: settingsReady, config, rows, states, loading: inspecting || !settingsReady, error: inspectionError ?? writeError, refresh, setOn }
+  return { available: settingsReady, config, loading: !settingsReady, error, setOn }
 }
 
 /** One row of an expanded agent's settings, laid out like a settings row:
@@ -106,10 +65,9 @@ export function AgentSetupRow({ label, children, action }: { label: string; chil
 
 /** The look of every action in an expanded agent's rows. */
 export function AgentHookControl({ agentId, name, controller, onChanged }: { agentId: AgentId; name: string; controller: AgentHookController; onChanged?(): void }) {
-  const row = controller.states[agentId] ?? { agent: AGENT_DEFS[agentId], folderPresent: false, injected: false }
   const on = agentHooksOn(controller.config, agentId)
-  const status = controller.loading ? 'Checking Cate integration' : agentHookStatus(row, controller.config)
-  const installed = on && row.injected && !controller.loading
+  const status = controller.loading ? 'Checking Cate integration' : on ? 'On for new terminals' : 'Off for new terminals'
+  const lit = on && !controller.loading
   return (
     <div data-agent-hook-id={agentId}>
       <AgentSetupRow
@@ -120,7 +78,7 @@ export function AgentHookControl({ agentId, name, controller, onChanged }: { age
         }
       >
         <span aria-label={`${name} Cate integration status`} title={status} className="inline-flex items-center gap-1.5">
-          <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: installed ? 'var(--git-added)' : 'currentColor', opacity: installed ? 1 : 0.4 }} />
+          <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: lit ? 'var(--git-added)' : 'currentColor', opacity: lit ? 1 : 0.4 }} />
           <span className="truncate">{status}</span>
         </span>
       </AgentSetupRow>

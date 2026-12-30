@@ -10,22 +10,12 @@ test('real CLI scenarios cover every hook Cate installs', () => {
     if (agent === 'pi') for (const scenario of PI_MANUAL_COMPACTION_CASES) for (const name of scenario.hooks) exercised.add(name)
     for (const name of exercised) expect(NATIVE_HOOK_KINDS[name], `normalized expectation: ${name}`).toBeDefined()
     const installed: string[] = []
-    for (const file of spec.projectFiles ?? []) {
-      if (!file.build) continue
-      const content = file.build(null)!
-      if (agent === 'opencode') {
-        installed.push(...JSON.parse(content.match(/const TRACKED = new Set\((\[[^\n]+\])\)/)![1]))
-      } else {
-        installed.push(...[...content.matchAll(/pi\.on\("([^"]+)"/g)].map((match) => match[1]).filter((name) => !['tool_execution_update', 'agent_end'].includes(name)))
-      }
-    }
-    for (const content of Object.values(spec.launcher?.files ?? {})) {
-      installed.push(...[...content.matchAll(/hook_event_name: ([^,}]+)/g)].flatMap((match) => [...match[1].matchAll(/"(\w+)"/g)].map((name) => name[1])))
-    }
+    const code = Object.values(spec.code.files).join('\n')
+    if (agent === 'opencode') installed.push(...JSON.parse(code.match(/const TRACKED = new Set\((\[[^\n]+\])\)/)![1]))
+    else if (agent === 'pi') installed.push(...[...code.matchAll(/pi\.on\("([^"]+)"/g)].map((match) => match[1]).filter((name) => !['tool_execution_update', 'agent_end'].includes(name)))
+    else if (agent === 'codex') installed.push(...[...code.matchAll(/hook_event_name: ([^,}]+)/g)].flatMap((match) => [...match[1].matchAll(/"(\w+)"/g)].map((name) => name[1])))
     // What the module posts of its own, and the hooks it passes on.
-    for (const content of Object.values(spec.module?.files ?? {})) {
-      installed.push(...[...content.matchAll(/hook_event_name: "(\w+)"/g), ...content.matchAll(/on\("classic\.(\w+)"(?:(?!\n {2}on\()[\s\S])*?forward\(/g)].map((match) => match[1]))
-    }
+    else installed.push(...[...code.matchAll(/hook_event_name: "(\w+)"/g), ...code.matchAll(/on\("classic\.(\w+)"(?:(?!\n {2}on\()[\s\S])*?forward\(/g)].map((match) => match[1]))
     expect([...exercised].sort(), agent).toEqual([...new Set(installed)].sort())
   }
 })
