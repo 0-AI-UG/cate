@@ -1,9 +1,9 @@
 #![cfg(unix)]
 
-#[path = "phase2_agent_hook_bridge/claude_bash.rs"]
-mod claude_bash;
 #[path = "phase2_agent_hook_bridge/connected_context.rs"]
 mod connected_context;
+#[path = "phase2_agent_hook_bridge/connection.rs"]
+mod connection;
 #[path = "phase2_agent_hook_bridge/hook_subscription.rs"]
 mod hook_subscription;
 #[path = "phase2_agent_hook_bridge/opencode_child.rs"]
@@ -25,19 +25,14 @@ use cate_protocol::{
     VersionInfo, agent_rpc as agent, external_api as api, terminal_rpc as terminal,
     terminal_screen::Size, trust_rpc::TrustChange,
 };
-use cate_test_support::{TestRun, commit_all};
+use cate_test_support::{AgentCode, TestRun, commit_all, prompt_context, report};
 use cate_transport::{Frame, FrameReader, FrameWriter, NegotiatedConnection, connect_local};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     fs,
-    io::{BufRead, Read},
-    os::unix::{
-        fs::{PermissionsExt, symlink},
-        process::CommandExt,
-    },
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
     time::Duration,
 };
 use tokio::{
@@ -256,57 +251,23 @@ fn event(name: &str, home: &Path) -> Value {
     })
 }
 
-fn invoke_generated_hook(settings: &Value, event: &str, payload: &Value) -> Vec<u8> {
-    let command = settings["hooks"][event][0]["hooks"][0]["command"]
-        .as_str()
-        .unwrap();
-    let mut bridge = Command::new("/bin/sh")
-        .args(["-c", command])
-        .process_group(0)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    serde_json::to_writer(bridge.stdin.take().unwrap(), payload).unwrap();
-    let output = bridge.wait_with_output().unwrap();
-    if !output.status.success() {
-        let diagnostic = format!(
-            "{event} failed ({}): {}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr)
-        );
-        fs::write("bridge-failure", &diagnostic).unwrap();
-        panic!("{diagnostic}");
-    }
-    output.stdout
-}
-
-fn generated_hook(settings: &Value, event: &str, payload: &Value) {
-    assert!(
-        invoke_generated_hook(settings, event, payload).is_empty(),
-        "{event} bridge wrote unexpected stdout"
-    );
-}
-
-async fn attached_submit(settings: &Value, home: &Path) {
-    let mut typed = Vec::new();
-    std::io::stdin().lock().read_until(13, &mut typed).unwrap();
-    assert!(
-        typed
-            .windows(ATTACHED_PROMPT.len())
-            .any(|window| window == ATTACHED_PROMPT.as_bytes()),
-        "queued prompt was not pasted and submitted to the native PTY"
-    );
-    let mut payload = event("UserPromptSubmit", home);
+async fn attached_submit(home: &Path) {
+    // The queued prompt comes through Cate's code in the CLI, with its
+    // session; its files are asked for before the turn starts.
+    let command = AgentCode::from_env().command("codex", None).await;
+    assert_eq!(command["kind"], "prompt", "{command}");
+    assert_eq!(command["text"], ATTACHED_PROMPT);
+    assert_eq!(command["sessionId"], SESSION);
+    let context = prompt_context("codex", SESSION).await;
+    let mut payload = event("TurnStart", home);
     payload["turn_id"] = ATTACHED_TURN.into();
     payload["prompt"] = ATTACHED_PROMPT.into();
-    let reply = invoke_generated_hook(settings, "UserPromptSubmit", &payload);
-    fs::write("attached-prompt-bridge-reply", reply).unwrap();
+    report("codex", &payload).await;
+    fs::write("attached-prompt-context", context).unwrap();
     wait_for_file(Path::new("complete-attached-turn")).await;
-    let mut payload = event("Stop", home);
+    let mut payload = event("TurnEnd", home);
     payload["turn_id"] = ATTACHED_TURN.into();
-    generated_hook(settings, "Stop", &payload);
+    report("codex", &payload).await;
     fs::write("attached-stop-replied", b"").unwrap();
 }
 
@@ -318,31 +279,26 @@ async fn permission_bridge_child() {
     }
     timeout(Duration::from_secs(12), async {
         let home = PathBuf::from(std::env::var_os("CODEX_HOME").unwrap());
-        let settings: Value =
-            serde_json::from_slice(&fs::read(".codex/hooks.json").unwrap()).unwrap();
-        generated_hook(
-            &settings,
-            "UserPromptSubmit",
-            &event("UserPromptSubmit", &home),
-        );
+        let mut prompt = event("TurnStart", &home);
+        prompt["prompt"] = "fixture prompt".into();
+        report("codex", &prompt).await;
         fs::write("prompt-bridge-replied", b"").unwrap();
         wait_for_file(Path::new("ask-permission")).await;
-        generated_hook(
-            &settings,
-            "PermissionRequest",
-            &event("PermissionRequest", &home),
-        );
+        let mut ask = event("Ask", &home);
+        ask["ask_id"] = "fixture-ask".into();
+        report("codex", &ask).await;
         fs::write("permission-bridge-replied", b"").unwrap();
-        let mut key = [0];
-        std::io::stdin().read_exact(&mut key).unwrap();
-        assert_eq!(key, [13]);
-        fs::write("permission-enter-read", b"").unwrap();
+        wait_for_file(Path::new("permission-answered")).await;
+        let mut answered = event("AskEnd", &home);
+        answered["ask_id"] = "fixture-ask".into();
+        report("codex", &answered).await;
+        fs::write("answered-bridge-replied", b"").unwrap();
         wait_for_file(Path::new("complete-turn")).await;
-        generated_hook(&settings, "Stop", &event("Stop", &home));
+        report("codex", &event("TurnEnd", &home)).await;
         fs::write("stop-bridge-replied", b"").unwrap();
         while !Path::new("retire-codex").is_file() {
             if Path::new("queue-attached-prompt").is_file() {
-                attached_submit(&settings, &home).await;
+                attached_submit(&home).await;
                 wait_for_file(Path::new("retire-codex")).await;
                 break;
             }
@@ -370,14 +326,7 @@ fn status(snapshot: &agent::ActivitySnapshot, target: &api::TerminalResource) ->
     activity_entry(snapshot, target).status
 }
 
-struct BridgeObservation {
-    after_permission: AgentStatus,
-}
-
-async fn probe_permission_bridge(
-    enter_during_config_read: bool,
-    queue_follow_up: bool,
-) -> BridgeObservation {
+async fn probe_permission_bridge(queue_follow_up: bool) {
     timeout(Duration::from_secs(20), async {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
         let root = fixture.root().canonicalize().unwrap();
@@ -401,31 +350,12 @@ async fn probe_permission_bridge(
         fs::write(
             &executable,
             r#"#!/bin/sh
-if test "${1-}" = app-server; then
-    IFS= read -r initialize || exit 1
-    printf '%s\n' '{"id":1,"result":{}}'
-    IFS= read -r initialized || exit 1
-    IFS= read -r config || exit 1
-    # It does not say whether it trusts Cate's hooks.
-    case $config in *'"hooks/list"'*) exit 1 ;; esac
-    printf '%s\n' "$config" > "$CODEX_HOME/approval-config-request"
-    /usr/bin/touch "$CODEX_HOME/approval-read-started"
-    while ! test -f "$CODEX_HOME/release-approval-config"; do /bin/sleep 0.02; done
-    printf '%s\n' '{"id":2,"result":{"config":{"approval_policy":"on-request","approvals_reviewer":"user"}}}'
-    exit 0
-fi
 stty -icanon -isig -echo -icrnl min 1 time 0 || exit 1
 CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact permission_bridge_child --nocapture
 "#,
         )
         .unwrap();
         fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
-        let bridge = root.join("Cate's hook bridge");
-        symlink(
-            std::env::var_os("CATE_TEST_CLI").expect("inject the Cargo-built cate CLI"),
-            &bridge,
-        )
-        .unwrap();
         let config = EngineConfig::new(&workspace, &root.join("d")).unwrap();
         let mut runtime = config
             .start_local_terminals_with_shell(TerminalShellProfile {
@@ -440,6 +370,7 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact permission_br
             })
             .await
             .unwrap();
+        runtime.use_cli("/usr/bin/true".into());
         runtime
             .configure_agent_launches(BTreeMap::from([(
                 AgentProvider::Codex,
@@ -452,7 +383,6 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact permission_br
                             std::env::current_exe().unwrap().to_str().unwrap().into(),
                         ),
                     ]),
-                    hook_bridge: Some(bridge),
                 },
             )]))
             .unwrap();
@@ -479,38 +409,17 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact permission_br
             SESSION
         );
         fs::write(workspace.join("ask-permission"), b"").unwrap();
-        wait_for_file(&codex_home.join("approval-read-started")).await;
-        let request: Value =
-            serde_json::from_slice(&fs::read(codex_home.join("approval-config-request")).unwrap())
-                .unwrap();
-        assert_eq!(request["method"], "config/read");
-        assert_eq!(
-            Path::new(request["params"]["cwd"].as_str().unwrap()).canonicalize().unwrap(),
-            workspace
-        );
-        assert!(!workspace.join("permission-bridge-replied").exists());
-        if enter_during_config_read {
-            peer.enter(&target, 1).await;
-        }
-
-        fs::write(codex_home.join("release-approval-config"), b"").unwrap();
         wait_for_file(&workspace.join("permission-bridge-replied")).await;
         let reported = peer.call::<agent::Activity>(&()).await;
-        let after_permission = status(&reported, &target);
-        if !enter_during_config_read {
-            assert_eq!(after_permission, AgentStatus::AwaitingApproval);
-        }
-        if after_permission == AgentStatus::AwaitingApproval {
-            peer.enter(&target, if enter_during_config_read { 2 } else { 1 }).await;
-            let resumed = timeout(
-                Duration::from_secs(3),
-                peer.call::<agent::PollActivity>(&reported.cursor),
-            )
-            .await
-            .expect("Return did not resume the verified manual permission wait");
-            assert_eq!(status(&resumed, &target), AgentStatus::Running);
-        }
-        wait_for_file(&workspace.join("permission-enter-read")).await;
+        assert_eq!(status(&reported, &target), AgentStatus::AwaitingApproval);
+        // A key alone answers nothing: the CLI says when it was answered.
+        peer.enter(&target, 1).await;
+        let still = peer.call::<agent::Activity>(&()).await;
+        assert_eq!(status(&still, &target), AgentStatus::AwaitingApproval);
+        fs::write(workspace.join("permission-answered"), b"").unwrap();
+        wait_for_file(&workspace.join("answered-bridge-replied")).await;
+        let resumed = peer.call::<agent::Activity>(&()).await;
+        assert_eq!(status(&resumed, &target), AgentStatus::Running);
         fs::write(workspace.join("complete-turn"), b"").unwrap();
         wait_for_file(&workspace.join("stop-bridge-replied")).await;
         let complete = peer.done(1).await;
@@ -535,16 +444,9 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact permission_br
                 })
                 .await;
             assert_eq!(queued.prompts.len(), 1);
-            wait_for_file(&workspace.join("attached-prompt-bridge-reply")).await;
-            let response: Value = serde_json::from_slice(
-                &fs::read(workspace.join("attached-prompt-bridge-reply")).unwrap(),
-            )
-            .unwrap();
-            let hook = &response["hookSpecificOutput"];
-            assert_eq!(hook["hookEventName"], "UserPromptSubmit");
-            let context = hook["additionalContext"].as_str().unwrap();
+            wait_for_file(&workspace.join("attached-prompt-context")).await;
             assert_eq!(
-                context,
+                fs::read_to_string(workspace.join("attached-prompt-context")).unwrap(),
                 format!("Files attached to this prompt:\n- {}", path.display())
             );
             assert!(peer.call::<agent::TerminalPrompts>(&target).await.prompts.is_empty());
@@ -558,31 +460,19 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact permission_br
         drop(peer);
         shutdown.send(()).unwrap();
         serving.await.unwrap().unwrap();
-        BridgeObservation { after_permission }
     })
     .await
     .expect("disposable native Codex permission bridge did not finish")
 }
 
 #[tokio::test]
-async fn generated_native_permission_bridge_reports_manual_approval_without_stdout() {
-    probe_permission_bridge(false, false).await;
+async fn a_codex_permission_ask_awaits_the_person_until_it_is_answered() {
+    probe_permission_bridge(false).await;
 }
 
 #[tokio::test]
-#[ignore = "gap: legacy-native-permission-input-outruns-config"]
-async fn return_during_permission_config_read_settles_the_wait_for_that_turn() {
-    let observed = probe_permission_bridge(true, false).await.after_permission;
-    assert_eq!(
-        observed,
-        AgentStatus::Running,
-        "the completed manual config read reopened approval after Return was already admitted for this turn"
-    );
-}
-
-#[tokio::test]
-async fn generated_native_prompt_bridge_returns_attachment_context_only_for_the_admitted_submit() {
-    probe_permission_bridge(false, true).await;
+async fn a_queued_prompt_is_handed_to_codex_with_its_files_and_starts_the_turn() {
+    probe_permission_bridge(true).await;
 }
 
 #[tokio::test]
@@ -592,12 +482,10 @@ async fn cross_provider_hook_child() {
         return;
     }
     timeout(Duration::from_secs(12), async {
-        let own = std::env::var("CATE_AGENT_PROVIDER").unwrap();
-        let claude = ".claude/settings.local.json";
-        let codex = ".codex/hooks.json";
-        let wrong_settings = match own.as_str() {
-            "codex" => claude,
-            "claude-code" => codex,
+        let own = std::env::var("CATE_FIXTURE_PROVIDER").unwrap();
+        let other = match own.as_str() {
+            "codex" => "claude-code",
+            "claude-code" => "codex",
             _ => panic!("unexpected fixture provider {own:?}"),
         };
         let payload = json!({
@@ -607,13 +495,11 @@ async fn cross_provider_hook_child() {
         });
         fs::write(format!("{own}-ready"), b"").unwrap();
         wait_for_file(Path::new("exercise-provider-mismatch")).await;
-        let wrong: Value = serde_json::from_slice(&fs::read(wrong_settings).unwrap()).unwrap();
-        generated_hook(&wrong, "SessionStart", &payload);
+        report(other, &payload).await;
         fs::write(format!("{own}-mismatch-replied"), b"").unwrap();
         if own == "codex" {
             wait_for_file(Path::new("exercise-provider-match")).await;
-            let own: Value = serde_json::from_slice(&fs::read(codex).unwrap()).unwrap();
-            generated_hook(&own, "SessionStart", &payload);
+            report(&own, &payload).await;
             fs::write("codex-match-replied", b"").unwrap();
         }
         wait_for_file(Path::new("retire-provider-fixtures")).await;
@@ -623,7 +509,7 @@ async fn cross_provider_hook_child() {
 }
 
 #[tokio::test]
-async fn generated_native_hooks_reject_the_other_providers_compatibility_scan() {
+async fn a_report_for_the_other_provider_changes_nothing() {
     timeout(Duration::from_secs(20), async {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
         let root = fixture.root().canonicalize().unwrap();
@@ -631,12 +517,6 @@ async fn generated_native_hooks_reject_the_other_providers_compatibility_scan() 
         let home = root.join("home");
         fs::create_dir(&workspace).unwrap();
         fs::create_dir(&home).unwrap();
-        let bridge = root.join("Cate's hook bridge");
-        symlink(
-            std::env::var_os("CATE_TEST_CLI").expect("inject the Cargo-built cate CLI"),
-            &bridge,
-        )
-        .unwrap();
         let profiles = [AgentProvider::ClaudeCode, AgentProvider::Codex]
             .into_iter()
             .map(|provider| {
@@ -647,14 +527,19 @@ async fn generated_native_hooks_reject_the_other_providers_compatibility_scan() 
                 )
                 .unwrap();
                 fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
-                let environment = BTreeMap::from([(
-                    "CATE_AGENT_FIXTURE".into(),
-                    std::env::current_exe().unwrap().to_str().unwrap().into(),
-                )]);
+                let environment = BTreeMap::from([
+                    (
+                        "CATE_AGENT_FIXTURE".into(),
+                        std::env::current_exe().unwrap().to_str().unwrap().into(),
+                    ),
+                    (
+                        "CATE_FIXTURE_PROVIDER".into(),
+                        provider.as_str().to_owned(),
+                    ),
+                ]);
                 (provider, AgentLaunchProfile {
                     executable,
                     environment,
-                    hook_bridge: Some(bridge.clone()),
                 })
             })
             .collect();
@@ -672,6 +557,7 @@ async fn generated_native_hooks_reject_the_other_providers_compatibility_scan() 
             })
             .await
             .unwrap();
+        runtime.use_cli("/usr/bin/true".into());
         runtime.configure_agent_launches(profiles).unwrap();
         let trust = runtime.trust();
         trust
@@ -718,78 +604,6 @@ async fn generated_native_hooks_reject_the_other_providers_compatibility_scan() 
     })
     .await
     .expect("disposable native cross-provider hook probe did not finish");
-}
-
-#[tokio::test]
-#[ignore = "gap: legacy-native-missing-hook-launcher-noise"]
-async fn a_disappeared_generated_hook_launcher_exits_silently() {
-    use std::io::Write;
-
-    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
-    let root = fixture.root().canonicalize().unwrap();
-    let workspace = root.join("p");
-    let home = root.join("home");
-    fs::create_dir(&workspace).unwrap();
-    fs::create_dir(&home).unwrap();
-    let launcher = root.join("native hook launcher");
-    fs::write(&launcher, b"#!/bin/sh\nexit 0\n").unwrap();
-    fs::set_permissions(&launcher, fs::Permissions::from_mode(0o700)).unwrap();
-    let config = EngineConfig::new(&workspace, &root.join("d")).unwrap();
-    let runtime = config.start_local_terminals().await.unwrap();
-    let trust = runtime.trust();
-    trust
-        .change(TrustChange {
-            expected: trust.current().cursor,
-            trusted: true,
-        })
-        .await
-        .unwrap();
-    assert!(
-        trust
-            .configure_agent_hooks(AgentProvider::ClaudeCode, Some(launcher.clone()))
-            .await
-            .unwrap()
-    );
-    let configured: Value =
-        serde_json::from_slice(&fs::read(workspace.join(".claude/settings.local.json")).unwrap())
-            .unwrap();
-    let command = configured["hooks"]["SessionStart"][0]["hooks"][0]["command"]
-        .as_str()
-        .unwrap();
-    let invoke = || {
-        let mut child = Command::new("/bin/sh")
-            .args(["-c", command])
-            .env_clear()
-            .env("HOME", &home)
-            .env("PATH", "/usr/bin:/bin")
-            .current_dir(&workspace)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let data = serde_json::to_vec(&json!({
-            "hook_event_name": "SessionStart",
-            "cwd": workspace,
-        }))
-        .unwrap();
-        if let Err(error) = child.stdin.take().unwrap().write_all(&data) {
-            assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe);
-        }
-        child.wait_with_output().unwrap()
-    };
-    let installed = invoke();
-    assert!(
-        installed.status.success() && installed.stdout.is_empty() && installed.stderr.is_empty()
-    );
-    fs::remove_file(launcher).unwrap();
-    let removed = invoke();
-    assert!(
-        removed.status.success() && removed.stdout.is_empty() && removed.stderr.is_empty(),
-        "the generated native hook exposed a missing launcher: {}: {}",
-        removed.status,
-        String::from_utf8_lossy(&removed.stderr)
-    );
 }
 
 /// Write the computer's choice for one agent, before the runtime starts.

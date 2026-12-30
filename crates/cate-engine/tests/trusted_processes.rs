@@ -26,8 +26,6 @@ mod agent_move;
 mod agent_start;
 #[path = "trusted_processes/agent_steps.rs"]
 mod agent_steps;
-#[path = "trusted_processes/approval_input.rs"]
-mod approval_input;
 #[path = "trusted_processes/browser_ax.rs"]
 mod browser_ax;
 #[path = "trusted_processes/browser_drive.rs"]
@@ -4427,16 +4425,12 @@ fn leaving_names_the_command_it_would_end_and_then_ends_it() {
 #[ignore = "subprocess entry point for the native agent hook test"]
 fn direct_agent_hook_fixture() {
     use cate_protocol::{CallerToken, Reply, RpcErrorCode, external_api as api};
-    use std::{
-        io::Write,
-        os::unix::{fs::OpenOptionsExt, process::CommandExt},
-        process::{Command, Stdio},
-    };
+    use std::{io::Write, os::unix::fs::OpenOptionsExt};
 
     run(async {
         let socket = PathBuf::from(std::env::var_os("CATE_SOCKET").unwrap());
         let token = std::env::var("CATE_TOKEN").unwrap();
-        assert_eq!(std::env::var("CODEX_EXEC_SERVER_URL").unwrap(), "");
+        assert!(std::env::var_os("CODEX_EXEC_SERVER_URL").is_none());
         let stream = cate_transport::connect_local(&socket).await.unwrap();
         let connection = cate_transport::NegotiatedConnection::connect_caller(
             stream,
@@ -4467,44 +4461,14 @@ fn direct_agent_hook_fixture() {
         );
         for (event, marker, next) in [
             ("SessionStart", "agent-idle", "agent-start"),
-            ("UserPromptSubmit", "agent-running", "agent-finish"),
-            ("Stop", "agent-settled", "agent-close"),
+            ("TurnStart", "agent-running", "agent-finish"),
+            ("TurnEnd", "agent-settled", "agent-close"),
         ] {
             let payload = serde_json::json!({
-                "hook_event_name": event, "session_id": "fixture-session", "turn_id": "fixture-turn",
+                "hook_event_name": event, "session_id": "fixture-session", "turn_id": "fixture-turn", "prompt": "Work",
                 "transcript_path": PathBuf::from(std::env::var_os("CODEX_HOME").unwrap()).join("sessions/rollout-fixture-fixture-session.jsonl"),
             });
-            if event == "SessionStart" {
-                assert!(matches!(
-                    caller_terminal::<api::ReportAgentHook>(
-                        &mut peer,
-                        &api::AgentHookReport {
-                            provider: None,
-                            payload: payload.as_object().unwrap().clone()
-                        },
-                    )
-                    .await,
-                    Reply::Ok(_)
-                ));
-            } else {
-                let settings: serde_json::Value =
-                    serde_json::from_slice(&fs::read(".codex/hooks.json").unwrap()).unwrap();
-                let command = settings["hooks"][event].as_array().unwrap().last().unwrap()["hooks"]
-                    [0]["command"]
-                    .as_str()
-                    .unwrap();
-                let mut bridge = Command::new("/bin/sh")
-                    .args(["-c", command])
-                    .process_group(0)
-                    .stdin(Stdio::piped())
-                    .stdout(Stdio::piped())
-                    .spawn()
-                    .unwrap();
-                serde_json::to_writer(bridge.stdin.take().unwrap(), &payload).unwrap();
-                let output = bridge.wait_with_output().unwrap();
-                assert!(output.status.success());
-                assert!(output.stdout.is_empty());
-            }
+            cate_test_support::report("codex", &payload).await;
             if event == "SessionStart" {
                 fs::OpenOptions::new()
                     .write(true)
@@ -4514,9 +4478,12 @@ fn direct_agent_hook_fixture() {
                     .unwrap()
                     .write_all(token.as_bytes())
                     .unwrap();
+                let code = cate_test_support::AgentCode::from_env();
+                let reach = serde_json::json!([code.endpoint, code.terminal]);
+                fs::write("agent-hook-reach", reach.to_string()).unwrap();
             }
             fs::write(marker, b"true").unwrap();
-            if event == "Stop" {
+            if event == "TurnEnd" {
                 let mut line = String::new();
                 std::io::stdin().read_line(&mut line).unwrap();
                 assert_eq!(line.trim_end(), "edited");
@@ -4524,21 +4491,11 @@ fn direct_agent_hook_fixture() {
                 while !Path::new("agent-ack").exists() {
                     sleep(Duration::from_millis(10)).await;
                 }
-                for hook in ["UserPromptSubmit", "Stop"] {
+                for hook in ["TurnStart", "TurnEnd"] {
                     let payload = serde_json::json!({
-                        "hook_event_name": hook, "session_id": "fixture-session", "turn_id": "delivered-turn",
+                        "hook_event_name": hook, "session_id": "fixture-session", "turn_id": "delivered-turn", "prompt": "first",
                     });
-                    assert!(matches!(
-                        caller_terminal::<api::ReportAgentHook>(
-                            &mut peer,
-                            &api::AgentHookReport {
-                                provider: None,
-                                payload: payload.as_object().unwrap().clone()
-                            },
-                        )
-                        .await,
-                        Reply::Ok(_)
-                    ));
+                    cate_test_support::report("codex", &payload).await;
                 }
                 fs::write("agent-acknowledged", b"true").unwrap();
             }
@@ -4634,19 +4591,7 @@ fn owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn() {
         let mut runtime = config.start_local_terminals().await.unwrap();
         let epoch = runtime.endpoint().epoch().clone();
         let trust = runtime.trust();
-        let bridge = fixture.root().join("Cate's hook bridge");
-        symlink(
-            std::env::var_os("CATE_TEST_CLI").expect("actual CLI artifact"),
-            &bridge,
-        )
-        .unwrap();
-        assert!(matches!(
-            trust
-                .configure_agent_hooks(AgentProvider::Codex, Some(bridge.clone()))
-                .await,
-            Err(TrustedProcessError::Untrusted)
-        ));
-        assert!(!workspace.join(".codex").exists());
+        let bridge = PathBuf::from(std::env::var_os("CATE_TEST_CLI").expect("actual CLI artifact"));
         grant(&trust).await;
         runtime
             .configure_agent_launches(BTreeMap::from([(
@@ -4664,7 +4609,6 @@ fn owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn() {
                                 .to_owned(),
                         ),
                     ]),
-                    hook_bridge: Some(bridge.clone()),
                 },
             )]))
             .unwrap();
@@ -4693,7 +4637,7 @@ fn owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn() {
             terminal::AgentProviders::decode_output(value).unwrap(),
             vec![AgentProvider::Codex]
         );
-        let mut launch = terminal::AgentLaunchRequest {
+        let launch = terminal::AgentLaunchRequest {
             provider: AgentProvider::Codex,
             setup: None,
             prompt: None,
@@ -4715,23 +4659,6 @@ fn owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn() {
                 provider: AgentProvider::Pi, ..launch.clone()
             }).await, Reply::Error(error) if error.code == RpcErrorCode::Gone
         ));
-        fs::create_dir(workspace.join(".codex")).unwrap();
-        let settings = workspace.join(".codex/hooks.json");
-        fs::write(&settings, b"invalid JSON").unwrap();
-        let Reply::Ok(value) =
-            caller_terminal::<terminal::LaunchAgent>(&mut workspace_peer, &launch).await
-        else {
-            panic!("missing agent launch receipt");
-        };
-        assert!(matches!(
-            terminal::LaunchAgent::decode_output(value).unwrap().outcome,
-            terminal::LaunchOutcome::Rejected { .. }
-        ));
-        assert!(!workspace.join("agent-idle").exists());
-        assert!(!workspace.join("agent-argv").exists());
-        assert_eq!(fs::read(&settings).unwrap(), b"invalid JSON");
-        fs::remove_file(settings).unwrap();
-        launch.terminal.operation += 1;
         let started = caller_terminal::<terminal::LaunchAgent>(&mut workspace_peer, &launch).await;
         let Reply::Ok(value) = started.clone() else {
             panic!("agent launch refused")
@@ -4932,13 +4859,19 @@ fn owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn() {
             change_cli(&mut workspace_peer, &allow).await,
             Reply::Ok(_)
         ));
+        // The caller's token is not one a report is taken with.
+        let (endpoint, number): (String, String) =
+            serde_json::from_slice(&fs::read(workspace.join("agent-hook-reach")).unwrap()).unwrap();
+        let stranger = cate_test_support::AgentCode {
+            endpoint,
+            token: token.as_str().into(),
+            terminal: number,
+            pid: std::process::id(),
+        };
+        let body = serde_json::json!({"agentId": "codex", "terminalId": stranger.terminal,
+            "pid": stranger.pid, "payload": {"hook_event_name": "TurnStart", "prompt": "forged"}});
+        assert_eq!(stranger.post("/hook", &body).await.0, 401);
         let mut other_process = caller_peer(&config, token.clone(), false).await;
-        let payload = serde_json::json!({"hook_event_name":"UserPromptSubmit"});
-        assert!(matches!(
-            caller_terminal::<api::ReportAgentHook>(&mut other_process, &api::AgentHookReport { provider: None,
-                payload: payload.as_object().unwrap().clone()
-            }).await, Reply::Error(e) if e.code == RpcErrorCode::Unauthorized
-        ));
         let policy = cli_policy(&mut workspace_peer).await;
         let mut disable = policy.clone();
         disable.enabled = false;
@@ -5504,28 +5437,6 @@ async fn exercise_desktop_prompt_queue(
     .expect("desktop prompt queue fixture deadline")
 }
 
-async fn transcript_fixture_peer() -> ScreenPeer {
-    use cate_protocol::CallerToken;
-    let socket = PathBuf::from(std::env::var_os("CATE_SOCKET").unwrap());
-    let token = CallerToken::parse(std::env::var("CATE_TOKEN").unwrap()).unwrap();
-    let connection = cate_transport::NegotiatedConnection::connect_caller(
-        cate_transport::connect_local(&socket).await.unwrap(),
-        cate_protocol::VersionInfo::default(),
-        token,
-        tokio::time::Instant::now() + Duration::from_secs(3),
-    )
-    .await
-    .unwrap();
-    let (read, write) = connection.into_parts();
-    ScreenPeer {
-        read,
-        write,
-        next: 0,
-        controls: 0,
-        inbox: BTreeMap::new(),
-    }
-}
-
 async fn receive_conversation_update(
     peer: &mut ScreenPeer,
     pending: u64,
@@ -5546,27 +5457,14 @@ const CODEX_REVERTED_ROLLOUT: &str = "abcdef02-2345-4abc-89ab-0123456789ab";
 #[test]
 #[ignore = "spawned in an owned Codex PTY"]
 fn codex_title_fixture() {
-    use cate_protocol::{Reply, external_api as api};
-
     run(async {
-        let mut peer = transcript_fixture_peer().await;
         let rollout = PathBuf::from(std::env::var_os("CATE_CODEX_TITLE_ROLLOUT").unwrap());
         fs::write("codex-title-hook-waiting", b"true").unwrap();
         ready(Path::new("codex-title-open")).await;
         let payload = serde_json::json!({
             "hook_event_name":"SessionStart", "session_id":CODEX_TITLE_SESSION, "transcript_path":rollout,
         });
-        assert!(matches!(
-            caller_terminal::<api::ReportAgentHook>(
-                &mut peer,
-                &api::AgentHookReport {
-                    provider: None,
-                    payload: payload.as_object().unwrap().clone(),
-                }
-            )
-            .await,
-            Reply::Ok(_)
-        ));
+        cate_test_support::report("codex", &payload).await;
         fs::write("codex-title-ready", b"true").unwrap();
         ready(Path::new("codex-title-close")).await;
     });
@@ -5710,7 +5608,6 @@ fn codex_conversation_lineage_contract(fork: bool) {
                             std::env::current_exe().unwrap().to_str().unwrap().into(),
                         ),
                     ]),
-                    hook_bridge: None,
                 },
             )]))
             .unwrap();
@@ -5955,7 +5852,6 @@ fn codex_conversation_rollout_contract(reverted: bool) {
                             std::env::current_exe().unwrap().to_str().unwrap().into(),
                         ),
                     ]),
-                    hook_bridge: None,
                 },
             )]))
             .unwrap();
@@ -6352,10 +6248,7 @@ const CLAUDE_TRANSCRIPT_SESSION: &str = "01234567-89ab-4cde-8123-456789abcdef";
 #[test]
 #[ignore = "spawned in an owned Claude Code PTY"]
 fn claude_transcript_fixture() {
-    use cate_protocol::{Reply, external_api as api};
-
     run(async {
-        let mut peer = transcript_fixture_peer().await;
         let path = PathBuf::from(std::env::var_os("CLAUDE_CONFIG_DIR").unwrap())
             .join("projects/project")
             .join(format!("{CLAUDE_TRANSCRIPT_SESSION}.jsonl"));
@@ -6377,53 +6270,24 @@ fn claude_transcript_fixture() {
                     "clear"
                 });
             }
-            assert!(matches!(
-                caller_terminal::<api::ReportAgentHook>(
-                    &mut peer,
-                    &api::AgentHookReport {
-                        provider: None,
-                        payload: payload.as_object().unwrap().clone(),
-                    }
-                )
-                .await,
-                Reply::Ok(_)
-            ));
+            cate_test_support::report("claude-code", &payload).await;
             if kind == "SessionStart" {
                 let turn = serde_json::json!({
-                    "hook_event_name": "UserPromptSubmit",
+                    "hook_event_name": "TurnStart",
+                    "prompt": "Continue",
                     "session_id": CLAUDE_TRANSCRIPT_SESSION,
                     "transcript_path": path,
                     "cwd": std::env::current_dir().unwrap(),
                 });
-                assert!(matches!(
-                    caller_terminal::<api::ReportAgentHook>(
-                        &mut peer,
-                        &api::AgentHookReport {
-                            provider: None,
-                            payload: turn.as_object().unwrap().clone(),
-                        }
-                    )
-                    .await,
-                    Reply::Ok(_)
-                ));
+                cate_test_support::report("claude-code", &turn).await;
             } else {
-                for late_hook in ["SessionStart", "Stop"] {
+                for late_hook in ["SessionStart", "TurnEnd"] {
                     let late = serde_json::json!({
                         "hook_event_name": late_hook, "session_id": CLAUDE_TRANSCRIPT_SESSION,
                         "transcript_path": path, "cwd": std::env::current_dir().unwrap(),
                         "source": "startup",
                     });
-                    assert!(matches!(
-                        caller_terminal::<api::ReportAgentHook>(
-                            &mut peer,
-                            &api::AgentHookReport {
-                                provider: None,
-                                payload: late.as_object().unwrap().clone(),
-                            },
-                        )
-                        .await,
-                        Reply::Ok(_)
-                    ));
+                    cate_test_support::report("claude-code", &late).await;
                 }
             }
             fs::write(marker, b"true").unwrap();
@@ -6565,7 +6429,6 @@ fn claude_conversation_follows_active_branch_and_invalidates_cursors_on_clear() 
                                 .to_owned(),
                         ),
                     ]),
-                    hook_bridge: None,
                 },
             )]))
             .unwrap();
@@ -6996,10 +6859,7 @@ fn claude_conversation_follows_active_branch_and_invalidates_cursors_on_clear() 
 #[test]
 #[ignore = "spawned in an owned Pi PTY"]
 fn pi_transcript_fixture() {
-    use cate_protocol::{Reply, external_api as api};
-
     run(async {
-        let mut peer = transcript_fixture_peer().await;
         let path = PathBuf::from(std::env::var_os("PI_CODING_AGENT_DIR").unwrap())
             .join("sessions/project/date_pi-session.jsonl");
         for (kind, leaf, marker, gate) in [
@@ -7019,17 +6879,7 @@ fn pi_transcript_fixture() {
             if matches!(kind, "before_agent_start" | "agent_settled") {
                 payload["turnId"] = serde_json::json!("fixture-turn");
             }
-            assert!(matches!(
-                caller_terminal::<api::ReportAgentHook>(
-                    &mut peer,
-                    &api::AgentHookReport {
-                        provider: None,
-                        payload: payload.as_object().unwrap().clone(),
-                    }
-                )
-                .await,
-                Reply::Ok(_)
-            ));
+            cate_test_support::report("pi", &payload).await;
             fs::write(marker, b"true").unwrap();
             while !Path::new(gate).exists() {
                 sleep(Duration::from_millis(10)).await;
@@ -7153,7 +7003,6 @@ fn pi_conversation_obeys_authenticated_leaf_and_ignores_retired_turn_hooks() {
                                 .to_owned(),
                         ),
                     ]),
-                    hook_bridge: None,
                 },
             )]))
             .unwrap();
@@ -7335,61 +7184,9 @@ fn pi_conversation_obeys_authenticated_leaf_and_ignores_retired_turn_hooks() {
 }
 
 #[test]
-#[ignore = "spawned in an owned Cursor Agent PTY"]
-fn cursor_transcript_fixture() {
-    use cate_protocol::{Reply, external_api as api};
-
-    run(async {
-        let mut peer = transcript_fixture_peer().await;
-        let root = PathBuf::from(std::env::var_os("CURSOR_DATA_DIR").unwrap());
-        for (kind, directory, marker, gate) in [
-            (
-                "sessionStart",
-                "another-session",
-                "cursor-ready",
-                "cursor-start",
-            ),
-            (
-                "beforeSubmitPrompt",
-                "cursor-session",
-                "cursor-running",
-                "cursor-close",
-            ),
-        ] {
-            let path = root.join(format!(
-                "projects/project/agent-transcripts/{directory}/{directory}.jsonl"
-            ));
-            let payload = serde_json::json!({
-                "hook_event_name": kind,
-                "conversation_id": "cursor-session",
-                "transcript_path": path,
-            });
-            assert!(matches!(
-                caller_terminal::<api::ReportAgentHook>(
-                    &mut peer,
-                    &api::AgentHookReport {
-                        provider: None,
-                        payload: payload.as_object().unwrap().clone(),
-                    }
-                )
-                .await,
-                Reply::Ok(_)
-            ));
-            fs::write(marker, b"true").unwrap();
-            while !Path::new(gate).exists() {
-                sleep(Duration::from_millis(10)).await;
-            }
-        }
-    });
-}
-
-#[test]
 #[ignore = "spawned in an owned Claude Code PTY"]
 fn claude_caption_fixture() {
-    use cate_protocol::{Reply, external_api as api};
-
     run(async {
-        let mut peer = transcript_fixture_peer().await;
         let transcript = PathBuf::from(std::env::var_os("CLAUDE_CONFIG_DIR").unwrap())
             .join("projects/project")
             .join(format!("{CLAUDE_TRANSCRIPT_SESSION}.jsonl"));
@@ -7399,17 +7196,7 @@ fn claude_caption_fixture() {
             "cwd": std::env::current_dir().unwrap(),
             "transcript_path": transcript,
         });
-        assert!(matches!(
-            caller_terminal::<api::ReportAgentHook>(
-                &mut peer,
-                &api::AgentHookReport {
-                    provider: None,
-                    payload: payload.as_object().unwrap().clone()
-                }
-            )
-            .await,
-            Reply::Ok(_)
-        ));
+        cate_test_support::report("claude-code", &payload).await;
         fs::write("claude-ready", b"true").unwrap();
         ready(Path::new("claude-close")).await;
     });
@@ -7499,7 +7286,6 @@ fn verified_provider_titles_reach_panels_without_a_conversation_client() {
                             std::env::current_exe().unwrap().to_str().unwrap().into(),
                         ),
                     ]),
-                    hook_bridge: None,
                 },
             )]))
             .unwrap();
@@ -7676,7 +7462,6 @@ fn verified_provider_titles_reach_panels_without_a_conversation_client() {
 #[test]
 #[ignore = "spawned in an owned OpenCode PTY"]
 fn opencode_transcript_fixture() {
-    use cate_protocol::{Reply, external_api as api};
     use rusqlite::{Connection, params};
     use serde_json::json;
 
@@ -7781,24 +7566,13 @@ fn opencode_transcript_fixture() {
         }
         tx.commit().unwrap();
 
-        let mut peer = transcript_fixture_peer().await;
         for (session, marker, gate) in [
             ("ses_foreign", "opencode-foreign", "opencode-open"),
             ("ses_legacy", "opencode-legacy", "opencode-title"),
             ("ses_projected", "opencode-projected", "opencode-close"),
         ] {
             let payload = json!({"type":"session.created","sessionID":session,"cwd":"/spoofed"});
-            assert!(matches!(
-                caller_terminal::<api::ReportAgentHook>(
-                    &mut peer,
-                    &api::AgentHookReport {
-                        provider: None,
-                        payload: payload.as_object().unwrap().clone()
-                    }
-                )
-                .await,
-                Reply::Ok(_)
-            ));
+            cate_test_support::report("opencode", &payload).await;
             if session == "ses_projected" {
                 db.execute("ALTER TABLE session DROP COLUMN title", [])
                     .unwrap();
@@ -7862,7 +7636,6 @@ fn opencode_conversation_reads_both_layouts_and_live_wal_updates() {
                                 .to_owned(),
                         ),
                     ]),
-                    hook_bridge: None,
                 },
             )]))
             .unwrap();
@@ -8207,39 +7980,10 @@ fn opencode_conversation_reads_both_layouts_and_live_wal_updates() {
 #[test]
 #[ignore = "spawned in an owned agent PTY"]
 fn opencode_interrupt_fixture() {
-    use cate_protocol::{CallerToken, Reply, external_api as api};
-    use std::{
-        io::{Read, Write},
-        os::unix::fs::OpenOptionsExt,
-    };
+    use std::{io::Write, os::unix::fs::OpenOptionsExt};
 
     run(async {
-        let mut terminal = rustix::termios::tcgetattr(std::io::stdin()).unwrap();
-        terminal.make_raw();
-        rustix::termios::tcsetattr(
-            std::io::stdin(),
-            rustix::termios::OptionalActions::Now,
-            &terminal,
-        )
-        .unwrap();
-        let socket = PathBuf::from(std::env::var_os("CATE_SOCKET").unwrap());
         let token = std::env::var("CATE_TOKEN").unwrap();
-        let connection = cate_transport::NegotiatedConnection::connect_caller(
-            cate_transport::connect_local(&socket).await.unwrap(),
-            cate_protocol::VersionInfo::default(),
-            CallerToken::parse(token.clone()).unwrap(),
-            tokio::time::Instant::now() + Duration::from_secs(3),
-        )
-        .await
-        .unwrap();
-        let (read, write) = connection.into_parts();
-        let mut peer = ScreenPeer {
-            read,
-            write,
-            next: 0,
-            controls: 0,
-            inbox: BTreeMap::new(),
-        };
         let reports = [
             serde_json::json!({"type": "session.created", "sessionID": "fixture"}),
             serde_json::json!({"type": "session.status", "sessionID": "fixture", "status": {"type": "busy"}}),
@@ -8250,17 +7994,7 @@ fn opencode_interrupt_fixture() {
             ("interrupt-running", "interrupt-ack"),
             ("interrupt-settled", "interrupt-close"),
         ]) {
-            assert!(matches!(
-                caller_terminal::<api::ReportAgentHook>(
-                    &mut peer,
-                    &api::AgentHookReport {
-                        provider: None,
-                        payload: report.as_object().unwrap().clone(),
-                    }
-                )
-                .await,
-                Reply::Ok(_)
-            ));
+            cate_test_support::report("opencode", &report).await;
             if marker == "interrupt-idle" {
                 fs::OpenOptions::new()
                     .write(true)
@@ -8273,13 +8007,11 @@ fn opencode_interrupt_fixture() {
             }
             fs::write(marker, b"true").unwrap();
             if marker == "interrupt-running" {
-                let mut key = [0];
-                std::io::stdin().read_exact(&mut key).unwrap();
-                assert_eq!(key, [0x1b]);
-                let first = std::time::Instant::now();
-                std::io::stdin().read_exact(&mut key).unwrap();
-                assert_eq!(key, [0x1b]);
-                assert!(first.elapsed() >= Duration::from_millis(350));
+                let command = cate_test_support::AgentCode::from_env()
+                    .command("opencode", None)
+                    .await;
+                assert_eq!(command["kind"], "interrupt", "{command}");
+                assert_eq!(command["sessionId"], "fixture", "{command}");
                 fs::write("interrupt-delivered", b"true").unwrap();
             }
             while !Path::new(next).exists() {
@@ -8290,7 +8022,7 @@ fn opencode_interrupt_fixture() {
 }
 
 #[test]
-fn agent_interrupt_uses_provider_keys_and_waits_for_authenticated_settlement() {
+fn agent_interrupt_is_handed_to_opencode_and_waits_for_its_settlement() {
     use cate_engine::AgentLaunchProfile;
     use cate_model::{AgentProvider, AgentStatus};
     use cate_protocol::{
@@ -8321,7 +8053,6 @@ fn agent_interrupt_uses_provider_keys_and_waits_for_authenticated_settlement() {
                             .unwrap()
                             .to_owned(),
                     )]),
-                    hook_bridge: None,
                 },
             )]))
             .unwrap();
@@ -8461,17 +8192,11 @@ fn saved_agent_hook_policy_survives_restart_and_controls_launch() {
     run(async {
         let (fixture, config) = config();
         let executable = fixture.root().join("codex");
-        fs::write(&executable, b"#!/bin/sh\ntest -z \"${CATE_AGENT_PROVIDER+x}\" || exit 1\ntest -z \"${CODEX_EXEC_SERVER_URL+x}\" || exit 2\nprintf true > unhooked\nexec /bin/sleep 5\n").unwrap();
+        fs::write(&executable, b"#!/bin/sh\ncase \"$PATH\" in *cate-hook-codex*) exit 1 ;; esac\ntest -z \"${CODEX_EXEC_SERVER_URL+x}\" || exit 2\nprintf true > unhooked\nexec /bin/sleep 5\n").unwrap();
         fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
         let runtime = config.start_local_terminals().await.unwrap();
         let trust = runtime.trust();
         grant(&trust).await;
-        assert!(
-            trust
-                .configure_agent_hooks(AgentProvider::Codex, Some(fixture.root().join("cate")),)
-                .await
-                .unwrap()
-        );
         drop(trust);
         let (stop, stopped) = tokio::sync::oneshot::channel();
         let serving = tokio::spawn(runtime.serve(async {
@@ -8507,6 +8232,7 @@ fn saved_agent_hook_policy_survives_restart_and_controls_launch() {
         serving.await.unwrap().unwrap();
 
         let runtime = config.start_local_terminals().await.unwrap();
+        runtime.use_cli("/usr/bin/true".into());
         let epoch = runtime.endpoint().epoch().clone();
         let sessions = runtime.terminal_sessions().unwrap();
         let (stop, stopped) = tokio::sync::oneshot::channel();
@@ -8532,9 +8258,8 @@ fn saved_agent_hook_policy_survives_restart_and_controls_launch() {
                 AgentLaunch {
                     provider: AgentProvider::Codex,
                     executable,
-                    environment: BTreeMap::from([("CATE_AGENT_PROVIDER".into(), "codex".into())]),
+                    environment: BTreeMap::new(),
                     prompt: None,
-                    hook_bridge: Some(fixture.root().join("cate")),
                 },
                 pty_size(),
                 terminal_options(),
@@ -8545,10 +8270,7 @@ fn saved_agent_hook_policy_survives_restart_and_controls_launch() {
         timeout(Duration::from_secs(3), ready(&workspace.join("unhooked")))
             .await
             .unwrap();
-        let settings: serde_json::Value =
-            serde_json::from_slice(&fs::read(workspace.join(".codex/hooks.json")).unwrap())
-                .unwrap();
-        assert_eq!(settings["hooks"], serde_json::json!({}));
+        assert!(!workspace.join(".codex").exists());
         drop(peer);
         stop.send(()).unwrap();
         serving.await.unwrap().unwrap();

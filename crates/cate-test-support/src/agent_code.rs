@@ -9,12 +9,26 @@ use tokio::{
 };
 
 /// For a fixture written as a shell script: `cate_hook <provider>` posts the
-/// payload on its input.
+/// payload on its input, `cate_commands <provider> <file>` appends every
+/// command Cate hands the agent to that file, one a line, until Cate is gone.
 pub const HOOK_FUNCTION: &str = r#"cate_hook() {
   { printf '{"agentId":"%s","terminalId":"%s","pid":%s,"payload":' "$1" "$CATE_TERMINAL_ID" "$$"; /bin/cat; printf '}'; } |
     /usr/bin/curl -sS --fail --noproxy '*' -o /dev/null -H "authorization: Bearer $CATE_HOOK_TOKEN" --data-binary @- "$CATE_HOOK_ENDPOINT/hook"
 }
+cate_commands() {
+  while :; do
+    cate_command=$(printf '{"agentId":"%s","terminalId":"%s","pid":%s}' "$1" "$CATE_TERMINAL_ID" "$$" |
+      /usr/bin/curl -sS --fail --noproxy '*' -H "authorization: Bearer $CATE_HOOK_TOKEN" --data-binary @- "$CATE_HOOK_ENDPOINT/commands") || return 0
+    if [ -n "$cate_command" ]; then printf '%s\n' "$cate_command" >> "$2"; fi
+  done
+}
 "#;
+
+/// `script` with [`HOOK_FUNCTION`] below its first line.
+pub fn hook_script(script: &str) -> String {
+    let (first, rest) = script.split_once('\n').expect("a script with a shebang");
+    format!("{first}\n{HOOK_FUNCTION}{rest}")
+}
 
 /// The reach of one terminal to Cate.
 #[derive(Debug, Clone)]
@@ -68,7 +82,10 @@ impl AgentCode {
         stream.read_to_end(&mut reply).await.expect("a reply");
         let reply = String::from_utf8(reply).expect("a text reply");
         let (head, text) = reply.split_once("\r\n\r\n").expect("an HTTP reply");
-        let status = head.split(' ').nth(1).and_then(|status| status.parse().ok());
+        let status = head
+            .split(' ')
+            .nth(1)
+            .and_then(|status| status.parse().ok());
         (status.expect("a status"), text.to_owned())
     }
 

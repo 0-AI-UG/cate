@@ -39,7 +39,6 @@ printf '%s\n' "$(pwd -P)" "$prompt" > agent-receipt-tmp
                 cate_engine::AgentLaunchProfile {
                     executable,
                     environment: BTreeMap::new(),
-                    hook_bridge: Some(std::env::var_os("CATE_TEST_CLI").unwrap().into()),
                 },
             )]))
             .unwrap();

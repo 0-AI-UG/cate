@@ -3,8 +3,8 @@ use cate_protocol::agent_rpc::RecordedEdit;
 use cate_test_support::TestRun;
 use tokio::{sync::oneshot, task::JoinHandle};
 
-pub(super) async fn record_patch(peer: &mut ScreenPeer, cwd: &Path, source: &str, token: &str) {
-    edit(peer, cwd, "tracked-edit", || {
+pub(super) async fn record_patch(cwd: &Path, source: &str, token: &str) {
+    edit(cwd, "tracked-edit", || {
         if source == "patch-history" {
             let file = cwd.join("file.txt");
             assert_eq!(fs::read(&file).unwrap(), b"before\n");

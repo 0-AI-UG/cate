@@ -12,16 +12,17 @@ const LEAF: &str = "last-entry";
 /// its turn, `end.json`. `typed` gets every byte a resumed agent receives.
 const AGENT: &str = r#"#!/bin/sh
 set -eu
-# The runtime asks Codex about its hooks this way.
+# Cate's launcher of Pi adds its extension first.
+if [ "${1-}" = --extension ]; then shift 2; fi
+# The runtime reads Codex's limits this way.
 if [ "${1-}" = app-server ]; then exit 0; fi
 cd "$PWD"
 { pwd -P; for arg in "$@"; do printf '%s\n' "$arg"; done; echo --; } >> "$CATE_FIXTURE/starts"
 report() {
     if [ -f "$CATE_FIXTURE/$1.json" ]; then
-        "$CATE_FIXTURE_CLI" agent-hook < "$CATE_FIXTURE/$1.json"
+        cate_hook "$CATE_FIXTURE_PROVIDER" < "$CATE_FIXTURE/$1.json"
     fi
 }
-export CATE_HOOK_PROVIDER="${CATE_AGENT_PROVIDER:-$CATE_FIXTURE_PROVIDER}"
 if [ $# = 0 ]; then
     report start
     while [ -f "$CATE_FIXTURE/hold" ]; do /bin/sleep 0.05; done
@@ -150,10 +151,10 @@ fn store(provider: AgentProvider, root: &Path, workspace: &Path) -> (PathBuf, [S
 fn hooks(provider: AgentProvider, workspace: &Path, file: &Path) -> [serde_json::Value; 3] {
     let session = session_id(provider);
     match provider {
-        AgentProvider::ClaudeCode => ["SessionStart", "UserPromptSubmit", "Stop"].map(|kind| {
+        AgentProvider::ClaudeCode => ["SessionStart", "TurnStart", "TurnEnd"].map(|kind| {
             serde_json::json!({
                 "hook_event_name": kind, "session_id": session,
-                "cwd": workspace, "transcript_path": file
+                "cwd": workspace, "transcript_path": file, "prompt": "Keep the first prompt."
             })
         }),
         AgentProvider::Pi => {
@@ -178,10 +179,11 @@ fn hooks(provider: AgentProvider, workspace: &Path, file: &Path) -> [serde_json:
             };
             [created, status("busy".into()), status("idle".into())]
         }
-        AgentProvider::Codex => ["SessionStart", "UserPromptSubmit", "Stop"].map(|kind| {
+        AgentProvider::Codex => ["SessionStart", "TurnStart", "TurnEnd"].map(|kind| {
             serde_json::json!({
                 "hook_event_name": kind, "source": "startup", "session_id": session,
-                "turn_id": "fixture-turn", "cwd": workspace, "transcript_path": file
+                "turn_id": "fixture-turn", "cwd": workspace, "transcript_path": file,
+                "prompt": "Keep the first prompt."
             })
         }),
     }
@@ -222,7 +224,6 @@ fn prepare(
     let folder = typed.map_or_else(|| workspace.clone(), |below| workspace.join(below));
     fs::create_dir_all(&folder).unwrap();
     let (file, resume) = store(provider, &root, &folder);
-    let cli = std::env::var("CATE_TEST_CLI").expect("injected CLI artifact");
     for (name, hook) in ["start", "turn", "end"]
         .into_iter()
         .zip(hooks(provider, &folder, &file))
@@ -232,7 +233,7 @@ fn prepare(
         }
     }
     let executable = root.join(provider.definition().executable);
-    fs::write(&executable, AGENT).unwrap();
+    fs::write(&executable, cate_test_support::hook_script(AGENT)).unwrap();
     fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
     assert!(
         Command::new("/bin/sh")
@@ -244,11 +245,9 @@ fn prepare(
     );
     let profile = AgentLaunchProfile {
         executable,
-        hook_bridge: Some(PathBuf::from(&cli)),
         environment: BTreeMap::from([
             ("HOME".into(), root.to_str().unwrap().into()),
             ("CATE_FIXTURE".into(), root.to_str().unwrap().into()),
-            ("CATE_FIXTURE_CLI".into(), cli),
             ("CATE_FIXTURE_PROVIDER".into(), provider.as_str().to_owned()),
         ]),
     };
@@ -336,6 +335,7 @@ async fn undo_twice(provider: AgentProvider, closed: Closed, typed: Option<&str>
         .start_local_terminals_with_shell(shell)
         .await
         .unwrap();
+    runtime.use_cli("/usr/bin/true".into());
     runtime
         .configure_agent_launches(BTreeMap::from([(provider, prepared.profile.clone())]))
         .unwrap();
@@ -542,6 +542,7 @@ async fn first_hook(provider: AgentProvider) {
         .start_local_terminals_with_shell(shell(&prepared))
         .await
         .unwrap();
+    runtime.use_cli("/usr/bin/true".into());
     runtime
         .configure_agent_launches(BTreeMap::from([(provider, prepared.profile.clone())]))
         .unwrap();
@@ -624,6 +625,7 @@ async fn restart(provider: AgentProvider, stopped: Closed, typed: Option<&str>) 
             .start_local_terminals_with_shell(shell(&prepared))
             .await
             .unwrap();
+        runtime.use_cli("/usr/bin/true".into());
         runtime
             .configure_agent_launches(BTreeMap::from([(provider, prepared.profile.clone())]))
             .unwrap();
@@ -713,6 +715,7 @@ async fn an_agent_the_person_stopped_has_no_session_to_continue() {
         let prepared = prepare(&fixture, provider, Closed::Idle, None);
         let config = EngineConfig::new(&prepared.workspace, &prepared.root.join("d")).unwrap();
         let mut runtime = config.start_local_terminals().await.unwrap();
+        runtime.use_cli("/usr/bin/true".into());
         runtime
             .configure_agent_launches(BTreeMap::from([(provider, prepared.profile)]))
             .unwrap();

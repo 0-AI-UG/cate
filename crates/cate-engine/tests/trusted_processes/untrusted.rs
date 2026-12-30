@@ -38,6 +38,9 @@ async fn raw(peer: &mut ScreenPeer, method: &str) -> Reply {
     peer.receive(peer.next).await
 }
 
+use std::time::Duration;
+use tokio::time::timeout;
+
 fn refused(reply: &Reply) -> bool {
     matches!(reply, Reply::Error(error) if error.code == RpcErrorCode::Unauthorized)
 }
@@ -93,7 +96,7 @@ fn until_it_is_trusted_every_call_that_would_run_a_process_is_refused_and_none_r
             .start_local_terminals_with_shell(shell)
             .await
             .unwrap();
-        runtime.enable_agent_discovery(None).unwrap();
+        runtime.enable_agent_discovery().unwrap();
         let epoch = runtime.endpoint().epoch().clone();
         let (shutdown, stopped) = tokio::sync::oneshot::channel();
         let serving = tokio::spawn(runtime.serve(async {
@@ -110,7 +113,6 @@ fn until_it_is_trusted_every_call_that_would_run_a_process_is_refused_and_none_r
             }
         }
         assert!(ran.is_empty(), "not refused: {ran:?}");
-        assert!(refused(&peer.call::<terminal::AgentApprovals>(&()).await));
         let skill = cate_model::skills::SkillToInstall {
             id: "s".into(),
             name: "s".into(),
@@ -164,8 +166,21 @@ fn until_it_is_trusted_every_call_that_would_run_a_process_is_refused_and_none_r
 
         // The same stand-ins run once a person trusts the workspace.
         set_trust(&mut peer, true).await;
-        let _ = peer.call::<terminal::AgentApprovals>(&()).await;
-        assert!(log.exists(), "no stand-in ran after trust");
+        let request = terminal::AgentLaunchRequest {
+            provider: AgentProvider::Codex,
+            setup: None,
+            prompt: None,
+            terminal: shell_launch(agent.id.clone(), 2),
+        };
+        let reply = caller_terminal::<terminal::LaunchAgent>(&mut peer, &request).await;
+        assert!(matches!(reply, Reply::Ok(_)), "{reply:?}");
+        timeout(Duration::from_secs(5), async {
+            while !log.exists() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("no stand-in ran after trust");
         drop(peer);
         shutdown.send(()).unwrap();
         serving.await.unwrap().unwrap();

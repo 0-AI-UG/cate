@@ -34,25 +34,21 @@ async fn claude_hook_fixture() {
     }
     timeout(Duration::from_secs(12), async {
         let home = std::path::PathBuf::from(std::env::var_os("CLAUDE_CONFIG_DIR").unwrap());
-        let (mut read, mut write) = hook_peer().await;
-        for (request, (gate, ack, event, turn)) in [
+        for (gate, ack, event, turn) in [
             (
                 "begin-first-turn",
                 "first-turn-replied",
-                "UserPromptSubmit",
+                "TurnStart",
                 "first",
             ),
             (
                 "begin-second-turn",
                 "second-turn-replied",
-                "UserPromptSubmit",
+                "TurnStart",
                 "second",
             ),
-            ("end-second-turn", "stop-replied", "Stop", "second"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
+            ("end-second-turn", "stop-replied", "TurnEnd", "second"),
+        ] {
             wait_for_file(Path::new(gate)).await;
             let payload = serde_json::json!({
                 "hook_event_name": event,
@@ -60,19 +56,11 @@ async fn claude_hook_fixture() {
                 "turn_id": turn,
                 "cwd": std::env::current_dir().unwrap(),
                 "transcript_path": transcript(&home),
+                "prompt": "Fixture prompt",
             });
-            call::<api::ReportAgentHook>(
-                &mut read,
-                &mut write,
-                request as u64 + 1,
-                &api::AgentHookReport {
-                    provider: None,
-                    payload: payload.as_object().unwrap().clone(),
-                },
-            )
-            .await;
+            report("claude-code", &payload).await;
             fs::write(ack, b"").unwrap();
-            if event == "UserPromptSubmit" && turn == "first" {
+            if event == "TurnStart" && turn == "first" {
                 let mut key = [0];
                 std::io::stdin().read_exact(&mut key).unwrap();
                 assert_eq!(key, [3]);
@@ -133,7 +121,6 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact claude_interr
                             std::env::current_exe().unwrap().to_str().unwrap().into(),
                         ),
                     ]),
-                    hook_bridge: None,
                 },
             )]))
             .unwrap();

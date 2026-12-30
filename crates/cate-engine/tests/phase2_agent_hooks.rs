@@ -63,7 +63,8 @@ use cate_protocol::{
     terminal_screen::Size,
     trust_rpc::TrustChange,
 };
-use cate_test_support::{TestRun, commit_all};
+use cate_test_support::{AgentCode, TestRun, commit_all, report};
+
 use cate_transport::{Frame, FrameReader, FrameWriter, NegotiatedConnection, connect_local};
 use std::{collections::BTreeMap, fs, os::unix::fs::PermissionsExt, path::Path, time::Duration};
 use tokio::{
@@ -202,6 +203,11 @@ fn hook_fixture_child_requested() -> bool {
 fn script(path: &Path, body: &str) {
     fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
     fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+/// A shell script that reports with `cate_hook`.
+fn script_with_hook(path: &Path, body: &str) {
+    script(path, &format!("{}{body}", cate_test_support::HOOK_FUNCTION));
 }
 
 fn shell(home: std::path::PathBuf) -> TerminalShellProfile {
@@ -348,69 +354,36 @@ async fn launch_terminal(
 }
 
 struct HookLaunch {
-    hook_file: Option<String>,
-    provider: String,
+    /// Whether Cate's code for the provider is first on its PATH.
+    reached: bool,
     executor_url: String,
 }
 
-enum HookWorkspace {
-    Project,
-    ProjectWithProviderFolder,
-    ProjectInHome,
-    TerminalHome,
-}
-
 async fn launch_codex(mode: AgentHookMode, user_url: Option<&str>) -> HookLaunch {
-    launch_hook_fixture(AgentProvider::Codex, HookWorkspace::Project, mode, user_url).await
-}
-
-async fn launch_hook_fixture(
-    provider: AgentProvider,
-    location: HookWorkspace,
-    mode: AgentHookMode,
-    user_url: Option<&str>,
-) -> HookLaunch {
     timeout(Duration::from_secs(20), async {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
         let home = fixture.root().join("home");
-        let workspace = match location {
-            HookWorkspace::Project | HookWorkspace::ProjectWithProviderFolder => {
-                fixture.root().join("p")
-            }
-            HookWorkspace::ProjectInHome => home.join("code/project"),
-            HookWorkspace::TerminalHome => home.clone(),
-        };
+        let workspace = fixture.root().join("p");
         fs::create_dir(&home).unwrap();
-        fs::create_dir_all(&workspace).unwrap();
-        let hook_path = workspace.join(match provider {
-            AgentProvider::Codex => ".codex/hooks.json",
-            AgentProvider::OpenCode => ".opencode/plugin/cate-hook.js",
-            _ => unreachable!("this fixture launches Codex and OpenCode"),
-        });
-        let custom_plugin = hook_path.with_file_name("user.js");
-        if matches!(location, HookWorkspace::ProjectWithProviderFolder) {
-            fs::create_dir_all(hook_path.parent().unwrap()).unwrap();
-            fs::write(&custom_plugin, b"// user plugin\n").unwrap();
-        }
+        fs::create_dir(&workspace).unwrap();
+        let provider = AgentProvider::Codex;
         let agent = fixture.root().join(provider.definition().executable);
-        let bridge = fixture.root().join("fixture cate");
         script(
             &agent,
             r#"
-printf '%s' "${CATE_AGENT_PROVIDER-unset}" > current-provider
+printf '%s' "$PATH" > agent-path
 printf '%s' "${CODEX_EXEC_SERVER_URL-unset}" > executor-url
 touch ready
 exec /bin/cat
 "#,
         );
-        script(&bridge, "exit 0");
         let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
         choose_before_start(&config, provider, mode);
-        let shell = shell(home);
         let mut runtime = config
-            .start_local_terminals_with_shell(shell)
+            .start_local_terminals_with_shell(shell(home))
             .await
             .unwrap();
+        runtime.use_cli("/usr/bin/true".into());
         runtime
             .configure_agent_launches(BTreeMap::from([(
                 provider,
@@ -419,7 +392,6 @@ exec /bin/cat
                     environment: user_url
                         .map(|url| [("CODEX_EXEC_SERVER_URL".into(), url.into())].into())
                         .unwrap_or_default(),
-                    hook_bridge: Some(bridge),
                 },
             )]))
             .unwrap();
@@ -431,7 +403,6 @@ exec /bin/cat
             })
             .await
             .unwrap();
-        assert!(!hook_path.exists());
 
         let doc = runtime.document_handle();
         let panel_id = PanelId::new("hook-mode-panel").unwrap();
@@ -443,21 +414,16 @@ exec /bin/cat
         }));
         let (mut read, mut write) = owner_peer(&config).await;
         launch_terminal(&mut read, &mut write, 1, &panel_id, provider).await;
-        while !workspace.join("ready").is_file() {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        wait_for_file(&workspace.join("ready")).await;
+        let path = fs::read_to_string(workspace.join("agent-path")).unwrap();
         let observation = HookLaunch {
-            hook_file: match fs::read_to_string(hook_path) {
-                Ok(content) => Some(content),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-                Err(error) => panic!("read installed workspace hook file: {error}"),
-            },
-            provider: fs::read_to_string(workspace.join("current-provider")).unwrap(),
+            reached: path.contains("/agents/hooks/cate-hook-codex:"),
             executor_url: fs::read_to_string(workspace.join("executor-url")).unwrap(),
         };
-        if matches!(location, HookWorkspace::ProjectWithProviderFolder) {
-            assert_eq!(fs::read(custom_plugin).unwrap(), b"// user plugin\n");
-        }
+        assert!(
+            !workspace.join(".codex").exists(),
+            "a launch wrote into the project"
+        );
         drop((read, write));
         shutdown.send(()).unwrap();
         serving.await.unwrap().unwrap();
@@ -468,23 +434,10 @@ exec /bin/cat
 }
 
 #[tokio::test]
-async fn an_agent_that_is_on_installs_hooks_before_launch_in_a_fresh_workspace() {
+async fn an_agent_that_is_on_is_launched_with_cates_code_and_its_project_is_left_alone() {
     let launched = launch_codex(AgentHookMode::On, None).await;
-    assert_eq!(launched.provider, "codex");
-    assert_eq!(launched.executor_url, "");
-    let hooks = launched.hook_file.unwrap();
-    assert!(hooks.contains("SessionStart"));
-    assert!(hooks.contains("fixture cate"));
-}
-
-#[tokio::test]
-#[ignore = "gap: legacy-auto-hooks-without-folder"]
-async fn an_agent_that_is_on_skips_hooks_when_its_config_folder_is_absent() {
-    let launched = launch_codex(AgentHookMode::On, None).await;
-    assert!(
-        launched.hook_file.is_none(),
-        "An agent that is on may launch Codex without installing hooks into an unused workspace"
-    );
+    assert!(launched.reached);
+    assert_eq!(launched.executor_url, "unset");
 }
 
 #[tokio::test]
@@ -492,14 +445,11 @@ async fn launch_modes_do_not_replace_the_users_explicit_codex_executor_url() {
     let url = "ws://executor.invalid/test-fixture";
     let no_override = launch_codex(AgentHookMode::Off, None).await;
     assert_eq!(no_override.executor_url, "unset");
-    assert!(no_override.hook_file.is_none());
+    assert!(!no_override.reached);
     for mode in [AgentHookMode::On, AgentHookMode::Off] {
         let launched = launch_codex(mode, Some(url)).await;
         assert_eq!(launched.executor_url, url);
-        if mode == AgentHookMode::Off {
-            assert!(launched.hook_file.is_none());
-            assert_eq!(launched.provider, "unset");
-        }
+        assert_eq!(launched.reached, mode == AgentHookMode::On);
     }
 }
 
@@ -517,7 +467,8 @@ fn rollout(home: &Path, session: &str) -> std::path::PathBuf {
         .join(format!("rollout-fixture-{session}.jsonl"))
 }
 
-async fn hook_peer() -> (
+/// A connection as a caller of this terminal, for a fixture inside it.
+async fn caller_peer() -> (
     FrameReader<ReadHalf<UnixStream>>,
     FrameWriter<WriteHalf<UnixStream>>,
 ) {
@@ -534,49 +485,12 @@ async fn hook_peer() -> (
     connection.into_parts()
 }
 
-fn codex_hook_report(home: &Path, session: &str, event: &str) -> api::AgentHookReport {
-    let payload = serde_json::json!({
+fn codex_hook_report(home: &Path, session: &str, event: &str) -> serde_json::Value {
+    serde_json::json!({
         "hook_event_name": event,
         "session_id": session,
         "transcript_path": rollout(home, session),
-    });
-    api::AgentHookReport {
-        provider: None,
-        payload: payload.as_object().unwrap().clone(),
-    }
-}
-
-async fn assert_hook_is_refused(
-    connection: NegotiatedConnection<UnixStream>,
-    request: &api::AgentHookReport,
-) {
-    let (mut read, mut write) = connection.into_parts();
-    write
-        .enqueue(&Frame::Control(
-            api::ReportAgentHook::request(1, request).unwrap(),
-        ))
-        .unwrap();
-    if let Err(error) = write.flush().await {
-        assert!(matches!(
-            error.kind(),
-            std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionReset
-        ));
-        return;
-    }
-    match read.next_frame().await {
-        Ok(None) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::ConnectionReset => {}
-        Ok(Some(Frame::Control(Message::Response {
-            id: 1,
-            reply: Reply::Error(error),
-        }))) => {
-            assert!(matches!(
-                error.code,
-                RpcErrorCode::Unauthorized | RpcErrorCode::MethodNotFound
-            ));
-        }
-        other => panic!("a request without an admitted hook caller was not refused: {other:?}"),
-    }
+    })
 }
 
 #[tokio::test]
@@ -592,27 +506,15 @@ async fn codex_deferred_hook_fixture() {
         } else {
             RETIRED_TITLE_SESSION
         };
-        let (mut read, mut write) = hook_peer().await;
-        let mut request_id = 1;
         if session == RETIRED_TITLE_SESSION {
-            call::<api::ReportAgentHook>(
-                &mut read,
-                &mut write,
-                request_id,
-                &codex_hook_report(&home, session, "PreCompact"),
-            )
-            .await;
+            report("codex", &codex_hook_report(&home, session, "PreCompact")).await;
+            let code = AgentCode::from_env();
+            let reach = serde_json::json!([code.endpoint, code.terminal]);
+            fs::write("hook-reach", reach.to_string()).unwrap();
             fs::write("unsupported-hook-acknowledged", b"").unwrap();
             wait_for_file(Path::new("admit-session-start")).await;
-            request_id += 1;
         }
-        call::<api::ReportAgentHook>(
-            &mut read,
-            &mut write,
-            request_id,
-            &codex_hook_report(&home, session, "SessionStart"),
-        )
-        .await;
+        report("codex", &codex_hook_report(&home, session, "SessionStart")).await;
         fs::write(format!("ack-{session}"), b"").unwrap();
         wait_for_file(Path::new(&format!("exit-{session}"))).await;
     })
@@ -655,6 +557,7 @@ async fn acknowledged_codex_hooks_publish_later_titles_only_for_live_terminals()
 
         let config = EngineConfig::new(&workspace, &root.join("d")).unwrap();
         let mut runtime = config.start_local_terminals_with_shell(shell(home)).await.unwrap();
+        runtime.use_cli("/usr/bin/true".into());
         runtime
             .configure_agent_launches(BTreeMap::from([(
                 AgentProvider::Codex,
@@ -667,7 +570,6 @@ async fn acknowledged_codex_hooks_publish_later_titles_only_for_live_terminals()
                             std::env::current_exe().unwrap().to_str().unwrap().into(),
                         ),
                     ]),
-                    hook_bridge: None,
                 },
             )]))
             .unwrap();
@@ -692,25 +594,21 @@ async fn acknowledged_codex_hooks_publish_later_titles_only_for_live_terminals()
 
         let launched = launch_terminal(&mut read, &mut write, 1, &retired, AgentProvider::Codex).await;
         wait_for_file(&workspace.join("unsupported-hook-acknowledged")).await;
+        // A report without the terminal's token is refused.
+        let (endpoint, terminal): (String, String) =
+            serde_json::from_slice(&fs::read(workspace.join("hook-reach")).unwrap()).unwrap();
         let hook = codex_hook_report(&codex_home, RETIRED_TITLE_SESSION, "SessionStart");
-        let socket = config.runtime.socket();
-        let without_token = NegotiatedConnection::connect(
-            connect_local(&socket).await.unwrap(),
-            VersionInfo::default(),
-            Instant::now() + Duration::from_secs(5),
-        )
-        .await
-        .unwrap();
-        assert_hook_is_refused(without_token, &hook).await;
-        let unknown_token = NegotiatedConnection::connect_caller(
-            connect_local(&socket).await.unwrap(),
-            VersionInfo::default(),
-            CallerToken::new(&"0".repeat(32), [0; 32]).unwrap(),
-            Instant::now() + Duration::from_secs(5),
-        )
-        .await
-        .unwrap();
-        assert_hook_is_refused(unknown_token, &hook).await;
+        for token in [String::new(), "0".repeat(64)] {
+            let stranger = AgentCode {
+                endpoint: endpoint.clone(),
+                token,
+                terminal: terminal.clone(),
+                pid: std::process::id(),
+            };
+            let body = serde_json::json!({"agentId": "codex", "terminalId": terminal,
+                "pid": stranger.pid, "payload": hook});
+            assert_eq!(stranger.post("/hook", &body).await.0, 401);
+        }
         let mut conversation = cate_client::AgentConversationFeed::new(launched.clone());
         let reply = call::<agent::PollConversation>(&mut read, &mut write, 3, &conversation.request()).await;
         conversation.apply(reply).unwrap();
@@ -781,7 +679,7 @@ async fn codex_shell_continuation(user_url: Option<&str>) {
         script(
             &agent,
             r#"
-printf '%s\n%s\n' "${CATE_AGENT_PROVIDER-unset}" "${CODEX_EXEC_SERVER_URL-unset}" > agent-env
+printf '%s\n%s\n' "${CATE_TERMINAL_ID-unset}" "${CODEX_EXEC_SERVER_URL-unset}" > agent-env
 "#,
         );
         let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
@@ -791,7 +689,7 @@ printf '%s\n%s\n' "${CATE_AGENT_PROVIDER-unset}" "${CODEX_EXEC_SERVER_URL-unset}
             args: vec![
                 "-c".into(),
                 r#"
-printf '%s\n%s\n%s\n%s\n' "${CATE_AGENT_PROVIDER-unset}" "${CODEX_EXEC_SERVER_URL-unset}" "$PATH" "$HOME" > shell-env
+printf '%s\n%s\n%s\n%s\n' "${CATE_TERMINAL_ID-unset}" "${CODEX_EXEC_SERVER_URL-unset}" "$PATH" "$HOME" > shell-env
 touch shell-ready
 exec /bin/cat
 "#
@@ -812,7 +710,6 @@ exec /bin/cat
                 AgentLaunchProfile {
                     executable: agent,
                     environment,
-                    hook_bridge: None,
                 },
             )]))
             .unwrap();
@@ -853,7 +750,8 @@ exec /bin/cat
             sleep(Duration::from_millis(150)).await;
         }
         let agent_env = fs::read_to_string(workspace.join("agent-env")).unwrap();
-        assert_eq!(agent_env, format!("codex\n{}\n", user_url.unwrap_or("")));
+        let (agent_terminal, agent_url) = agent_env.split_once('\n').unwrap();
+        assert_eq!(agent_url, format!("{}\n", user_url.unwrap_or("unset")));
         let catalog = peer.request::<terminal::List>(&()).await;
         let source = catalog
             .terminals
@@ -873,14 +771,15 @@ exec /bin/cat
         };
         assert_ne!(terminal, target.terminal);
         wait_for_file(&workspace.join("shell-ready")).await;
-        assert_eq!(
-            fs::read_to_string(workspace.join("shell-env")).unwrap(),
-            format!(
-                "unset\n{}\n/usr/bin:/bin\n{}\n",
-                user_url.unwrap_or("unset"),
-                home.display()
-            )
-        );
+        // The shell is a terminal of its own, with its own reach.
+        let shell_env = fs::read_to_string(workspace.join("shell-env")).unwrap();
+        let (shell_terminal, rest) = shell_env.split_once('\n').unwrap();
+        assert_ne!(shell_terminal, agent_terminal);
+        let (url, rest) = rest.split_once('\n').unwrap();
+        assert_eq!(url, user_url.unwrap_or("unset"));
+        let (path, home_seen) = rest.split_once('\n').unwrap();
+        assert!(path.ends_with("/usr/bin:/bin"), "{path}");
+        assert_eq!(home_seen, format!("{}\n", home.display()));
         drop(peer);
         shutdown.send(()).unwrap();
         serving.await.unwrap().unwrap();
@@ -893,70 +792,6 @@ exec /bin/cat
 async fn continuing_as_a_shell_discards_agent_identity_and_preserves_user_environment() {
     codex_shell_continuation(None).await;
     codex_shell_continuation(Some("ws://executor.invalid/test-fixture")).await;
-}
-
-#[tokio::test]
-#[ignore = "gap: legacy-native-hooks-write-at-terminal-home-root"]
-async fn forcing_codex_hooks_leaves_the_injected_terminal_home_untouched() {
-    let project = launch_hook_fixture(
-        AgentProvider::Codex,
-        HookWorkspace::ProjectInHome,
-        AgentHookMode::On,
-        None,
-    )
-    .await;
-    assert!(project.hook_file.unwrap().contains("SessionStart"));
-    let home = launch_hook_fixture(
-        AgentProvider::Codex,
-        HookWorkspace::TerminalHome,
-        AgentHookMode::On,
-        None,
-    )
-    .await;
-    assert!(
-        home.hook_file.is_none(),
-        "forcing workspace hooks must not write a global Codex hook file when the workspace is the injected terminal home"
-    );
-}
-
-#[tokio::test]
-#[ignore = "gap: legacy-auto-hooks-without-folder"]
-async fn opencode_only_installs_the_plugin_for_a_used_workspace() {
-    let provider = AgentProvider::OpenCode;
-    let on = launch_hook_fixture(provider, HookWorkspace::Project, AgentHookMode::On, None).await;
-    assert!(
-        on.hook_file
-            .unwrap()
-            .starts_with("// cate-hook generated by Cate for opencode")
-    );
-    let off = launch_hook_fixture(
-        provider,
-        HookWorkspace::ProjectWithProviderFolder,
-        AgentHookMode::Off,
-        None,
-    )
-    .await;
-    assert!(off.hook_file.is_none());
-    let present = launch_hook_fixture(
-        provider,
-        HookWorkspace::ProjectWithProviderFolder,
-        AgentHookMode::On,
-        None,
-    )
-    .await;
-    assert!(
-        present
-            .hook_file
-            .unwrap()
-            .starts_with("// cate-hook generated by Cate for opencode")
-    );
-    let absent =
-        launch_hook_fixture(provider, HookWorkspace::Project, AgentHookMode::On, None).await;
-    assert_eq!(absent.provider, "opencode");
-    assert!(
-        absent.hook_file.is_none(),
-        "OpenCode installed a workspace plugin despite no existing .opencode folder"
-    );
 }
 
 fn init_worktree_repository(workspace: &Path) {
@@ -993,11 +828,7 @@ fn init_worktree_repository(workspace: &Path) {
     git(&["commit", "-m", "Seed fixture", "--", "seed"]);
 }
 
-async fn launch_first_linked_terminal(
-    provider: AgentProvider,
-    mode: AgentHookMode,
-    base_has_provider_folder: bool,
-) -> Option<String> {
+async fn launch_first_linked_terminal(provider: AgentProvider) -> String {
     timeout(Duration::from_secs(30), async {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
         let workspace = fixture.root().join("p");
@@ -1005,48 +836,29 @@ async fn launch_first_linked_terminal(
         fs::create_dir(&workspace).unwrap();
         fs::create_dir(&home).unwrap();
         init_worktree_repository(&workspace);
-        let hook_relative = match provider {
-            AgentProvider::ClaudeCode => Path::new(".claude/settings.local.json"),
-            AgentProvider::Codex => Path::new(".codex/hooks.json"),
-            _ => unreachable!("linked fixture runs Claude Code and Codex"),
-        };
-        let base_hook = workspace.join(hook_relative);
-        if base_has_provider_folder {
-            fs::create_dir(base_hook.parent().unwrap()).unwrap();
-        }
         let executable = fixture.root().join(provider.definition().executable);
         script(
             &executable,
-            &format!(
-                r#"
+            r#"
 pwd -P > selected-agent-cwd
-if test -f '{}'; then
-    printf present > selected-agent-hook
-else
-    printf absent > selected-agent-hook
-fi
+printf '%s\n%s' "$PATH" "$CLAUDE_CODE_PLUGIN_DIRS" > selected-agent-reach
 touch selected-agent-ready
 exec /bin/cat
 "#,
-                hook_relative.display()
-            ),
         );
-        let bridge = fixture.root().join("fixture cate");
-        script(&bridge, "exit 0");
 
         let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
-        choose_before_start(&config, provider, mode);
         let mut runtime = config
             .start_local_terminals_with_shell(shell(home))
             .await
             .unwrap();
+        runtime.use_cli("/usr/bin/true".into());
         runtime
             .configure_agent_launches(BTreeMap::from([(
                 provider,
                 AgentLaunchProfile {
                     executable,
                     environment: BTreeMap::new(),
-                    hook_bridge: Some(bridge),
                 },
             )]))
             .unwrap();
@@ -1092,10 +904,6 @@ exec /bin/cat
             .unwrap()
             .0
             .clone();
-        let linked_hook = linked_path.join(hook_relative);
-        assert!(!linked_hook.parent().unwrap().exists());
-        assert!(!linked_hook.exists() && !base_hook.exists());
-
         let panel_id = PanelId::new("linked-agent").unwrap();
         add_terminal(&doc, &panel_id, 1, Some(worktree_id)).await;
         launch_terminal(&mut read, &mut write, 3, &panel_id, provider).await;
@@ -1106,32 +914,12 @@ exec /bin/cat
                 .trim_end(),
             linked_path.to_str().unwrap()
         );
-        let installed = match fs::read_to_string(linked_hook) {
-            Ok(content) => Some(content),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(error) => panic!("read installed linked-worktree hooks: {error}"),
-        };
-        let observed_at_launch =
-            fs::read_to_string(linked_path.join("selected-agent-hook")).unwrap();
-        assert_eq!(
-            observed_at_launch,
-            if installed.is_some() {
-                "present"
-            } else {
-                "absent"
-            }
-        );
-        for unrelated in [".claude", ".codex"] {
-            if hook_relative.parent() != Some(Path::new(unrelated)) {
-                assert!(!linked_path.join(unrelated).exists());
+        let reach = fs::read_to_string(linked_path.join("selected-agent-reach")).unwrap();
+        for folder in [&linked_path, &workspace] {
+            for written in [".claude", ".codex"] {
+                assert!(!folder.join(written).exists(), "{written} in {folder:?}");
             }
         }
-        // Codex reads the main checkout's hooks in a linked worktree, so it
-        // gets them there too.
-        assert_eq!(
-            base_hook.exists(),
-            provider == AgentProvider::Codex && installed.is_some()
-        );
 
         // An unbound terminal falls back to the workspace root; an existing
         // linked agent in the same workspace must not change that selection.
@@ -1148,41 +936,22 @@ exec /bin/cat
         drop((read, write));
         shutdown.send(()).unwrap();
         serving.await.unwrap().unwrap();
-        installed
+        reach
     })
     .await
     .expect("disposable linked worktree never admitted its first configured agent")
 }
 
 #[tokio::test]
-async fn codex_hooks_set_to_on_are_available_for_the_first_terminal_in_a_linked_worktree() {
-    let installed =
-        launch_first_linked_terminal(AgentProvider::Codex, AgentHookMode::On, false).await;
-    assert!(installed.unwrap().contains("SessionStart"));
+async fn the_first_codex_terminal_of_a_linked_worktree_has_cates_code() {
+    let reach = launch_first_linked_terminal(AgentProvider::Codex).await;
+    assert!(reach.contains("/agents/hooks/cate-hook-codex:"), "{reach}");
 }
 
 #[tokio::test]
-async fn a_base_provider_folder_supplies_hooks_to_the_first_linked_claude_terminal() {
-    let hooks =
-        launch_first_linked_terminal(AgentProvider::ClaudeCode, AgentHookMode::On, true).await;
-    assert!(
-        hooks
-            .expect("the private linked terminal must start with prepared hooks")
-            .contains("SessionStart")
-    );
-}
-
-#[tokio::test]
-#[ignore = "gap: legacy-auto-hooks-without-folder"]
-async fn linked_claude_needs_a_provider_folder_in_at_least_one_checkout() {
-    let provider = AgentProvider::ClaudeCode;
-    let inherited = launch_first_linked_terminal(provider, AgentHookMode::On, true).await;
-    assert!(inherited.unwrap().contains("SessionStart"));
-    let absent = launch_first_linked_terminal(provider, AgentHookMode::On, false).await;
-    assert!(
-        absent.is_none(),
-        "native Claude injected into the linked worktree even though neither checkout had a .claude folder"
-    );
+async fn the_first_claude_terminal_of_a_linked_worktree_has_cates_code() {
+    let reach = launch_first_linked_terminal(AgentProvider::ClaudeCode).await;
+    assert!(reach.contains("/agents/hooks/cate-hook-claude"), "{reach}");
 }
 
 #[tokio::test]
@@ -1214,7 +983,6 @@ async fn inspecting_native_hook_policy_does_not_run_provider_executables() {
                     AgentLaunchProfile {
                         executable,
                         environment: BTreeMap::new(),
-                        hook_bridge: None,
                     },
                 )
             })
@@ -1281,245 +1049,6 @@ async fn inspecting_native_hook_policy_does_not_run_provider_executables() {
     })
     .await
     .expect("disposable hook policy inspection did not finish");
-}
-
-#[tokio::test]
-async fn choosing_codex_without_its_required_hooks_never_falls_back_to_claude() {
-    timeout(Duration::from_secs(15), async {
-        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
-        let workspace = fixture.root().join("p");
-        let home = fixture.root().join("home");
-        fs::create_dir(&workspace).unwrap();
-        fs::create_dir(&home).unwrap();
-        let bridge = fixture.root().join("fixture cate");
-        script(&bridge, "exit 0");
-        let profiles = [AgentProvider::Codex, AgentProvider::ClaudeCode]
-            .into_iter()
-            .map(|provider| {
-                let executable = fixture.root().join(provider.definition().executable);
-                script(
-                    &executable,
-                    &format!("touch {}-started\nexec /bin/cat", provider.as_str()),
-                );
-                (
-                    provider,
-                    AgentLaunchProfile {
-                        executable,
-                        environment: BTreeMap::new(),
-                        hook_bridge: Some(bridge.clone()),
-                    },
-                )
-            })
-            .collect();
-        // A file where Codex keeps its hooks: they cannot be installed.
-        fs::write(workspace.join(".codex"), b"not a folder").unwrap();
-        let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
-        let mut runtime = config
-            .start_local_terminals_with_shell(shell(home))
-            .await
-            .unwrap();
-        runtime.configure_agent_launches(profiles).unwrap();
-        let trust = runtime.trust();
-        trust
-            .change(TrustChange {
-                expected: trust.current().cursor,
-                trusted: true,
-            })
-            .await
-            .unwrap();
-        let doc = runtime.document_handle().clone();
-        let (shutdown, stopped) = tokio::sync::oneshot::channel();
-        let serving = tokio::spawn(runtime.serve(async {
-            let _ = stopped.await;
-        }));
-        let (mut read, mut write) = owner_peer(&config).await;
-        assert_eq!(
-            call::<terminal::AgentProviders>(&mut read, &mut write, 1, &()).await,
-            [AgentProvider::ClaudeCode, AgentProvider::Codex]
-        );
-
-        let refused = PanelId::new("preferred-codex").unwrap();
-        add_terminal(&doc, &refused, 1, None).await;
-        let reply =
-            request_terminal_launch(&mut read, &mut write, 2, &refused, AgentProvider::Codex).await;
-        assert!(
-            matches!(reply.outcome, LaunchOutcome::Rejected { .. }),
-            "{reply:?}"
-        );
-        let terminals = call::<terminal::List>(&mut read, &mut write, 4, &()).await;
-        assert!(terminals.terminals.is_empty());
-        assert!(!workspace.join("codex-started").exists());
-        assert!(!workspace.join("claude-code-started").exists());
-
-        let alternative = PanelId::new("chosen-claude").unwrap();
-        add_terminal(&doc, &alternative, 2, None).await;
-        launch_terminal(
-            &mut read,
-            &mut write,
-            5,
-            &alternative,
-            AgentProvider::ClaudeCode,
-        )
-        .await;
-        wait_for_file(&workspace.join("claude-code-started")).await;
-        assert!(workspace.join(".claude/settings.local.json").is_file());
-        assert!(!workspace.join("codex-started").exists());
-        drop((read, write));
-        shutdown.send(()).unwrap();
-        serving.await.unwrap().unwrap();
-    })
-    .await
-    .expect("disposable named agent recommendation did not finish");
-}
-
-#[tokio::test]
-async fn restarting_a_native_runtime_keeps_the_same_published_hook_command() {
-    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
-    let workspace = fixture.root().join("p");
-    let home = fixture.root().join("home");
-    fs::create_dir(&workspace).unwrap();
-    fs::create_dir(&home).unwrap();
-    let bridge = fixture.root().join("installed cate bridge");
-    script(&bridge, "exit 0");
-    let path = workspace.join(".codex/hooks.json");
-    let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
-
-    let runtime = config
-        .start_local_terminals_with_shell(shell(home.clone()))
-        .await
-        .unwrap();
-    let old_epoch = runtime.endpoint().epoch().clone();
-    let trust = runtime.trust();
-    trust
-        .change(TrustChange {
-            expected: trust.current().cursor,
-            trusted: true,
-        })
-        .await
-        .unwrap();
-    assert!(
-        trust
-            .configure_agent_hooks(AgentProvider::Codex, Some(bridge.clone()))
-            .await
-            .unwrap()
-    );
-    let original = fs::read(&path).unwrap();
-    let settings: serde_json::Value = serde_json::from_slice(&original).unwrap();
-    let command = settings["hooks"]["SessionStart"][0]["hooks"][0]["command"]
-        .as_str()
-        .unwrap();
-    assert!(command.contains(bridge.to_str().unwrap()));
-    drop(trust);
-    runtime.serve(async {}).await.unwrap();
-    assert!(bridge.is_file());
-    assert_eq!(fs::read(&path).unwrap(), original);
-
-    let reopened = config
-        .start_local_terminals_with_shell(shell(home))
-        .await
-        .unwrap();
-    assert_ne!(reopened.endpoint().epoch(), &old_epoch);
-    let trust = reopened.trust();
-    assert!(trust.current().trusted);
-    assert!(
-        !trust
-            .configure_agent_hooks(AgentProvider::Codex, Some(bridge))
-            .await
-            .unwrap()
-    );
-    assert_eq!(fs::read(path).unwrap(), original);
-    drop(trust);
-    reopened.serve(async {}).await.unwrap();
-}
-
-#[tokio::test]
-async fn a_failed_native_hook_setup_leaves_a_plain_shell_and_allows_a_retry_in_the_same_workspace()
-{
-    timeout(Duration::from_secs(20), async {
-        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
-        let workspace = fixture.root().join("p");
-        let home = fixture.root().join("home");
-        fs::create_dir(&workspace).unwrap();
-        fs::create_dir(&home).unwrap();
-        let obstructed = workspace.join(".codex");
-        fs::write(&obstructed, b"fixture file obstructing the native config directory").unwrap();
-        let executable = fixture.root().join("codex");
-        script(
-            &executable,
-            r#"
-test -f .codex/hooks.json || exit 1
-touch successful-codex-launch
-exec /bin/cat
-"#,
-        );
-        let bridge = fixture.root().join("fixture cate");
-        script(&bridge, "exit 0");
-        let mut profile = shell(home);
-        profile.preferred = Some(ShellCandidate {
-            program: "/bin/sh".into(),
-            args: vec![
-                "-c".into(),
-                r#"printf '%s' "${CATE_AGENT_PROVIDER-unset}" > plain-shell-provider; touch plain-shell-ready; exec /bin/cat"#.into(),
-            ],
-        });
-        let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
-        let mut runtime = config.start_local_terminals_with_shell(profile).await.unwrap();
-        runtime
-            .configure_agent_launches(BTreeMap::from([(
-                AgentProvider::Codex,
-                AgentLaunchProfile {
-                    executable,
-                    environment: BTreeMap::new(),
-                    hook_bridge: Some(bridge),
-                },
-            )]))
-            .unwrap();
-        let trust = runtime.trust();
-        trust
-            .change(TrustChange { expected: trust.current().cursor, trusted: true })
-            .await
-            .unwrap();
-        let doc = runtime.document_handle().clone();
-        let (shutdown, stopped) = tokio::sync::oneshot::channel();
-        let serving = tokio::spawn(runtime.serve(async { let _ = stopped.await; }));
-        let (mut read, mut write) = owner_peer(&config).await;
-
-        let failed = PanelId::new("failed-hook-launch").unwrap();
-        add_terminal(&doc, &failed, 1, None).await;
-        let reply = request_terminal_launch(&mut read, &mut write, 1, &failed, AgentProvider::Codex).await;
-        assert!(matches!(reply.outcome, LaunchOutcome::Rejected { .. }), "{reply:?}");
-        assert!(!workspace.join("successful-codex-launch").exists());
-        assert_eq!(
-            fs::read(&obstructed).unwrap(),
-            b"fixture file obstructing the native config directory"
-        );
-
-        let shell_panel = PanelId::new("plain-shell").unwrap();
-        add_terminal(&doc, &shell_panel, 2, None).await;
-        let session = call::<terminal::Sessions>(&mut read, &mut write, 3, &())
-            .await
-            .sessions
-            .into_iter()
-            .find(|info| info.id.panel == shell_panel)
-            .unwrap()
-            .id;
-        let opened = call::<terminal::Shell>(&mut read, &mut write, 4, &shell_request(session)).await;
-        assert!(matches!(opened.launch.outcome, LaunchOutcome::Started { .. }), "{opened:?}");
-        wait_for_file(&workspace.join("plain-shell-ready")).await;
-        assert_eq!(fs::read_to_string(workspace.join("plain-shell-provider")).unwrap(), "unset");
-
-        fs::remove_file(obstructed).unwrap();
-        let retried = PanelId::new("retried-agent").unwrap();
-        add_terminal(&doc, &retried, 3, None).await;
-        launch_terminal(&mut read, &mut write, 5, &retried, AgentProvider::Codex).await;
-        wait_for_file(&workspace.join("successful-codex-launch")).await;
-        assert!(workspace.join(".codex/hooks.json").is_file());
-        drop((read, write));
-        shutdown.send(()).unwrap();
-        serving.await.unwrap().unwrap();
-    })
-    .await
-    .expect("disposable hook setup and retry did not finish");
 }
 
 #[tokio::test]

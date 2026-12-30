@@ -71,17 +71,12 @@ impl Places {
                 environment: BTreeMap::from([
                     ("PATH".into(), format!("{}:/usr/bin:/bin", bin.display())),
                     ("GIT_CONFIG_NOSYSTEM".into(), "1".into()),
-                    (
-                        "CATE_START_TEST_CLI".into(),
-                        std::env::var("CATE_TEST_CLI").unwrap(),
-                    ),
                 ]),
             })
             .await
             .unwrap();
-        runtime
-            .enable_agent_discovery(Some(std::env::var_os("CATE_TEST_CLI").unwrap().into()))
-            .unwrap();
+        runtime.use_cli("/usr/bin/true".into());
+        runtime.enable_agent_discovery().unwrap();
         grant(&runtime.trust()).await;
         let epoch = runtime.endpoint().epoch().clone();
         let (stop, stopped) = tokio::sync::oneshot::channel();

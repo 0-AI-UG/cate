@@ -9,14 +9,14 @@ async fn owned_providers_advertise_and_enforce_their_native_file_context_capabil
         let workspace = root.join("p");
         fs::create_dir(&workspace).unwrap();
         fs::write(workspace.join("context.txt"), b"Isolated file context\n").unwrap();
-        let bridge = PathBuf::from(std::env::var_os("CATE_TEST_CLI").expect("pinned CLI fixture"));
         let contracts = contracts();
         let profiles = contracts
             .iter()
-            .map(|contract| (contract.provider, profile(&root, &bridge, contract)))
+            .map(|contract| (contract.provider, profile(&root, contract)))
             .collect();
         let config = EngineConfig::new(&workspace, &root.join("d")).unwrap();
         let mut runtime = config.start_local_terminals().await.unwrap();
+        runtime.use_cli("/usr/bin/true".into());
         runtime.configure_agent_launches(profiles).unwrap();
         let trust = runtime.trust();
         trust
@@ -58,12 +58,6 @@ async fn owned_providers_advertise_and_enforce_their_native_file_context_capabil
             wait_file(&provider_root.join("ready")).await;
 
             let start = &contract.events[0];
-            if let Some(pointer) = &start.command {
-                let settings = fs::read(workspace.join(&contract.hook_path)).unwrap();
-                let settings: Value = serde_json::from_slice(&settings).unwrap();
-                let command = settings.pointer(pointer).unwrap().as_str().unwrap();
-                fs::write(provider_root.join("command-0"), command).unwrap();
-            }
             let mut payload = start.payload.clone();
             payload.insert("cwd".into(), json!(workspace));
             if provider == AgentProvider::Codex {

@@ -132,7 +132,6 @@ async fn verify_local_credentials(scenario: Scenario) {
             environment: pinned.get_envs().filter_map(|(name, value)| {
                 Some((name.to_str()?.to_owned(), value?.to_str()?.to_owned()))
             }).collect(),
-            hook_bridge: None,
         };
         let workspace = pinned.get_current_dir().unwrap();
         let config = EngineConfig::new(workspace, &root.join("d")).unwrap();

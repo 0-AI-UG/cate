@@ -85,12 +85,12 @@ impl Checkout {
             let environment = BTreeMap::from([
                 ("CATE_FIXTURE_ROOT".into(), folder.into()),
                 ("CATE_AGENT_FIXTURE".into(), std::env::current_exe().unwrap().to_str().unwrap().into()),
+                ("CATE_FIXTURE_PROVIDER".into(), provider.as_str().into()),
                 ("PI_CODING_AGENT_DIR".into(), format!("{folder}/pi-data")),
             ]);
             let profile = AgentLaunchProfile {
                 executable,
                 environment,
-                hook_bridge: None,
             };
             (provider, profile)
         });
@@ -242,7 +242,7 @@ impl Agent {
         let status = if starts { "busy" } else { "idle" };
         self.send(match self.provider {
             AgentProvider::ClaudeCode | AgentProvider::Codex => {
-                let event = if starts { "UserPromptSubmit" } else { "Stop" };
+                let event = if starts { "TurnStart" } else { "TurnEnd" };
                 json!({"hook_event_name": event, "session_id": session, "prompt": "KEEP_THIS_OUT"})
             }
             AgentProvider::OpenCode => {
@@ -311,7 +311,7 @@ async fn hook_sender_child() {
         .map(|agent| root.join(format!("hooks-{agent}")))
         .find(|folder| fs::create_dir(folder).is_ok())
         .unwrap();
-    let (mut read, mut write) = hook_peer().await;
+    let provider = std::env::var("CATE_FIXTURE_PROVIDER").unwrap();
     fs::write(folder.join("ready"), "").unwrap();
     let mut number = 0;
     loop {
@@ -320,11 +320,7 @@ async fn hook_sender_child() {
         wait_for_file(&hook.with_extension("json")).await;
         let payload = fs::read(hook.with_extension("json")).unwrap();
         let payload = serde_json::from_slice(&payload).unwrap();
-        let report = api::AgentHookReport {
-            provider: None,
-            payload,
-        };
-        call::<api::ReportAgentHook>(&mut read, &mut write, number, &report).await;
+        report(&provider, &payload).await;
         fs::write(hook.with_extension("sent"), "").unwrap();
     }
 }

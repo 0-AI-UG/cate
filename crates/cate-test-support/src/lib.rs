@@ -8,7 +8,7 @@ mod git;
 #[cfg(unix)]
 pub use git::commit_all;
 mod agent_code;
-pub use agent_code::{AgentCode, HOOK_FUNCTION, prompt_context, report, say_hello};
+pub use agent_code::{AgentCode, HOOK_FUNCTION, hook_script, prompt_context, report, say_hello};
 mod process;
 pub use process::FixtureProcess;
 #[cfg(unix)]

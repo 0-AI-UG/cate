@@ -8,7 +8,6 @@ const SESSION: &str = "341e6a85-2dd3-4f97-a0d8-8471ad223648";
 const WRAPPER: &str = r#"#!/bin/sh
 set -eu
 test -t 0 && test -t 1 && test -t 2
-test "$CATE_AGENT_PROVIDER" = claude-code
 fixture=$CATE_CLAUDE_FIXTURE
 if [ "${1-}" = --resume ]; then
     test "$#" = 2
@@ -16,22 +15,21 @@ if [ "${1-}" = --resume ]; then
     while [ ! -f "$fixture/resume-exit" ]; do /bin/sleep 0.01; done
     exit 0
 fi
-CATE_HOOK_PROVIDER=claude-code "$CATE_CLAUDE_BRIDGE" agent-hook < "$fixture/start-hook"
+cate_hook claude-code < "$fixture/start-hook"
 : > "$fixture/ready"
 while [ ! -f "$fixture/exit" ]; do
     if [ -f "$fixture/next-hook" ]; then
-        CATE_HOOK_PROVIDER=claude-code "$CATE_CLAUDE_BRIDGE" agent-hook < "$fixture/next-hook"
+        cate_hook claude-code < "$fixture/next-hook"
         /bin/mv "$fixture/next-hook" "$fixture/hook-ack"
     fi
     /bin/sleep 0.01
 done
 if [ -f "$fixture/turn-hook" ]; then
-    CATE_HOOK_PROVIDER=claude-code "$CATE_CLAUDE_BRIDGE" agent-hook < "$fixture/turn-hook"
+    cate_hook claude-code < "$fixture/turn-hook"
 fi
 "#;
 
 fn profile(root: &Path, workspace: &Path, event: Option<&str>) -> (AgentLaunchProfile, PathBuf) {
-    let bridge = PathBuf::from(std::env::var_os("CATE_TEST_CLI").expect("injected CLI artifact"));
     let config = root.join("claude-config");
     let bucket: String = workspace
         .to_str()
@@ -58,7 +56,7 @@ fn profile(root: &Path, workspace: &Path, event: Option<&str>) -> (AgentLaunchPr
     let hook = |kind| {
         serde_json::to_vec(&serde_json::json!({
             "hook_event_name": kind, "session_id": SESSION, "cwd": workspace, "transcript_path": transcript,
-            "notification_type": "permission_prompt"
+            "prompt": "Retain the original project prompt.", "ask_id": "ask", "tool_name": "Bash"
         }))
         .unwrap()
     };
@@ -67,10 +65,9 @@ fn profile(root: &Path, workspace: &Path, event: Option<&str>) -> (AgentLaunchPr
         fs::write(root.join("turn-hook"), hook(event)).unwrap();
     }
     let executable = root.join("claude");
-    fs::write(&executable, WRAPPER).unwrap();
+    fs::write(&executable, cate_test_support::hook_script(WRAPPER)).unwrap();
     fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
     let environment = [
-        ("CATE_CLAUDE_BRIDGE", bridge.as_path()),
         ("CATE_CLAUDE_FIXTURE", root),
         ("CLAUDE_CONFIG_DIR", config.as_path()),
         ("HOME", root),
@@ -81,7 +78,6 @@ fn profile(root: &Path, workspace: &Path, event: Option<&str>) -> (AgentLaunchPr
     (
         AgentLaunchProfile {
             executable,
-            hook_bridge: Some(bridge),
             environment,
         },
         transcript,
@@ -91,12 +87,7 @@ fn profile(root: &Path, workspace: &Path, event: Option<&str>) -> (AgentLaunchPr
 #[tokio::test]
 async fn claude_resume_requires_authenticated_turn_evidence_and_preserves_transcript_identity() {
     timeout(Duration::from_secs(30), async {
-        for event in [
-            None,
-            Some("Stop"),
-            Some("UserPromptSubmit"),
-            Some("Notification"),
-        ] {
+        for event in [None, Some("TurnEnd"), Some("TurnStart"), Some("Ask")] {
             check_resume(event, false).await;
         }
     })
@@ -107,7 +98,7 @@ async fn claude_resume_requires_authenticated_turn_evidence_and_preserves_transc
 /// An older runtime kept such a file for Cursor, Grok and Kiro.
 #[tokio::test]
 async fn a_terminal_saved_with_a_former_agent_opens_as_a_plain_terminal() {
-    timeout(Duration::from_secs(30), check_resume(Some("Stop"), true))
+    timeout(Duration::from_secs(30), check_resume(Some("TurnEnd"), true))
         .await
         .expect("former agent terminal fixture deadline");
 }
@@ -121,6 +112,7 @@ async fn check_resume(event: Option<&str>, former: bool) {
     let provider = AgentProvider::ClaudeCode;
     let (profile, transcript) = profile(&root, &workspace, event);
     let mut runtime = config.start_local_terminals().await.unwrap();
+    runtime.use_cli("/usr/bin/true".into());
     runtime
         .configure_agent_launches(BTreeMap::from([(provider, profile.clone())]))
         .unwrap();
@@ -187,6 +179,7 @@ async fn check_resume(event: Option<&str>, former: bool) {
         })
         .await
         .unwrap();
+    runtime.use_cli("/usr/bin/true".into());
     runtime
         .configure_agent_launches(BTreeMap::from([(provider, profile)]))
         .unwrap();

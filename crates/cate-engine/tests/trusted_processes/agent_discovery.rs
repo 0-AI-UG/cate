@@ -87,8 +87,8 @@ fn discovered_provider_on_shell_path_launches_with_shell_environment() {
             .start_local_terminals_with_shell(profile)
             .await
             .unwrap();
-        runtime.enable_agent_discovery(None).unwrap();
-        assert!(runtime.enable_agent_discovery(None).is_err());
+        runtime.enable_agent_discovery().unwrap();
+        assert!(runtime.enable_agent_discovery().is_err());
         grant(&runtime.trust()).await;
         let epoch = runtime.endpoint().epoch().clone();
         let (shutdown, stopped) = tokio::sync::oneshot::channel();
@@ -167,7 +167,7 @@ fn untrusted_setup_refuses_probes_and_pty_commands_before_execution() {
             .start_local_terminals_with_shell(profile)
             .await
             .unwrap();
-        runtime.enable_agent_discovery(None).unwrap();
+        runtime.enable_agent_discovery().unwrap();
         let epoch = runtime.endpoint().epoch().clone();
         let (shutdown, stopped) = tokio::sync::oneshot::channel();
         let serving = tokio::spawn(runtime.serve(async {
@@ -241,7 +241,7 @@ fi"#,
             .start_local_terminals_with_shell(profile)
             .await
             .unwrap();
-        runtime.enable_agent_discovery(None).unwrap();
+        runtime.enable_agent_discovery().unwrap();
         grant(&runtime.trust()).await;
         let (shutdown, stopped) = tokio::sync::oneshot::channel();
         let serving = tokio::spawn(runtime.serve(async {
@@ -316,7 +316,7 @@ fn setup_terminals_run_the_installer_and_sign_in_command_on_the_shell_path() {
             .start_local_terminals_with_shell(profile)
             .await
             .unwrap();
-        runtime.enable_agent_discovery(None).unwrap();
+        runtime.enable_agent_discovery().unwrap();
         grant(&runtime.trust()).await;
         let epoch = runtime.endpoint().epoch().clone();
         let (shutdown, stopped) = tokio::sync::oneshot::channel();
@@ -443,7 +443,7 @@ fn limits_rpc_reads_the_discovered_cli_over_its_own_protocol() {
             .start_local_terminals_with_shell(profile)
             .await
             .unwrap();
-        runtime.enable_agent_discovery(None).unwrap();
+        runtime.enable_agent_discovery().unwrap();
         grant(&runtime.trust()).await;
         let (shutdown, stopped) = tokio::sync::oneshot::channel();
         let serving = tokio::spawn(runtime.serve(async {
@@ -517,7 +517,7 @@ fi
             .start_local_terminals_with_shell(profile)
             .await
             .unwrap();
-        runtime.enable_agent_discovery(None).unwrap();
+        runtime.enable_agent_discovery().unwrap();
         grant(&runtime.trust()).await;
         let epoch = runtime.endpoint().epoch().clone();
         let (shutdown, stopped) = tokio::sync::oneshot::channel();
@@ -708,7 +708,7 @@ while [ ! -f "$root/release-$name" ]; do /bin/sleep 0.02; done
             .start_local_terminals_with_shell(profile)
             .await
             .unwrap();
-        runtime.enable_agent_discovery(None).unwrap();
+        runtime.enable_agent_discovery().unwrap();
         grant(&runtime.trust()).await;
         let epoch = runtime.endpoint().epoch().clone();
         let (shutdown, stopped) = tokio::sync::oneshot::channel();
@@ -881,7 +881,7 @@ exec /bin/sleep 20
                 .start_local_terminals_with_shell(profile)
                 .await
                 .unwrap();
-            runtime.enable_agent_discovery(None).unwrap();
+            runtime.enable_agent_discovery().unwrap();
             let trust = runtime.trust();
             if !trust.current().trusted {
                 grant(&trust).await;
@@ -1002,7 +1002,7 @@ fn native_setup_login_refuses_missing_and_broken_executables_then_starts_a_retry
             .start_local_terminals_with_shell(profile)
             .await
             .unwrap();
-        runtime.enable_agent_discovery(None).unwrap();
+        runtime.enable_agent_discovery().unwrap();
         grant(&runtime.trust()).await;
         let epoch = runtime.endpoint().epoch().clone();
         let (shutdown, stopped) = tokio::sync::oneshot::channel();
@@ -1148,7 +1148,7 @@ esac"#,
             .start_local_terminals_with_shell(profile)
             .await
             .unwrap();
-        runtime.enable_agent_discovery(None).unwrap();
+        runtime.enable_agent_discovery().unwrap();
         let trust = runtime.trust();
         grant(&trust).await;
         let epoch = runtime.endpoint().epoch().clone();

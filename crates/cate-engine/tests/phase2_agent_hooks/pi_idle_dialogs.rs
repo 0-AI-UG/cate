@@ -1,7 +1,7 @@
 use super::*;
 use cate_model::AgentStatus;
 use cate_protocol::runtime_rpc::{MachineSettingChange, SetMachineSetting};
-use serde_json::{Value, json};
+use serde_json::json;
 use std::io::{Read, Write};
 
 const SESSION: &str = "8785bf4a-9c52-41be-85d5-fda7c5095312";
@@ -20,15 +20,15 @@ async fn report_private_pi_dialogs() {
         return;
     }
     timeout(Duration::from_secs(12), async {
-        let (read, write) = hook_peer().await;
+        let (read, write) = caller_peer().await;
         let mut caller = ActivityPeer {
             read,
             write,
             next_request: 1,
         };
         report(
-            &mut caller,
-            json!({"type": "session_start", "sessionId": SESSION}),
+            "pi",
+            &json!({"type": "session_start", "sessionId": SESSION}),
         )
         .await;
         for (index, label) in DIALOGS.into_iter().enumerate() {
@@ -36,8 +36,8 @@ async fn report_private_pi_dialogs() {
             println!("{label}");
             std::io::stdout().flush().unwrap();
             report(
-                &mut caller,
-                json!({"type": "ui_prompt_start", "sessionId": SESSION}),
+                "pi",
+                &json!({"type": "ui_prompt_start", "sessionId": SESSION}),
             )
             .await;
             record_ready(&mut caller, &format!("dialog-{index}-open")).await;
@@ -52,8 +52,8 @@ async fn report_private_pi_dialogs() {
                 "the native terminal must deliver Escape to {label}"
             );
             report(
-                &mut caller,
-                json!({"type": "ui_prompt_end", "sessionId": SESSION, "idle": true}),
+                "pi",
+                &json!({"type": "ui_prompt_end", "sessionId": SESSION, "idle": true}),
             )
             .await;
             record_ready(&mut caller, &format!("dialog-{index}-closed")).await;
@@ -95,7 +95,6 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact pi_idle_dialo
                         "CATE_AGENT_FIXTURE".into(),
                         std::env::current_exe().unwrap().to_str().unwrap().into(),
                     )]),
-                    hook_bridge: None,
                 },
             )]))
             .unwrap();
@@ -175,16 +174,6 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact pi_idle_dialo
     })
     .await
     .expect("isolated Pi dialog readiness case deadline");
-}
-
-async fn report(peer: &mut ActivityPeer, payload: Value) {
-    let reply = peer
-        .request::<api::ReportAgentHook>(&api::AgentHookReport {
-            provider: None,
-            payload: payload.as_object().unwrap().clone(),
-        })
-        .await;
-    assert!(reply.prompt_context.is_none());
 }
 
 async fn record_ready(peer: &mut ActivityPeer, path: &str) {

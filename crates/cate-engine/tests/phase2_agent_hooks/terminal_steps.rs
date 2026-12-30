@@ -1,7 +1,6 @@
 use super::*;
 use cate_protocol::external_api::TerminalResource;
 use serde_json::{Value, json};
-use std::io::Read;
 
 #[tokio::test]
 #[ignore = "spawned only inside a disposable agent fixture PTY"]
@@ -11,23 +10,14 @@ async fn terminal_step_child() {
     }
     timeout(Duration::from_secs(12), async {
         let cwd = std::env::current_dir().unwrap();
-        let (mut read, mut write) = hook_peer().await;
+        let agent = std::env::var("CATE_FIXTURE_PROVIDER").unwrap();
         let reports: Vec<Value> =
             serde_json::from_slice(&fs::read("reports.json").unwrap()).unwrap();
         for (index, payload) in reports.into_iter().enumerate() {
             if index != 0 {
                 wait_for_file(Path::new("send-tool-step")).await;
             }
-            call::<api::ReportAgentHook>(
-                &mut read,
-                &mut write,
-                index as u64 + 1,
-                &api::AgentHookReport {
-                    provider: None,
-                    payload: payload.as_object().unwrap().clone(),
-                },
-            )
-            .await;
+            report(&agent, &payload).await;
             fs::write(format!("agent-report-{index}"), b"").unwrap();
         }
         if Path::new("check-refusal").is_file() {
@@ -35,49 +25,23 @@ async fn terminal_step_child() {
                 "hook_event_name":"PostToolUse", "session_id":"sess-1", "cwd":cwd,
                 "tool_name":"Bash", "tool_input":{"command":"ls"}
             });
-            let socket = std::path::PathBuf::from(std::env::var_os("CATE_SOCKET").unwrap());
-            let unknown = NegotiatedConnection::connect_caller(
-                connect_local(&socket).await.unwrap(),
-                VersionInfo::default(),
-                CallerToken::new(&"0".repeat(32), [0; 32]).unwrap(),
-                Instant::now() + Duration::from_secs(5),
-            )
-            .await
-            .unwrap();
-            assert_hook_is_refused(
-                unknown,
-                &api::AgentHookReport {
-                    provider: None,
-                    payload: payload.as_object().unwrap().clone(),
-                },
-            )
-            .await;
-            write
-                .enqueue(&Frame::Control(Message::Request {
-                    id: 8,
-                    method: "api.agent.hook".into(),
-                    params: json!({"payload":payload, "terminalId":"pty-unknown"}),
-                }))
-                .unwrap();
-            write.flush().await.unwrap();
-            let refusal = read.next_frame().await.unwrap();
-            let Some(Frame::Control(Message::Response {
-                id: 8,
-                reply: Reply::Error(error),
-            })) = refusal
-            else {
-                panic!("unexpected response to foreign terminal: {refusal:?}");
-            };
-            assert_eq!(error.code, RpcErrorCode::InvalidRequest);
-            fs::write("unauthorized-reports-refused", b"").unwrap();
-        }
-        if Path::new("await-approval-input").is_file() {
-            let mut buffer = [0];
-            while std::io::stdin().read(&mut buffer).unwrap() == 0 {
-                tokio::task::yield_now().await;
+            // Neither a made-up token nor this terminal's token for another.
+            let own = AgentCode::from_env();
+            let number: u64 = own.terminal.parse().unwrap();
+            for (token, terminal) in [
+                ("0".repeat(64), own.terminal.clone()),
+                (own.token.clone(), (number + 1).to_string()),
+            ] {
+                let stranger = AgentCode {
+                    token,
+                    terminal: terminal.clone(),
+                    ..AgentCode::from_env()
+                };
+                let body = json!({"agentId": agent, "terminalId": terminal,
+                    "pid": own.pid, "payload": payload});
+                assert_eq!(stranger.post("/hook", &body).await.0, 401);
             }
-            assert_eq!(buffer, [b'\r']);
-            fs::write("approval-return-received", b"").unwrap();
+            fs::write("unauthorized-reports-refused", b"").unwrap();
         }
         wait_for_file(Path::new("retire-agent-steps")).await;
     })
@@ -88,7 +52,6 @@ async fn terminal_step_child() {
 enum ChildAction {
     Report,
     CheckRefusal,
-    AwaitApprovalReturn,
 }
 
 struct StepFixture {
@@ -120,7 +83,6 @@ impl StepFixture {
         let action_marker = match child_action {
             ChildAction::Report => None,
             ChildAction::CheckRefusal => Some("check-refusal"),
-            ChildAction::AwaitApprovalReturn => Some("await-approval-input"),
         };
         if let Some(marker) = action_marker {
             fs::write(workspace.join(marker), b"").unwrap();
@@ -157,12 +119,12 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact terminal_step
                             "CATE_AGENT_FIXTURE".into(),
                             std::env::current_exe().unwrap().to_str().unwrap().into(),
                         ),
+                        ("CATE_FIXTURE_PROVIDER".into(), provider.as_str().into()),
                         (
                             transcript_variable.into(),
                             transcript_path.to_str().unwrap().into(),
                         ),
                     ]),
-                    hook_bridge: None,
                 },
             )]))
             .unwrap();
@@ -211,17 +173,6 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact terminal_step
         feed.apply(reply).unwrap();
     }
 
-    async fn status(&mut self, provider: AgentProvider) -> cate_model::AgentStatus {
-        let activity = self.peer.request::<agent::Activity>(&()).await;
-        let [entry] = activity.entries.as_slice() else {
-            panic!("{provider:?}: expected activity for one agent");
-        };
-        assert_eq!(entry.session, self.target.session);
-        assert_eq!(entry.terminal, self.target.terminal);
-        assert_eq!(entry.provider, provider);
-        entry.status
-    }
-
     async fn retire(self) {
         fs::write(self.workspace.join("retire-agent-steps"), b"").unwrap();
         drop(self.peer);
@@ -231,7 +182,7 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact terminal_step
 }
 
 fn claude_prompt() -> Value {
-    json!({"hook_event_name":"UserPromptSubmit", "session_id":"sess-1", "prompt":"Tool step"})
+    json!({"hook_event_name":"TurnStart", "session_id":"sess-1", "prompt":"Tool step"})
 }
 
 #[tokio::test]
@@ -489,78 +440,4 @@ async fn natural_exit_reports_the_panel_code_and_removes_live_agent_activity() {
     })
     .await
     .expect("natural agent terminal exit deadline");
-}
-
-#[tokio::test]
-async fn terminal_return_answers_only_for_a_cli_that_does_not_report_its_answers() {
-    use cate_model::AgentStatus::{AwaitingApproval, Running};
-    timeout(Duration::from_secs(30), async {
-        let cases = [
-            (
-                AgentProvider::Codex,
-                json!({"hook_event_name":"UserPromptSubmit"}),
-                Some(json!({"hook_event_name":"PermissionRequest"})),
-                Running,
-            ),
-            (
-                AgentProvider::ClaudeCode,
-                json!({"hook_event_name":"UserPromptSubmit"}),
-                Some(json!({"hook_event_name":"PermissionRequest"})),
-                Running,
-            ),
-            (
-                AgentProvider::OpenCode,
-                json!({"type":"session.status", "status":{"type":"busy"}}),
-                Some(json!({"type":"permission.asked"})),
-                AwaitingApproval,
-            ),
-            (
-                AgentProvider::Pi,
-                json!({"type":"before_agent_start"}),
-                Some(json!({"type":"ui_prompt_start", "title":"Allow command?"})),
-                AwaitingApproval,
-            ),
-        ];
-        for (provider, start, wait, before_return) in cases {
-            let needs_wait = wait.is_some();
-            let reports = std::iter::once(start)
-                .chain(wait)
-                .map(|mut payload| {
-                    for field in ["session_id", "sessionId", "sessionID"] {
-                        payload[field] = json!("ses_approval");
-                    }
-                    payload
-                })
-                .collect();
-            let mut run =
-                StepFixture::start(provider, |_| reports, ChildAction::AwaitApprovalReturn).await;
-            assert_eq!(run.status(provider).await, Running, "{provider:?}");
-
-            fs::write(run.workspace.join("send-tool-step"), b"").unwrap();
-            if needs_wait {
-                wait_for_file(&run.workspace.join("agent-report-1")).await;
-            }
-            assert_eq!(run.status(provider).await, before_return, "{provider:?}");
-            let command = run
-                .peer
-                .request::<terminal::Control>(&terminal::TerminalCommand {
-                    epoch: run.target.session.epoch.clone(),
-                    sequence: 1,
-                    terminal: run.target.terminal,
-                    action: terminal::TerminalAction::Input { bytes: vec![b'\r'] },
-                })
-                .await;
-            assert_eq!(
-                command.outcome,
-                terminal::TerminalOutcome::Input { accepted: 1 }
-            );
-            wait_for_file(&run.workspace.join("approval-return-received")).await;
-            // One that reports its answers itself goes on once it says so.
-            sleep(Duration::from_millis(150)).await;
-            assert_eq!(run.status(provider).await, before_return, "{provider:?}");
-            run.retire().await;
-        }
-    })
-    .await
-    .expect("owned provider permission order deadline");
 }

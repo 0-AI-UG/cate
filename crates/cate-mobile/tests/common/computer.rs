@@ -103,8 +103,7 @@ impl Computer {
                 "environment": {
                     "CATE_FIXTURE_CLI": program("CATE_TEST_CLI"),
                     "HOME": root.join("shell-home"),
-                },
-                "hook_bridge": null,
+                }
             } });
             fs::write(root.join("agents.json"), profiles.to_string()).unwrap();
         })

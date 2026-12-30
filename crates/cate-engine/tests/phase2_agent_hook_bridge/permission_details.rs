@@ -12,9 +12,9 @@ async fn opencode_permission_notice_names_its_reported_command() {
         fs::create_dir(&workspace).unwrap();
         fs::create_dir(&home).unwrap();
         let executable = fixture.root().join("opencode");
-        fs::write(&executable, r#"#!/bin/sh
+        fs::write(&executable, cate_test_support::hook_script(r#"#!/bin/sh
 set -eu
-report() { CATE_HOOK_PROVIDER=opencode "$CATE_FIXTURE_CLI" agent-hook; }
+report() { cate_hook opencode; }
 report <<'JSON'
 {"type":"session.created","sessionID":"ses_permission"}
 JSON
@@ -28,7 +28,7 @@ for step in describe respond generic; do
   touch "${step}.ack"
 done
 while [ ! -f retire ]; do /bin/sleep 0.01; done
-"#).unwrap();
+"#)).unwrap();
         fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
         let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
         let mut runtime = config.start_local_terminals_with_shell(TerminalShellProfile {
@@ -37,8 +37,8 @@ while [ ! -f retire ]; do /bin/sleep 0.01; done
             environment: BTreeMap::from([("PATH".into(), "/usr/bin:/bin".into())]),
         }).await.unwrap();
         runtime.configure_agent_launches(BTreeMap::from([(AgentProvider::OpenCode, AgentLaunchProfile {
-            executable, hook_bridge: None,
-            environment: BTreeMap::from([("CATE_FIXTURE_CLI".into(), std::env::var("CATE_TEST_CLI").expect("pinned CLI fixture"))]),
+            executable,
+            environment: BTreeMap::new(),
         })])).unwrap();
         let trust = runtime.trust();
         trust.change(TrustChange { expected: trust.current().cursor, trusted: true }).await.unwrap();
@@ -86,6 +86,6 @@ while [ ! -f retire ]; do /bin/sleep 0.01; done
         shutdown.send(()).unwrap();
         serving.await.unwrap().unwrap();
         assert_eq!(messages, [command, "Waiting for your approval."],
-            "OpenCode permission notices lost the hook command and the generic fallback copy");
+            "OpenCode permission notices lost the reported command and the generic fallback copy");
     }).await.expect("isolated OpenCode permission fixture did not finish");
 }

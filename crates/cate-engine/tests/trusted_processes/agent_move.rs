@@ -29,7 +29,7 @@ fn fake_codex(bin: &Path) {
     let script = format!(
         r#"#!/bin/sh
 set -eu
-{CODEX_OPENS}
+{hook}{CODEX_OPENS}
 printf '%s|%s\n' "$PWD" "$*" >> "$MOVE_LOG/launches"
 rollout="$CODEX_HOME/sessions/2026/09/27/rollout-move-{SESSION}.jsonl"
 if [ ! -f "$rollout" ]; then
@@ -39,17 +39,25 @@ if [ ! -f "$rollout" ]; then
 fi
 report() {{
     printf '{{"hook_event_name":"%s","session_id":"{SESSION}","prompt":"go on","cwd":"%s","transcript_path":"%s"}}' "$1" "$PWD" "$rollout" |
-        CATE_HOOK_PROVIDER=codex "$MOVE_CLI" agent-hook
+        cate_hook codex
+}}
+# What Codex is given beside a prompt before its turn begins.
+context() {{
+    printf '{{"agentId":"codex","terminalId":"%s","sessionId":"{SESSION}"}}' "$CATE_TERMINAL_ID" |
+        /usr/bin/curl -sS --fail --noproxy '*' -H "authorization: Bearer $CATE_HOOK_TOKEN" --data-binary @- "$CATE_HOOK_ENDPOINT/prompt-context"
+    echo
 }}
 case "$*" in
     *resume*) while [ ! -f "$MOVE_LOG/go" ]; do /bin/sleep 0.02; done ;;
 esac
 if [ -z "${{MOVE_SILENT:-}}" ]; then
-    report UserPromptSubmit >> "$MOVE_LOG/contexts"
-    report Stop > /dev/null
+    context >> "$MOVE_LOG/contexts"
+    report TurnStart
+    report TurnEnd
 fi
 exec /bin/cat
-"#
+"#,
+        hook = cate_test_support::HOOK_FUNCTION,
     );
     let path = bin.join("codex");
     fs::write(&path, script).unwrap();
@@ -87,10 +95,7 @@ fn an_agent_typed_into_a_shell_takes_its_conversation_to_the_checkout_it_switche
 
 /// A computer with the fake Codex on its PATH: the shell people type into,
 /// and where the fake notes what it was asked.
-fn computer(
-    fixture: &Path,
-    prompted: bool,
-) -> (cate_engine::TerminalShellProfile, PathBuf, String) {
+fn computer(fixture: &Path, prompted: bool) -> (cate_engine::TerminalShellProfile, PathBuf) {
     let (bin, home, log) = (
         fixture.join("move-bin"),
         fixture.join("move-home"),
@@ -101,7 +106,6 @@ fn computer(
     }
     let home = fs::canonicalize(home).unwrap();
     fake_codex(&bin);
-    let cli = std::env::var("CATE_TEST_CLI").expect("run with the Cargo-built cate CLI");
     let shell = cate_engine::TerminalShellProfile {
         preferred: Some(cate_engine::ShellCandidate {
             program: "/bin/sh".into(),
@@ -117,17 +121,15 @@ fn computer(
                 home.join("codex").to_str().unwrap().into(),
             ),
             ("MOVE_LOG".into(), log.to_str().unwrap().into()),
-            ("MOVE_CLI".into(), cli.clone()),
             ("MOVE_SILENT".into(), if prompted { "" } else { "1" }.into()),
         ]),
     };
-    (shell, log, cli)
+    (shell, log)
 }
 
 async fn start(
     config: EngineConfig,
     shell: cate_engine::TerminalShellProfile,
-    cli: String,
 ) -> cate_engine::LocalRuntime {
     let codex = Path::new(&shell.environment["PATH"].split(':').next().unwrap()).join("codex");
     let mut environment = shell.environment.clone();
@@ -136,13 +138,14 @@ async fn start(
         .start_local_terminals_with_shell(shell)
         .await
         .unwrap();
+    // Connects Codex to Cate without a server of its own.
+    runtime.use_cli("/usr/bin/true".into());
     runtime
         .configure_agent_launches(BTreeMap::from([(
             AgentProvider::Codex,
             cate_engine::AgentLaunchProfile {
                 executable: codex,
                 environment,
-                hook_bridge: Some(cli.into()),
             },
         )]))
         .unwrap();
@@ -193,8 +196,8 @@ fn a_typed_agent_has_its_conversation_in_the_chat_and_resumes_after_a_restart() 
         let (fixture, config) = config();
         let workspace = fs::canonicalize(config.runtime.workspace()).unwrap();
         fs::create_dir(workspace.join(".codex")).unwrap();
-        let (shell, log, cli) = computer(fixture.root(), true);
-        let runtime = start(config, shell.clone(), cli.clone()).await;
+        let (shell, log) = computer(fixture.root(), true);
+        let runtime = start(config, shell.clone()).await;
         grant(&runtime.trust()).await;
         let epoch = runtime.endpoint().epoch().clone();
         let stamps = runtime
@@ -247,7 +250,7 @@ fn a_typed_agent_has_its_conversation_in_the_chat_and_resumes_after_a_restart() 
         shutdown.send(()).unwrap();
         serving.await.unwrap().unwrap();
 
-        let runtime = start(config, shell, cli).await;
+        let runtime = start(config, shell).await;
         let (shutdown, stopped) = tokio::sync::oneshot::channel();
         let serving = tokio::spawn(runtime.serve(async {
             let _ = stopped.await;
@@ -300,8 +303,8 @@ fn switch_checkout(prompted: bool, typed: bool) {
         let workspace = fs::canonicalize(config.runtime.workspace()).unwrap();
         initialize_worktree_fixture_repository(&workspace);
         fs::create_dir(workspace.join(".codex")).unwrap();
-        let (shell, log, cli) = computer(fixture.root(), prompted);
-        let runtime = start(config, shell, cli).await;
+        let (shell, log) = computer(fixture.root(), prompted);
+        let runtime = start(config, shell).await;
         let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
         grant(&runtime.trust()).await;
         let document = runtime.document_handle().clone();

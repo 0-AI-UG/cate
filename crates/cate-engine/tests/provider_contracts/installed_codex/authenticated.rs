@@ -184,7 +184,6 @@ fn profile(
     AgentLaunchProfile {
         executable: wrapper,
         environment,
-        hook_bridge: Some(bridge),
     }
 }
 

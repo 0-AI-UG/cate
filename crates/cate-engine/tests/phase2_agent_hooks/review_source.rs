@@ -78,7 +78,6 @@ async fn review_conditional_history_observes_source_title_renames() {
                             std::env::current_exe().unwrap().to_str().unwrap().into(),
                         ),
                     ]),
-                    hook_bridge: None,
                 },
             )]))
             .unwrap();

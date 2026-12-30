@@ -17,12 +17,6 @@ async fn claude_conversation_feed_child() {
         return;
     }
     timeout(Duration::from_secs(30), async {
-        let (read, write) = hook_peer().await;
-        let mut peer = ActivityPeer {
-            read,
-            write,
-            next_request: 1,
-        };
         for index in 0.. {
             let path = format!("feed-reports-{index}.json");
             while !Path::new(&path).is_file() {
@@ -32,12 +26,8 @@ async fn claude_conversation_feed_child() {
                 sleep(Duration::from_millis(5)).await;
             }
             let reports: Vec<Value> = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
-            for report in reports {
-                peer.request::<api::ReportAgentHook>(&api::AgentHookReport {
-                    provider: None,
-                    payload: report.as_object().unwrap().clone(),
-                })
-                .await;
+            for payload in reports {
+                report("claude-code", &payload).await;
             }
             fs::write(format!("feed-reported-{index}"), b"").unwrap();
         }
@@ -108,7 +98,6 @@ impl Fixture {
                             std::env::current_exe().unwrap().to_str().unwrap().into(),
                         ),
                     ]),
-                    hook_bridge: None,
                 },
             )]))
             .unwrap();
@@ -161,8 +150,7 @@ impl Fixture {
             target,
         };
         run.write_prompt(ORIGINAL, "Fix it");
-        run.reports(vec![run.hook(ORIGINAL, "UserPromptSubmit")])
-            .await;
+        run.reports(vec![run.hook(ORIGINAL, "TurnStart")]).await;
         run.update().await;
         assert_eq!(run.feed.snapshot().unwrap().state, Running);
         assert_eq!(run.messages(), vec!["Fix it"]);
@@ -186,7 +174,8 @@ impl Fixture {
 
     fn hook(&self, session: &str, event: &str) -> Value {
         json!({"hook_event_name":event, "session_id":session, "cwd":self.workspace,
-            "transcript_path":self.transcript(session)})
+            "transcript_path":self.transcript(session),
+            "prompt": (event == "TurnStart").then_some("Fixture prompt")})
     }
 
     fn tool(&self, name: &str, command: &str) -> Value {
@@ -279,7 +268,7 @@ async fn a_completed_reply_arrives_in_one_delta_with_the_ready_status() {
     timeout(Duration::from_secs(12), async {
         let mut run = Fixture::start().await;
         run.append_reply("All done");
-        run.reports(vec![run.hook(ORIGINAL, "Stop")]).await;
+        run.reports(vec![run.hook(ORIGINAL, "TurnEnd")]).await;
         let result = patch(run.update().await);
         assert_eq!(result.state, Idle);
         assert_eq!((result.drop_front, result.retain), (0, 1));
@@ -302,7 +291,7 @@ async fn a_completed_reply_arrives_in_one_delta_with_the_ready_status() {
 async fn a_stop_hook_without_a_reply_waits_and_then_sends_a_combined_delta() {
     timeout(Duration::from_secs(12), async {
         let mut run = Fixture::start().await;
-        run.reports(vec![run.hook(ORIGINAL, "Stop")]).await;
+        run.reports(vec![run.hook(ORIGINAL, "TurnEnd")]).await;
         let transcript = run.transcript(ORIGINAL);
         let workspace = run.workspace.clone();
         let updates = {
@@ -357,7 +346,7 @@ async fn a_turn_with_an_unanswered_last_step_defers_ready_then_settles_without_a
         run.reports(vec![run.tool("Bash", "npm test")]).await;
         run.update().await;
         assert_eq!(run.feed.steps()[0].subject.as_deref(), Some("npm test"));
-        run.reports(vec![run.hook(ORIGINAL, "Stop")]).await;
+        run.reports(vec![run.hook(ORIGINAL, "TurnEnd")]).await;
         let (result, observed_immediately) = {
             let update = run.update();
             tokio::pin!(update);
@@ -468,8 +457,7 @@ async fn rotating_the_provider_clears_the_feed_before_a_new_transcript_appears()
         assert_ne!(reset.generation, old_generation);
 
         run.write_prompt(ROTATED, "New prompt");
-        run.reports(vec![run.hook(ROTATED, "UserPromptSubmit")])
-            .await;
+        run.reports(vec![run.hook(ROTATED, "TurnStart")]).await;
         run.update().await;
         assert_eq!(run.messages(), ["New prompt"]);
         assert_eq!(
@@ -664,8 +652,7 @@ async fn claude_late_hooks_keep_the_current_conversation_and_explicit_start_swit
         assert_eq!(repeated.steps, initial.steps);
 
         run.write_prompt(ROTATED, "New session from turn");
-        run.reports(vec![run.hook(ROTATED, "UserPromptSubmit")])
-            .await;
+        run.reports(vec![run.hook(ROTATED, "TurnStart")]).await;
         let started = run.fresh_snapshot().await;
         assert_ne!(started.generation, initial.generation);
         assert_eq!(started.page.as_ref().unwrap().provider_session, ROTATED);
@@ -673,7 +660,7 @@ async fn claude_late_hooks_keep_the_current_conversation_and_explicit_start_swit
 
         run.reports(vec![run.hook(ROTATED, "SessionStart")]).await;
         let confirmed = run.fresh_snapshot().await;
-        run.reports(vec![run.hook(ORIGINAL, "Stop")]).await;
+        run.reports(vec![run.hook(ORIGINAL, "TurnEnd")]).await;
         let late = run.fresh_snapshot().await;
 
         let mut switch_back = run.hook(ORIGINAL, "SessionStart");
@@ -772,7 +759,7 @@ async fn a_delayed_live_snapshot_cannot_resurrect_a_retired_same_session_branch(
         run.write_prompt(ORIGINAL, "Selected branch");
         let mut reopen = run.hook(ORIGINAL, "SessionStart");
         reopen["source"] = json!("clear");
-        run.reports(vec![reopen, run.hook(ORIGINAL, "UserPromptSubmit")]).await;
+        run.reports(vec![reopen, run.hook(ORIGINAL, "TurnStart")]).await;
         run.update().await;
         assert_eq!(run.messages(), ["Selected branch"]);
         assert_eq!(run.feed.snapshot().unwrap().page.as_ref().unwrap().provider_session, ORIGINAL);
@@ -804,7 +791,7 @@ async fn an_agent_whose_helper_works_on_is_not_done_until_the_helper_is() {
         fs::write(&helper, format!("{prompt}\n")).unwrap();
         fs::write(helpers.join("agent-h1.meta.json"), r#"{"description":"Look around"}"#).unwrap();
         run.append_reply("I sent a helper");
-        run.reports(vec![run.hook(ORIGINAL, "Stop")]).await;
+        run.reports(vec![run.hook(ORIGINAL, "TurnEnd")]).await;
 
         // At its prompt, which takes prompts, but at work all the same.
         let mut activity = run.peer.request::<agent::Activity>(&()).await;

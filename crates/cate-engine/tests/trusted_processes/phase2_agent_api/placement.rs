@@ -71,9 +71,8 @@ async fn start_with_placement(case: PlacementRequest) {
         })
         .await
         .unwrap();
-    runtime
-        .enable_agent_discovery(Some(std::env::var_os("CATE_TEST_CLI").unwrap().into()))
-        .unwrap();
+    runtime.use_cli("/usr/bin/true".into());
+    runtime.enable_agent_discovery().unwrap();
     grant(&runtime.trust()).await;
     let epoch = runtime.endpoint().epoch().clone();
     let (shutdown, stopped) = tokio::sync::oneshot::channel();

@@ -12,22 +12,13 @@ async fn typed_claude_child() {
     if !hook_fixture_child_requested() {
         return;
     }
-    let (read, write) = hook_peer().await;
-    let mut peer = ActivityPeer {
-        read,
-        write,
-        next_request: 1,
-    };
-    for (id, event) in ["SessionStart", "UserPromptSubmit"].into_iter().enumerate() {
+    for (id, event) in ["SessionStart", "TurnStart"].into_iter().enumerate() {
         while !Path::new(&format!("report-{id}")).is_file() {
             sleep(Duration::from_millis(10)).await;
         }
-        let payload = json!({"hook_event_name": event, "session_id": SESSION, "cwd": "."});
-        peer.request::<api::ReportAgentHook>(&api::AgentHookReport {
-            provider: Some(AgentProvider::ClaudeCode),
-            payload: payload.as_object().unwrap().clone(),
-        })
-        .await;
+        let payload =
+            json!({"hook_event_name": event, "session_id": SESSION, "cwd": ".", "prompt": "Typed"});
+        report("claude-code", &payload).await;
         fs::write(format!("reported-{id}"), b"").unwrap();
     }
     while !Path::new("leave").is_file() {
@@ -79,7 +70,6 @@ async fn a_shell_starts_with_the_hooks_of_the_agents_in_use_and_shows_the_one_ty
                         AgentLaunchProfile {
                             executable,
                             environment: BTreeMap::new(),
-                            hook_bridge: Some(bridge.clone()),
                         },
                     )
                 }),

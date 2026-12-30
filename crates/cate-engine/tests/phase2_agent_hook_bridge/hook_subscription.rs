@@ -2,20 +2,18 @@ use super::*;
 
 #[tokio::test]
 #[ignore = "spawned only inside a disposable Codex subscription PTY"]
-async fn report_two_turns_from_generated_hooks() {
+async fn report_two_turns() {
     if !hook_fixture_child_requested() {
         return;
     }
     timeout(Duration::from_secs(12), async {
-        let settings: Value =
-            serde_json::from_slice(&fs::read(".codex/hooks.json").unwrap()).unwrap();
         let workspace = std::env::current_dir().unwrap();
         for (marker, event, turn) in [
             ("session", "SessionStart", ""),
-            ("first-start", "UserPromptSubmit", "first-hook-turn"),
-            ("first-stop", "Stop", "first-hook-turn"),
-            ("second-start", "UserPromptSubmit", "second-hook-turn"),
-            ("second-stop", "Stop", "second-hook-turn"),
+            ("first-start", "TurnStart", "first-hook-turn"),
+            ("first-stop", "TurnEnd", "first-hook-turn"),
+            ("second-start", "TurnStart", "second-hook-turn"),
+            ("second-stop", "TurnEnd", "second-hook-turn"),
         ] {
             wait_for_file(Path::new(&format!("hook-subscription-{marker}-go"))).await;
             let mut payload = json!({
@@ -24,20 +22,20 @@ async fn report_two_turns_from_generated_hooks() {
             if !turn.is_empty() {
                 payload["turn_id"] = json!(turn);
             }
-            if event == "UserPromptSubmit" {
+            if event == "TurnStart" {
                 payload["prompt"] = json!("Review the fixture");
             }
-            generated_hook(&settings, event, &payload);
+            report("codex", &payload).await;
             fs::write(format!("hook-subscription-{marker}-ack"), b"").unwrap();
         }
         wait_for_file(Path::new("retire-hook-subscription")).await;
     })
     .await
-    .expect("isolated generated Codex subscription fixture deadline");
+    .expect("isolated Codex subscription fixture deadline");
 }
 
 #[tokio::test]
-async fn cancelling_hook_activity_stops_delivery_and_shutdown_keeps_the_installed_bridge() {
+async fn cancelling_hook_activity_stops_delivery() {
     timeout(Duration::from_secs(20), async {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
         let workspace = fixture.root().join("p");
@@ -45,11 +43,8 @@ async fn cancelling_hook_activity_stops_delivery_and_shutdown_keeps_the_installe
         fs::create_dir(&workspace).unwrap();
         fs::create_dir(&home).unwrap();
         let executable = fixture.root().join("codex");
-        fs::write(&executable, b"#!/bin/sh\nCATE_TEST_PTY_CHILD=1 exec \"$CATE_AGENT_FIXTURE\" --ignored --exact hook_subscription::report_two_turns_from_generated_hooks --nocapture\n").unwrap();
+        fs::write(&executable, b"#!/bin/sh\nCATE_TEST_PTY_CHILD=1 exec \"$CATE_AGENT_FIXTURE\" --ignored --exact hook_subscription::report_two_turns --nocapture\n").unwrap();
         fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
-        let cli = PathBuf::from(std::env::var_os("CATE_TEST_CLI").expect("pinned CLI fixture")).canonicalize().unwrap();
-        let bridge = fixture.root().join("fixture hook bridge");
-        symlink(&cli, &bridge).unwrap();
         let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
         let mut runtime = config.start_local_terminals_with_shell(TerminalShellProfile {
             preferred: Some(ShellCandidate { program: "/bin/sh".into(), args: vec![] }),
@@ -57,13 +52,13 @@ async fn cancelling_hook_activity_stops_delivery_and_shutdown_keeps_the_installe
             environment: BTreeMap::from([("PATH".into(), "/usr/bin:/bin".into())]),
         }).await.unwrap();
         let provider = AgentProvider::Codex;
+        runtime.use_cli("/usr/bin/true".into());
         runtime.configure_agent_launches(BTreeMap::from([(provider, AgentLaunchProfile {
             executable,
             environment: BTreeMap::from([
                 ("CODEX_HOME".into(), home.to_str().unwrap().into()),
                 ("CATE_AGENT_FIXTURE".into(), std::env::current_exe().unwrap().to_str().unwrap().into()),
             ]),
-            hook_bridge: Some(bridge.clone()),
         })])).unwrap();
         let trust = runtime.trust();
         trust.change(TrustChange { expected: trust.current().cursor, trusted: true }).await.unwrap();
@@ -75,12 +70,6 @@ async fn cancelling_hook_activity_stops_delivery_and_shutdown_keeps_the_installe
         let mut owner = connect_owner(&config).await;
         let mut observer = connect_owner(&config).await;
         let target = launch_agent(&mut owner, &panel_id, provider).await;
-        let settings_path = workspace.join(".codex/hooks.json");
-        let installed = fs::read(&settings_path).unwrap();
-        let settings: Value = serde_json::from_slice(&installed).unwrap();
-        assert_eq!(settings["hooks"]["Stop"][0]["hooks"][0]["command"],
-            format!("CATE_HOOK_PROVIDER=codex '{}' agent-hook", bridge.display()));
-
         release_hook(&workspace, "session").await;
         release_hook(&workspace, "first-start").await;
         let running = observer.call::<agent::Activity>(&()).await;
@@ -115,9 +104,6 @@ async fn cancelling_hook_activity_stops_delivery_and_shutdown_keeps_the_installe
         shutdown.send(()).unwrap();
         serving.await.unwrap().unwrap();
         assert!(connect_local(&config.runtime.socket()).await.is_err());
-        assert_eq!(fs::read(settings_path).unwrap(), installed);
-        assert_eq!(fs::read_link(&bridge).unwrap(), cli);
-        assert!(bridge.is_file());
     }).await.expect("isolated hook subscription disposal deadline");
 }
 
