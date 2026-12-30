@@ -213,7 +213,8 @@ export async function withQueue(agentId: AgentId, options: {
         if (!session?.sessionId) return []
         return await hooks.readConversation({ agentId, sessionId: session.sessionId, cwd, transcriptPath: session.transcriptPath, leafId: session.leafId }) ?? []
       },
-      settled: () => until('settled', () => status.canReceivePrompt(terminalId) && Date.now() - changedAt > QUIET_MS, 60_000),
+      // At its prompt after its first turn, not while it still opens.
+      settled: () => until('settled', () => log.some(({ at }) => at === 'request') && status.canReceivePrompt(terminalId) && Date.now() - changedAt > QUIET_MS, 60_000),
     })
     done = true
     await running
