@@ -148,7 +148,7 @@ impl AgentHooks {
         if token.len() != 64 || !token.is_ascii() {
             return false;
         }
-        for (byte, digits) in tag.iter_mut().zip(token.as_bytes().chunks_exact(2)) {
+        for (byte, digits) in tag.iter_mut().zip(token.as_bytes().as_chunks::<2>().0) {
             let Some(read) = std::str::from_utf8(digits)
                 .ok()
                 .and_then(|digits| u8::from_str_radix(digits, 16).ok())
