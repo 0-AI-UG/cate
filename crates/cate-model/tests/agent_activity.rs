@@ -498,3 +498,56 @@ fn only_a_compaction_the_person_asked_claude_for_keeps_it_busy() {
     assert_eq!(read(compact("auto")), None);
     assert_eq!(read(compact("manual")), Some(Some(true)));
 }
+
+#[test]
+fn a_question_is_told_as_one_by_every_cli_with_the_id_a_typed_reply_answers() {
+    let asked = json!({"questions": [{"question": "Which branch?", "options": []}]});
+    let cases = [
+        (
+            AgentProvider::ClaudeCode,
+            json!({"hook_event_name": "Ask", "tool_name": "AskUserQuestion",
+                "tool_input": asked, "ask_id": "q1"}),
+            false,
+        ),
+        (
+            AgentProvider::Codex,
+            json!({"hook_event_name": "Ask", "tool_name": "request_user_input",
+                "tool_input": asked, "ask_id": "q1", "standing": true}),
+            true,
+        ),
+        (
+            AgentProvider::OpenCode,
+            json!({"type": "question.asked", "requestID": "q1", "questions": asked["questions"]}),
+            false,
+        ),
+        (
+            AgentProvider::Pi,
+            json!({"type": "ui_prompt_start",
+                "prompt": {"kind": "input", "id": "q1", "title": "Which branch?"}}),
+            false,
+        ),
+    ];
+    for (provider, payload, standing) in cases {
+        let mut activity = AgentActivity::new(provider);
+        activity.observe(normalize_agent_hook(provider, &payload).unwrap());
+        let told = activity.told().unwrap();
+        assert_eq!(told.detail, "Which branch?", "{provider:?}");
+        assert_eq!(
+            (told.question, told.ask_id.as_deref(), told.standing),
+            (true, Some("q1"), standing),
+            "{provider:?}"
+        );
+    }
+
+    // Picking one option takes no typed reply, and a permission is no question.
+    let picked = json!({"type": "question.asked", "requestID": "q1",
+        "questions": [{"question": "Which?", "custom": false, "options": [{"label": "a"}]}]});
+    let run = json!({"type": "permission.asked", "requestID": "p1", "permission": "bash",
+        "metadata": {"command": "npm test"}});
+    for (payload, question) in [(picked, true), (run, false)] {
+        let mut activity = AgentActivity::new(AgentProvider::OpenCode);
+        activity.observe(normalize_agent_hook(AgentProvider::OpenCode, &payload).unwrap());
+        let told = activity.told().unwrap();
+        assert_eq!((told.question, told.ask_id), (question, None));
+    }
+}

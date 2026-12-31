@@ -6,7 +6,7 @@
 use cate_foundation::{JsonStore, StoreError};
 use cate_model::PanelId;
 use cate_protocol::agent_notices::{AGENT_WAIT_SETTLE, AgentNotice, AgentNotices};
-use cate_protocol::notification_rpc::NotificationSnapshot;
+use cate_protocol::notification_rpc::{NotificationSnapshot, SentMessage};
 pub use cate_protocol::push::ConnectPush;
 use cate_protocol::push::{
     ConnectPushResult, PushBlocked, PushMessage, PushStatus, PushWorkspace, decode_push_key,
@@ -15,7 +15,7 @@ use cate_protocol::push::{
 use cate_transport::{push::seal_push, rendezvous::Rendezvous};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     future::Future,
     path::Path,
     sync::{Arc, Mutex},
@@ -79,13 +79,15 @@ impl PushSender for ConnectSender {
     }
 }
 
-/// Pushes the runtime's warnings, each once, the kept ones first.
+/// Pushes the runtime's warnings and sent messages, each once, the kept ones
+/// first.
 pub(crate) async fn follow_warnings(
     mut warnings: tokio::sync::watch::Receiver<NotificationSnapshot>,
     network: crate::direct_network::DirectNetwork,
     workspace: PushWorkspace,
 ) {
     let mut told = Vec::new();
+    let mut told_messages: Vec<String> = Vec::new();
     loop {
         let snapshot = warnings.borrow_and_update().clone();
         told.retain(|warning| snapshot.warnings.contains(warning));
@@ -104,6 +106,28 @@ pub(crate) async fn follow_warnings(
                 panel_id: None,
                 title,
                 body,
+                ask_id: None,
+                subject: None,
+            };
+            push.notify(&workspace, &event, network.push_sender().as_ref())
+                .await;
+        }
+        told_messages.retain(|id| snapshot.messages.iter().any(|sent| &sent.id == id));
+        for sent in &snapshot.messages {
+            if told_messages.contains(&sent.id) {
+                continue;
+            }
+            told_messages.push(sent.id.clone());
+            let Some(push) = network.push() else {
+                continue;
+            };
+            let event = PushEvent {
+                kind: SentMessage::EVENT.to_owned(),
+                panel_id: Some(sent.panel.as_str().to_owned()),
+                title: sent.title.clone(),
+                body: sent.body.clone(),
+                ask_id: None,
+                subject: Some(sent.subject()),
             };
             push.notify(&workspace, &event, network.push_sender().as_ref())
                 .await;
@@ -170,6 +194,8 @@ pub(crate) async fn follow_agents(
                             panel_id: Some(panel.as_str().to_owned()),
                             title: notice.title,
                             body: notice.body,
+                            ask_id: notice.ask_id,
+                            subject: Some(panel.as_str().to_owned()),
                         };
                         push.notify(&workspace, &event, network.push_sender().as_ref())
                             .await;
@@ -187,6 +213,11 @@ pub struct PushEvent {
     pub panel_id: Option<String>,
     pub title: String,
     pub body: String,
+    /// On a question a typed reply answers: its id.
+    pub ask_id: Option<String>,
+    /// What it is about: a newer push of the same subject replaces it on the
+    /// device. None for a notice about nothing in particular.
+    pub subject: Option<String>,
 }
 
 #[derive(Debug)]
@@ -231,6 +262,8 @@ impl PushFile {
 struct State {
     store: JsonStore<PushFile>,
     file: PushFile,
+    /// Targets the last push did not get through to.
+    failing: HashSet<String>,
 }
 
 /// The runtime's push registrations, one target per device, stored at an
@@ -248,23 +281,26 @@ impl PushService {
         let mut store = JsonStore::new(path, MAX_BYTES, PushFile::valid)?;
         let file = store.load_strict()?.unwrap_or_default();
         Ok(Self {
-            state: Arc::new(Mutex::new(State { store, file })),
+            state: Arc::new(Mutex::new(State {
+                store,
+                file,
+                failing: HashSet::new(),
+            })),
             machine_id,
             clock,
         })
     }
 
     pub fn status(&self, device: &str, sender: Option<&impl PushSender>) -> PushStatus {
-        let registered = self
-            .state
-            .lock()
-            .expect("push state")
+        let state = self.state.lock().expect("push state");
+        let entry = state
             .file
             .targets
             .iter()
-            .any(|entry| entry.device == device);
+            .find(|entry| entry.device == device);
         PushStatus {
-            registered,
+            registered: entry.is_some(),
+            failing: entry.is_some_and(|entry| state.failing.contains(&entry.target)),
             blocked: match sender {
                 None => Some(PushBlocked::CateConnectOff),
                 Some(sender) if !sender.available() => Some(PushBlocked::ServiceUnavailable),
@@ -333,7 +369,7 @@ impl PushService {
         if targets.is_empty() {
             return;
         }
-        let message = PushMessage::bounded(
+        let mut message = PushMessage::bounded(
             self.machine_id.clone(),
             workspace.clone(),
             event.kind.clone(),
@@ -341,10 +377,11 @@ impl PushService {
             &event.title,
             &event.body,
         );
+        message.ask_id.clone_from(&event.ask_id);
         // Workspaces of two machines may have panels of the same id.
         let collapse_id = push_collapse_id(
             &format!("{}.{}", self.machine_id, workspace.id),
-            event.panel_id.as_deref(),
+            event.subject.as_deref(),
             (self.clock)(),
         );
         for entry in targets {
@@ -371,9 +408,31 @@ impl PushService {
                     collapse_id: collapse_id.clone(),
                 })
                 .await;
+            self.note(&entry.target, delivery);
             if delivery == PushDelivery::BadTarget {
                 // A failed cleanup leaves the target for the next bad reply.
                 let _ = self.drop_targets(|stored| stored == &entry);
+            }
+        }
+    }
+
+    /// Keeps and logs when pushes to a target stop and start getting through.
+    fn note(&self, target: &str, delivery: PushDelivery) {
+        let mut state = self.state.lock().expect("push state");
+        let service = target.split(':').next().unwrap_or_default();
+        match delivery {
+            PushDelivery::Sent => {
+                if state.failing.remove(target) {
+                    eprintln!("push: a {service} device is sent to again");
+                }
+            }
+            PushDelivery::Unavailable => {
+                if state.failing.insert(target.to_owned()) {
+                    eprintln!("push: a {service} device was not reached");
+                }
+            }
+            PushDelivery::BadTarget => {
+                state.failing.remove(target);
             }
         }
     }
@@ -465,7 +524,8 @@ mod tests {
                 .unwrap(),
             PushStatus {
                 registered: true,
-                blocked: None
+                blocked: None,
+                failing: false,
             }
         );
         push.register("phone", &target("cd"), &key, Some(&sender))
@@ -477,6 +537,8 @@ mod tests {
                 panel_id: Some("claude".into()),
                 title: "Claude Code needs input".into(),
                 body: "Claude Code is waiting for your response.".into(),
+                ask_id: None,
+                subject: Some("claude".into()),
             },
             Some(&sender),
         )
@@ -488,6 +550,8 @@ mod tests {
                 panel_id: None,
                 title: "Build done".into(),
                 body: "All green".into(),
+                ask_id: None,
+                subject: None,
             },
             Some(&sender),
         )
@@ -517,6 +581,7 @@ mod tests {
                 panel_id: Some("claude".into()),
                 title: "Claude Code needs input".into(),
                 body: "Claude Code is waiting for your response.".into(),
+                ask_id: None,
             })
         );
         assert_eq!(open_push(&[0; PUSH_KEY_BYTES], &sent[0].sealed), None);
@@ -541,6 +606,8 @@ mod tests {
                 panel_id: None,
                 title: "t".into(),
                 body: "b".into(),
+                ask_id: None,
+                subject: None,
             },
             Some(&gone),
         )
@@ -566,7 +633,8 @@ mod tests {
             push.status("phone", None::<&Sender>),
             PushStatus {
                 registered: false,
-                blocked: Some(PushBlocked::CateConnectOff)
+                blocked: Some(PushBlocked::CateConnectOff),
+                failing: false,
             }
         );
         let unavailable = Sender::new(false, PushDelivery::Unavailable);
@@ -625,10 +693,45 @@ mod tests {
             panel_id: Some("claude".into()),
             title: "t".into(),
             body: "b".into(),
+            ask_id: None,
+            subject: Some("claude".into()),
         };
         push.notify(&workspace(), &event, Some(&sender)).await;
         push.notify(&workspace(), &event, Some(&sender)).await;
         // Only the first, once for each event.
         assert_eq!(*sender.sent.lock().unwrap(), 2);
+    }
+
+    #[tokio::test]
+    async fn says_that_pushes_to_a_device_do_not_get_through_until_one_does() {
+        let directory = cate_test_support::TestRun::new().unwrap();
+        let push = service(directory.root());
+        let lost = Sender::new(true, PushDelivery::Unavailable);
+        let key = encode_push_key(&KEY);
+        push.register("phone", &target("ab"), &key, Some(&lost))
+            .unwrap();
+        let event = PushEvent {
+            kind: "agent.question".into(),
+            panel_id: Some("claude".into()),
+            title: "t".into(),
+            body: "b".into(),
+            ask_id: Some("q1".into()),
+            subject: Some("claude".into()),
+        };
+        push.notify(&workspace(), &event, Some(&lost)).await;
+        // Registering the same target again keeps what is known of it.
+        assert!(
+            push.register("phone", &target("ab"), &key, Some(&lost))
+                .unwrap()
+                .failing
+        );
+        let sent = lost.sent.lock().unwrap()[0].sealed.clone();
+        assert_eq!(
+            open_push(&KEY, &sent).unwrap().ask_id.as_deref(),
+            Some("q1")
+        );
+        let back = Sender::new(true, PushDelivery::Sent);
+        push.notify(&workspace(), &event, Some(&back)).await;
+        assert!(!push.status("phone", Some(&back)).failing);
     }
 }

@@ -1612,6 +1612,7 @@ mod tests {
         let push = PushStatus {
             registered: true,
             blocked: None,
+            failing: false,
         };
         let power = PowerSnapshot {
             epoch,
@@ -1930,6 +1931,7 @@ mod tests {
                         &cate_protocol::push::PushStatus {
                             registered: false,
                             blocked: None,
+                            failing: false,
                         },
                     )
                     .unwrap(),

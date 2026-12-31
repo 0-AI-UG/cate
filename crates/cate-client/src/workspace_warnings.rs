@@ -2,7 +2,8 @@ use cate_model::EpochId;
 use cate_protocol::{
     Message, Reply, RpcMethod,
     notification_rpc::{
-        MAX_SENT_MESSAGES, MAX_WORKSPACE_WARNINGS, NotificationCursor, NotificationSnapshot, Poll, PollRequest,
+        MAX_SENT_MESSAGES, MAX_WORKSPACE_WARNINGS, NotificationCursor, NotificationSnapshot, Poll,
+        PollRequest,
     },
 };
 use std::time::{Duration, Instant};

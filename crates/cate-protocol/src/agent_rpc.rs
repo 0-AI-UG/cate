@@ -361,7 +361,8 @@ pub struct ActivitySnapshot {
     pub cursor: ActivityCursor,
     pub entries: Vec<ActivityEntry>,
     pub turn_completions: Vec<AgentTurnCompletion>,
-    /// What each agent awaiting approval asks to do, when its CLI said.
+    /// What each agent awaiting approval asks to do, when its CLI said, and
+    /// the question one asked while it works on.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub permissions: Vec<AgentPermission>,
     /// The agents that take no prompt until a person acts.
@@ -429,7 +430,10 @@ impl ActivitySnapshot {
                     && self.entries.iter().any(|entry| {
                         entry.terminal == permission.terminal.terminal
                             && entry.session == permission.terminal.session
-                            && entry.status == AgentStatus::AwaitingApproval
+                            && match permission.standing {
+                                false => entry.status == AgentStatus::AwaitingApproval,
+                                true => entry.status != AgentStatus::Exited,
+                            }
                     })
             })
     }
@@ -503,6 +507,14 @@ pub struct AgentHooksNotice {
 pub struct AgentPermission {
     pub terminal: TerminalResource,
     pub detail: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub question: bool,
+    /// On a question a typed reply answers: its id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask_id: Option<String>,
+    /// A question it asked without waiting for the answer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub standing: bool,
 }
 
 impl AgentPermission {
@@ -510,6 +522,11 @@ impl AgentPermission {
         !self.detail.trim().is_empty()
             && self.detail.chars().count() <= cate_model::PERMISSION_DETAIL_CHARS
             && !self.detail.chars().any(char::is_control)
+            && (self.question || (self.ask_id.is_none() && !self.standing))
+            && self
+                .ask_id
+                .as_ref()
+                .is_none_or(|id| !id.is_empty() && id.len() <= cate_model::MAX_ASK_ID_BYTES)
     }
 }
 

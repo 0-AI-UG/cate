@@ -1,5 +1,5 @@
 use cate_model::PanelId;
-use cate_protocol::notification_rpc::WorkspaceWarning;
+use cate_protocol::notification_rpc::{SentMessage, WorkspaceWarning};
 use std::{mem::discriminant, time::Duration};
 
 const DEBOUNCE: Duration = Duration::from_millis(300);
@@ -22,16 +22,36 @@ pub enum NotificationEvent {
         title: String,
         body: String,
     },
+    AgentQuestion {
+        panel: PanelId,
+        title: String,
+        body: String,
+        /// Set when a typed reply answers it.
+        ask_id: Option<String>,
+    },
     WorkspaceWarning(WorkspaceWarning),
+    /// Sent with `cate notify`: it stands beside all others and takes no reply.
+    MessageSent(SentMessage),
 }
 
 impl NotificationEvent {
-    fn panel(&self) -> Option<&PanelId> {
+    /// The panel that wants the person until its agent works again.
+    pub fn waiting_panel(&self) -> Option<&PanelId> {
         match self {
-            Self::AgentNeedsInput { panel, .. } | Self::AgentNeedsPermission { panel, .. } => {
-                Some(panel)
-            }
-            Self::WorkspaceWarning(_) => None,
+            Self::AgentNeedsInput { panel, .. }
+            | Self::AgentNeedsPermission { panel, .. }
+            | Self::AgentQuestion { panel, .. } => Some(panel),
+            Self::WorkspaceWarning(_) | Self::MessageSent(_) => None,
+        }
+    }
+
+    /// Names what it is about among a workspace's events: a newer event of the
+    /// same name replaces the older, on screen and on a device. None for a
+    /// warning about no panel.
+    pub fn subject(&self) -> Option<String> {
+        match self {
+            Self::MessageSent(sent) => Some(sent.subject()),
+            _ => self.waiting_panel().map(|panel| panel.as_str().to_owned()),
         }
     }
 
@@ -41,9 +61,29 @@ impl NotificationEvent {
                 discriminant(current) == discriminant(previous)
             }
             _ => self
-                .panel()
-                .is_some_and(|panel| previous.panel() == Some(panel)),
+                .subject()
+                .is_some_and(|subject| previous.subject() == Some(subject)),
         }
+    }
+}
+
+/// Which of a connection's sent messages were read. A new connection starts
+/// with a new one.
+#[derive(Debug, Default)]
+pub struct SentMessages(Option<Vec<String>>);
+
+impl SentMessages {
+    /// Those of `kept` that are new. What was sent before the first reading
+    /// is not told.
+    pub fn news(&mut self, kept: &[SentMessage]) -> Vec<NotificationEvent> {
+        let news = self.0.as_ref().map_or_else(Vec::new, |read| {
+            kept.iter()
+                .filter(|sent| !read.contains(&sent.id))
+                .map(|sent| NotificationEvent::MessageSent(sent.clone()))
+                .collect()
+        });
+        self.0 = Some(kept.iter().map(|sent| sent.id.clone()).collect());
+        news
     }
 }
 
@@ -85,14 +125,14 @@ impl<W> Default for NotificationGate<W> {
 }
 
 impl<W: Eq> NotificationGate<W> {
-    /// Replace the workspace's pending event for this panel or warning kind.
+    /// Replace the workspace's pending event of this subject or warning kind.
     pub fn schedule(&mut self, workspace: W, event: NotificationEvent, now: Duration) {
         if self.disposed {
             return;
         }
         self.pending
             .retain(|entry| entry.workspace != workspace || !event.replaces(&entry.event));
-        let delay = if event.panel().is_some() {
+        let delay = if event.waiting_panel().is_some() {
             AGENT_DELAY
         } else {
             DEBOUNCE
@@ -106,8 +146,9 @@ impl<W: Eq> NotificationGate<W> {
 
     /// Cancel a pending request when this agent resumes or its panel closes.
     pub fn cancel_panel(&mut self, workspace: &W, panel: &PanelId) {
-        self.pending
-            .retain(|entry| &entry.workspace != workspace || entry.event.panel() != Some(panel));
+        self.pending.retain(|entry| {
+            &entry.workspace != workspace || entry.event.waiting_panel() != Some(panel)
+        });
     }
 
     pub fn clear_workspace(&mut self, workspace: &W) {

@@ -17,6 +17,7 @@ pub const AGENT_WAIT_SETTLE: Duration = Duration::from_millis(1_500);
 pub enum AgentNoticeKind {
     NeedsInput,
     NeedsPermission,
+    Question,
 }
 
 impl AgentNoticeKind {
@@ -25,6 +26,7 @@ impl AgentNoticeKind {
         match self {
             Self::NeedsInput => "agent.needsInput",
             Self::NeedsPermission => "agent.needsPermission",
+            Self::Question => "agent.question",
         }
     }
 }
@@ -35,6 +37,8 @@ pub struct AgentNotice {
     pub panel: PanelId,
     pub title: String,
     pub body: String,
+    /// On a question a typed reply answers: its id.
+    pub ask_id: Option<String>,
 }
 
 /// What a change of activity means.
@@ -55,6 +59,8 @@ pub struct AgentNotices {
 struct Observation {
     entry: ActivityEntry,
     completion: Option<u64>,
+    /// The question it asked while it works on, and the id a reply answers.
+    standing: Option<(String, Option<String>)>,
 }
 
 impl Observation {
@@ -67,8 +73,13 @@ impl Observation {
     /// What was told of it still holds: other work beside it changes nothing.
     fn still(&self, other: &Self) -> bool {
         self.same_terminal(other)
-            && self.entry.status == other.entry.status
-            && self.completion == other.completion
+            && match other.standing {
+                // It stands while the agent goes on.
+                Some(_) => self.standing == other.standing,
+                None => {
+                    self.entry.status == other.entry.status && self.completion == other.completion
+                }
+            }
     }
 }
 
@@ -81,6 +92,14 @@ impl AgentNotices {
         }
     }
 
+    /// What the panel's agent did when last observed.
+    pub fn status(&self, panel: &PanelId) -> Option<AgentStatus> {
+        self.observed
+            .iter()
+            .find(|current| &current.entry.session.panel == panel)
+            .map(|current| current.entry.status)
+    }
+
     pub fn notification_terminal(
         &self,
         panel: &PanelId,
@@ -91,7 +110,9 @@ impl AgentNotices {
             .find(|current| {
                 &current.entry.session.panel == panel
                     && current.entry.status == status
-                    && (status == AgentStatus::AwaitingApproval || current.completion.is_some())
+                    && (status == AgentStatus::AwaitingApproval
+                        || current.completion.is_some()
+                        || current.standing.is_some())
             })
             .map(|current| TerminalResource {
                 session: current.entry.session.clone(),
@@ -151,9 +172,19 @@ impl AgentNotices {
                             && completion.terminal.session == entry.session
                     })
                     .map(|completion| completion.sequence);
+                let standing = activity
+                    .permissions
+                    .iter()
+                    .find(|asked| {
+                        asked.standing
+                            && asked.terminal.terminal == entry.terminal
+                            && asked.terminal.session == entry.session
+                    })
+                    .map(|asked| (asked.detail.clone(), asked.ask_id.clone()));
                 Some(Observation {
                     entry: entry.clone(),
                     completion,
+                    standing,
                 })
             })
             .collect();
@@ -172,6 +203,18 @@ impl AgentNotices {
                     .find(|previous| previous.same_terminal(current));
                 let entry = &current.entry;
                 let name = entry.provider.definition().display_name;
+                let notice = |kind, title: &str, body, ask_id| {
+                    Some(AgentNotice {
+                        kind,
+                        panel: entry.session.panel.clone(),
+                        title: format!("{name} {title}"),
+                        body,
+                        ask_id,
+                    })
+                };
+                let question = |(body, ask_id): (String, Option<String>)| {
+                    notice(AgentNoticeKind::Question, "has a question", body, ask_id)
+                };
                 let notice = match entry.status {
                     AgentStatus::AwaitingApproval
                         if previous
@@ -183,15 +226,20 @@ impl AgentNotices {
                             permission.terminal.terminal == entry.terminal
                                 && permission.terminal.session == entry.session
                         });
-                        Some(AgentNotice {
-                            kind: AgentNoticeKind::NeedsPermission,
-                            panel: entry.session.panel.clone(),
-                            title: format!("{name} needs permission"),
-                            body: asked.map_or_else(
-                                || "Waiting for your approval.".to_owned(),
-                                |permission| permission.detail.clone(),
+                        match asked {
+                            Some(asked) if asked.question => {
+                                question((asked.detail.clone(), asked.ask_id.clone()))
+                            }
+                            asked => notice(
+                                AgentNoticeKind::NeedsPermission,
+                                "needs permission",
+                                asked.map_or_else(
+                                    || "Waiting for your approval.".to_owned(),
+                                    |asked| asked.detail.clone(),
+                                ),
+                                None,
                             ),
-                        })
+                        }
                     }
                     // The runtime names a completion only once nothing the
                     // agent started still runs.
@@ -200,12 +248,22 @@ impl AgentNotices {
                             && current.completion
                                 > previous.and_then(|previous| previous.completion) =>
                     {
-                        Some(AgentNotice {
-                            kind: AgentNoticeKind::NeedsInput,
-                            panel: entry.session.panel.clone(),
-                            title: format!("{name} needs input"),
-                            body: format!("{name} is waiting for your response."),
-                        })
+                        current.standing.clone().map_or_else(
+                            || {
+                                notice(
+                                    AgentNoticeKind::NeedsInput,
+                                    "needs input",
+                                    format!("{name} is waiting for your response."),
+                                    None,
+                                )
+                            },
+                            question,
+                        )
+                    }
+                    _ if previous.and_then(|previous| previous.standing.as_ref())
+                        != current.standing.as_ref() =>
+                    {
+                        current.standing.clone().and_then(question)
                     }
                     _ => None,
                 };

@@ -58,7 +58,7 @@ pub use web_route::{WebRoute, web_route};
 mod notification;
 pub use notification::{
     AGENT_WAIT_SETTLE, AgentNotificationActivity, NotificationEvent, NotificationGate,
-    NotificationSettings,
+    NotificationSettings, SentMessages,
 };
 mod workspace_warnings;
 pub use workspace_warnings::WorkspaceWarningRequests;

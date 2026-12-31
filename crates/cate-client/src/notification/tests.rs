@@ -176,3 +176,41 @@ fn workspace_detachment_and_disposal_clear_pending_deliveries() {
     assert_eq!(gate.next_deadline(), None);
     assert!(gate.take_due(ms(4500), settings, false).is_empty());
 }
+
+#[test]
+fn every_sent_message_shows_beside_what_its_panel_asks_and_a_cancel_leaves_messages() {
+    use cate_protocol::notification_rpc::SentMessage;
+    let panel = cate_model::PanelId::new("p1").unwrap();
+    let kept = |ids: &[&str]| -> Vec<SentMessage> {
+        ids.iter()
+            .map(|id| SentMessage {
+                id: (*id).into(),
+                panel: panel.clone(),
+                title: "t".into(),
+                body: "same words".into(),
+            })
+            .collect()
+    };
+    let mut read = crate::SentMessages::default();
+    // What was sent before the client read is not told.
+    assert!(read.news(&kept(&["0"])).is_empty());
+    let news = read.news(&kept(&["0", "1", "2"]));
+    assert_eq!(news.len(), 2);
+
+    let mut gate = NotificationGate::default();
+    for message in news.clone() {
+        gate.schedule("ws", message, Duration::ZERO);
+    }
+    gate.schedule("ws", input("p1", "waits"), Duration::ZERO);
+    gate.cancel_panel(&"ws", &panel);
+    let due: Vec<_> = gate
+        .take_due(
+            Duration::from_secs(5),
+            NotificationSettings::default(),
+            false,
+        )
+        .into_iter()
+        .map(|(_, event)| event)
+        .collect();
+    assert_eq!(due, news);
+}

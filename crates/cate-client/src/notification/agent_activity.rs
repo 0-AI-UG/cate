@@ -18,6 +18,11 @@ impl AgentNotificationActivity {
             .is_some()
     }
 
+    /// What the panel's agent did when last observed.
+    pub fn status(&self, panel: &PanelId) -> Option<AgentStatus> {
+        self.0.status(panel)
+    }
+
     pub fn notification_terminal(
         &self,
         panel: &PanelId,
@@ -73,12 +78,19 @@ fn event(notice: AgentNotice) -> NotificationEvent {
         panel,
         title,
         body,
+        ask_id,
     } = notice;
     match kind {
         AgentNoticeKind::NeedsInput => NotificationEvent::AgentNeedsInput { panel, title, body },
         AgentNoticeKind::NeedsPermission => {
             NotificationEvent::AgentNeedsPermission { panel, title, body }
         }
+        AgentNoticeKind::Question => NotificationEvent::AgentQuestion {
+            panel,
+            title,
+            body,
+            ask_id,
+        },
     }
 }
 

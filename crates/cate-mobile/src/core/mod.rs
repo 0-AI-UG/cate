@@ -1008,7 +1008,6 @@ impl App {
             // Back in front: a connection may have died while the app was away.
             "app.setActive" => {
                 let active = parse::<Active>(method, params)?.active;
-                self.agents.attentive = active;
                 self.workspaces.set_active(active);
                 if active {
                     self.machines.wake_all();
@@ -1231,6 +1230,12 @@ impl App {
             }
             "push.device" => {
                 self.machines.set_push_device(parse(method, params)?);
+                Ok(Value::Null)
+            }
+            // The app looks at a computer's push status: ask for it anew.
+            "push.refresh" => {
+                parse::<Machine>(method, params)?;
+                self.machines.push_refresh().send_modify(|_| {});
                 Ok(Value::Null)
             }
             // The Rust engine takes no update from a paired device.

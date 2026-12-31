@@ -102,6 +102,17 @@ enum SessionFence {
     ClaudeClear,
 }
 
+/// What an agent asks, as a person is told.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentTold {
+    pub detail: String,
+    pub question: bool,
+    /// On a question a typed reply answers: its id.
+    pub ask_id: Option<String>,
+    /// It works on without the answer.
+    pub standing: bool,
+}
+
 /// What an interrupt would stop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Interruptible {
@@ -180,6 +191,7 @@ struct OpenAsk {
     text: Option<String>,
     /// What a client can answer.
     content: Option<AgentAskContent>,
+    question: bool,
     /// The agent this one started that asks. Its question neither makes the
     /// turn run nor ends it.
     by: Option<String>,
@@ -338,6 +350,37 @@ impl AgentActivity {
     /// at most `PERMISSION_DETAIL_CHARS` characters.
     pub fn permission(&self) -> Option<&str> {
         self.asked_text.as_deref().filter(|_| self.waits())
+    }
+
+    /// What a person is told it asks: what it waits for, else the question it
+    /// asked last while it works on.
+    pub fn told(&self) -> Option<AgentTold> {
+        // With its id only while a typed reply answers it.
+        let reply = |told: &OpenAsk| {
+            (self.ask())
+                .filter(|ask| ask.id == told.id && ask.content.takes_reply())
+                .map(|ask| ask.id)
+        };
+        if self.waits() {
+            let question = (self.asks.first()).filter(|ask| !self.unclear() && ask.question);
+            return Some(AgentTold {
+                detail: self.permission()?.to_owned(),
+                question: question.is_some(),
+                ask_id: question.and_then(reply),
+                standing: false,
+            });
+        }
+        // What it would go on with at its prompt comes before.
+        if self.status == AgentStatus::Exited || self.offered().is_some() {
+            return None;
+        }
+        let asked = self.standing.last().filter(|ask| ask.question)?;
+        Some(AgentTold {
+            detail: asked.shown(),
+            question: true,
+            ask_id: reply(asked),
+            standing: true,
+        })
     }
 
     /// What the agent asks now that a client can answer for the person; none
@@ -987,6 +1030,7 @@ impl AgentActivity {
             call: event.ask_call.map(str::to_owned),
             text: event.permission.clone(),
             content: event.ask.clone(),
+            question: event.question,
             by: by.map(str::to_owned),
         }
     }

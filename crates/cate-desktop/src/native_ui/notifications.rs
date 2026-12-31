@@ -1,5 +1,6 @@
 use cate_client::{
     AgentNotificationActivity, NotificationEvent, NotificationGate, NotificationSettings,
+    SentMessages,
 };
 use cate_desktop::{AgentNotificationSnapshot, DesktopWorkspace, OpenWorkspace};
 use cate_model::{AgentStatus, EpochId, PanelId};
@@ -108,6 +109,7 @@ struct WorkspaceAlerts {
     gate: NotificationGate<()>,
     warnings_gate: NotificationGate<()>,
     observed_warnings: Vec<WorkspaceWarning>,
+    messages: SentMessages,
     reset: Vec<ResetFile>,
     posted: Vec<(String, AlertTarget)>,
 }
@@ -119,6 +121,11 @@ enum AlertTarget {
         status: AgentStatus,
     },
     Warning(WorkspaceWarning),
+    /// A message sent from a panel.
+    Message {
+        id: String,
+        panel: PanelId,
+    },
 }
 
 impl AlertTarget {
@@ -132,7 +139,7 @@ impl AlertTarget {
                     .as_ref()
                     == Some(terminal)
             }
-            Self::Warning(_) => true,
+            Self::Warning(_) | Self::Message { .. } => true,
         }
     }
 }
@@ -149,7 +156,7 @@ impl Alert {
     pub fn source_panel(&self) -> Option<&cate_model::PanelId> {
         match &self.target {
             AlertTarget::Agent { terminal, .. } => Some(&terminal.session.panel),
-            AlertTarget::Warning(_) => None,
+            AlertTarget::Warning(_) | AlertTarget::Message { .. } => None,
         }
     }
 }
@@ -181,6 +188,7 @@ impl WorkspaceAlerts {
             self.gate.clear_workspace(&());
             self.warnings_gate.clear_workspace(&());
             self.observed_warnings.clear();
+            self.messages = Default::default();
             self.reset.clear();
             retired.extend(self.posted.drain(..).map(|(tag, _)| tag));
             self.epoch = feed.map(|feed| feed.epoch.clone());
@@ -215,6 +223,9 @@ impl WorkspaceAlerts {
                     );
                 }
             }
+            for message in self.messages.news(&snapshot.messages) {
+                self.warnings_gate.schedule((), message, now);
+            }
             self.observed_warnings.clone_from(&snapshot.warnings);
             self.reset.clone_from(&snapshot.reset);
         }
@@ -246,6 +257,22 @@ impl WorkspaceAlerts {
                     }
                     NotificationEvent::AgentNeedsInput { panel, title, body } => {
                         (panel, title, body, AgentStatus::Idle)
+                    }
+                    NotificationEvent::AgentQuestion {
+                        panel, title, body, ..
+                    } => {
+                        let status = self.activity.as_ref()?.status(&panel)?;
+                        (panel, title, body, status)
+                    }
+                    NotificationEvent::MessageSent(sent) => {
+                        return Some(Alert {
+                            target: AlertTarget::Message {
+                                id: sent.id,
+                                panel: sent.panel,
+                            },
+                            title: sent.title,
+                            body: sent.body,
+                        });
                     }
                     NotificationEvent::WorkspaceWarning(warning) => {
                         let reset = self.reset.iter().find(|reset| reset.warning == warning);
@@ -290,6 +317,7 @@ impl WorkspaceAlerts {
         let (_, target) = self.posted.iter().find(|(posted, _)| posted == tag)?;
         Some(match target {
             AlertTarget::Agent { terminal, .. } => Some(terminal.session.panel.clone()),
+            AlertTarget::Message { panel, .. } => Some(panel.clone()),
             AlertTarget::Warning(_) => None,
         })
     }
@@ -303,6 +331,7 @@ impl WorkspaceAlerts {
             AlertTarget::Warning(warning) => {
                 format!("cate-warning-{epoch}:{}", warning_key(*warning))
             }
+            AlertTarget::Message { id, .. } => format!("cate-message-{epoch}:{id}"),
         };
         self.posted.retain(|(posted, _)| *posted != tag);
         self.posted.push((tag.clone(), alert.target.clone()));

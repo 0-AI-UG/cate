@@ -667,8 +667,8 @@ async fn watch_power(
 }
 
 /// Registers this phone's pushes with a connected computer, and again while
-/// they are blocked: Cate Connect registers a moment after network access
-/// changes.
+/// they are blocked, as Cate Connect registers a moment after network access
+/// changes, or failing, which only the computer can tell has ended.
 async fn register_push(
     endpoint: &NetworkWorkspaceEndpoint,
     declaration: ClientDeclaration,
@@ -686,7 +686,7 @@ async fn register_push(
                 let status =
                     call_method::<runtime_rpc::RegisterDevicePush>(read, write, 2, &wanted).await?;
                 if let Some(status) = status {
-                    retry = status.blocked.is_some();
+                    retry = status.blocked.is_some() || status.failing;
                     if !tell(News::Push(status)) {
                         break;
                     }

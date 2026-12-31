@@ -5,13 +5,13 @@
 use super::{bridge::Bridge, workspaces::Contents, workspaces::Workspaces};
 use cate_client::{
     AgentNotificationActivity, AgentNotificationSnapshot, AgentPhase, NotificationEvent,
-    NotificationGate, NotificationSettings, ThreadSources, ThreadWatch, WorkspaceThreads,
-    agent_phase, computer_of, id_on_computer, panel_agent_entry,
+    NotificationGate, NotificationSettings, SentMessages, ThreadSources, ThreadWatch,
+    WorkspaceThreads, agent_phase, computer_of, id_on_computer, panel_agent_entry,
 };
 use cate_model::{AgentProvider, AgentStatus, Document, EpochId, PanelId, agent_title};
 use cate_protocol::{
     agent_rpc::SourceLines,
-    notification_rpc::{ResetFile, WorkspaceWarning},
+    notification_rpc::{ResetFile, SentMessage, WorkspaceWarning},
     push::push_collapse_id,
 };
 use serde::Serialize;
@@ -39,6 +39,7 @@ struct Memory {
 #[derive(Default)]
 struct Live {
     threads: ThreadWatch,
+    messages: SentMessages,
     notifications: Option<(EpochId, AgentNotificationActivity)>,
 }
 
@@ -47,8 +48,6 @@ pub(super) struct Agents {
     gate: NotificationGate<String>,
     /// The gate's and the thread watches' clock counts from here.
     started: Instant,
-    /// The app is in front.
-    pub(super) attentive: bool,
     /// When a held thread may show.
     held: Option<Duration>,
     bridge: Bridge,
@@ -94,13 +93,13 @@ fn phase_name(phase: AgentPhase) -> &'static str {
     }
 }
 
-/// As the computer files a push about the same panel; a warning, which names
+/// As the computer files a push about the same subject; a warning, which has
 /// none, stays distinct.
-fn collapse_id(workspace: &str, panel: Option<&PanelId>) -> String {
+fn collapse_id(workspace: &str, subject: Option<&str>) -> String {
     let computer = computer_of(workspace);
     let machine = computer.strip_prefix("paired:").unwrap_or(computer);
     let runtime = format!("{machine}.{}", id_on_computer(workspace));
-    push_collapse_id(&runtime, panel.map(PanelId::as_str), now_ms())
+    push_collapse_id(&runtime, subject, now_ms())
 }
 
 fn now_ms() -> u64 {
@@ -117,7 +116,6 @@ impl Agents {
             workspaces: BTreeMap::new(),
             gate: NotificationGate::default(),
             started: Instant::now(),
-            attentive: true,
             held: None,
             bridge,
         }
@@ -151,6 +149,10 @@ impl Agents {
                         self.gate.schedule(id.to_owned(), event, now);
                     }
                 }
+                let live = memory.live.get_or_insert_default();
+                for message in live.messages.news(&told.messages) {
+                    self.gate.schedule(id.to_owned(), message, now);
+                }
             }
             let Some(read) = contents.activity.as_deref() else {
                 continue;
@@ -181,7 +183,8 @@ impl Agents {
                 .unwrap_or_default();
             for event in news {
                 match event {
-                    NotificationEvent::AgentNeedsPermission { panel, body, .. } => {
+                    NotificationEvent::AgentNeedsPermission { panel, body, .. }
+                    | NotificationEvent::AgentQuestion { panel, body, .. } => {
                         memory.attention.insert(panel, Some(body));
                     }
                     NotificationEvent::AgentNeedsInput { panel, .. } => {
@@ -203,12 +206,20 @@ impl Agents {
                 {
                     memory.since.insert(panel.clone(), (phase, now_ms()));
                 }
-                // Back at work, what it asked for is answered.
-                if entry.status == AgentStatus::Running && memory.attention.remove(panel).is_some()
+                // Back at work, what it asked for is answered, unless it asked
+                // to be answered while it works on.
+                let standing = read.activity.permissions.iter().any(|asked| {
+                    asked.standing
+                        && asked.terminal.terminal == entry.terminal
+                        && asked.terminal.session == entry.session
+                });
+                if entry.status == AgentStatus::Running
+                    && !standing
+                    && memory.attention.remove(panel).is_some()
                 {
                     self.bridge.tell(
                         "notification.withdraw",
-                        json!({ "id": collapse_id(id, Some(panel)) }),
+                        json!({ "id": collapse_id(id, Some(panel.as_str())) }),
                     );
                 }
             }
@@ -274,18 +285,34 @@ impl Agents {
 
     /// Hands the app the notifications that are due.
     pub(super) fn notify(&mut self) {
+        // The app decides what shows while it is in front: it knows which
+        // agent is on screen.
         let due = self.gate.take_due(
             self.started.elapsed(),
             NotificationSettings::default(),
-            self.attentive,
+            false,
         );
         for (workspace, event) in due {
+            let id = collapse_id(&workspace, event.subject().as_deref());
+            let mut reply = None;
             let (kind, panel, title, body) = match event {
                 NotificationEvent::AgentNeedsInput { panel, title, body } => {
                     ("agent.needsInput", Some(panel), title, body)
                 }
                 NotificationEvent::AgentNeedsPermission { panel, title, body } => {
                     ("agent.needsPermission", Some(panel), title, body)
+                }
+                NotificationEvent::AgentQuestion {
+                    panel,
+                    title,
+                    body,
+                    ask_id,
+                } => {
+                    reply = ask_id;
+                    ("agent.question", Some(panel), title, body)
+                }
+                NotificationEvent::MessageSent(sent) => {
+                    (SentMessage::EVENT, Some(sent.panel), sent.title, sent.body)
                 }
                 NotificationEvent::WorkspaceWarning(warning) => {
                     let reset = self
@@ -296,17 +323,18 @@ impl Agents {
                     ("runtime.warning", None, title, body)
                 }
             };
-            self.bridge.tell(
-                "notification.show",
-                json!({
-                    "id": collapse_id(&workspace, panel.as_ref()),
-                    "workspaceId": workspace,
-                    "panelId": panel.as_ref().map(PanelId::as_str),
-                    "kind": kind,
-                    "title": title,
-                    "body": body,
-                }),
-            );
+            let mut notification = json!({
+                "id": id,
+                "workspaceId": workspace,
+                "panelId": panel.as_ref().map(PanelId::as_str),
+                "kind": kind,
+                "title": title,
+                "body": body,
+            });
+            if let Some(reply) = reply {
+                notification["askId"] = reply.into();
+            }
+            self.bridge.tell("notification.show", notification);
         }
     }
 }

@@ -163,6 +163,7 @@ mod tests {
         let off = PushStatus {
             registered: false,
             blocked: Some(PushBlocked::CateConnectOff),
+            failing: false,
         };
         answer(&mut push, read, off);
         assert_eq!(
