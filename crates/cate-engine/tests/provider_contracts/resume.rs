@@ -214,7 +214,7 @@ async fn check_permission() {
     hook(serde_json::json!({
         "hook_event_name": "Ask", "session_id": "fixture-session", "ask_id": "first",
         "turn_id": "fixture-turn", "tool_name": "Bash",
-        "tool_input": {"command": "printf ready"},
+        "tool_input": {"command": " printf ready "},
     }));
     wait_file(&provider_root.join("hook-sent.json")).await;
     let pending = peer.call::<agent::Activity>(&()).await;
@@ -244,7 +244,7 @@ async fn check_permission() {
     };
     assert_eq!(panel, &session.panel);
     assert_eq!(title, "Codex needs permission");
-    assert!(body.contains("printf ready"), "{body}");
+    assert_eq!(body, "printf ready");
     for (sequence, bytes) in [(2, b"some text".as_slice()), (3, b"\x1b[B".as_slice())] {
         assert_eq!(
             peer.call::<rpc::Control>(&input(sequence, bytes))
@@ -321,6 +321,37 @@ async fn check_permission() {
         wait_file(&provider_root.join("hook-sent.json")).await;
         expect_activity(&mut peer, &session, terminal, AgentProvider::Codex, status).await;
     }
+
+    // Without a command the notice names the tool.
+    for (event, at, status) in [
+        ("TurnStart", 10, AgentStatus::Running),
+        ("Ask", 20, AgentStatus::AwaitingApproval),
+    ] {
+        fs::remove_file(provider_root.join("hook-sent.json")).unwrap();
+        hook(serde_json::json!({
+            "hook_event_name": event, "session_id": "fixture-session", "turn_id": "named",
+            "ask_id": "named", "tool_name": "Bash",
+        }));
+        wait_file(&provider_root.join("hook-sent.json")).await;
+        expect_activity(&mut peer, &session, terminal, AgentProvider::Codex, status).await;
+        observer.observe(
+            &peer.call::<agent::Activity>(&()).await,
+            &peer.call::<rpc::Sessions>(&()).await,
+            &mut gate,
+            &(),
+            Duration::from_secs(at),
+        );
+    }
+    let alerts = gate.take_due(
+        Duration::from_secs(30),
+        cate_client::NotificationSettings::default(),
+        false,
+    );
+    assert!(
+        alerts.iter().any(|(_, alert)| matches!(alert,
+            cate_client::NotificationEvent::AgentNeedsPermission { body, .. } if body == "Bash")),
+        "{alerts:?}"
+    );
 
     fs::write(provider_root.join("exit"), []).unwrap();
     wait_session(&mut peer, rpc::SessionState::Exited).await;
@@ -1187,17 +1218,19 @@ async fn check_restarted_resume(changed: Option<&str>, use_worktree: bool) {
             operation: 1,
         };
         if changed == Some("resume-spawn") {
-            // Codex starts through Cate's launcher, which then cannot run.
+            // Codex starts through Cate's launcher, which then cannot run: a
+            // folder in its place is neither rewritten nor started.
             let launcher = config
                 .runtime
                 .directory()
                 .join("agents/hooks/cate-hook-codex/codex");
-            fs::set_permissions(&launcher, fs::Permissions::from_mode(0o600)).unwrap();
+            fs::remove_file(&launcher).unwrap();
+            fs::create_dir(&launcher).unwrap();
             let failed = retry_capacity::<rpc::ResumeAgent>(&mut peer, &request).await;
             assert_eq!(
                 failed.outcome,
                 rpc::LaunchOutcome::Rejected {
-                    reason: rpc::LaunchRejection::Internal
+                    reason: rpc::LaunchRejection::Gone
                 }
             );
             let catalog = peer.call::<rpc::Sessions>(&()).await;
@@ -1213,7 +1246,7 @@ async fn check_restarted_resume(changed: Option<&str>, use_worktree: bool) {
                 retry_capacity::<rpc::ResumeAgent>(&mut peer, &request).await,
                 failed
             );
-            fs::set_permissions(&launcher, fs::Permissions::from_mode(0o700)).unwrap();
+            fs::remove_dir(&launcher).unwrap();
             request.operation += 1;
             request.source = cursor(&mut peer, request.source.terminal).await;
         }
