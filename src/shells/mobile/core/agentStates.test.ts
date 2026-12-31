@@ -118,11 +118,105 @@ describe.each(AGENTS.map(({ id }) => id))('the chat of %s', (agentId) => {
     await running(null)
   }))
 
+  it.concurrent('offers a permission to be answered in the chat, and takes the answer', inChat(agentId, async ({ harness, cli, say, shows, running }) => {
+    await say(cli.start())
+    await say(cli.permit())
+    await shows({ status: 'waitingForInput', now: { kind: 'asking' }, ask: { request: 'rm -rf build' } })
+    const { id } = harness.chat().ask!
+    // Nothing is typed for an answer to something else.
+    expect(await harness.answer({ kind: 'allow' }, `${id}x`)).toMatchObject({ ok: false })
+    const answering = harness.answer({ kind: 'allow' }, id)
+    // Its card goes as soon as it is being answered.
+    await shows({ ask: null })
+    await vi.waitFor(() => expect(harness.did).toEqual(['answer:allow']), { timeout: 4000 })
+    await say(cli.allowed())
+    expect(await answering).toEqual({ ok: true })
+    await running(null)
+    expect(harness.chat().ask).toBeNull()
+  }))
+
+  it.concurrent('offers a question to be answered in the chat, and takes the answer', inChat(agentId, async ({ harness, cli, say, shows, running }) => {
+    await say(cli.start())
+    await say(cli.ask())
+    await shows({ now: { kind: 'asking', text: 'Which color?' }, ask: { kind: 'questions', questions: [{ question: 'Which color?', options: [{ label: 'Red' }, { label: 'Blue' }] }] } })
+    // No answer to it.
+    expect(await harness.answer({ kind: 'allow' })).toMatchObject({ ok: false })
+    expect(await harness.answer({ kind: 'answers', answers: [[]] })).toMatchObject({ ok: false })
+    const answering = harness.answer({ kind: 'answers', answers: [['Blue']] })
+    await vi.waitFor(() => expect(harness.did).toEqual(['answer:[["Blue"]]']), { timeout: 4000 })
+    await say(cli.answer())
+    expect(await answering).toEqual({ ok: true })
+    await running(null)
+    expect(harness.chat().ask).toBeNull()
+  }))
+
+  it.concurrent('takes the answer to what it asks, whatever the person picked in the terminal, and only once', inChat(agentId, async ({ harness, cli, say, shows, running }) => {
+    await say(cli.start())
+    await say(cli.permit())
+    await shows({ ask: { request: 'rm -rf build' } })
+    const { id } = harness.chat().ask!
+    harness.type('\x1b[B')
+    await shows({ now: { kind: 'asking' }, ask: { id } })
+    const answering = harness.answer({ kind: 'allow' }, id)
+    await vi.waitFor(() => expect(harness.did).toEqual(['answer:allow']), { timeout: 4000 })
+    await say(cli.allowed())
+    expect(await answering).toEqual({ ok: true })
+    await running(null)
+    expect(await harness.answer({ kind: 'allow' }, id)).toMatchObject({ ok: false })
+    expect(harness.did).toEqual(['answer:allow'])
+  }))
+
+  // Codex alone ends its turn with a plan; Claude's is asked like a permission.
+  it.runIf(agentId === 'codex').concurrent('offers a plan at its prompt, and closes the menu its terminal has for it', inChat(agentId, async ({ harness, cli, say, shows, running }) => {
+    const planned = async (id: string) => {
+      await say(cli.start(id))
+      const [end] = cli.end()
+      await say([{ ...end, plan: '# Paint', ask_id: `plan:${id}` }])
+      await shows({ status: 'waitingForInput', turn: null, now: { kind: 'asking' }, ask: { id: `plan:${id}`, kind: 'plan', plan: '# Paint' }, canReceivePrompt: true })
+    }
+    await planned('t1')
+    await vi.waitFor(() => expect(harness.notifications).toMatchObject([{ kind: 'agent.needsPermission', body: 'The plan is ready for your approval.' }]), { timeout: 4000 })
+    const answering = harness.answer({ kind: 'revise', text: 'Blue' })
+    await vi.waitFor(() => expect(harness.did).toEqual(['key:\x1b', 'answer:revise Blue']), { timeout: 4000 })
+    expect(harness.written).toEqual(['\x1b'])
+    await planned('t2')
+    expect(await answering).toEqual({ ok: true })
+    // Another prompt is an answer too.
+    await say(cli.start('t3'))
+    await running(null)
+    expect(harness.chat().ask).toBeNull()
+  }))
+
+  // Codex alone asks and works on.
+  it.runIf(agentId === 'codex').concurrent('offers a question it does not wait for, while it works and after its turn', inChat(agentId, async ({ harness, cli, say, shows, running }) => {
+    await say(cli.start())
+    const [ask] = cli.ask() as [Record<string, unknown>]
+    const open = { ask: { id: 'q1', kind: 'questions', questions: [{ question: 'Which color?' }] } }
+    await say([{ ...ask, ask_id: 'q1', standing: true }])
+    await running(null)
+    await shows(open)
+    await vi.waitFor(() => expect(harness.notifications).toMatchObject([{ kind: 'agent.needsPermission', body: expect.stringContaining('Which color?') }]), { timeout: 4000 })
+    await say(cli.tool('a'))
+    await running(tool)
+    await shows(open)
+    await say(cli.toolDone('a'))
+    harness.reply('Which color?')
+    await say(cli.end())
+    await shows({ ...open, turn: null, now: { kind: 'asking' }, canReceivePrompt: true })
+    const answering = harness.answer({ kind: 'answers', answers: [['Blue']] })
+    await vi.waitFor(() => expect(harness.did).toEqual(['answer:[["Blue"]]']), { timeout: 4000 })
+    // No key goes to the terminal: Esc would stop a turn.
+    expect(harness.written).toEqual([])
+    await say(cli.start('t2'))
+    expect(await answering).toEqual({ ok: true })
+    await running(null)
+    expect(harness.chat().ask).toBeNull()
+  }))
+
   it.concurrent('says why a turn failed, until the next one', inChat(agentId, async ({ cli, say, shows, running }) => {
     await say(cli.start())
     await running(null)
     await say(cli.fail('The provider says no'))
-    // Codex's rollout is looked at on a timer; the others push it.
     await shows({ turn: null, now: { kind: 'failed', text: 'The provider says no' } }, AT_ONCE)
     await say(cli.start())
     await running(null)

@@ -1,6 +1,6 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { setRuntimeResolver } from '@kernel/rpc/client'
-import type { RuntimeProxy } from '@kernel/rpc/contract'
+import { setWorkspaceResolver } from '@kernel/rpc/client'
+import type { WorkspaceProxy } from '@kernel/rpc/contract'
 import { MAIN_WINDOW, placementOf } from '@workspace/document/contract'
 import { installMockClientUi } from '../../test/clientUi'
 import { add, attachTestWorkspace, buildDocument, testPanelDefinitions, type TestWorkspace } from '../../test/clientWorkspace'
@@ -33,13 +33,13 @@ afterEach(() => {
   ws = null
   installCanvasTargetPicker(null)
   installLinkSettings(null)
-  setRuntimeResolver(null)
+  setWorkspaceResolver(null)
   ops.mockClear()
 })
 
 function attach(): TestWorkspace {
   ws = attachTestWorkspace('w', fixture(), undefined, { layouts: { [MAIN_WINDOW]: { kind: 'stack', id: 's1', panels: ['t1', 'cv', 'e1'] } } })
-  setRuntimeResolver(() => ({ session: { op: ops }, file: { realPaths } }) as unknown as RuntimeProxy)
+  setWorkspaceResolver(() => ({ session: { op: ops }, file: { realPaths } }) as unknown as WorkspaceProxy)
   return ws
 }
 

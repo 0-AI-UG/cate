@@ -1,0 +1,30 @@
+{
+  "agentId": "pi",
+  "cli": "1.4.0",
+  "story": "runs three commands at once, of which one fails, and then what waited",
+  "entries": [
+    {"declared":"idle"},
+    {"hook":{"type":"session_start","sessionId":"01a2cb5a-dc06-778d-9734-d163f5684fec","cwd":"/work/repo","transcriptPath":"/work/pi/sessions/--private-tmp-cate-states-pi-ajFBUt-repo--/2026-12-31T09-07-39-143Z_01a2cb5a-dc06-778d-9734-d163f5684fec.jsonl","leafId":"c35466eb","reason":"startup"}},
+    {"hook":{"type":"before_agent_start","sessionId":"01a2cb5a-dc06-778d-9734-d163f5684fec","cwd":"/work/repo","transcriptPath":"/work/pi/sessions/--private-tmp-cate-states-pi-ajFBUt-repo--/2026-12-31T09-07-39-143Z_01a2cb5a-dc06-778d-9734-d163f5684fec.jsonl","turnId":"4ee2f831-229e-4d1c-bd71-41977af3113a"}},
+    {"declared":"working"},
+    {"hook":{"type":"tool_execution_start","sessionId":"01a2cb5a-dc06-778d-9734-d163f5684fec","cwd":"/work/repo","transcriptPath":"/work/pi/sessions/--private-tmp-cate-states-pi-ajFBUt-repo--/2026-12-31T09-07-39-143Z_01a2cb5a-dc06-778d-9734-d163f5684fec.jsonl","turnId":"4ee2f831-229e-4d1c-bd71-41977af3113a","toolName":"bash","toolCallId":"call_1","input":{"command":"sleep 3"}}},
+    {"messages":[{"role":"user","text":"CATE_STATE: go.","createdAt":"2026-12-31T09:07:39.735Z"}]},
+    {"hook":{"type":"tool_execution_start","sessionId":"01a2cb5a-dc06-778d-9734-d163f5684fec","cwd":"/work/repo","transcriptPath":"/work/pi/sessions/--private-tmp-cate-states-pi-ajFBUt-repo--/2026-12-31T09-07-39-143Z_01a2cb5a-dc06-778d-9734-d163f5684fec.jsonl","turnId":"4ee2f831-229e-4d1c-bd71-41977af3113a","toolName":"bash","toolCallId":"call_2","input":{"command":"sleep nonsense"}}},
+    {"hook":{"type":"tool_execution_start","sessionId":"01a2cb5a-dc06-778d-9734-d163f5684fec","cwd":"/work/repo","transcriptPath":"/work/pi/sessions/--private-tmp-cate-states-pi-ajFBUt-repo--/2026-12-31T09-07-39-143Z_01a2cb5a-dc06-778d-9734-d163f5684fec.jsonl","turnId":"4ee2f831-229e-4d1c-bd71-41977af3113a","toolName":"bash","toolCallId":"call_3","input":{"command":"sleep 2"}}},
+    {"hook":{"type":"tool_execution_end","sessionId":"01a2cb5a-dc06-778d-9734-d163f5684fec","cwd":"/work/repo","transcriptPath":"/work/pi/sessions/--private-tmp-cate-states-pi-ajFBUt-repo--/2026-12-31T09-07-39-143Z_01a2cb5a-dc06-778d-9734-d163f5684fec.jsonl","turnId":"4ee2f831-229e-4d1c-bd71-41977af3113a","toolName":"bash","toolCallId":"call_2","input":{"command":"sleep nonsense"},"result":{"content":[{"type":"text","text":"sleep: invalid time interval: nonsense\nusage: sleep number[unit] [...]\nUnit can be 's' (seconds, the default), m (minutes), h (hours), or d (days).\n\n\nCommand exited with code 1"}],"structuredContent":{"output":"sleep: invalid time interval: nonsense\nusage: sleep number[unit] [...]\nUnit can be 's' (seconds, the default), m (minutes), h (hours), or d (days).\n","truncated":false,"exit_code":1,"wall_time_seconds":0},"isError":true},"isError":true,"executed":true}},
+    {"shows":{"chat":{"status":"running","canReceivePrompt":false,"now":{"kind":"tool"}},"phase":"running"}},
+    {"sent":"CATE_G1 after them"},
+    {"hook":{"type":"tool_execution_end","sessionId":"01a2cb5a-dc06-778d-9734-d163f5684fec","cwd":"/work/repo","transcriptPath":"/work/pi/sessions/--private-tmp-cate-states-pi-ajFBUt-repo--/2026-12-31T09-07-39-143Z_01a2cb5a-dc06-778d-9734-d163f5684fec.jsonl","turnId":"4ee2f831-229e-4d1c-bd71-41977af3113a","toolName":"bash","toolCallId":"call_3","input":{"command":"sleep 2"},"result":{"content":[{"type":"text","text":"(no output)"}],"structuredContent":{"output":"","truncated":false,"exit_code":0,"wall_time_seconds":2}},"isError":false,"executed":true}},
+    {"hook":{"type":"tool_execution_end","sessionId":"01a2cb5a-dc06-778d-9734-d163f5684fec","cwd":"/work/repo","transcriptPath":"/work/pi/sessions/--private-tmp-cate-states-pi-ajFBUt-repo--/2026-12-31T09-07-39-143Z_01a2cb5a-dc06-778d-9734-d163f5684fec.jsonl","turnId":"4ee2f831-229e-4d1c-bd71-41977af3113a","toolName":"bash","toolCallId":"call_1","input":{"command":"sleep 3"},"result":{"content":[{"type":"text","text":"(no output)"}],"structuredContent":{"output":"","truncated":false,"exit_code":0,"wall_time_seconds":3}},"isError":false,"executed":true}},
+    {"hook":{"type":"agent_settled","sessionId":"01a2cb5a-dc06-778d-9734-d163f5684fec","cwd":"/work/repo","transcriptPath":"/work/pi/sessions/--private-tmp-cate-states-pi-ajFBUt-repo--/2026-12-31T09-07-39-143Z_01a2cb5a-dc06-778d-9734-d163f5684fec.jsonl","leafId":"e893ac71","turnId":"4ee2f831-229e-4d1c-bd71-41977af3113a","aborted":false}},
+    {"did":"prompt:CATE_G1 after them"},
+    {"declared":"done"},
+    {"messages":[{"role":"user","text":"CATE_STATE: go.","createdAt":"2026-12-31T09:07:39.735Z"},{"role":"assistant","text":"answered CATE_STATE","createdAt":"2026-12-31T09:07:42.827Z"}]},
+    {"hook":{"type":"before_agent_start","sessionId":"01a2cb5a-dc06-778d-9734-d163f5684fec","cwd":"/work/repo","transcriptPath":"/work/pi/sessions/--private-tmp-cate-states-pi-ajFBUt-repo--/2026-12-31T09-07-39-143Z_01a2cb5a-dc06-778d-9734-d163f5684fec.jsonl","turnId":"a5805ab4-12fb-4d09-b324-4b2ac428fbc0"}},
+    {"declared":"working"},
+    {"hook":{"type":"agent_settled","sessionId":"01a2cb5a-dc06-778d-9734-d163f5684fec","cwd":"/work/repo","transcriptPath":"/work/pi/sessions/--private-tmp-cate-states-pi-ajFBUt-repo--/2026-12-31T09-07-39-143Z_01a2cb5a-dc06-778d-9734-d163f5684fec.jsonl","leafId":"7b23cd2c","turnId":"a5805ab4-12fb-4d09-b324-4b2ac428fbc0","aborted":false}},
+    {"messages":[{"role":"user","text":"CATE_STATE: go.","createdAt":"2026-12-31T09:07:39.735Z"},{"role":"assistant","text":"answered CATE_STATE","createdAt":"2026-12-31T09:07:42.827Z"},{"role":"user","text":"CATE_G1 after them","createdAt":"2026-12-31T09:07:42.838Z"},{"role":"assistant","text":"answered CATE_G1","createdAt":"2026-12-31T09:07:42.839Z"}]},
+    {"declared":"done"},
+    {"shows":{"chat":{"status":"waitingForInput","turn":null,"ask":null,"canReceivePrompt":true,"queued":[],"failed":[],"now":null},"phase":"attention"}}
+  ]
+}

@@ -3,7 +3,7 @@
 // registers a capability adds it here, and the checks below fail to compile
 // until it does.
 
-import type { CapabilityRegistry, MachineCapabilityRegistry } from '@kernel/rpc/contract'
+import type { WorkspaceCapabilityRegistry, MachineCapabilityRegistry } from '@kernel/rpc/contract'
 import { apiCapability } from '@kernel/api/contract/capability'
 import { settingsCapability } from '@kernel/settings/contract/capability'
 import { runtimeCapability } from '@runtime/daemon/contract/capability'
@@ -58,7 +58,7 @@ export const WORKSPACE_CAPABILITIES = [
 
 type Unlisted =
   | Exclude<keyof MachineCapabilityRegistry, (typeof MACHINE_CAPABILITIES)[number]['name']>
-  | Exclude<keyof CapabilityRegistry, (typeof WORKSPACE_CAPABILITIES)[number]['name']>
+  | Exclude<keyof WorkspaceCapabilityRegistry, (typeof WORKSPACE_CAPABILITIES)[number]['name']>
 
 // A registered capability missing from its list names itself in this error.
 const complete: [Unlisted] extends [never] ? true : { missing: Unlisted } = true

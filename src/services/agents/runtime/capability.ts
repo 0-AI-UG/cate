@@ -3,7 +3,8 @@ import type { AgentSetupService } from './setup/service'
 import type { CapabilityImpl } from '@kernel/rpc/runtime'
 import { applyAgentPanelStatesChange, type agentsCapability, type UsageSummary, type UsageSummaryInput } from '../contract'
 import type { AgentsCore } from './core'
-import { interruptAgent, sendToAgent, startAgent, withdrawFromAgent } from './api'
+import { answerAgent, interruptAgent, sendToAgent, startAgent, withdrawFromAgent } from './api'
+import { shrinkImage } from './shrinkImage'
 import type { AgentStarter } from './start'
 import { createConversationWindow } from './conversationWindow'
 
@@ -11,16 +12,18 @@ export function agentsCapabilityImpl(agents: AgentsCore, starter: AgentStarter, 
   const unavailable = (): never => { throw new RpcError('rejected', 'Agent setup is unavailable.') }
   return {
     setupBegin: (args) => setup ? setup.begin(args) : unavailable(),
-    setupCancel: ({ operationId }) => setup ? setup.cancel(operationId) : unavailable(),
     usage,
     start: (request) => startAgent(starter, undefined, request),
     types: () => starter.types(),
     send: ({ panelId, prompt, attachments, now }) => sendToAgent(agents, starter, panelId, prompt, attachments, now),
     withdraw: ({ panelId, promptId }) => withdrawFromAgent(agents, starter, panelId, promptId),
-    preview: ({ panelId, subagentId, id }) => agents.conversations.preview(panelId, id, subagentId),
+    preview: async ({ panelId, subagentId, id, maxPixels }) => {
+      const file = await agents.conversations.preview(panelId, id, subagentId)
+      return file && maxPixels !== undefined ? shrinkImage(file, maxPixels) : file
+    },
     openable: ({ panelId, subagentId, id }) => agents.openable(panelId, id, subagentId),
     interrupt: ({ panelId }) => interruptAgent(agents, panelId),
-    inspectHooks: ({ cwd }) => agents.inspectHooks(cwd),
+    answer: ({ panelId, askId, answer }) => answerAgent(agents, panelId, askId, answer),
     panel: ({ panelId }) => agents.panel(panelId),
     previewContext: ({ panelId }) => agents.promptContext.preview(panelId),
     busy: () => ({ panelIds: agents.busy() }),

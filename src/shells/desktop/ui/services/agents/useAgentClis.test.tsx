@@ -15,7 +15,8 @@ it('follows the agent CLIs again once a computer that refused this client accept
   computer.machine.server.register(agentClisCapability, {
     usageLimits: unused,
     refreshUsageRates: unused,
-    state: (_params, sink, _ctx) => { sink.emit({ kind: 'snapshot', rev: 0, snapshot: { agents: null, error } }) },
+    setupCancel: unused,
+    state: (_params, sink, _ctx) => { sink.emit({ kind: 'snapshot', rev: 0, snapshot: { agents: null, operations: [], error } }) },
   })
   const host = document.createElement('div')
   const root = createRoot(host)

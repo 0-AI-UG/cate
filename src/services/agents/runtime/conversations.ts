@@ -18,7 +18,7 @@
 // agents that did not finish.
 
 import path from 'node:path'
-import { diffAgentConversation, type AgentBackgroundWork, type AgentConversation, type AgentConversationChange, type AgentFilePreview, type AgentStep, type AgentSubagent } from '../contract'
+import { diffAgentConversation, stepShown, type AgentBackgroundWork, type AgentConversation, type AgentConversationChange, type AgentFilePreview, type AgentStep, type AgentSubagent } from '../contract'
 import type { AgentTerminals } from './core'
 import { createSentFiles, readPreview, withReplyFiles, type SentFiles } from './files'
 import type { AgentPanels } from './panels'
@@ -27,7 +27,7 @@ import { createConversationLog, type ConversationLog } from './sessions/conversa
 
 export interface AgentConversationsDeps {
   panels: Pick<AgentPanels, 'state' | 'subscribe'>
-  terminals: Pick<AgentTerminals, 'conversation' | 'conversationStamp' | 'subagents' | 'image' | 'onStep' | 'onConversationReset'>
+  terminals: Pick<AgentTerminals, 'ask' | 'onChange' | 'conversation' | 'conversationStamp' | 'subagents' | 'image' | 'onStep' | 'onConversationReset'>
   prompts: Pick<AgentPrompts, 'of' | 'onChange'>
   /** Tests: the look cadence while working and otherwise, the looks after a
    *  state change, and how long a turn's end waits for its reply. */
@@ -192,10 +192,12 @@ export function createAgentConversations(deps: AgentConversationsDeps): AgentCon
       if (generation === watch.generation) subagents = found.length ? withDoing(panelId, found) : undefined
     }
     const background = backgroundWork(state?.background, state?.present ? subagents : [])
+    const ask = terminals.ask(panelId)
     const next: AgentConversation = {
       generation: watch.generation,
       status: state?.status ?? null,
       ...(state?.activity ? { activity: state.activity } : {}),
+      ...(ask ? { ask } : {}),
       canReceivePrompt: state?.canReceivePrompt ?? false,
       messages,
       steps: stepsOf(panelId),
@@ -311,6 +313,15 @@ export function createAgentConversations(deps: AgentConversationsDeps): AgentCon
     if (watch?.ready) publish(watch, { ...watch.current, prompts: prompts.of(panelId) })
   })
 
+  // Answered elsewhere, or the next one: what a client offers must go at once.
+  const offAsks = terminals.onChange((panelId) => {
+    const watch = watches.get(panelId)
+    const now = terminals.ask(panelId)
+    if (!watch?.ready || watch.current.ask?.id === now?.id) return
+    const { ask: _before, ...rest } = watch.current
+    publish(watch, now ? { ...rest, ask: now } : rest)
+  })
+
   const stop = (panelId: string, watch: Watch): void => {
     if (watch.tick) clearTimeout(watch.tick)
     for (const timer of watch.settles) clearTimeout(timer)
@@ -320,7 +331,7 @@ export function createAgentConversations(deps: AgentConversationsDeps): AgentCon
   /** A subagent's steps, and the one it is at. */
   const subagentSteps = (key: string, working: boolean): Pick<AgentConversation, 'steps' | 'activity'> => {
     const own = stepsOf(key)
-    const step = working ? own.findLast(({ state, background }) => state === 'running' && !background) : undefined
+    const step = working ? own.findLast((one) => one.state === 'running' && !one.background && stepShown(one)) : undefined
     return { steps: own, activity: step ? { kind: 'tool', tool: step.tool, ...(step.subject ? { subject: step.subject } : {}) } : null }
   }
 
@@ -435,6 +446,7 @@ export function createAgentConversations(deps: AgentConversationsDeps): AgentCon
       offPanels()
       offSteps()
       offPrompts()
+      offAsks()
       for (const [panelId, watch] of [...watches]) stop(panelId, watch)
       for (const { tick } of subagentWatches.values()) if (tick) clearTimeout(tick)
       subagentWatches.clear()

@@ -2,7 +2,7 @@
 // first use from the machine's proxy (the runtime slot) and dropped when that
 // goes. Each shell keeps one, over the composed machine table.
 
-import { subscribeRuntimes, tryMachineFor } from '@kernel/rpc/client'
+import { subscribeProxies, tryMachineFor } from '@kernel/rpc/client'
 import type { MachineProxy } from '@kernel/rpc/contract'
 import type { SettingsTable } from '../contract'
 import { createMachineSettingsMirror, type MachineSettingsMirror } from './machineSettingsMirror'
@@ -45,7 +45,7 @@ export function createMachineSettingsMirrors<S extends object>(table: SettingsTa
     notify(machineKey)
   }
 
-  const offRuntimes = subscribeRuntimes(() => {
+  const offRuntimes = subscribeProxies(() => {
     for (const [machineKey, entry] of [...entries]) {
       if (tryMachineFor(machineKey) !== entry.machine) drop(machineKey)
       else entry.mirror.reopen()

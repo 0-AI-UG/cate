@@ -27,7 +27,7 @@ vi.mock('@client/connections', async (importOriginal) => ({
 }))
 vi.mock('@kernel/rpc/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@kernel/rpc/client')>()),
-  runtimeFor: () => ({ agents: { send: h.send } }),
+  workspaceFor: () => ({ agents: { send: h.send } }),
 }))
 
 import { registerPanelDefinitions } from '@client/host'

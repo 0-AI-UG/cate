@@ -12,11 +12,12 @@ import { asObject } from '@kernel/state/contract'
 import { createJsonStateFile } from '@kernel/state/node'
 import type { Logger } from '@kernel/log/contract'
 import type {
+  AgentAnswer,
+  AgentAsk,
   AgentChangesSnapshot,
   AgentConversationMessage,
   AgentFilePreview,
   AgentPrompt,
-  AgentHookAgentState,
   AgentHookConfig,
   AgentId,
   AgentSendResult,
@@ -83,7 +84,7 @@ export interface AgentsCoreDeps {
   log?: Logger
   /** Tests: the host home dir and hook internals. */
   homeDir?: string
-  hookOptions?: Partial<Pick<AgentHooksDeps, 'nodePath' | 'endPollMs' | 'approvalConfigReaders' | 'sessionStores' | 'titleRetryDelaysMs'>>
+  hookOptions?: Partial<Pick<AgentHooksDeps, 'nodePath' | 'sessionStores' | 'titleRetryDelaysMs'>>
   isAlive?: (pid: number) => boolean
 }
 
@@ -100,13 +101,19 @@ export interface AgentsBase {
 
 /** What the core asks of the terminal agents. */
 export interface AgentTerminals extends AgentPanelSource {
-  /** Submits a prompt as the user would, with files that go with it. */
-  send(panelId: string, prompt: string, attachments?: readonly string[]): Promise<AgentSendResult>
+  /** Submits a prompt as the user would, with files that go with it. `anyway`:
+   *  also while its turn seems to run, never at a question. */
+  send(panelId: string, prompt: string, attachments?: readonly string[], anyway?: boolean): Promise<AgentSendResult>
   /** Stops the agent's turn as the person would (Esc, Ctrl-C). */
   interrupt(panelId: string): Promise<AgentSendResult>
   /** What an interrupt would stop: the agent's turn, or a question it waits
    *  on; null when neither, also while it only compacts or starts. */
   interruptible(panelId: string): 'turn' | 'question' | null
+  /** What the agent asks now that a client can answer for the person. */
+  ask(panelId: string): AgentAsk | null
+  /** Answers it as the person would in the terminal; ok once the agent has the
+   *  answer. Refused when it asks something else by now. */
+  answer(panelId: string, askId: string, answer: AgentAnswer): Promise<AgentSendResult>
   /** `subagentId`: here and below, of that agent it started. */
   conversation(panelId: string, log?: ConversationLog, subagentId?: string): Promise<{ session: AgentSession; messages: AgentConversationMessage[] } | null>
   /** Changes whenever the conversation may have (the session store's file
@@ -136,7 +143,6 @@ export interface AgentsCore extends AgentsBase {
   readonly conversations: AgentConversations
   readonly prompts: AgentPrompts
   resolveCheckout(cwd: string | undefined): Promise<string>
-  inspectHooks(cwd?: string): Promise<AgentHookAgentState[]>
   panel(panelId: string): PanelAgentState | null
   /** Where a file the panel's conversation shows can be opened. */
   openable(panelId: string, id: string, subagentId?: string): Promise<{ path: string }>
@@ -148,6 +154,8 @@ export interface AgentsCore extends AgentsBase {
   withdraw(panelId: string, promptId: string): { prompt: string; attachments: string[] } | null
   /** Stops the turn of the panel's agent. */
   interrupt(panelId: string): Promise<AgentSendResult>
+  /** Answers what the panel's agent asks (`AgentTerminals.answer`). */
+  answer(panelId: string, askId: string, answer: AgentAnswer): Promise<AgentSendResult>
   /** Panels whose agent is running a turn. */
   busy(): string[]
   /** Panels an agent is present in, busy or not. */
@@ -274,10 +282,6 @@ export function createAgentsCore(deps: AgentsCoreDeps, createTerminals: (base: A
       const snapshot = hooks.cachedChanges(cwd)
       return snapshot?.records ? { revision: `${snapshot.revision}:${titleRevision}`, records: snapshot.records.map(resolve) } : undefined
     },
-    async inspectHooks(cwd) {
-      deps.trust.requireTrusted()
-      return hooks.inspectWorkspace(await deps.resolveCheckout(cwd), { approvals: true })
-    },
     panel: (panelId) => panels.state(panelId),
     send(panelId, prompt, attachments, now) {
       deps.trust.requireTrusted()
@@ -297,6 +301,10 @@ export function createAgentsCore(deps: AgentsCoreDeps, createTerminals: (base: A
       deps.trust.requireTrusted()
       if (!panels.state(panelId)) return { ok: false, error: 'agent-panel-not-found' }
       return terminals.interrupt(panelId)
+    },
+    async answer(panelId, askId, answer) {
+      deps.trust.requireTrusted()
+      return terminals.answer(panelId, askId, answer)
     },
     busy: () => Object.values(panels.all()).filter((state) => state.status === 'running').map((state) => state.panelId),
     hosting: () => Object.values(panels.all()).filter((state) => state.present).map((state) => state.panelId),

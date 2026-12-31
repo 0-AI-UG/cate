@@ -16,8 +16,16 @@ describe('canvas grid', () => {
     expect(canvasGridOf(doc(stack('s', ['p2', 'p1'])), 'p1')).toEqual({ cols: 100, rows: 30 })
   })
 
-  it('is left to each view in a split panel', () => {
-    const split = { kind: 'split', id: 'x', direction: 'horizontal', ratios: [0.5, 0.5], children: [stack('a', ['p1']), stack('b', ['p2'])] }
-    expect(canvasGridOf(doc(split), 'p1')).toBeNull()
+  it('follows from the pane in a split panel, so two computers agree there too', () => {
+    const beside = { kind: 'split', id: 'x', direction: 'horizontal', ratios: [0.25, 0.75], children: [stack('a', ['p2']), stack('b', ['p1'])] }
+    // 719 of 720 units shared out, less the divider.
+    expect(canvasGridOf(doc(beside), 'p1')).toEqual({ cols: 74, rows: 30 })
+    const below = { kind: 'split', id: 'y', direction: 'vertical', ratios: [0.5, 0.5], children: [stack('c', ['p3']), beside] }
+    expect(canvasGridOf(doc(below), 'p1')).toEqual({ cols: 74, rows: 14 })
+  })
+
+  it('is left to each view in a dock', () => {
+    const windows = { ...doc(stack('s', ['p2'])), windows: { main: { id: 'main', kind: 'main', panels: ['p1'] } } } as unknown as WorkspaceDocument
+    expect(canvasGridOf(windows, 'p1')).toBeNull()
   })
 })

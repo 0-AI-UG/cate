@@ -8,7 +8,7 @@
 import type { AnyCapability, ClientFeature, DeviceInfo } from '@kernel/rpc/contract'
 import type { DeviceStore } from '@kernel/state/contract'
 import { declareErrorWords } from '@kernel/interaction'
-import { setMachineResolver, setRuntimeResolver } from '@kernel/rpc/client'
+import { setMachineResolver, setWorkspaceResolver } from '@kernel/rpc/client'
 import { Connections, createClientIdentity, createRuntimeUpdates, installClientIdentity, type ClientIdentity, type RuntimeUpdates, type ShellTransports } from '@client/connections'
 import { attachDocuments, loadWorkspaceViews } from '@client/document'
 import { attachSessions, registerPanelDefinitions, serveSurfaces } from '@client/host'
@@ -59,11 +59,11 @@ export async function startClientCore(options: ClientCoreOptions): Promise<Clien
     capabilities: options.capabilities,
     version: options.version,
   })
-  // `runtimeFor` and `machineFor` answer from these connections, installed
+  // `workspaceFor` and `machineFor` answer from these connections, installed
   // once here.
   const stops: (() => void)[] = [
     setMachineResolver((machineKey) => connections.machine(machineKey)?.api ?? null),
-    setRuntimeResolver((workspaceId) => connections.get(workspaceId)?.runtime ?? null),
+    setWorkspaceResolver((workspaceId) => connections.get(workspaceId)?.runtime ?? null),
     () => views.dispose(),
     attachDocuments(connections, views, options.windowId),
   ]

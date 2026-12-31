@@ -144,8 +144,8 @@ export async function runLiveTui(binary: string, args: string[], options: {
 
 /** Isolated repository and the actual production hook receiver/config/bridge.
  * This fixture never modifies a CLI's global configuration or supplies
- * synthetic tool events. */
-export async function createLiveChangeFixture(agentId: AgentId, baseEnv: Record<string, string>) {
+ * synthetic tool events. `files` are there before its terminal opens. */
+export async function createLiveChangeFixture(agentId: AgentId, baseEnv: Record<string, string>, files: Record<string, string> = {}) {
   // macOS's default TMPDIR can exhaust a daemon's Unix socket path limit.
   const directory = await realpath(await mkdtemp(path.join(process.platform === 'darwin' ? '/tmp' : os.tmpdir(), `cate-live-changes-${agentId}-`)))
   const cwd = path.join(directory, 'repo')
@@ -176,18 +176,23 @@ export async function createLiveChangeFixture(agentId: AgentId, baseEnv: Record<
   try {
     await runLiveCli('git', ['init', '-q'], { cwd, env: baseEnv })
     await writeFile(path.join(cwd, 'target.txt'), 'before\n')
+    for (const [name, text] of Object.entries(files)) {
+      await mkdir(path.dirname(path.join(cwd, name)), { recursive: true })
+      await writeFile(path.join(cwd, name), text)
+    }
     await runLiveCli('git', ['add', 'target.txt'], { cwd, env: baseEnv })
     await mkdir(path.join(directory, 'empty-git-hooks'))
     await runLiveCli('git', ['-c', 'user.name=Cate Live Test', '-c', 'user.email=cate-live@example.invalid', '-c', 'commit.gpgsign=false',
       '-c', `core.hooksPath=${path.join(directory, 'empty-git-hooks')}`, 'commit', '-qm', 'Fixture'], { cwd, env: baseEnv })
     hooks.registerChangeTerminal(terminalId, { cwd, panelId })
-    await hooks.prepareWorkspace(cwd, { [agentId]: 'on' }, undefined, agentId)
-    const env = await hooks.envForPty(terminalId, baseEnv, { [agentId]: 'on' }, cwd, undefined, agentId)
+    const env = await hooks.envForPty(terminalId, baseEnv, { [agentId]: 'on' })
     await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve))
     env.CATE_HOOK_ENDPOINT = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`
     return {
       directory, cwd, env, hooks, historyDir, terminalId, panelId, posts,
       records: () => hooks.listChanges(cwd),
+      /** The same history, read by a store that just opened it. */
+      reopened: () => createAgentChangesStore(historyDir, undefined, patchHistory).list(cwd),
       run: (binary: string, args: string[], extraEnv: Record<string, string> = {}) => runLiveCli(binary, args, { cwd, env: { ...env, ...extraEnv } }),
       close: async () => {
         proxy.closeAllConnections()
@@ -231,5 +236,5 @@ export async function assertCapturedEdit(fixture: LiveChangeFixture, agentId: Ag
   expect(file.hunks.flatMap((hunk) => hunk.lines).filter((line) => line.kind === 'delete').map((line) => line.text)).toEqual(['before'])
   expect(file.hunks.flatMap((hunk) => hunk.lines).filter((line) => line.kind === 'add').map((line) => line.text)).toEqual(['after'])
   expect(file).toMatchObject({ additions: 1, deletions: 1 })
-  expect(await createAgentChangesStore(fixture.historyDir).list(fixture.cwd), 'captured edits survive a fresh store instance').toEqual(records)
+  expect(await fixture.reopened(), 'captured edits survive a fresh store instance').toEqual(records)
 }

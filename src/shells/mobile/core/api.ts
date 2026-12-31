@@ -1,6 +1,6 @@
 // The core API the app calls (`MobileCoreMethods`).
 
-import { runtimeFor } from '@kernel/rpc/client'
+import { workspaceFor } from '@kernel/rpc/client'
 import { errorMessage } from '@kernel/interaction'
 import { removeWarning, trustStore } from '@client/machines'
 import { acquireSession, closePanel, createPanel, creatableDefinitions, movePanelToWorktree, pickSurface, surfaceChoices } from '@client/host'
@@ -215,17 +215,17 @@ export function createCoreApi(client: MobileClient, parts: CoreParts): Handlers 
       return null
     },
     async 'files.list'({ workspaceId, path }) {
-      const entries = await runtimeFor(workspaceId).file.readDir({ path })
+      const entries = await workspaceFor(workspaceId).file.readDir({ path })
       return entries
         .map(({ name, path, isDirectory }) => ({ name, path, isDirectory }))
         .sort((a, b) => Number(b.isDirectory) - Number(a.isDirectory) || a.name.localeCompare(b.name))
     },
     async 'files.search'({ workspaceId, query, root }) {
-      const found = await runtimeFor(workspaceId).search.files({ query, maxResults: 20, ...(root ? { root } : {}) })
+      const found = await workspaceFor(workspaceId).search.files({ query, maxResults: 20, ...(root ? { root } : {}) })
       return found.map(({ name, path, relativePath, isDirectory }) => ({ name, path, relativePath, isDirectory }))
     },
     async 'files.url'({ workspaceId, path }) {
-      return (await runtimeFor(workspaceId).file.serveUrl({ path })).url
+      return (await workspaceFor(workspaceId).file.serveUrl({ path })).url
     },
 
     async 'browser.open'(params) {

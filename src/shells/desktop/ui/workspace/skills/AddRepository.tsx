@@ -5,7 +5,7 @@
 
 import { useRef, useState } from 'react'
 import { ArrowLeft, Github, Plus, RotateCcw, Search } from 'lucide-react'
-import type { RuntimeProxy } from '@kernel/rpc/contract'
+import type { WorkspaceProxy } from '@kernel/rpc/contract'
 import { errorMessage } from '@kernel/interaction'
 import { parseSkillRepo } from '@workspace/skills/contract'
 import { MenuList, PaletteTextInput, Spinner, useEscapeLayer } from '../../kernel/interaction'
@@ -13,7 +13,7 @@ import { MenuList, PaletteTextInput, Spinner, useEscapeLayer } from '../../kerne
 type NamedRepo = NonNullable<ReturnType<typeof parseSkillRepo>>
 
 export function AddRepository({ skills, removed, onDone, onBack }: {
-  skills: RuntimeProxy['skills']
+  skills: WorkspaceProxy['skills']
   /** How many of Cate's repositories are out of the catalog. */
   removed: number
   /** The catalog changed: `repo` was added, or those removed are back. */

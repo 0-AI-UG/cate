@@ -6,7 +6,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { FileText, Search as MagnifyingGlass } from 'lucide-react'
 import { ActionKeys, Icon, LoadingState, MENU_HEADING, Modal, ModalCard, PaletteTextInput, useListNavigation } from '../../kernel/interaction'
-import { tryRuntimeFor } from '@kernel/rpc/client'
+import { tryWorkspaceFor } from '@kernel/rpc/client'
 import { useWorkspaceRoot } from '../../client/connections'
 import { useDocument } from '../../client/document'
 import { PanelTitle, usePanelTitles, type PanelTitleProps } from '../../client/host'
@@ -67,7 +67,7 @@ function OpenPalette({ preview = false }: { preview?: boolean }): JSX.Element {
   const filesAvailable = !!workspaceId && canOpenFiles()
   useEffect(() => {
     if (!filesAvailable || !query) { setFileResults([]); return }
-    const runtime = tryRuntimeFor(workspaceId!)
+    const runtime = tryWorkspaceFor(workspaceId!)
     if (!runtime) return
     setSearching(true)
     let cancelled = false

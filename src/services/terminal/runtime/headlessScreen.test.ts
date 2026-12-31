@@ -114,3 +114,16 @@ describe('HeadlessScreen.links', () => {
     screen.dispose()
   })
 })
+
+describe('HeadlessScreen program status', () => {
+  it('tells what a program declares, whole although it arrives in pieces', async () => {
+    const said: string[] = []
+    const screen = new HeadlessScreen(80, 5, 100, (payload) => said.push(payload))
+    screen.write('a\x1b]7501;state=wor')
+    screen.write('king:app=codex\x1b\\b\x1b]7501;?\x07')
+    await settle(screen)
+    expect(said).toEqual(['state=working:app=codex', '?'])
+    expect(screen.read().text).toBe('ab')
+    screen.dispose()
+  })
+})

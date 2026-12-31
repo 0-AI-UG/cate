@@ -29,6 +29,9 @@ export interface LiveTerminal {
    *  stream it has when it is the same one; null for none. `onSettled` says
    *  whether the terminal has its size: only then is it worth showing. */
   bind(source: TerminalSource | null, onSize: NonNullable<BindTerminalOptions['onSize']>, onHeld: NonNullable<BindTerminalOptions['onHeld']>, onSettled: (settled: boolean) => void): TerminalBinding | null
+  /** Whether any of the view can be seen: a mounted one may be panned away or
+   *  behind a maximized pane. In view until said otherwise. */
+  setInView(inView: boolean): void
 }
 
 class Live implements LiveTerminal {
@@ -45,13 +48,27 @@ class Live implements LiveTerminal {
   private settled = false
   private onSettled: ((settled: boolean) => void) | null = null
   onEnd: (() => void) | null = null
+  /** A view has it on the page. */
+  private viewed = false
+  private inView = true
 
   constructor(build: (bound: () => TerminalSource | null) => TerminalXterm) {
     this.xterm = build(() => this.source)
+    document.addEventListener('visibilitychange', this.look)
+  }
+
+  /** Another screen may have the terminal while nobody can see it here: its
+   *  view is gone or out of view, or the window is minimized or covered. */
+  private readonly look = (): void => { this.binding?.show(this.viewed && this.inView && document.visibilityState !== 'hidden') }
+
+  setInView(inView: boolean): void {
+    this.inView = inView
+    this.look()
   }
 
   bind(source: TerminalSource | null, onSize: (size: Grid) => void, onHeld: (holder: TerminalHolder | null) => void, onSettled: (settled: boolean) => void): TerminalBinding | null {
     const now = this.source
+    this.viewed = true
     this.onSize = onSize
     this.onHeld = onHeld
     this.onSettled = onSettled
@@ -59,7 +76,7 @@ class Live implements LiveTerminal {
     if (this.binding && now && source && now.ptyId === source.ptyId && now.process === source.process) {
       if (this.size) onSize(this.size)
       onHeld(this.held)
-      this.binding.show(true)
+      this.look()
       return this.binding
     }
     this.unbind()
@@ -93,6 +110,7 @@ class Live implements LiveTerminal {
         this.onEnd?.()
       },
     })
+    this.look()
     return this.binding
   }
 
@@ -102,7 +120,9 @@ class Live implements LiveTerminal {
     this.onHeld = null
     this.onSettled = null
     this.xterm.detach()
-    this.binding?.show(false)
+    this.viewed = false
+    this.inView = true
+    this.look()
     // The next view says what it holds: the panel may have another size by then.
     this.binding?.want(null)
   }
@@ -111,6 +131,7 @@ class Live implements LiveTerminal {
 
   dispose(): void {
     this.onEnd = null
+    document.removeEventListener('visibilitychange', this.look)
     this.unbind()
     this.xterm.dispose()
   }

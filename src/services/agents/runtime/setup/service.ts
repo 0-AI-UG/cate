@@ -1,10 +1,9 @@
 // Which agents a workspace can start: the machine's CLIs (`clis.ts`) with
-// whether Cate's hooks run in its folder, and the installs and sign-ins, which
-// run in a terminal of the workspace.
+// whether Cate's hooks run in its folder. It also runs the machine's installs and
+// sign-ins (`operations.ts`) that were started here, in a terminal of its own.
 
-import { randomUUID } from 'node:crypto'
 import path from 'node:path'
-import { createJsonStateFile, writeFileAtomic } from '@kernel/state/node'
+import { writeFileAtomic } from '@kernel/state/node'
 import { mkdir } from 'node:fs/promises'
 import { RpcError } from '@kernel/rpc/contract'
 import { AGENT_DEFS, isAgentId, type AgentAvailability, type AgentId, type AgentTypeInfo, type AgentSetupInfo, type AgentSetupOperation, type AgentSetupSnapshot } from '../../contract'
@@ -13,26 +12,17 @@ import type { AgentTerminalService } from '../terminal'
 import type { TrustGate } from '../core'
 import { AGENT_SETUP_ADAPTERS } from './adapters'
 import type { AgentClis } from './clis'
+import type { AgentSetupOperations } from './operations'
 
 export const AGENT_SETUP_LAUNCH = 'agents.setup'
-interface SetupState {
-  operations: Record<string, AgentSetupOperation>
-}
-const empty: SetupState = { operations: {} }
 const record = (v: unknown): Record<string, unknown> => v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {}
-function normalize(value: unknown): SetupState {
-  const v = record(value)
-  const operations: SetupState['operations'] = {}
-  for (const [id, raw] of Object.entries(record(v.operations))) {
-    const op = record(raw)
-    if (op.id === id && isAgentId(op.agentId) && (op.action === 'login' || op.action === 'install') && typeof op.startedAt === 'string' && ['running', 'completed', 'failed', 'cancelled'].includes(String(op.status))) operations[id] = op as unknown as AgentSetupOperation
-  }
-  return { operations }
-}
 export interface AgentSetupDeps {
+  /** The workspace's id on its machine. */
+  workspaceId: string
   root: string
   agentsDir: string
   clis: AgentClis
+  setups: AgentSetupOperations
   trust: TrustGate
   start: AgentStartPorts
   terminal: AgentTerminalService
@@ -45,22 +35,18 @@ export interface AgentSetupService {
   watch(listener: (state: AgentAvailability) => void): () => void
   inspect(refresh?: boolean): Promise<AgentSetupSnapshot>
   begin(input: { agentId: AgentId; action: 'login' | 'install' }): Promise<AgentSetupOperation>
-  cancel(id: string): { ok: true }
   dispose(): void
 }
 export function createAgentSetup(deps: AgentSetupDeps): AgentSetupService {
-  const state = createJsonStateFile<SetupState>({ file: path.join(deps.agentsDir, 'setup.json'), defaults: empty, normalize, mode: 0o600 })
-  state.load()
-  // An install or sign-in still running when the workspace last closed ended with it.
-  state.update((s) => ({ ...s, operations: Object.fromEntries(Object.entries(s.operations).map(([id, op]) => [id, op.status === 'running' ? { ...op, status: 'failed', message: 'The workspace closed before this finished. Refresh account status before trying again.' } : op])) }))
-  const { platform } = deps.clis
+  const { clis: { platform }, setups } = deps
   const terminalIds = new Map<string, string>()
   const requireAgent = (agentId: AgentId) => { if (!isAgentId(agentId)) throw new RpcError('rejected', 'Unsupported agent.') }
-  const finish = (id: string, status: AgentSetupOperation['status'], message?: string) => {
-    state.update((s) => { const op = s.operations[id]; return !op || op.status !== 'running' ? s : { ...s, operations: { ...s.operations, [id]: { ...op, status, ...(message ? { message } : {}) } } } })
-    deps.clis.invalidate()
-    service.invalidate()
-  }
+  const detach = setups.attach(deps.workspaceId, (id) => {
+    const terminalId = [...terminalIds].find(([operation]) => operation === id)?.[1]
+    if (!terminalId) return
+    if (deps.terminal.kill) deps.terminal.kill(terminalId)
+    else deps.terminal.write(terminalId, '\x03')
+  })
   const offEnv = deps.terminal.registerEnvContributor((spawn) => {
     if (spawn.launch?.kind === AGENT_SETUP_LAUNCH) {
       const id = record(spawn.launch.params).operationId
@@ -68,12 +54,12 @@ export function createAgentSetup(deps: AgentSetupDeps): AgentSetupService {
     }
   })
   const offExit = deps.terminal.onExit((terminalId, exitCode) => {
-    for (const [id, terminal] of terminalIds) if (terminal === terminalId) { terminalIds.delete(id); finish(id, exitCode === 0 ? 'completed' : 'failed', exitCode === 0 ? 'Refresh to see the updated agent status.' : 'The setup command exited without completing. Open its terminal for details.') }
+    for (const [id, terminal] of terminalIds) if (terminal === terminalId) { terminalIds.delete(id); setups.finish(id, exitCode === 0 ? 'completed' : 'failed', exitCode === 0 ? 'Refresh to see the updated agent status.' : 'The setup command exited without completing. Open its terminal for details.') }
   })
   const offLaunch = deps.terminal.registerLaunchIntent(AGENT_SETUP_LAUNCH, async (params) => {
     deps.trust.requireTrusted()
     const id = record(params).operationId
-    const op = typeof id === 'string' ? state.get().operations[id] : null
+    const op = typeof id === 'string' ? setups.get(id) : undefined
     if (!op || op.status !== 'running') throw new RpcError('rejected', 'Setup operation is no longer active.')
     const adapter = AGENT_SETUP_ADAPTERS[op.agentId]
     const command = op.action === 'login' ? { executable: AGENT_DEFS[op.agentId].command, args: [...adapter.login] } : platform === 'win32' ? adapter.installer.windows : adapter.installer.unix
@@ -83,7 +69,7 @@ export function createAgentSetup(deps: AgentSetupDeps): AgentSetupService {
       await mkdir(directory, { recursive: true, mode: 0o700 })
       const extension = path.join(directory, `${op.id}.js`)
       await writeFileAtomic(extension, adapter.loginExtension, { mode: 0o600 })
-      if (state.get().operations[op.id]?.status !== 'running') throw new RpcError('rejected', 'Setup operation is no longer active.')
+      if (setups.get(op.id)?.status !== 'running') throw new RpcError('rejected', 'Setup operation is no longer active.')
       return { command: { ...command, args: [...command.args, '--extension', extension] } }
     }
     return { command }
@@ -134,7 +120,7 @@ export function createAgentSetup(deps: AgentSetupDeps): AgentSetupService {
             const version = invalidation
             const clis = await deps.clis.inspect(refresh)
             const agents = await Promise.all(clis.map(async (cli) => ({ ...cli, hooksReady: await deps.hooksReady?.(cli.agentId) ?? false })))
-            const snapshot: AgentSetupSnapshot = { agents, operations: Object.values(state.get().operations).sort((a, b) => b.startedAt.localeCompare(a.startedAt)).slice(0, 30) }
+            const snapshot: AgentSetupSnapshot = { agents }
             const types = typesFor(snapshot.agents)
             // The CLIs changed while the folder was looked at: again.
             if (version !== invalidation || clis !== deps.clis.state().agents) continue
@@ -152,24 +138,24 @@ export function createAgentSetup(deps: AgentSetupDeps): AgentSetupService {
     async begin(input) {
       deps.trust.requireTrusted(); requireAgent(input.agentId)
       if (input.action !== 'install' && input.action !== 'login') throw new RpcError('rejected', 'Unsupported setup action.')
-      const ongoing = Object.values(state.get().operations).find((op) => op.agentId === input.agentId && op.status === 'running')
-      if (ongoing) return { ...ongoing }
+      const ongoing = setups.running(input.agentId)
+      if (ongoing) return ongoing
       const info = await deps.clis.info(input.agentId, true)
       if (!(input.action === 'login' ? info.canLogin : info.canInstall)) throw new RpcError('rejected', input.action === 'login' ? 'Install the CLI before signing in.' : 'Use the official download for this platform.')
       await deps.enable?.(input.agentId)
-      const op: AgentSetupOperation = { id: randomUUID(), agentId: input.agentId, action: input.action, status: 'running', ...(input.action === 'login' && AGENT_SETUP_ADAPTERS[input.agentId].loginHint ? { message: AGENT_SETUP_ADAPTERS[input.agentId].loginHint } : {}), startedAt: new Date().toISOString() }
-      state.update((s) => ({ ...s, operations: { ...s.operations, [op.id]: op } }))
-      await state.flushDurable()
+      const message = input.action === 'login' ? AGENT_SETUP_ADAPTERS[input.agentId].loginHint : undefined
+      const { operation: op, created } = await setups.start({ workspaceId: deps.workspaceId, ...input, message })
+      if (!created) return op
       try {
         const panelId = await deps.start.terminals.create({ cwd: deps.root, title: `${input.action === 'login' ? 'Sign in to' : 'Install'} ${info.displayName}`, launch: { kind: AGENT_SETUP_LAUNCH, params: { operationId: op.id } }, placement: {} })
-        state.update((s) => ({ ...s, operations: { ...s.operations, [op.id]: { ...s.operations[op.id], panelId } } }))
-      } catch { finish(op.id, 'failed', 'The setup terminal could not be started.') }
-      return { ...state.get().operations[op.id] }
+        setups.showIn(op.id, panelId)
+      } catch { setups.finish(op.id, 'failed', 'The setup terminal could not be started.') }
+      return setups.get(op.id) ?? op
     },
-    cancel(id) { deps.trust.requireTrusted(); const terminalId = terminalIds.get(id); finish(id, 'cancelled'); if (terminalId) { if (deps.terminal.kill) deps.terminal.kill(terminalId); else deps.terminal.write(terminalId, '\x03') } return { ok: true } },
-    dispose() { disposed = true; offClis?.(); listeners.clear(); offEnv(); offExit(); offLaunch(); state.dispose() },
+    dispose() { disposed = true; offClis?.(); listeners.clear(); offEnv(); offExit(); offLaunch(); offSetups(); detach() },
   }
-  // Native setup changes publish to every client.
+  // One that ended, in any workspace, may have changed what can start here.
+  const offSetups = setups.subscribe(() => service.invalidate())
   const refreshAfter = <Args extends unknown[], Result>(work: (...args: Args) => Promise<Result>) => async (...args: Args): Promise<Result> => {
     try { return await work(...args) }
     finally { service.invalidate() }

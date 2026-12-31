@@ -6,7 +6,7 @@
 // the panel does. Panels of one client showing the same file share one doc.
 
 import * as Y from 'yjs'
-import { runtimeFor } from '@kernel/rpc/client'
+import { workspaceFor } from '@kernel/rpc/client'
 import { BUFFER_TEXT, pathKey } from '../contract'
 import { attachBuffer, type AttachedBuffer } from './bufferClient'
 
@@ -30,7 +30,7 @@ export function acquireBufferText(workspaceId: string, filePath: string): Shared
   let entry = entries.get(key)
   if (!entry) {
     const doc = new Y.Doc()
-    const attached = attachBuffer(runtimeFor(workspaceId).file, filePath, doc)
+    const attached = attachBuffer(workspaceFor(workspaceId).file, filePath, doc)
     entry = { doc, text: doc.getText(BUFFER_TEXT), attached, refs: 0 }
     entries.set(key, entry)
   }

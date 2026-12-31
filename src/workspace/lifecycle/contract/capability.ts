@@ -30,7 +30,7 @@ export const workspaceCapability = defineCapability('workspace', {
 })
 
 declare module '@kernel/rpc/contract' {
-  interface CapabilityRegistry {
+  interface WorkspaceCapabilityRegistry {
     workspace: typeof workspaceCapability
   }
 }

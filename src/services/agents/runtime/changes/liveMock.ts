@@ -14,8 +14,8 @@ export type ScriptedTool = { name: string; arguments: Record<string, unknown> | 
 
 /** Replies with `tools` in order, one per model request; each tool result
  * carries its call id back, so the next request shows how far the turn got. */
-export async function createMockChangeFixture(agentId: AgentId, tools: (cwd: string) => ScriptedTool[], prompt = MOCK_EDIT_PROMPT) {
-  const fixture = await createLiveChangeFixture(agentId, cleanHookEnv())
+export async function createMockChangeFixture(agentId: AgentId, tools: (cwd: string) => ScriptedTool[], prompt = MOCK_EDIT_PROMPT, files?: Record<string, string>) {
+  const fixture = await createLiveChangeFixture(agentId, cleanHookEnv(), files)
   const calls = tools(fixture.cwd).map((tool, index) => ({ ...tool, id: `call_cate_edit_${index}` }))
   const provider = await createHookMockProvider({ reply: (input) => {
     const data = JSON.stringify(input)

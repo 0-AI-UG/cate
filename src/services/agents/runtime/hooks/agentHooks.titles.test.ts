@@ -56,7 +56,8 @@ const FIXTURES: Record<AgentId, TitleFixture> = {
   'claude-code': {
     sessionId: '11111111-2222-4333-8444-555555555555',
     prompt: (env) => ({
-      hook_event_name: 'UserPromptSubmit',
+      hook_event_name: 'TurnStart',
+      prompt: 'go',
       session_id: env.sessionId,
       cwd: env.cwd,
       transcript_path: claudeTranscript(env),
@@ -70,7 +71,7 @@ const FIXTURES: Record<AgentId, TitleFixture> = {
   },
   codex: {
     sessionId: '019a0000-0000-7000-8000-000000000001',
-    prompt: (env) => ({ hook_event_name: 'UserPromptSubmit', session_id: env.sessionId, cwd: env.cwd, turn_id: 'turn-1' }),
+    prompt: (env) => ({ hook_event_name: 'TurnStart', session_id: env.sessionId, cwd: env.cwd, turn_id: 'turn-1' }),
     writeTitle(env, title) {
       const file = path.join(env.home, '.codex', 'session_index.jsonl')
       mkdirSync(path.dirname(file), { recursive: true })
@@ -135,7 +136,6 @@ describe('native session titles for every agent CLI', () => {
         changesDir: path.join(tmp, 'changes'),
         homeDir: env.home,
         titleRetryDelaysMs: [0, 50, 200],
-        approvalConfigReaders: { codex: { envKeys: [], read: async () => ({ source: 'config', mode: 'unknown', detail: 'test' }) } },
       })
       const events: AgentHookEvent[] = []
       hooks.subscribe((event) => events.push(event))

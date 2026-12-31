@@ -52,7 +52,7 @@ beforeEach(() => {
     panelIds: () => [],
     onChange: () => () => {},
     send: async () => ({ ok: true }),
-    interrupt: async () => ({ ok: true }), interruptible: () => null,
+    interrupt: async () => ({ ok: true }), ask: () => null, answer: async () => ({ ok: true as const }), interruptible: () => null,
     conversation: async () => null,
     conversationStamp: async () => null, subagents: async () => [], image: async () => null,
     onStep: () => () => {},

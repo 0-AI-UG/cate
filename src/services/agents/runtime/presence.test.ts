@@ -49,6 +49,15 @@ describe('notePost → presenceFor', () => {
     expect(tracker.presenceFor(T, TMUX_TREE)).toEqual({ agentId: 'claude-code', agentPresent: true })
   })
 
+  test('an agent the posting process started is found below it, and one inside that is not the terminal\'s own', async () => {
+    // An npm install's `codex` is a node that runs the real one.
+    const npm = tree([[10, 1, 'zsh'], [40, 10, 'node'], [41, 40, 'codex'], [50, 41, 'node'], [51, 50, 'codex']])
+    const { tracker } = makeTracker(npm)
+    expect(await tracker.notePost(T, 'codex', 40, { id: 'a', starts: true })).toBe(true)
+    expect(await tracker.notePost(T, 'codex', 50, { id: 'b', starts: true })).toBe(false)
+    expect(tracker.presenceFor(T, npm)).toEqual({ agentId: 'codex', agentPresent: true })
+  })
+
   test('no hook post → never present, whatever the process tree shows', () => {
     // The one-authority rule: a direct-child agent that never spoke hooks
     // reads absent (the old child-scan behaviour is deliberately gone).

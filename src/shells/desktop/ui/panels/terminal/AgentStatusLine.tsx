@@ -26,9 +26,7 @@ const CONTROL = 'flex h-[var(--ctl-h)] min-w-0 shrink-0 items-center gap-1.5 rou
 
 const HOOKS_FIX: Record<AgentHooksIssue, string> = {
   off: 'Click to fix.',
-  outside: 'Start it inside the workspace.',
-  needsApproval: 'Approve them in the agent, or click for settings.',
-  unconfirmed: 'Approve them in the agent, or click for settings.',
+  unconfirmed: 'Look at the terminal, or click for settings.',
 }
 
 export function AgentStatusLine({ workspaceId, panel }: { workspaceId: string; panel: PanelRecord }) {

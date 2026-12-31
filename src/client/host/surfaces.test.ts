@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createLifecycleBus } from '@kernel/lifecycle/contract'
-import { RpcClient, createRuntimeProxy } from '@kernel/rpc/client'
+import { RpcClient, createWorkspaceProxy } from '@kernel/rpc/client'
 import { COMPATIBILITY_VERSION, createMemoryPortPair } from '@kernel/rpc/contract'
 import { RpcServer, type StreamSink } from '@kernel/rpc/runtime'
 import type { WorkspaceConnection, Connections } from '@client/connections'
@@ -16,7 +16,7 @@ describe('serveSurfaces', () => {
     const connection = {
       workspaceId: 'surfaces-reconnect', rpc,
       clientHas: () => true,
-      runtime: createRuntimeProxy(rpc, [surfaceCapability]),
+      runtime: createWorkspaceProxy(rpc, [surfaceCapability]),
     } as unknown as WorkspaceConnection
     const started: string[] = []
     const stopServing = serveSurfaces({ getSnapshot: () => [connection], subscribe: () => () => {} } as unknown as Connections, () => { started.push('window draws') })

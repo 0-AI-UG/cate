@@ -1,7 +1,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { setMachineResolver } from '@kernel/rpc/client'
+import { notifyProxiesChanged, setMachineResolver } from '@kernel/rpc/client'
 import type { MachineProxy } from '@kernel/rpc/contract'
 import { powerCapability } from '@runtime/power/contract'
 import { connectRefusingMachine } from '../../../../../test/refusingMachine'
@@ -28,6 +28,33 @@ it('never shows the state of one machine as that of another', async () => {
     await act(async () => root.render(<Probe machine="awake" />))
     expect(host.textContent).toBe('requested: true')
     await act(async () => root.render(<Probe machine="silent" />))
+    expect(host.textContent).toBe('unknown: false')
+  } finally {
+    act(() => root.unmount())
+    stop()
+  }
+})
+
+it('knows the state of a machine at once when another of its workspaces is shown', async () => {
+  let say: (event: unknown) => void = () => {}
+  const subscribe = vi.fn(() => ({ onEvent: (listener: typeof say) => { say = listener }, cancel: () => {}, done: new Promise(() => {}) }))
+  const machine = { power: { subscribe } }
+  let known = true
+  const stop = setMachineResolver(() => known ? machine as unknown as MachineProxy : null)
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  try {
+    await act(async () => root.render(<Probe key="one workspace" machine="m" />))
+    await act(async () => say({ kind: 'snapshot', rev: 0, snapshot: { requested: true } }))
+    await act(async () => root.render(null))
+    // Changed while no workspace shows it.
+    say({ kind: 'change', rev: 1, change: { requested: false } })
+    act(() => root.render(<Probe key="another workspace" machine="m" />))
+    expect(host.textContent).toBe('requested: false')
+    expect(subscribe).toHaveBeenCalledTimes(1)
+
+    known = false
+    await act(async () => notifyProxiesChanged())
     expect(host.textContent).toBe('unknown: false')
   } finally {
     act(() => root.unmount())

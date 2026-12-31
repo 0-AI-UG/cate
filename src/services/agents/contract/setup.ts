@@ -21,6 +21,8 @@ export interface AgentCliInfo {
 /** The agent CLIs of a computer, the same for all its workspaces. */
 export interface AgentClisState {
   agents: AgentCliInfo[] | null
+  /** Their installs and sign-ins, newest first. */
+  operations: AgentSetupOperation[]
   error: string | null
 }
 /** A CLI as a workspace sees it. */
@@ -30,11 +32,12 @@ export interface AgentSetupInfo extends AgentCliInfo {
 }
 export interface AgentSetupSnapshot {
   agents: AgentSetupInfo[]
-  /** Installs and sign-ins, which run in a terminal of the workspace. */
-  operations: AgentSetupOperation[]
 }
+/** An install or sign-in of a CLI: one at a time for each on a computer. */
 export interface AgentSetupOperation {
   id: string
+  /** The workspace whose terminal it runs in, by its id on the computer. */
+  workspaceId: string
   agentId: AgentId
   action: 'login' | 'install'
   status: 'running' | 'completed' | 'failed' | 'cancelled'

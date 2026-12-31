@@ -6,8 +6,8 @@
 // reconnects. Prompts are sent, queued and withdrawn through the agents
 // capability; this only shows what the runtime says.
 
-import { mirrorChannel, subscribeRuntimes, tryRuntimeFor, type ChannelMirror } from '@kernel/rpc/client'
-import type { RuntimeProxy } from '@kernel/rpc/contract'
+import { mirrorChannel, subscribeProxies, tryWorkspaceFor, type ChannelMirror } from '@kernel/rpc/client'
+import type { WorkspaceProxy } from '@kernel/rpc/contract'
 import {
   applyAgentConversationChange,
   type AgentConversation,
@@ -29,7 +29,7 @@ export interface AgentChatHandle {
 export function watchAgentChat(workspaceId: string, panelId: string, { subagentId, latest }: { subagentId?: string; latest?: number } = {}): AgentChatHandle {
   const listeners = new Set<() => void>()
   let conversation: AgentConversation | null = null
-  let runtime: RuntimeProxy | null = null
+  let runtime: WorkspaceProxy | null = null
   let mirror: ChannelMirror<AgentConversation> | null = null
   let part: AgentConversationPart = latest === undefined ? {} : { latest }
 
@@ -41,14 +41,15 @@ export function watchAgentChat(workspaceId: string, panelId: string, { subagentI
   }
 
   const connect = () => {
-    const next = tryRuntimeFor(workspaceId)
-    if (next === runtime && (mirror || !next)) return
+    const next = tryWorkspaceFor(workspaceId)
+    // Refused while the connection came back: it would show nothing new again.
+    if (next === runtime && (mirror || !next)) { mirror?.reopen(); return }
     mirror?.dispose()
     mirror = null
     runtime = next
     if (next) open(next)
   }
-  const open = (runtime: RuntimeProxy) => {
+  const open = (runtime: WorkspaceProxy) => {
     mirror?.dispose()
     mirror = mirrorChannel(
       () => runtime.agents.conversation({ panelId, ...(subagentId !== undefined ? { subagentId } : {}), ...part }, { resume: true }),
@@ -56,7 +57,7 @@ export function watchAgentChat(workspaceId: string, panelId: string, { subagentI
     )
     mirror.subscribe((state) => { if (state) take(state.snapshot) })
   }
-  const stopRuntimes = subscribeRuntimes(connect)
+  const stopRuntimes = subscribeProxies(connect)
   connect()
 
   return {

@@ -1,8 +1,8 @@
 // Test helper: a fake `skills` proxy behind the runtime slot.
 
 import { vi } from 'vitest'
-import { setRuntimeResolver } from '@kernel/rpc/client'
-import type { ChannelEvent, RuntimeProxy } from '@kernel/rpc/contract'
+import { setWorkspaceResolver } from '@kernel/rpc/client'
+import type { ChannelEvent, WorkspaceProxy } from '@kernel/rpc/contract'
 import type { SkillEntry, SkillRepoPreview, SkillSources, WorkspaceSkill, WorkspaceSkills } from '@workspace/skills/contract'
 
 export function entry(id: string, repo = 'owner/repo', extra: Partial<SkillEntry> = {}): SkillEntry {
@@ -43,8 +43,8 @@ export function installFakeSkills(workspaceId = 'ws', init: { index?: SkillEntry
     restoreSources: vi.fn(async () => {}),
     removeSource: vi.fn(async () => {}),
   }
-  const runtime = { skills } as unknown as RuntimeProxy
-  const remove = setRuntimeResolver((id) => (id === workspaceId ? runtime : null))
+  const runtime = { skills } as unknown as WorkspaceProxy
+  const remove = setWorkspaceResolver((id) => (id === workspaceId ? runtime : null))
   return {
     skills,
     remove,

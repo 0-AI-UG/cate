@@ -1,7 +1,6 @@
 import { copyFile, mkdir, readFile, symlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { AgentId } from '../../contract'
-import { codexTrustedHash } from './codexTrust'
 import type { createHookMockProvider } from './hookMockProvider'
 
 // Read once: a test may replace the environment before it sets up the CLI.
@@ -34,10 +33,7 @@ export function cleanHookEnv(): Record<string, string> {
  *
  *  A new agent needs a case here, its fake protocol in hookMockProvider.ts,
  *  scenarios and a reset command in hookLifecycle.config.ts, and entries in
- *  scripts/agent-cli-matrix.json and scripts/install-agent-cli.sh.
- *  Never launch Codex with -c, --profile, --no-daemon or a trust bypass: they
- *  can turn its daemon off and hide a regression of the CODEX_EXEC_SERVER_URL
- *  workaround. Put trust and provider settings in CODEX_HOME/config.toml. */
+ *  scripts/agent-cli-matrix.json and scripts/install-agent-cli.sh. */
 export async function configureHookCli(agentId: AgentId, directory: string, cwd: string, env: Record<string, string>, provider: Awaited<ReturnType<typeof createHookMockProvider>>, initialPrompt: string | null = HOOK_SMOKE_PROMPT, otherCheckouts: readonly string[] = []): Promise<{ args: string[] }> {
   const mockUrl = provider.url
   const checkouts = [cwd, ...otherCheckouts]
@@ -60,21 +56,7 @@ export async function configureHookCli(agentId: AgentId, directory: string, cwd:
       env.CODEX_HOME = path.join(directory, 'codex')
       env.OPENROUTER_API_KEY = 'cate-fake-key'
       await mkdir(env.CODEX_HOME)
-      const trust = (await Promise.all(checkouts.map(async (checkout) => {
-        const file = path.join(checkout, '.codex', 'hooks.json')
-        const config = JSON.parse(await readFile(file, 'utf8')) as {
-          hooks: Record<string, Array<{ hooks: Array<{ command: string; timeout: number }> }>>
-        }
-        const hooks = Object.entries(config.hooks).map(([event, groups]) => {
-          const label = event.replace(/[A-Z]/g, (letter, index) => `${index ? '_' : ''}${letter.toLowerCase()}`)
-          const hook = groups[0].hooks[0]
-          return `[hooks.state.${JSON.stringify(`${file}:${label}:0:0`)}]\ntrusted_hash = ${JSON.stringify(codexTrustedHash(label, hook.command, hook.timeout))}`
-        })
-        return [`[projects.${JSON.stringify(checkout)}]`, 'trust_level = "trusted"', ...hooks]
-      }))).flat().join('\n')
-      // Trust/provider config belongs in the file, NOT -c/--profile/--no-daemon:
-      // those argv overrides independently disable the shared daemon and would
-      // mask a regression in Cate's envForPty workaround (#708).
+      const trust = checkouts.map((checkout) => `[projects.${JSON.stringify(checkout)}]\ntrust_level = "trusted"`).join('\n')
       await writeFile(path.join(env.CODEX_HOME, 'config.toml'), [
         // The mock model must match Codex's bundled catalog, or apply_patch is not offered.
         'model = "openai/gpt-5.5"',
@@ -130,6 +112,7 @@ export async function askFirst(agentId: AgentId, cwd: string): Promise<void> {
     await writeFile(file, JSON.stringify({ ...JSON.parse(await readFile(file, 'utf8')), permission: { bash: 'ask' } }))
   } else if (agentId === 'pi') {
     // Pi has no permissions of its own: extensions ask.
+    await mkdir(path.join(cwd, '.pi/extensions'), { recursive: true })
     await writeFile(path.join(cwd, '.pi/extensions/cate-fixture.ts'), `export default function (pi) {
       pi.on("tool_call", async (event, ctx) => {
         if (event.toolName === "bash" && !await ctx.ui.confirm("Allow command?", event.input.command)) return { block: true, reason: "Denied by user" }

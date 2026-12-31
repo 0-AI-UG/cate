@@ -74,11 +74,20 @@ async function title(context: AgentSessionContext): Promise<string | null> {
 const COMMAND_ECHO = /^<(command-name|command-message|local-command-stdout|local-command-stderr|local-command-caveat)>/
 const INTERRUPT_MARKER = /^\[Request interrupted by user/
 
+/** A prompt entered while a turn ran and taken into it: Claude records it only
+ *  as an attachment, never as a `user` record. */
+const queuedPrompt = (record: Record<string, unknown>): Record<string, unknown> | undefined => {
+  const attachment = record.type === 'attachment' ? object(record.attachment) : undefined
+  return attachment?.type === 'queued_command' && attachment.commandMode === 'prompt' && attachment.isMeta !== true ? attachment : undefined
+}
+
+const userContent = (record: Record<string, unknown>): unknown => queuedPrompt(record)?.prompt ?? object(record.message)?.content
+
 function userMessage(record: Record<string, unknown>, sidechain: boolean): Pick<AgentConversationMessage, 'text' | 'files'> | null {
   if (record.isMeta === true || (record.isSidechain === true) !== sidechain || record.isCompactSummary === true) return null
-  const origin = object(record.origin)?.kind
+  const origin = object(queuedPrompt(record)?.origin ?? record.origin)?.kind
   if (origin === 'peer' || origin === 'task-notification' || record.promptSource === 'system') return null
-  const content = object(record.message)?.content
+  const content = userContent(record)
   const texts = typeof content === 'string'
     ? [content]
     : Array.isArray(content)
@@ -98,17 +107,18 @@ function userMessage(record: Record<string, unknown>, sidechain: boolean): Pick<
  * - `user`: a typed/SDK prompt has string or `[{type:'text'}]` content. Tool
  *   results (all-`tool_result` arrays), `isMeta` injections, peer/task
  *   notifications, command echoes, and compaction summaries are not turns.
+ * - `attachment`: only a `queued_command` of the person's is a turn.
  * - `assistant`: ONE record per content block, repeating `message.id`; blocks
  *   are complete, so text blocks of consecutive same-id records concatenate.
  *   `thinking`/`tool_use` blocks and API-error records are dropped.
- * - everything else (`ai-title`, `attachment`, `system`, snapshots…) is meta.
+ * - everything else (`ai-title`, other attachments, `system`, snapshots…) is meta.
  * Subagents live in separate files, where every record is `isSidechain`; one
  * in the session's own file is skipped.
  */
 const conversationOf = (sidechain: boolean) => conversationParser(
   { assistantId: undefined as unknown, continuing: false },
   (record, state, edits) => {
-    if (record.type === 'user') {
+    if (record.type === 'user' || queuedPrompt(record)) {
       const message = userMessage(record, sidechain)
       if (!message) return
       state.assistantId = undefined
@@ -215,7 +225,7 @@ async function image(context: AgentSessionContext, id: string): Promise<AgentFil
   let found: AgentFilePreview | null = null
   await forEachJsonlRecord(file, (record) => {
     if (found || record.uuid !== uuid) return
-    const content = object(record.message)?.content
+    const content = userContent(record)
     const source = object(object(Array.isArray(content) ? content[Number(index)] : undefined)?.source)
     if (source?.type === 'base64' && typeof source.media_type === 'string' && typeof source.data === 'string') {
       found = { type: source.media_type, data: source.data }

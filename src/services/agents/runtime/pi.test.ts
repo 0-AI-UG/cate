@@ -50,7 +50,7 @@ type Handler = (event: Record<string, unknown>, ctx: unknown) => unknown
 
 /** Runs Cate's Pi extension as Pi loads it; answers with its handlers. */
 async function loadExtension(): Promise<Map<string, Handler>> {
-  const source = AGENT_HOOK_SPECS.pi.projectFiles![0].build(null, {} as never)!
+  const source = AGENT_HOOK_SPECS.pi.code.files['cate-hook.ts']
   const module = await import(`data:text/javascript,${encodeURIComponent(`${source}\n// ${Math.random()}`)}`) as { default(pi: unknown): void }
   const handlers = new Map<string, Handler>()
   module.default({ on: (type: string, handler: Handler) => handlers.set(type, handler) })

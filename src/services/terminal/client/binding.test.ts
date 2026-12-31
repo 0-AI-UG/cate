@@ -100,6 +100,39 @@ describe('a terminal whose size is still asked for', () => {
     binding.dispose()
   })
 
+  it('says another screen has it before the terminal takes that size, and hides what it leaves until its own size is there', () => {
+    let event!: (event: AttachEvent) => void
+    const sub = { onEvent: (fn: typeof event) => { event = fn }, onBytes() {}, done: new Promise(() => {}), ack() {}, cancel() {}, write() {} }
+    const said: string[] = []
+    const binding = bindTerminal({
+      terminal: { write: () => {}, reset: () => {}, onData: () => ({ dispose() {} }) },
+      process: { attach: () => sub as unknown as ReturnType<ProcessProxy['attach']>, fit: async () => {}, show: async () => {} },
+      id: 'p',
+      onSettled: (is) => said.push(is ? 'settled' : 'unsettled'),
+      onSize: ({ cols }) => said.push(`${cols} columns`),
+      onHeld: (by) => said.push(by ? `held by ${by.name}` : 'free'),
+    })
+    binding.want({ cols: 45, rows: 70 })
+    event({ kind: 'screen', viewer: 'v1', data: '', cols: 120, rows: 40, holder: { name: 'Laptop', kind: 'computer' }, mine: false })
+    expect(said.splice(0)).toEqual(['held by Laptop', '120 columns', 'settled'])
+    event({ kind: 'size', cols: 120, rows: 40, holder: null, mine: false })
+    expect(said.splice(0)).toEqual(['120 columns', 'unsettled', 'free'])
+    event({ kind: 'size', cols: 45, rows: 70, holder: null, mine: true })
+    expect(said.splice(0)).toEqual(['45 columns', 'settled'])
+    binding.dispose()
+  })
+
+  it('stays settled when it comes back on screen at the size it has', () => {
+    const t = setup()
+    t.binding.want({ cols: 80, rows: 24 })
+    t.screen('')
+    t.binding.show(false)
+    t.onSettled.mockClear()
+    t.binding.show(true)
+    expect(t.onSettled).not.toHaveBeenCalledWith(false)
+    t.binding.dispose()
+  })
+
   it('settles with its first screen when the PTY has the size already', () => {
     const t = setup()
     t.binding.want({ cols: 80, rows: 24 })

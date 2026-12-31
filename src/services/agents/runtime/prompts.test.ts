@@ -33,7 +33,7 @@ function setup(retryMs?: number, beganMs = 0) {
   const interruptible = () => stops !== undefined ? stops : states.get('p1')?.status === 'running' ? 'turn' as const : null
   const setInterruptible = (next: typeof stops) => { stops = next }
   let ids = 0
-  const prompts = createAgentPrompts({ panels, terminals: { send, interrupt, interruptible }, dismissedMs: 20, beganMs, ...(retryMs ? { retryMs } : {}), newId: () => `p${++ids}` })
+  const prompts = createAgentPrompts({ panels, terminals: { send, interrupt, interruptible }, stoppedMs: 60, beganMs, ...(retryMs ? { retryMs } : {}), newId: () => `p${++ids}` })
   /** Settles the send in flight and lets the prompts take its outcome. */
   const settle = async (result: AgentSendResult) => {
     settles.shift()!(result)
@@ -274,6 +274,20 @@ describe('agent prompts', () => {
       expect(t.prompts.onItsWay('p1')).toBe(false)
     })
 
+    it('goes out also when no end of the interrupted turn is ever seen, once', async () => {
+      const t = setup()
+      t.setStatus('running')
+      t.prompts.send('p1', 'later')
+      t.prompts.send('p1', 'now', [], true)
+      expect(t.send).not.toHaveBeenCalled()
+      await vi.waitFor(() => expect(t.send).toHaveBeenCalledWith('p1', '\nnow', [], true))
+      await t.settle({ ok: true })
+      await new Promise((resolve) => setTimeout(resolve, 120))
+      expect(t.send).toHaveBeenCalledTimes(1)
+      expect(t.interrupt).toHaveBeenCalledTimes(1)
+      expect(t.states()).toEqual(['later:queued'])
+    })
+
     it('goes at once, and interrupts nothing, when the agent is at its prompt', () => {
       const t = setup()
       t.setStatus('waitingForInput')
@@ -326,22 +340,6 @@ describe('agent prompts', () => {
         expect(t.send).toHaveBeenCalledWith('p1', typed, [])
         expect(t.prompts.of('p1')[0].text).toBe(text)
       }
-    })
-
-    it('interrupts again when a dismissed question leaves the turn running', async () => {
-      const t = setup()
-      t.setStatus('running')
-      t.setInterruptible('question')
-      // The next question, then the turn itself; that only once.
-      t.interrupt.mockImplementation(async () => {
-        if (t.interrupt.mock.calls.length === 2) t.setInterruptible('turn')
-        return { ok: true }
-      })
-      t.prompts.send('p1', 'no, this', [], true)
-      expect(t.interrupt).toHaveBeenCalledTimes(1)
-      await vi.waitFor(() => expect(t.interrupt).toHaveBeenCalledTimes(3))
-      await new Promise((resolve) => setTimeout(resolve, 60))
-      expect(t.interrupt).toHaveBeenCalledTimes(3)
     })
 
     it('does not interrupt again when dismissing the question ended the turn', async () => {

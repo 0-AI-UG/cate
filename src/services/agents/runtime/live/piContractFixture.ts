@@ -1,7 +1,7 @@
 // Real installed Pi, controlled through its native RPC interface. Cate's
 // generated project extension remains the sole source of hook payloads.
 import { spawn } from 'node:child_process'
-import { readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { AGENT_DEFS, type AgentHookEvent } from '../../contract'
 import { createLiveChangeFixture, terminateLiveProcessTree } from '../changes/liveHarness'
@@ -47,6 +47,7 @@ export async function piContractFixture(options: {
       models.providers.fixture.models[0].maxTokens = 128
       await writeFile(file, JSON.stringify(models))
     }
+    await mkdir(path.join(fixture.cwd, '.pi/extensions'), { recursive: true })
     await writeFile(path.join(fixture.cwd, '.pi/extensions/contract-observer.ts'), `
       import { appendFileSync } from "node:fs"
       export default function (pi) {

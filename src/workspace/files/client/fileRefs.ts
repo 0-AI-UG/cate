@@ -1,6 +1,6 @@
 // The file-ref resolver: the one place that turns a FileRef into a file a
 // workspace can use. A ref of the workspace itself is its path; a ref of any
-// other workspace is copied in, byte for byte through the two runtimes, into
+// other workspace is copied in, byte for byte through the two workspaces, into
 // the target checkout's temporary folder (`.cate/tmp`). Files dropped from
 // the OS are uploaded the same way. There is one path for every runtime,
 // wherever it runs. Portable: no Node, no Electron.
@@ -44,7 +44,7 @@ export function createFileRefs(fsOf: (workspaceId: string) => RefFs): FileRefs {
   }
 
   /** The upload manifest of refs of one workspace: folders walked, file
-   *  bytes read from that workspace's runtime when sent. */
+   *  bytes read from that workspace when sent. */
   const sourcesOf = async (workspaceId: string, paths: readonly string[]): Promise<ImportSource[]> => {
     const fs = fsOf(workspaceId)
     const out: ImportSource[] = []
@@ -104,5 +104,5 @@ export function createFileRefs(fsOf: (workspaceId: string) => RefFs): FileRefs {
   }
 }
 
-/** The resolver over the open workspaces' runtimes. */
+/** The resolver over the open workspaces. */
 export const fileRefs: FileRefs = createFileRefs(fsClient)

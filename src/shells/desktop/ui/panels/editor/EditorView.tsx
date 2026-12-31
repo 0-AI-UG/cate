@@ -4,21 +4,22 @@
 
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { ChevronRight, Copy, Folders, Github, PanelLeftClose, PanelLeftOpen, Search } from 'lucide-react'
-import { runtimeFor } from '@kernel/rpc/client'
+import { workspaceFor } from '@kernel/rpc/client'
+import type { PanelRecord } from '@workspace/document/contract'
 import { isRpcError } from '@kernel/rpc/contract'
-import { LoadingState, PanelCenteredState, Tooltip, getActiveTheme, isMacKeyboard, panelMayTakeFocus, subscribeTheme, IconButton } from '../../kernel/interaction'
+import { ContentLoading, PanelCenteredState, Tooltip, getActiveTheme, isMacKeyboard, panelMayTakeFocus, subscribeTheme, IconButton } from '../../kernel/interaction'
 import { clientUi, errorMessage, shortcutRegistry } from '@kernel/interaction'
 import { clientStateFor, documentStoreFor } from '@client/document'
-import { useClientState, usePanelView } from '../../client/document'
+import { useWorkspaceRoot } from '../../client/connections'
+import { useClientState, useDocument, usePanelView } from '../../client/document'
 import { onPanelShortcut, panelTypeOpening } from '@client/host'
 import { type PanelViewProps } from '../../client/host/views'
-import { pathDisplayName, relativeDisplayPath } from '@workspace/files/contract'
+import { getDocumentType, pathDisplayName, relativeDisplayPath } from '@workspace/files/contract'
 import { recordRecentFile } from '@workspace/files/client'
 import { useFileViewsHost } from '../../workspace/files'
 // Also brings the `vcs` capability into the runtime proxy's type.
-import { canPreview, editorModeOf, type EditorMode, type EditorModeChoice, type EditorOp, type EditorSnapshot } from '@panels/editor/contract'
+import { canPreview, editorModeOf, isEditorDraft, type EditorMode, type EditorModeChoice, type EditorOp, type EditorSnapshot } from '@panels/editor/contract'
 import { useBufferText, useTextContent } from './bufferText'
-import { CodeEditor, revealLine } from './CodeEditor'
 import { ConflictBanner, type ConflictAction } from './ConflictBanner'
 import { confirmUnsaved, save, saveAs } from './editorActions'
 import { CODE_FONT } from '../../kernel/codeFont'
@@ -29,6 +30,41 @@ import { isHtmlFile, openFileInBrowser } from './openInBrowser'
 import type { monaco } from './monacoSetup'
 
 const FilePreview = lazy(() => import('./FilePreview'))
+// Monaco takes longest to load: on its own, so the first file's panel does not
+// wait for it, and from the start, so it comes along with the file.
+const loadCodeEditor = () => import('./CodeEditor')
+void loadCodeEditor().catch(() => { /* fails where it renders */ })
+const CodeEditor = lazy(loadCodeEditor)
+
+function revealLine(editor: monaco.editor.IStandaloneCodeEditor, line: number, column?: number | null): void {
+  try {
+    editor.revealLineInCenter(line)
+    editor.setPosition({ lineNumber: line, column: column ?? 1 })
+    editor.focus()
+  } catch { /* a line beyond the end */ }
+}
+
+/** What the panel's record says of its file before the session's first
+ *  snapshot: the panel shows its bar and files at once, and only the file's
+ *  own place waits. */
+function useWaitingSnapshot(workspaceId: string, record: PanelRecord): EditorSnapshot {
+  const root = useWorkspaceRoot(workspaceId)
+  const worktree = useDocument(workspaceId, (doc) => (record.worktreeId ? doc.worktrees[record.worktreeId]?.path : undefined))
+  const filePath = typeof record.fields.filePath === 'string' && record.fields.filePath ? record.fields.filePath : null
+  return {
+    filePath,
+    checkout: worktree ?? (root || null),
+    draft: isEditorDraft(filePath ?? undefined),
+    documentType: filePath ? getDocumentType(filePath) : null,
+    dirty: false,
+    conflict: null,
+    merging: false,
+    connectedDraft: null,
+    loading: true,
+    error: null,
+    reveal: null,
+  }
+}
 
 type Reveal = { line: number; column?: number | null }
 
@@ -43,24 +79,26 @@ export default function EditorView({ workspaceId, panelId, record, send: sendOp,
   const [focusSearch, setFocusSearch] = useState(0)
   const [background, setBackground] = useState(() => getActiveTheme().editor.colors?.['editor.background'] ?? 'var(--surface-1)')
 
-  const filePath = snapshot?.filePath ?? null
+  const waiting = useWaitingSnapshot(workspaceId, record)
+  const shown = snapshot ?? waiting
+  const filePath = shown.filePath
   const isDraft = snapshot?.draft
   // The palette lists files this client opened, newest first.
   useEffect(() => {
     if (filePath && isDraft === false) recordRecentFile(workspaceId, filePath)
   }, [workspaceId, filePath, isDraft])
-  const textual = !!filePath && !snapshot?.documentType
-  const bufferPath = textual && !snapshot?.loading && !snapshot?.error ? filePath : null
+  const textual = !!filePath && !shown.documentType
+  const bufferPath = textual && !shown.loading && !shown.error ? filePath : null
   const { text, error: attachError } = useBufferText(workspaceId, bufferPath)
   // Source or preview is this client's pick; a conflict's diff is shared.
   const [choice, setChoice] = usePanelView<EditorModeChoice | null>(workspaceId, panelId, 'mode', null)
   const mode: EditorMode | 'merge' = snapshot?.merging && snapshot.conflict === 'changed'
     ? 'merge'
-    : snapshot ? editorModeOf(snapshot, choice) : 'code'
+    : editorModeOf(shown, choice)
   const pickMode = useCallback((next: EditorMode) => {
     if (filePath) setChoice({ filePath, mode: next })
   }, [filePath, setChoice])
-  const previewable = !!snapshot && canPreview(snapshot)
+  const previewable = canPreview(shown)
   const markdown = useTextContent(mode === 'preview' && textual ? text : null)
 
   useEffect(() => subscribeTheme((theme) => setBackground(theme.editor.colors?.['editor.background'] ?? 'var(--surface-1)')), [])
@@ -81,8 +119,11 @@ export default function EditorView({ workspaceId, panelId, record, send: sendOp,
     if (editor) revealLine(editor, reveal.line, reveal.column)
     else pendingReveal.current = reveal
   }, [])
+  /** The editor shows the file's text. */
+  const [bound, setBound] = useState(false)
   const onEditor = useCallback((editor: monaco.editor.IStandaloneCodeEditor | null) => {
     editorRef.current = editor
+    setBound(!!editor)
     if (editor && pendingReveal.current) {
       revealLine(editor, pendingReveal.current.line, pendingReveal.current.column)
       pendingReveal.current = null
@@ -177,7 +218,7 @@ export default function EditorView({ workspaceId, panelId, record, send: sendOp,
   const openOnGitHub = () => {
     if (!filePath) return
     void run(async () => {
-      const page = await runtimeFor(workspaceId).vcs.fileWebUrl({ path: filePath })
+      const page = await workspaceFor(workspaceId).vcs.fileWebUrl({ path: filePath })
       if (page) ui.openExternal(page.url)
       else ui.showError('This file is not in a git repository with a GitHub origin.')
     }, 'Could not open this file on GitHub.')
@@ -213,14 +254,12 @@ export default function EditorView({ workspaceId, panelId, record, send: sendOp,
   }
 
   // A collapsed editor leaves the layout, so Monaco stops measuring and drawing.
-  const editorVisible = !treeOnly || !(sidebar.visible && !!snapshot?.checkout)
+  const editorVisible = !treeOnly || !(sidebar.visible && !!shown.checkout)
 
   // ---- render --------------------------------------------------------------
 
-  if (!snapshot) return <LoadingState label="Loading file" className="w-full h-full bg-surface-1 text-sm" />
-
-  const { documentType, conflict, loading, dirty, connectedDraft, checkout, draft } = snapshot
-  const error = snapshot.error ?? attachError
+  const { documentType, conflict, loading, dirty, connectedDraft, checkout, draft } = shown
+  const error = shown.error ?? attachError
   const root = checkout ?? ''
   const sidebarVisible = sidebar.visible && !!root
   // Sidebar only: the file's own path and actions are hidden.
@@ -244,7 +283,7 @@ export default function EditorView({ workspaceId, panelId, record, send: sendOp,
             {ui.writeClipboard && <Copy size={12} className="shrink-0" />}
           </button>
           </Tooltip>
-          {editorVisible && draft && <button className="shrink-0 rounded px-2 py-1 text-primary hover:bg-hover" onClick={() => void run(() => saveAs(send, workspaceId, snapshot, title), 'Could not save the file.')}>Save As…</button>}
+          {editorVisible && draft && <button className="shrink-0 rounded px-2 py-1 text-primary hover:bg-hover" disabled={!snapshot} onClick={() => snapshot && void run(() => saveAs(send, workspaceId, snapshot, title), 'Could not save the file.')}>Save As…</button>}
           {editorVisible && connectedDraft?.syncError && <Tooltip label={connectedDraft.syncError}><button className="shrink-0 text-error" onClick={doSave}>Save failed · Retry</button></Tooltip>}
           {editorVisible && previewable && !draft && (
             <Tooltip label={mode === 'preview' ? 'Show source' : 'Preview markdown'}>
@@ -309,7 +348,7 @@ export default function EditorView({ workspaceId, panelId, record, send: sendOp,
           className={`${editorVisible ? 'flex-1' : 'hidden'} min-w-0 relative overflow-hidden`}
         >
           {documentType && filePath && (
-            <Suspense fallback={<LoadingState label="Loading preview" className="h-full" />}>
+            <Suspense fallback={<ContentLoading label="Loading file" className="h-full" />}>
               <FilePreview workspaceId={workspaceId} filePath={filePath} />
             </Suspense>
           )}
@@ -326,9 +365,13 @@ export default function EditorView({ workspaceId, panelId, record, send: sendOp,
                 : error}</span>}
             />
           )}
-          {textual && !error && (loading || !text) && <LoadingState label="Loading file" className="absolute inset-0 z-20 bg-surface-1 text-sm" />}
+          {!documentType && !error && (loading || (textual && (!text || (mode === 'code' && !bound)))) && (
+            <div className="absolute inset-0 z-20" style={{ backgroundColor: background }}><ContentLoading label="Loading file" className="h-full" /></div>
+          )}
           {textual && filePath && (
-            <CodeEditor panelId={panelId} filePath={filePath} text={text} font={font} hidden={mode !== 'code' || !!error} onEditor={onEditor} />
+            <Suspense>
+              <CodeEditor panelId={panelId} filePath={filePath} text={text} font={font} hidden={mode !== 'code' || !!error} onEditor={onEditor} />
+            </Suspense>
           )}
         </div>
         {root && (

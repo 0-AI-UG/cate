@@ -310,7 +310,7 @@ struct Agent: Decodable, Equatable {
 
 /// Why an agent's status does not reach Cate (`MobileAgent.hooks`).
 struct AgentHooks: Decodable, Equatable, Hashable {
-    /// `off`, `outside`, `needsApproval` or `unconfirmed`.
+    /// `off`, `outside` or `unconfirmed`.
     let issue: String
     /// The status line's short label: `Hooks off`, `Hooks need approval`.
     let label: String
@@ -586,6 +586,16 @@ struct OutgoingPrompt: Decodable, Hashable, Sendable, Identifiable {
     var now: Bool? = nil
 }
 
+/// What an edit tool changed in one file (`AgentFileEdit`): its lines, each
+/// after `+`, `-` or a space, `@@` before another place; `cut`: only the start.
+struct FileEdit: Codable, Hashable, Sendable {
+    let path: String
+    let additions: Int
+    let deletions: Int
+    let diff: String
+    var cut: Bool? = nil
+}
+
 /// A tool call an agent completed, as its hooks reported it.
 struct AgentStep: Codable, Hashable, Sendable {
     /// The CLI's id for the call.
@@ -608,6 +618,8 @@ struct AgentStep: Codable, Hashable, Sendable {
     var detail: String? = nil
     /// The end of what came of it.
     var output: String? = nil
+    /// What an edit tool changed, by file.
+    var edits: [FileEdit]? = nil
     var endedAt: String? = nil
 
     var running: Bool { state == "running" }
@@ -665,6 +677,71 @@ struct ChatNow: Decodable, Hashable, Sendable {
     var busy: Bool { !["asking", "failed", "interrupted"].contains(kind) }
 }
 
+/// What an agent asks, to answer in the chat (`agents.answer`).
+struct ChatAsk: Decodable, Hashable, Sendable {
+    struct Option: Decodable, Hashable, Sendable {
+        let label: String
+        var description: String? = nil
+    }
+    struct Question: Decodable, Hashable, Sendable {
+        let question: String
+        var header: String? = nil
+        /// None when it is answered in the person's own words.
+        let options: [Option]
+        /// Several options may be picked.
+        var multiple: Bool? = nil
+        /// The person's own words are an answer too.
+        var own: Bool? = nil
+    }
+    enum Content: Hashable, Sendable {
+        /// The whole command, or the tool and what it works on.
+        case permission(request: String, detail: String?)
+        /// Markdown.
+        case plan(String)
+        case questions([Question], detail: String?)
+    }
+
+    let id: String
+    let content: Content
+    /// All that is allowed from now on by allowing it always; nil when it
+    /// cannot be.
+    var always: String? = nil
+}
+
+extension ChatAsk {
+    private enum Key: String, CodingKey { case id, kind, request, detail, always, plan, questions }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: Key.self)
+        let detail = try values.decodeIfPresent(String.self, forKey: .detail)
+        id = try values.decode(String.self, forKey: .id)
+        always = try values.decodeIfPresent(String.self, forKey: .always)
+        switch try values.decode(String.self, forKey: .kind) {
+        case "permission": content = .permission(request: try values.decode(String.self, forKey: .request), detail: detail)
+        case "plan": content = .plan(try values.decode(String.self, forKey: .plan))
+        case "questions": content = .questions(try values.decode([Question].self, forKey: .questions), detail: detail)
+        case let kind: throw DecodingError.dataCorruptedError(forKey: .kind, in: values, debugDescription: "No ask \(kind)")
+        }
+    }
+}
+
+/// The person's answer to a `ChatAsk` (`AgentAnswer`).
+enum ChatAnswer: Hashable, Sendable {
+    case allow(always: Bool)
+    case deny
+    case revise(String)
+    case answers([[String]])
+
+    var params: [String: Any] {
+        switch self {
+        case let .allow(always): always ? ["kind": "allow", "always": true] : ["kind": "allow"]
+        case .deny: ["kind": "deny"]
+        case let .revise(text): ["kind": "revise", "text": text]
+        case let .answers(answers): ["kind": "answers", "answers": answers]
+        }
+    }
+}
+
 /// What changed in a followed agent chat (`agents.watch`'s `chat` event):
 /// its state, and its items from index `from` on.
 struct ChatEvent: Decodable, Sendable {
@@ -686,6 +763,8 @@ struct ChatEvent: Decodable, Sendable {
     /// Nil between turns.
     let turn: ChatTurn?
     var now: ChatNow? = nil
+    /// Nil when it asks nothing, or something only its terminal can answer.
+    var ask: ChatAsk? = nil
     let items: [ChatItemData]
 }
 
@@ -754,6 +833,8 @@ enum TerminalEvent {
     case size(cols: Int, rows: Int)
     /// The device whose size the PTY has while it is not this view's, or nil.
     case held(by: TerminalHolder?)
+    /// Whether the screen is laid out as it stays: before, nothing of it shows.
+    case settled(Bool)
     /// Clear the screen; the serialized screen follows as output.
     case reset
     /// Bytes for the terminal; UTF-8 may split between chunks.

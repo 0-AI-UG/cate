@@ -334,3 +334,13 @@ it('disposed, waits for the snapshot that runs and takes no more', async () => {
   await settle()
   expect(snapshots).toBe(1)
 })
+
+it('a call its CLI did not wait for Cate with counts from when the CLI says it started', async () => {
+  const startedAt = Date.now()
+  await settle()
+  await write('fast.txt', 'one\n')
+  await settle()
+  store.ingestHook('one', 'codex', null, null, { ...call('fast'), startedAt })
+  store.ingestHook('one', 'codex', null, call('fast'), null)
+  expect(await changed()).toEqual([['panel-one', ['fast.txt'], undefined]])
+})

@@ -48,7 +48,7 @@ export const surfaceCapability = defineCapability('surface', {
 })
 
 declare module '@kernel/rpc/contract' {
-  interface CapabilityRegistry {
+  interface WorkspaceCapabilityRegistry {
     session: typeof sessionCapability
     surface: typeof surfaceCapability
   }

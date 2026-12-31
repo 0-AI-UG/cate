@@ -10,25 +10,38 @@ struct ChatScrollFixture: View {
     @State private var input = ChatInput()
     @State private var attachments = ComposerAttachments()
 
+    static let asks: [(String, ChatAsk)] = [
+        ("Ask permission", ChatAsk(id: "p", content: .permission(request: "git push --force origin main && rm -rf build dist node_modules/.cache && npm ci && npm run build", detail: nil), always: "Commands that start with git push, in this project")),
+        ("Ask plan", ChatAsk(id: "l", content: .plan("# Paint the hall\n\n1. Wash the walls\n2. Paint them **blue**\n\n```sh\nnpm run paint\n```"), always: "Edits to files, until this session ends")),
+        ("Ask questions", ChatAsk(id: "q", content: .questions([
+            .init(question: "Which color?", header: "Color", options: [.init(label: "Red", description: "Warm"), .init(label: "Blue", description: "Cold and calm")], own: true),
+            .init(question: "Which rooms?", options: [.init(label: "Hall"), .init(label: "Bath")], multiple: true),
+        ], detail: nil))),
+    ]
+
     var body: some View {
         NavigationStack {
             AgentChatScrollFixtureList(conversation: conversation, input: input, attachments: attachments)
                 .navigationTitle("Chat scroll fixture")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    Button("Stream burst") {
-                        Task {
-                            try? await Task.sleep(for: .seconds(1))
-                            for _ in 0..<5 {
-                                try? await Task.sleep(for: .milliseconds(200))
-                                chunk += 1
-                                conversation.appendFixtureReply(chunk: chunk)
+                    if ProcessInfo.processInfo.arguments.contains("--chat-ask-fixture") {
+                        ForEach(Self.asks, id: \.0) { name, ask in Button(name) { conversation.showFixtureAsk(ask) } }
+                    } else {
+                        Button("Stream burst") {
+                            Task {
+                                try? await Task.sleep(for: .seconds(1))
+                                for _ in 0..<5 {
+                                    try? await Task.sleep(for: .milliseconds(200))
+                                    chunk += 1
+                                    conversation.appendFixtureReply(chunk: chunk)
+                                }
                             }
                         }
-                    }
-                    Button("Append reply") {
-                        chunk += 1
-                        conversation.appendFixtureReply(chunk: chunk)
+                        Button("Append reply") {
+                            chunk += 1
+                            conversation.appendFixtureReply(chunk: chunk)
+                        }
                     }
                 }
                 .safeAreaInset(edge: .bottom) {

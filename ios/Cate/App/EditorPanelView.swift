@@ -271,12 +271,18 @@ private struct FilePreview: View {
     let workspaceId: String
     let path: String
     @State private var page: WebPageController?
+    /// The page is there before what it shows: empty until then.
+    @State private var loading = true
     @State private var error: String?
 
     var body: some View {
         Group {
             if let page {
                 WebPage(controller: page).ignoresSafeArea()
+                    .overlay { DelayedSpinner(active: loading) }
+                    .task {
+                        for await active in page.webView.publisher(for: \.isLoading).values { loading = active }
+                    }
             } else if let error {
                 ContentUnavailableView("Could not show the file", systemImage: "doc.questionmark", description: Text(error))
             } else {

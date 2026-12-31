@@ -305,6 +305,7 @@ function composeWorkspace(deps: WorkspaceDeps, listed: () => ListedWorkspace, pa
   const agentTerminals = lateAgentTerminals(() => ports.agentTerminals)
 
   const agentsRuntime = createAgentsRuntime({
+    workspaceId: id,
     root,
     agentsDir: paths.agents,
     patchHistory: repository.patchHistory,

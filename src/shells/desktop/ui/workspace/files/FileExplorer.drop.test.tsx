@@ -94,7 +94,7 @@ it('copies with Option held and when the source only allows copying', async () =
   expect(here.rename).not.toHaveBeenCalled()
 })
 
-it('copies files dragged from another workspace into the root through its runtime', async () => {
+it('copies files dragged from another workspace into the root through the runtime', async () => {
   const empty = host.querySelector('[data-sidebar-keynav]')!
   await act(async () => { drop(empty, ['/elsewhere/b.ts'], { workspaceId: 'other' }) })
   expect(here.rename).not.toHaveBeenCalled()

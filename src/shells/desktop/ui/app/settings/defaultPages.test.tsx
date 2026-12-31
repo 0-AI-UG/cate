@@ -46,7 +46,7 @@ const machineApi = (write: (typeof set)['this']) => {
     pairing: { watch: () => fakeStream().sub },
     power: { subscribe: () => fakeStream().sub, set: async () => {} },
     github: { connection: async () => github },
-    agentClis: { state: () => { const clis = fakeStream<unknown>(); queueMicrotask(() => clis.emit({ kind: 'snapshot', rev: 0, snapshot: { agents: [codex], error: null } })); return clis.sub } },
+    agentClis: { state: () => { const clis = fakeStream<unknown>(); queueMicrotask(() => clis.emit({ kind: 'snapshot', rev: 0, snapshot: { agents: [codex], operations: [], error: null } })); return clis.sub } },
   }
 }
 
@@ -62,7 +62,7 @@ beforeEach(async () => {
     entries: [workspaceEntry('paired:m/w')],
     open: ['paired:m/w'],
     api: { this: machineApi(set.this), 'paired:m': machineApi(set.studio) },
-    runtime: { 'paired:m/w': { agents: { inspectHooks: async () => [], availability: () => fakeStream().sub }, workspace: { getTrust: async () => ({ trusted: true }) } } },
+    runtime: { 'paired:m/w': { agents: { availability: () => fakeStream().sub }, workspace: { getTrust: async () => ({ trusted: true }) } } },
   })
   host = document.createElement('div')
   document.body.appendChild(host)

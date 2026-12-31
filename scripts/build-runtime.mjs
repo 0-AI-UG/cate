@@ -36,14 +36,18 @@ export function syncRuntimeVersion() {
 }
 
 export const runtimeBuildOptions = {
-  entryPoints: [path.join(repoRoot, 'src/runtime/daemon/main.ts')],
+  entryPoints: [
+    path.join(repoRoot, 'src/runtime/daemon/main.ts'),
+    // Threads the daemon starts by file name.
+    path.join(repoRoot, 'src/services/agents/runtime/shrinkImage.worker.ts'),
+  ],
   bundle: true,
   platform: 'node',
   format: 'esm',
   splitting: true,
   target: 'node20',
   outdir: path.join(repoRoot, 'dist-runtime/runtime-modules'),
-  entryNames: 'main',
+  entryNames: '[name]',
   chunkNames: '[name]-[hash]',
   outExtension: { '.js': '.mjs' },
   banner: { js: "import { createRequire as __cateCreateRequire } from 'node:module'; const require = __cateCreateRequire(import.meta.url);" },

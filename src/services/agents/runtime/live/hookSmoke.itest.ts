@@ -6,15 +6,23 @@ import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { describe, expect, test } from 'vitest'
-import { AGENT_DEFS, type AgentHookEvent } from '../../contract'
+import { AGENT_DEFS, type AgentHookEvent, type AgentId } from '../../contract'
 import { createAgentHooks } from '../hooks/agentHooks'
 import { runLiveCli, runLiveTui } from '../changes/liveHarness'
-import { cleanHookEnv, configureHookCli } from './hookCliFixture'
+import { HOOK_SMOKE_PROMPT, cleanHookEnv, configureHookCli } from './hookCliFixture'
 import { redactHookSmokeOutput, selectHookSmokeAgents } from './hookSmoke.config'
 import { createHookMockProvider } from './hookMockProvider'
 
 const live = process.env.CATE_LIVE_AGENT_CLIS === '1'
 const selected = selectHookSmokeAgents(process.env.CATE_HOOK_SMOKE_AGENTS)
+
+/** Each CLI's way to run one prompt and end. */
+const HEADLESS: Record<AgentId, (args: string[]) => string[]> = {
+  'claude-code': (args) => [...args, '-p', HOOK_SMOKE_PROMPT],
+  codex: (args) => ['exec', ...args, HOOK_SMOKE_PROMPT],
+  opencode: (args) => ['run', ...args, HOOK_SMOKE_PROMPT],
+  pi: (args) => [...args, '-p', HOOK_SMOKE_PROMPT],
+}
 
 describe.skipIf(!live)('installed agent hook smoke', () => {
   for (const agentId of selected) {
@@ -37,14 +45,13 @@ describe.skipIf(!live)('installed agent hook smoke', () => {
       try {
         await mkdir(cwd)
         await runLiveCli('git', ['init', '-q'], { cwd, env })
-        await hooks.prepareWorkspace(cwd, {}, undefined, agentId)
         launch = await configureHookCli(agentId, directory, cwd, env, provider)
         const terminalIds = [0, 1].map((index) => `smoke-${agentId}-${index}-${randomUUID()}`)
         const completed = new Set<string>()
         let firstReady!: () => void
         const ready = new Promise<void>((resolve) => { firstReady = resolve })
         const run = async (terminalId: string) => {
-          const terminalEnv = await hooks.envForPty(terminalId, env, { [agentId]: 'on' }, cwd, undefined, agentId)
+          const terminalEnv = await hooks.envForPty(terminalId, env, { [agentId]: 'on' })
           await runLiveTui(command, launch!.args, {
             cwd, env: terminalEnv, timeout: 90_000, renderScreen: true,
             complete: (screen) => {
@@ -91,6 +98,33 @@ describe.skipIf(!live)('installed agent hook smoke', () => {
         hooks.dispose()
         await provider.close()
         // A CLI's child can finish its last state write just after PTY exit.
+        await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+      }
+    })
+
+    // `codex exec` has no session to join: it runs as without Cate.
+    // A script in a Cate terminal: nothing of Cate's inside the CLI, such as
+    // its waiting for a command, may keep it from ending.
+    test(`${agentId}: a run without a screen says its turn and exits`, { timeout: 120_000 }, async () => {
+      const directory = await realpath(await mkdtemp(path.join(process.platform === 'darwin' ? '/tmp' : tmpdir(), `cate-hooks-${agentId}-`)))
+      const cwd = path.join(directory, 'repo')
+      const hooks = createAgentHooks({ hooksDir: path.join(directory, 'hooks'), changesDir: path.join(directory, 'changes') })
+      const kinds: string[] = []
+      hooks.subscribe((event) => { if (event.terminalId === 'script') kinds.push(event.kind) })
+      const env = cleanHookEnv()
+      const provider = await createHookMockProvider()
+      try {
+        await mkdir(cwd)
+        await runLiveCli('git', ['init', '-q'], { cwd, env })
+        const { args } = await configureHookCli(agentId, directory, cwd, env, provider, null)
+        const terminalEnv = await hooks.envForPty('script', env, { [agentId]: 'on' })
+        const { stdout } = await runLiveCli(AGENT_DEFS[agentId].command, HEADLESS[agentId](args), { cwd, env: terminalEnv, timeout: 60_000 })
+        expect(stdout).toContain(provider.answer)
+        if (agentId === 'codex') expect(kinds).toEqual([])
+        else await expect.poll(() => kinds).toEqual(expect.arrayContaining(['turn-start', 'turn-end']))
+      } finally {
+        hooks.dispose()
+        await provider.close()
         await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
       }
     })

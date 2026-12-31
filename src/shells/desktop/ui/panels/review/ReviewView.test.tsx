@@ -51,7 +51,7 @@ let host: HTMLDivElement
 let root: Root
 let send: ReturnType<typeof vi.fn<(op: ReviewOp) => Promise<unknown>>>
 
-function render(snapshot: ReviewSnapshot) {
+function render(snapshot: ReviewSnapshot | null) {
   act(() => root.render(<><ReviewView workspaceId="ws" panelId="review" record={{ id: 'review', type: 'review', title: 'Review', fields: {} }} session={null as never} send={send} snapshot={snapshot} visible focused={false} /><ContextMenuHost /></>))
 }
 const flush = () => act(async () => { await Promise.resolve() })
@@ -96,8 +96,13 @@ it('opens in recorded agent changes without Git comparison or filter dropdowns',
 
 it('shows initial loading without an empty state, and a spinner for a pending file', async () => {
   installMockClientUi()
+  const waiting = () => host.querySelector('[role="status"][aria-label="Loading recorded changes"]')
+  // Its bar shows before the session's first snapshot too.
+  render(null)
+  expect(waiting()).not.toBeNull()
+  expect(button('Select source panel on canvas')).not.toBeNull()
   render(agentSnapshot({ recorded: { loading: true, error: null, files: [], panels: [] } }))
-  expect(host.textContent).toContain('Loading recorded changes')
+  expect(waiting()).not.toBeNull()
   expect(host.textContent).not.toContain('No active agent edits')
   send.mockImplementation(() => new Promise(() => {}))
   render(agentSnapshot())

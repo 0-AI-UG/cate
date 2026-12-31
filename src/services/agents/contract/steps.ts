@@ -2,14 +2,15 @@
 // for every client): each under the turn it ran in, a turn being a prompt and everything up to
 // the next one. Steps are matched to turns by time, the same for every CLI.
 // A step shows before the turn's first reply dated after it, so steps sit
-// between the replies they came between; one no reply follows shows before
-// the final reply of a finished turn, at the end of a running one. A turn from before the runtime kept steps (`stepsSince`) that the
+// between the replies they came between; one no reply follows shows at the
+// turn's end. A turn from before the runtime kept steps (`stepsSince`) that the
 // agent answered shows a ghost: something ran there, not what. Some CLIs
-// date prompts to the minute, so only a turn over a minute older is one.
+// date messages to the minute, so only a turn over a minute older is one, and
+// a finished turn's last reply dated so comes after its steps.
 
 import type { AgentConversation, AgentStep, AgentStepGroup } from './conversation'
 
-/** How coarsely a CLI's store may date a prompt. */
+/** How coarsely a CLI's store may date a message. */
 const STORE_PRECISION_MS = 60_000
 
 const timeOf = (iso: string | undefined): number | null => {
@@ -24,9 +25,9 @@ export function agentStepGroups(conversation: Pick<AgentConversation, 'status' |
   // store did not record one.
   const turns: Array<{ index: number; time: number; ghost?: number }> = []
   let last = -Infinity
-  // The messages begin inside a turn: its prompt was left out, and its first
-  // reply here says how old it is.
-  if (start > 0 && messages[0]?.role === 'assistant') {
+  // The messages begin inside a turn, or after one whose last steps show here:
+  // its prompt was left out, and its first reply here says how old it is.
+  if (start > 0 && messages.length > 0) {
     turns.push({ index: -1, time: last, ghost: timeOf(messages[0].createdAt) ?? Infinity })
   }
   messages.forEach((message, index) => {
@@ -57,22 +58,28 @@ export function agentStepGroups(conversation: Pick<AgentConversation, 'status' |
     for (let index = end - 1; index > turn.index; index--) {
       if (messages[index].role === 'assistant') { reply = index; break }
     }
-    const fallback = running || reply < 0 ? end : reply
     const replies: Array<{ index: number; time: number }> = []
     for (let index = turn.index + 1; index < end; index++) {
       const time = timeOf(messages[index].createdAt)
       if (messages[index].role === 'assistant' && time !== null) replies.push({ index, time })
     }
-    const steps = stepsOf[i]
+    // A last reply without an exact time says nothing against coming last.
+    const replied = reply < 0 ? null : timeOf(messages[reply].createdAt)
+    const exact = replied !== null && replied % STORE_PRECISION_MS !== 0
+    const fallback = running || reply < 0 || exact ? end : reply
+    // A call may be reported after one that started later.
+    const steps = stepsOf[i].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
     for (const step of steps) {
       const time = timeOf(step.at) ?? Infinity
-      const before = start + (replies.find((reply) => reply.time > time)?.index ?? fallback)
+      // A finished turn's last reply comes after a step of the same instant.
+      const last = !running && replied === time ? reply : fallback
+      const before = start + (replies.find((reply) => reply.time > time)?.index ?? last)
       const group = groups[groups.length - 1]
       if (group && group.before === before && !group.ghost) group.steps.push(step)
       else groups.push({ before, steps: [step], ghost: false })
     }
     if (steps.length > 0) return
-    if (!running && reply >= 0 && (turn.ghost ?? turn.time) < since - STORE_PRECISION_MS) groups.push({ before: start + fallback, steps: [], ghost: true })
+    if (!running && reply >= 0 && (turn.ghost ?? turn.time) < since - STORE_PRECISION_MS) groups.push({ before: start + reply, steps: [], ghost: true })
   })
   return groups
 }

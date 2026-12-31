@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { setRuntimeResolver } from '@kernel/rpc/client'
+import { setWorkspaceResolver } from '@kernel/rpc/client'
 import type { ChannelEvent } from '@kernel/rpc/contract'
 import { fakeStream } from '@services/agents/client/testing'
 import type { AgentConversation, AgentConversationChange, AgentConversationMessage } from '@services/agents/contract'
+import { createConversationWindow } from '@services/agents/runtime/conversationWindow'
 import type { MobileBridge, MobileViewEvent } from '../contract'
 import { CHAT_PAGE, createMobileConversations } from './conversations'
 
@@ -18,7 +19,7 @@ beforeEach(() => {
   events = []
   asked = []
   const runtime = { agents: { panels: () => fakeStream().sub, conversation: vi.fn((params: unknown) => { asked.push(params); return conversation.sub }) } }
-  stopResolver = setRuntimeResolver((id) => (id === 'ws' ? (runtime as never) : null))
+  stopResolver = setWorkspaceResolver((id) => (id === 'ws' ? (runtime as never) : null))
 })
 
 afterEach(() => stopResolver())
@@ -200,5 +201,46 @@ it('reads only the latest page, and earlier ones with some ahead as they are ask
   expect(shown()).toEqual(range(40, 80))
   chats.more('v')
   expect(asked.at(-1)).toMatchObject({ from: 10 })
+  chats.unwatch('v')
+})
+
+it('shows every message of a long turn, however its text and steps arrive and whoever scrolls up', () => {
+  // The app keeps its items up to `from` and takes the rest.
+  let app: ChatEvent['items'] = []
+  let seed = 11
+  const chance = (of: number) => (seed = seed * 48271 % 2147483647) % of === 0
+  const chats = createMobileConversations(bridge)
+  chats.watch({ viewId: 'v', workspaceId: 'ws', panelId: 'p1' })
+  let current: AgentConversation = { generation: 0, status: 'running', canReceivePrompt: false, messages: [], steps: [], stepsSince: '2026-01-01T00:00:00.000Z', prompts: [] }
+  let emit = createConversationWindow({ latest: CHAT_PAGE }, {
+    snapshot: (snapshot) => conversation.emit({ kind: 'snapshot', rev: rev = 0, snapshot }),
+    change: (change) => conversation.emit({ kind: 'change', rev: ++rev, change }),
+  })
+  let rev = 0
+  emit(current)
+  for (let look = 0; look < 400; look++) {
+    const createdAt = new Date(Date.UTC(2026, 0, 1) + look * 1000).toISOString()
+    const last = current.messages.at(-1)
+    if (last?.role === 'assistant' && chance(2)) current = { ...current, messages: [...current.messages.slice(0, -1), { ...last, text: `${last.text}\n\nmore ${look}` }] }
+    else if (chance(2)) current = { ...current, steps: [...current.steps, { id: `c${look}`, tool: 'Bash', subject: `run ${look}`, state: 'done', at: createdAt }] }
+    else current = { ...current, messages: [...current.messages, { role: chance(4) ? 'user' : 'assistant', text: `message ${look}`, createdAt }] }
+    const asks = asked.length
+    emit(current)
+    if (chance(25)) chats.more('v')
+    if (asked.length > asks) {
+      emit = createConversationWindow(asked.at(-1) as { latest: number; from: number }, {
+        snapshot: (snapshot) => conversation.emit({ kind: 'snapshot', rev: rev = 0, snapshot }),
+        change: (change) => conversation.emit({ kind: 'change', rev: ++rev, change }),
+      })
+      emit(current)
+    }
+    for (const event of events.splice(0)) {
+      expect(event.from).toBeLessThanOrEqual(app.length)
+      app = [...app.slice(0, event.from), ...event.items]
+    }
+    const shown = app.flatMap((item) => item.kind === 'prompt' || item.kind === 'reply' ? [item.text] : [])
+    expect(shown.length).toBeGreaterThanOrEqual(Math.min(CHAT_PAGE, current.messages.length))
+    expect(shown).toEqual(current.messages.slice(-shown.length).map(({ text }) => text))
+  }
   chats.unwatch('v')
 })

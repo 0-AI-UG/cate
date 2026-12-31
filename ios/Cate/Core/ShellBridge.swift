@@ -89,6 +89,8 @@ final class ShellBridge: NSObject, WKScriptMessageHandlerWithReply {
                     (by["name"] as? String).map { TerminalHolder(name: $0, isPhone: by["kind"] as? String == "phone") }
                 }
                 host?.terminalEvent(terminalId, .held(by: by))
+            case "settled":
+                host?.terminalEvent(terminalId, .settled(params["settled"] as? Bool == true))
             case "reset":
                 host?.terminalEvent(terminalId, .reset)
             case "output":

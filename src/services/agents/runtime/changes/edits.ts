@@ -7,7 +7,7 @@ export const object = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
 export const string = (value: unknown): string | undefined => typeof value === 'string' ? value : undefined
 
-function relativeFile(cwd: string, value: unknown): string | undefined {
+export function relativeFile(cwd: string, value: unknown): string | undefined {
   if (typeof value !== 'string' || !value || value.includes('\0')) return
   let resolved = value
   if (path.isAbsolute(resolved)) {
@@ -92,7 +92,7 @@ export function editedPaths(cwd: string, toolName: string, inputValue: unknown, 
       section.match(/^\*\*\* Move to: (.+)$/m)?.[1] ?? section.match(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/m)?.[1]))
   }
   // Codex app-server fileChange items carry a path per file.
-  if (Array.isArray(input.changes)) return toolPaths(input.changes.map((change) => object(change).path))
+  if (Array.isArray(input.changes)) return toolPaths(input.changes.map(object).map(({ path: file, kind }) => object(kind).move_path ?? file))
   if (!/edit|write|patch|replace|create|delete|remove|move|str_replace/i.test(toolName)) return []
   return toolPaths([input.file_path ?? input.filePath ?? input.path ?? output.filePath])
 }

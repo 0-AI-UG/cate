@@ -34,7 +34,7 @@ export const skillsCapability = defineCapability('skills', {
 })
 
 declare module '@kernel/rpc/contract' {
-  interface CapabilityRegistry {
+  interface WorkspaceCapabilityRegistry {
     skills: typeof skillsCapability
   }
 }

@@ -3,8 +3,8 @@ import { MAIN_WINDOW, placementOf } from '@workspace/document/contract'
 import { add, attachTestWorkspace, buildDocument, testPanelDefinitions, type TestWorkspace } from '../../test/clientWorkspace'
 import { actionSpec, declaredActions } from '@kernel/interaction'
 import { storedShortcut } from '@kernel/interaction/contract'
-import { setRuntimeResolver } from '@kernel/rpc/client'
-import { RpcError, type RuntimeProxy } from '@kernel/rpc/contract'
+import { setWorkspaceResolver } from '@kernel/rpc/client'
+import { RpcError, type WorkspaceProxy } from '@kernel/rpc/contract'
 import { canRunAction, registerActions, requestPanelRename, runAction, onPanelRenameRequest, onPanelShortcut } from './actions'
 import { creationMenuItems, creationPick, worktreeChoices } from './creation'
 import { registerPanelActions } from './panelActions'
@@ -246,7 +246,7 @@ describe('movePanelToWorktree', () => {
     const op = vi.fn(async ({ op: sent }: { op: { discard?: boolean } }) => {
       if (!sent.discard) throw new RpcError('dirty', 'vite is running')
     })
-    const stop = setRuntimeResolver(() => ({ session: { op } }) as unknown as RuntimeProxy)
+    const stop = setWorkspaceResolver(() => ({ session: { op } }) as unknown as WorkspaceProxy)
     try {
       const confirm = vi.fn(async () => false)
       installMockClientUi({ confirm })
@@ -265,7 +265,7 @@ describe('movePanelToWorktree', () => {
   it('says when the interrupted agent continues in the other worktree', async () => {
     ws = attachTestWorkspace('w', fixture())
     let data: unknown = { resumes: true }
-    const stop = setRuntimeResolver(() => ({ session: { op: async () => { throw new RpcError('dirty', 'Claude Code is working in A', data) } } }) as unknown as RuntimeProxy)
+    const stop = setWorkspaceResolver(() => ({ session: { op: async () => { throw new RpcError('dirty', 'Claude Code is working in A', data) } } }) as unknown as WorkspaceProxy)
     try {
       const confirm = vi.fn(async (_message: string) => false)
       installMockClientUi({ confirm })
@@ -283,7 +283,7 @@ describe('movePanelToWorktree', () => {
     ws = attachTestWorkspace('w', fixture(), undefined, S1)
     const id = createPanel('w', 'surface', { worktreeId: 'wt' })!
     expect(ws.confirmed().panels[id].worktreeId).toBe('wt')
-    const stop = setRuntimeResolver(() => ({}) as unknown as RuntimeProxy)
+    const stop = setWorkspaceResolver(() => ({}) as unknown as WorkspaceProxy)
     await movePanelToWorktree('w', id, '/repo', '/repo')
     stop()
     expect(ws.confirmed().panels[id].worktreeId ?? null).toBeNull()
@@ -314,7 +314,7 @@ describe('binding an area to a worktree', () => {
   async function bind(confirmed: boolean, worktreeId: string | null = 'wt') {
     ws = attachTestWorkspace('w', areas())
     const sent: { panelId: string; discard?: boolean }[] = []
-    const stop = setRuntimeResolver(() => ({
+    const stop = setWorkspaceResolver(() => ({
       workspace: { info: async () => ({ root: '/repo' }) },
       session: {
         op: async ({ panelId, op }: { panelId: string; op: { discard?: boolean } }) => {
@@ -322,7 +322,7 @@ describe('binding an area to a worktree', () => {
           if (panelId.startsWith('busy') && !op.discard) throw new RpcError('dirty', `vite is running in ${panelId}`)
         },
       },
-    }) as unknown as RuntimeProxy)
+    }) as unknown as WorkspaceProxy)
     const confirm = vi.fn(async (_message: string) => confirmed)
     installMockClientUi({ confirm })
     try {

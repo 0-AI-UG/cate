@@ -1,5 +1,6 @@
-// Keeps the workspace's machine awake for a while or until turned off, over
-// its `power` capability. The label counts down the request's time.
+// Keeps a machine awake for a while or until turned off, over its `power`
+// capability: one state, the same on the canvases of all its workspaces. The
+// label counts down the request's time.
 // A click toggles it (unlimited or off); resting on it shows the durations and
 // switches that keep the screen on too and keep it running with its lid closed,
 // when it is this machine and it can.

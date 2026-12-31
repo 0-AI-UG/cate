@@ -26,7 +26,7 @@ vi.mock('@client/document', () => ({
 vi.mock('@client/connections', () => ({ clientIdentity: () => ({ device: { name: 'Anna’s Mac' } }) }))
 vi.mock('@kernel/rpc/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@kernel/rpc/client')>()),
-  runtimeFor: () => ({ agents: { send: h.send } }),
+  workspaceFor: () => ({ agents: { send: h.send } }),
 }))
 
 import { installMockClientUi } from '../../test/clientUi'

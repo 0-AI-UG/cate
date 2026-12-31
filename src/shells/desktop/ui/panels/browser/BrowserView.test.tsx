@@ -1,8 +1,8 @@
 import { act, StrictMode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { setRuntimeResolver } from '@kernel/rpc/client'
-import type { RuntimeProxy } from '@kernel/rpc/contract'
+import { setWorkspaceResolver } from '@kernel/rpc/client'
+import type { WorkspaceProxy } from '@kernel/rpc/contract'
 import { installMockClientUi } from '../../../../../test/clientUi'
 import { createClientIdentity, installClientIdentity, type SessionHandle } from '@client/connections'
 import type { PanelRecord } from '@workspace/document/contract'
@@ -75,8 +75,8 @@ beforeEach(() => {
       changes: () => ({ onEvent: () => () => {}, cancel: () => {} }),
       passwords: vi.fn(async () => []),
     },
-  } as unknown as RuntimeProxy
-  restoreRuntime = setRuntimeResolver((id) => (id === 'ws' ? runtime : null))
+  } as unknown as WorkspaceProxy
+  restoreRuntime = setWorkspaceResolver((id) => (id === 'ws' ? runtime : null))
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)
@@ -92,15 +92,17 @@ afterEach(() => {
 })
 
 describe('BrowserView', () => {
-  it('shows a placeholder until the first snapshot', () => {
+  it('shows its bars and a spinner until the first snapshot', () => {
     render(null)
-    expect(host.textContent).toContain('Loading')
+    expect(host.querySelector('[role="status"][aria-label="Loading browser"]')).not.toBeNull()
+    expect(host.querySelector('[aria-label="Back"]')).not.toBeNull()
   })
 
   it('waits for the workspace partition, then renders once it is prepared', () => {
     preparing.add('ws')
     render(snapshotOf([tab({ url: 'https://a.test/' })]))
-    expect(host.textContent).toContain('Loading')
+    expect(host.querySelector('[role="status"][aria-label="Loading browser"]')).not.toBeNull()
+    expect(host.textContent).toContain('https://a.test/')
     expect(host.querySelector('[data-browser-webview-slot]')).toBeNull()
 
     preparing.delete('ws')

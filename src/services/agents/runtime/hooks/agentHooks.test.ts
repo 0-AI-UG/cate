@@ -1,29 +1,23 @@
 // Agent hooks tests against the real implementation: the hooks dir is
-// written to disk, the loopback endpoint runs, the generated bridge runs
-// under /bin/sh and workspace preparation writes and merges project hook
-// files. Only the sh-wrapper exec test is POSIX-gated.
+// written to disk, the loopback endpoint runs and workspace preparation
+// writes project hook files.
 
-import { execFile } from 'node:child_process'
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, appendFileSync, rmSync, existsSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync, rmSync, statSync, existsSync } from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { afterAll, describe, expect, test, vi } from 'vitest'
 import {
-  bridgeHookCommand,
   createAgentHooks,
-  ensureGitExcluded,
   isRepoLocalCwd,
   withoutInheritedHookIdentity,
   type AgentHooks,
   type AgentHooksDeps,
 } from './agentHooks'
 import { AGENT_SESSION_STORES } from '../sessions'
-import type { HookTrustReader } from './hookTrust'
 import { mainCheckoutOf } from './mainCheckout'
-import { AGENT_HOOK_SPECS, CATE_HOOK_MARKER, agentHookFolder, type AgentApprovalDetection, type AgentHookEvent } from '../../contract'
-
-const posix = process.platform !== 'win32'
+import { AGENT_HOOK_SPECS, CATE_HOOK_MARKER, type AgentHookEvent, type AgentId } from '../../contract'
 
 const cleanups: Array<() => void> = []
 afterAll(() => {
@@ -47,7 +41,6 @@ function makeCap(
   const cap = createAgentHooks({
     hooksDir: tmpDir('stable'),
     changesDir: tmpDir('changes'),
-    approvalConfigReaders: { codex: { envKeys: [], read: async () => ({ source: 'config', mode: 'unknown', detail: 'Test configuration' }) } },
     ...deps,
   })
   cleanups.push(() => cap.dispose())
@@ -79,73 +72,6 @@ const post = (url: string, token: string | null, body: unknown): Promise<Respons
   })
 
 describe('agentHooks capability', () => {
-  test('config inspection preserves permission, input, and completion ordering', async () => {
-    let release!: (value: AgentApprovalDetection) => void
-    const reader = vi.fn(() => new Promise<AgentApprovalDetection>((resolve) => { release = resolve }))
-    const cap = makeCap({ approvalConfigReaders: { codex: { envKeys: [], read: reader } } })
-    const events = collect(cap)
-    const { url, tokenFor } = await cap.endpoint()
-    const send = (hook: string) => post(url, tokenFor('t'), {
-      agentId: 'codex', terminalId: 't',
-      payload: { hook_event_name: hook, session_id: 's', turn_id: 'turn', cwd: '/workspace' },
-    })
-    await send('UserPromptSubmit')
-    const pending = send('PermissionRequest')
-    await waitFor(() => reader.mock.calls.length === 1)
-    cap.noteInput('t', '\r')
-    release({ source: 'config', mode: 'manual', detail: 'Test config' })
-    await pending
-    await send('Stop')
-    expect(events.map((event) => event.kind)).toEqual(['turn-start', 'permission-check', 'input-submit', 'turn-end'])
-    expect(events[1].approvalMode).toBe('manual')
-  })
-
-  test('Settings inspection exposes config metadata and explicit signal availability for every CLI', async () => {
-    const detection = { source: 'config' as const, mode: 'automatic' as const, detail: '/home/test/.codex/config.toml: approvals_reviewer = auto_review' }
-    const reader = vi.fn(async () => detection)
-    const cap = makeCap({ approvalConfigReaders: { codex: { envKeys: [], read: reader } } })
-    const cwd = tmpDir('approval-inspection')
-    const states = await cap.inspectWorkspace(cwd, { approvals: true })
-    expect(reader).toHaveBeenCalledWith(cwd, { env: undefined })
-    expect(states.find((state) => state.agentId === 'codex')?.approvalDetection).toEqual(detection)
-    expect(states.filter((state) => state.approvalDetection?.source === 'signal').map((state) => state.agentId).sort()).toEqual(['claude-code', 'opencode', 'pi'])
-  })
-
-  test('inspection without approvals never runs a CLI to read its config', async () => {
-    const reader = vi.fn(async () => ({ source: 'config' as const, mode: 'manual' as const, detail: 'Test config' }))
-    const cap = makeCap({ approvalConfigReaders: { codex: { envKeys: [], read: reader } } })
-    await cap.inspectWorkspace(tmpDir('approval-free-inspection'))
-    expect(reader).not.toHaveBeenCalled()
-  })
-
-  test('the approval config is read once in 30 seconds, and again when Settings refreshes it', async () => {
-    const detection = (mode: 'manual' | 'automatic'): AgentApprovalDetection => ({ source: 'config', mode, detail: 'Test config' })
-    const reader = vi.fn(async () => detection('manual'))
-    const cap = makeCap({ approvalConfigReaders: { codex: { envKeys: [], read: reader } } })
-    const events = collect(cap)
-    const cwd = tmpDir('approval-cache')
-    const { url, tokenFor } = await cap.endpoint()
-    const ask = async () => {
-      await post(url, tokenFor('t'), { agentId: 'codex', terminalId: 't', payload: { hook_event_name: 'PermissionRequest', session_id: 's', cwd } })
-      return events.at(-1)?.approvalMode
-    }
-    let now = Date.now()
-    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
-    try {
-      await ask()
-      reader.mockResolvedValue(detection('automatic'))
-      now += 29_000
-      expect(await ask()).toBe('manual')
-      expect(reader).toHaveBeenCalledOnce()
-      now += 2_000
-      expect(await ask()).toBe('automatic')
-      reader.mockResolvedValue(detection('manual'))
-      await cap.inspectWorkspace(cwd, { approvals: true })
-      expect(await ask()).toBe('manual')
-      expect(reader).toHaveBeenCalledTimes(3)
-    } finally { clock.mockRestore() }
-  })
-
   test.each(['claude-code', 'codex'] as const)('%s: what a subagent writes is recorded as the edits of its panel', async (agentId) => {
     const patches = ['']
     const cap = makeCap({ patchHistory: { snapshot: async () => patches.shift() ?? '', capture: async () => undefined, reconcile: async () => new Map() } })
@@ -154,82 +80,12 @@ describe('agentHooks capability', () => {
     const { url, tokenFor } = await cap.endpoint()
     const send = (payload: Record<string, unknown>) => post(url, tokenFor('t'), { agentId, terminalId: 't', payload: { session_id: 's', ...payload } })
     const call = { agent_id: 'child', tool_use_id: 'call', tool_name: agentId === 'codex' ? 'apply_patch' : 'Edit', tool_input: { file_path: 'a.ts', old_string: 'old', new_string: 'new' } }
-    await send({ hook_event_name: 'UserPromptSubmit' })
+    await send({ hook_event_name: 'TurnStart' })
     await send({ hook_event_name: 'PreToolUse', ...call })
     patches.push('diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-old\n+new\n')
     await send({ hook_event_name: 'PostToolUse', ...call, tool_response: {} })
     await vi.waitFor(async () => expect(await cap.listChanges('/repo')).toMatchObject([{ agentId, panelId: 'panel', files: [{ path: 'a.ts' }] }]))
   })
-
-  test('shares terminal hook trust reads only for the same checkout and CLI environment', async () => {
-    const cwd = tmpDir('hook-trust')
-    const profile = { PATH: process.env.PATH ?? '', CODEX_HOME: path.join(cwd, 'codex-home') }
-    const otherProfile = { ...profile, CODEX_HOME: path.join(cwd, 'other-home') }
-    let trusted = true
-    const read = vi.fn<HookTrustReader>()
-      .mockResolvedValueOnce('trusted').mockResolvedValueOnce('approval-required').mockResolvedValueOnce('unknown')
-    const cap = makeCap({ isTrusted: () => trusted, hookTrustReaders: { codex: read } })
-    await cap.envForPty('first', profile)
-    await cap.envForPty('second', profile)
-    await cap.envForPty('other', otherProfile)
-    await expect(Promise.all([
-      cap.hookTrust(cwd, 'codex', 'first'),
-      cap.hookTrust(cwd, 'codex', 'second'),
-      cap.hookTrust(cwd, 'codex', 'other'),
-    ])).resolves.toEqual(['trusted', 'trusted', 'approval-required'])
-    expect(read.mock.calls).toEqual([[cwd, profile], [cwd, otherProfile]])
-    await expect(cap.hookTrust(cwd, 'codex', 'first')).resolves.toBe('unknown')
-    trusted = false
-    await expect(cap.hookTrust(cwd, 'codex', 'first')).resolves.toBe('unknown')
-    expect(read).toHaveBeenCalledTimes(3)
-  })
-
-  test('Windows hook commands use a quoted forward-slash wrapper path', () => {
-    const wrapper = 'C:\\Users\\N3231\\.cate\\agent-hooks\\cate-hook-bridge-claude-code.cmd'
-
-    expect(bridgeHookCommand(wrapper, 'win32')).toBe('"C:/Users/N3231/.cate/agent-hooks/cate-hook-bridge-claude-code.cmd"')
-    expect(bridgeHookCommand('/home/u/.cate/agent-hooks/cate-hook-bridge-claude-code', 'linux')).toBe(
-      '/home/u/.cate/agent-hooks/cate-hook-bridge-claude-code',
-    )
-  })
-
-  test.skipIf(posix)('the Windows Claude hook command passes stdin through Git Bash to the bridge', async () => {
-    const cap = makeCap({ hooksDir: path.join(tmpDir('windows-bridge'), 'hooks with spaces') })
-    const events = collect(cap)
-    const cwd = path.join(tmpDir('windows-workspace'), 'workspace with spaces')
-    mkdirSync(cwd)
-    const env = await cap.envForPty('rpty-windows-bridge', { PATH: process.env.PATH ?? '' })
-    await cap.prepareWorkspace(cwd, { 'claude-code': 'on' }, undefined, 'claude-code')
-
-    const settings = JSON.parse(readFileSync(path.join(cwd, '.claude', 'settings.local.json'), 'utf-8')) as {
-      hooks: { SessionStart: Array<{ hooks: Array<{ command: string }> }> }
-    }
-    const command = settings.hooks.SessionStart[0].hooks[0].command
-    const payload = {
-      hook_event_name: 'SessionStart',
-      session_id: '99999999-1111-4222-8333-444444444444',
-      cwd,
-    }
-    const output = await new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
-      const child = execFile('bash', ['-c', command], {
-        cwd,
-        env: { ...process.env, ...env },
-        timeout: 15_000,
-      }, (err, stdout, stderr) => {
-        if (err) reject(err)
-        else resolve({ stdout, stderr })
-      })
-      child.stdin!.end(JSON.stringify(payload))
-    })
-    expect(output).toEqual({ stdout: '', stderr: '' })
-    await waitFor(() => events.length === 1)
-    expect(events[0]).toMatchObject({
-      terminalId: 'rpty-windows-bridge',
-      agentId: 'claude-code',
-      kind: 'session-start',
-      sessionId: payload.session_id,
-    })
-  }, 20_000)
 
   test('envForPty plants the hook env, agent-agnostic and non-clobbering', async () => {
     const cap = makeCap()
@@ -238,13 +94,16 @@ describe('agentHooks capability', () => {
     expect(env.CATE_TERMINAL_ID).toBe('rpty-1-local')
     expect(env.CATE_HOOK_ENDPOINT).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/)
     expect(env.CATE_HOOK_TOKEN).toMatch(/^[0-9a-f]{64}$/)
-    // Untouched caller env survives — including PATH: injection is file/env
-    // only, so nothing is prepended.
+    // Untouched caller env survives; only the launchers come before PATH.
     expect(env.HOME).toBe('/home/u')
-    expect(env.PATH).toBe('/usr/bin:/bin')
+    const { dir } = await cap.endpoint()
+    const launchers = env.CATE_PATH_FIRST.split(path.delimiter)
+    expect([...launchers].sort()).toEqual([AGENT_HOOK_SPECS.codex, AGENT_HOOK_SPECS.pi].map(({ code }) => path.join(dir, code.folder)).sort())
+    expect(env.PATH).toBe([...launchers, '/usr/bin:/bin'].join(path.delimiter))
+    expect(env.CATE_HOOK_NODE).toBe(process.execPath)
 
-    // Injection is workspace files only — no per-agent env is planted.
-    expect(Object.keys(env).filter((k) => !k.startsWith('CATE_')).sort()).toEqual(['HOME', 'PATH'])
+    // Beside Cate's own there is only where Claude and OpenCode find Cate's code.
+    expect(Object.keys(env).filter((k) => !k.startsWith('CATE_')).sort()).toEqual(['CLAUDE_CODE_PLUGIN_DIRS', 'HOME', 'OPENCODE_CONFIG_CONTENT', 'PATH'])
 
     const env2 = await cap.envForPty('rpty-2-local', { PATH: '/bin' })
     // The token is PER TERMINAL — one pty's env spoofs nothing for another.
@@ -252,63 +111,94 @@ describe('agentHooks capability', () => {
     expect(env2.CATE_HOOK_TOKEN).not.toBe(env.CATE_HOOK_TOKEN)
   })
 
-  test('plain Codex in a hooked workspace uses its terminal environment instead of a shared daemon', async () => {
+  test.each(['codex', 'pi'] as const)('%s gets Cate\'s launcher, a file to run, unless it is off', async (agentId) => {
     const cap = makeCap()
-    const cwd = tmpDir('codex-workspace')
-    mkdirSync(path.join(cwd, '.codex'))
-
-    const env = await cap.envForPty('rpty-codex', { PATH: '/usr/bin:/bin' }, undefined, cwd)
-    expect(env.CODEX_EXEC_SERVER_URL).toBe('')
-    expect(env.CATE_TERMINAL_ID).toBe('rpty-codex')
-
-    const explicit = await cap.envForPty('rpty-explicit', { CODEX_EXEC_SERVER_URL: 'ws://localhost:8765' }, undefined, cwd)
-    expect(explicit.CODEX_EXEC_SERVER_URL).toBe('ws://localhost:8765')
-    expect((await cap.envForPty('rpty-off', {}, { codex: 'off' }, cwd)).CODEX_EXEC_SERVER_URL).toBeUndefined()
-    expect((await cap.envForPty('rpty-no-codex', {}, undefined, tmpDir('other-workspace'))).CODEX_EXEC_SERVER_URL).toBeUndefined()
+    const { dir } = await cap.endpoint()
+    const { folder, files } = AGENT_HOOK_SPECS[agentId].code
+    for (const [file, content] of Object.entries(files)) expect(readFileSync(path.join(dir, folder, file), 'utf-8')).toBe(content)
+    if (process.platform !== 'win32') expect(statSync(path.join(dir, folder, agentId)).mode & 0o111).toBe(0o111)
+    const off = await cap.envForPty('t', { PATH: '/bin' }, { [agentId]: 'off' })
+    expect(off.PATH).not.toContain(folder)
+    expect(off.CATE_PATH_FIRST).not.toContain(folder)
+    expect(cap.hooksInstalled(agentId, 't')).toBe(false)
+    await cap.envForPty('t2', { PATH: '/bin' })
+    expect(cap.hooksInstalled(agentId, 't2')).toBe(true)
+    // Nothing of any of them when all are off.
+    expect(Object.keys(await cap.envForPty('t3', { PATH: '/bin' }, { codex: 'off', pi: 'off', opencode: 'off', 'claude-code': 'off' })).filter((key) => !key.startsWith('CATE_HOOK_')).sort()).toEqual(['CATE_TERMINAL_ID', 'PATH'])
   })
 
-  test('returns graph context through supported native submit hooks only', async () => {
+  test('OpenCode whose configuration in the environment does not parse keeps it, and is not reached', async () => {
+    const cap = makeCap()
+    expect((await cap.envForPty('t', { OPENCODE_CONFIG_CONTENT: '{broken' })).OPENCODE_CONFIG_CONTENT).toBe('{broken')
+    expect(cap.hooksInstalled('opencode', 't')).toBe(false)
+  })
+
+  test('Claude gets Cate\'s module beside the person\'s own plugins, unless it is off', async () => {
+    const cap = makeCap()
+    const { dir } = await cap.endpoint()
+    const { folder, files } = AGENT_HOOK_SPECS['claude-code'].code
+    const module = path.join(dir, folder)
+    for (const [file, content] of Object.entries(files)) expect(readFileSync(path.join(module, file), 'utf-8')).toBe(content)
+    const planted = async (env: Record<string, string>, config = {}) => (await cap.envForPty('t', env, config)).CLAUDE_CODE_PLUGIN_DIRS
+    expect(await planted({})).toBe(module)
+    // Also in a terminal of a Cate started in one: only this Cate's.
+    expect(await planted({ CLAUDE_CODE_PLUGIN_DIRS: ['/mine', path.join('/other-cate', folder)].join(path.delimiter) })).toBe(['/mine', module].join(path.delimiter))
+    expect(await planted({}, { 'claude-code': 'off' })).toBeUndefined()
+    expect(await planted({ CLAUDE_CODE_PLUGIN_DIRS: '/mine' }, { 'claude-code': 'off' })).toBe('/mine')
+  })
+
+  describe('commands for an agent', () => {
+    const setUp = async (deps: Partial<AgentHooksDeps> = {}) => {
+      const cap = makeCap(deps)
+      const { url, tokenFor } = await cap.endpoint()
+      const ask = (body: object, token = tokenFor('t')) => fetch(`${url}/commands`, {
+        method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: JSON.stringify({ agentId: 'pi', terminalId: 't', ...body }),
+      })
+      return { cap, ask, tokenFor }
+    }
+
+    test('reach the agent that waits in that terminal, and each ask its own answer', async () => {
+      const { cap, ask } = await setUp()
+      const prompt = ask({}), answer = ask({ askId: 'a1' })
+      expect(await cap.command('t', { kind: 'answer', answer: { kind: 'deny' } }, 'a1')).toBe(true)
+      expect(await cap.command('t', { kind: 'prompt', text: 'go', sessionId: 's' })).toBe(true)
+      expect(await (await prompt).json()).toEqual({ kind: 'prompt', text: 'go', sessionId: 's' })
+      expect(await (await answer).json()).toEqual({ kind: 'answer', answer: { kind: 'deny' } })
+    })
+
+    test('go to nobody without that terminal\'s token, and to no CLI that takes none', async () => {
+      const { ask, tokenFor } = await setUp()
+      expect((await ask({}, 'wrong')).status).toBe(401)
+      expect((await ask({}, tokenFor('other'))).status).toBe(401)
+      expect((await ask({ agentId: 'nope' })).status).toBe(401)
+    })
+
+    test('an agent inside the terminal\'s own is turned away, and the one before is told', async () => {
+      const { ask } = await setUp({ onPost: async ({ pid }) => pid !== 7 })
+      expect((await ask({ hello: true, pid: 5 })).status).toBe(204)
+      expect((await ask({ hello: true, pid: 7 })).status).toBe(403)
+      const first = ask({})
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      const second = ask({})
+      expect((await first).status).toBe(409)
+      void second.catch(() => {})
+    })
+  })
+
+  test('gives every CLI the context its next prompt takes along, until it is cleared', async () => {
     const cap = makeCap()
     const terminalId = 'rpty-context'
     const endpoint = await cap.endpoint()
-    const token = endpoint.tokenFor(terminalId)
-    cap.setPromptContext(terminalId, 'Use Browser panel "Docs".')
-
-    const send = (agentId: string, payload: Record<string, unknown>, route = '/hook') => fetch(endpoint.url + route, {
+    const ask = async (agentId: string) => (await fetch(endpoint.url + '/prompt-context', {
       method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
-      body: JSON.stringify({ agentId, terminalId, payload }),
-    })
-
-    const codex = await send('codex', { hook_event_name: 'UserPromptSubmit' })
-    expect(codex.status).toBe(200)
-    expect(await codex.json()).toEqual({
-      hookSpecificOutput: {
-        hookEventName: 'UserPromptSubmit',
-        additionalContext: 'Use Browser panel "Docs".',
-      },
-    })
-
-    const claude = await send('claude-code', { hook_event_name: 'UserPromptSubmit' })
-    expect(await claude.json()).toEqual({
-      hookSpecificOutput: {
-        hookEventName: 'UserPromptSubmit',
-        additionalContext: 'Use Browser panel "Docs".',
-      },
-    })
-
-    const opencode = await send('opencode', {}, '/prompt-context')
-    expect(await opencode.text()).toBe('Use Browser panel "Docs".')
-
-    // The panel toggle clears this same hook state. Addressed `cate agent send`
-    // submissions enter through the agent's normal submit hook, so Off must
-    // leave the explicitly sent prompt unaugmented.
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${endpoint.tokenFor(terminalId)}` },
+      body: JSON.stringify({ agentId, terminalId, payload: {} }),
+    })).text()
+    cap.setPromptContext(terminalId, 'Use Browser panel "Docs".')
+    for (const agentId of ['claude-code', 'codex', 'opencode', 'pi']) expect(await ask(agentId), agentId).toBe('Use Browser panel "Docs".')
     cap.setPromptContext(terminalId, null)
-    const codexOff = await send('codex', { hook_event_name: 'UserPromptSubmit' })
-    expect(codexOff.status).toBe(204)
-    expect(await codexOff.text()).toBe('')
-    const opencodeOff = await send('opencode', {}, '/prompt-context')
-    expect(await opencodeOff.text()).toBe('')
+    for (const agentId of ['claude-code', 'codex', 'opencode', 'pi']) expect(await ask(agentId), agentId).toBe('')
   })
 
   test('a failed setup yields a plain shell, then a retry on the same dir succeeds', async () => {
@@ -328,31 +218,6 @@ describe('agentHooks capability', () => {
     } finally {
       serverSpy.mockRestore()
     }
-  })
-
-  test('the bridge path is stable across capability restarts (repo hook files embed it)', async () => {
-    // Requirement pinned by codex trust: hooks.json embeds the bridge path,
-    // and codex's persisted hook trust hashes over it — a per-boot path would
-    // rewrite user repos and re-prompt "modified since last trusted" on
-    // every app restart. Two setup cycles over the same stable dir must
-    // yield byte-identical bridge locations.
-    const stable = tmpDir('stable-reuse')
-    // The wrapper is a .cmd on win32, a bare sh script on POSIX.
-    const wrapperName = posix ? 'cate-hook-bridge-codex' : 'cate-hook-bridge-codex.cmd'
-    const cap1 = createAgentHooks({ hooksDir: stable, changesDir: tmpDir('changes') })
-    const { dir: dir1 } = await cap1.endpoint()
-    expect(dir1).toBe(stable)
-    const bridge1 = path.join(dir1, wrapperName)
-    expect(existsSync(bridge1)).toBe(true)
-    cap1.dispose()
-    // dispose keeps the dir — the embedded paths must survive restarts.
-    expect(existsSync(bridge1)).toBe(true)
-
-    const cap2 = createAgentHooks({ hooksDir: stable, changesDir: tmpDir('changes') })
-    cleanups.push(() => cap2.dispose())
-    const { dir: dir2 } = await cap2.endpoint()
-    expect(dir2).toBe(dir1)
-    expect(existsSync(path.join(dir2, wrapperName))).toBe(true)
   })
 
   test('ingestion: valid posts emit normalized events; bad token / unknown payloads do not', async () => {
@@ -376,6 +241,13 @@ describe('agentHooks capability', () => {
       sessionId: claudeStart.session_id,
       cwd: '/w',
     })
+
+    // One the CLI got no answer to in time comes again, and counts once.
+    const again = () => fetch(`${url}/hook`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${tokenFor('rpty-9')}`, 'x-cate-post': 'one' },
+      body: JSON.stringify({ agentId: 'claude-code', terminalId: 'rpty-9', payload: claudeStart }) })
+    expect([(await again()).status, (await again()).status]).toEqual([204, 204])
+    expect(events).toHaveLength(2)
+    events.pop()
 
     // Wrong/missing token → rejected, no event.
     expect((await post(url, 'not-the-token', { agentId: 'claude-code', terminalId: 'rpty-9', payload: claudeStart })).status).toBe(401)
@@ -401,7 +273,7 @@ describe('agentHooks capability', () => {
     const events = collect(cap)
     const { url, tokenFor } = await cap.endpoint()
     const payload = {
-      hook_event_name: 'Stop',
+      hook_event_name: 'TurnEnd',
       session_id: '11111111-2222-4333-8444-555555555555',
       transcript_path: '/h/.claude/projects/x/1.jsonl',
       cwd: '/w',
@@ -438,7 +310,7 @@ describe('agentHooks capability', () => {
     const events = collect(cap)
     const { url, tokenFor } = await cap.endpoint()
 
-    const payload = { hook_event_name: 'Stop', session_id: '11111111-2222-4333-8444-555555555555', cwd: '/w' }
+    const payload = { hook_event_name: 'TurnEnd', session_id: '11111111-2222-4333-8444-555555555555', cwd: '/w' }
     const res = await post(url, tokenFor('rpty-p'), { agentId: 'claude-code', terminalId: 'rpty-p', pid: 4242, payload })
     expect(res.status).toBe(204)
     expect(postSettledBeforeResponse).toBe(true)
@@ -462,146 +334,38 @@ describe('agentHooks capability', () => {
     expect(calls.length).toBe(3)
   })
 
-  test.skipIf(!posix)('the generated bridge posts a stdin payload end-to-end (sh wrapper → node → HTTP)', async () => {
-    const posts: Array<{ agentId: string; pid?: number }> = []
-    const cap = makeCap({ onPost: (p) => { posts.push(p) } })
-    const events = collect(cap)
-    const { dir } = await cap.endpoint()
-    const env = await cap.envForPty('rpty-bridge', { PATH: '/usr/bin:/bin' })
-
-    const bridge = path.join(dir, 'cate-hook-bridge-codex')
-    const payload = {
-      hook_event_name: 'PermissionRequest',
-      session_id: '99999999-1111-4222-8333-444444444444',
-      turn_id: 'turn-1',
-      tool_name: 'Bash',
-      tool_input: { command: 'touch needs-approval.txt' },
-      cwd: '/w',
+  /** What Cate once wrote into a checkout, beside what is the person's. */
+  const THEIRS = { permissions: { allow: ['Bash(ls:*)'] }, hooks: { Stop: [{ hooks: [{ type: 'command', command: 'user-thing' }] }] } }
+  const plantOld = (cwd: string) => {
+    const old = { ...THEIRS, hooks: { ...THEIRS.hooks, SessionStart: [{ hooks: [{ type: 'command', command: `/old/${CATE_HOOK_MARKER}-bridge` }] }] } }
+    for (const [file, content] of [
+      ['.claude/settings.local.json', JSON.stringify(old)], ['.codex/hooks.json', JSON.stringify(old)],
+      ['.opencode/plugin/cate-hook.js', `// ${CATE_HOOK_MARKER}`], ['.opencode/plugin/mine.js', '// mine'],
+      ['.pi/extensions/cate-hook.ts', `// ${CATE_HOOK_MARKER}`],
+    ]) {
+      mkdirSync(path.dirname(path.join(cwd, file)), { recursive: true })
+      writeFileSync(path.join(cwd, file), content)
     }
-    await new Promise<void>((resolve, reject) => {
-      const child = execFile(bridge, [], { env, timeout: 15_000 }, (err, stdout) => {
-        if (err) reject(err)
-        else {
-          // No stdout on purpose — every CLI accepts silent exit-0.
-          expect(stdout).toBe('')
-          resolve()
-        }
-      })
-      child.stdin!.end(JSON.stringify(payload))
-    })
-    await waitFor(() => events.length === 1)
-    expect(events[0]).toMatchObject({
-      terminalId: 'rpty-bridge',
-      agentId: 'codex',
-      kind: 'permission-check',
-      sessionId: payload.session_id,
-    })
-    expect(events[0].raw.turn_id).toBe('turn-1')
-    // The bridge reports its PARENT as the lineage pid. The sh wrapper execs
-    // node in place, so the bridge's parent here is THIS test process — in
-    // production it is the agent CLI (or its sh hook-command layer), which is
-    // what the presence tracker walks up from.
-    expect(posts).toMatchObject([{ terminalId: 'rpty-bridge', agentId: 'codex', pid: process.pid }])
-  })
+  }
+  const has = (cwd: string, file: string) => existsSync(path.join(cwd, file))
+  const read = (cwd: string, file: string) => readFileSync(path.join(cwd, file), 'utf-8')
 
-  test.skipIf(!posix)('the generated bridge writes native Codex context only on prompt submit', async () => {
+  test('takes out of a checkout what Cate once wrote there, and nothing else', async () => {
     const cap = makeCap()
-    const { dir } = await cap.endpoint()
-    const env = await cap.envForPty('rpty-native-context', { PATH: '/usr/bin:/bin' })
-    cap.setPromptContext('rpty-native-context', 'Use Browser panel "Docs".')
-
-    const stdout = await new Promise<string>((resolve, reject) => {
-      const child = execFile(path.join(dir, 'cate-hook-bridge-codex'), [], { env, timeout: 15_000 }, (err, output) => {
-        if (err) reject(err)
-        else resolve(output)
-      })
-      child.stdin!.end(JSON.stringify({ hook_event_name: 'UserPromptSubmit', session_id: 'session', cwd: '/w' }))
-    })
-
-    expect(JSON.parse(stdout)).toEqual({
-      hookSpecificOutput: {
-        hookEventName: 'UserPromptSubmit',
-        additionalContext: 'Use Browser panel "Docs".',
-      },
-    })
-  })
-
-  test.skipIf(!posix)('the wrapper exits silently when its node binary is gone', async () => {
-    // A hook failure must never surface into the user's agent turn. The wrapper
-    // embeds an absolute node path, and that path CAN go missing — a runtime
-    // re-provision used to delete and re-extract the very tree it points into,
-    // and the raw exec error landed in the agent transcript as
-    // "cannot execute: No such file or directory".
-    const cap = makeCap({ nodePath: path.join(tmpDir('no-node'), 'runtime', 'bin', 'node') })
-    const events = collect(cap)
-    const { dir } = await cap.endpoint()
-    const env = await cap.envForPty('rpty-nonode', { PATH: '/usr/bin:/bin' })
-
-    const { code, stderr } = await new Promise<{ code: number | null; stderr: string }>((resolve, reject) => {
-      let err = ''
-      const child = execFile(path.join(dir, 'cate-hook-bridge-claude-code'), [], { env, timeout: 15_000 })
-      child.stderr!.on('data', (chunk) => { err += String(chunk) })
-      child.stdin!.on('error', () => { /* wrapper may exit before reading stdin */ })
-      child.on('close', (c) => resolve({ code: c, stderr: err }))
-      child.stdin!.on('error', (error: NodeJS.ErrnoException) => {
-        if (error.code !== 'EPIPE') reject(error)
-      })
-      child.stdin!.end(JSON.stringify({ hook_event_name: 'SessionStart', cwd: '/w' }))
-    })
-
-    expect(code, 'a missing node must not fail the hook').toBe(0)
-    expect(stderr, 'and must not print anything the agent would show the user').toBe('')
-    expect(events).toEqual([])
-  })
-
-  test('prepareWorkspace writes every agent hook file and git-excludes them', async () => {
-    const cap = makeCap()
-    const cwd = tmpDir('ws')
-    mkdirSync(path.join(cwd, '.git')) // enough of a repo for info/exclude
-    // on (the default) injects where the agent's config folder already
-    // exists — seed every folder so this covers every file writer.
-    for (const id of ['claude-code', 'codex', 'opencode'] as const) {
-      mkdirSync(path.join(cwd, agentHookFolder(id)))
+    const cwd = tmpDir('ws-old')
+    plantOld(cwd)
+    for (let twice = 0; twice < 2; twice++) {
+      await cap.cleanCheckout(cwd)
+      for (const file of ['.claude/settings.local.json', '.codex/hooks.json']) expect(JSON.parse(read(cwd, file))).toEqual(THEIRS)
+      expect([has(cwd, '.opencode/plugin/cate-hook.js'), has(cwd, '.pi/extensions/cate-hook.ts'), has(cwd, '.opencode/plugin/mine.js')]).toEqual([false, false, true])
     }
-
-    await cap.prepareWorkspace(cwd)
-
-    const claudeSettings = JSON.parse(readFileSync(path.join(cwd, '.claude', 'settings.local.json'), 'utf-8')) as {
-      hooks: Record<string, unknown>
-    }
-    expect(Object.keys(claudeSettings.hooks)).toContain('SessionStart')
-    expect(Object.keys(claudeSettings.hooks)).toContain('Stop')
-    expect(Object.keys(claudeSettings.hooks)).toContain('StopFailure')
-    expect(Object.keys(claudeSettings.hooks)).toContain('PermissionRequest')
-    expect(Object.keys(claudeSettings.hooks)).toContain('PreToolUse')
-    expect(Object.keys(claudeSettings.hooks)).toContain('Notification')
-
-    // codex discovers <project>/.codex/hooks.json itself (repo scope) — the
-    // command must be the stable bridge path, with codex's timeout field.
-    const codexHooks = JSON.parse(readFileSync(path.join(cwd, '.codex', 'hooks.json'), 'utf-8')) as {
-      hooks: Record<string, Array<{ hooks: Array<{ command: string; timeout: number }> }>>
-    }
-    expect(Object.keys(codexHooks.hooks)).toContain('PermissionRequest')
-    expect(Object.keys(codexHooks.hooks)).toContain('PreToolUse')
-    expect(codexHooks.hooks.Interrupt[0].hooks[0].timeout).toBe(3)
-    const { dir } = await cap.endpoint()
-    expect(codexHooks.hooks.SessionStart[0].hooks[0]).toMatchObject({
-      command: bridgeHookCommand(
-        path.join(dir, posix ? 'cate-hook-bridge-codex' : 'cate-hook-bridge-codex.cmd'),
-        process.platform,
-      ),
-      timeout: 60,
-    })
-
-    const exclude = readFileSync(path.join(cwd, '.git', 'info', 'exclude'), 'utf-8')
-    expect(exclude).toContain('/.claude/settings.local.json')
-    expect(exclude).toContain('/.codex/hooks.json')
-
-    // Idempotent: a second prepare does not duplicate exclude lines.
-    await cap.prepareWorkspace(cwd)
-    const exclude2 = readFileSync(path.join(cwd, '.git', 'info', 'exclude'), 'utf-8')
-    expect(exclude2.split('\n').filter((l) => l === '/.claude/settings.local.json').length).toBe(1)
-    expect(exclude2.split('\n').filter((l) => l === '/.codex/hooks.json').length).toBe(1)
+    // Broken files are the person's to mend, and nothing is made where nothing was.
+    writeFileSync(path.join(cwd, '.codex/hooks.json'), `{broken ${CATE_HOOK_MARKER}`)
+    await cap.cleanCheckout(cwd)
+    expect(read(cwd, '.codex/hooks.json')).toBe(`{broken ${CATE_HOOK_MARKER}`)
+    const empty = tmpDir('ws-empty')
+    await cap.cleanCheckout(empty)
+    expect(readdirSync(empty)).toEqual([])
   })
 
   describe('in a linked worktree', () => {
@@ -615,7 +379,6 @@ describe('agentHooks capability', () => {
       writeFileSync(path.join(worktree, '.git'), `gitdir: ${gitDir}\n`)
       return { main, worktree }
     }
-    const codexHooks = (cwd: string) => path.join(cwd, '.codex', 'hooks.json')
 
     test('finds the main checkout, and none for a main checkout or no repository', async () => {
       const { main, worktree } = checkouts()
@@ -633,178 +396,33 @@ describe('agentHooks capability', () => {
       expect(await mainCheckoutOf(broken)).toBeNull()
     })
 
-    test('Codex gets its hooks in the main checkout too, which it reads; other agents only in the worktree', async () => {
+    test('cleans its main checkout too, but none outside the workspace', async () => {
       const { main, worktree } = checkouts()
-      const cap = makeCap({ installed: () => true })
-      await cap.prepareWorkspace(worktree, {}, main)
-      expect(readFileSync(codexHooks(worktree), 'utf-8')).toContain(CATE_HOOK_MARKER)
-      expect(readFileSync(codexHooks(main), 'utf-8')).toContain(CATE_HOOK_MARKER)
-      expect(existsSync(path.join(worktree, '.claude'))).toBe(true)
-      for (const folder of ['.claude', '.opencode', '.pi']) expect(existsSync(path.join(main, folder)), folder).toBe(false)
-      await cap.prepareWorkspace(worktree, { codex: 'off' }, main)
-      for (const cwd of [worktree, main]) {
-        expect(existsSync(codexHooks(cwd)) && readFileSync(codexHooks(cwd), 'utf-8').includes(CATE_HOOK_MARKER)).toBe(false)
-      }
-    })
-
-    test('never writes to a main checkout outside the workspace', async () => {
-      const { main, worktree } = checkouts()
-      const cap = makeCap({ installed: () => true })
-      await cap.prepareWorkspace(worktree, {})
-      await cap.prepareWorkspace(worktree, {}, tmpDir('other-root'))
-      expect(existsSync(codexHooks(worktree))).toBe(true)
-      expect(existsSync(codexHooks(main))).toBe(false)
+      const cap = makeCap()
+      plantOld(main)
+      await cap.cleanCheckout(worktree)
+      await cap.cleanCheckout(worktree, tmpDir('other-root'))
+      expect(read(main, '.codex/hooks.json')).toContain(CATE_HOOK_MARKER)
+      await cap.cleanCheckout(worktree, main)
+      expect(read(main, '.codex/hooks.json')).not.toContain(CATE_HOOK_MARKER)
+      expect(has(main, '.pi/extensions/cate-hook.ts')).toBe(false)
     })
   })
 
-  test('prepareWorkspace never touches the user home dir or a non-absolute cwd', async () => {
-    // ~/.codex and ~/.claude are the CLIs' USER-GLOBAL config dirs — writing
-    // agent files there is exactly the policy isRepoLocalCwd enforces.
-    const home = os.homedir()
+  test('never touches the user home dir or a non-absolute cwd', async () => {
+    // ~/.codex and ~/.claude are the CLIs' own global config.
+    const home = tmpDir('home')
     expect(isRepoLocalCwd(home, home)).toBe(false)
     expect(isRepoLocalCwd(home + path.sep, home)).toBe(false) // trailing-slash spelling
     expect(isRepoLocalCwd('', home)).toBe(false)
     expect(isRepoLocalCwd('relative/path', home)).toBe(false)
     expect(isRepoLocalCwd(path.join(home, 'code', 'repo'), home)).toBe(true)
-
-    const cap = makeCap({ installed: () => true })
-    // The guard actually short-circuits prepareWorkspace: every agent is
-    // installed and would otherwise write into home, so a clean home subtree
-    // proves it.
-    await cap.prepareWorkspace(home)
-    await cap.prepareWorkspace('')
-    expect(existsSync(path.join(home, '.codex', 'hooks.json'))).toBe(false)
-
-    // Sanity: the same capability still prepares a real workspace.
-    const cwd = tmpDir('ws-guard')
-    await cap.prepareWorkspace(cwd)
-    expect(existsSync(path.join(cwd, '.codex', 'hooks.json'))).toBe(true)
-  })
-
-  test('prepareWorkspace never clobbers unparseable user hook files and skips CLIs with no folder', async () => {
-    const capAll = makeCap()
-    const cwd = tmpDir('ws2')
-    // .claude exists (so claude is in use) but its settings are broken —
-    // the merge leaves an unparseable user file untouched.
-    mkdirSync(path.join(cwd, '.claude'), { recursive: true })
-    writeFileSync(path.join(cwd, '.claude', 'settings.local.json'), '{broken json')
-    await capAll.prepareWorkspace(cwd)
-    expect(readFileSync(path.join(cwd, '.claude', 'settings.local.json'), 'utf-8')).toBe('{broken json')
-
-    // No agent folders present and no CLI installed → nothing is written.
-    const capNone = makeCap()
-    const cwd2 = tmpDir('ws3')
-    await capNone.prepareWorkspace(cwd2)
-    expect(existsSync(path.join(cwd2, '.claude'))).toBe(false)
-    expect(existsSync(path.join(cwd2, '.codex'))).toBe(false)
-  })
-
-  test('of agents that are not installed, writes only for those whose config folder exists', async () => {
-    const cap = makeCap()
-    const cwd = tmpDir('ws-auto')
-    mkdirSync(path.join(cwd, '.git'))
-    mkdirSync(path.join(cwd, '.codex')) // only codex is "in use" here
-
-    await cap.prepareWorkspace(cwd) // no config → all on
-
-    expect(existsSync(path.join(cwd, '.codex', 'hooks.json'))).toBe(true)
-    // The rest have no folder → auto skips them (no litter).
-    expect(existsSync(path.join(cwd, '.claude'))).toBe(false)
-  })
-
-  test('auto also uses the base workspace folder signal but writes only in the linked worktree', async () => {
-    const cap = makeCap()
-    const baseCwd = tmpDir('ws-auto-base')
-    const worktreeCwd = tmpDir('ws-auto-worktree')
-    mkdirSync(path.join(baseCwd, '.claude'))
-    mkdirSync(path.join(worktreeCwd, '.git'))
-
-    await cap.prepareWorkspace(worktreeCwd, undefined, baseCwd)
-
-    expect(existsSync(path.join(worktreeCwd, '.claude', 'settings.local.json'))).toBe(true)
-    expect(existsSync(path.join(baseCwd, '.claude', 'settings.local.json'))).toBe(false)
-    // Other agents remain gated when their folder is absent in both checkouts.
-    expect(existsSync(path.join(worktreeCwd, '.codex'))).toBe(false)
-  })
-
-  test("'on' adds our entries to the user's settings; 'off' strips ours and keeps theirs", async () => {
-    const cap = makeCap()
-    const cwd = tmpDir('ws-onoff')
-    mkdirSync(path.join(cwd, '.git'))
-    // Pre-seed a user permission + a user hook so we can prove merge and strip
-    // both preserve user content in this shared file.
-    mkdirSync(path.join(cwd, '.claude'))
-    writeFileSync(
-      path.join(cwd, '.claude', 'settings.local.json'),
-      JSON.stringify(
-        { permissions: { allow: ['Bash(ls:*)'] }, hooks: { Stop: [{ hooks: [{ type: 'command', command: 'user-thing' }] }] } },
-        null,
-        2,
-      ) + '\n',
-    )
-
-    await cap.prepareWorkspace(cwd, { 'claude-code': 'on' })
-    let settings = JSON.parse(readFileSync(path.join(cwd, '.claude', 'settings.local.json'), 'utf-8')) as {
-      permissions: { allow: string[] }
-      hooks: Record<string, unknown>
-    }
-    expect(JSON.stringify(settings.hooks.SessionStart)).toContain('cate-hook') // ours added
-    expect(settings.permissions.allow).toEqual(['Bash(ls:*)']) // user field kept
-    expect(JSON.stringify(settings.hooks.Stop)).toContain('user-thing') // user hook kept
-
-    await cap.prepareWorkspace(cwd, { 'claude-code': 'off' })
-    settings = JSON.parse(readFileSync(path.join(cwd, '.claude', 'settings.local.json'), 'utf-8'))
-    expect(JSON.stringify(settings)).not.toContain('cate-hook') // ours stripped
-    expect(settings.permissions.allow).toEqual(['Bash(ls:*)']) // user field survives
-    expect(JSON.stringify(settings.hooks.Stop)).toContain('user-thing') // user hook survives
-  })
-
-  test('opencode: writes the plugin file where it is in use, off removes it', async () => {
-    const cap = makeCap()
-    const everywhere = makeCap({ installed: (id) => id === 'opencode' })
-    const rel = path.join('.opencode', 'plugin', 'cate-hook.js')
-    const gated = tmpDir('ws-opencode-auto')
-
-    // Neither configured nor installed → no file (the ambient env var still covers it).
-    await cap.prepareWorkspace(gated)
-    expect(existsSync(path.join(gated, rel))).toBe(false)
-
-    // Installed, it is written even without the folder; it must land in opencode's scan
-    // glob (`{plugin,plugins}/*.{ts,js}`) and carry Cate's marker.
-    await everywhere.prepareWorkspace(gated)
-    expect(readFileSync(path.join(gated, rel), 'utf-8')).toContain(CATE_HOOK_MARKER)
-
-    await cap.prepareWorkspace(gated, { opencode: 'off' })
-    expect(existsSync(path.join(gated, rel))).toBe(false)
-
-    // .opencode present → injected, and a user's own plugin is left alone.
-    const used = tmpDir('ws-opencode-used')
-    mkdirSync(path.join(used, '.opencode', 'plugin'), { recursive: true })
-    writeFileSync(path.join(used, '.opencode', 'plugin', 'user.js'), '// mine\n')
-    await cap.prepareWorkspace(used)
-    expect(existsSync(path.join(used, rel))).toBe(true)
-    await cap.prepareWorkspace(used, { opencode: 'off' })
-    expect(existsSync(path.join(used, rel))).toBe(false)
-    expect(readFileSync(path.join(used, '.opencode', 'plugin', 'user.js'), 'utf-8')).toBe('// mine\n')
-  })
-
-  test('inspectWorkspace reports per-agent folder + injected state for the Settings UI', async () => {
-    const cap = makeCap()
-    const cwd = tmpDir('ws-inspect')
-    mkdirSync(path.join(cwd, '.git'))
-    mkdirSync(path.join(cwd, '.claude')) // folder present but left un-injected
-    mkdirSync(path.join(cwd, '.codex')) // injected below
-    await cap.prepareWorkspace(cwd, { codex: 'on', 'claude-code': 'off' })
-
-    const states = await cap.inspectWorkspace(cwd)
-    const byId = Object.fromEntries(states.map((s) => [s.agentId, s]))
-
-    expect(byId.codex).toMatchObject({ folderPresent: true, injected: true })
-    expect(byId['claude-code']).toMatchObject({ folderPresent: true, injected: false })
-    // opencode injects a repo file like every other agent.
-    expect(byId.opencode).toMatchObject({ folderPresent: false, injected: false })
-    // Every agent carries a display name for the UI.
-    expect(states.every((s) => s.displayName.length > 0)).toBe(true)
+    plantOld(home)
+    const cap = makeCap({ homeDir: home })
+    await cap.cleanCheckout(home)
+    await cap.cleanCheckout('')
+    expect(read(home, '.codex/hooks.json')).toContain(CATE_HOOK_MARKER)
+    expect(has(home, '.pi/extensions/cate-hook.ts')).toBe(true)
   })
 
   test('inspectFolders reads only the config folders', async () => {
@@ -816,19 +434,12 @@ describe('agentHooks capability', () => {
     expect(await cap.inspectFolders(os.homedir())).toSatisfy((list: typeof states) => list.every((s) => !s.folderPresent))
   })
 
-  test('inspectWorkspace touches no files for a home / relative cwd', async () => {
-    const cap = makeCap()
-    const states = await cap.inspectWorkspace(os.homedir())
-    expect(states.length).toBeGreaterThan(0) // still lists agents for the UI
-    expect(states.every((s) => !s.folderPresent && !s.injected)).toBe(true)
-  })
-
   test('subscribe/unsubscribe stops delivery; dispose keeps the stable hooks dir', async () => {
     const cap = createAgentHooks({ hooksDir: tmpDir('dispose'), changesDir: tmpDir('changes') })
     const { url, tokenFor, dir } = await cap.endpoint()
     const events: AgentHookEvent[] = []
     const unsub = cap.subscribe((e) => events.push(e))
-    const payload = { hook_event_name: 'Stop', session_id: 's-1', transcript_path: '/f', cwd: '/w' }
+    const payload = { hook_event_name: 'TurnEnd', session_id: 's-1', transcript_path: '/f', cwd: '/w' }
     await post(url, tokenFor('t'), { agentId: 'codex', terminalId: 't', payload })
     await waitFor(() => events.length === 1)
     unsub()
@@ -839,197 +450,8 @@ describe('agentHooks capability', () => {
     cap.dispose()
     const env = await cap.envForPty('t2', { PATH: '/bin' })
     expect(env).toEqual({ PATH: '/bin' }) // disposed → plain env
-    // The dir survives dispose: repo hook files embed its bridge paths.
+    // The dir survives dispose: terminals that outlive this daemon use it.
     expect(existsSync(dir)).toBe(true)
-  })
-})
-
-describe('ensureGitExcluded', () => {
-  test('resolves a worktree .git file through gitdir + commondir', async () => {
-    const root = mkdtempSync(path.join(os.tmpdir(), 'cate-hooks-wt-'))
-    cleanups.push(() => rmSync(root, { recursive: true, force: true }))
-    // Main repo layout with a linked worktree, no real git needed.
-    const mainGit = path.join(root, 'main', '.git')
-    mkdirSync(path.join(mainGit, 'worktrees', 'wt'), { recursive: true })
-    const wt = path.join(root, 'wt')
-    mkdirSync(wt, { recursive: true })
-    writeFileSync(path.join(wt, '.git'), `gitdir: ${path.join(mainGit, 'worktrees', 'wt')}\n`)
-    writeFileSync(path.join(mainGit, 'worktrees', 'wt', 'commondir'), '../..\n')
-
-    await ensureGitExcluded(wt, ['.claude/settings.local.json'])
-    const exclude = readFileSync(path.join(mainGit, 'info', 'exclude'), 'utf-8')
-    expect(exclude).toContain('/.claude/settings.local.json')
-  })
-
-  test('a non-repo cwd is a silent no-op', async () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), 'cate-hooks-norepo-'))
-    cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
-    await expect(ensureGitExcluded(dir, ['.claude/settings.local.json'])).resolves.toBeUndefined()
-    expect(existsSync(path.join(dir, '.git'))).toBe(false)
-  })
-})
-
-// The offline half of the interrupt-recovery contract: the live half (that the
-// real transcript actually carries these markers on abort) was verified
-// against the CLIs. Here we drive the FSM plumbing with a fake
-// transcript, no CLI: turn-start arms a tail-watch, and a marker appended to
-// the transcript synthesizes the turn-end the CLI never pushed.
-describe('agentHooks interrupt recovery', () => {
-  const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
-  const CLAUDE_INTERRUPT =
-    '{"type":"user","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}}\n'
-  const synthEnds = (events: AgentHookEvent[]): AgentHookEvent[] =>
-    events.filter((e) => e.kind === 'turn-end' && e.interrupted)
-
-  function transcriptFile(seed: string): string {
-    const dir = tmpDir('transcript')
-    const file = path.join(dir, 'transcript.jsonl')
-    writeFileSync(file, seed)
-    return file
-  }
-
-  test('claude: a transcript interrupt marker synthesizes turn-end', async () => {
-    const cap = makeCap({ endPollMs: 20 })
-    const events = collect(cap)
-    const { url, tokenFor } = await cap.endpoint()
-    const transcript = transcriptFile('{"type":"summary"}\n') // a non-empty baseline
-    const sid = '11111111-2222-4333-8444-555555555555'
-
-    // Turn-start arms the watch, baselined at the current transcript size.
-    await post(url, tokenFor('t-int'), {
-      agentId: 'claude-code',
-      terminalId: 't-int',
-      payload: { hook_event_name: 'UserPromptSubmit', session_id: sid, cwd: '/w', transcript_path: transcript },
-    })
-    await waitFor(() => events.some((e) => e.kind === 'turn-start'))
-
-    // Ordinary streamed output must NOT trip it — only the marker does.
-    appendFileSync(transcript, '{"type":"assistant","message":{"content":[{"type":"text","text":"1\\n2\\n3"}]}}\n')
-    await sleep(120)
-    expect(synthEnds(events)).toHaveLength(0)
-
-    // The interrupt marker lands → the turn-end the CLI never pushed.
-    appendFileSync(transcript, CLAUDE_INTERRUPT)
-    await waitFor(() => synthEnds(events).length > 0)
-    const end = synthEnds(events)[0]
-    expect(end.agentId).toBe('claude-code')
-    expect(end.sessionId).toBe(sid) // carried from turn-start for the stamp
-    expect(end.cwd).toBe('/w')
-    expect(end.transcriptPath).toBe(transcript)
-  })
-
-  test('a real hook turn-end disarms the watch — no synthetic double', async () => {
-    const cap = makeCap({ endPollMs: 20 })
-    const events = collect(cap)
-    const { url, tokenFor } = await cap.endpoint()
-    const transcript = transcriptFile('')
-    const sid = '22222222-3333-4444-8555-666666666666'
-
-    await post(url, tokenFor('t-norm'), {
-      agentId: 'claude-code',
-      terminalId: 't-norm',
-      payload: { hook_event_name: 'UserPromptSubmit', session_id: sid, cwd: '/w', transcript_path: transcript },
-    })
-    await waitFor(() => events.some((e) => e.kind === 'turn-start'))
-    // The turn ends through its real Stop hook — the watch disarms.
-    await post(url, tokenFor('t-norm'), {
-      agentId: 'claude-code',
-      terminalId: 't-norm',
-      payload: { hook_event_name: 'Stop', session_id: sid, cwd: '/w', transcript_path: transcript },
-    })
-    await waitFor(() => events.some((e) => e.kind === 'turn-end'))
-
-    // A marker written AFTER the turn already ended must not resurrect it.
-    appendFileSync(transcript, CLAUDE_INTERRUPT)
-    await sleep(120)
-    expect(synthEnds(events)).toHaveLength(0)
-  })
-
-  test('the baseline ignores an interrupt marker from an earlier turn', async () => {
-    const cap = makeCap({ endPollMs: 20 })
-    const events = collect(cap)
-    const { url, tokenFor } = await cap.endpoint()
-    // The transcript already carries a PRIOR turn's interrupt marker.
-    const transcript = transcriptFile(CLAUDE_INTERRUPT)
-
-    await post(url, tokenFor('t-base'), {
-      agentId: 'claude-code',
-      terminalId: 't-base',
-      payload: { hook_event_name: 'UserPromptSubmit', session_id: 's', cwd: '/w', transcript_path: transcript },
-    })
-    await waitFor(() => events.some((e) => e.kind === 'turn-start'))
-    // Only fresh, non-marker output for this turn → no synthetic turn-end.
-    appendFileSync(transcript, '{"type":"assistant","message":{"content":[{"type":"text","text":"ok"}]}}\n')
-    await sleep(120)
-    expect(synthEnds(events)).toHaveLength(0)
-  })
-})
-
-// Codex ends a failed turn with no hook: a turn-start arms a tail-watch on its
-// rollout, and the error appended there synthesizes the turn-end. (That the
-// real rollout carries it is checked live, agentStates.itest.ts.)
-describe('agentHooks turn failure recovery', () => {
-  const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
-  const failed = (turn: string): string =>
-    `${JSON.stringify({ type: 'event_msg', payload: { type: 'task_complete', turn_id: turn, error: { message: 'PROBE no' } } })}\n`
-  const failures = (events: AgentHookEvent[]): AgentHookEvent[] => events.filter((e) => e.kind === 'turn-end' && e.error)
-
-  async function start(agentId: 'codex' | 'claude-code', hook: string, seed = '') {
-    const cap = makeCap({ endPollMs: 20 })
-    const events = collect(cap)
-    const { url, tokenFor } = await cap.endpoint()
-    const transcript = path.join(tmpDir('transcript'), 'rollout.jsonl')
-    writeFileSync(transcript, seed)
-    const send = (name: string) => post(url, tokenFor('t'), {
-      agentId,
-      terminalId: 't',
-      payload: { hook_event_name: name, session_id: 's', turn_id: 'turn-2', cwd: '/w', transcript_path: transcript },
-    })
-    await send(hook)
-    await waitFor(() => events.length > 0)
-    return { events, transcript, send }
-  }
-
-  test('an error appended for the running turn ends it, once', async () => {
-    const { events, transcript } = await start('codex', 'UserPromptSubmit', failed('turn-2'))
-    // What was there before the turn is not its failure.
-    await sleep(120)
-    expect(failures(events)).toHaveLength(0)
-    appendFileSync(transcript, failed('turn-2'))
-    await waitFor(() => failures(events).length > 0)
-    expect(failures(events)[0]).toMatchObject({ agentId: 'codex', sessionId: 's', turnId: 'turn-2', error: 'PROBE no' })
-    appendFileSync(transcript, failed('turn-2'))
-    await sleep(120)
-    expect(failures(events)).toHaveLength(1)
-  })
-
-  test('a failed compaction is read the same way', async () => {
-    const { events, transcript } = await start('codex', 'PreCompact')
-    appendFileSync(transcript, failed('turn-2'))
-    await waitFor(() => failures(events).length > 0)
-  })
-
-  test('a Stop disarms the watch, and a CLI that pushes its failures has none', async () => {
-    const codex = await start('codex', 'UserPromptSubmit')
-    await codex.send('Stop')
-    await waitFor(() => codex.events.some((e) => e.kind === 'turn-end'))
-    const claude = await start('claude-code', 'UserPromptSubmit')
-    appendFileSync(codex.transcript, failed('turn-2'))
-    appendFileSync(claude.transcript, failed('turn-2'))
-    await sleep(120)
-    expect(failures(codex.events)).toHaveLength(0)
-    expect(failures(claude.events)).toHaveLength(0)
-  })
-
-  test('Esc typed into an agent is reported, other keys and escape sequences are not', async () => {
-    const cap = makeCap()
-    const events = collect(cap)
-    const { url, tokenFor } = await cap.endpoint()
-    await post(url, tokenFor('t'), { agentId: 'claude-code', terminalId: 't', payload: { hook_event_name: 'PreCompact', session_id: 's' } })
-    await waitFor(() => events.length > 0)
-    for (const data of ['a', '\x1b[A', '\x1b']) cap.noteInput('t', data)
-    await waitFor(() => events.some((e) => e.kind === 'input-cancel'))
-    expect(events.filter((e) => e.kind === 'input-cancel')).toHaveLength(1)
   })
 })
 
@@ -1050,14 +472,16 @@ describe('relocateSession', () => {
 })
 
 describe('withoutInheritedHookIdentity', () => {
-  test('strips the hook identity and every value an agent spec plants through ptyEnv; keeps user values', () => {
+  test('strips the hook identity and what an agent spec plants; keeps user values', () => {
+    const at = (id: AgentId) => path.join('/home/u/.cate/agent-hooks', AGENT_HOOK_SPECS[id].code.folder)
     expect(withoutInheritedHookIdentity({
-      PATH: '/bin',
+      PATH: [at('pi'), at('codex'), '/bin'].join(path.delimiter),
       CATE_TERMINAL_ID: 'pty-1',
-      CODEX_EXEC_SERVER_URL: '',
+      CATE_PATH_FIRST: [at('pi'), at('codex')].join(path.delimiter),
+      CATE_HOOK_NODE: '/node',
+      CLAUDE_CODE_PLUGIN_DIRS: at('claude-code'),
+      OPENCODE_CONFIG_CONTENT: JSON.stringify({ model: 'a/b', plugin: [pathToFileURL(path.join(at('opencode'), 'cate-hook.js')).href] }),
       UNSET: undefined,
-    })).toEqual({ PATH: '/bin' })
-    // A user-selected executor URL is the user's, not Cate's.
-    expect(withoutInheritedHookIdentity({ CODEX_EXEC_SERVER_URL: 'ws://exec' })).toEqual({ CODEX_EXEC_SERVER_URL: 'ws://exec' })
+    })).toEqual({ PATH: '/bin', OPENCODE_CONFIG_CONTENT: '{"model":"a/b"}' })
   })
 })

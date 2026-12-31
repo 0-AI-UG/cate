@@ -107,7 +107,10 @@ export function createTerminalXterm(config: TerminalXtermOptions): TerminalXterm
   }
   // The cell xterm renders (layout px), as FitAddon reads it.
   const core = () => (terminal as unknown as {
-    _core?: { _renderService?: { dimensions?: { css?: { cell?: { width: number; height: number } } } } }
+    _core?: { _renderService?: {
+      dimensions?: { css?: { cell?: { width: number; height: number } } }
+      _handleIntersectionChange?(entry: { isIntersecting: boolean }): void
+    } }
   })._core
   const cellSize = () => {
     const cell = core()?._renderService?.dimensions?.css?.cell
@@ -123,6 +126,14 @@ export function createTerminalXterm(config: TerminalXtermOptions): TerminalXterm
     const box = gridBox()
     // The screen is whole pixels.
     return !screen || !box || (Math.abs(parseFloat(screen.style.width) - box.width) <= 1 && Math.abs(parseFloat(screen.style.height) - box.height) <= 1)
+  }
+  /** xterm draws nothing off the page, and only starts again after the first
+   *  frame back on it, which would be blank: tell it now. Its own observer
+   *  still pauses it when it leaves the screen. */
+  const resume = () => {
+    const box = terminal.element?.getBoundingClientRect()
+    if (!box || box.width === 0 || box.bottom <= 0 || box.right <= 0 || box.top >= window.innerHeight || box.left >= window.innerWidth) return
+    core()?._renderService?._handleIntersectionChange?.({ isIntersecting: true })
   }
   let waiting: { dispose(): void } | null = null
 
@@ -140,6 +151,7 @@ export function createTerminalXterm(config: TerminalXtermOptions): TerminalXterm
       if (terminal.element) {
         if (terminal.element.parentElement !== parent) parent.appendChild(terminal.element)
         void enableWebgl()
+        resume()
         return
       }
       terminal.open(parent)

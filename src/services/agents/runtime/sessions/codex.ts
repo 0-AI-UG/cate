@@ -90,37 +90,23 @@ async function locateRollout({ session, homeDir }: AgentSessionContext): Promise
     ?? await findRollout(path.join(codexHome, 'archived_sessions'), suffix)
 }
 
-/** Codex defers SessionStart until submit, including after /resume. Its
- * open rollout is an exact process binding. Multiple root rollouts are
- * ambiguous; subagent rollouts never identify the interactive session. */
-async function processSession(files: string[], homeDir: string): Promise<AgentSessionContext['session'] | null> {
-  const root = path.join(homeDir, '.codex', 'sessions') + path.sep
-  const sessions = new Map<string, AgentSessionContext['session']>()
-  for (const file of new Set(files)) {
-    if (!file.startsWith(root) || !path.basename(file).startsWith('rollout-') || !file.endsWith('.jsonl')) continue
-    const handle = await open(file, 'r').catch(() => null)
-    if (!handle) continue
-    try {
-      const buffer = Buffer.alloc(64 * 1024)
-      const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0)
-      const header = buffer.subarray(0, bytesRead).toString('utf8').split('\n')[0]
-      const record = object(JSON.parse(header))
-      const meta = object(record?.payload)
-      if (record?.type !== 'session_meta' || meta?.source !== 'cli' || typeof meta.id !== 'string'
-        || !SAFE_SESSION_ID.test(meta.id) || typeof meta.cwd !== 'string' || !file.endsWith(`-${meta.id}.jsonl`)) continue
-      sessions.set(meta.id, { agentId: 'codex', sessionId: meta.id, cwd: meta.cwd, transcriptPath: file })
-    } catch { /* A partial header is retried at the next activity scan. */ }
-    finally { await handle.close() }
-  }
-  return sessions.size === 1 ? [...sessions.values()][0] : null
-}
-
 function itemText(content: unknown): string {
   if (!Array.isArray(content)) return ''
   return content.flatMap((part) => {
     const block = object(part)
     return (block?.type === 'text' || block?.type === 'Text') && typeof block.text === 'string' ? [block.text] : []
   }).join('\n\n').trim()
+}
+
+/** A message that answers questions Codex asked while it worked on, in words. */
+function answerWords(text: string): string {
+  const replies = /^<send_user_message_question_reply>\s*(\[.*\])\s*<\/send_user_message_question_reply>$/s.exec(text)?.[1]
+  if (!replies) return text
+  try {
+    const said = (JSON.parse(replies) as unknown[]).map(object).filter((reply) => typeof reply?.answer === 'string')
+    if (!said.length) return text
+    return said.length === 1 ? String(said[0]!.answer) : said.map((reply) => `${String(reply!.question)}\n${String(reply!.answer)}`).join('\n\n')
+  } catch { return text }
 }
 
 /** The images of a UI user message, in order: the files (`local_image`) and
@@ -160,6 +146,7 @@ const parseConversation = conversationParser({}, (record, _state, edits) => {
     role = payload.type === 'user_message' ? 'user' : 'assistant'
     text = typeof payload.message === 'string' ? payload.message.trim() : ''
   }
+  if (role === 'user') text = answerWords(text)
   // A file is its own id; one inside the rollout is `<timestamp>#<index>`.
   const images = role === 'user' ? userImages(payload).flatMap((image, index) =>
     path.isAbsolute(image) ? [image] : dataUrlImage(image) ? [`${String(record.timestamp)}#${index}`] : []) : []
@@ -391,4 +378,4 @@ const codexUsage: AgentUsage = {
   },
 }
 
-export const codexSessionStore: AgentSessionStore = { title, conversation, files, subagents, subagentSession, image, processSession, usage: codexUsage }
+export const codexSessionStore: AgentSessionStore = { title, conversation, files, subagents, subagentSession, image, usage: codexUsage }

@@ -2,16 +2,16 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import type { MobileViews, PanelView } from './views'
 import { createMobileBrowsers } from './browser'
 
-const { runtimeFor, data } = vi.hoisted(() => {
+const { workspaceFor, data } = vi.hoisted(() => {
   const data = {
     passwordSuggestions: vi.fn(async () => [{ id: 'saved', username: 'alice', origin: 'https://example.com' }]),
     passwordForFill: vi.fn(async () => ({ username: 'alice', password: 'secret' })),
     passwordSaveDisposition: vi.fn(async () => 'create'),
     savePassword: vi.fn(async () => ({ action: 'created' })),
   }
-  return { data, runtimeFor: vi.fn(() => ({ browserData: data })) }
+  return { data, workspaceFor: vi.fn(() => ({ browserData: data })) }
 })
-vi.mock('@kernel/rpc/client', () => ({ runtimeFor }))
+vi.mock('@kernel/rpc/client', () => ({ workspaceFor }))
 vi.mock('@client/connections', () => ({ clientIdentity: () => ({ clientId: 'phone' }) }))
 
 beforeEach(() => vi.clearAllMocks())
@@ -37,7 +37,7 @@ it('uses the browser view workspace and separates metadata from explicit secret 
   const params = { viewId: 'view', tabId: 'tab', url: 'https://example.com' }
   expect(await browser.passwordSuggestions(params)).toEqual([{ id: 'saved', username: 'alice', origin: params.url }])
   expect(data.passwordForFill).not.toHaveBeenCalled()
-  expect(runtimeFor).toHaveBeenCalledWith('paired-workspace')
+  expect(workspaceFor).toHaveBeenCalledWith('paired-workspace')
   await browser.passwordForFill({ ...params, id: 'saved' })
   expect(data.passwordForFill).toHaveBeenCalledWith({ id: 'saved', url: params.url })
 })
@@ -57,5 +57,5 @@ it('rejects closed views and missing tabs before accessing credentials', () => {
   expect(() => browser.passwordForFill({ viewId: 'view', tabId: 'missing', url: 'https://example.com', id: 'saved' })).toThrow('not open')
   close()
   expect(() => browser.passwordSuggestions({ viewId: 'view', tabId: 'tab', url: 'https://example.com' })).toThrow('not open')
-  expect(runtimeFor).not.toHaveBeenCalled()
+  expect(workspaceFor).not.toHaveBeenCalled()
 })

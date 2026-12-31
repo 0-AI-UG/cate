@@ -6,7 +6,7 @@ const h = vi.hoisted(() => ({
   start: vi.fn(async (_request: object) => ({ panelId: 'started' })),
   open: vi.fn(async (_workspaceId: string, target: { path: string }): Promise<string | null> => `panel of ${target.path}`),
 }))
-vi.mock('@kernel/rpc/client', async (original) => ({ ...await original<object>(), runtimeFor: () => ({ agents: { openable: h.openable, start: h.start } }) }))
+vi.mock('@kernel/rpc/client', async (original) => ({ ...await original<object>(), workspaceFor: () => ({ agents: { openable: h.openable, start: h.start } }) }))
 vi.mock('@workspace/files/client', async (original) => ({ ...await original<object>(), fileRefs: { upload: h.upload } }))
 vi.mock('./placement', async (original) => ({ ...await original<object>(), atSpot: (_w: string, _p: object, make: (at: object) => unknown) => make({ to: 'canvas', nodeId: 'picked' }) }))
 vi.mock('@client/host', async (original) => ({ ...await original<object>(), openLink: h.open }))

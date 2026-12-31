@@ -5,7 +5,7 @@ import { vi } from 'vitest'
 import type { ConnectionState, MachineConnection, WorkspaceConnection } from '@client/connections'
 import { noRuntimeUpdates } from '@client/connections/testing'
 import { machineOf, THIS_MACHINE, type ClientMachine, type MachineList, type MachineListSnapshot, type WorkspaceEntry } from '@client/machines'
-import { setMachineResolver, setRuntimeResolver } from '@kernel/rpc/client'
+import { setMachineResolver, setWorkspaceResolver } from '@kernel/rpc/client'
 import { machineSettingsTable } from '@panels/settings'
 import { installClientApp, type ClientApp } from '../shells/desktop/ui/app/app'
 
@@ -147,7 +147,7 @@ export function installFakeApp(options: FakeAppOptions = {}) {
     close: vi.fn((id: string) => { set({ open: snapshot.open.filter((o) => o !== id) }) }),
   }
   setMachineResolver((key) => machine(key)?.api ?? null)
-  setRuntimeResolver(options.runtime ? (id) => get(id)?.runtime ?? null : null)
+  setWorkspaceResolver(options.runtime ? (id) => get(id)?.runtime ?? null : null)
   installClientApp({
     machines: machines as unknown as MachineList,
     connections: connections as unknown as ClientApp['connections'],

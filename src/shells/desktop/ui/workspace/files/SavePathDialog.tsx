@@ -271,7 +271,7 @@ export function SavePathDialog({ workspaceId, defaultPath, rootPath, title = 'Sa
 }
 
 /** Shows the dialog in this document until the person picks a path or
- *  cancels. Portable: needs only the DOM and the workspace's runtime. */
+ *  cancels. Portable: needs only the DOM and the workspace's proxy. */
 export function showSavePathDialog(request: SavePathRequest): Promise<string | null> {
   return new Promise((resolve) => {
     const host = document.createElement('div')

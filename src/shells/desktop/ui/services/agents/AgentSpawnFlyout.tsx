@@ -6,7 +6,7 @@ import React, { useEffect } from 'react'
 import { LoaderCircle, Settings2 } from 'lucide-react'
 import { clientUi } from '@kernel/interaction'
 import type { AgentId } from '@services/agents/contract'
-import { useRuntime } from '../../kernel/rpc'
+import { useWorkspace } from '../../kernel/rpc'
 import { useAgentAvailability } from './useAgentAvailability'
 import { AgentFlyout } from './AgentFlyout'
 
@@ -17,7 +17,7 @@ export function AgentSpawnFlyout({ workspaceId, side, onPick, onShown }: {
   onPick(agentId: AgentId): void
   onShown(shown: boolean): void
 }): React.ReactElement | null {
-  const runtime = useRuntime(workspaceId)
+  const runtime = useWorkspace(workspaceId)
   const availability = useAgentAvailability(workspaceId)
   const types = availability?.types ?? []
   const ready = types.filter((type) => type.ready)

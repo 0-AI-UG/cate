@@ -35,6 +35,65 @@ final class TerminalUITests: XCTestCase {
     }
 
     @MainActor
+    func testATerminalInUseElsewhereShowsNothingOfItsScreenBeforeSayingSo() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--terminal-fixture", "--terminal-held"]
+        app.launch()
+        XCTAssertTrue(app.buttons["Escape"].waitForExistence(timeout: 15))
+        // Transparent views are not in the accessibility tree.
+        XCTAssertFalse(app.descendants(matching: .any)["terminal"].exists)
+        XCTAssertFalse(app.buttons["Use here"].exists)
+        app.buttons["Say held"].tap()
+        XCTAssertTrue(app.buttons["Use here"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["In use on Studio"].exists)
+        app.buttons["Use here"].tap()
+        XCTAssertTrue(app.buttons["Use here"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["terminal"].waitForExistence(timeout: 5))
+    }
+
+    /// Every way the app shows and covers a terminal (--terminal-places): it
+    /// takes the PTY for this screen only while the person looks at it, so the
+    /// desktop has it back under a chat and on the canvas.
+    @MainActor
+    func testOnlyATerminalInViewIsTakenForThisScreen() {
+        continueAfterFailure = true
+        let app = XCUIApplication()
+        app.launchArguments = ["--terminal-places"]
+        app.launch()
+        func pty(_ state: String, _ when: String) {
+            let label = app.staticTexts["pty"]
+            let wait = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", state), object: label)
+            XCTAssertEqual(XCTWaiter.wait(for: [wait], timeout: 5), .completed, "\(when): \(label.label)")
+        }
+        XCTAssertTrue(app.buttons["Open Terminal"].waitForExistence(timeout: 15))
+        pty("free", "on the canvas")
+        app.buttons["Open Terminal"].tap()
+        pty("taken", "in its terminal")
+        app.buttons["Chat"].tap()
+        XCTAssertTrue(app.staticTexts["The chat"].waitForExistence(timeout: 5))
+        pty("free", "in the chat over it")
+        app.navigationBars.buttons.firstMatch.tap()
+        pty("taken", "back from the chat")
+        app.buttons["Dock"].tap()
+        pty("free", "behind another dock panel")
+        app.buttons["Dock"].tap()
+        pty("taken", "picked in the dock again")
+        app.buttons["Sheet"].tap()
+        XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 5))
+        app.buttons["Done"].tap()
+        pty("taken", "after a sheet")
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(app.buttons["Open Terminal"].waitForExistence(timeout: 5))
+        pty("free", "back on the canvas")
+        app.buttons["Open Terminal"].tap()
+        pty("taken", "in its terminal again")
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        pty("taken", "back in the app")
+    }
+
+    @MainActor
     func testATapReachesAProgramThatTakesTheMouseWithTheKeyboardHidden() {
         let app = launch()
         app.buttons["Mouse"].tap()
@@ -77,7 +136,7 @@ final class TerminalUITests: XCTestCase {
         let above = { (key: String) in
             self.expectation(for: NSPredicate { _, _ in
                 let gap = app.buttons[key].frame.minY - grid.frame.maxY
-                return gap >= 0 && gap < 60
+                return gap >= 0 && gap < 20
             }, evaluatedWith: nil)
             self.waitForExpectations(timeout: 5)
         }
@@ -92,6 +151,21 @@ final class TerminalUITests: XCTestCase {
         above("Escape")
         app.buttons["Hide keyboard"].tap()
         above("Escape")
+    }
+
+    /// The terminal may first be laid out in less than its height, as while it
+    /// opens: it fills the rest once it has it.
+    @MainActor
+    func testTheTerminalFillsTheHeightItGetsAfterOpening() {
+        let app = launch("--terminal-full", "--terminal-fit")
+        let grid = app.descendants(matching: .any)["terminal"]
+        let sent = app.staticTexts["sent"]
+        expectation(for: NSPredicate { _, _ in
+            let below = app.buttons["Escape"].frame.minY - grid.frame.maxY
+            let above = grid.frame.minY - sent.frame.maxY
+            return below >= 0 && below < 20 && above < 40
+        }, evaluatedWith: nil)
+        waitForExpectations(timeout: 8)
     }
 
     @MainActor

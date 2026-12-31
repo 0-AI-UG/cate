@@ -6,7 +6,6 @@
 
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
-import path from 'node:path'
 import { createLogger, type Logger } from '@kernel/log/contract'
 import { createLifecycleBus } from '@kernel/lifecycle/contract'
 import { removeStrayTemporaries } from '@kernel/state/node'
@@ -203,7 +202,7 @@ export async function serveMachine(options: ServeOptions = {}): Promise<ServeRes
   // What the person has on this computer, one for all its workspaces: the
   // agent CLIs and the GitHub account, with their sign-ins.
   const toolEnv = () => withoutInheritedHookIdentity(process.env)
-  const agents = createMachineAgents({ homeDir: os.homedir(), usageDir: path.join(paths.agents, 'usage'), env: toolEnv, log: log.child('agents') })
+  const agents = createMachineAgents({ homeDir: os.homedir(), agentsDir: paths.agents, env: toolEnv, log: log.child('agents') })
   const github = createGithubAccount({ env: toolEnv })
 
   const workspacesFile = openWorkspacesFile(paths.workspaces)

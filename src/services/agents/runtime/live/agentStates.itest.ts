@@ -7,9 +7,8 @@ import { describe, expect, test, vi } from 'vitest'
 import type { AgentId } from '../../contract'
 import { selectHookSmokeAgents } from './hookSmoke.config'
 import { pause, PROMPT, withAgent } from './liveChatFixture'
+import { COMPACTION, SPAWN } from './storyFixture'
 
-/** How each CLI asks its model to compact. */
-const COMPACTION = /detailed summary|compact the conversation|context checkpoint|context summarization|anchored summary/i
 const QUESTION = { question: 'Which color?', header: 'Color', multiSelect: false, id: 'color', options: [{ label: 'Red', description: 'r' }, { label: 'Blue', description: 'b' }] }
 const SHELL: Record<AgentId, { name: string; arguments: Record<string, unknown> }> = {
   'claude-code': { name: 'Bash', arguments: { command: 'sleep 8', description: 'Wait' } },
@@ -21,13 +20,6 @@ const SHELL: Record<AgentId, { name: string; arguments: Record<string, unknown> 
 const BACKGROUND: Partial<Record<AgentId, { name: string; arguments: Record<string, unknown> }>> = {
   'claude-code': { name: 'Bash', arguments: { command: 'sleep 9; echo CATE_BG_DONE', description: 'Wait in background', run_in_background: true } },
   codex: { name: 'exec_command', arguments: { cmd: 'sleep 9; echo CATE_BG_DONE', yield_time_ms: 1000 } },
-}
-/** Starting an agent, where a CLI does so by itself. */
-const SPAWN: Partial<Record<AgentId, { name: string; namespace?: string; arguments: Record<string, unknown> }>> = {
-  'claude-code': { name: 'Agent', arguments: { description: 'Look around', prompt: 'SUBTASK: look', subagent_type: 'general-purpose' } },
-  codex: { namespace: 'collaboration', name: 'spawn_agent', arguments: { message: 'SUBTASK: look', task_name: 'look' } },
-  opencode: { name: 'task', arguments: { description: 'Look around', prompt: 'SUBTASK: look', subagent_type: 'general' } },
-  pi: { name: 'subagent', arguments: { agent: 'scout', task: 'SUBTASK: look' } },
 }
 const ASK: Partial<Record<AgentId, string>> = { 'claude-code': 'AskUserQuestion', codex: 'request_user_input', opencode: 'question' }
 
@@ -89,11 +81,11 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('an agent chat against
         expect(step()).toMatchObject({ state: 'done', background: true })
       }))
 
-    inTurn.skipIf(!SPAWN[agentId])('shows an agent it started at work, in its row and its own chat, until it ended', { timeout: 180_000 }, () => withAgent(agentId,
+    inTurn('shows an agent it started at work, in its row and its own chat, until it ended', { timeout: 180_000 }, () => withAgent(agentId,
       (request) => {
         // Codex starts one with the chat so far, and without the tools to start more.
         if (agentId === 'codex' ? !request.includes('"name":"followup_task"') : request.includes('SUBTASK') && !request.includes('CATE_STATE')) return request.includes('call_sub') ? { type: 'text', text: 'Looked.' } : { type: 'tool', ...SHELL[agentId], id: 'call_sub' }
-        return request.includes('CATE_STATE') && !request.includes('call_cate_lifecycle') && request.includes(SPAWN[agentId]!.name) ? { type: 'tool', ...SPAWN[agentId]! } : undefined
+        return request.includes('CATE_STATE') && !request.includes('call_cate_lifecycle') && request.includes(SPAWN[agentId].name) ? { type: 'tool', ...SPAWN[agentId] } : undefined
       },
       async ({ chat, shows }) => {
         const rows = (expected: object) => shows({ items: expect.arrayContaining([expect.objectContaining({ kind: 'subagents', subagents: [expect.objectContaining(expected)] })]) })
@@ -116,7 +108,7 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('an agent chat against
       (request) => {
         if (request.includes('SUBTASK') && !request.includes('CATE_STATE')) return request.includes('call_sub') ? { type: 'text', text: 'Looked.' } : { type: 'tool', ...SHELL[agentId], id: 'call_sub' }
         return request.includes('CATE_STATE') && !request.includes('call_cate_lifecycle') && request.includes('"task"')
-          ? { type: 'tool', name: 'task', arguments: { ...SPAWN.opencode!.arguments, background: true } } : undefined
+          ? { type: 'tool', name: 'task', arguments: { ...SPAWN.opencode.arguments, background: true } } : undefined
       },
       async ({ chat, shows }) => {
         await shows({ turn: null, canReceivePrompt: true, now: { kind: 'background', text: expect.stringContaining('Agent working') } })
@@ -130,8 +122,10 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('an agent chat against
 
     inTurn('says why the turn failed, as the terminal does', { timeout: 180_000 }, () => withAgent(agentId,
       (request) => request.includes('CATE_STATE') ? { type: 'error', message: 'PROBE provider says no' } : undefined,
-      async ({ shows }) => {
+      async ({ chat, shows }) => {
         await shows({ turn: null, now: { kind: 'failed', text: expect.stringContaining('PROBE provider says no') } }, 'PROBE provider says no')
+        // Words, not the provider's JSON.
+        expect(chat.chat().now?.text).not.toMatch(/^\s*\{/)
       }))
 
     inTurn('is over when the person interrupts it', { timeout: 180_000 }, () => withAgent(agentId,
@@ -156,6 +150,20 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('an agent chat against
         // Cancelled: the terminal is back at its prompt, and so is the chat.
         await interrupt()
         await shows({ turn: null, canReceivePrompt: true, now: { kind: 'interrupted' } })
+      }))
+
+    inTurn('tells nobody that a compaction the person asked for is over', { timeout: 180_000 }, () => withAgent(agentId,
+      (request) => COMPACTION.test(request) ? { type: 'text', text: 'A summary.', hold: pause(1500).then(() => {}) } : undefined,
+      async ({ chat, shows, type, answer }) => {
+        await shows({ turn: null, canReceivePrompt: true }, answer)
+        if (agentId === 'codex') await shows({}, 'Worked for')
+        await pause(1500)
+        const before = chat.notifications.length
+        await type('/compact')
+        await shows({ status: 'running', now: { kind: 'compacting' } })
+        await shows({ turn: null, now: null, canReceivePrompt: true })
+        await pause(1000)
+        expect(chat.notifications).toHaveLength(before)
       }))
   })
 })

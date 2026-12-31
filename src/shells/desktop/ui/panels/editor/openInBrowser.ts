@@ -1,6 +1,6 @@
 // "Open in browser" for an HTML file: the user picks a new panel of the type
 // that opens URLs or an existing one, which loads the file as a new tab. The
-// opening session serves a `file://` URL from the workspace's runtime.
+// opening session serves a `file://` URL from the workspace.
 
 import { acquireSession, createPanel, panelTypeOpening, requestPanelTarget } from '@client/host'
 

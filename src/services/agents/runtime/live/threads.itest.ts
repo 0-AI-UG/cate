@@ -77,6 +77,7 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent as cl
           onOutput: (observer) => add(outputs, observer),
           onExit: (observer) => add(exits, observer),
           onActivity: (observer) => add(activity, observer),
+          onProgramStatus: () => () => {},
           write: (id, data) => {
             pty?.write(data)
             for (const observer of inputs) observer(id, data)
@@ -131,7 +132,6 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent as cl
           await mkdir(path.join(directory, 'home'))
           await runLiveCli('git', ['init', '-q'], { cwd, env: cleanHookEnv() })
           // The CLI's fixture config reads the hook files Cate writes.
-          await agents.hooks.prepareWorkspace(cwd, config, undefined, agentId)
           const env = cleanHookEnv()
           const launch = await configureHookCli(agentId, directory, cwd, env, provider, null)
           // Started as Cate starts an agent: the launch command in place of

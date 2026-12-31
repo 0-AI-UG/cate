@@ -2,7 +2,7 @@
 // worktree picker, or all of an area bound to a worktree
 // (`switchPanelsWorktree` does the asking and the ops).
 
-import { tryRuntimeFor } from '@kernel/rpc/client'
+import { tryWorkspaceFor } from '@kernel/rpc/client'
 import { areaWorktreePanels, type AreaId, type CanvasId, type PanelId } from '@workspace/document/contract'
 import { samePath, worktreeForPanel } from '@workspace/repository/contract'
 import { switchPanelsWorktree } from '@workspace/repository/client'
@@ -23,7 +23,7 @@ export async function movePanelToWorktree(workspaceId: string, panelId: PanelId,
  *  every checkout (a file from elsewhere). */
 export async function moveAreaPanels(workspaceId: string, canvasId: CanvasId, areaId: AreaId): Promise<void> {
   const doc = documentStoreFor(workspaceId)?.getSnapshot()
-  const runtime = tryRuntimeFor(workspaceId)
+  const runtime = tryWorkspaceFor(workspaceId)
   if (!doc || !runtime) return
   const panelIds = areaWorktreePanels(doc, canvasId, areaId)
   if (!panelIds.length) return
@@ -44,7 +44,7 @@ export async function moveAreaPanels(workspaceId: string, canvasId: CanvasId, ar
 
 async function movePanels(workspaceId: string, panelIds: readonly PanelId[], picked: string, root: string): Promise<void> {
   const store = documentStoreFor(workspaceId)
-  const runtime = tryRuntimeFor(workspaceId)
+  const runtime = tryWorkspaceFor(workspaceId)
   if (!store || !runtime) return
   const panels = panelIds.flatMap((panelId) => {
     const record = store.getSnapshot().panels[panelId]

@@ -16,12 +16,11 @@ export const NATIVE_HOOK_KINDS: Record<string, AgentHookEventKind | 'stored-edit
   SessionStart: 'session-start',
   'session.created': 'session-start',
   UserPromptSubmit: 'turn-start',
-  PermissionRequest: 'permission-check', Notification: 'permission-wait',
+  TurnStart: 'turn-start', TurnEnd: 'turn-end', Ask: 'permission-wait', AskEnd: 'turn-resume', State: 'activity',
   'permission.asked': 'permission-wait',
   PreToolUse: 'turn-resume', PostToolUse: 'turn-resume', PostToolUseFailure: 'turn-resume',
-  PermissionDenied: 'turn-resume',
   'permission.replied': 'turn-resume',
-  Stop: 'turn-end', StopFailure: 'turn-end', Interrupt: 'turn-end',
+  CompactFailed: 'activity',
   SubagentStart: 'activity', SubagentStop: 'activity',
   PreCompact: 'activity', PostCompact: 'activity', 'session.error': 'activity', 'session.compacted': 'activity',
   'message.updated': 'activity', // Only an aborted message's.
@@ -41,8 +40,8 @@ export const PI_MANUAL_COMPACTION_CASES = [
 /** What only agentStates.itest.ts drives, which reads the chat against the
  *  screen; these count for the hook coverage too. */
 export const AGENT_STATE_HOOKS: Record<AgentId, string[]> = {
-  'claude-code': ['PreCompact', 'PostCompact', 'Interrupt', 'PreToolUse', 'StopFailure', 'SubagentStart', 'SubagentStop'],
-  codex: ['PreCompact', 'PostCompact', 'Interrupt', 'PreToolUse'],
+  'claude-code': ['PreCompact', 'PostCompact', 'CompactFailed', 'SubagentStart', 'SubagentStop'],
+  codex: ['PreCompact', 'PostCompact', 'SubagentStart', 'SubagentStop'],
   opencode: ['question.asked', 'question.replied', 'question.rejected', 'session.error', 'session.compacted', 'message.updated'],
   pi: ['tool_execution_start'],
 }
@@ -51,26 +50,27 @@ export const AGENT_STATE_HOOKS: Record<AgentId, string[]> = {
  * Adding a production hook without a scenario fails the coverage unit test. */
 export const HOOK_LIFECYCLE_CASES: Record<AgentId, Record<string, string[]>> = {
   'claude-code': {
-    edit: ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Stop'],
-    interrupt: ['Interrupt'],
-    resume: ['SessionStart', 'UserPromptSubmit', 'Stop'],
+    edit: ['SessionStart', 'State', 'UserPromptSubmit', 'TurnStart', 'PreToolUse', 'PostToolUse', 'TurnEnd'],
+    interrupt: ['TurnEnd'],
+    resume: ['SessionStart', 'TurnStart', 'TurnEnd'],
     'session-end': ['SessionEnd'],
     'session-reset': ['SessionEnd', 'SessionStart'],
-    'permission-allow': ['PermissionRequest', 'Notification', 'PostToolUse'],
-    'permission-deny': ['PermissionRequest', 'Notification'],
-    'automatic-denial': ['PermissionDenied'],
+    'permission-allow': ['Ask', 'AskEnd', 'PostToolUse'],
+    'permission-deny': ['Ask', 'AskEnd'],
+    'automatic-denial': ['PostToolUseFailure'],
     'tool-failure': ['PostToolUseFailure'],
-    'provider-failure': ['StopFailure'],
+    'provider-failure': ['TurnEnd'],
   },
   codex: {
     'session-reset': [], // Native reset, followed by switching back to the original session.
-    edit: ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Stop'],
-    interrupt: ['Interrupt'],
-    resume: ['SessionStart', 'UserPromptSubmit', 'Stop'],
-    'permission-allow': ['PermissionRequest', 'PostToolUse'],
-    'permission-deny': ['PermissionRequest', 'Interrupt'],
-    'automatic-approval': ['PermissionRequest', 'PostToolUse', 'Stop'],
-    'tool-failure': ['PostToolUse', 'Stop'],
+    edit: ['SessionStart', 'TurnStart', 'PreToolUse', 'PostToolUse', 'TurnEnd'],
+    interrupt: ['TurnEnd'],
+    resume: ['SessionStart', 'TurnStart', 'TurnEnd'],
+    'permission-allow': ['Ask', 'AskEnd', 'PostToolUse'],
+    'permission-deny': ['Ask', 'AskEnd', 'TurnEnd'],
+    'automatic-approval': ['PostToolUse', 'TurnEnd'],
+    'tool-failure': ['PostToolUse', 'TurnEnd'],
+    'provider-failure': ['TurnEnd'],
   },
   opencode: {
     'session-reset': [], // Native reset, followed by switching back to the original session.

@@ -64,13 +64,6 @@ it('lists a just opened agent like any other ready agent, fading its row in', ()
   expect(rows()[0].className).toContain('motion-safe:animate-sidebar-view-in')
 })
 
-it('keeps an identified resume ready while delivery is gated', () => {
-  agent('restored', 'waitingForInput')
-  data.agents.restored.resumeObserved = true
-  render()
-  expect(rows()[0]?.textContent).toContain('restored')
-})
-
 it('shows no popover on hover', () => {
   vi.useFakeTimers()
   try {
@@ -113,7 +106,7 @@ it('aggregates open workspaces and removes a workspace when it closes', () => {
 
 it('shows one warning for all agents without status instead of a row each, which opens the agent settings', async () => {
   agent('untracked', 'notRunning'); data.agents.untracked.hooksMissing = true
-  agent('untrusted', 'notRunning'); data.agents.untrusted.hooksNeedApproval = true
+  agent('untrusted', 'notRunning'); data.agents.untrusted.hooksUnconfirmed = true
   render()
   expect(rows()).toHaveLength(0)
   const warnings = host.querySelectorAll('[data-unreported-agents]')

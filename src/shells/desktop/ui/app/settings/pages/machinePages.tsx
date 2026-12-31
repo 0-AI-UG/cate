@@ -3,6 +3,7 @@
 // services/browser). Sharing is only opened from here: its dialog holds who
 // can connect and the devices.
 
+import { workspaceIdOn } from '@client/machines'
 import type { MachineSettingKey, MachineSettings } from '@panels/settings'
 import { SecondaryButton, Select, SettingRow, TextInput } from '../../../kernel/interaction'
 import { setMachineSetting, useMachineSetting, useMachineSettings } from '../../../kernel/settings'
@@ -22,7 +23,7 @@ function set<K extends MachineSettingKey>(machine: string, key: K, value: Machin
 export function AgentsPage({ machine, workspaceId }: SettingsPageProps): JSX.Element {
   return <>
     <AgentSetupSettings machine={machine} workspaceId={workspaceId}
-      onOpenSetupTerminal={workspaceId ? (panelId) => openAgentSetupTerminal(workspaceId, panelId) : undefined} />
+      onOpenSetupTerminal={(operation) => openAgentSetupTerminal(workspaceIdOn(machine, operation.workspaceId), operation.panelId)} />
     <div className="-mx-3 border-t border-subtle px-3 pt-1"><AgentAccessSettings machine={machine} /></div>
   </>
 }

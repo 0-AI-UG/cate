@@ -6,6 +6,55 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+### Added
+
+- **Answer an agent in the phone chat**: allow or deny a command, shown whole. It works the same for Claude Code, Codex, OpenCode and Pi, and denying always stops the turn.
+- **Always allow from the phone**, when the agent offers it. The button says exactly what is allowed from then on, and for how long.
+- **Answer an agent's questions in the phone chat**: pick one or several options, or write your own answer. That includes the questions Codex's newer models ask while they work on, which stay open after the turn.
+- **Approve a plan in the phone chat**: read it, start on it, or say what to change. For Claude Code and Codex, the ones that plan.
+- **What an agent changed** shows in the phone chat: each edit and new file with its added and removed lines, for Claude Code, Codex, OpenCode and Pi. Needs this version on the computer.
+
+### Changed
+
+- **Every tool call in a phone chat has its own row**, with its image under it, instead of folding into one "14 steps" row. It shows commands, files read, written and edited, searches, the web and questions, not an agent's own housekeeping such as looking up tools.
+- **Cate talks to Claude Code, Codex, OpenCode and Pi directly** instead of guessing from their hooks. When a turn starts and ends and what an agent asks comes from the agent itself. Answers from a chat go to the very question they are for, also while someone types in the terminal, and Codex, OpenCode and Pi take prompts and interrupts without keystrokes.
+- **Codex needs no hook approval any more**, and works with Cate in every folder. In Cate's terminals `codex` runs on a server of its own that Cate follows. Cate no longer writes to a project's `.codex/hooks.json`, and takes its old entries out. `codex exec` and a Codex started by its full path run as without Cate, so their status is not shown.
+- **Nothing of Cate's in your projects any more**: OpenCode and Pi get Cate's code with the terminal too, not as a file in `.opencode` or `.pi`. All four agents work with Cate in every folder, not only in the workspace, and Cate takes its old files out. OpenCode started with a configuration of your own in `OPENCODE_CONFIG_CONTENT` keeps it.
+- **Claude Code 2.1.333 or later** is needed for Cate's integration, and Cate says so when yours is older. Cate no longer writes to a project's `.claude/settings.local.json`, and takes its old entries out.
+- **Images in a phone chat** open large over the chat, to zoom into and drag away. **Open on canvas** there opens the file in a panel, as a tap did before.
+- **Image previews** in a phone chat load faster: the computer sends large PNG and JPEG files as small previews, and the whole image only when you open it.
+- **Switching workspaces** shows the canvas with all its panels and terminals in the first frame, instead of empty terminals and panels appearing one after another.
+- **Loading panels** keep their own bar and file tree while a file, a browser page or a review is on its way, with a spinner only where the content goes. The first file opened in a window shows its panel sooner.
+- **Terminals fade in** once they have their size, on the desktop and the phone, instead of flashing.
+
+### Fixed
+
+- **A busy Cate loses nothing an agent says**: Claude Code, Codex, OpenCode and Pi keep telling it for up to a minute, and go on with their work after three seconds. What arrives late shows with its real time and in its place in the chat, and what arrives twice counts once.
+- **Moving a Codex, OpenCode or Pi session** to another worktree no longer loses the next prompt to the old one while it still closes.
+- **Codex no longer "runs in background" forever** when Cate heard only after a turn that its command had ended.
+- **Agents that Pi started** stay in the chat as ended when you interrupt their turn, instead of disappearing.
+- **Tool calls in a phone chat** always show in the order things happened. One could stay above a message that came before it, or above the last reply when it ran after it.
+- **"Compacting" no longer blocks a chat**: Claude Code now summarizes long conversations ahead of time and never says that it is done. The chat then showed "Compacting" and held back every message.
+- **Prompts typed in Claude's terminal while it works** show in the chat. They were missing before.
+- **Claude going on with a waiting prompt**, also after an interrupt, shows as working in the chat instead of idle.
+- **A command Codex killed on an interrupt** no longer shows as running in the background.
+- **An agent's status no longer gets stuck**: when Claude Code, Codex or Pi itself says that it is done, asks something or works again, Cate goes by that if its other signals missed it. Threads, notifications, the chat and `cate agent` follow, and waiting prompts go out.
+- **Chats and threads that stood still after a reconnect** go on. A chat missed all new messages then, and threads kept their old status.
+- **A prompt sent now** always goes out, also when the end of the interrupted turn is never seen. Stopping OpenCode also works a few seconds after an earlier stop.
+- **`cate agent wait`** returns when an agent asks for an approval or has a question, and `cate agent list` says so. It no longer returns between a turn and the next one that follows at once.
+- **An agent whose subagents still work** no longer asks for attention for a moment when its own turn ends.
+- **A Codex command you deny** no longer shows as running in the background for a moment.
+- **The phone app recovers** when iOS ends its connection process in the background: open chats and terminals go on instead of standing still.
+- **The phone's terminal** fills the space down to the keys, without the gap, and fades out there.
+- **An agent that asks several questions**, or for several commands at once, keeps showing that it asks until the last one is answered.
+- **A terminal in use on another device** no longer shows in the wrong size on the phone before saying so.
+- **A terminal is in use on the phone** only while you look at it there. Opening the agent's chat over it now gives it back to the desktop.
+- **A terminal nobody can see** (its window minimized or covered, its panel panned out of view or behind a maximized pane) is no longer in use there, so another computer or the phone can have it.
+- **Split panels on a canvas** show their terminals on two computers at once, like every other canvas panel.
+- **Keep awake** is one state per computer: the button no longer resets for a moment when you switch between its workspaces. Its shortcut also works while no workspace is open.
+- **Installing an agent or signing in** happens once at a time per computer. Settings shows it whichever workspace runs it, with its terminal and Cancel, also while no workspace is open.
+- On Linux, an agent no longer shows as finished for a moment while it starts.
+
 ## [iOS 0.1.9 (37)] - 2026-12-29
 
 Needs Cate 2.2.0-beta.11 or later on the computer, like 0.1.8.

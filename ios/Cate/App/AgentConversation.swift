@@ -80,6 +80,8 @@ final class AgentConversation {
     private(set) var turn: ChatTurn?
     /// What happens at this moment; nil when nothing does.
     private(set) var now: ChatNow?
+    /// What the agent asks, to answer here.
+    private(set) var ask: ChatAsk?
     /// The runtime's conversation came in (what shows before may be cached).
     private(set) var loaded = false
     @ObservationIgnored let viewId = UUID().uuidString
@@ -157,6 +159,7 @@ final class AgentConversation {
         if failed != event.failed { failed = event.failed }
         if turn != event.turn { turn = event.turn }
         if now != event.now { now = event.now }
+        if ask != event.ask { ask = event.ask }
         if earlier != event.earlier { earlier = event.earlier }
         // While it is not read, the items are the prompt on its way at most:
         // what is cached stays.
@@ -183,6 +186,8 @@ final class AgentConversation {
     }
 
     #if DEBUG
+    func showFixtureAsk(_ ask: ChatAsk?) { self.ask = ask }
+
     func appendFixtureReply(chunk: Int) {
         guard let last = items.last, last.kind == .reply else { return }
         last.text += "\n\n" + String(repeating: "Incoming text grows the final reply while the reader chooses where to scroll. ", count: 8)
@@ -223,7 +228,9 @@ final class AgentConversation {
                 ChatItemData(kind: "steps", id: "s42", text: nil, sent: nil, steps: (1...12).map {
                     AgentStep(id: "\($0)", tool: "Bash", subject: "npm run check-\($0)", at: "2026-01-01T00:00:00Z", state: $0 == 3 ? "failed" : "done",
                               description: "Check part \($0)", detail: "npm run check-\($0)\nnpm run lint", output: "All good", endedAt: "2026-01-01T00:01:12Z")
-                } + [AgentStep(id: "run", tool: "Bash", subject: "npm run dev", at: ISO8601DateFormatter().string(from: .now), state: "running", background: true, description: "Start the dev server")], ghost: false),
+                } + [AgentStep(id: "edit", tool: "Edit", subject: "src/header.css", at: "2026-01-01T00:02:00Z", state: "done",
+                               edits: [FileEdit(path: "src/header.css", additions: 2, deletions: 1, diff: "@@ -4,3 +4,4 @@\n .header {\n-  position: absolute;\n+  position: sticky;\n+  top: 0;\n }")], endedAt: "2026-01-01T00:02:01Z"),
+                     AgentStep(id: "run", tool: "Bash", subject: "npm run dev", at: ISO8601DateFormatter().string(from: .now), state: "running", background: true, description: "Start the dev server")], ghost: false),
                 ChatItemData(kind: "reply", id: "m41", text: "The header overlaps the list.", sent: nil, steps: nil, ghost: nil, files: ["fixture:plan.md", "fixture:page.html"]),
             ]
         }
@@ -256,7 +263,7 @@ private extension ChatItemData {
 enum ChatCache {
     private static var memory: [String: [ChatItemData]] = [:]
     private static var saving: [String: Task<Void, Never>] = [:]
-    /// Match the core's initial page, including each message's step group.
+    /// Match the core's initial page, including the steps before each message.
     private static func latestPage(_ items: [ChatItemData]) -> [ChatItemData] {
         let messages = items.indices.filter { items[$0].kind == "prompt" || items[$0].kind == "reply" }
         guard messages.count > 10 else { return items }

@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { setRuntimeResolver } from '@kernel/rpc/client'
+import { setWorkspaceResolver } from '@kernel/rpc/client'
 import type { ChannelEvent } from '@kernel/rpc/contract'
 import type { AgentConversation, AgentConversationChange, AgentPrompt } from '../contract'
 import { watchAgentChat } from './conversation'
@@ -23,7 +23,7 @@ it('shows the conversation with the prompts the runtime keeps, and sends nothing
   const stream = fakeStream<ConversationEvent>()
   const send = vi.fn()
   const runtime = { agents: { conversation: vi.fn(() => stream.sub), send } }
-  stop = setRuntimeResolver((id) => (id === 'ws' ? (runtime as never) : null))
+  stop = setWorkspaceResolver((id) => (id === 'ws' ? (runtime as never) : null))
   const chat = watchAgentChat('ws', 'p1')
   chats.push(chat)
   expect(chat.get()).toBeNull()
@@ -44,4 +44,28 @@ it('shows the conversation with the prompts the runtime keeps, and sends nothing
   stream.emit({ kind: 'change', rev: 3, change: { status: 'running', canReceivePrompt: false, prompts: [] } })
   expect(chat.get()?.prompts).toEqual([])
   expect(send).not.toHaveBeenCalled()
+})
+
+it('goes on once the runtime takes it again after refusing it, with what came meanwhile', async () => {
+  const live = fakeStream<ConversationEvent>()
+  const again = fakeStream<ConversationEvent>()
+  const refusal = () => ({ ...fakeStream<ConversationEvent>().sub, done: Promise.reject(new Error('not open yet')) })
+  let end = () => {}
+  const first = { ...live.sub, done: new Promise<unknown>((resolve) => { end = () => resolve(undefined) }) }
+  const open = vi.fn().mockReturnValueOnce(first).mockImplementationOnce(refusal).mockReturnValue(again.sub)
+  const runtime = { agents: { conversation: open } }
+  const resolver = (id: string) => (id === 'ws' ? (runtime as never) : null)
+  stop = setWorkspaceResolver(resolver)
+  const chat = watchAgentChat('ws', 'p1')
+  chats.push(chat)
+  live.emit({ kind: 'snapshot', rev: 0, snapshot: conversation({ messages: [{ role: 'user', text: 'one' }] }) })
+  end()
+  await vi.waitFor(() => expect(open).toHaveBeenCalledTimes(2))
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  expect(chat.get()?.messages).toHaveLength(1)
+  // The connection is back: every live view is told.
+  stop = setWorkspaceResolver(resolver)
+  await vi.waitFor(() => expect(open).toHaveBeenCalledTimes(3))
+  again.emit({ kind: 'snapshot', rev: 0, snapshot: conversation({ messages: [{ role: 'user', text: 'one' }, { role: 'assistant', text: 'two' }] }) })
+  expect(chat.get()?.messages.map(({ text }) => text)).toEqual(['one', 'two'])
 })

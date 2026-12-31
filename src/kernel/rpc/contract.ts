@@ -17,11 +17,11 @@ export * from './contract/link'
  * its declaration next to it:
  *
  *   declare module '@kernel/rpc/contract' {
- *     interface CapabilityRegistry { file: typeof fileCapability }
+ *     interface WorkspaceCapabilityRegistry { file: typeof fileCapability }
  *   }
  */
 // eslint-disable-next-line @typescript-eslint/no-empty-object-type
-export interface CapabilityRegistry {}
+export interface WorkspaceCapabilityRegistry {}
 
 /** Every capability of the machine's channel, added the same way. */
 // eslint-disable-next-line @typescript-eslint/no-empty-object-type
@@ -32,6 +32,6 @@ type ProxyOf<Registry> = {
 }
 
 /** The typed proxy of one workspace: `runtime.file.read({ path })`. */
-export type RuntimeProxy = ProxyOf<CapabilityRegistry>
+export type WorkspaceProxy = ProxyOf<WorkspaceCapabilityRegistry>
 /** The typed proxy of one machine: `machine.workspaces.add({ root })`. */
 export type MachineProxy = ProxyOf<MachineCapabilityRegistry>

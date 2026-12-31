@@ -23,14 +23,14 @@ const fixtures: AgentLifecycleFixture[] = [
   {
     agentId: 'claude-code',
     sessionStart: { hook_event_name: 'SessionStart', session_id: SESSION },
-    turnStart: { hook_event_name: 'UserPromptSubmit', session_id: SESSION },
-    turnEnd: { hook_event_name: 'Stop', session_id: SESSION },
+    turnStart: { hook_event_name: 'TurnStart', prompt: 'go', session_id: SESSION },
+    turnEnd: { hook_event_name: 'TurnEnd', session_id: SESSION },
   },
   {
     agentId: 'codex',
     sessionStart: { hook_event_name: 'SessionStart', session_id: SESSION },
-    turnStart: { hook_event_name: 'UserPromptSubmit', session_id: SESSION },
-    turnEnd: { hook_event_name: 'Stop', session_id: SESSION },
+    turnStart: { hook_event_name: 'TurnStart', session_id: SESSION },
+    turnEnd: { hook_event_name: 'TurnEnd', session_id: SESSION },
   },
   {
     agentId: 'opencode',
@@ -43,17 +43,15 @@ const fixtures: AgentLifecycleFixture[] = [
 const permissionFixtures: PermissionFixture[] = [
   {
     agentId: 'claude-code',
-    turnStart: { hook_event_name: 'UserPromptSubmit', session_id: SESSION },
-    permissionWait: {
-      hook_event_name: 'PermissionRequest',
-      session_id: SESSION,
-    },
+    turnStart: { hook_event_name: 'TurnStart', prompt: 'go', session_id: SESSION },
+    permissionWait: { hook_event_name: 'Ask', ask_id: 'a', session_id: SESSION },
   },
   {
     agentId: 'codex',
-    turnStart: { hook_event_name: 'UserPromptSubmit', session_id: SESSION },
+    turnStart: { hook_event_name: 'TurnStart', session_id: SESSION },
     permissionWait: {
-      hook_event_name: 'PermissionRequest',
+      hook_event_name: 'Ask',
+      ask_id: 'a',
       session_id: SESSION,
       turn_id: 'turn-1',
       tool_name: 'Bash',
@@ -62,7 +60,7 @@ const permissionFixtures: PermissionFixture[] = [
   {
     agentId: 'opencode',
     turnStart: { type: 'session.status', sessionID: SESSION, status: { type: 'busy' } },
-    permissionWait: { type: 'permission.asked', sessionID: SESSION },
+    permissionWait: { type: 'permission.asked', requestID: 'per', sessionID: SESSION },
   },
 ]
 
@@ -111,100 +109,31 @@ describe('coding-agent hook status integration', () => {
     expect(state()).toBe('waitingForInput')
   })
 
-  it('codex does not let its deferred SessionStart overwrite the first running turn', () => {
-    const codex = fixtures.find((fixture) => fixture.agentId === 'codex')!
-
-    // Codex TUI defers SessionStart until the first submit. These two hook
-    // posts are independent, so the coordinator must tolerate either arrival
-    // order for the same session.
-    emit(codex.agentId, codex.turnStart)
-    expect(state()).toBe('running')
-    emit(codex.agentId, codex.sessionStart)
-    expect(state()).toBe('running')
-  })
-
-  it('codex resumes when an approved bash command starts', () => {
-    emit('codex', { hook_event_name: 'UserPromptSubmit', session_id: SESSION, turn_id: 'turn-1' })
-    emit('codex', {
-      hook_event_name: 'PermissionRequest', session_id: SESSION, turn_id: 'turn-1', tool_name: 'Bash',
-    })
-    expect(state()).toBe('running')
-
-    emit('codex', {
-      hook_event_name: 'PreToolUse', session_id: SESSION, turn_id: 'turn-1', tool_name: 'Bash',
-    })
-    expect(state()).toBe('running')
-  })
-
-  it('claude-code resumes when an approved bash command starts', () => {
-    emit('claude-code', { hook_event_name: 'UserPromptSubmit', session_id: SESSION })
-    emit('claude-code', {
-      hook_event_name: 'PermissionRequest', session_id: SESSION, tool_name: 'Bash',
-    })
-    expect(state()).toBe('running')
-
-    emit('claude-code', {
-      hook_event_name: 'PreToolUse', session_id: SESSION, tool_name: 'Bash',
-    })
-    expect(state()).toBe('running')
-  })
-
   it.each(permissionFixtures)(
-    '$agentId resumes as soon as the user submits a permission answer',
+    '$agentId resumes as soon as a permission is answered',
     ({ agentId, turnStart, permissionWait }) => {
       emit(agentId, turnStart)
       emit(agentId, permissionWait)
-      expect(state()).toBe(agentId === 'codex' || agentId === 'claude-code' ? 'running' : 'waitingForInput')
-
-      machine.noteHookEvent({ terminalId: PTY, agentId, kind: 'input-submit', sessionId: SESSION, raw: {} })
+      expect(state()).toBe('waitingForInput')
+      emit(agentId, agentId === 'opencode' ? { type: 'permission.replied', requestID: 'per', sessionID: SESSION, reply: 'once' } : { hook_event_name: 'AskEnd', ask_id: 'a', session_id: SESSION })
       expect(state()).toBe('running')
     },
   )
 
-  it.each([
-    { agentId: 'codex', hook_event_name: 'PermissionRequest' },
-    { agentId: 'claude-code', hook_event_name: 'PermissionRequest' },
-  ] as const)('$agentId ambiguous/automatic approvals never announce readiness', (raw) => {
-    const fixture = fixtures.find((f) => f.agentId === raw.agentId)!
-    emit(raw.agentId, fixture.turnStart)
-    for (let i = 0; i < 3; i++) {
-      emit(raw.agentId, { ...raw, session_id: SESSION })
-      machine.notePresence(PTY, true, false, null)
-      expect(state()).toBe('running')
-      expect(machine.canReceivePrompt(PTY)).toBe(false)
-      expect(attention).toEqual([])
-    }
-    // Even a denial without a tool execution ends via the normal turn boundary.
-    emit(raw.agentId, fixture.turnEnd)
-    expect(state()).toBe('waitingForInput')
-    expect(machine.canReceivePrompt(PTY)).toBe(true)
-    expect(attention).toHaveLength(1)
-  })
-
-  it('claude-code notifies only when a check escalates to a human', () => {
-    const agentId = 'claude-code'
+  it.each(['claude-code', 'codex'] as const)('%s notifies when it asks', (agentId) => {
     emit(agentId, fixtures.find((f) => f.agentId === agentId)!.turnStart)
-    emit(agentId, { hook_event_name: 'PermissionRequest', session_id: SESSION })
+    emit(agentId, { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_use_id: 'a', session_id: SESSION })
     expect(attention).toEqual([])
-    emit(agentId, { hook_event_name: 'Notification', notification_type: 'permission_prompt', session_id: SESSION })
+    emit(agentId, { hook_event_name: 'Ask', tool_name: 'Bash', tool_use_id: 'a', ask_id: 'a', tool_input: { command: 'ls' }, session_id: SESSION })
     expect(state()).toBe('waitingForInput')
     expect(machine.canReceivePrompt(PTY)).toBe(false)
     expect(attention).toHaveLength(1)
-    expect(attention[0].attention?.permission).toBeDefined()
-  })
-
-  it.each(['PostToolUseFailure', 'PermissionDenied'])('Claude %s resumes silently after a permission check', (hook_event_name) => {
-    emit('claude-code', { hook_event_name: 'PermissionRequest', session_id: SESSION })
-    emit('claude-code', { hook_event_name, session_id: SESSION })
-    expect(state()).toBe('running')
-    expect(attention).toEqual([])
+    expect(attention[0].attention?.permission).toBe('ls')
   })
 
   it.each(['codex', 'claude-code'] as const)('%s child hooks cannot mark the parent as ready', (agentId) => {
     emit(agentId, fixtures.find((f) => f.agentId === agentId)!.turnStart)
-    // What it asks is said as its own, and only checked so far.
-    emit(agentId, { hook_event_name: 'PermissionRequest', session_id: 'child-session', agent_id: 'child-agent' })
-    for (const hook_event_name of ['SessionStart', 'Stop', 'SessionEnd']) {
+    for (const hook_event_name of ['SessionStart', 'Stop', 'TurnEnd', 'SessionEnd']) {
       expect(normalizeAgentHookPayload(agentId, PTY, {
         hook_event_name, session_id: 'child-session', agent_id: 'child-agent',
       })).toBeNull()

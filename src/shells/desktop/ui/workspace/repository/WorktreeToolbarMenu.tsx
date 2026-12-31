@@ -12,7 +12,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState, type ReactNod
 import { Plus, Check } from 'lucide-react'
 import { TriangleAlert as Warning } from 'lucide-react'
 import { Split as ArrowsSplit } from 'lucide-react'
-import { useRuntime } from '../../kernel/rpc'
+import { useWorkspace } from '../../kernel/rpc'
 import { clientUi, errorMessage } from '@kernel/interaction'
 import type { MenuAnchor } from '@kernel/interaction/contract'
 import { ActionBarFlyout, Button, Icon, IconButton, MENU_HEADING, MENU_ROW, MENU_SEPARATOR, MoreButton, Spinner, Tooltip, useActionBarFlyout, useFocusWhileShown, useListNavigation, type ActionBarFlyoutState, type ListNavigation, type ListRowNavProps, InlineEditInput } from '../../kernel/interaction'
@@ -68,7 +68,7 @@ const WorktreeMenu: React.FC<{
   const host = useRepositoryUi()
   const { workspaceId, root: rootPath } = host
   const theme = useTheme()
-  const runtime = useRuntime(workspaceId)
+  const runtime = useWorkspace(workspaceId)
   // The "new worktree" view; `from` is the branch it was started from.
   const [creating, setCreating] = useState<{ from?: string } | null>(null)
   // Starting a new worktree pins the menu: leaving it no longer closes it.

@@ -31,8 +31,8 @@ browsers and reviews on a shared canvas. Three ideas shape everything:
 - Clients share one core, not a UI: desktop draws in React, iOS in SwiftUI.
 - In a browser panel, `localhost` is the runtime's machine on every client.
 - Agents run as their own CLIs in terminals. Cate never writes user-global
-  agent files, and observes agents through hooks, processes and their own
-  records, never by reading the screen.
+  agent files. An agent's state comes from Cate's code inside its CLI (for
+  Codex, beside it), its processes, records and declared status, never from the screen.
 - Clean cuts: no migration code, no old formats, no compatibility shims.
 
 ## 2. Vocabulary
@@ -188,8 +188,8 @@ device joins once with a short-lived code and then by its key, until it is
 removed. Before admission the runtime limits what a peer can send and tells
 it nothing.
 
-**Trust.** Until a person trusts a workspace, its runtime runs no process and
-applies nothing from the repository. The gate sits inside each runtime module
+**Trust.** Until a person trusts a workspace, the runtime runs no process in it
+and applies nothing from the repository. The gate sits inside each runtime module
 that runs processes, so no caller can go around it.
 
 **Lifetime.** The daemon is nobody's child. A workspace stays open while a

@@ -21,7 +21,7 @@ function fakeTerminals() {
     panelIds: () => states.keys(),
     send: vi.fn(async () => ({ ok: true as const })),
     interrupt: vi.fn(async () => ({ ok: true as const })),
-    interruptible: (panelId) => states.get(panelId)?.status === 'running' ? 'turn' : null,
+    ask: () => null, answer: async () => ({ ok: true as const }), interruptible: (panelId) => states.get(panelId)?.status === 'running' ? 'turn' : null,
     conversation: vi.fn(async (panelId: string) => {
       const session = states.get(panelId)?.session
       return session ? { session, messages: [{ role: 'user' as const, text: 'hello' }] } : null
@@ -132,8 +132,6 @@ describe('cate.agent.*', () => {
   it('refuses a prompt no hook could confirm, saying why', async () => {
     terminal.set('term', { status: 'notRunning', present: true, canReceivePrompt: false, hooksMissing: true })
     await expect(rpcError(handlers.send({ targetPanelId: 'term', prompt: 'go' }, ctx()))).resolves.toMatch(/^agent-integration-off/)
-    terminal.set('term', { status: 'notRunning', present: true, canReceivePrompt: false, hooksNeedApproval: true })
-    await expect(rpcError(handlers.send({ targetPanelId: 'term', prompt: 'go' }, ctx()))).resolves.toMatch(/^agent-integration-needs-approval/)
   })
 
   it('reads the panel\'s conversation', async () => {
@@ -214,6 +212,28 @@ describe('cate.agent.*', () => {
     await expect(waiting).resolves.toMatchObject({ timedOut: false, agents: [{ prompts: [{ text: 'go', state: 'failed' }] }] })
   })
 
+  it('ends the wait when the agent asks what only a person can answer, and says so', async () => {
+    terminal.set('term', { status: 'running', canReceivePrompt: false })
+    const waiting = handlers.wait({ panelIds: ['term'], timeoutSeconds: 5 }, ctx())
+    terminal.set('term', { status: 'waitingForInput', canReceivePrompt: false, activity: { kind: 'asking', message: 'rm -rf build' } })
+    await expect(waiting).resolves.toMatchObject({ timedOut: false, agents: [{ panelId: 'term', blocked: expect.stringMatching(/^agent-asks: rm -rf build/) }] })
+    // A prompt still waits for the answer: it is no refusal.
+    await expect(handlers.send({ targetPanelId: 'term', prompt: 'go' }, ctx())).resolves.toMatchObject({ state: 'queued' })
+  })
+
+  it('waits on through the moment between a turn and the next one', async () => {
+    terminal.set('term', { status: 'running', canReceivePrompt: false })
+    let done = false
+    const waiting = Promise.resolve(handlers.wait({ panelIds: ['term'], timeoutSeconds: 10 }, ctx())).then((result) => { done = true; return result })
+    terminal.set('term', { status: 'waitingForInput', canReceivePrompt: true })
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    terminal.set('term', { status: 'running', canReceivePrompt: false })
+    await new Promise((resolve) => setTimeout(resolve, AGENT_WAIT_SETTLE_MS + 200))
+    expect(done).toBe(false)
+    terminal.set('term', { status: 'waitingForInput', canReceivePrompt: true })
+    await expect(waiting).resolves.toMatchObject({ timedOut: false })
+  })
+
   it('tells a terminal with no agent apart from a missing panel', async () => {
     terminal.set('idle-shell', { status: 'notRunning', present: false })
     await expect(rpcError(handlers.send({ targetPanelId: 'idle-shell', prompt: 'go' }, ctx()))).resolves.toMatch(/^no-agent-in-terminal/)
@@ -247,7 +267,6 @@ describe('cate.agent.*', () => {
 
   it.each([
     [{ hooksMissing: true }, 'agent-integration-off'],
-    [{ hooksNeedApproval: true }, 'agent-integration-needs-approval'],
     [{ hooksUnconfirmed: true }, 'agent-integration-unconfirmed'],
   ] as const)('a wait ends with why when only a person can go on: %o', async (issue, code) => {
     terminal.set('term', { status: 'notRunning', present: true, canReceivePrompt: false })

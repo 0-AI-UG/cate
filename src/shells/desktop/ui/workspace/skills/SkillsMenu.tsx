@@ -16,7 +16,7 @@ import {
   DRAGGABLE_ROW, DragGrip, IconButton, MENU_ROW, MENU_SEPARATOR, MoreButton, Spinner, menuAnchorOf, showMenu,
   useFocusWhileShown, useListNavigation, type ListRowNavProps, type MenuEntry,
 } from '../../kernel/interaction'
-import { useRuntime } from '../../kernel/rpc'
+import { useWorkspace } from '../../kernel/rpc'
 import { skillSourceUrl, type WorkspaceSkill } from '@workspace/skills/contract'
 import { installSkill, pickedFromWorkspace, type PickedSkill } from '@workspace/skills/client'
 import { AddSkillList } from './AddSkillList'
@@ -37,7 +37,7 @@ export function SkillsMenu({ workspaceId, onDragSkill, onOpenFile, onPin }: Skil
   // Adding one pins the menu: leaving it no longer closes it.
   const showAdding = (on: boolean) => { onPin(on); setAdding(on) }
   const state = useWorkspaceSkills(workspaceId)
-  const runtime = useRuntime(workspaceId)
+  const runtime = useWorkspace(workspaceId)
   // A person may have put a skill in `.cate/skills/` by hand.
   useEffect(() => { void runtime?.skills.rescan().catch(() => {}) }, [runtime])
   return (
@@ -73,7 +73,7 @@ function SkillList({ workspaceId, skills, onDragSkill, onOpenFile, onAdd }: {
   onOpenFile: (path: string) => void
   onAdd: () => void
 }): JSX.Element {
-  const runtime = useRuntime(workspaceId)
+  const runtime = useWorkspace(workspaceId)
   const listRef = useRef<HTMLDivElement>(null)
   const [menuOf, setMenuOf] = useState<string | null>(null)
   // The last row that takes keys is "Add skill…".

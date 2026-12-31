@@ -1,6 +1,6 @@
 import { channelStream, defineCapability, method } from '@kernel/rpc/contract'
+import type { AgentAnswer } from './ask'
 import type { AgentConversation, AgentConversationChange, AgentConversationPart, AgentFilePreview } from './conversation'
-import type { AgentHookAgentState } from './hooks'
 import type { PanelAgentState } from './session'
 import type { AgentId } from './registry'
 import type { AgentTypeInfo } from './launch'
@@ -54,10 +54,10 @@ export function applyAgentPanelStatesChange(states: AgentPanelStates, change: Ag
  *  the workspace root or one of its worktree checkouts. */
 export const agentsCapability = defineCapability('agents', {
   methods: {
+    /** Installs or signs in to a CLI of the computer, in a terminal of this
+     *  workspace. One already running, in any workspace, is returned instead. */
     setupBegin: method<{ agentId: AgentId; action: 'login' | 'install' }, AgentSetupOperation>({ mutates: true, timeoutMs: 60_000 }),
-    setupCancel: method<{ operationId: string }, { ok: true }>({ mutates: true }),
     /** Per-agent hook injection state of a checkout (defaults to the root). */
-    inspectHooks: method<{ cwd?: string }, AgentHookAgentState[]>(),
     /** The agent a panel hosts, or null. */
     panel: method<{ panelId: string }, PanelAgentState | null>(),
     /** The context that flows to the panel, exactly as it is sent, whether or
@@ -79,9 +79,15 @@ export const agentsCapability = defineCapability('agents', {
      *  the composer); null when there is none. */
     withdraw: method<{ panelId: string; promptId: string }, { prompt: string; attachments: string[] }>({ mutates: true }),
     interrupt: method<{ panelId: string }, { ok: true }>({ mutates: true }),
+    /** Answers what the agent asks (the conversation's `ask`) as the person
+     *  would in its terminal. Rejects in words when it asks something else by
+     *  now, or did not take the answer. */
+    answer: method<{ panelId: string; askId: string; answer: AgentAnswer }, { ok: true }>({ mutates: true, timeoutMs: 60_000 }),
     /** A file the panel's conversation, or its subagent's, shows; null when
-     *  it is gone or shown by neither. Only while that conversation is watched. */
-    preview: method<{ panelId: string; subagentId?: string; id: string }, AgentFilePreview | null>({ timeoutMs: 60_000 }),
+     *  it is gone or shown by neither. Only while that conversation is watched. `maxPixels`:
+     *  how long an image's longer side needs to be; a larger one may come
+     *  smaller, maybe as another image type. */
+    preview: method<{ panelId: string; subagentId?: string; id: string; maxPixels?: number }, AgentFilePreview | null>({ timeoutMs: 60_000 }),
     /** Where a file `preview` would show can be opened: its own path when it is
      *  in the workspace, else that of a copy in the `.cate/tmp` of the
      *  panel's checkout. Rejects in words when it cannot. */
@@ -92,7 +98,7 @@ export const agentsCapability = defineCapability('agents', {
     usage: method<UsageSummaryInput, UsageSummary>({ timeoutMs: 180_000 }),
   },
   streams: {
-    /** What the workspace can start, and its installs and sign-ins. */
+    /** What the workspace can start. */
     availability: channelStream<void, AgentAvailability, AgentAvailability>(),
     /** Every agent panel's state: a snapshot, then changes. */
     panels: channelStream<void, AgentPanelStates, AgentPanelStatesChange>(),
@@ -104,7 +110,7 @@ export const agentsCapability = defineCapability('agents', {
 })
 
 declare module '@kernel/rpc/contract' {
-  interface CapabilityRegistry {
+  interface WorkspaceCapabilityRegistry {
     agents: typeof agentsCapability
   }
 }

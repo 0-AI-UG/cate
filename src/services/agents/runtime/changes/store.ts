@@ -305,11 +305,11 @@ export function createAgentChangesStore(directory: string, panelTitle?: (panelId
       const perTool = !!AGENT_HOOK_SPECS[agentId].toolStart
       const list = spans.get(terminal.cwd) ?? []
       spans.set(terminal.cwd, list)
-      const open = (key: string, tool?: string) => {
+      const open = (key: string, tool?: string, startedAt = Infinity) => {
         if (list.some((span) => span.key === key && span.end === undefined)) return
         const turnId = explicitTurn ?? turns.get(session) ?? `unscoped:${sessionId}`
         list.push({ key, session, terminalId, panelId: terminal.panelId, title: terminal.panelId ? panelTitle?.(terminal.panelId) : undefined,
-          agentId, sessionId, turnId, ...(tool ? { tool } : {}), start: now() })
+          agentId, sessionId, turnId, ...(tool ? { tool } : {}), start: Math.min(now(), startedAt) })
       }
       // A span that ends, or any completed call (the running count of a whole-
       // turn span), takes a snapshot.
@@ -322,7 +322,7 @@ export function createAgentChangesStore(directory: string, panelTitle?: (panelId
         if (!perTool) open(JSON.stringify([session, 'turn']))
       }
       const callKey = (tool: AgentToolCall) => JSON.stringify([session, tool.callId ?? tool.name])
-      if (started) open(callKey(started), started.name)
+      if (started) open(callKey(started), started.name, started.startedAt)
       if (call) close((span) => span.key === callKey(call))
       if (event?.kind === 'turn-end' || event?.kind === 'session-end') {
         if (!explicitTurn || !turns.has(session) || turns.get(session) === explicitTurn) turns.delete(session)

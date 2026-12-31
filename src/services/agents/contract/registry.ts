@@ -43,9 +43,6 @@ export interface AgentDef {
      *  False when the CLI announces an id before persisting anything, so the
      *  session is only stamped from its first turn event. */
     fromSessionStart: boolean
-    /** Resuming without a prompt opens the normal input prompt. Readiness is
-     *  seeded only after the exact process confirms the requested session. */
-    opensAtPrompt?: boolean
   }
   /** Where the CLI persists its sessions, relative to the runtime host's home.
    *  The reader for it is `AGENT_SESSION_STORES` in the runtime. */
@@ -58,11 +55,6 @@ export interface AgentDef {
   interruptKeys: readonly AgentInterruptKey[]
   /** True when a process with this (lowercased) name is this agent. */
   matchProcess: (procName: string) => boolean
-  /** Native post-submit extension point that adds relation context without
-   *  touching PTY input: the turn-start hook response as JSON
-   *  `additionalContext`, or an in-process plugin that fetches it from the
-   *  hook endpoint's /prompt-context. */
-  promptContextHook: 'additional-context' | 'endpoint'
   /** The agent's own folder in a project: its presence says the agent is used
    *  there. */
   configFolder: string
@@ -85,7 +77,6 @@ export const AGENT_DEFS: Record<AgentId, AgentDef> = {
     startArgs: [],
     interruptKeys: ['escape'],
     matchProcess: (n) => n === 'claude' || n === 'claude-code',
-    promptContextHook: 'additional-context',
     configFolder: '.claude',
   },
   codex: {
@@ -96,14 +87,13 @@ export const AGENT_DEFS: Record<AgentId, AgentDef> = {
       args: (sid) => ['resume', sid],
       // Without a directory it asks which of the two to use.
       movedArgs: (sid) => ['resume', sid, '-C', '.'],
-      fromSessionStart: true,
-      opensAtPrompt: true,
+      // Codex announces an id before it saves anything.
+      fromSessionStart: false,
     },
     sessionStore: '.codex/sessions',
     startArgs: [],
     interruptKeys: ['ctrl-c'],
     matchProcess: (n) => n === 'codex',
-    promptContextHook: 'additional-context',
     configFolder: '.codex',
   },
   opencode: {
@@ -117,7 +107,6 @@ export const AGENT_DEFS: Record<AgentId, AgentDef> = {
     startArgs: [],
     interruptKeys: ['escape', 'escape'],
     matchProcess: (n) => n === 'opencode',
-    promptContextHook: 'endpoint',
     configFolder: '.opencode',
   },
   pi: {
@@ -129,7 +118,6 @@ export const AGENT_DEFS: Record<AgentId, AgentDef> = {
     startArgs: [],
     interruptKeys: ['escape'],
     matchProcess: (n) => n === 'pi',
-    promptContextHook: 'endpoint',
     configFolder: '.pi',
   },
 }

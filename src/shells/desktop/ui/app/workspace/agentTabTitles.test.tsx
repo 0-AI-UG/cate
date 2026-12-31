@@ -7,7 +7,7 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { MAIN_WINDOW } from '@workspace/document/contract'
-import { setRuntimeResolver } from '@kernel/rpc/client'
+import { setWorkspaceResolver } from '@kernel/rpc/client'
 import type { ChannelEvent } from '@kernel/rpc/contract'
 import { AGENTS, type AgentPanelStates, type AgentPanelStatesChange, type PanelAgentState } from '@services/agents/contract'
 import { fakeStream } from '@services/agents/client/testing'
@@ -34,7 +34,7 @@ beforeEach(() => {
   ws = attachTestWorkspace('w', buildDocument([add('t1', { to: 'window', ...main })]))
   stream = fakeStream()
   const runtime = { agents: { panels: () => stream.sub } }
-  stops.push(setRuntimeResolver((id) => (id === 'w' ? (runtime as never) : null)))
+  stops.push(setWorkspaceResolver((id) => (id === 'w' ? (runtime as never) : null)))
   stops.push(registerPanelDecorations(useAgentPanelDecorations))
   container = document.createElement('div')
   document.body.append(container)

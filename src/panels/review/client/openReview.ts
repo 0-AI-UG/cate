@@ -3,13 +3,13 @@
 
 import { documentStoreFor } from '@client/document'
 import { createPanel, revealPanel } from '@client/host'
-import { runtimeFor } from '@kernel/rpc/client'
+import { workspaceFor } from '@kernel/rpc/client'
 import { peekAgentPanels } from '@services/agents/client'
 import { areaHoldings, areaCheckout, canvasPanelOf, findArea, type AreaId, type PanelId, type PlaceTarget } from '@workspace/document/contract'
 import type { ReviewCreateOptions, ReviewOp, ReviewOpenRequest, ReviewScope } from '../contract'
 
 function sendReviewOp(workspaceId: string, panelId: PanelId, op: ReviewOp): Promise<unknown> {
-  return runtimeFor(workspaceId).session.op({ panelId, op })
+  return workspaceFor(workspaceId).session.op({ panelId, op })
 }
 
 function addReview(workspaceId: string, options: ReviewCreateOptions & { repoPath: string; request: ReviewOpenRequest }): PanelId | null {
@@ -28,7 +28,7 @@ function knownAgentCheckout(workspaceId: string, panelId: PanelId): string | und
 }
 
 export async function agentCheckout(workspaceId: string, panelId: PanelId): Promise<string> {
-  return knownAgentCheckout(workspaceId, panelId) ?? (await runtimeFor(workspaceId).workspace.info()).root
+  return knownAgentCheckout(workspaceId, panelId) ?? (await workspaceFor(workspaceId).workspace.info()).root
 }
 
 export interface OpenAgentChangesOptions {

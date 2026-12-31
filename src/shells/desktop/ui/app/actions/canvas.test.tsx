@@ -2,6 +2,8 @@ import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { rect } from '@workspace/canvas/contract'
 import { registerPanelDefinitions, runAction } from '@client/host'
 import { declaredActions } from '@kernel/interaction'
+import { setMachineResolver } from '@kernel/rpc/client'
+import { THIS_MACHINE } from '@client/machines'
 import { createClientIdentity, installClientIdentity } from '@client/connections'
 import { canvasViewFor, resetCanvasViews, useCanvasUi } from '../../client/layout/canvas'
 import { canvasDocument } from '../../client/layout/canvas/testing.canvas'
@@ -133,4 +135,17 @@ describe('areas and notes', () => {
     await runAction('newArea', { workspaceId: 'ws' })
     expect(Object.values(doc().areas).map((a) => a.rect)).toEqual([rect(-40, -40, 980, 380)])
   })
+})
+
+it('Toggle Keep Awake works on this computer while no workspace is shown', async () => {
+  let requested = false
+  const power = { get: async () => ({ requested }), set: vi.fn(async ({ duration }: { duration: unknown }) => { requested = duration !== false }) }
+  const stop = setMachineResolver((key) => key === THIS_MACHINE ? { power } as never : null)
+  try {
+    useUIStore.setState({ selectedWorkspaceId: null })
+    await runAction('toggleKeepAwake', { workspaceId: null } as never)
+    await vi.waitFor(() => expect(power.set).toHaveBeenLastCalledWith({ duration: null }))
+    await runAction('toggleKeepAwake', { workspaceId: null } as never)
+    await vi.waitFor(() => expect(power.set).toHaveBeenLastCalledWith({ duration: false }))
+  } finally { stop() }
 })

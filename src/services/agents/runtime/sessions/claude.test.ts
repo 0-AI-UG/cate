@@ -155,6 +155,33 @@ describe('Claude Code session conversation', () => {
     ])
   })
 
+  it('keeps a prompt entered while a turn ran, which Claude records only as an attachment', async () => {
+    const queued = (prompt: unknown, extra: object = {}, uuid = 'q1') => ({
+      type: 'attachment', uuid, isSidechain: false, timestamp: '2026-09-28T09:22:30.000Z',
+      attachment: { type: 'queued_command', commandMode: 'prompt', origin: { kind: 'human' }, humanTurn: true, prompt, ...extra },
+    })
+    const source = { type: 'base64', media_type: 'image/png', data: 'AAAA' }
+    const file = await transcript(
+      { type: 'user', message: { content: 'Go' } },
+      assistant('msg_1', [{ type: 'text', text: 'Working.' }]),
+      queued('Also the tests'),
+      queued('A subagent reports', { origin: { kind: 'peer' }, isMeta: true }),
+      queued('<task-notification>', { commandMode: 'task-notification', origin: { kind: 'task-notification' } }),
+      queued([{ type: 'text', text: 'Like this' }, { type: 'image', source }], {}, 'q2'),
+      { type: 'attachment', uuid: 'a', attachment: { type: 'environment' } },
+      assistant('msg_1', [{ type: 'text', text: 'Done.' }]),
+    )
+    const context = { session: session(file), homeDir: '/unused' }
+    await expect(claudeSessionStore.conversation(context)).resolves.toMatchObject([
+      { role: 'user', text: 'Go' },
+      { role: 'assistant', text: 'Working.' },
+      { role: 'user', text: 'Also the tests', createdAt: '2026-09-28T09:22:30.000Z' },
+      { role: 'user', text: 'Like this', files: ['q2#1'] },
+      { role: 'assistant', text: 'Done.' },
+    ])
+    await expect(claudeSessionStore.image(context, 'q2#1')).resolves.toEqual({ type: 'image/png', data: 'AAAA' })
+  })
+
   it('skips injected, notification, command-echo, sidechain, compaction, and error records', async () => {
     const file = await transcript(
       { type: 'user', isMeta: true, message: { content: 'Base directory for this skill' } },

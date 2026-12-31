@@ -86,9 +86,9 @@ describe.each(AGENTS.map(({ id }) => id))('a turn of %s', (agentId) => {
           expect(running().filter(({ background }) => !background), `seed ${seed}: ${turn} ${when}`).toEqual([])
         }
         over('ended')
-        // Only a CLI that names its turns can say something late: the others
-        // post from inside the agent, in order.
-        if (agentId === 'claude-code' || agentId === 'codex') {
+        // Only Codex can say something late: Cate's code in the others posts
+        // from inside the agent, in order.
+        if (agentId === 'codex') {
           say(late)
           over('ended, and more came late')
         }

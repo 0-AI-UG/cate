@@ -4,13 +4,15 @@
 // answers for it.
 
 import { execFile } from 'node:child_process'
-import { AGENTS, AGENT_DEFS, type AgentCliInfo, type AgentClisState, type AgentId } from '../../contract'
+import { AGENTS, AGENT_DEFS, type AgentCliInfo, type AgentClisState as MachineClisState, type AgentId } from '../../contract'
 import { probeJsonLines } from '../usage/probe'
 import { AGENT_SETUP_ADAPTERS, setupAuthentication } from './adapters'
 
 /** How long an answer counts, and how often a watched list is asked again. */
 const FRESH_MS = 15_000
 
+/** What the CLIs themselves say; `operations.ts` has the installs. */
+export type AgentClisState = Omit<MachineClisState, 'operations'>
 export interface SetupProbeResult { stdout: string; stderr?: string; code: number; missing?: boolean }
 export interface AgentClisDeps {
   homeDir: string

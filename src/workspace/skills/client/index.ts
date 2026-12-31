@@ -1,15 +1,15 @@
-// Skills from a client: a workspace's skills as its runtime
+// Skills from a client: a workspace's skills as the runtime
 // streams them, and asking for one to be used. One subscription per
 // workspace, shared by every consumer and closed when the last one leaves.
 
 import { clientUi, errorMessage } from '@kernel/interaction'
-import { mirrorChannel, subscribeRuntimes, tryRuntimeFor, type ChannelMirror } from '@kernel/rpc/client'
-import type { RuntimeProxy } from '@kernel/rpc/contract'
+import { mirrorChannel, subscribeProxies, tryWorkspaceFor, type ChannelMirror } from '@kernel/rpc/client'
+import type { WorkspaceProxy } from '@kernel/rpc/contract'
 import { slugifySkillName, type SkillToInstall, type WorkspaceSkill, type WorkspaceSkills } from '../contract'
 
 interface Entry {
   state: WorkspaceSkills | null
-  runtime: RuntimeProxy | null
+  runtime: WorkspaceProxy | null
   mirror: ChannelMirror<WorkspaceSkills> | null
   listeners: Set<() => void>
   stopRuntimes: () => void
@@ -18,8 +18,9 @@ interface Entry {
 const entries = new Map<string, Entry>()
 
 function connect(workspaceId: string, entry: Entry): void {
-  const runtime = tryRuntimeFor(workspaceId)
-  if (runtime === entry.runtime) return
+  const runtime = tryWorkspaceFor(workspaceId)
+  // Refused while the connection came back: it would show nothing new again.
+  if (runtime === entry.runtime) { entry.mirror?.reopen(); return }
   entry.mirror?.dispose()
   entry.runtime = runtime
   entry.state = null
@@ -38,7 +39,7 @@ export function subscribeWorkspaceSkills(workspaceId: string, listener: () => vo
   if (!entry) {
     const created: Entry = { state: null, runtime: null, mirror: null, listeners: new Set(), stopRuntimes: () => {} }
     entries.set(workspaceId, created)
-    created.stopRuntimes = subscribeRuntimes(() => connect(workspaceId, created))
+    created.stopRuntimes = subscribeProxies(() => connect(workspaceId, created))
     connect(workspaceId, created)
     entry = created
   }
@@ -62,7 +63,7 @@ export function workspaceSkills(workspaceId: string): WorkspaceSkills | null {
  *  failed, show in `workspaceSkills`; an update that failed is told here. */
 export function installSkill(workspaceId: string, skill: SkillToInstall): void {
   const name = slugifySkillName(skill.name)
-  tryRuntimeFor(workspaceId)?.skills.install({ skill }).catch((error: unknown) => {
+  tryWorkspaceFor(workspaceId)?.skills.install({ skill }).catch((error: unknown) => {
     const shown = workspaceSkills(workspaceId)?.skills.find((other) => other.name === name)?.state === 'failed'
     if (!shown) clientUi().showError(errorMessage(error, `Could not install ${skill.name}.`))
   })

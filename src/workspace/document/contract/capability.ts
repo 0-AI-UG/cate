@@ -74,7 +74,7 @@ export const presenceCapability = defineCapability('presence', {
 })
 
 declare module '@kernel/rpc/contract' {
-  interface CapabilityRegistry {
+  interface WorkspaceCapabilityRegistry {
     document: typeof documentCapability
     presence: typeof presenceCapability
   }

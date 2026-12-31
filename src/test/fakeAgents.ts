@@ -26,7 +26,7 @@ export interface FakeAgents {
   /** The prompts an agent took a turn for. */
   prompts(agentId: AgentId): string[]
   /** Creates or removes one of the scene files fakeAgent.cjs reads. */
-  set(name: 'release' | 'claude-folder-dialog' | 'codex-trusted' | 'codex-app-server-silent' | 'slow-start' | 'hold-probes', on: boolean): void
+  set(name: 'release' | 'claude-folder-dialog' | 'slow-start' | 'hold-probes', on: boolean): void
 }
 
 const quote = (value: string) => `'${value.replaceAll('\'', '\'\\\'\'')}'`
@@ -39,7 +39,7 @@ export function installFakeAgents(home: string): FakeAgents {
   const state = path.join(home, 'fake-agents')
   for (const dir of [bin, node, state]) mkdirSync(dir, { recursive: true })
   const script = path.join(state, 'fakeAgent.cjs')
-  copyFileSync(path.join(__dirname, 'fakeAgent.cjs'), script)
+  for (const file of ['fakeAgent.cjs', 'claudeEngine.cjs']) copyFileSync(path.join(__dirname, file), path.join(state, file))
   for (const { id, command } of AGENTS) {
     // Node under the CLI's own name: Cate knows an agent by its process.
     symlinkSync(process.execPath, path.join(node, command))

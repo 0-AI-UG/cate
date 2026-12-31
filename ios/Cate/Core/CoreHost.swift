@@ -59,6 +59,10 @@ final class CoreHost {
     /// Calls that must reach the core in order (edits of one buffer, writes to
     /// one stream), by key.
     @ObservationIgnored private var queues: [String: Task<Void, Never>] = [:]
+    /// What the open views asked the core for, in order: a core that starts
+    /// again is asked for it again (`restart`).
+    @ObservationIgnored private var standing: [(key: String, method: String, params: [String: Any])] = []
+    @ObservationIgnored private let process = CoreProcess()
     /// Each workspace's web data store (cookies and storage per workspace).
     @ObservationIgnored private var dataStores: [String: WKWebsiteDataStore] = [:]
     /// Loopback routing for the web views (LoopbackPorts).
@@ -105,6 +109,8 @@ final class CoreHost {
         #endif
         let bridge = ShellBridge(host: self)
         config.userContentController.addScriptMessageHandler(bridge, contentWorld: .page, name: ShellBridge.name)
+        process.ended = { [weak self] in self?.restart() }
+        webView.navigationDelegate = process
         webView.load(URLRequest(url: AppSchemeHandler.entry))
         loopback.core = self
     }
@@ -115,7 +121,34 @@ final class CoreHost {
         ready = true
         for waiter in readyWaiters { waiter.resume() }
         readyWaiters.removeAll()
+        guard restarting else { return }
+        restarting = false
+        let again = standing
+        Task { for item in again where standing.contains(where: { $0.key == item.key }) { await call(item.method, item.params) } }
     }
+
+    @ObservationIgnored private var restarting = false
+
+    /// iOS ended the core's process (it was short of memory while the app was
+    /// away): without a new one every open chat and terminal stands still.
+    private func restart() {
+        ready = false
+        restarting = true
+        let ended = streams
+        streams = [:]
+        for events in ended.values { events(.end) }
+        webView.load(URLRequest(url: AppSchemeHandler.entry))
+    }
+
+    /// Asks for what stays asked for until `forget(asked:)`; `key` begins with
+    /// its view's id.
+    func ask(_ key: String, _ method: String, _ params: [String: Any]) {
+        if let index = standing.firstIndex(where: { $0.key == key }) { standing[index].params = params } else { standing.append((key, method, params)) }
+        // Before the core is there again, it is asked with the rest.
+        if !restarting { Task { await call(method, params) } }
+    }
+
+    private func forget(asked viewId: String) { standing.removeAll { $0.key.hasPrefix(viewId) } }
 
     func coreState(json: String) {
         pushed += 1
@@ -293,9 +326,7 @@ final class CoreHost {
     /// screen and output until `closeTerminal`.
     func openTerminal(_ terminalId: String, workspaceId: String, panelId: String, events: @escaping (TerminalEvent) -> Void) {
         terminals[terminalId] = events
-        Task {
-            await call("terminal.open", ["terminalId": terminalId, "workspaceId": workspaceId, "panelId": panelId])
-        }
+        ask(terminalId, "terminal.open", ["terminalId": terminalId, "workspaceId": workspaceId, "panelId": panelId])
     }
 
     /// Sizes the PTY to `cols` x `rows`, the grid the view holds.
@@ -309,11 +340,11 @@ final class CoreHost {
 
     /// A link tapped in the terminal: the core opens it where it belongs.
     func fitTerminal(_ terminalId: String, cols: Int, rows: Int) {
-        Task { await call("terminal.fit", ["terminalId": terminalId, "cols": cols, "rows": rows]) }
+        ask(terminalId + ".fit", "terminal.fit", ["terminalId": terminalId, "cols": cols, "rows": rows])
     }
 
     func showTerminal(_ terminalId: String, shown: Bool) {
-        Task { await call("terminal.show", ["terminalId": terminalId, "shown": shown]) }
+        ask(terminalId + ".show", "terminal.show", ["terminalId": terminalId, "shown": shown])
     }
 
     func takeTerminal(_ terminalId: String) {
@@ -355,7 +386,7 @@ final class CoreHost {
     /// The app's appearance (the system's light or dark): the theme
     /// follows it while the theme setting is `system`.
     func setAppearance(dark: Bool) {
-        Task { await call("app.setAppearance", ["dark": dark]) }
+        ask("app.appearance", "app.setAppearance", ["dark": dark])
     }
 
     /// The home's search: the core filters `threads` and picks
@@ -366,6 +397,7 @@ final class CoreHost {
 
     func closeTerminal(_ terminalId: String) {
         terminals[terminalId] = nil
+        forget(asked: terminalId)
         Task { await call("terminal.close", ["terminalId": terminalId]) }
     }
 }
@@ -378,11 +410,12 @@ extension CoreHost {
     /// `closeView`.
     func openView(_ method: String, viewId: String, workspaceId: String, panelId: String, events: @escaping (Data) -> Void) {
         views[viewId] = events
-        Task { await call(method, ["viewId": viewId, "workspaceId": workspaceId, "panelId": panelId]) }
+        ask(viewId, method, ["viewId": viewId, "workspaceId": workspaceId, "panelId": panelId])
     }
 
     func closeView(_ viewId: String) {
         views[viewId] = nil
+        forget(asked: viewId)
         Task { await call("panel.close", ["viewId": viewId]) }
     }
 
@@ -410,11 +443,12 @@ extension CoreHost {
         var params: [String: Any] = ["viewId": viewId, "workspaceId": workspaceId, "panelId": panelId]
         if let subagentId { params["subagentId"] = subagentId }
         if let pending { params["pending"] = pending }
-        Task { await call("agents.watch", params) }
+        ask(viewId, "agents.watch", params)
     }
 
     func unwatchAgent(_ viewId: String) {
         views[viewId] = nil
+        forget(asked: viewId)
         Task { await call("agents.unwatch", ["viewId": viewId]) }
     }
 
@@ -427,7 +461,7 @@ extension CoreHost {
 
     func openBuffer(_ viewId: String, workspaceId: String, path: String, events: @escaping (Data) -> Void) {
         views[viewId] = events
-        Task { await call("buffer.open", ["viewId": viewId, "workspaceId": workspaceId, "path": path]) }
+        ask(viewId, "buffer.open", ["viewId": viewId, "workspaceId": workspaceId, "path": path])
     }
 
     /// Replaces `length` UTF-16 units at `from`; `done` gets the buffer's
@@ -450,6 +484,7 @@ extension CoreHost {
 
     func closeBuffer(_ viewId: String) {
         views[viewId] = nil
+        forget(asked: viewId)
         enqueue(viewId) { [weak self] in await self?.call("buffer.close", ["viewId": viewId]) }
     }
 
@@ -549,6 +584,12 @@ extension CoreHost {
     func panelChoices(_ method: String, _ params: [String: Any]) async -> [PanelChoice] {
         (try? await call(method, params, as: [PanelChoice].self)) ?? []
     }
+}
+
+/// Says when the web view that runs the core lost its process.
+private final class CoreProcess: NSObject, WKNavigationDelegate {
+    var ended: (() -> Void)?
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { ended?() }
 }
 
 enum StreamEvent {

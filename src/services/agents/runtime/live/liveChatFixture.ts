@@ -7,6 +7,7 @@ import path from 'node:path'
 import { tmpdir } from 'node:os'
 import { expect, vi } from 'vitest'
 import { AGENT_DEFS, AGENT_INTERRUPT_INPUT, type AgentId } from '../../contract'
+import { createAgentTraceRecorder } from '../../../../test/agentTrace'
 import { createAgentChatHarness, type AgentChatHarness } from '../../../../test/agentChatHarness'
 import { runLiveCli, runLiveTui } from '../changes/liveHarness'
 import { askFirst, cleanHookEnv, configureHookCli, relocatedStore } from './hookCliFixture'
@@ -22,8 +23,14 @@ export interface ChatSession {
   type(text: string): Promise<void>
   interrupt(): Promise<void>
   answer: string
+  /** What the CLI's screen shows now. */
+  screen(): string
   /** The checkout the agent works in. */
   cwd: string
+  /** Cate hears nothing the CLI says meanwhile; only in a story with a `trace`. */
+  busy(busy: boolean): void
+  /** What the chat and threads show here, for the replay in CI. */
+  checkpoint(shown: { chat: object; phase: string | null }): void
 }
 
 export const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -41,9 +48,9 @@ async function addPiSubagents(home: string): Promise<void> {
   await writeFile(path.join(home, 'agents/scout.md'), '---\nname: scout\ndescription: Looks around\n---\nLook around.\n')
 }
 
-/** `asks`: every command asks the person first. `cliEnv`: more environment for
- *  the CLI. */
-export async function withAgent(agentId: AgentId, reply: (request: string) => MockHookReply | undefined, run: (session: ChatSession) => Promise<void>, { asks = false, cliEnv = {} }: { asks?: boolean; cliEnv?: Record<string, string> } = {}): Promise<void> {
+/** `asks`: every command asks the person first. `mode`: Claude's permission mode. `files`: put into the checkout. `tools`: more tools for Pi. `cliEnv`: more environment for
+ *  the CLI. `cliArgs`: more arguments for the CLI. */
+export async function withAgent(agentId: AgentId, reply: (request: string) => MockHookReply | undefined, run: (session: ChatSession) => Promise<void>, { asks = false, mode = 'default', files = {}, tools = [], cliEnv = {}, cliArgs = [], trace }: { trace?: string; asks?: boolean; mode?: string; files?: Record<string, string>; tools?: string[]; cliEnv?: Record<string, string>; cliArgs?: string[] } = {}): Promise<void> {
   const directory = await realpath(await mkdtemp(path.join(process.platform === 'darwin' ? '/tmp' : tmpdir(), `cate-states-${agentId}-`)))
   const cwd = path.join(directory, 'repo')
   const homeDir = path.join(directory, 'store-home')
@@ -53,21 +60,29 @@ export async function withAgent(agentId: AgentId, reply: (request: string) => Mo
   let screen = '', done = false
   let chat: AgentChatHarness | undefined
   let running: Promise<void> | undefined
+  const recording = process.env.CATE_RECORD_TRACES === '1'
+  const recorder = trace
+    ? createAgentTraceRecorder({ agentId, story: trace, cli: recording ? (await runLiveCli(AGENT_DEFS[agentId].command, ['--version'], { cwd: directory, env: cleanHookEnv() })).stdout.trim() : '' }, directory) : undefined
   try {
     await mkdir(cwd)
     await runLiveCli('git', ['init', '-q'], { cwd, env: cleanHookEnv() })
     chat = await createAgentChatHarness(agentId, directory, {
-      cwd, homeDir,
+      cwd, homeDir, trace: recorder,
       write: (data) => write(data),
       configure: async () => {
         const env = { ...cleanHookEnv(), ...cliEnv }
         args = (await configureHookCli(agentId, directory, cwd, env, provider, PROMPT)).args
-        if (agentId === 'claude-code') args.unshift('--permission-mode', 'default', ...(asks ? [] : ['--allowedTools', 'Bash(sleep:*),Bash(echo:*),Agent']))
+        if (agentId === 'claude-code') args.unshift('--permission-mode', mode, ...(asks ? [] : ['--allowedTools', 'Bash(sleep:*),Bash(echo:*),Agent']))
+        args.unshift(...cliArgs)
         if (asks) await askFirst(agentId, cwd)
+        for (const [name, text] of Object.entries(files)) {
+          await mkdir(path.dirname(path.join(cwd, name)), { recursive: true })
+          await writeFile(path.join(cwd, name), text)
+        }
         if (agentId === 'codex') await appendFile(path.join(env.CODEX_HOME, 'config.toml'), '\n[features]\nmulti_agent_v2 = true\n')
         if (agentId === 'pi') {
           await addPiSubagents(env.PI_CODING_AGENT_DIR)
-          args[args.indexOf('--tools') + 1] += ',subagent'
+          args[args.indexOf('--tools') + 1] += `,${['subagent', ...tools].join()}`
           // Keep almost nothing, so a short session has something to compact.
           const file = path.join(env.PI_CODING_AGENT_DIR, 'settings.json')
           await writeFile(file, JSON.stringify({ ...JSON.parse(await readFile(file, 'utf8')), compaction: { keepRecentTokens: 1 } }))
@@ -93,29 +108,43 @@ export async function withAgent(agentId: AgentId, reply: (request: string) => Mo
     await run({
       chat: harness,
       answer: provider.answer,
+      screen: () => screen,
       cwd,
+      busy: (busy) => { recorder!.busy(busy) },
+      checkpoint: (shown) => { recorder?.add({ shows: shown }) },
       shows: (expected, onScreen) => vi.waitFor(() => {
         expect(harness.chat()).toMatchObject(expected)
         if (onScreen) expect(screen).toMatch(onScreen)
       }, { timeout: 45_000, interval: 100 }).catch((error) => { throw new Error(`${error.message}\nchat: ${JSON.stringify(harness.chat())}\nscreen:\n${screen.trimEnd()}`) }),
       async type(text) {
         harness.type(text)
+        // An Enter that arrives with the text is part of it.
+        const plain = (value: string) => value.replace(/\s/g, '')
+        await vi.waitFor(() => expect(plain(screen)).toContain(plain(text)), { timeout: 20_000 })
         await pause(700)
         harness.type('\r')
       },
       async interrupt() {
-        for (const key of AGENT_DEFS[agentId].interruptKeys) {
-          harness.type(AGENT_INTERRUPT_INPUT[key])
+        const keys = AGENT_DEFS[agentId].interruptKeys
+        // OpenCode ignores its first key for a while after an earlier
+        // interrupt: a person who sees it work on presses again.
+        for (let tries = 0; tries === 0 || (keys.length > 1 && tries < 3 && harness.phase() === 'running'); tries++) {
+          for (const key of keys) {
+            harness.type(AGENT_INTERRUPT_INPUT[key])
+            await pause(500)
+          }
           await pause(500)
         }
       },
     })
     done = true
     await running
+    if (recording) await recorder?.save()
   } finally {
     done = true
     await running?.catch(() => {})
     await chat?.dispose()
+    recorder?.close()
     await provider.close()
     await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }

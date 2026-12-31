@@ -1,7 +1,7 @@
-// A file of a workspace, wherever its runtime runs. Every handoff of a file
+// A file of a workspace, whichever machine it is on. Every handoff of a file
 // between views (drags, the file clipboard) carries refs, never bare paths;
 // the client's file-ref resolver (`workspace/files/client`) makes a ref
-// usable in any workspace, the same way for every runtime. Pure.
+// usable in any workspace, the same way for every machine. Pure.
 
 /** Where temporary files of a checkout live: connected-editor drafts and
  *  files copied in from another workspace or the OS. */

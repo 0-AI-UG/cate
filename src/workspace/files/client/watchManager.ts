@@ -2,7 +2,7 @@
 // shares one `file.watch` stream, which lives while at least one subscriber
 // remains and re-opens after a reconnect.
 
-import { runtimeFor } from '@kernel/rpc/client'
+import { workspaceFor } from '@kernel/rpc/client'
 import type { CapabilityProxy, Subscription } from '@kernel/rpc/contract'
 import { pathHasPrefix, type FsChange, type fileCapability } from '../contract'
 
@@ -64,7 +64,7 @@ export function createWatchManager(
 /** The shared manager over the runtime slot. */
 export const watchManager: WatchManager = createWatchManager((workspaceId) => {
   try {
-    return runtimeFor(workspaceId).file
+    return workspaceFor(workspaceId).file
   } catch {
     return null
   }

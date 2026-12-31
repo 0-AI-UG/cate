@@ -2,7 +2,7 @@
 // publishing, updating, merging, discarding and pruning worktrees, cleaning
 // up merged branches, and switching a panel to another checkout.
 
-import { isRpcError, type RpcError, type RuntimeProxy } from '@kernel/rpc/contract'
+import { isRpcError, type RpcError, type WorkspaceProxy } from '@kernel/rpc/contract'
 import { clientUi, errorMessage } from '@kernel/interaction'
 import type { DocChange, PanelId } from '@workspace/document/contract'
 import { boundWorktreeId, toBranchName, worktreeLabel, type JoinedWorktree, type PullRequestItem } from '../contract'
@@ -15,7 +15,7 @@ import { commitsAtRisk, localBranchOf } from './worktrees'
 
 /** A new worktree on branch `rawName` (made a valid branch name; the name as
  *  typed stays its label when it differs), from `baseRef` when given. */
-export function createWorktree(runtime: Pick<RuntimeProxy, 'vcs'>, rawName: string, baseRef?: string) {
+export function createWorktree(runtime: Pick<WorkspaceProxy, 'vcs'>, rawName: string, baseRef?: string) {
   const branch = toBranchName(rawName)
   if (!branch) throw new Error('Please enter a name')
   const label = rawName.trim() !== branch ? rawName.trim() : undefined
@@ -23,12 +23,12 @@ export function createWorktree(runtime: Pick<RuntimeProxy, 'vcs'>, rawName: stri
 }
 
 /** A new worktree on existing branch `branch` (local, or `origin/x`). */
-export function openBranchWorktree(runtime: Pick<RuntimeProxy, 'vcs'>, branch: string) {
+export function openBranchWorktree(runtime: Pick<WorkspaceProxy, 'vcs'>, branch: string) {
   return runtime.vcs.worktreeCreate({ branch, existing: true })
 }
 
 /** A new worktree checking out pull request `pr`, labelled with its number. */
-export function checkoutPullRequest(runtime: Pick<RuntimeProxy, 'vcs'>, pr: { number: number; headRefName: string }) {
+export function checkoutPullRequest(runtime: Pick<WorkspaceProxy, 'vcs'>, pr: { number: number; headRefName: string }) {
   return runtime.vcs.worktreeCreate({ branch: pr.headRefName, fromPr: pr.number, label: `#${pr.number} ${pr.headRefName}` })
 }
 
@@ -37,7 +37,7 @@ export function checkoutPullRequest(runtime: Pick<RuntimeProxy, 'vcs'>, pr: { nu
 export async function openPullRequest(
   pr: PullRequestItem,
   host: Pick<RepositoryHost, 'worktrees' | 'panels' | 'launchTypes' | 'launchInWorktree' | 'openReview'>,
-  runtime: Pick<RuntimeProxy, 'vcs'>,
+  runtime: Pick<WorkspaceProxy, 'vcs'>,
 ): Promise<boolean> {
   const context = await runtime.vcs.prContext({ repository: pr.repository, number: pr.number })
   if (!context) return false
@@ -69,7 +69,7 @@ export async function discardWorktree(wt: JoinedWorktree, deps: DiscardWorktreeD
 
 interface DiscardWorktreeDeps {
   host: Pick<RepositoryHost, 'root' | 'worktreeLosses'>
-  runtime: Pick<RuntimeProxy, 'vcs' | 'file'>
+  runtime: Pick<WorkspaceProxy, 'vcs' | 'file'>
   setError(message: string | null): void
   setBusy?(worktreeId: string | null): void
 }
@@ -159,7 +159,7 @@ export async function discardWorktrees(
 /** What the worktree flows report through: failures go to `setError` (null
  *  clears it); `setBusy` brackets a slow runtime call. */
 interface WorktreeFlowDeps {
-  runtime: Pick<RuntimeProxy, 'vcs'>
+  runtime: Pick<WorkspaceProxy, 'vcs'>
   setError(message: string | null): void
   setBusy?(worktreeId: string | null): void
 }
@@ -337,7 +337,7 @@ export async function removeOrphanWorktree(worktreeId: string, { host, runtime, 
  *  unmerged or in-use ones, which are kept. Resolves how many were kept, or
  *  null when the person cancelled. */
 export async function deleteMergedBranches(
-  runtime: Pick<RuntimeProxy, 'vcs'>,
+  runtime: Pick<WorkspaceProxy, 'vcs'>,
   root: string,
   current: string,
   branches: readonly string[],
@@ -366,7 +366,7 @@ export async function switchPanelsWorktree(deps: {
   panels: readonly { panelId: PanelId; switches: boolean }[]
   picked: string
   root: string
-  runtime: Pick<RuntimeProxy, 'session'>
+  runtime: Pick<WorkspaceProxy, 'session'>
   propose(change: DocChange): void
 }): Promise<void> {
   const { runtime } = deps

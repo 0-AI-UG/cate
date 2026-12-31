@@ -1,8 +1,8 @@
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { RuntimeProxy } from '@kernel/rpc/contract'
-import { notifyRuntimesChanged, setRuntimeResolver } from '@kernel/rpc/client'
+import type { WorkspaceProxy } from '@kernel/rpc/contract'
+import { notifyProxiesChanged, setWorkspaceResolver } from '@kernel/rpc/client'
 import { installScreenshotPort, type RecentScreenshot, type ScreenshotPort } from './screenshots'
 import { readFileRefDrag } from '@workspace/files/contract'
 import { ActionBar } from '../../../kernel/interaction'
@@ -213,7 +213,7 @@ it('opens screenshots from the shelf and the bar, navigates with the arrows and 
 it('drags a workspace screenshot as a FileRef, not a native drag, while its workspace is open', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const open = new Set(['ws-a'])
-  setRuntimeResolver((id) => (open.has(id) ? ({} as RuntimeProxy) : null))
+  setWorkspaceResolver((id) => (open.has(id) ? ({} as WorkspaceProxy) : null))
   const drag = vi.fn().mockResolvedValue(undefined)
   const ref = { workspaceId: 'ws-a', path: '/data/screenshots/1-shot-annotated.png' }
   const shot: RecentScreenshot = { id: 'annotated:1', filePath: ref.path, ref, annotated: true, dataUrl: 'data:image/png;base64,test' }
@@ -231,12 +231,12 @@ it('drags a workspace screenshot as a FileRef, not a native drag, while its work
     expect(drag).not.toHaveBeenCalled()
     expect(readFileRefDrag({ getData: (type) => data.get(type) ?? '' })).toEqual({ refs: [ref] })
     // Its workspace closes: the copy cannot be read any more.
-    act(() => { open.clear(); notifyRuntimesChanged() })
+    act(() => { open.clear(); notifyProxiesChanged() })
     expect(host.querySelector('button')).toBeNull()
   } finally {
     act(() => root.unmount())
     host.remove()
-    setRuntimeResolver(null)
+    setWorkspaceResolver(null)
     vi.unstubAllGlobals()
   }
 })

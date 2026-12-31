@@ -2,7 +2,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { installClientUi } from '@kernel/interaction'
-import { setRuntimeResolver } from '@kernel/rpc/client'
+import { setWorkspaceResolver } from '@kernel/rpc/client'
 import type { ChannelEvent } from '@kernel/rpc/contract'
 import { registerPanelDefinitions } from '@client/host'
 import { PANEL_DEFINITIONS } from '@panels/definitions'
@@ -25,7 +25,7 @@ beforeEach(() => {
   registerPanelDefinitions([...PANEL_DEFINITIONS])
   installClientUi({ showError } as never)
   const stream = fakeStream<ChannelEvent<AgentAvailability, AgentAvailability>>()
-  stops.push(setRuntimeResolver((id) => id === 'ws' ? { agents: { availability: () => stream.sub, start } } as never : null))
+  stops.push(setWorkspaceResolver((id) => id === 'ws' ? { agents: { availability: () => stream.sub, start } } as never : null))
   stops.push(openTestDocument('ws', canvasDocument([])))
   stops.push(registerWorkspaceViews())
   host = document.createElement('div')

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { mirrorChannel, subscribeRuntimes } from '@kernel/rpc/client'
+import { mirrorChannel, subscribeProxies } from '@kernel/rpc/client'
 import type { ChannelEvent, Subscription } from '@kernel/rpc/contract'
 
 export interface Followed {
@@ -21,7 +21,7 @@ export function useLive<A extends object, T>(api: A | null, follow: Follow<A, T>
   useEffect(() => {
     if (!api) return
     const followed = follow(api, (value) => setSaid({ api, value }))
-    const off = subscribeRuntimes(() => followed.reopen())
+    const off = subscribeProxies(() => followed.reopen())
     return () => { off(); followed.dispose() }
   }, [api, follow])
   return api !== null && said?.api === api ? said.value : null

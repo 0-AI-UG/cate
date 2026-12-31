@@ -1,8 +1,8 @@
 // The machines this client is connected to and the workspaces open on them.
-// The client core fills the kernel/rpc slot from it, so `runtimeFor` and
+// The client core fills the kernel/rpc slot from it, so `workspaceFor` and
 // `machineFor` work for everything above.
 
-import { notifyRuntimesChanged } from '@kernel/rpc/client'
+import { notifyProxiesChanged } from '@kernel/rpc/client'
 import type { AnyCapability } from '@kernel/rpc/contract'
 import { WorkspaceConnection } from './connection'
 import type { ClientIdentity } from './identity'
@@ -37,7 +37,7 @@ export class Connections {
     const machine = new MachineConnection({ ...this.opts, capabilities: this.opts.capabilities.machine, key: machineKey, target })
     this.machines.set(machineKey, machine)
     // What ended while it was refused or incompatible starts again.
-    machine.rpc.onReady(() => notifyRuntimesChanged())
+    machine.rpc.onReady(() => notifyProxiesChanged())
     this.changed()
     return machine
   }
@@ -116,7 +116,7 @@ export class Connections {
   private changed(): void {
     this.snapshot = [...this.workspaces.values()]
     this.machineSnapshot = [...this.machines.values()]
-    notifyRuntimesChanged()
+    notifyProxiesChanged()
     for (const listener of [...this.listeners]) {
       try { listener() } catch { /* isolate listeners */ }
     }

@@ -1,6 +1,6 @@
 // The view's side of a file buffer (`acquireBufferText`), as React hooks.
 
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useState } from 'react'
 import type * as Y from 'yjs'
 import { acquireBufferText, type SharedBufferText } from '@workspace/files/client'
 
@@ -34,7 +34,8 @@ export function useBufferText(workspaceId: string, filePath: string | null): { t
 /** Follows a Y.Text's content (markdown preview, merge view). */
 export function useTextContent(text: Y.Text | null): string {
   const [content, setContent] = useState(() => text?.toString() ?? '')
-  useEffect(() => {
+  // Before the paint that takes the spinner away, which would show it empty.
+  useLayoutEffect(() => {
     if (!text) {
       setContent('')
       return

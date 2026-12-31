@@ -2,7 +2,7 @@
 // model (the panel id is in the URI), so two panels of one file on this
 // client never bind the same model twice; both bind the same Y.Text.
 
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import type * as Y from 'yjs'
 import { MonacoBinding } from 'y-monaco'
 import { getActiveTheme, subscribeTheme } from '../../kernel/interaction'
@@ -19,22 +19,15 @@ export interface CodeEditorProps {
   onEditor?: (editor: monaco.editor.IStandaloneCodeEditor | null) => void
 }
 
-export function revealLine(editor: monaco.editor.IStandaloneCodeEditor, line: number, column?: number | null): void {
-  try {
-    editor.revealLineInCenter(line)
-    editor.setPosition({ lineNumber: line, column: column ?? 1 })
-    editor.focus()
-  } catch { /* a line beyond the end */ }
-}
-
-export function CodeEditor({ panelId, filePath, text, font, hidden, onEditor }: CodeEditorProps) {
+export default function CodeEditor({ panelId, filePath, text, font, hidden, onEditor }: CodeEditorProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null)
   const appliedFont = useRef({ fontFamily: font.fontFamily, fontSize: font.fontSize })
   const onEditorRef = useRef(onEditor)
   onEditorRef.current = onEditor
 
-  useEffect(() => {
+  // Layout effects: the paint that takes the spinner away has the text.
+  useLayoutEffect(() => {
     if (!containerRef.current) return
     applyMonacoTheme(getActiveTheme())
     const editor = monaco.editor.create(containerRef.current, {
@@ -81,7 +74,7 @@ export function CodeEditor({ panelId, filePath, text, font, hidden, onEditor }: 
     monaco.editor.remeasureFonts()
   }, [font.fontSize, font.fontFamily])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const editor = editorRef.current
     if (!editor || !text) return
     const uri = monaco.Uri.file(filePath).with({ query: `panel=${panelId}` })
@@ -89,6 +82,7 @@ export function CodeEditor({ panelId, filePath, text, font, hidden, onEditor }: 
     const model = monaco.editor.createModel('', detectLanguage(filePath), uri)
     const binding = new MonacoBinding(text, model, new Set([editor]))
     editor.setModel(model)
+    editor.render(true)
     onEditorRef.current?.(editor)
     return () => {
       onEditorRef.current?.(null)

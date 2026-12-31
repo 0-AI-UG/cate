@@ -73,8 +73,6 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('terminal panel switch
         // The fixture's CLI config approves the hook files Cate wrote.
         const { args } = await configureHookCli(agentId, directory, root, env, provider, null, [tree.path])
         Object.assign(process.env, env)
-        // Only opening the panel installs them where the agent needs them.
-        for (const cwd of [root, tree.path]) for (const file of AGENT_HOOK_SPECS[agentId].projectFiles ?? []) await rm(path.join(cwd, file.relPath))
         await shell(PANEL, opened === 'worktree' ? tree.id : undefined)
 
         const cate = async (...command: string[]) => {

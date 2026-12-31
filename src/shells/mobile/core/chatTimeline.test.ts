@@ -14,7 +14,7 @@ function chat(status: AgentStatus | null, messages: AgentConversationMessage[], 
 }
 
 describe('chat timeline', () => {
-  it('only reads text for rendered messages while retaining older step anchors', () => {
+  it('only reads text for rendered messages while keeping older steps in their place', () => {
     const timeline = createChatTimeline()
     const olderText = vi.fn(() => 'Earlier prompt')
     const older: AgentConversationMessage = { role: 'user', createdAt: at(1), get text() { return olderText() } }
@@ -25,7 +25,7 @@ describe('chat timeline', () => {
 
     const delayed = [older, reply('Read late', 2), reply('Earlier answer', 4), user('Next', 5)]
     const paged = timeline.update(chat('waitingForInput', delayed, { steps }))
-    expect(paged.items.map((item) => item.id)).toEqual(['m0', 's1', 'm1', 'm2', 'm3'])
+    expect(paged.items.map((item) => item.id)).toEqual(['m0', 'm1', 's2', 'm2', 'm3'])
     expect(olderText).toHaveBeenCalledOnce()
   })
 
@@ -231,15 +231,36 @@ describe('chat timeline', () => {
       .toEqual({ kind: 'tool', text: 'Bash · Do two (+1)', since: at(3) })
   })
 
-  it('leaves steps on screen where they are when a message dated before them is read late', () => {
+  it('shows an agent it started between the steps before and after it', () => {
+    const subagent = (id: string, second: number) => ({ id, title: id, startedAt: at(second), finished: false })
+    const items = createChatTimeline().update(chat('running', [user('go', 1)], { steps: [step('Read', 2), step('Bash', 5)], subagents: [subagent('two', 6), subagent('one', 3)] })).items
+    expect(items.map((item) => item.id)).toEqual(['m0', 's1', 'a1', 's1.1', 'a1.1'])
+    expect(items.slice(1)).toMatchObject([{ steps: [{ tool: 'Read' }] }, { subagents: [{ id: 'one' }] }, { steps: [{ tool: 'Bash' }] }, { subagents: [{ id: 'two' }] }])
+  })
+
+  it('shows no tools that are the agent\'s own business, neither as steps nor as what it does now', () => {
+    const steps = [step('ToolSearch', 2), step('Bash', 3), step('mcp__mail__list', 4), { ...step('mcp__draw__make', 5), file: '/tmp/a.png' }]
+    const items = createChatTimeline().update(chat('waitingForInput', [user('go', 1), reply('Done.', 9)], { steps })).items
+    expect(items).toMatchObject([{ kind: 'prompt' }, { kind: 'steps', steps: [{ tool: 'Bash' }, { tool: 'mcp__draw__make' }] }, { kind: 'reply' }])
+    expect(createChatTimeline().update(chat('waitingForInput', [user('go', 1), reply('Done.', 9)], { steps: [step('ToolSearch', 2)] })).items.map(({ kind }) => kind)).toEqual(['prompt', 'reply'])
+    const running = (tool: string, second: number, subject = 'x'): AgentStep => ({ id: `${second}`, tool, subject, state: 'running', at: at(second) })
+    const now = (tool: string, steps: AgentStep[]) => createChatTimeline().update(chat('running', [user('go', 1)], { steps, activity: { kind: 'tool', tool, subject: 'x' } })).now
+    expect(now('ToolSearch', [running('ToolSearch', 2)])).toEqual({ kind: 'thinking', text: 'Thinking' })
+    expect(now('ToolSearch', [running('Bash', 2, 'make'), running('ToolSearch', 3)])).toMatchObject({ kind: 'tool', text: 'Bash · make' })
+    expect(now('Agent', [running('Agent', 2)])).toMatchObject({ kind: 'tool', text: 'Agent · x' })
+  })
+
+  it('puts a message read late before the steps that came after it, as a chat opened anew does', () => {
     const timeline = createChatTimeline()
     const steps = [step('Read', 2), step('Bash', 4)]
     timeline.update(chat('running', [user('go', 1)], { steps }))
     // Written at 3, between the steps, read only now.
-    const late = timeline.update(chat('running', [user('go', 1), reply('Looking.', 3)], { steps: [...steps, step('Edit', 5)] }))
+    const read = chat('running', [user('go', 1), reply('Looking.', 3)], { steps: [...steps, step('Edit', 5)] })
+    const late = timeline.update(read)
     expect(late.items.map((item) => item.id)).toEqual(['m0', 's1', 'm1', 's2'])
-    expect(late.items[1]).toMatchObject({ steps })
-    expect(late.items[3]).toMatchObject({ steps: [step('Edit', 5)] })
+    expect(late.items[1]).toMatchObject({ steps: [step('Read', 2)] })
+    expect(late.items[3]).toMatchObject({ steps: [step('Bash', 4), step('Edit', 5)] })
+    expect(createChatTimeline().update(read).items).toEqual(late.items)
   })
 
   it('shows a ghost where steps ran before the runtime kept them', () => {

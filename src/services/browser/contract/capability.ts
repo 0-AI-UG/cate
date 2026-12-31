@@ -55,7 +55,7 @@ export const browserDataCapability = defineCapability('browserData', {
 })
 
 declare module '@kernel/rpc/contract' {
-  interface CapabilityRegistry {
+  interface WorkspaceCapabilityRegistry {
     browserData: typeof browserDataCapability
   }
 }

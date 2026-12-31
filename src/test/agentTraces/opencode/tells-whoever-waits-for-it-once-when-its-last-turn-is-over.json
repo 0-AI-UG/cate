@@ -1,0 +1,28 @@
+{
+  "agentId": "opencode",
+  "cli": "1.19.6",
+  "story": "tells whoever waits for it once, when its last turn is over",
+  "entries": [
+    {"hook":{"type":"session.created","sessionID":"ses_d36f548f8ffefoG5T8IZtImTib","status":null,"directory":"/work/repo","permission":null,"metadata":null,"always":null,"questions":null,"requestID":null,"callID":null,"reply":null,"error":null}},
+    {"hook":{"type":"session.status","sessionID":"ses_d36f548f8ffefoG5T8IZtImTib","status":{"type":"busy"},"directory":null,"permission":null,"metadata":null,"always":null,"questions":null,"requestID":null,"callID":null,"reply":null,"error":null}},
+    {"messages":[{"role":"user","text":"CATE_STATE: go.","createdAt":"2026-12-30T22:20:52.367Z"}]},
+    {"hook":{"type":"session.status","sessionID":"ses_d36f548f8ffefoG5T8IZtImTib","status":{"type":"busy"},"directory":null,"permission":null,"metadata":null,"always":null,"questions":null,"requestID":null,"callID":null,"reply":null,"error":null}},
+    {"hook":{"type":"message.part.updated","sessionID":"ses_d36f548f8ffefoG5T8IZtImTib","status":null,"directory":null,"permission":null,"metadata":null,"always":null,"questions":null,"requestID":null,"callID":null,"reply":null,"error":null,"part":{"type":"tool","tool":"bash","callID":"call_CATE_STATE","state":{"status":"running","input":{"command":"sleep 4","description":"Work"},"time":{"start":1798669253467}},"id":"prt_2c90abb5900195qhqyAAtpxg8R","sessionID":"ses_d36f548f8ffefoG5T8IZtImTib","messageID":"msg_2c90ab715001bpjUOR5S8HI4mR"}}},
+    {"shows":{"chat":{"status":"running","canReceivePrompt":false,"now":{"kind":"tool"}},"phase":"running"}},
+    {"sent":"CATE_C1 after"},
+    {"hook":{"type":"message.part.updated","sessionID":"ses_d36f548f8ffefoG5T8IZtImTib","status":null,"directory":null,"permission":null,"metadata":null,"always":null,"questions":null,"requestID":null,"callID":null,"reply":null,"error":null,"part":{"type":"tool","tool":"bash","callID":"call_CATE_STATE","state":{"status":"completed","input":{"command":"sleep 4","description":"Work"},"output":"(no output)","metadata":{"output":"(no output)","exit":0,"truncated":false},"title":"sleep 4","time":{"start":1798669253467,"end":1798669257521}},"id":"prt_2c90abb5900195qhqyAAtpxg8R","sessionID":"ses_d36f548f8ffefoG5T8IZtImTib","messageID":"msg_2c90ab715001bpjUOR5S8HI4mR"}}},
+    {"hook":{"type":"session.status","sessionID":"ses_d36f548f8ffefoG5T8IZtImTib","status":{"type":"busy"},"directory":null,"permission":null,"metadata":null,"always":null,"questions":null,"requestID":null,"callID":null,"reply":null,"error":null}},
+    {"hook":{"type":"session.status","sessionID":"ses_d36f548f8ffefoG5T8IZtImTib","status":{"type":"busy"},"directory":null,"permission":null,"metadata":null,"always":null,"questions":null,"requestID":null,"callID":null,"reply":null,"error":null}},
+    {"hook":{"type":"session.status","sessionID":"ses_d36f548f8ffefoG5T8IZtImTib","status":{"type":"busy"},"directory":null,"permission":null,"metadata":null,"always":null,"questions":null,"requestID":null,"callID":null,"reply":null,"error":null}},
+    {"hook":{"type":"session.status","sessionID":"ses_d36f548f8ffefoG5T8IZtImTib","status":{"type":"idle"},"directory":null,"permission":null,"metadata":null,"always":null,"questions":null,"requestID":null,"callID":null,"reply":null,"error":null}},
+    {"did":"prompt:CATE_C1 after"},
+    {"messages":[{"role":"user","text":"CATE_STATE: go.","createdAt":"2026-12-30T22:20:52.367Z"},{"role":"assistant","text":"answered CATE_STATE","createdAt":"2026-12-30T22:20:57.572Z"}]},
+    {"hook":{"type":"session.status","sessionID":"ses_d36f548f8ffefoG5T8IZtImTib","status":{"type":"busy"},"directory":null,"permission":null,"metadata":null,"always":null,"questions":null,"requestID":null,"callID":null,"reply":null,"error":null}},
+    {"messages":[{"role":"user","text":"CATE_STATE: go.","createdAt":"2026-12-30T22:20:52.367Z"},{"role":"assistant","text":"answered CATE_STATE","createdAt":"2026-12-30T22:20:57.572Z"},{"role":"user","text":"CATE_C1 after","createdAt":"2026-12-30T22:20:57.673Z"}]},
+    {"hook":{"type":"session.status","sessionID":"ses_d36f548f8ffefoG5T8IZtImTib","status":{"type":"busy"},"directory":null,"permission":null,"metadata":null,"always":null,"questions":null,"requestID":null,"callID":null,"reply":null,"error":null}},
+    {"hook":{"type":"session.status","sessionID":"ses_d36f548f8ffefoG5T8IZtImTib","status":{"type":"busy"},"directory":null,"permission":null,"metadata":null,"always":null,"questions":null,"requestID":null,"callID":null,"reply":null,"error":null}},
+    {"hook":{"type":"session.status","sessionID":"ses_d36f548f8ffefoG5T8IZtImTib","status":{"type":"idle"},"directory":null,"permission":null,"metadata":null,"always":null,"questions":null,"requestID":null,"callID":null,"reply":null,"error":null}},
+    {"messages":[{"role":"user","text":"CATE_STATE: go.","createdAt":"2026-12-30T22:20:52.367Z"},{"role":"assistant","text":"answered CATE_STATE","createdAt":"2026-12-30T22:20:57.572Z"},{"role":"user","text":"CATE_C1 after","createdAt":"2026-12-30T22:20:57.673Z"},{"role":"assistant","text":"answered CATE_C1","createdAt":"2026-12-30T22:20:57.675Z"}]},
+    {"shows":{"chat":{"status":"waitingForInput","turn":null,"ask":null,"canReceivePrompt":true,"queued":[],"failed":[],"now":null},"phase":"attention"}}
+  ]
+}

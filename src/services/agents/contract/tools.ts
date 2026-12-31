@@ -23,6 +23,16 @@ export function toolName(name: string): string {
   return Object.hasOwn(SHARED_TOOLS, key) ? SHARED_TOOLS[key] : own || 'Tool'
 }
 
+/** What a chat shows of an agent's work, by `toolName`. Any other tool is the
+ *  agent's own business (looking up tools, messages between agents, its to-do
+ *  list) or shows otherwise (an agent it started has a row of its own). */
+const SHOWN_TOOLS: ReadonlySet<string> = new Set(['Bash', 'Read', 'Write', 'Edit', 'Search', 'Web', 'Question'])
+
+/** Whether a chat shows a step: also one of any tool that changed a file or
+ *  made one to look at. */
+export const stepShown = ({ tool, edits, file }: { tool: string; edits?: readonly unknown[]; file?: string }): boolean =>
+  SHOWN_TOOLS.has(tool) || !!edits?.length || file !== undefined
+
 const COMMAND_FIELDS = ['command', 'cmd'] as const
 /** Input fields that say what a tool call works on, in the spellings the CLIs
  *  use; the first one present is its subject. */
@@ -85,6 +95,8 @@ export function toolOutput(output: string | undefined): string | undefined {
 export function toolRequest(name: string | null, input: unknown): string | undefined {
   const command = fieldOf(input, COMMAND_FIELDS)?.trim()
   const patched = command ? [...command.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm)].map((file) => file[1].trim()) : []
+  const { changes } = (input ?? {}) as { changes?: unknown }
+  if (Array.isArray(changes)) patched.push(...changes.flatMap((change: { path?: unknown } | null) => typeof change?.path === 'string' ? [change.path] : []))
   if (patched.length) return `Edit ${patched.join(', ')}`
   if (command) return command
   return name?.trim() ? [toolName(name), toolSubject(input)].filter(Boolean).join(' ') : undefined

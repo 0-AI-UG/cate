@@ -77,8 +77,10 @@ function agentsOfCall(callId: string, startedAt: string, input: Record<string, u
   const asked = chain.length ? chain : list(input.tasks).length ? list(input.tasks) : [input]
   const done = result ? list(object(result.details)?.results) : []
   const running = result ? [] : list(object(progress)?.results)
+  // One cut off says nothing of its agents.
+  const cutOff = result !== null && !done.length && /aborted/i.test(textOf(result.content))
   const known = result ? done : running
-  const count = result ? done.length : chain.length ? Math.max(1, running.length) : asked.length
+  const count = result && !cutOff ? done.length : chain.length ? Math.max(1, running.length) : asked.length
   return Array.from({ length: count }, (_, index): PiSubagent | null => {
     const run = known[index]
     const agent = run?.agent ?? asked[index]?.agent

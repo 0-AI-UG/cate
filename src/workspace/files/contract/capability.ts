@@ -85,7 +85,7 @@ export const searchCapability = defineCapability('search', {
 })
 
 declare module '@kernel/rpc/contract' {
-  interface CapabilityRegistry {
+  interface WorkspaceCapabilityRegistry {
     file: typeof fileCapability
     search: typeof searchCapability
   }

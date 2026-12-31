@@ -1,0 +1,26 @@
+{
+  "agentId": "codex",
+  "cli": "codex-cli 0.180.0",
+  "story": "tells whoever waits for it once, when its last turn is over",
+  "entries": [
+    {"declared":"idle"},
+    {"hook":{"hook_event_name":"SessionStart","session_id":"01a2c909-f78a-76c2-a8dc-93ed90da4b63","transcript_path":"/work/codex/sessions/2026/12/30/rollout-2026-12-30T23-20-03-01a2c909-f78a-76c2-a8dc-93ed90da4b63.jsonl","cwd":"/work/repo"}},
+    {"declared":"working"},
+    {"hook":{"hook_event_name":"TurnStart","session_id":"01a2c909-f78a-76c2-a8dc-93ed90da4b63","transcript_path":"/work/codex/sessions/2026/12/30/rollout-2026-12-30T23-20-03-01a2c909-f78a-76c2-a8dc-93ed90da4b63.jsonl","cwd":"/work/repo","turn_id":"01a2c909-f7ec-7461-a7f8-e7eb84534dc9"}},
+    {"hook":{"hook_event_name":"PreToolUse","session_id":"01a2c909-f78a-76c2-a8dc-93ed90da4b63","transcript_path":"/work/codex/sessions/2026/12/30/rollout-2026-12-30T23-20-03-01a2c909-f78a-76c2-a8dc-93ed90da4b63.jsonl","cwd":"/work/repo","turn_id":"01a2c909-f7ec-7461-a7f8-e7eb84534dc9","tool_use_id":"call_CATE_STATE","tool_name":"Bash","tool_input":{"command":"sleep 4"},"started_at_ms":1798669203694}},
+    {"messages":[{"role":"user","text":"CATE_STATE: go.","createdAt":"2026-12-30T22:20:03.494Z"}]},
+    {"shows":{"chat":{"status":"running","canReceivePrompt":false,"now":{"kind":"tool"}},"phase":"running"}},
+    {"sent":"CATE_C1 after"},
+    {"hook":{"hook_event_name":"PostToolUse","session_id":"01a2c909-f78a-76c2-a8dc-93ed90da4b63","transcript_path":"/work/codex/sessions/2026/12/30/rollout-2026-12-30T23-20-03-01a2c909-f78a-76c2-a8dc-93ed90da4b63.jsonl","cwd":"/work/repo","turn_id":"01a2c909-f7ec-7461-a7f8-e7eb84534dc9","tool_use_id":"call_CATE_STATE","tool_name":"Bash","tool_input":{"command":"sleep 4"},"tool_response":{"output":""}}},
+    {"hook":{"hook_event_name":"TurnEnd","session_id":"01a2c909-f78a-76c2-a8dc-93ed90da4b63","transcript_path":"/work/codex/sessions/2026/12/30/rollout-2026-12-30T23-20-03-01a2c909-f78a-76c2-a8dc-93ed90da4b63.jsonl","cwd":"/work/repo","turn_id":"01a2c909-f7ec-7461-a7f8-e7eb84534dc9"}},
+    {"did":"prompt:CATE_C1 after"},
+    {"messages":[{"role":"user","text":"CATE_STATE: go.","createdAt":"2026-12-30T22:20:03.494Z"},{"role":"assistant","text":"answered CATE_STATE","createdAt":"2026-12-30T22:20:07.605Z"}]},
+    {"declared":"done"},
+    {"hook":{"hook_event_name":"TurnStart","session_id":"01a2c909-f78a-76c2-a8dc-93ed90da4b63","transcript_path":"/work/codex/sessions/2026/12/30/rollout-2026-12-30T23-20-03-01a2c909-f78a-76c2-a8dc-93ed90da4b63.jsonl","cwd":"/work/repo","turn_id":"01a2c90a-083e-7db1-9234-8b9c574bfa72"}},
+    {"declared":"working"},
+    {"hook":{"hook_event_name":"TurnEnd","session_id":"01a2c909-f78a-76c2-a8dc-93ed90da4b63","transcript_path":"/work/codex/sessions/2026/12/30/rollout-2026-12-30T23-20-03-01a2c909-f78a-76c2-a8dc-93ed90da4b63.jsonl","cwd":"/work/repo","turn_id":"01a2c90a-083e-7db1-9234-8b9c574bfa72"}},
+    {"messages":[{"role":"user","text":"CATE_STATE: go.","createdAt":"2026-12-30T22:20:03.494Z"},{"role":"assistant","text":"answered CATE_STATE","createdAt":"2026-12-30T22:20:07.605Z"},{"role":"user","text":"CATE_C1 after","createdAt":"2026-12-30T22:20:07.621Z"},{"role":"assistant","text":"answered CATE_C1","createdAt":"2026-12-30T22:20:07.627Z"}]},
+    {"declared":"done"},
+    {"shows":{"chat":{"status":"waitingForInput","turn":null,"ask":null,"canReceivePrompt":true,"queued":[],"failed":[],"now":null},"phase":"attention"}}
+  ]
+}

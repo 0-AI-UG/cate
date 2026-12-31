@@ -24,7 +24,7 @@ vi.mock('@client/document', () => ({
 }))
 vi.mock('@kernel/rpc/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@kernel/rpc/client')>()),
-  runtimeFor: () => ({ session: { op: h.op }, workspace: { info: async () => ({ root: '/root' }) } }),
+  workspaceFor: () => ({ session: { op: h.op }, workspace: { info: async () => ({ root: '/root' }) } }),
 }))
 
 import { registerPanelDefinitions } from '@client/host'

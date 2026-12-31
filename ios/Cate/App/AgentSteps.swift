@@ -1,96 +1,23 @@
-// The steps of an agent's turn (the tool calls its hooks reported). What still
-// runs always shows, with what it does and for how long; what ended folds into
-// one compact row: how many, which tools. A step opens to the whole command
-// and the end of what came of it. A ghost stands where steps ran before the
-// runtime kept them: something happened there, not what.
+// The steps of an agent's turn (the tool calls its hooks reported), each a row
+// of its own: what it does or did, for how long, and the file it made or
+// looked at. A step opens to the whole command and the end of what came of
+// it, an edit to the lines it changed. A ghost stands where steps ran before
+// the runtime kept them: something happened there, not what.
 
 import SwiftUI
 
-struct AgentStepsRow: View {
-    let item: AgentConversation.Item
-
-    /// The files the steps made or looked at, each once, the latest ones.
-    private var files: [String] {
-        var seen = Set<String>()
-        return Array(item.steps.compactMap(\.file).filter { seen.insert($0).inserted }.suffix(6))
-    }
+struct AgentStepRow: View {
+    let step: AgentStep
 
     var body: some View {
-        if item.ghost {
-            GhostSteps()
-        } else {
-            VStack(alignment: .leading, spacing: 8) {
-                StepList(steps: item.steps)
-                // What it looked at or made, without opening the steps.
-                ChatFiles(ids: files, imageSide: 88)
-            }
+        VStack(alignment: .leading, spacing: 8) {
+            StepLine(step: step)
+            ChatFiles(ids: step.file.map { [$0] } ?? [], imageSide: 88)
         }
     }
 }
 
-private struct StepList: View {
-    let steps: [AgentStep]
-    @Environment(\.resizeChatRow) private var resizeRow
-    @State private var open = false
-
-    var body: some View {
-        let failed = steps.count { $0.state == "failed" }
-        VStack(alignment: .leading, spacing: 6) {
-            // One alone needs no count.
-            if steps.count > 1 {
-                Button {
-                    resizeRow { open.toggle() }
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "wrench.and.screwdriver")
-                            .font(.footnote)
-                            .foregroundStyle(.theme(\.textMuted))
-                            .frame(width: 16)
-                        Text("\(steps.count) steps")
-                            .foregroundStyle(.theme(\.textSecondary))
-                            .contentTransition(.numericText(value: Double(steps.count)))
-                            .animation(.snappy, value: steps.count)
-                        Text(failed > 0 ? "\(failed) failed · \(tools)" : tools)
-                            .foregroundStyle(.theme(\.textMuted))
-                            .lineLimit(1)
-                            .contentTransition(.opacity)
-                            .animation(.easeInOut(duration: 0.2), value: tools)
-                        Spacer(minLength: 0)
-                        Image(systemName: "chevron.right")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.theme(\.textMuted))
-                            .rotationEffect(.degrees(open ? 90 : 0))
-                    }
-                    .font(.subheadline)
-                    .padding(.vertical, 4)
-                    .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .accessibilityHint(open ? "Hides the steps" : "Shows the steps")
-            }
-            // Folded, what runs and what came last still show.
-            ForEach(open || steps.count == 1 ? steps : steps.filter { $0.running || $0 == steps.last }, id: \.key) { step in
-                StepLine(step: step)
-            }
-        }
-    }
-
-    /// Which tools ran, most used first: "Bash ×5 · Read ×3".
-    private var tools: String {
-        var counts: [String: Int] = [:]
-        var order: [String] = []
-        for step in steps {
-            if counts[step.tool] == nil { order.append(step.tool) }
-            counts[step.tool, default: 0] += 1
-        }
-        return order
-            .sorted { counts[$0]! > counts[$1]! }
-            .map { counts[$0]! > 1 ? "\($0) ×\(counts[$0]!)" : $0 }
-            .joined(separator: " · ")
-    }
-}
-
-private extension AgentStep {
+extension AgentStep {
     /// A CLI may use a call's id again.
     var key: String { "\(id ?? "")\0\(at)" }
 }
@@ -101,7 +28,7 @@ private struct StepLine: View {
     @State private var open = false
 
     /// What opening it adds.
-    private var more: Bool { step.detail != nil || step.output != nil || (step.subject?.count ?? 0) > 60 }
+    private var more: Bool { step.detail != nil || step.output != nil || step.edits?.contains { !$0.diff.isEmpty } == true || (step.subject?.count ?? 0) > 60 }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -115,6 +42,9 @@ private struct StepLine: View {
                             Text(step.description ?? step.tool)
                                 .foregroundStyle(.theme(\.textPrimary))
                                 .lineLimit(open ? nil : 1)
+                            if let edits = step.edits {
+                                EditCounts(additions: edits.reduce(0) { $0 + $1.additions }, deletions: edits.reduce(0) { $0 + $1.deletions })
+                            }
                             Spacer(minLength: 4)
                             StepTime(step: step)
                         }
@@ -135,11 +65,14 @@ private struct StepLine: View {
             .allowsHitTesting(more)
             .accessibilityElement(children: .combine)
             .accessibilityValue(step.state ?? "")
-            .accessibilityHint(more ? (open ? "Hides the details" : "Shows the command and its output") : "")
+            .accessibilityHint(more ? (open ? "Hides the details" : step.edits != nil ? "Shows the changed lines" : "Shows the command and its output") : "")
             if open {
                 VStack(alignment: .leading, spacing: 8) {
                     if let detail = step.detail { block(detail) }
                     if let output = step.output { block(output) }
+                    ForEach(step.edits ?? [], id: \.self) { edit in
+                        if !edit.diff.isEmpty { EditLines(edit: edit, named: step.edits!.count > 1) }
+                    }
                 }
                 .padding(.leading, 24)
             }
@@ -169,6 +102,66 @@ private struct StepLine: View {
         if name == "question" { return "questionmark.bubble" }
         if name.contains("task") || name.contains("agent") { return "person.2" }
         return "wrench.and.screwdriver"
+    }
+}
+
+private struct EditCounts: View {
+    let additions: Int
+    let deletions: Int
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if additions > 0 { Text("+\(additions)").foregroundStyle(.green) }
+            if deletions > 0 { Text("−\(deletions)").foregroundStyle(.red) }
+        }
+        .font(.caption.monospacedDigit())
+        .fixedSize()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(additions) lines added, \(deletions) lines removed")
+    }
+}
+
+/// The lines an edit changed in one file; long ones scroll sideways.
+private struct EditLines: View {
+    let edit: FileEdit
+    let named: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if named {
+                HStack(spacing: 6) {
+                    Text(edit.path).lineLimit(1).truncationMode(.head)
+                    EditCounts(additions: edit.additions, deletions: edit.deletions)
+                }
+                .font(.caption.monospaced())
+                .foregroundStyle(.theme(\.textSecondary))
+                .padding([.horizontal, .top], 10)
+            }
+            ScrollView(.horizontal) {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(edit.diff.split(separator: "\n", omittingEmptySubsequences: false).enumerated()), id: \.offset) { _, line in
+                        Text(line.isEmpty ? " " : String(line))
+                            .foregroundStyle(line.hasPrefix("@@") ? .theme(\.textMuted) : .theme(\.textPrimary))
+                            .padding(.horizontal, 10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(line.hasPrefix("+") ? Color.green.opacity(0.16) : line.hasPrefix("-") ? Color.red.opacity(0.16) : .clear)
+                    }
+                    if edit.cut == true {
+                        Text("…").foregroundStyle(.theme(\.textMuted)).padding(.horizontal, 10)
+                            .accessibilityLabel("More lines changed")
+                    }
+                }
+                .font(.caption.monospaced())
+                .textSelection(.enabled)
+                .fixedSize(horizontal: true, vertical: false)
+            }
+            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            .padding(.vertical, 8)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.theme(\.surface), in: .rect(cornerRadius: 10))
+        .clipShape(.rect(cornerRadius: 10))
+        .accessibilityIdentifier("edit-lines")
     }
 }
 
@@ -226,7 +219,7 @@ struct ElapsedText: View {
 }
 
 /// Steps ran here, before this runtime started keeping them.
-private struct GhostSteps: View {
+struct GhostSteps: View {
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "wrench.and.screwdriver")

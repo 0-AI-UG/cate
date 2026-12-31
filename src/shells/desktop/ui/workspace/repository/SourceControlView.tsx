@@ -5,7 +5,7 @@
 import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { GitBranch, Plus, Minus, ArrowUp, ArrowDown, Download, Trash, Archive, X, Check, GitCompareArrows as GitDiff } from 'lucide-react'
 import { RotateCw as ArrowClockwise, ChevronDown as CaretDown, ChevronRight as CaretRight, SquareArrowOutUpRight as BoxArrowUp, History as ClockCounterClockwise } from 'lucide-react'
-import { useRuntime } from '../../kernel/rpc'
+import { useWorkspace } from '../../kernel/rpc'
 import { Button, LoadingState, SearchField, Tooltip, IconButton, TextInput } from '../../kernel/interaction'
 import { errorMessage } from '@kernel/interaction'
 import { pathDisplayName } from '@workspace/files/contract'
@@ -113,7 +113,7 @@ const BranchPicker: React.FC<{
   onSwitch: () => void
   onReview: (branch: string) => void
 }> = ({ workspaceId, repositoryRoot, checkoutRoot, currentBranch, onSwitch, onReview }) => {
-  const runtime = useRuntime(workspaceId)
+  const runtime = useWorkspace(workspaceId)
   const [isOpen, setIsOpen] = useState(true)
   const [branches, setBranches] = useState<GitBranchInfo[] | null>(null)
   const [filter, setFilter] = useState('')
@@ -337,7 +337,7 @@ export interface SourceControlViewProps {
 export const SourceControlView: React.FC<SourceControlViewProps> = ({ rootPath, onOpenFile }) => {
   const host = useRepositoryUi()
   const selectedWorkspaceId = host.workspaceId
-  const runtime = useRuntime(selectedWorkspaceId)
+  const runtime = useWorkspace(selectedWorkspaceId)
   const [comparison, setComparison] = useState<ReviewRequest | null>(null)
   const [section, setSection] = useState<'changes' | 'branches' | 'history' | 'worktrees'>('changes')
   const repositorySnapshot = useGitStatus(selectedWorkspaceId, rootPath)

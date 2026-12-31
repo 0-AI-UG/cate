@@ -2,10 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { ChevronDown, Download, LogIn } from 'lucide-react'
 import { clientUi } from '@kernel/interaction'
 import { agentHooksOn, type AgentCliInfo, type AgentId, type AgentSetupOperation } from '@services/agents/contract'
-import { useRuntime } from '../../kernel/rpc'
+import { useMachine, useWorkspace } from '../../kernel/rpc'
 import { LoadingState, SearchableBlock, Spinner, Tooltip, Button } from '../../kernel/interaction'
 import { useAgentClis } from './useAgentClis'
-import { useAgentAvailability } from './useAgentAvailability'
 import { AgentMark } from './AgentMark'
 import { AgentHookControl, AgentSetupRow, useAgentHookSettings } from './AgentHooksSettings'
 
@@ -17,23 +16,24 @@ function authenticationLabel(auth: AgentCliInfo['authentication']): string {
 }
 
 /** The agent CLIs of a computer. Installing and signing in run in a terminal,
- *  so they need a workspace open on it, which also says whether Cate's hooks
- *  run in its folder; only safe identity and progress reach here. */
+ *  so starting one needs a workspace open on it, which also says whether Cate's
+ *  hooks run in its folder. What runs shows and can be cancelled whichever
+ *  workspace it runs in; only safe identity and progress reach here. */
 export function AgentSetupSettings({ machine, workspaceId, onOpenSetupTerminal }: {
   machine: string
   /** A workspace open on the computer, if any. */
   workspaceId: string | null
   /** The app reveals the native setup terminal and dismisses its settings overlay. */
-  onOpenSetupTerminal?(panelId: string): Promise<boolean>
+  onOpenSetupTerminal?(operation: { workspaceId: string; panelId: string }): Promise<boolean>
 }) {
-  const runtime = useRuntime(workspaceId)
-  const hooks = useAgentHookSettings(machine, workspaceId)
+  const api = useMachine(machine)
+  const runtime = useWorkspace(workspaceId)
+  const hooks = useAgentHookSettings(machine)
   const [expanded, setExpanded] = useState<AgentId | null>(null)
-  const availability = useAgentAvailability(workspaceId)
   const clis = useAgentClis(machine)
   const [errors, setErrors] = useState<Partial<Record<AgentId, string>>>({})
   const operations: Partial<Record<AgentId, AgentSetupOperation>> = {}
-  for (const operation of availability?.snapshot?.operations ?? []) {
+  for (const operation of clis?.operations ?? []) {
     const previous = operations[operation.agentId]
     if (!previous || previous.startedAt < operation.startedAt) operations[operation.agentId] = operation
   }
@@ -66,7 +66,7 @@ export function AgentSetupSettings({ machine, workspaceId, onOpenSetupTerminal }
   })
 
   return (
-    <SearchableBlock keywords="agents cate integration hooks activity setup install download login account claude codex opencode pi approvals permissions">
+    <SearchableBlock keywords="agents cate integration hooks activity setup install download login account claude codex opencode pi">
       {!clis?.agents && !clis?.error && <LoadingState label="Loading agents" size={14} className="justify-start py-3 text-xs" />}
       {clis?.error && <p role="alert" className="py-2 text-xs text-muted">{clis.error}</p>}
       {hooks.error && <p role="alert" className="py-2 text-xs text-muted">{hooks.error}</p>}
@@ -77,10 +77,8 @@ export function AgentSetupSettings({ machine, workspaceId, onOpenSetupTerminal }
         const open = expanded === agent.agentId
         const hooksReady = agentHooksOn(hooks.config, agent.agentId)
         const ready = installed && hooksReady && agent.authentication.status !== 'signed-out'
-        const hookTrust = !hooksReady ? undefined : hooks.states[agent.agentId]?.hookTrust
-        const needsApproval = hookTrust === 'approval-required'
         const status = !installed ? agent.installation.status === 'missing' ? 'Not installed' : 'Unavailable'
-          : !hooksReady ? 'Cate integration off' : needsApproval ? 'Cate integration needs approval' : hookTrust === 'unknown' ? 'Cate integration unverified' : ready ? 'Ready' : agent.authentication.status === 'signed-out' ? 'Sign in' : 'Installed'
+          : !hooksReady ? 'Cate integration off' : ready ? 'Ready' : agent.authentication.status === 'signed-out' ? 'Sign in' : 'Installed'
         const identity = installed ? authenticationLabel(agent.authentication) : null
         return (
           <div key={agent.agentId} data-agent-setup-id={agent.agentId} className="-mx-3 border-b border-subtle px-3 last:border-b-0">
@@ -91,7 +89,7 @@ export function AgentSetupSettings({ machine, workspaceId, onOpenSetupTerminal }
                   <span className="flex flex-wrap items-center gap-2">
                     <span className="text-[13px] font-medium text-primary">{agent.displayName}</span>
                     <span className="inline-flex items-center gap-1 text-[10px] text-muted" title={agent.installation.detail}>
-                      <span className={`h-1.5 w-1.5 rounded-full ${needsApproval ? 'bg-[var(--activity-orange)]' : ready && hookTrust !== 'unknown' ? 'bg-[var(--git-added)]' : 'bg-current opacity-40'}`} />{status}
+                      <span className={`h-1.5 w-1.5 rounded-full ${ready ? 'bg-[var(--git-added)]' : 'bg-current opacity-40'}`} />{status}
                     </span>
                   </span>
                   {identity && <span className="mt-0.5 block truncate text-[11px] font-normal text-muted" title={[identity, agent.authentication.detail].filter(Boolean).join(' · ')}>{identity}{agent.authentication.plan ? ` · ${agent.authentication.plan}` : ''}</span>}
@@ -120,8 +118,8 @@ export function AgentSetupSettings({ machine, workspaceId, onOpenSetupTerminal }
             {operation && (operation.status === 'running' || operation.status === 'failed') && <div role="status" className="mt-2 flex flex-wrap items-center gap-2 text-xs text-secondary">
               {operation.status === 'running' && <Spinner size={12} />}
               <span>{operation.status === 'running' ? operation.action === 'login' ? 'Signing in' : 'Installing' : operation.message ?? 'Setup failed.'}</span>
-              {operation.panelId && onOpenSetupTerminal && <Button size="sm" disabled={pending.includes(agent.agentId)} onClick={() => { void perform(agent.agentId, async () => { if (!await onOpenSetupTerminal(operation.panelId!)) throw new Error('The setup terminal is no longer open. Start setup again to open a new terminal.') }) }}>Open setup terminal</Button>}
-              {operation.status === 'running' && <Button size="sm" disabled={pending.includes(agent.agentId)} onClick={() => { void perform(agent.agentId, async () => { await runtime?.agents.setupCancel({ operationId: operation.id }) }) }}>Cancel</Button>}
+              {operation.panelId && onOpenSetupTerminal && <Button size="sm" disabled={pending.includes(agent.agentId)} onClick={() => { void perform(agent.agentId, async () => { if (!await onOpenSetupTerminal({ workspaceId: operation.workspaceId, panelId: operation.panelId! })) throw new Error('The setup terminal is no longer open. Start setup again to open a new terminal.') }) }}>Open setup terminal</Button>}
+              {operation.status === 'running' && <Button size="sm" disabled={pending.includes(agent.agentId)} onClick={() => { void perform(agent.agentId, async () => { await api?.agentClis.setupCancel({ operationId: operation.id }) }) }}>Cancel</Button>}
             </div>}
             {errors[agent.agentId] && <p role="alert" className="mt-2 text-xs text-muted">{errors[agent.agentId]}</p>}
           </div>

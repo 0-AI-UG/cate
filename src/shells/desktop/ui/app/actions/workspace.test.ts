@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { declaredActions } from '@kernel/interaction'
-import { setRuntimeResolver } from '@kernel/rpc/client'
+import { setWorkspaceResolver } from '@kernel/rpc/client'
 import { createClientIdentity, installClientIdentity, readWorkspaceRoot } from '@client/connections'
 import { canRunAction, focusPanel, runAction } from '@client/host'
 import { fakeStream } from '@services/agents/client/testing'
@@ -59,7 +59,7 @@ describe('workspace actions', () => {
       },
       workspace: { info: async () => ({ root: '/workspace' }) },
     }
-    const uninstallRuntime = setRuntimeResolver((id) => id === 'ws' ? runtime as never : null)
+    const uninstallRuntime = setWorkspaceResolver((id) => id === 'ws' ? runtime as never : null)
     installClientIdentity(createClientIdentity({ device: { name: 'test', publicKey: 'test' }, features: ['clipboard'] }))
     installClientApp({ machines: { getSnapshot: () => ({ open: ['ws'] }) } } as unknown as ClientApp)
     const ws = attachTestWorkspace('ws', buildDocument([

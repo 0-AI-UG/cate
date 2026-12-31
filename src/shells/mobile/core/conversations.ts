@@ -71,7 +71,7 @@ export function createMobileConversations(bridge: MobileBridge): MobileConversat
         while (changed < items.length && changed < shownItems.length && sameItem(items[changed], shownItems[changed])) changed++
         const same = before !== null && changed === items.length && changed === shownItems.length
           && before.generation === window.generation
-          && before.loaded === window.loaded && before.status === window.status && before.canReceivePrompt === window.canReceivePrompt
+          && before.loaded === window.loaded && before.status === window.status && before.canReceivePrompt === window.canReceivePrompt && before.ask?.id === window.ask?.id
           && before.earlier === window.earlier
           && JSON.stringify(before.queued) === JSON.stringify(window.queued) && JSON.stringify(before.failed) === JSON.stringify(window.failed)
           && JSON.stringify(before.turn) === JSON.stringify(window.turn)

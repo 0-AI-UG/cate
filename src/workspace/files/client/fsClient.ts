@@ -1,8 +1,8 @@
-// The fs client: typed file and search calls on a workspace's runtime, with
+// The fs client: typed file and search calls on a workspace, with
 // the byte-stream plumbing (binary reads and writes, dropped-file uploads,
 // downloads) done once here. Portable: no Node, no Electron.
 
-import { runtimeFor } from '@kernel/rpc/client'
+import { workspaceFor } from '@kernel/rpc/client'
 import type { CapabilityProxy } from '@kernel/rpc/contract'
 import type {
   FileEntry,
@@ -144,6 +144,6 @@ export function createFsClient(file: FileApi, search: SearchApi): FsClient {
 
 /** The fs client of an open workspace. */
 export function fsClient(workspaceId: string): FsClient {
-  const runtime = runtimeFor(workspaceId)
+  const runtime = workspaceFor(workspaceId)
   return createFsClient(runtime.file, runtime.search)
 }

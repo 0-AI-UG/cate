@@ -279,8 +279,9 @@ export default function Canvas({ workspaceId, canvasId, canvasPanelId, children,
   }, [store])
 
   // A layout resize changes the visible area, not the camera. In particular,
-  // startup/sidebar transitions must not offset a restored viewport.
-  useEffect(() => {
+  // startup/sidebar transitions must not offset a restored viewport. Measured
+  // before the first paint, which then has the grid and every panel in view.
+  useLayoutEffect(() => {
     const el = canvasRef.current
     if (!el) return
     const observer = new ResizeObserver((entries) => {

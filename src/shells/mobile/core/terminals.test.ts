@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { attachSessions, type ConnectionLookup } from '@client/host'
-import { setRuntimeResolver } from '@kernel/rpc/client'
-import type { RuntimeProxy } from '@kernel/rpc/contract'
+import { setWorkspaceResolver } from '@kernel/rpc/client'
+import type { WorkspaceProxy } from '@kernel/rpc/contract'
 import type { TerminalSnapshot } from '@panels/terminal/contract'
 import { base64ToBytes } from '@workspace/files/contract'
 import type { MobileBridge, MobileTerminalEvent } from '../contract'
@@ -75,7 +75,7 @@ function setup() {
   const lookup = { get: (id: string) => (id === 'ws1' ? connection : undefined), subscribe: () => () => {} } as unknown as ConnectionLookup
   detach.push(
     attachSessions(lookup),
-    setRuntimeResolver((id) => (id === 'ws1' ? connection.runtime as unknown as RuntimeProxy : null)),
+    setWorkspaceResolver((id) => (id === 'ws1' ? connection.runtime as unknown as WorkspaceProxy : null)),
   )
   const events: MobileTerminalEvent[] = []
   const bridge = (async (method: string, params: MobileTerminalEvent) => {
@@ -141,6 +141,29 @@ describe('mobile terminals', () => {
     t.attaches[0].emit({ kind: 'size', cols: 45, rows: 70, holder: null, mine: true })
     await tick()
     expect(t.events.filter((e) => e.kind === 'held').at(-1)).toEqual({ terminalId: 'v', kind: 'held', by: null })
+  })
+
+  it('lets nothing of a terminal show until its size is known, and says it is in use elsewhere before that', async () => {
+    const t = setup()
+    const told = () => t.events.splice(0).flatMap((e) => e.kind === 'settled' ? [e.settled ? 'settled' : 'unsettled'] : e.kind === 'held' ? [e.by ? `held by ${e.by.name}` : 'free'] : [])
+    t.setSnapshot({ ptyId: 'pty-1' })
+    t.terminals.open({ terminalId: 'v', workspaceId: 'ws1', panelId: 'p1' })
+    const view = t.terminals.get('v')!
+    // Its screen comes before the view knows which grid fits it.
+    t.attaches[0].emit({ kind: 'screen', viewer: 'v1', data: '', cols: 120, rows: 40, holder: { name: 'Laptop', kind: 'computer' }, mine: false })
+    expect(told()).toEqual([])
+    view.fit(45, 70)
+    expect(told()).toEqual(['held by Laptop', 'settled'])
+    // The laptop lets go: hidden until the PTY has this view's grid.
+    t.attaches[0].emit({ kind: 'size', cols: 120, rows: 40, holder: null, mine: false })
+    expect(told()).toEqual(['unsettled', 'free'])
+    t.attaches[0].emit({ kind: 'size', cols: 45, rows: 70, holder: null, mine: true })
+    expect(told()).toEqual(['settled'])
+    // A restart waits again; one that could not start has nothing to wait for.
+    t.setSnapshot({ ptyId: null, status: 'starting' })
+    expect(told()).toEqual(['unsettled'])
+    t.setSnapshot({ ptyId: null, status: 'failed' })
+    expect(told()).toEqual(['settled'])
   })
 
   it('tells the PTY when the person stops looking', async () => {

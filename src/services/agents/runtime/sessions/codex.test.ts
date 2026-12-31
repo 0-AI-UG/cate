@@ -101,6 +101,16 @@ describe('Codex session conversation', () => {
       ])
   })
 
+  it('says the answers to what Codex asked in words', async () => {
+    const reply = (...replies: object[]) => ({ type: 'item_completed', item: { type: 'UserMessage', content: [{ type: 'text', text: `<send_user_message_question_reply>\n${JSON.stringify(replies)}\n</send_user_message_question_reply>` }] } })
+    const file = await writeRollout('sessions/2026/12/30', 'answers-1', [
+      line('2026-12-30T10:00:00.000Z', 'event_msg', reply({ answer: 'Red', question: 'Which color?', questionItemId: 'q' })),
+      line('2026-12-30T10:00:01.000Z', 'event_msg', reply({ answer: 'Red', question: 'Which color?' }, { answer: 'Hall', question: 'Which room?' })),
+    ])
+    await expect(codexSessionStore.conversation({ session: { agentId: 'codex', sessionId: 'answers-1', transcriptPath: file }, homeDir }))
+      .resolves.toMatchObject([{ text: 'Red' }, { text: 'Which color?\nRed\n\nWhich room?\nHall' }])
+  })
+
   it('keeps the images of a prompt: files by path, others by an id their bytes are read with', async () => {
     const file = await writeRollout('sessions/2026/09/28', 'images-1', [
       line('2026-09-28T10:00:00.000Z', 'event_msg', { type: 'item_completed', item: { type: 'UserMessage', content: [
@@ -197,32 +207,5 @@ describe('Codex usage', () => {
     expect(limits.windows.map((w) => [w.kind, w.usedPercent])).toEqual([['session', 12], ['weekly', 3]])
     expect(limits.resetCredits?.availableCount).toBe(2)
     expect(codexUsageLimits({ account: null }, {}, 'now').unavailable?.reason).toBe('unsupported')
-  })
-})
-
-
-describe('Codex process session identity', () => {
-  async function rollout(id: string, source: unknown = 'cli', cwd = '/repo'): Promise<string> {
-    const dir = path.join(homeDir, '.codex', 'sessions', '2026', '11', '02')
-    await mkdir(dir, { recursive: true })
-    const file = path.join(dir, `rollout-2026-11-02T12-00-00-${id}.jsonl`)
-    await writeFile(file, JSON.stringify({ type: 'session_meta', payload: { id, source, cwd } }) + '\n')
-    return file
-  }
-
-  it('binds only the root rollout held by this process, ignoring subagents', async () => {
-    const root = await rollout('root')
-    const child = await rollout('child', { subagent: { thread_spawn: { parent_thread_id: 'root' } } })
-    await expect(codexSessionStore.processSession!([root, child, root], homeDir)).resolves.toMatchObject({ agentId: 'codex', sessionId: 'root', cwd: '/repo' })
-  })
-
-  it('refuses ambiguous, missing, partial, and unrelated files', async () => {
-    const first = await rollout('first')
-    const second = await rollout('second')
-    await expect(codexSessionStore.processSession!([first, second], homeDir)).resolves.toBeNull()
-    await expect(codexSessionStore.processSession!([], homeDir)).resolves.toBeNull()
-    await writeFile(first, '{"type":"session_meta"')
-    await expect(codexSessionStore.processSession!([first], homeDir)).resolves.toBeNull()
-    await expect(codexSessionStore.processSession!([second], '/other-home')).resolves.toBeNull()
   })
 })

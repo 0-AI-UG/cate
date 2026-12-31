@@ -14,7 +14,7 @@ import { ArrowLeft, GitBranch, GitPullRequest, Plus } from 'lucide-react'
 import { errorMessage } from '@kernel/interaction'
 import { matchesSearch } from '@kernel/interaction/contract'
 import { toBranchName, type JoinedWorktree, type PrSummary } from '@workspace/repository/contract'
-import { useRuntime } from '../../kernel/rpc'
+import { useWorkspace } from '../../kernel/rpc'
 import { MENU_HEADING, MenuList, PaletteTextInput, Spinner, useEscapeLayer, useToggledGroups, type MenuEntry } from '../../kernel/interaction'
 
 interface Branch { name: string; isRemote: boolean }
@@ -69,7 +69,7 @@ export const CreateWorktreeForm: React.FC<{
   // A search has its groups open, whichever are closed without one.
   const searchGroups = useToggledGroups(true)
   const inputRef = useRef<HTMLInputElement>(null)
-  const runtime = useRuntime(workspaceId)
+  const runtime = useWorkspace(workspaceId)
   // As tall as its longest list so far: the menu grows up from the toolbar, so
   // a list that shrank would move the field while typing in it.
   const boxRef = useRef<HTMLDivElement>(null)

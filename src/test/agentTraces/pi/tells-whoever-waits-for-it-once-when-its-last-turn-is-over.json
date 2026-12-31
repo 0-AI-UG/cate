@@ -1,0 +1,26 @@
+{
+  "agentId": "pi",
+  "cli": "1.4.0",
+  "story": "tells whoever waits for it once, when its last turn is over",
+  "entries": [
+    {"declared":"idle"},
+    {"hook":{"type":"session_start","sessionId":"01a2c90a-dff1-70bb-b24f-6e29e0627670","cwd":"/work/repo","transcriptPath":"/work/pi/sessions/--private-tmp-cate-states-pi-rGDoX5-repo--/2026-12-30T22-21-02-833Z_01a2c90a-dff1-70bb-b24f-6e29e0627670.jsonl","leafId":"8ab98125","reason":"startup"}},
+    {"hook":{"type":"before_agent_start","sessionId":"01a2c90a-dff1-70bb-b24f-6e29e0627670","cwd":"/work/repo","transcriptPath":"/work/pi/sessions/--private-tmp-cate-states-pi-rGDoX5-repo--/2026-12-30T22-21-02-833Z_01a2c90a-dff1-70bb-b24f-6e29e0627670.jsonl","turnId":"c6325c38-cdc0-49f4-af5f-76f9488fcea3"}},
+    {"declared":"working"},
+    {"hook":{"type":"tool_execution_start","sessionId":"01a2c90a-dff1-70bb-b24f-6e29e0627670","cwd":"/work/repo","transcriptPath":"/work/pi/sessions/--private-tmp-cate-states-pi-rGDoX5-repo--/2026-12-30T22-21-02-833Z_01a2c90a-dff1-70bb-b24f-6e29e0627670.jsonl","turnId":"c6325c38-cdc0-49f4-af5f-76f9488fcea3","toolName":"bash","toolCallId":"call_CATE_STATE","input":{"command":"sleep 4"}}},
+    {"messages":[{"role":"user","text":"CATE_STATE: go.","createdAt":"2026-12-30T22:21:03.265Z"}]},
+    {"shows":{"chat":{"status":"running","canReceivePrompt":false,"now":{"kind":"tool"}},"phase":"running"}},
+    {"sent":"CATE_C1 after"},
+    {"hook":{"type":"tool_execution_end","sessionId":"01a2c90a-dff1-70bb-b24f-6e29e0627670","cwd":"/work/repo","transcriptPath":"/work/pi/sessions/--private-tmp-cate-states-pi-rGDoX5-repo--/2026-12-30T22-21-02-833Z_01a2c90a-dff1-70bb-b24f-6e29e0627670.jsonl","turnId":"c6325c38-cdc0-49f4-af5f-76f9488fcea3","toolName":"bash","toolCallId":"call_CATE_STATE","input":{"command":"sleep 4"},"result":{"content":[{"type":"text","text":"(no output)"}],"structuredContent":{"output":"","truncated":false,"exit_code":0,"wall_time_seconds":4}},"isError":false,"executed":true}},
+    {"hook":{"type":"agent_settled","sessionId":"01a2c90a-dff1-70bb-b24f-6e29e0627670","cwd":"/work/repo","transcriptPath":"/work/pi/sessions/--private-tmp-cate-states-pi-rGDoX5-repo--/2026-12-30T22-21-02-833Z_01a2c90a-dff1-70bb-b24f-6e29e0627670.jsonl","leafId":"44cdfe52","turnId":"c6325c38-cdc0-49f4-af5f-76f9488fcea3","aborted":false}},
+    {"did":"prompt:CATE_C1 after"},
+    {"messages":[{"role":"user","text":"CATE_STATE: go.","createdAt":"2026-12-30T22:21:03.265Z"},{"role":"assistant","text":"answered CATE_STATE","createdAt":"2026-12-30T22:21:07.329Z"}]},
+    {"declared":"done"},
+    {"hook":{"type":"before_agent_start","sessionId":"01a2c90a-dff1-70bb-b24f-6e29e0627670","cwd":"/work/repo","transcriptPath":"/work/pi/sessions/--private-tmp-cate-states-pi-rGDoX5-repo--/2026-12-30T22-21-02-833Z_01a2c90a-dff1-70bb-b24f-6e29e0627670.jsonl","turnId":"e2e29a28-6ce5-46f8-8b67-82234c272f90"}},
+    {"declared":"working"},
+    {"hook":{"type":"agent_settled","sessionId":"01a2c90a-dff1-70bb-b24f-6e29e0627670","cwd":"/work/repo","transcriptPath":"/work/pi/sessions/--private-tmp-cate-states-pi-rGDoX5-repo--/2026-12-30T22-21-02-833Z_01a2c90a-dff1-70bb-b24f-6e29e0627670.jsonl","leafId":"b4c5c873","turnId":"e2e29a28-6ce5-46f8-8b67-82234c272f90","aborted":false}},
+    {"messages":[{"role":"user","text":"CATE_STATE: go.","createdAt":"2026-12-30T22:21:03.265Z"},{"role":"assistant","text":"answered CATE_STATE","createdAt":"2026-12-30T22:21:07.329Z"},{"role":"user","text":"CATE_C1 after","createdAt":"2026-12-30T22:21:07.338Z"},{"role":"assistant","text":"answered CATE_C1","createdAt":"2026-12-30T22:21:07.339Z"}]},
+    {"declared":"done"},
+    {"shows":{"chat":{"status":"waitingForInput","turn":null,"ask":null,"canReceivePrompt":true,"queued":[],"failed":[],"now":null},"phase":"attention"}}
+  ]
+}

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { setRuntimeResolver } from '@kernel/rpc/client'
+import { setWorkspaceResolver } from '@kernel/rpc/client'
 import type { ChannelEvent } from '@kernel/rpc/contract'
 import { fakeStream } from '@services/agents/client/testing'
 import type { AgentPanelStates, AgentPanelStatesChange, PanelAgentState } from '@services/agents/contract'
@@ -26,7 +26,7 @@ function setup() {
     agents: { panels: () => panels.sub },
     process: { statuses: () => statuses.sub },
   }
-  const stopResolver = setRuntimeResolver((id) => (id === 'ws' ? (runtime as never) : null))
+  const stopResolver = setWorkspaceResolver((id) => (id === 'ws' ? (runtime as never) : null))
   const connection = { workspaceId: 'ws', runtime, getState: () => ({ kind: 'connected' }), subscribe: () => () => {} }
   const entry: WorkspaceEntry = { id: 'ws', machine: 'm', root: '/cate', name: 'cate', lastOpenedAt: 0, open: true, work: [], devices: [] }
   const client = {
@@ -72,7 +72,7 @@ describe('mobile threads', () => {
     cleanup = t.stop
     t.panels.emit({ kind: 'snapshot', rev: 0, snapshot: {
       a: agent('a', { status: 'notRunning', hooksMissing: true }),
-      b: agent('b', { status: 'notRunning', hooksNeedApproval: true }),
+      b: agent('b', { status: 'notRunning', hooksUnconfirmed: true }),
     } })
     await tick()
     expect(t.snapshot().threads).toEqual([])

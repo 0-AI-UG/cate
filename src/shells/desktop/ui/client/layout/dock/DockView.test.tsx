@@ -2,8 +2,8 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MAIN_WINDOW, dockOf, dockPanels, findSplit, type DockNode } from '@workspace/document/contract'
-import type { RuntimeProxy } from '@kernel/rpc/contract'
-import { setRuntimeResolver } from '@kernel/rpc/client'
+import type { WorkspaceProxy } from '@kernel/rpc/contract'
+import { setWorkspaceResolver } from '@kernel/rpc/client'
 import { installMockClientUi } from '../../../../../../test/clientUi'
 import { createClientIdentity, installClientIdentity } from '@client/connections'
 import { registerPanelDefinitions, requestPanelRename } from '@client/host'
@@ -64,8 +64,8 @@ const click = (el: Element) => act(() => { el.dispatchEvent(new MouseEvent('clic
 describe('DockView', () => {
   it('tints existing primary tabs when a second worktree becomes ready', async () => {
     registerPanelDefinitions(PANEL_DEFINITIONS.filter((definition) => definition.type === 'terminal'))
-    const runtime = { workspace: { info: async () => ({ root: '/repo' }) } } as unknown as RuntimeProxy
-    const uninstall = setRuntimeResolver(() => runtime)
+    const runtime = { workspace: { info: async () => ({ root: '/repo' }) } } as unknown as WorkspaceProxy
+    const uninstall = setWorkspaceResolver(() => runtime)
     try {
       const primary = { id: 'primary', path: '/repo', color: '#123456', status: 'ready' } as const
       const second = { id: 'second', path: '/x', color: '#abcdef', status: 'ready' } as const

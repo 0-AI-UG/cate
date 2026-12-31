@@ -4,7 +4,7 @@
 // (`agentContextPreview`).
 
 import type { PanelRecord } from '@workspace/document/contract'
-import { tryRuntimeFor } from '@kernel/rpc/client'
+import { tryWorkspaceFor } from '@kernel/rpc/client'
 import type { RelationContextTransport } from '../../workspace/relations'
 import { useAgentPanelState } from './useAgentPanels'
 
@@ -17,5 +17,5 @@ export function useAgentContextTransport(workspaceId: string, panel: PanelRecord
 /** The relation context the panel's next prompt would take, as the runtime
  *  would send it. */
 export async function agentContextPreview(workspaceId: string, panelId: string): Promise<string | null> {
-  return (await tryRuntimeFor(workspaceId)?.agents.previewContext({ panelId })) ?? null
+  return (await tryWorkspaceFor(workspaceId)?.agents.previewContext({ panelId })) ?? null
 }

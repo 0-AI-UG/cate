@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { setRuntimeResolver } from '@kernel/rpc/client'
+import { setWorkspaceResolver } from '@kernel/rpc/client'
 import { RpcError, type ChannelEvent } from '@kernel/rpc/contract'
 import { fakeStream } from '@services/agents/client/testing'
 import type { AgentConversation, AgentConversationChange, AgentPanelStates, AgentPanelStatesChange, PanelAgentState, AgentTypeInfo } from '@services/agents/contract'
@@ -38,7 +38,7 @@ function setup(options: { active?: boolean } = {}) {
     },
     notifications: { events: () => notifications.sub },
   }
-  const stopResolver = setRuntimeResolver((id) => (id === 'ws' ? (runtime as never) : null))
+  const stopResolver = setWorkspaceResolver((id) => (id === 'ws' ? (runtime as never) : null))
   let open = true
   const openListeners = new Set<() => void>()
   const connection = {
@@ -152,9 +152,10 @@ describe('mobile actions', () => {
     const send = vi.fn(async (_: unknown) => ({ promptId: 'a' }))
     const withdraw = vi.fn(async () => ({ prompt: 'later', attachments: ['/data/photo.jpg'] }))
     const interrupt = vi.fn(async () => { throw new Error('agent-not-running') })
+    const answer = vi.fn(async (_: unknown) => ({ ok: true }))
     // Earlier tests' agent panel mirrors follow the resolver too.
-    const runtime = { agents: { panels: () => fakeStream().sub, conversation: vi.fn(() => conversation.sub), send, withdraw, interrupt } }
-    const cleanupResolver = setRuntimeResolver((id) => (id === 'ws' ? (runtime as never) : null))
+    const runtime = { agents: { panels: () => fakeStream().sub, conversation: vi.fn(() => conversation.sub), send, withdraw, interrupt, answer } }
+    const cleanupResolver = setWorkspaceResolver((id) => (id === 'ws' ? (runtime as never) : null))
     const events: MobileViewEvent[] = []
     const bridge = (async (method: string, params: { json: string }) => {
       if (method === 'view.event') events.push(JSON.parse(params.json) as MobileViewEvent)
@@ -174,7 +175,7 @@ describe('mobile actions', () => {
         prompts: [],
       } })
       expect(events.at(-1)).toEqual({
-        kind: 'chat', generation: 0, loaded: true, status: 'waitingForInput', canReceivePrompt: true, queued: [], failed: [], turn: null, now: null, from: 0, earlier: false,
+        kind: 'chat', generation: 0, loaded: true, status: 'waitingForInput', canReceivePrompt: true, queued: [], failed: [], turn: null, now: null, ask: null, from: 0, earlier: false,
         items: [
           { kind: 'prompt', id: 'm0', text: 'Say hi', sent: true },
           { kind: 'reply', id: 'm1', text: 'Hi.' },
@@ -192,7 +193,7 @@ describe('mobile actions', () => {
         status: 'running', canReceivePrompt: false, prompts: [], from: 2, messages: [{ role: 'user', text: 'go', createdAt: '2026-01-01T00:00:02.000Z' }],
       } })
       expect(events.at(-1)).toEqual({
-        kind: 'chat', generation: 0, loaded: true, status: 'running', canReceivePrompt: false, queued: [], failed: [], turn: { state: 'working' }, now: { kind: 'thinking', text: 'Thinking' }, from: 2, earlier: false,
+        kind: 'chat', generation: 0, loaded: true, status: 'running', canReceivePrompt: false, queued: [], failed: [], turn: { state: 'working' }, now: { kind: 'thinking', text: 'Thinking' }, ask: null, from: 2, earlier: false,
         items: [{ kind: 'prompt', id: 'm2', text: 'go', sent: true }],
       })
 
@@ -222,6 +223,23 @@ describe('mobile actions', () => {
       send.mockRejectedValueOnce(new RpcError('gone', 'agent-not-running'))
       await expect(actions['agents.send']({ workspaceId: 'ws', panelId: 'p1', prompt: 'again' }))
         .resolves.toEqual({ ok: false, message: 'The agent is not running.' })
+
+      // What it asks shows while it asks, and is answered here.
+      const ask = { id: 'k', kind: 'permission' as const, request: 'npm test' }
+      const asking = { kind: 'asking' as const, text: 'npm test' }
+      const activity = { kind: 'asking' as const, message: 'npm test' }
+      conversation.emit({ kind: 'change', rev: 6, change: { status: 'waitingForInput', activity, ask } })
+      expect(events.at(-1)).toMatchObject({ turn: null, now: asking, ask })
+      const given = { workspaceId: 'ws', panelId: 'p1', askId: 'k', answer: { kind: 'allow' as const } }
+      await expect(actions['agents.answer'](given)).resolves.toEqual({ ok: true })
+      expect(answer).toHaveBeenCalledWith({ panelId: 'p1', askId: 'k', answer: { kind: 'allow' } })
+      answer.mockRejectedValueOnce(new RpcError('rejected', 'It was answered in its terminal meanwhile.'))
+      await expect(actions['agents.answer'](given)).resolves.toEqual({ ok: false, message: 'It was answered in its terminal meanwhile.' })
+      // The next one alike is another to answer; then only the terminal can.
+      conversation.emit({ kind: 'change', rev: 7, change: { ask: { ...ask, id: 'l' } } })
+      expect(events.at(-1)).toMatchObject({ ask: { id: 'l' } })
+      conversation.emit({ kind: 'change', rev: 8, change: { ask: null } })
+      expect(events.at(-1)).toMatchObject({ now: asking, ask: null })
 
       await expect(actions['agents.interrupt']({ workspaceId: 'ws', panelId: 'p1' }))
         .resolves.toEqual({ ok: false, message: 'The agent is not running.' })
@@ -264,7 +282,7 @@ it('reads current agent types and repository availability for the new agent comp
   let choices: AgentTypeInfo[] = [{ agentId: 'codex', displayName: 'Codex', ready: true }]
   const types = vi.fn(async () => choices)
   const isRepo = vi.fn<() => Promise<boolean>>().mockResolvedValueOnce(true).mockResolvedValueOnce(false)
-  const stop = setRuntimeResolver((id) => id === 'ios-availability' ? ({ agents: { types }, vcs: { isRepo } }) as never : null)
+  const stop = setWorkspaceResolver((id) => id === 'ios-availability' ? ({ agents: { types }, vcs: { isRepo } }) as never : null)
   try {
     const handlers = createActionHandlers({} as never)
     expect(await handlers['agents.choices']({ workspaceId: 'ios-availability' })).toEqual({ choices, canCreateWorktree: true })

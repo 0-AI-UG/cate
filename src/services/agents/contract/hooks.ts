@@ -1,6 +1,7 @@
 // Agent hook declarations: the per-CLI specs that turn each agent CLI's
 // hook, extension or plugin surface into one normalized event stream. Each
-// entry says how hooks are injected (workspace files plus PTY env), how a raw payload normalizes into an AgentHookEvent, which
+// entry says how Cate's code reaches the CLI (through the terminal's
+// environment), how a raw payload normalizes into an AgentHookEvent, which
 // tool call it reports starting and completing (the spans change capture
 // attributes writes to), and how a user interrupt
 // ends a turn. Raw payloads are read here and nowhere else.
@@ -9,8 +10,12 @@
 // CLIs by the agent hook contract suite; the shapes here follow it. Pure.
 
 import type { AgentId } from './registry'
-import type { AgentApprovalDetection, AgentApprovalMode } from './approvalModes'
-import { toolRequest } from './tools'
+import { covers, permissionAsk, planAsk, promptAsk, questionsAsk, type AgentAskContent } from './ask'
+import { toolName, toolRequest } from './tools'
+import { launcherFiles } from './launcher'
+import { DELIVERY_JS } from './delivery'
+import { CODEX_LAUNCHER_FILES, CODEX_LAUNCHER_FOLDER } from './codexBridge'
+import { CLAUDE_MODULE_ENV, CLAUDE_MODULE_FILES, CLAUDE_MODULE_FOLDER } from './claudeModule'
 
 // ---------------------------------------------------------------------------
 // Env contract — planted on every PTY by the daemon; echoed back by hooks
@@ -19,6 +24,8 @@ import { toolRequest } from './tools'
 
 export const CATE_HOOK_ENDPOINT_ENV = 'CATE_HOOK_ENDPOINT'
 export const CATE_HOOK_TOKEN_ENV = 'CATE_HOOK_TOKEN'
+/** The node that runs what a launcher starts: none is sure to be on PATH. */
+export const CATE_HOOK_NODE_ENV = 'CATE_HOOK_NODE'
 export const CATE_TERMINAL_ID_ENV = 'CATE_TERMINAL_ID'
 
 // ---------------------------------------------------------------------------
@@ -34,24 +41,13 @@ export type AgentHookEventKind =
   | 'session-title'
   | 'turn-start'
   | 'turn-end'
-  /** A permission decision is in progress; it may be resolved automatically.
-   *  This is NOT evidence that a human needs to respond. */
-  | 'permission-check'
-  /** The CLI confirmed that a human permission prompt is waiting. */
+  /** The CLI asks the person, and will say when that is answered. */
   | 'permission-wait'
-  /** An idempotent "the turn is running" re-assertion. OpenCode emits it when
-   *  a permission reply arrives; other CLIs emit it after a tool completes.
-   *  Claude/Codex do not hook the actual approval reply, so
-   *  runtime PTY input supplies that earlier resume edge. */
+  /** An idempotent "the turn is running" re-assertion: a request was
+   *  answered, or a tool call started or ended. */
   | 'turn-resume'
   /** What the agent is doing changed (`tool`, `compacting`, `error`), with no edge of the turn itself. */
   | 'activity'
-  /** Runtime-observed Esc or Ctrl-C: cancels what no hook reports the end of
-   *  (Claude's compaction). */
-  | 'input-cancel'
-  /** Runtime-observed PTY Enter, ordered with hooks rather than guessed in
-   *  the status machine. Carries no typed text. */
-  | 'input-submit'
 
 export interface AgentHookEvent {
   /** The pty id whose env the hook echoed back (CATE_TERMINAL_ID). */
@@ -77,11 +73,18 @@ export interface AgentHookEvent {
   conversationReset?: true
   /** Present only for session-title events. */
   title?: string
-  /** permission-check only: the CLI's resolved approval config, read on the
-   *  runtime's machine (the fallback for an ambiguous check). */
-  approvalMode?: AgentApprovalMode
-  /** permission-check / permission-wait only: what the agent asks to do, when the CLI says. */
+  /** What the agent asks, in a few words, when the CLI says. With `turn-end`,
+   *  what it offers to go on with: it is at its prompt all the same. With
+   *  `activity`, what it asks while it works on. */
   permission?: string
+  /** The same for a client that lets the person answer there; absent when only
+   *  the terminal can. */
+  ask?: AgentAskContent
+  /** The CLI's id of what is asked, and with `turn-resume` of what was
+   *  answered; without one, an answer is to all it asks. */
+  askId?: string
+  /** The tool call that asks, when it started already. */
+  askCall?: string
   /** turn-end only: a user interrupt. Completion is silent. */
   interrupted?: true
   /** turn-end only: neither a completion nor an interrupt (a dialog of the
@@ -91,17 +94,17 @@ export interface AgentHookEvent {
    *  ended), so no prompt anyone sent was taken. */
   automatic?: true
   /** The agent it is about, one this one started: its asking and its end say
-   *  nothing about the turn. */
-  subagent?: { id: string; started?: true; done?: true }
+   *  nothing about the turn. `runsOn`: beside the turn that started it, and
+   *  after it. */
+  subagent?: { id: string; started?: true; runsOn?: true; done?: true }
   /** A tool call that started, or with `done` ended. */
   tool?: AgentHookTool
   /** turn-end only: all that still runs in the background, when the CLI says. */
   background?: AgentHookBackground[]
   /** Background work that ended, by its ids. */
   backgroundEnded?: string[]
-  /** turn-end only: commands the CLI did not report the end of run on in the
-   *  background (their end is read by `endedCalls`). */
-  commandsRunOn?: true
+  /** The CLI's own word on what it does now, whatever was reported before. */
+  state?: 'working' | 'blocked' | 'idle'
   /** Compaction of the context started, or ended. */
   compacting?: boolean
   /** A compaction failed, with the CLI's words; nothing for an agent that is
@@ -151,6 +154,8 @@ export interface AgentToolUse {
   subagentId?: string
   /** When it started, when the CLI says (ISO). */
   at?: string
+  /** When Cate's code in the CLI said so (ISO): Cate may hear it later. */
+  toldAt?: string
 }
 
 /** One tool call, as a hook payload reports it starting or having run: the
@@ -169,96 +174,63 @@ export interface AgentToolCall {
   cwd?: string
   /** The CLI said it failed (not every CLI can tell a failed command). */
   failed?: true
+  /** When it started (epoch ms), from a CLI that does not wait for Cate. */
+  startedAt?: number
 }
 
 export type NormalizedHookFields = Pick<AgentHookEvent, 'kind' | 'sessionId'> &
-  Partial<Pick<AgentHookEvent, 'cwd' | 'transcriptPath' | 'leafId' | 'permission' | 'interrupted' | 'silent' | 'conversationReset'
-    | 'tool' | 'compacting' | 'compactionError' | 'error' | 'turnId' | 'automatic' | 'subagent' | 'background' | 'backgroundEnded' | 'commandsRunOn'>>
+  Partial<Pick<AgentHookEvent, 'cwd' | 'transcriptPath' | 'leafId' | 'permission' | 'ask' | 'askId' | 'askCall' | 'interrupted' | 'silent' | 'conversationReset'
+    | 'tool' | 'compacting' | 'compactionError' | 'error' | 'state' | 'turnId' | 'automatic' | 'subagent' | 'background' | 'backgroundEnded'>>
 
 // ---------------------------------------------------------------------------
 // Injection declarations
 // ---------------------------------------------------------------------------
 
-/** Paths the daemon materialized for one agent's injection; every builder is a
- *  pure function of this. */
-export interface HookInjectionContext {
-  /** Absolute path of this agent's bridge executable — a dependency-free
-   *  command that forwards one stdin-JSON hook payload to the daemon. The
-   *  path is STABLE across daemon restarts (it lands in repo-scoped hook
-   *  files, and codex additionally keys its persisted hook trust on it). */
-  bridgeCommand: string
-}
-
-/** Result of a projectFile's `strip`: leave it (null), delete an owned file,
- *  or rewrite a shared file without our entries. */
+/** Leave a file (null), delete Cate's own, or rewrite a shared one without
+ *  Cate's entries. */
 export type AgentHookStrip = null | { delete: true } | { content: string }
 
-/** Live per-agent injection state for one workspace, for the Settings UI.
- *  Produced by the workspace's runtime; clients import only the type. */
-export type AgentHookTrust = 'trusted' | 'approval-required' | 'unknown'
-
-export interface AgentHookAgentState {
-  agentId: AgentId
-  displayName: string
-  /** The agent's own config folder (.claude, .codex, …) exists in the repo. */
-  folderPresent: boolean
-  /** A repo hook file carrying Cate's marker is present (we've injected here). */
-  injected: boolean
-  /** CLI-owned hook trust, separate from installation and tool approvals. */
-  hookTrust?: AgentHookTrust
-  /** How this CLI's permission requests are told apart. */
-  approvalDetection?: AgentApprovalDetection
+/** A variable that brings Cate's code to a CLI beside what the person has in
+ *  it themselves. `folder`: where the code is; what is there from another Cate
+ *  goes. */
+export interface AgentCodeVariable {
+  name: string
+  /** Its value with Cate's code; null when what is there cannot be kept. */
+  with(value: string | undefined, folder: string, delimiter: string): string | null
+  /** Its value without; undefined when that leaves nothing. */
+  without(value: string, delimiter: string): string | undefined
 }
 
+/** The folders a `PATH`-like variable lists, without Cate's of that name. */
+export const foldersWithout = (value: string | undefined, name: string, delimiter: string): string[] =>
+  (value ?? '').split(delimiter).filter((one) => one && one.split(/[\\/]/).filter(Boolean).at(-1) !== name)
+
 export interface AgentHookSpec {
-  /** The end of a turn, read from what the CLI appended to its transcript
-   *  since the turn (or compaction) `turnId` started at `since` (epoch ms):
-   *  some ends have no hook, and a hook's post can be lost. A hook that does
-   *  report it comes first or changes nothing. Empty: it just finished. */
-  unreportedEnd?(appended: string, turnId: string | undefined, since: number): { error?: string; interrupted?: true } | null
-  /** Commands that ended, read from what the CLI appended to its transcript:
-   *  for a CLI whose hooks do not say how a command ended, or that one left in
-   *  the background did. */
-  endedCalls?(appended: string): AgentToolUse[]
+  /** The commands of a turn that ends run on. */
+  commandsRunOn?: true
   /** The CLI's hooks report it at its prompt as it opens. One that sends none
    *  until its first prompt counts as at its prompt once booted (the status
    *  machine's AGENT_BOOT_MS). */
   reportsAtLaunch: boolean
-  /**
-   * Workspace-scoped hook files (claude's .claude/settings.local.json,
-   * codex's .codex/hooks.json, and opencode's .opencode/plugin/cate-hook.js)
-   * are the ONLY injection channel:
-   * every agent is reached this way, so every agent gets the same tri-state.
-   * `build`
-   * returns the file's new content given the existing one, or null to leave
-   * the file untouched. Update policy is per-file: a SHARED file (claude's
-   * settings, which also carries user config; codex's hooks.json, where users
-   * may keep their own hooks) is merged — our entries (marked by the
-   * CATE_HOOK_MARKER) are replaced/refreshed, every user entry is preserved,
-   * an unparseable file is left alone; a file Cate owns outright is rewritten whenever its
-   * content differs.
-   */
-  projectFiles?: Array<{
-    relPath: string
-    build(existing: string | null, ctx: HookInjectionContext): string | null
-    /**
-     * Inverse of `build` for the 'off' mode: remove Cate's entries from the
-     * existing file. Returns null to leave it untouched (nothing of ours is
-     * present), `{ delete: true }` to remove a file Cate owns outright,
-     * or `{ content }` to rewrite a SHARED file with only our
-     * entries stripped (every user entry preserved). Absent → 'off' cannot
-     * reclaim this file, so it is merely not refreshed.
-     */
-    strip?(existing: string): AgentHookStrip
-  }>
-  /** In a linked worktree the CLI runs the main checkout's `projectFiles`,
-   *  and only while the worktree has them too (verified live). */
-  readsMainCheckout?: true
-  /** Extra env this CLI needs on every Cate PTY, given whether its hooks are
-   *  enabled there. Never overrides a variable the user already set. */
-  ptyEnv?(hooksEnabled: boolean): Record<string, string>
+  /** Cate's code for the CLI, in Cate's own data folder: its files, by path
+   *  under `folder`, and what of a terminal's environment brings them to it,
+   *  wherever it runs: a variable the CLI reads, or a launcher, a command of
+   *  Cate's under the CLI's own name, first on the PATH. */
+  code: { folder: string; files: Readonly<Record<string, string>>; via: 'launcher' | AgentCodeVariable }
+  /** What Cate once wrote into checkouts, and takes out of them: `strip` gives
+   *  the file without it, or null when there is nothing of Cate's. */
+  leftover: { relPath: string; strip(existing: string): AgentHookStrip }
+  /** What Cate's code inside the CLI takes from Cate, besides the answers to
+   *  what it asks (`runtime/hooks/links.ts`); everything else is typed.
+   *  `prompts` go to a session, so the first one, which opens it, is typed.
+   *  `interrupts: 'afterKey'`: only when the person's key did nothing. */
+  takes: { prompts?: true; interrupts: true | 'afterKey' }
+  /** The key that closes the menu of an offer (`turn-end` with `ask`) its
+   *  terminal leaves open when a client goes on from there; nothing where it
+   *  was closed already. */
+  leftoverMenu?: string
   /** Normalize one raw payload posted by this agent's bridge. Null = drop
-   *  (an event Cate doesn't track, e.g. claude's idle_prompt notification). */
+   *  (an event Cate doesn't track). */
   normalize(payload: Record<string, unknown>): NormalizedHookFields | null
   /** The tool call that ran which this payload reports (`failed` when the
    *  CLI said so), or null. */
@@ -274,15 +246,16 @@ export interface AgentHookSpec {
   toolProgress?(payload: Record<string, unknown>): { sessionId: string; callId: string; details: unknown } | null
   /** The agents it starts run inside its tool calls: none outlives a turn. */
   agentsEndWithTurn?: true
+  /** Several calls of one reply ask at once, each reported right away and
+   *  shown in order. The others ask one after another. */
+  asksAtOnce?: true
   /** The CLI re-announces turn-start while a turn is already running (so a
    *  repeated turn-start without a turn id is the same turn, not a new one). */
   repeatsTurnStart?: boolean
 }
 
-/** Marker every generated bridge/wrapper path contains — how the project-file
- *  merge recognizes (and refreshes) Cate's own entries when the bridge path
- *  changes (the hooks dir is stable across boots, but an app relocation or a
- *  file written by an older per-boot-dir version leaves stale paths behind). */
+/** In everything Cate generates for a CLI, and so in what it once wrote into
+ *  a checkout. */
 export const CATE_HOOK_MARKER = 'cate-hook'
 
 const str = (v: unknown): string | null => (typeof v === 'string' ? v : null)
@@ -294,9 +267,27 @@ function permission(detail: unknown): Pick<AgentHookEvent, 'permission'> {
   return typeof detail === 'string' && detail.trim() ? { permission: detail.trim() } : {}
 }
 
+/** The same with what a client can answer; `always`: what else it can allow. */
+function requested(name: string | null, input: unknown, always?: string): Pick<AgentHookEvent, 'permission' | 'ask'> {
+  const ask = permissionAsk(name, input, always)
+  return { ...permission(toolRequest(name, input)), ...(ask ? { ask } : {}) }
+}
+
+/** What a question tool asks. */
+function questioned(input: unknown): Pick<AgentHookEvent, 'permission' | 'ask'> {
+  const ask = questionsAsk(input)
+  return { permission: question(input), ...(ask ? { ask } : {}) }
+}
+
+/** A plan that waits for the person's word. */
+function planned(plan: unknown, always?: string): Pick<AgentHookEvent, 'permission' | 'ask'> {
+  const ask = planAsk(plan, always)
+  return { permission: 'The plan is ready for your approval.', ...(ask ? { ask } : {}) }
+}
+
 /** The turn id a payload carries, in any CLI's spelling. */
 function payloadTurnId(p: Record<string, unknown>): string | undefined {
-  return str(p.turn_id) ?? str(p.turnId) ?? str(p.prompt_id) ?? str(p.promptId) ?? undefined
+  return str(p.turn_id) ?? str(p.turnId) ?? undefined
 }
 
 /** `text` on one line a chat can show. */
@@ -349,17 +340,29 @@ function snakeCaseToolUse(p: Record<string, unknown>, phase: AgentToolUse['phase
     ...(cwd ? { cwd } : {}), ...(subagentId ? { subagentId } : {}), ...extra, ...(output ? { output } : {}) }]
 }
 
+/** What a payload of Cate's code in the CLI asks (claude, codex): the call's
+ *  id, and what a client can answer. */
+const asked = (p: Record<string, unknown>, always?: string): Pick<AgentHookEvent, 'permission' | 'ask' | 'askId' | 'askCall'> => ({
+  ...(toolName(str(p.tool_name) ?? '') === 'Question' ? questioned(p.tool_input)
+    : p.tool_name === 'ExitPlanMode' ? planned(obj(p.tool_input).plan, always)
+    : requested(str(p.tool_name), p.tool_input, always)),
+  ...(p.answerable === false ? { ask: undefined } : {}),
+  askId: str(p.ask_id) ?? undefined, askCall: str(p.tool_use_id) ?? undefined,
+})
+
 /** What an agent the panel's agent started says about itself (claude, codex):
  *  what it asks, that it goes on, that it ended. Its turn ids and transcript
  *  are its own. */
 function childAgentEvent(p: Record<string, unknown>, id: string): NormalizedHookFields | null {
   const base = { sessionId: str(p.session_id), turnId: undefined }
   switch (p.hook_event_name) {
-    case 'PermissionRequest': return { kind: 'permission-check', ...base, subagent: { id }, ...permission(toolRequest(str(p.tool_name), p.tool_input)) }
+    case 'Ask': return { kind: 'permission-wait', ...base, subagent: { id }, ...asked(p), ask: undefined }
+    case 'AskEnd': return { kind: 'activity', ...base, subagent: { id }, askId: str(p.ask_id) ?? undefined }
     case 'SubagentStop': return { kind: 'activity', ...base, subagent: { id, done: true } }
     case 'SubagentStart': return { kind: 'activity', ...base, subagent: { id, started: true } }
-    case 'PreToolUse': case 'PostToolUse': case 'PostToolUseFailure': case 'PermissionDenied':
-      return { kind: 'activity', ...base, subagent: { id } }
+    case 'PreToolUse': return { kind: 'activity', ...base, subagent: { id }, ...hookTool(p) }
+    case 'PostToolUse': case 'PostToolUseFailure':
+      return { kind: 'activity', ...base, subagent: { id }, ...hookTool(p, true) }
     default: return null
   }
 }
@@ -386,16 +389,19 @@ function snakeCaseToolCall(p: Record<string, unknown>, sessionId: string | null,
 }
 
 // ---------------------------------------------------------------------------
-// Shared {hooks: {<Event>: [groups]}} file merge — claude's
-// settings.local.json and codex's hooks.json use the same shape.
+// What Cate once put into the person's hook files: codex's hooks.json, and
+// claude's settings.local.json, which has the same shape.
 // ---------------------------------------------------------------------------
 
-/** One matcher-group per event, holding only our bridge command. */
+/** One matcher-group of an event. */
 interface HookGroup {
   matcher?: unknown
   hooks?: Array<{ type?: unknown; command?: unknown }>
   [k: string]: unknown
 }
+
+/** A file that was all Cate's. */
+const ownFile = (existing: string): AgentHookStrip => existing.includes(CATE_HOOK_MARKER) ? { delete: true } : null
 
 interface SharedHooksJson {
   hooks?: Record<string, HookGroup[]>
@@ -403,61 +409,8 @@ interface SharedHooksJson {
 }
 
 /**
- * Merge OUR one-command group into every tracked event of a SHARED hooks file.
- * Merge, never clobber: the file also carries user content (claude's "always
- * allow" grants, a user's own codex hooks), so every user field and every user
- * hook group is preserved. Only groups consisting solely of STALE Cate bridge
- * entries (recognized by the marker) are dropped, then the fresh group is
- * appended per tracked event. Returns the new content, or null to leave the
- * file untouched (unparseable, or already correct).
- */
-function mergeSharedHooksFile(
-  existing: string | null,
-  events: readonly string[],
-  oursGroup: (event: string) => HookGroup,
-): string | null {
-  if (existing === null) {
-    return JSON.stringify({ hooks: Object.fromEntries(events.map((e) => [e, [oursGroup(e)]])) }, null, 2) + '\n'
-  }
-  let parsed: SharedHooksJson
-  try {
-    parsed = JSON.parse(existing) as SharedHooksJson
-    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null
-  } catch {
-    return null
-  }
-  // The !Array.isArray guard is load-bearing: a `"hooks": []` value passes
-  // the typeof-object check, and named keys assigned onto an array are
-  // silently dropped by JSON.stringify — the file would look merged but
-  // carry no hooks.
-  const hooks: Record<string, HookGroup[]> =
-    typeof parsed.hooks === 'object' && parsed.hooks !== null && !Array.isArray(parsed.hooks)
-      ? parsed.hooks
-      : {}
-  for (const event of events) {
-    const kept: HookGroup[] = []
-    for (const group of Array.isArray(hooks[event]) ? hooks[event] : []) {
-      if (typeof group !== 'object' || group === null) {
-        kept.push(group)
-        continue
-      }
-      const entries = Array.isArray(group.hooks) ? group.hooks : []
-      const filtered = entries.filter(
-        (h) => !(typeof h?.command === 'string' && h.command.includes(CATE_HOOK_MARKER)),
-      )
-      if (entries.length > 0 && filtered.length === 0) continue // group was ours
-      kept.push(filtered.length === entries.length ? group : { ...group, hooks: filtered })
-    }
-    hooks[event] = [...kept, oursGroup(event)]
-  }
-  const out = JSON.stringify({ ...parsed, hooks }, null, 2) + '\n'
-  return out === existing ? null : out
-}
-
-/**
- * Inverse of mergeSharedHooksFile: drop OUR bridge entries from every tracked
- * event, preserving every user entry and field, and prune events left empty by
- * the removal. Returns { content } when anything of ours was removed, or null
+ * Drop OUR bridge entries from every tracked event, preserving every user
+ * entry and field, and prune events left empty by the removal. Returns { content } when anything of ours was removed, or null
  * when the file has nothing of ours / is unparseable (leave it alone). Never
  * deletes the file — it is shared with the user's own hooks.
  */
@@ -503,17 +456,13 @@ function stripSharedHooksFile(existing: string, events: readonly string[]): Agen
 }
 
 // ---------------------------------------------------------------------------
-// claude — hooks ride in <workspace>/.claude/settings.local.json (project
-// scope, merged by claude over user settings; same file whether claude is in
-// TUI or -p mode). File injection on purpose: the original per-invocation
-// `--settings` argv channel was launch-method dependent — every rc-file
-// `export PATH="~/.local/bin:$PATH"` prepend (uv/bun/brew boilerplate — and
-// claude installs into ~/.local/bin), alias, and absolute-path launch
-// silently sidestepped it. JSON payload on hook stdin;
-// session_id/transcript_path/cwd on every event.
+// claude: a module of Cate's inside the CLI (claudeModule.ts) says what Claude
+// itself knows of its turns, calls and questions, with
+// session_id/transcript_path/cwd on every payload.
 // ---------------------------------------------------------------------------
 
-const CLAUDE_EVENTS = [
+/** Where Cate used to put hooks of its own. */
+const CLAUDE_SETTINGS_EVENTS = [
   'SessionStart', 'UserPromptSubmit', 'PermissionRequest', 'Notification',
   'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionDenied', 'Stop', 'StopFailure', 'Interrupt',
   'PreCompact', 'PostCompact', 'SessionEnd', 'SubagentStart', 'SubagentStop',
@@ -548,86 +497,55 @@ const claudeBackground = (p: Record<string, unknown>): Pick<AgentHookEvent, 'bac
 
 const claudeSpec: AgentHookSpec = {
   reportsAtLaunch: true,
-  // Claude Code before 2.1.335 has no Interrupt hook: an aborted turn is only
-  // a message of the user's in the transcript ("... for tool use" too). A turn
-  // that finished leaves its duration; the last one's may be written late.
-  unreportedEnd: (appended, _turnId, since) => {
-    for (const line of appended.split('\n')) {
-      const finished = line.includes('"turn_duration"')
-      if (!finished && !line.includes('[Request interrupted by user')) continue
-      let entry: Record<string, unknown>
-      try { entry = obj(JSON.parse(line)) } catch { continue }
-      if (finished && entry.type === 'system' && entry.subtype === 'turn_duration' && entry.isSidechain !== true
-        && Date.parse(str(entry.timestamp) ?? '') > since) return {}
-      if (entry.type !== 'user' || entry.isSidechain === true) continue
-      const { content } = obj(entry.message)
-      const said = Array.isArray(content) ? content.map((block) => obj(block).type === 'text' ? str(obj(block).text) : undefined) : [str(content)]
-      if (said.some((text) => text?.startsWith('[Request interrupted by user'))) return { interrupted: true }
-    }
-    return null
-  },
-  projectFiles: [
-    {
-      relPath: '.claude/settings.local.json',
-      // Shared with claude's own writes (its "always allow" permission grants
-      // land in this file) — merged, never clobbered.
-      build: (existing, ctx) =>
-        mergeSharedHooksFile(existing, CLAUDE_EVENTS, () => ({
-          hooks: [{ type: 'command', command: ctx.bridgeCommand }],
-        })),
-      strip: (existing) => stripSharedHooksFile(existing, CLAUDE_EVENTS),
-    },
-  ],
+  // Its own abort leaves a running command behind.
+  // A prompt given by code is not the person's to Claude: it goes missing
+  // after an interrupt, and comes without Cate's context.
+  takes: { interrupts: 'afterKey' },
+  asksAtOnce: true,
+  code: { folder: CLAUDE_MODULE_FOLDER, files: CLAUDE_MODULE_FILES, via: {
+    name: CLAUDE_MODULE_ENV,
+    with: (value, folder, delimiter) => [...foldersWithout(value, CLAUDE_MODULE_FOLDER, delimiter), folder].join(delimiter),
+    without: (value, delimiter) => foldersWithout(value, CLAUDE_MODULE_FOLDER, delimiter).join(delimiter) || undefined,
+  } },
+  leftover: { relPath: '.claude/settings.local.json', strip: (existing) => stripSharedHooksFile(existing, CLAUDE_SETTINGS_EVENTS) },
   normalize: (p) => {
     const base = {
       sessionId: str(p.session_id),
       cwd: str(p.cwd) ?? undefined,
       transcriptPath: str(p.transcript_path) ?? undefined,
     }
-    // Claude compacts in an agent of its own, whose failure is the only word
-    // of a compaction that failed.
     const child = childAgent(p)
-    if (child) {
-      return p.hook_event_name === 'StopFailure'
-        ? { kind: 'activity', ...base, compactionError: words(p.last_assistant_message) ?? words(p.error) ?? 'Compaction failed.' }
-        : childAgentEvent(p, child)
-    }
+    if (child) return childAgentEvent(p, child)
     switch (p.hook_event_name) {
       case 'SessionStart': return { kind: 'session-start', ...base }
+      // A turn nobody's prompt started: background work ended, or it goes on.
+      case 'TurnStart': return { kind: 'turn-start', ...base, ...(!str(p.prompt)?.trim() || endedTasks(p.prompt).length ? { automatic: true as const } : {}) }
+      case 'TurnEnd': return {
+        kind: 'turn-end', ...base, ...claudeBackground(p),
+        ...(p.interrupted === true ? { interrupted: true as const } : p.error !== undefined ? { error: words(p.error) ?? 'The request failed.' } : {}),
+      }
+      case 'State': return p.state === 'working' || p.state === 'blocked' || p.state === 'idle' ? { kind: 'activity', ...base, state: p.state } : null
+      case 'Ask': return { kind: 'permission-wait', ...base, ...asked(p, claudeAlways(p)) }
+      case 'AskEnd': return { kind: 'turn-resume', ...base, askId: str(p.ask_id) ?? undefined }
       case 'UserPromptSubmit': {
         const ended = endedTasks(p.prompt)
-        return { kind: 'turn-start', ...base, ...(ended.length ? { automatic: true as const, backgroundEnded: ended.map(({ id }) => id) } : {}) }
+        return ended.length ? { kind: 'activity', ...base, backgroundEnded: ended.map(({ id }) => id) } : null
       }
-      // PreToolUse is activity, not evidence that approval was granted. The
-      // two tools that are a question to the person wait from here: their
-      // Notification comes seconds later.
-      case 'PreToolUse':
-        if (p.tool_name === 'AskUserQuestion') return { kind: 'permission-wait', ...base, ...hookTool(p), permission: question(p.tool_input) }
-        if (p.tool_name === 'ExitPlanMode') return { kind: 'permission-wait', ...base, ...hookTool(p), permission: 'The plan is ready for your approval.' }
-        return { kind: 'turn-resume', ...base, ...hookTool(p) }
-      // Fires after EVERY executed tool call. This confirms the turn is still
-      // active and remains a fallback resume edge for older Claude versions.
+      case 'PreToolUse': return { kind: 'turn-resume', ...base, ...hookTool(p) }
       case 'PostToolUse':
-      case 'PostToolUseFailure':
-      case 'PermissionDenied': {
+      case 'PostToolUseFailure': {
         const { tool } = hookTool(p, true)
         const background = claudeTask(p)
         return { kind: 'turn-resume', ...base, ...(tool ? { tool: { ...tool, input: p.tool_input, ...(background ? { background } : {}) } } : {}) }
       }
-      case 'Stop': return { kind: 'turn-end', ...base, ...claudeBackground(p) }
-      case 'StopFailure': return { kind: 'turn-end', ...base, ...claudeBackground(p), error: words(p.last_assistant_message) ?? words(p.error) ?? 'The request failed.' }
-      case 'Interrupt': return { kind: 'turn-end', ...base, interrupted: true }
-      case 'PreCompact': return { kind: 'activity', ...base, compacting: true }
-      case 'PostCompact': return { kind: 'activity', ...base, compacting: false }
+      // Claude also summarizes on its own, mostly ahead of time beside the
+      // turn or while it idles, uses that at a later prompt or never, and says
+      // no end: it takes prompts all along. Only what the person asked for
+      // keeps it busy.
+      case 'PreCompact': return p.trigger === 'manual' ? { kind: 'activity', ...base, compacting: true } : null
+      case 'PostCompact': return p.trigger === 'manual' ? { kind: 'activity', ...base, compacting: false, ...(p.interrupted === true ? { interrupted: true as const } : {}) } : null
+      case 'CompactFailed': return { kind: 'activity', ...base, compactionError: words(p.error) ?? 'Compaction failed.' }
       case 'SessionEnd': return { kind: 'session-end', ...base, ...(p.reason === 'clear' ? { conversationReset: true as const } : {}) }
-      // Other hooks may resolve a PermissionRequest automatically.
-      case 'PermissionRequest': return { kind: 'permission-check', ...base, ...permission(toolRequest(str(p.tool_name), p.tool_input)) }
-      // This notification confirms a human prompt; the request before it said
-      // what for. Claude applies its own delay (about six seconds).
-      case 'Notification':
-        return p.notification_type === 'permission_prompt'
-          ? { kind: 'permission-wait', ...base, ...permission(p.message) }
-          : null
       default: return null
     }
   },
@@ -644,7 +562,6 @@ const claudeSpec: AgentHookSpec = {
         return task ? snakeCaseToolUse(p, 'background', { task: task.id, output: undefined }) : snakeCaseToolUse(p, 'end')
       }
       case 'PostToolUseFailure': return snakeCaseToolUse(p, 'end', { failed: true, output: outputText(p.error) })
-      case 'PermissionDenied': return snakeCaseToolUse(p, 'end', { failed: true, output: outputText(p.reason) ?? 'Not allowed.' })
       case 'UserPromptSubmit': return endedTasks(p.prompt).map(({ id, failed, summary }) =>
         ({ phase: 'end', task: id, ...(failed ? { failed: true as const } : {}), ...(summary ? { output: summary } : {}) }))
       case 'SubagentStop': return childAgent(p) ? [{ phase: 'end', task: childAgent(p) }] : []
@@ -653,87 +570,64 @@ const claudeSpec: AgentHookSpec = {
   },
 }
 
+const CLAUDE_SCOPES: Readonly<Record<string, string>> = {
+  session: 'until this session ends', localSettings: 'in this project', projectSettings: 'in this project', userSettings: 'in every project',
+}
+
+/** What Claude's own "don't ask again" changes (`suggestions`); nothing when
+ *  Cate cannot tell all of it. */
+function claudeAlways(p: Record<string, unknown>): string | undefined {
+  if (p.tool_name === 'ExitPlanMode') return 'Edits to files, until this session ends'
+  const updates = (Array.isArray(p.suggestions) ? p.suggestions : []).map(obj).map((update): string | null => {
+    const scope = CLAUDE_SCOPES[str(update.destination) ?? '']
+    if (!scope) return null
+    if (update.type === 'setMode' && update.mode === 'acceptEdits') return `Edits to files, ${scope}`
+    if (update.type === 'addDirectories' && Array.isArray(update.directories)) return `Work in ${update.directories.join(', ')}, ${scope}`
+    if (update.type !== 'addRules' || update.behavior !== 'allow' || !Array.isArray(update.rules)) return null
+    return `${update.rules.map(obj).map(({ toolName: tool, ruleContent }) => covers(str(tool) ?? 'Tool', str(ruleContent) ?? undefined)).join('; ')}, ${scope}`
+  })
+  return updates.length && updates.every((update) => update !== null) ? updates.join('. ') : undefined
+}
+
 // ---------------------------------------------------------------------------
-// codex — hooks ride in <project>/.codex/hooks.json (repo scope, discovered
-// by codex itself). File injection on purpose: the earlier six per-invocation
-// `-c` overrides were argv injection, which any alias, rc-file PATH prepend,
-// or absolute-path launch silently bypasses. Codex loads project hooks ONLY
-// from a folder the user trusts, and unknown hooks get a ONE-TIME interactive
-// review prompt (non-interactive runs silently skip them); on "trust", codex
-// persists the grant in ITS OWN user state, keyed by the hook source path and
-// a hash of the handler identity. That trust key is why the bridge command
-// path must stay stable across app restarts (see the stable hooks dir in
-// runtime/hooks/agentHooks.ts) — a churning path would re-prompt
-// "modified since last trusted" on every boot. Schema and trust behavior were
-// verified live against codex.
+// codex: each terminal's Codex has a server of its own, and Cate's client of
+// it (codexBridge.ts) says what the server knows of its turns, calls and
+// questions, with session_id/transcript_path/cwd on every payload.
 // ---------------------------------------------------------------------------
 
-/** hooks.json event keys (CamelCase). Codex's own trust-state keys use
- *  snake_case labels of these same events — a codex quirk the live suite's
- *  trust harness mirrors. */
-const CODEX_EVENTS = [
+/** Where Cate used to put hooks of its own. */
+const CODEX_HOOK_EVENTS = [
   'SessionStart', 'UserPromptSubmit', 'PermissionRequest', 'PreToolUse', 'PostToolUse', 'PreCompact', 'PostCompact', 'Stop', 'Interrupt',
 ]
 
-const CODEX_HOOK_TIMEOUT = 60
+/** Why a turn failed, in the provider's own words when they come as its JSON. */
+function failure(error: unknown): string {
+  let said: unknown
+  try { said = obj(obj(JSON.parse(str(error) ?? '')).error).message } catch { /* words as they are */ }
+  return words(said) ?? words(error) ?? 'The request failed.'
+}
+
+/** What `acceptForSession`, or the rule Codex proposes, allows from now on. */
+function codexAlways(p: Record<string, unknown>): string | undefined {
+  if (Array.isArray(p.rule)) return `Commands that start with ${p.rule.join(' ')}, in every project`
+  return p.for_session !== true ? undefined
+    : p.tool_name === 'apply_patch' ? 'Edits to these files, until this session ends' : 'This command, until this session ends'
+}
 
 const codexSpec: AgentHookSpec = {
-  readsMainCheckout: true,
-  // A request that failed ends the turn with no hook (verified live): only the
-  // rollout's `task_complete` says so, with the error.
-  unreportedEnd: (appended, turnId) => {
-    for (const line of appended.split('\n')) {
-      if (!line.includes('"task_complete"')) continue
-      let payload: Record<string, unknown>
-      try { payload = obj(obj(JSON.parse(line)).payload) } catch { continue }
-      if (payload.type !== 'task_complete' || (turnId && payload.turn_id !== turnId)) continue
-      const error = str(obj(payload.error).message)
-      if (!error) return {}
-      // The provider's own JSON, as far as it reads as one.
-      let said: unknown
-      try { said = obj(obj(JSON.parse(error)).error).message } catch { /* words as they are */ }
-      return { error: words(said) ?? words(error) ?? 'The request failed.' }
-    }
-    return null
-  },
-  // The rollout records every command's end with its exit code, also of one
-  // left in the background, whose end no hook reports.
-  endedCalls: (appended) => appended.split('\n').flatMap((line): AgentToolUse[] => {
-    if (!line.includes('"CommandExecution"')) return []
-    let payload: Record<string, unknown>
-    try { payload = obj(obj(JSON.parse(line)).payload) } catch { return [] }
-    const item = obj(payload.item)
-    const callId = str(item.id)
-    if (payload.type !== 'item_completed' || item.type !== 'CommandExecution' || !callId) return []
-    const output = outputText(item.aggregated_output) ?? (item.status === 'declined' ? 'Not allowed.' : undefined)
-    const failed = item.status === 'declined' || item.status === 'failed' || (typeof item.exit_code === 'number' && item.exit_code !== 0)
-    return [{ phase: 'end', callId, ...(output ? { output } : {}), ...(failed ? { failed: true as const } : {}) }]
-  }),
-  reportsAtLaunch: false,
-  projectFiles: [
-    {
-      relPath: '.codex/hooks.json',
-      // Shared with the user's own codex hooks — merged, never clobbered.
-      build: (existing, ctx) =>
-        mergeSharedHooksFile(existing, CODEX_EVENTS, (event) => ({
-          hooks: [{
-            type: 'command',
-            command: ctx.bridgeCommand,
-            timeout: event === 'Interrupt' ? 3 : CODEX_HOOK_TIMEOUT,
-          }],
-        })),
-      strip: (existing) => stripSharedHooksFile(existing, CODEX_EVENTS),
-    },
-  ],
-  // Codex's shared app-server daemon launches hooks with the daemon's
-  // environment, so a hook cannot identify the terminal that submitted a
-  // prompt. An explicitly present (but empty) executor URL makes Codex use its
-  // local executor and embedded app-server, preserving this PTY's hook
-  // identity for a plain `codex` invocation. A user-selected executor URL wins.
-  ptyEnv: (enabled): Record<string, string> => enabled ? { CODEX_EXEC_SERVER_URL: '' } : {},
+  leftoverMenu: '\x1b',
+  reportsAtLaunch: true,
+  takes: { prompts: true, interrupts: true },
+  asksAtOnce: true,
+  commandsRunOn: true,
+  code: { folder: CODEX_LAUNCHER_FOLDER, files: CODEX_LAUNCHER_FILES, via: 'launcher' },
+  leftover: { relPath: '.codex/hooks.json', strip: (existing) => stripSharedHooksFile(existing, CODEX_HOOK_EVENTS) },
   normalize: (p) => {
     const child = childAgent(p)
-    if (child) return childAgentEvent(p, child)
+    if (child) {
+      const event = childAgentEvent(p, child)
+      return event?.subagent?.started ? { ...event, subagent: { ...event.subagent, runsOn: true } } : event
+    }
     const base = {
       sessionId: str(p.session_id),
       cwd: str(p.cwd) ?? undefined,
@@ -741,70 +635,83 @@ const codexSpec: AgentHookSpec = {
     }
     switch (p.hook_event_name) {
       case 'SessionStart': return { kind: 'session-start', ...base }
-      case 'UserPromptSubmit': return { kind: 'turn-start', ...base }
-      // A command it yielded from runs on, also after an interrupt.
-      case 'Stop': return { kind: 'turn-end', ...base, commandsRunOn: true }
-      case 'Interrupt': return { kind: 'turn-end', ...base, interrupted: true, commandsRunOn: true }
+      case 'TurnStart': return { kind: 'turn-start', ...base }
+      case 'TurnEnd': return {
+        kind: 'turn-end', ...base,
+        ...(p.interrupted === true ? { interrupted: true as const } : p.error !== undefined ? { error: failure(p.error) } : {}),
+        // Its plan mode ends with the turn, and a menu of the terminal's.
+        ...(str(p.plan) ? { ...planned(p.plan), askId: str(p.ask_id) ?? undefined } : {}),
+      }
+      case 'Ask': {
+        const what = asked(p, codexAlways(p))
+        if (p.standing !== true) return { kind: 'permission-wait', ...base, ...what }
+        return what.ask?.kind === 'questions' ? { kind: 'activity', ...base, ...what, ask: { ...what.ask, standing: true } } : null
+      }
+      case 'AskEnd': return { kind: 'turn-resume', ...base, askId: str(p.ask_id) ?? undefined }
+      case 'PreToolUse': return { kind: 'turn-resume', ...base, ...hookTool(p) }
+      // One that ends after its turn says nothing about the turn that runs.
+      case 'PostToolUse': return { kind: p.turn_id === undefined ? 'activity' : 'turn-resume', ...base, ...hookTool(p, true) }
       case 'PreCompact': return { kind: 'activity', ...base, compacting: true }
       case 'PostCompact': return { kind: 'activity', ...base, compacting: false }
-      // Runs BEFORE Codex chooses hooks, automatic review, or the user. The
-      // hook's permission_mode describes policy, not the selected reviewer,
-      // and Codex exposes no hook for the later human-prompt boundary: the
-      // runtime reads its resolved approval config instead.
-      case 'PermissionRequest':
-        return { kind: 'permission-check', ...base, ...permission(toolRequest(str(p.tool_name), p.tool_input)) }
-      // Fires after an approval is resolved and immediately before the tool
-      // starts. This clears permission-wait while a long-running command is
-      // executing instead of leaving the UI blocked until PostToolUse.
-      case 'PreToolUse':
-        return p.tool_name === 'request_user_input'
-          ? { kind: 'permission-wait', ...base, ...hookTool(p), permission: question(p.tool_input) }
-          : { kind: 'turn-resume', ...base, ...hookTool(p) }
-      // Fires after EVERY executed tool call. This confirms the turn is still
-      // active and remains a fallback resume edge for older Codex versions.
-      case 'PostToolUse': return { kind: 'turn-resume', ...base, ...hookTool(p, true) }
-      // SessionEnd never fires (pinned live) — no mapping on purpose.
       default: return null
     }
   },
   toolCall: (p) => p.hook_event_name === 'PostToolUse' ? snakeCaseToolCall(p, str(p.session_id)) : null,
-  toolStart: (p) => p.hook_event_name === 'PreToolUse' ? snakeCaseToolCall(p, str(p.session_id)) : null,
+  toolStart: (p) => p.hook_event_name === 'PreToolUse'
+    ? { ...snakeCaseToolCall(p, str(p.session_id)), ...(typeof p.started_at_ms === 'number' ? { startedAt: p.started_at_ms } : {}) } : null,
   toolUses: (p) => p.hook_event_name === 'PreToolUse' ? snakeCaseToolUse(p, 'start')
-    : p.hook_event_name === 'PostToolUse' ? snakeCaseToolUse(p, 'end') : [],
+    : p.hook_event_name === 'PostToolUse' ? snakeCaseToolUse(p, 'end', obj(p.tool_response).status === 'failed' ? { failed: true } : {}) : [],
 }
 
 // ---------------------------------------------------------------------------
-// opencode — an in-process plugin at <project>/.opencode/plugin/cate-hook.js.
-// opencode scans `{plugin,plugins}/*.{ts,js}` under every config directory it
-// resolves and imports each match at startup (verified against the 1.18.3
-// binary: a probe file in .opencode/plugin/ was loaded and received
-// session.created / session.status). Two contract details that
-// suite pins: the extension must be .js (.mjs is outside the glob), and EVERY
-// exported factory is invoked — not just the default — hence a single named
-// export here.
-//
-// This replaced an earlier OPENCODE_CONFIG_CONTENT ambient-env injection. The
-// repo file is the documented channel, it survives a user who sets that var
-// themselves, and it puts opencode on the same Auto/On/Off tri-state (and the
-// same ownership/strip rules) as every other agent.
+// opencode — an in-process plugin, which OPENCODE_CONFIG_CONTENT brings.
+// EVERY exported factory is invoked, not just the default, hence the single
+// named export.
 //
 // The plugin forwards only the four bus events Cate tracks; the bus is
 // otherwise chatty (message parts, plugin.added, catalog.updated…).
 // ---------------------------------------------------------------------------
 
-const OPENCODE_PLUGIN_SOURCE = `// cate-hook — generated by Cate (agent hook injection); do not edit.
+/** What its "always" allows: the patterns it names, while its server runs. */
+function opencodeAlways(p: Record<string, unknown>): string | undefined {
+  const patterns = Array.isArray(p.always) ? p.always.filter((pattern) => typeof pattern === 'string') : []
+  return patterns.length ? `${patterns.map((pattern) => covers(str(p.permission) ?? 'Tool', pattern)).join('; ')}, until OpenCode closes` : undefined
+}
+
+const OPENCODE_PLUGIN_FOLDER = 'cate-hook-opencode', OPENCODE_PLUGIN_FILE = 'cate-hook.js'
+/** OpenCode's configuration from the environment, which it reads beside the
+ *  person's files, the plugins of all together. */
+const OPENCODE_CONFIG: AgentCodeVariable = {
+  name: 'OPENCODE_CONFIG_CONTENT',
+  with(value, folder) {
+    const config = opencodeConfig(value || '{}')
+    if (!config) return null
+    const file = `${folder}/${OPENCODE_PLUGIN_FILE}`.replaceAll('\\', '/')
+    return JSON.stringify({ ...config, plugin: [...config.plugin, `file://${file.startsWith('/') ? '' : '/'}${encodeURI(file)}`] })
+  },
+  without(value) {
+    const config = opencodeConfig(value)
+    if (!config) return value
+    const { plugin, ...rest } = config
+    return plugin.length || Object.keys(rest).length ? JSON.stringify({ ...rest, ...(plugin.length ? { plugin } : {}) }) : undefined
+  },
+}
+/** What the variable says, without Cate's plugin; null when it does not parse. */
+function opencodeConfig(value: string): { plugin: unknown[]; [key: string]: unknown } | null {
+  try {
+    const config: unknown = JSON.parse(value)
+    if (!config || typeof config !== 'object' || Array.isArray(config)) return null
+    const { plugin } = config as { plugin?: unknown }
+    return { ...config, plugin: (Array.isArray(plugin) ? plugin : []).filter((one) => !String(one).endsWith(`/${OPENCODE_PLUGIN_FOLDER}/${OPENCODE_PLUGIN_FILE}`)) }
+  } catch { return null }
+}
+
+const OPENCODE_PLUGIN_SOURCE = `// cate-hook — generated by Cate (agent integration); do not edit.
 // Inert outside Cate terminals: it no-ops unless the CATE_HOOK_* env vars are set.
 const ENDPOINT = process.env.${CATE_HOOK_ENDPOINT_ENV}
 const TOKEN = process.env.${CATE_HOOK_TOKEN_ENV}
 const TRACKED = new Set(["session.created", "session.status", "session.error", "session.compacted", "permission.asked", "permission.replied", "question.asked", "question.replied", "question.rejected", "message.part.updated", "message.updated"])
-/** Posts one after another, and again when Cate was too busy to answer: a lost
- *  post would leave the agent's state wrong. */
-async function deliver(url, headers, body) {
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try { await fetch(url, { method: "POST", headers, signal: AbortSignal.timeout(3000), body }); return }
-    catch (error) { if (/refused/i.test(String(error?.cause?.code ?? error?.code ?? ""))) return }
-  }
-}
+${DELIVERY_JS}
 /** An agent's sessions started for it, by the one they work for. */
 const SUBAGENT_SESSIONS = new Map()
 async function promptContext(sessionId) {
@@ -817,8 +724,67 @@ async function promptContext(sessionId) {
     return response.ok ? await response.text() : ""
   } catch { return "" }
 }
-export const CateHookBridge = async () => {
+/** What Cate wants next, of \`askId\` when given; null when nothing for now, and
+ *  undefined when there will be nothing more. */
+async function command(askId, hello) {
+  for (;;) {
+    try {
+      const response = await fetch(ENDPOINT + "/commands", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: "Bearer " + TOKEN },
+        body: JSON.stringify({ agentId: "opencode", terminalId: process.env.${CATE_TERMINAL_ID_ENV} ?? null, pid: process.pid, askId, hello }),
+      })
+      return response.status === 204 ? null : response.status === 200 ? await response.json() : undefined
+    } catch (error) {
+      if (/refused/i.test(String(error?.cause?.code ?? error?.code ?? ""))) return undefined
+      await new Promise((resolve) => setTimeout(resolve, 1000))
+    }
+  }
+}
+/** As the person's prompt: with what they last chose in that session. */
+async function submit(client, text, id) {
+  const { data } = await client.session.messages({ path: { id }, query: { limit: 50 } })
+  const last = data?.findLast(({ info }) => info.role === "user")?.info
+  await client.session.promptAsync({ path: { id }, body: {
+    ...(last?.agent ? { agent: last.agent } : {}), ...(last?.model ? { model: last.model } : {}), ...(last?.variant ? { variant: last.variant } : {}),
+    parts: [{ type: "text", text }],
+  } })
+}
+/** The session that last worked. */
+let active
+async function obey(client) {
+  if (await command(undefined, true) !== null) return
+  for (;;) {
+    const next = await command()
+    if (next === undefined) return
+    if (next?.kind === "prompt") void submit(client, next.text, next.sessionId).catch(() => {})
+    const id = next?.sessionId ?? active
+    if (next?.kind === "interrupt" && id) void client.session.abort({ path: { id } }).catch(() => {})
+  }
+}
+const asked = new Set()
+/** Cate's answer, unless it is given in the terminal before. */
+async function answered(id) {
+  asked.add(id)
+  while (asked.has(id)) {
+    const next = await command(id)
+    if (next === undefined) return undefined
+    if (next?.kind === "answer") return next.answer
+  }
+}
+async function permit(client, sessionID, permissionID) {
+  const answer = await answered(permissionID)
+  if (answer) await client.postSessionIdPermissionsPermissionId({ path: { id: sessionID, permissionID },
+    body: { response: answer.kind !== "allow" ? "reject" : answer.always ? "always" : "once" } })
+}
+/** The client plugins get has no call of its own for this one. */
+async function reply(client, requestID) {
+  const answer = await answered(requestID)
+  if (answer) await client._client.post({ url: "/question/{requestID}/reply", path: { requestID }, body: { answers: answer.answers }, headers: { "content-type": "application/json" } })
+}
+export const CateHookBridge = async ({ client }) => {
   if (!ENDPOINT || !TOKEN) return {}
+  void obey(client).catch(() => {})
   // One after another: a tool's end must not arrive before its start.
   let delivery = Promise.resolve()
   const running = new Set()
@@ -834,6 +800,10 @@ export const CateHookBridge = async () => {
       // Of a message's updates only an abort says something.
       const aborted = event.type === "message.updated" ? props.info?.error : null
       if (event.type === "message.updated" && aborted?.name !== "MessageAbortedError") return
+      if (event.type === "permission.asked") void permit(client, props.sessionID, props.id).catch(() => {})
+      if (event.type === "question.asked") void reply(client, props.id).catch(() => {})
+      if (/^(permission|question)\\.re/.test(event.type)) asked.delete(props.requestID)
+      if (event.type === "session.status" && props.status?.type === "busy" && !SUBAGENT_SESSIONS.has(props.sessionID)) active = props.sessionID
       let sessionID = props.sessionID ?? props.part?.sessionID ?? (aborted ? props.info.sessionID : props.info?.id) ?? null
       if (sessionID && event.type === "session.created" && props.info?.parentID) {
         SUBAGENT_SESSIONS.set(sessionID, props.info.parentID)
@@ -847,18 +817,21 @@ export const CateHookBridge = async () => {
       const toolStarted = status === "running" && !running.has(part.callID)
       // What an agent it started does is posted as that agent's.
       const parentID = SUBAGENT_SESSIONS.get(sessionID) ?? null
+      let fromSubagent = false
       if (toolStarted) running.add(part.callID)
       if (toolEnded) running.delete(part.callID)
       if (part && !toolStarted && !toolEnded && part.type !== "compaction") return
       if (parentID && !toolStarted && !toolEnded) {
         // What it asks the person is the terminal's to answer.
         if (!/^(permission|question)\\./.test(event.type)) return
+        fromSubagent = true
         while (SUBAGENT_SESSIONS.has(sessionID)) sessionID = SUBAGENT_SESSIONS.get(sessionID)
       }
       const body = JSON.stringify({
         agentId: "opencode",
         terminalId: process.env.${CATE_TERMINAL_ID_ENV} ?? null,
         pid: process.pid, // in-process: this IS the agent, for presence tracking
+        at: Date.now(),
         payload: {
           type: event.type,
           sessionID,
@@ -867,7 +840,12 @@ export const CateHookBridge = async () => {
           directory: props.info?.directory ?? null,
           permission: props.permission ?? null,
           metadata: props.metadata ?? null,
+          always: props.always ?? null,
           questions: props.questions ?? null,
+          requestID: props.requestID ?? (/\\.asked$/.test(event.type) ? props.id : null) ?? null,
+          callID: props.tool?.callID ?? null,
+          reply: props.reply ?? null,
+          ...(fromSubagent ? { fromSubagent } : {}),
           error: aborted ?? props.error ?? null,
           ...(part ? { part } : {}),
         },
@@ -879,23 +857,19 @@ export const CateHookBridge = async () => {
 `
 
 const opencodeSpec: AgentHookSpec = {
+  takes: { prompts: true, interrupts: true },
+  asksAtOnce: true,
   reportsAtLaunch: false,
-  projectFiles: [
-    {
-      // `.js`, not `.mjs`: opencode's scan glob is `*.{ts,js}` only.
-      relPath: '.opencode/plugin/cate-hook.js',
-      // Cate owns this whole file (the header marker says so): rewrite on any
-      // drift and leave every other file in .opencode/plugin/ alone. The
-      // content is boot-independent (the endpoint rides in env), so an
-      // up-to-date file is never rewritten.
-      build: (existing) => (existing === OPENCODE_PLUGIN_SOURCE ? null : OPENCODE_PLUGIN_SOURCE),
-      strip: (existing) => (existing.includes(CATE_HOOK_MARKER) ? { delete: true } : null),
-    },
-  ],
+  code: { folder: OPENCODE_PLUGIN_FOLDER, files: { [OPENCODE_PLUGIN_FILE]: OPENCODE_PLUGIN_SOURCE }, via: OPENCODE_CONFIG },
+  leftover: { relPath: '.opencode/plugin/cate-hook.js', strip: ownFile },
   normalize: (p) => {
     // An agent it started: its calls are its own.
     if (str(p.parentID)) return null
     const base = { sessionId: str(p.sessionID), cwd: str(p.directory) ?? undefined }
+    const id = str(p.requestID) ? { askId: str(p.requestID)! } : {}
+    const asked = { ...id, ...(str(p.callID) ? { askCall: str(p.callID)! } : {}) }
+    /** What an agent it started asks is answered in the terminal. */
+    const own = ({ ask, ...said }: Pick<AgentHookEvent, 'permission' | 'ask'>) => ({ ...said, ...(ask && p.fromSubagent !== true ? { ask } : {}) })
     switch (p.type) {
       case 'session.created': return { kind: 'session-start', ...base }
       case 'session.status':
@@ -918,19 +892,17 @@ const opencodeSpec: AgentHookSpec = {
         const part = obj(p.part)
         // The session goes busy only after this part: the turn starts with it.
         if (part.type === 'compaction') return { kind: 'turn-start', ...base, compacting: true }
-        const id = str(part.callID), name = str(part.tool), state = obj(part.state)
-        if (part.type !== 'tool' || !id || !name) return null
-        return { kind: 'activity', ...base, tool: { id, name, ...(state.status === 'running' ? { input: state.input } : { done: true as const }) } }
+        const callId = str(part.callID), name = str(part.tool), state = obj(part.state)
+        if (part.type !== 'tool' || !callId || !name) return null
+        return { kind: 'activity', ...base, tool: { id: callId, name, ...(state.status === 'running' ? { input: state.input } : { done: true as const }) } }
       }
-      case 'question.asked': return { kind: 'permission-wait', ...base, permission: question(p) }
+      case 'question.asked': return { kind: 'permission-wait', ...base, ...own(questioned(p)), ...asked }
       case 'question.replied':
-      case 'question.rejected': return { kind: 'turn-resume', ...base }
-      case 'permission.asked': return { kind: 'permission-wait', ...base, ...permission(toolRequest(str(p.permission), p.metadata)) }
-      // The user answered the permission prompt. Even a "reject" reply keeps
-      // the turn in flight (the model receives the denial, produces text, and
-      // idles), so every reply maps to turn-resume — the later turn-end
-      // settles the state either way.
-      case 'permission.replied': return { kind: 'turn-resume', ...base }
+      case 'question.rejected': return { kind: 'turn-resume', ...base, ...id }
+      case 'permission.asked': return { kind: 'permission-wait', ...base, ...own(requested(str(p.permission), p.metadata, opencodeAlways(p))), ...asked }
+      // A "reject" ends the turn as an interrupt of the person's does: the
+      // session goes idle right after, with no word of why.
+      case 'permission.replied': return { kind: 'turn-resume', ...base, ...id, ...(p.reply === 'reject' ? { interrupted: true as const } : {}) }
       default: return null
     }
   },
@@ -970,17 +942,19 @@ const opencodeSpec: AgentHookSpec = {
 // Registry + normalization entry point
 // ---------------------------------------------------------------------------
 
-// Pi's project extension runs inside the CLI; no subprocess or global config.
+/** Its commands beside the agent itself, which take no extension. */
+const PI_COMMANDS = ['install', 'remove', 'uninstall', 'update', 'list', 'config', 'auth', 'mcp']
+const PI_EXTENSION_FILE = 'cate-hook.ts'
+const PI_LAUNCHER_SH = `case $1 in ${PI_COMMANDS.join('|')}) exec "$real" "$@" ;; esac
+exec "$real" --extension "\${0%/*}/${PI_EXTENSION_FILE}" "$@"
+`
+const PI_LAUNCHER_JS = `run(${JSON.stringify(PI_COMMANDS)}.includes(args[0]) ? args : ["--extension", path.join(here, "${PI_EXTENSION_FILE}"), ...args])
+`
+
+// Pi's extension runs inside the CLI; no subprocess or global config.
 // Target Pi >= 1.4: agent_settled includes retries, compaction and queued work.
 const PI_EXTENSION_SOURCE = `// cate-hook — generated by Cate; do not edit.
-/** Posts one after another, and again when Cate was too busy to answer: a lost
- *  post would leave the agent's state wrong. */
-async function deliver(url, headers, body) {
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try { await fetch(url, { method: "POST", headers, signal: AbortSignal.timeout(3000), body }); return }
-    catch (error) { if (/refused/i.test(String(error?.cause?.code ?? error?.code ?? ""))) return }
-  }
-}
+${DELIVERY_JS}
 export default function (pi) {
   const endpoint = process.env.CATE_HOOK_ENDPOINT
   const token = process.env.CATE_HOOK_TOKEN
@@ -1001,16 +975,16 @@ export default function (pi) {
   function post(event, ctx, extra = {}) {
     const payload = { type: event.type, sessionId: ctx.sessionManager.getSessionId(), cwd: ctx.cwd,
       transcriptPath: ctx.sessionManager.getSessionFile(), leafId: running ? undefined : ctx.sessionManager.getLeafId(), turnId, reason: event.reason, ...extra }
-    const body = JSON.stringify({ agentId: "pi", terminalId, pid: process.pid, payload })
+    const body = JSON.stringify({ agentId: "pi", terminalId, pid: process.pid, at: Date.now(), payload })
     delivery = delivery.then(() => deliver(endpoint + "/hook", headers, body))
-    return delivery
+    return briefly(delivery)
   }
   pi.on("tool_execution_start", (event, ctx) => {
-    calls.set(event.toolCallId, event.args)
+    calls.set(event.toolCallId, { id: event.toolCallId, name: event.toolName, input: event.args })
     return post(event, ctx, { toolName: event.toolName, toolCallId: event.toolCallId, input: event.args })
   })
   pi.on("tool_execution_end", (event, ctx) => {
-    const input = calls.get(event.toolCallId)
+    const input = calls.get(event.toolCallId)?.input
     calls.delete(event.toolCallId)
     clearTimeout(progress.get(event.toolCallId)?.timer)
     progress.delete(event.toolCallId)
@@ -1018,6 +992,36 @@ export default function (pi) {
       result: event.result, isError: event.isError, executed: typeof event.durationMs === "number" })
   })
   if (started) return
+  /** What Cate wants next, of \`askId\` when given; null when nothing for now,
+   *  and undefined when there will be nothing more. */
+  let link
+  const command = async (askId, hello) => {
+    const { signal } = link
+    while (!signal.aborted) {
+      try {
+        const response = await fetch(endpoint + "/commands", { method: "POST", headers, signal,
+          body: JSON.stringify({ agentId: "pi", terminalId, pid: process.pid, askId, hello }) })
+        return response.status === 204 ? null : response.status === 200 ? await response.json() : undefined
+      } catch (error) {
+        if (/refused/i.test(String(error?.cause?.code ?? error?.code ?? ""))) return undefined
+        await new Promise((resolve) => setTimeout(resolve, 1000))
+      }
+    }
+  }
+  const obey = async (ctx) => {
+    if (await command(undefined, true) !== null) return
+    for (;;) {
+      const next = await command()
+      if (next === undefined) return
+      if (next?.kind === "prompt") pi.sendUserMessage(next.text)
+      if (next?.kind === "interrupt") stop(ctx)
+    }
+  }
+  /** Nothing is asked any more, and the turn is over. */
+  const stop = (ctx) => {
+    for (const { close } of [...open]) close(undefined)
+    ctx.abort()
+  }
   // The agents a subagent call runs, at most once a second, their words and
   // their tool calls: Pi writes them to the session only when the call ends.
   pi.on("tool_execution_update", (event, ctx) => {
@@ -1044,8 +1048,55 @@ export default function (pi) {
       })) } })
     }, 1000)
   })
-  pi.on("session_start", (event, ctx) => post(event, ctx))
-  pi.on("session_shutdown", (event, ctx) => post(event, ctx))
+  // Pi says of a prompt only its title: what it asks is noted as an extension
+  // asks, and Cate's answer closes it as the person's would. One object holds
+  // every extension's prompts.
+  const open = new Set()
+  const prompts = new WeakSet()
+  const noted = (ctx) => {
+    if (!ctx.hasUI || prompts.has(ctx.ui)) return
+    prompts.add(ctx.ui)
+    for (const kind of ["select", "confirm", "input"]) {
+      const ask = ctx.ui[kind]
+      ctx.ui[kind] = (title, asked, options) => {
+        const dismissed = new AbortController()
+        const signal = options?.signal ? AbortSignal.any([options.signal, dismissed.signal]) : dismissed.signal
+        const prompt = { id: crypto.randomUUID(), kind, title, ...(kind === "select" ? { options: asked } : { message: asked }) }
+        return new Promise((resolve, reject) => {
+          const entry = { prompt, close: (answer) => {
+            open.delete(entry)
+            const [yes, no] = kind === "select" ? asked : [true, false]
+            entry.said = { value: answer?.kind === "answers" ? answer.answers[0][0] : answer?.kind === "allow" ? yes : answer || kind === "confirm" ? no : undefined }
+            dismissed.abort()
+          } }
+          open.add(entry)
+          // Only once it is off the screen: Pi takes a prompt that opens before
+          // for a part of this one, and reports neither.
+          ask(title, asked, { ...options, signal }).then((said) => { open.delete(entry); resolve(entry.said ? entry.said.value : said) }, (error) => { open.delete(entry); reject(error) })
+          void (async () => {
+            while (open.has(entry)) {
+              const next = await command(prompt.id)
+              if (next === undefined) return
+              if (next?.kind !== "answer" || !open.has(entry)) continue
+              entry.close(next.answer)
+              // A denial also stops the turn.
+              if (next.answer.kind === "deny") stop(ctx)
+            }
+          })()
+        })
+      }
+    }
+  }
+  /** The prompt on the screen, as Pi says it comes and goes. */
+  let shown
+  pi.on("session_start", (event, ctx) => {
+    link?.abort()
+    link = new AbortController()
+    noted(ctx)
+    if (ctx.hasUI) void obey(ctx)
+    return post(event, ctx)
+  })
+  pi.on("session_shutdown", (event, ctx) => { link?.abort(); return post(event, ctx) })
   pi.on("session_tree", (event, ctx) => post(event, ctx))
   pi.on("session_info_changed", (event, ctx) => post(event, ctx))
   pi.on("before_agent_start", async (_event, ctx) => {
@@ -1080,8 +1131,15 @@ export default function (pi) {
   }
   pi.on("session_compact", compactFinished)
   pi.on("session_compact_failed", compactFinished)
-  pi.on("ui_prompt_start", (event, ctx) => post(event, ctx, { title: event.title }))
-  pi.on("ui_prompt_end", (event, ctx) => post(event, ctx, { idle: ctx.isIdle() }))
+  pi.on("ui_prompt_start", (event, ctx) => {
+    shown = [...open].find(({ prompt }) => prompt.title === event.title)?.prompt ?? { id: crypto.randomUUID(), kind: event.kind }
+    return post(event, ctx, { title: event.title, prompt: shown, calls: [...calls.values()] })
+  })
+  pi.on("ui_prompt_end", (event, ctx) => {
+    const prompt = shown
+    shown = undefined
+    return post(event, ctx, { prompt, idle: ctx.isIdle() })
+  })
 }
 `
 
@@ -1106,14 +1164,21 @@ function piSubagentUses(callId: string, details: unknown, ended: boolean): Agent
   })
 }
 
+const promptId = (p: Record<string, unknown>): Pick<AgentHookEvent, 'askId'> => str(obj(p.prompt).id) ? { askId: str(obj(p.prompt).id)! } : {}
+
+/** What a Pi prompt asks, about the call that started last. */
+function piAsk(p: Record<string, unknown>): Pick<AgentHookEvent, 'permission' | 'ask' | 'askId' | 'askCall'> {
+  const call = Array.isArray(p.calls) && p.calls.length ? obj(p.calls.at(-1)) : null
+  const ask = promptAsk(p.prompt, call)
+  return { ...promptId(p), permission: (ask?.kind === 'permission' ? ask.request : ask?.kind === 'questions' ? ask.questions[0].question : str(p.title)) ?? 'The agent asks you a question.', ...(ask ? { ask } : {}), ...(str(call?.id) ? { askCall: str(call?.id)! } : {}) }
+}
+
 const piSpec: AgentHookSpec = {
+  takes: { prompts: true, interrupts: true },
   reportsAtLaunch: true,
   agentsEndWithTurn: true,
-  projectFiles: [{
-    relPath: '.pi/extensions/cate-hook.ts',
-    build: (existing) => existing === PI_EXTENSION_SOURCE ? null : PI_EXTENSION_SOURCE,
-    strip: (existing) => existing.includes(CATE_HOOK_MARKER) ? { delete: true } : null,
-  }],
+  code: { folder: 'cate-hook-pi', files: { ...launcherFiles('pi', PI_LAUNCHER_SH, PI_LAUNCHER_JS), [PI_EXTENSION_FILE]: PI_EXTENSION_SOURCE }, via: 'launcher' },
+  leftover: { relPath: '.pi/extensions/cate-hook.ts', strip: ownFile },
   normalize: (p) => {
     const base = { sessionId: str(p.sessionId), cwd: str(p.cwd) ?? undefined,
       transcriptPath: str(p.transcriptPath) ?? undefined,
@@ -1129,8 +1194,8 @@ const piSpec: AgentHookSpec = {
       case 'session_compact': case 'session_compact_failed': return p.reason === 'manual'
         ? { ...base, kind: 'turn-end', compacting: false, ...(p.aborted === true ? { interrupted: true as const } : words(p.error) ? { error: words(p.error) } : {}) }
         : { ...base, kind: 'turn-resume', compacting: false }
-      case 'ui_prompt_start': return { ...base, kind: 'permission-wait', permission: str(p.title) ?? 'The agent asks you a question.' }
-      case 'ui_prompt_end': return p.idle === true ? { ...base, kind: 'turn-end', silent: true } : { ...base, kind: 'turn-resume' }
+      case 'ui_prompt_start': return { ...base, kind: 'permission-wait', ...piAsk(p) }
+      case 'ui_prompt_end': return p.idle === true ? { ...base, kind: 'turn-end', silent: true } : { ...base, kind: 'turn-resume', ...promptId(p) }
       case 'tool_execution_start': return str(p.toolCallId) && str(p.toolName)
         ? { ...base, kind: 'activity', tool: { id: str(p.toolCallId)!, name: str(p.toolName)!, input: p.input } } : null
       case 'tool_execution_end': return { ...base, kind: 'turn-resume', ...(str(p.toolCallId) && str(p.toolName)

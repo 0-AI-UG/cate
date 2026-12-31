@@ -2,8 +2,8 @@
 // capability's `panels` stream. One subscription per workspace, shared by
 // every consumer and closed when the last one releases it.
 
-import { mirrorChannel, subscribeRuntimes, tryRuntimeFor, type ChannelMirror } from '@kernel/rpc/client'
-import type { RuntimeProxy } from '@kernel/rpc/contract'
+import { mirrorChannel, subscribeProxies, tryWorkspaceFor, type ChannelMirror } from '@kernel/rpc/client'
+import type { WorkspaceProxy } from '@kernel/rpc/contract'
 import { AGENTS, applyAgentPanelStatesChange, type AgentId, type AgentPanelStates, type PanelAgentState } from '../contract'
 
 const EMPTY: AgentPanelStates = Object.freeze({}) as AgentPanelStates
@@ -11,7 +11,7 @@ const EMPTY: AgentPanelStates = Object.freeze({}) as AgentPanelStates
 interface Entry {
   refs: number
   states: AgentPanelStates
-  runtime: RuntimeProxy | null
+  runtime: WorkspaceProxy | null
   mirror: ChannelMirror<AgentPanelStates> | null
   listeners: Set<() => void>
   stopRuntimes: () => void
@@ -33,8 +33,9 @@ function notify(entry: Entry): void {
 }
 
 function connect(workspaceId: string, entry: Entry): void {
-  const runtime = tryRuntimeFor(workspaceId)
-  if (runtime === entry.runtime && (entry.mirror || !runtime)) return
+  const runtime = tryWorkspaceFor(workspaceId)
+  // Refused while the connection came back: it would show nothing new again.
+  if (runtime === entry.runtime && (entry.mirror || !runtime)) { entry.mirror?.reopen(); return }
   entry.mirror?.dispose()
   entry.mirror = null
   entry.runtime = runtime
@@ -67,7 +68,7 @@ export function acquireAgentPanels(workspaceId: string): AgentPanelsHandle {
       stopRuntimes: () => {},
     }
     entries.set(workspaceId, created)
-    created.stopRuntimes = subscribeRuntimes(() => connect(workspaceId, created))
+    created.stopRuntimes = subscribeProxies(() => connect(workspaceId, created))
     connect(workspaceId, created)
     entry = created
   }

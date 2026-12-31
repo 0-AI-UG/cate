@@ -2,7 +2,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { installClientUi } from '@kernel/interaction'
-import { setRuntimeResolver } from '@kernel/rpc/client'
+import { setWorkspaceResolver } from '@kernel/rpc/client'
 import type { ChannelEvent } from '@kernel/rpc/contract'
 import type { AgentAvailability, AgentTypeInfo } from '@services/agents/contract'
 import { fakeStream } from '@services/agents/client/testing'
@@ -15,7 +15,7 @@ it('offers setup from the launcher when no agent is ready', async () => {
   installClientUi({ openSettings } as never)
   const stream = fakeStream<ChannelEvent<AgentAvailability, AgentAvailability>>()
   const runtime = { agents: { availability: () => stream.sub } }
-  const stop = setRuntimeResolver((id) => id === 'no-agents' ? runtime as never : null)
+  const stop = setWorkspaceResolver((id) => id === 'no-agents' ? runtime as never : null)
   const host = document.createElement('div')
   document.body.appendChild(host)
   const root = createRoot(host)

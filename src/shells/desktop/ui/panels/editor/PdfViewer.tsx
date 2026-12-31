@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import * as pdfjsLib from 'pdfjs-dist'
 import { ArrowLeft, ArrowRight } from 'lucide-react'
-import { LoadingState, IconButton, ZoomControl } from '../../kernel/interaction'
+import { ContentLoading, IconButton, ZoomControl } from '../../kernel/interaction'
 import { errorMessage } from '@kernel/interaction'
 import { DocumentErrorState } from './DocumentErrorState'
 
@@ -142,7 +142,7 @@ export default function PdfViewer({ data }: { data: Uint8Array }) {
   if (error) {
     return <DocumentErrorState message={error} onRetry={() => { setPdf(null); setNumPages(0); setReloadKey((k) => k + 1) }} />
   }
-  if (!pdf) return <LoadingState label="Opening PDF" className="flex-1 text-sm" />
+  if (!pdf) return <ContentLoading label="Opening PDF" className="flex-1" />
   return (
     <div className="flex-1 flex flex-col min-h-0">
       <div className="flex items-center gap-2 px-3 py-1.5 bg-surface-2 border-b border-subtle text-xs text-muted">

@@ -5,7 +5,7 @@
 // one is focused, and under the type in the menu bar's Panel menu when the
 // command asks).
 
-import { tryRuntimeFor } from '@kernel/rpc/client'
+import { tryWorkspaceFor } from '@kernel/rpc/client'
 import { isIconName, type ActionId, type ActionSpecs } from '@kernel/interaction/contract'
 import { documentStoreFor } from '@client/document'
 import { registerActions, requestPanelShortcut, type ActionBinding, type ActionContext } from './actions'
@@ -59,7 +59,7 @@ export function registerPanelActions(create: (type: string, context: ActionConte
           const panelId = focusedOfType(context, type)
           if (!panelId || !context.workspaceId) return
           if (command.op === undefined) requestPanelShortcut(context.workspaceId, panelId, id)
-          else await tryRuntimeFor(context.workspaceId)?.session.op({ panelId, op: command.op })
+          else await tryWorkspaceFor(context.workspaceId)?.session.op({ panelId, op: command.op })
         },
       }
     }

@@ -20,7 +20,7 @@ export const apiCapability = defineCapability('api', {
 })
 
 declare module '@kernel/rpc/contract' {
-  interface CapabilityRegistry {
+  interface WorkspaceCapabilityRegistry {
     api: typeof apiCapability
   }
 }

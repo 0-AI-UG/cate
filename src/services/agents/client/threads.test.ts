@@ -30,7 +30,7 @@ describe('threads', () => {
       panels: { a: panel('a'), b: panel('b'), c: panel('c') },
       agents: {
         a: agent({ panelId: 'a', status: 'notRunning', present: true, hooksMissing: true }),
-        b: agent({ panelId: 'b', status: 'notRunning', present: true, hooksNeedApproval: true }),
+        b: agent({ panelId: 'b', status: 'notRunning', present: true, hooksUnconfirmed: true }),
         c: agent({ panelId: 'c', status: 'notRunning', present: false, hooksMissing: true }),
       },
     }))
