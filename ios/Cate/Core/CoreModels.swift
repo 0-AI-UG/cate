@@ -332,6 +332,8 @@ struct PushStatus: Decodable, Equatable, Hashable {
     let registered: Bool
     /// `cateConnectOff`, `serviceUnavailable` or nil.
     let blocked: String?
+    /// The last push to this phone did not get through.
+    let failing: Bool?
 }
 
 struct Connection: Decodable, Equatable, Hashable {
@@ -801,6 +803,7 @@ struct CoreNotification: Decodable {
     let kind: String
     let title: String
     let body: String
+    let askId: String?
 }
 
 struct AddFolderResult: Decodable {

@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- **A question from an agent** is told as one, not as a request for permission. When one typed answer is enough, the phone notification has Reply, and it answers that very question. It works the same for Claude Code, Codex, OpenCode and Pi.
+- **The phone says when alerts are not arriving** from a computer, and when iOS notifications are off for Cate, with a button to iOS Settings.
 - **Answer an agent in the phone chat**: allow or deny a command, shown whole. It works the same for Claude Code, Codex, OpenCode and Pi, and denying always stops the turn.
 - **Always allow from the phone**, when the agent offers it. The button says exactly what is allowed from then on, and for how long.
 - **Answer an agent's questions in the phone chat**: pick one or several options, or write your own answer. That includes the questions Codex's newer models ask while they work on, which stay open after the turn.
@@ -29,6 +31,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Fixed
 
+- **The open phone app shows a banner** for every agent but the one on screen, instead of waiting for a push. The same event does not show twice.
 - **A busy Cate loses nothing an agent says**: Claude Code, Codex, OpenCode and Pi keep telling it for up to a minute, and go on with their work after three seconds. What arrives late shows with its real time and in its place in the chat, and what arrives twice counts once.
 - **Moving a Codex, OpenCode or Pi session** to another worktree no longer loses the next prompt to the old one while it still closes.
 - **Codex no longer "runs in background" forever** when Cate heard only after a turn that its command had ended.

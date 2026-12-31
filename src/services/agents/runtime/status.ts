@@ -31,7 +31,7 @@
 
 import type { ProgramStatus } from '@services/terminal/runtime'
 import { randomUUID } from 'node:crypto'
-import { AGENT_HOOK_SPECS, toolRequest, type AgentActivity, type AgentAsk, type AgentAskContent, type AgentHookEvent, type AgentId, type AgentStatus, toolName } from '../contract'
+import { AGENT_HOOK_SPECS, toolRequest, type AgentActivity, type AgentAsk, type AgentAskContent, type AgentHookEvent, type AgentId, type AgentStatus, toolName, takesReply } from '../contract'
 
 export interface StatusSignals {
   /** The agent is present in the terminal. */
@@ -85,6 +85,7 @@ interface OpenAsk {
   text?: string
   /** What a client can answer. */
   content?: AgentAskContent
+  question?: true
   /** The agent this one started that asks. */
   by?: string
 }
@@ -186,6 +187,9 @@ export interface AgentStatusMachine {
   offer(terminalId: string): string | null
   /** What it asks without waiting for the answer. */
   standing(terminalId: string): string | null
+  /** Whether what is told as `body` is a question, with its id when a typed
+   *  reply answers it; null for anything else. */
+  question(terminalId: string, body: string): { askId?: string } | null
   /** At its normal prompt: proven by a hook, or booted with no hook yet.
    *  Excludes a mid-turn permission prompt even though both show as waiting. */
   canReceivePrompt(terminalId: string): boolean
@@ -352,6 +356,7 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
     const ask: OpenAsk = {
       id: event.askId ?? randomUUID(), ...(call ? { call } : {}),
       text: event.permission, ...(event.ask ? { content: event.ask } : {}),
+      ...(event.question ? { question: true } : {}),
       ...(by ? { by } : {}),
     }
     if (!beside.some(({ id }) => id === ask.id)) nowAsks(t, [...beside, ask])
@@ -466,7 +471,7 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
         if (event.compacting === false && !t.turnActive) t.onlyCompacts = false
         recompute(event.terminalId)
         if (event.ask && event.askId && !t.standing.some(({ id }) => id === event.askId)) {
-          t.standing.push({ id: event.askId, text: event.permission, content: event.ask })
+          t.standing.push({ id: event.askId, text: event.permission, content: event.ask, ...(event.question ? { question: true } : {}) })
           onChange({ terminalId: event.terminalId, status: t.status, previous: t.status, agentId: t.agentId, attention: { permission: permissionBody(event.permission) } })
         }
         break
@@ -554,6 +559,12 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
     }
   }
 
+  const ask = (terminalId: string): AgentAsk | null => {
+    const t = trackers.get(terminalId)
+    const open = t && !t.askedBy && !unclear(t) ? openOf(t) : undefined
+    return open?.content ? { id: open.id, ...open.content } : null
+  }
+
   return {
     noteHookEvent(event) {
       const t = trackerFor(event.terminalId)
@@ -618,10 +629,14 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
     agentId: (terminalId) => trackers.get(terminalId)?.agentId ?? null,
     present: (terminalId) => trackers.get(terminalId)?.present ?? false,
 
-    ask(terminalId) {
+    ask,
+    question(terminalId, body) {
       const t = trackers.get(terminalId)
-      const open = t && !t.askedBy && !unclear(t) ? openOf(t) : undefined
-      return open?.content ? { id: open.id, ...open.content } : null
+      const told = t && [...t.asks, offerOf(t), ...t.standing].find((one) => one && permissionBody(one.text) === body)
+      if (!told?.question) return null
+      // Answered by its id only while it is the one a client can answer.
+      const open = ask(terminalId)
+      return open?.id === told.id && takesReply(open) ? { askId: open.id } : {}
     },
     openAsk(terminalId) {
       const t = trackers.get(terminalId)

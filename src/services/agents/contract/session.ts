@@ -138,14 +138,20 @@ export interface TerminalResumeStamp {
 }
 
 
-/** The one "agent needs you" notification. `permission`
- *  switches to the needs-permission variant and carries what is blocked. */
+/** The one "agent needs you" notification. `permission` carries what is
+ *  blocked, or what is asked when `question` says it is a question. */
 export function agentAttentionNotification(options: {
   panelId: string
   agentName: string | null
   permission?: string
+  /** `askId`: a typed reply answers it. */
+  question?: { askId?: string }
 }): NotificationEvent {
   const name = options.agentName ?? 'Agent'
+  if (options.permission && options.question) {
+    const { askId } = options.question
+    return { kind: 'agent.question', panelId: options.panelId, title: `${name} has a question`, body: options.permission, ...(askId ? { askId } : {}) }
+  }
   return options.permission
     ? { kind: 'agent.needsPermission', panelId: options.panelId, title: `${name} needs permission`, body: options.permission }
     : { kind: 'agent.needsInput', panelId: options.panelId, title: `${name} needs input`, body: `${name} is waiting for your response.` }

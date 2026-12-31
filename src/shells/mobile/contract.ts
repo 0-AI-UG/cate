@@ -71,10 +71,12 @@ export interface MobileNotification {
   workspaceId: string
   panelId: string | null
   /** The event's kind: `agent.needsInput`, `agent.needsPermission`,
-   *  `runtime.warning` */
+   *  `agent.question`, `runtime.warning` */
   kind: string
   title: string
   body: string
+  /** On a question a typed reply answers: its id (`agents.answer`). */
+  askId?: string
 }
 
 /** What a view the app opened is told, as JSON text (`view.event`). */
@@ -630,8 +632,7 @@ export type MobileAddFolderResult =
   | { ok: false; message: string; overlap?: { workspaceId: string; name: string; inside: boolean } & MobileWarning }
 
 export interface MobileCoreMethods {
-  /** The app came to the front or went away (its scene phase): a client in
-   *  front shows no notifications when `notifyOnlyWhenUnfocused` is on. */
+  /** The app came to the front or went away (its scene phase). */
   'app.setActive': { params: { active: boolean }; result: null }
   /** The app's appearance (its color scheme): the theme follows it while
    *  `activeThemeId` is `system`. Dark until told. */
@@ -898,6 +899,8 @@ export interface MobileCoreMethods {
    *  (`push.register`): the core registers them once with every computer it
    *  connects to. */
   'push.device': { params: { target: string; key: string }; result: null }
+  /** Reads again whether alerts reach this phone (`MobileMachine.push`). */
+  'push.refresh': { params: { machine: string }; result: null }
   /** Turns the computer's network access to Cate Connect, which pushes go
    *  through. */
   'push.useCateConnect': { params: { machine: string }; result: MobileActionResult }

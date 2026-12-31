@@ -4,7 +4,7 @@
 // core's gate decides which reach the app as banners).
 
 import { eachConnection, type WorkspaceConnection } from '@client/connections'
-import { documentStoreFor, isClientAttentive } from '@client/document'
+import { documentStoreFor } from '@client/document'
 import { pushCollapseId } from '@runtime/push/contract'
 import { acquireAgentPanels, agentPanelTitle, onAgentsWorking } from '@services/agents/client'
 import { attachNotifications, createNotificationGate } from '@workspace/notifications/client'
@@ -79,11 +79,12 @@ export function createMobileAgents(client: MobileClient, bridge: MobileBridge): 
 
   // Notification events, consumed as every client consumes them: what a
   // panel asked for shows on its agent until it works again, and the gate
-  // (this device's settings and whether the app is in front) decides which
-  // become banners.
+  // (this device's settings) decides which reach the app.
   const gate = createNotificationGate({
     settings: client.settings,
-    isFocused: isClientAttentive,
+    // The app decides what shows while it is in front: it knows which agent
+    // is on screen.
+    isFocused: () => false,
     show(workspaceId, event) {
       void bridge('notification.show', {
         id: collapseId(workspaceId, event.panelId),
@@ -92,12 +93,13 @@ export function createMobileAgents(client: MobileClient, bridge: MobileBridge): 
         kind: event.kind,
         title: event.title,
         body: event.body,
+        ...(event.kind === 'agent.question' && event.askId ? { askId: event.askId } : {}),
       }).catch(() => {})
     },
   })
   attachNotifications(client.connections, (workspaceId, event) => {
     const entry = live.get(workspaceId)
-    if (entry && event.panelId) entry.attention.set(event.panelId, event.kind === 'agent.needsPermission' ? event.body : null)
+    if (entry && event.panelId) entry.attention.set(event.panelId, event.kind === 'agent.needsPermission' || event.kind === 'agent.question' ? event.body : null)
     changed()
     gate.show(workspaceId, event)
   })

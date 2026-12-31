@@ -3,6 +3,7 @@
 // shapes captured live from the real CLIs.
 // =============================================================================
 
+import { takesReply } from './ask'
 import { describe, expect, test } from 'vitest'
 import {
   AGENT_HOOK_SPECS,
@@ -270,6 +271,28 @@ describe('what an agent does beyond running', () => {
     expect(read('opencode', part('error'))?.tool).toMatchObject(done)
     expect(read('pi', { type: 'tool_execution_start', toolCallId: 'c1', toolName: 'Bash', input: { command: 'ls' } })?.tool).toEqual(tool)
     expect(read('pi', { type: 'tool_execution_end', toolCallId: 'c1', toolName: 'Bash' })?.tool).toMatchObject(done)
+  })
+
+  test('a question is told as one, and takes a typed reply, alike in every CLI', () => {
+    const input = { questions: [{ question: 'Which color?' }] }
+    const each = [
+      read('claude-code', { hook_event_name: 'Ask', tool_name: 'AskUserQuestion', tool_input: input }),
+      read('codex', { hook_event_name: 'Ask', tool_name: 'request_user_input', tool_input: input }),
+      read('opencode', { type: 'question.asked', ...input }),
+      read('pi', { type: 'ui_prompt_start', prompt: { id: 'p1', kind: 'input', title: 'Which color?' } }),
+    ]
+    for (const asked of each) {
+      expect(asked).toMatchObject({ question: true, permission: 'Which color?' })
+      expect(asked?.ask && takesReply(asked.ask)).toBe(true)
+    }
+    // One picked from a list, and a permission, take no typed words.
+    const picked = read('pi', { type: 'ui_prompt_start', prompt: { id: 'p2', kind: 'select', title: 'Which color?', options: ['red'] } })
+    expect(picked).toMatchObject({ question: true })
+    expect(picked?.ask && takesReply(picked.ask)).toBe(false)
+    for (const asked of [
+      read('claude-code', { hook_event_name: 'Ask', tool_name: 'Bash', tool_input: { command: 'ls' } }),
+      read('pi', { type: 'ui_prompt_start', prompt: { id: 'p3', kind: 'confirm', title: 'Run it?' } }),
+    ]) expect(asked?.question).toBeUndefined()
   })
 
   test('a question to the person waits, with the question', () => {

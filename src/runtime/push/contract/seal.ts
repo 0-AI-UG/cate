@@ -20,6 +20,8 @@ export interface PushMessage {
   panelId: string | null
   title: string
   body: string
+  /** On a question a typed reply answers: its id (`agents.answer`). */
+  askId?: string
 }
 
 /** The id a device files the notification under: a newer one about the same

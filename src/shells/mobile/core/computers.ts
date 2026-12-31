@@ -24,7 +24,8 @@ export interface MobileComputers {
   facts(machine: string): MachineFacts
   /** Where this device's pushes go: registered with every connected computer. */
   setPushDevice(device: PushDevice): void
-  /** Reads the push status again (after the computer's network changed). */
+  /** Reads the push status again (after the computer's network changed, and
+   *  as the app shows it). */
   refreshPush(machine: string): void
   subscribe(listener: () => void): () => void
 }
@@ -36,8 +37,9 @@ interface Live {
   detach(): void
 }
 
-/** How often push status is read again while pushes are blocked: Cate
- *  Connect registers a moment after network access changes. */
+/** How often push status is read again while pushes are blocked or fail:
+ *  Cate Connect registers a moment after network access changes, and a push
+ *  may get through again. */
 const PUSH_RETRY_MS = 15_000
 
 export function createMobileComputers(client: Pick<MobileClient, 'connections'>): MobileComputers {
@@ -65,7 +67,8 @@ export function createMobileComputers(client: Pick<MobileClient, 'connections'>)
           if (detached) return
           entry.push = status
           changed()
-          if (status.blocked) pushTimer = setTimeout(entry.refreshPush, PUSH_RETRY_MS)
+          if (pushTimer) clearTimeout(pushTimer)
+          pushTimer = status.blocked || status.failing ? setTimeout(entry.refreshPush, PUSH_RETRY_MS) : null
         }, () => {})
       },
       detach() {
@@ -135,7 +138,7 @@ export function createMobileComputers(client: Pick<MobileClient, 'connections'>)
 type ComputerMethod =
   | 'machines.pair' | 'machines.forget' | 'machines.forgetWarning' | 'machines.retry' | 'machines.retryAll' | 'machines.update'
   | 'machines.folders' | 'machines.addFolder'
-  | 'power.set' | 'push.device' | 'push.useCateConnect'
+  | 'power.set' | 'push.device' | 'push.refresh' | 'push.useCateConnect'
 
 type Handlers = {
   [K in ComputerMethod]: (params: MobileCoreMethods[K]['params']) => Promise<MobileCoreMethods[K]['result']>
@@ -196,6 +199,10 @@ export function createComputerHandlers(client: MobileClient, computers: MobileCo
     'power.set': ({ machine, duration }) => attempt(() => connected(machine).api.power.set({ duration })),
     async 'push.device'(device) {
       computers.setPushDevice(device)
+      return null
+    },
+    async 'push.refresh'({ machine }) {
+      computers.refreshPush(machine)
       return null
     },
     async 'push.useCateConnect'({ machine }) {

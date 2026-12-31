@@ -3,6 +3,7 @@
 // forgetting it.
 
 import SwiftUI
+import UIKit
 
 struct ComputerRoute: Hashable {
     let id: String
@@ -10,6 +11,7 @@ struct ComputerRoute: Hashable {
 
 struct ComputerView: View {
     @Environment(CoreHost.self) private var core
+    @Environment(Notifier.self) private var notifier
     @Environment(\.palette) private var palette
     @Environment(\.navigate) private var navigate
     @Environment(\.goHome) private var goHome
@@ -33,7 +35,7 @@ struct ComputerView: View {
                             Text("Makes a folder on \(computer.name) a workspace.")
                         }
                     }
-                    if computer.power != nil || computer.push != nil {
+                    if computer.power != nil || computer.push != nil || notifier.refused {
                         AwaySection(computer: computer)
                     }
                     Section {
@@ -176,6 +178,8 @@ private struct FolderPicker: View {
 /// alerts from it when the app is closed.
 private struct AwaySection: View {
     @Environment(CoreHost.self) private var core
+    @Environment(Notifier.self) private var notifier
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.palette) private var palette
     let computer: Computer
     @State private var failure: OpFailure?
@@ -203,9 +207,15 @@ private struct AwaySection: View {
                 }
                 .foregroundStyle(palette.textPrimary)
             }
+            if notifier.refused {
+                Label("Notifications are off for Cate", systemImage: "bell.slash")
+                Button("Open iOS Settings") {
+                    if let url = URL(string: UIApplication.openNotificationSettingsURLString) { UIApplication.shared.open(url) }
+                }
+            }
             if let push = computer.push {
                 LabeledContent {
-                    Text(push.blocked == nil && push.registered ? "On" : push.blocked == "cateConnectOff" ? "Off" : "Unavailable")
+                    Text(pushState(push))
                 } label: {
                     Label("Alerts while away", systemImage: "bell.badge")
                 }
@@ -225,11 +235,23 @@ private struct AwaySection: View {
                 Text("Alerts reach this phone through Cate Connect when the app is closed. The computer's network access is on the same network only.")
             } else if computer.push?.blocked == "serviceUnavailable" {
                 Text("Cate Connect is not sending alerts right now. Agents still show here while the app is open.")
+            } else if computer.push?.failing == true {
+                Text("Alerts are not arriving: the last one did not get through. Agents still show here while the app is open.")
             } else if computer.power?.busy == true {
                 Text("Kept awake while its workspaces are in use.")
             }
         }
         .alert(item: $failure) { Alert(title: Text($0.message)) }
+        // Read again as it is looked at: pushes fail while nobody asks.
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            if phase == .active { Task { await core.call("push.refresh", ["machine": computer.id]) } }
+        }
+    }
+
+    private func pushState(_ push: PushStatus) -> String {
+        if push.blocked == "cateConnectOff" || notifier.refused { return "Off" }
+        if push.blocked != nil || !push.registered { return "Unavailable" }
+        return push.failing == true ? "Not arriving" : "On"
     }
 
     @ViewBuilder

@@ -195,7 +195,7 @@ describe.each(AGENTS.map(({ id }) => id))('the chat of %s', (agentId) => {
     await say([{ ...ask, ask_id: 'q1', standing: true }])
     await running(null)
     await shows(open)
-    await vi.waitFor(() => expect(harness.notifications).toMatchObject([{ kind: 'agent.needsPermission', body: expect.stringContaining('Which color?') }]), { timeout: 4000 })
+    await vi.waitFor(() => expect(harness.notifications).toMatchObject([{ kind: 'agent.question', askId: expect.any(String), body: expect.stringContaining('Which color?') }]), { timeout: 4000 })
     await say(cli.tool('a'))
     await running(tool)
     await shows(open)
