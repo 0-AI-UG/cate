@@ -1,7 +1,7 @@
 //! What a terminal's agent reports: its turns, questions and tool calls, and
 //! the state of its panel that follows from them.
 
-use super::{Entry, HookSource, Inner, TrustedProcessError, conversation, step_time};
+use super::{Entry, HookSource, Inner, TrustedProcessError, conversation, step_time, told_time};
 use cate_model::{AgentHookEvent, AgentHookKind as Hook, AgentProvider, AgentStatus};
 use cate_protocol::DocumentSnapshot;
 use serde_json::Value;
@@ -32,6 +32,7 @@ impl Entry {
         source: HookSource,
         provider: AgentProvider,
         payload: &Value,
+        told_at: Option<i64>,
         panels: Option<&DocumentSnapshot>,
     ) -> Result<(), TrustedProcessError> {
         let root = &self.launch_root;
@@ -39,6 +40,8 @@ impl Entry {
             return Err(TrustedProcessError::Unknown);
         };
         let now = step_time();
+        let told = told_time(told_at);
+        let checkout = inner._endpoint.paths().workspace();
         let event = cate_model::normalize_agent_hook(provider, payload).map(|event| {
             let at = now.as_str();
             AgentHookEvent { at, ..event }
@@ -84,6 +87,11 @@ impl Entry {
         }
         if let Some(event) = &event {
             let Some(reset) = agent.activity.observe_hook(event.clone()) else {
+                // The end of a call from before still completes its step.
+                let same = event.session_id == agent.activity.session_id();
+                if same && event.tool.is_some_and(|tool| tool.done) {
+                    agent.note_hook_tools(provider, payload, &told, checkout);
+                }
                 return Ok(());
             };
             agent.note_running();
@@ -122,11 +130,11 @@ impl Entry {
                 }
             }
         }
-        agent.note_hook_tools(provider, payload, &now, inner._endpoint.paths().workspace());
+        agent.note_hook_tools(provider, payload, &told, checkout);
         if let Some(subagent) = event.as_ref().and_then(|event| event.subagent)
             && subagent.done
         {
-            agent.steps.settle_subagent(subagent.id, &now);
+            agent.steps.settle_subagent(subagent.id, &told);
         }
         agent.settle_steps();
         let reporter = agent.reporter(provider, root);

@@ -20,7 +20,7 @@ use hyper_util::rt::TokioIo;
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, VecDeque},
     convert::Infallible,
     io,
     net::Ipv4Addr,
@@ -31,6 +31,7 @@ use tokio::{net::TcpListener, sync::Mutex as Turn, task::JoinSet};
 
 /// A tool result goes along whole, also an image it read.
 const MAX_BODY: usize = 64 * 1024 * 1024;
+const POST_ID: &str = "x-cate-post";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -38,11 +39,36 @@ struct Post {
     agent_id: AgentProvider,
     terminal_id: String,
     pid: Option<u32>,
+    /// When it happened, in milliseconds: the post may come later.
+    at: Option<i64>,
     payload: Option<Value>,
     session_id: Option<String>,
     ask_id: Option<String>,
     #[serde(default)]
     hello: Option<bool>,
+}
+
+/// How many of the last posts are known again, of all terminals together.
+const MAX_TAKEN: usize = 2000;
+
+/// The last posts taken: a CLI repeats one it got no answer to.
+#[derive(Default)]
+struct Taken(Mutex<VecDeque<(u64, String)>>);
+
+impl Taken {
+    /// False when it was taken before.
+    fn take(&self, terminal: u64, id: String) -> bool {
+        let mut taken = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let post = (terminal, id);
+        if taken.contains(&post) {
+            return false;
+        }
+        if taken.len() == MAX_TAKEN {
+            taken.pop_front();
+        }
+        taken.push_back(post);
+        true
+    }
 }
 
 /// Whose post an event is takes a look at processes, and no later one of the
@@ -93,6 +119,7 @@ impl AgentHooks {
             trust: trust.clone(),
             document: document.clone(),
             turns: Turns::default(),
+            taken: Taken::default(),
         });
         trust.spawn_until_stopped(served.run(listener));
         Ok(())
@@ -104,6 +131,7 @@ struct Served {
     trust: TrustHandle,
     document: DocumentHandle,
     turns: Turns,
+    taken: Taken,
 }
 
 fn reply(status: StatusCode, text: String) -> Response<Full<Bytes>> {
@@ -150,6 +178,8 @@ impl Served {
             .get(AUTHORIZATION)
             .and_then(|value| value.to_str().ok()?.strip_prefix("Bearer "))
             .map(str::to_owned);
+        let id = request.headers().get(POST_ID);
+        let id = id.and_then(|value| Some(value.to_str().ok()?.to_owned()));
         let Ok(body) = Limited::new(request.into_body(), MAX_BODY).collect().await else {
             return nothing(StatusCode::BAD_REQUEST);
         };
@@ -180,7 +210,7 @@ impl Served {
             "/commands" => match self
                 .hooks
                 .links
-                .next(terminal, post.ask_id.as_deref())
+                .next(terminal, post.ask_id.as_deref(), post.pid)
                 .await
             {
                 Next::Over => nothing(StatusCode::CONFLICT),
@@ -207,16 +237,33 @@ impl Served {
                 let Some(payload) = post.payload.filter(Value::is_object) else {
                     return nothing(StatusCode::BAD_REQUEST);
                 };
+                if id.is_some_and(|id| !self.taken.take(terminal, id)) {
+                    return nothing(StatusCode::NO_CONTENT);
+                }
                 let turn = self.turns.of(terminal);
                 let _turn = turn.lock().await;
                 // One Cate does not take is no fault of the CLI's.
                 let _ = self
                     .trust
-                    .observe_agent_hook(source, post.agent_id, payload, &self.document)
+                    .observe_agent_hook(source, post.agent_id, payload, post.at, &self.document)
                     .await;
                 nothing(StatusCode::NO_CONTENT)
             }
             _ => nothing(StatusCode::NOT_FOUND),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Taken;
+
+    #[test]
+    fn a_repeated_post_is_taken_once_for_each_terminal() {
+        let taken = Taken::default();
+        assert!(taken.take(1, "a".into()));
+        assert!(!taken.take(1, "a".into()));
+        assert!(taken.take(2, "a".into()));
+        assert!(taken.take(1, "b".into()));
     }
 }

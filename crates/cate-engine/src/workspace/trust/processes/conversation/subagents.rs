@@ -319,6 +319,13 @@ fn pi_agents(
     agents
 }
 
+fn says_aborted(content: &Value) -> bool {
+    let blocks = content.as_array().into_iter().flatten();
+    let said = blocks.filter_map(|block| block["text"].as_str());
+    said.chain(content.as_str())
+        .any(|text| text.to_lowercase().contains("aborted"))
+}
+
 fn pi_call(
     agents: &mut Vec<PiAgent>,
     call: &str,
@@ -344,10 +351,13 @@ fn pi_call(
         .filter(|_| result.is_none())
         .map(list)
         .unwrap_or_default();
+    // One aborted says nothing of its agents.
+    let aborted = done.as_ref().is_some_and(Vec::is_empty)
+        && result.is_some_and(|result| says_aborted(&result["content"]));
     let count = match &done {
-        Some(done) => done.len(),
-        None if !chain.is_empty() => running.len().max(1),
-        None => asked.len(),
+        Some(done) if !aborted => done.len(),
+        _ if !chain.is_empty() => running.len().max(1),
+        _ => asked.len(),
     };
     let parallel_runs = !list(&input["tasks"]).is_empty();
     for index in 0..count.min(MAX_SUBAGENTS) {
@@ -388,5 +398,24 @@ fn pi_call(
             messages: run.map_or_else(Vec::new, |run| list(&run["messages"])),
             error,
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn an_aborted_pi_call_keeps_the_agents_it_asked_for() {
+        let input =
+            json!({"tasks": [{"agent": "a", "task": "One"}, {"agent": "b", "task": "Two"}]});
+        for (said, count) in [("Subagent was aborted", 2), ("No agents", 0)] {
+            let result = json!({"content": [{"type": "text", "text": said}], "details": {}});
+            let mut agents = Vec::new();
+            pi_call(&mut agents, "c", "", &input, Some(&result), None, false);
+            assert_eq!(agents.len(), count);
+            assert!(agents.iter().all(|agent| agent.shown.finished));
+        }
     }
 }

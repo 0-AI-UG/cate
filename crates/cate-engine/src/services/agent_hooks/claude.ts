@@ -3,10 +3,11 @@
 let endpoint, token, terminalId, pid
 /** Not in a terminal of Cate's. */
 let off = false
-/** What every payload says of the session. */
+/** What every payload says of the session, and where each agent works. */
 let base = {}
+const folders = new Map()
 /** The main conversation's turn: the last one, whether it runs, and how it goes. */
-let turnId, running = false, interrupted = false, failure, background
+let turnId, running = false, refused = false, failure, background
 /** The session's state as the engine last said it. */
 let state = {}
 /** Calls the engine will ask the person about, and what is asked, by the call's id. */
@@ -17,15 +18,22 @@ let linked = false
 /** What Cate has not heard yet, oldest first. A hook's own `$` may never answer
  *  once its turn is interrupted, so all of it goes out with the session's. */
 const outbox = []
-let wakeDelivery, wakeRest
+/** What Claude waits for, oldest first. */
+const holds = []
+let wakeDelivery, wakeHolds, wakeRest
+/** How long Claude waits until Cate heard something, and how long Cate is told. */
+const HOLD_MS = 3000, DELIVER_MS = 60000
 
 const headers = () => ({ "content-type": "application/json", authorization: "Bearer " + token })
 
 function post(payload) {
   if (off) return Promise.resolve()
   return new Promise((sent) => {
-    outbox.push({ payload: { ...base, ...payload }, sent })
+    const at = Date.now()
+    outbox.push({ payload, sent, at })
+    holds.push({ sent, at })
     wakeDelivery?.()
+    wakeHolds?.()
   })
 }
 /** One after another, and again when Cate was too busy to answer: a lost post
@@ -33,18 +41,57 @@ function post(payload) {
 async function deliver($) {
   for (;;) {
     while (outbox.length) {
-      const { payload, sent } = outbox.shift()
-      await send($, JSON.stringify({ agentId: "claude-code", terminalId, pid, payload }))
+      const { payload, sent, at, begins } = outbox.shift()
+      if (begins) await identify($, begins.after)
+      const { agent_id: agent } = payload
+      const body = JSON.stringify({ agentId: "claude-code", terminalId, pid, at, payload: { ...base, ...(folders.has(agent) ? { cwd: folders.get(agent) } : {}), ...payload } })
+      await send($, body)
       sent()
     }
     await new Promise((resolve) => { wakeDelivery = resolve })
   }
 }
-async function send($, body) {
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try { await $.http.fetch(endpoint + "/hook", { method: "POST", headers: headers(), body, timeoutMs: 3000 }); return }
-    catch (error) { if (/refused/i.test(String(error))) return }
+/** Claude goes on when Cate does not answer, however much waits before it. */
+async function release($) {
+  for (;;) {
+    while (holds.length) {
+      const { sent, at } = holds.shift()
+      const left = at + HOLD_MS - Date.now()
+      if (left > 0) await $.clock.sleep(left).catch(() => {})
+      sent()
+    }
+    await new Promise((resolve) => { wakeHolds = resolve })
   }
+}
+async function send($, body) {
+  // Cate may have taken one it was too slow to answer: the id says it is the same.
+  const id = Date.now() + "-" + Math.random()
+  for (let waited = 0; waited < DELIVER_MS; waited += 1000) {
+    try { await $.http.fetch(endpoint + "/hook", { method: "POST", headers: { ...headers(), "x-cate-post": id }, body, timeoutMs: 3000 }); return }
+    catch (error) { if (/refused/i.test(String(error))) return }
+    try { await $.clock.sleep(1000) } catch { return }
+  }
+}
+/** Which conversation this is: `after` a /clear or a /resume another one, whose
+ *  id comes a moment later. */
+async function identify($, after) {
+  for (let tries = 0; tries < 50; tries++) {
+    try {
+      const id = await $.session.id()
+      if (id !== after) {
+        const { transcriptPath } = await $.session.info()
+        base = { ...base, session_id: id, transcript_path: transcriptPath }
+        return
+      }
+    } catch {}
+    await $.clock.sleep(100)
+  }
+}
+/** A conversation begins, once all that was said of the last one is out. */
+function begin(after) {
+  if (off) return
+  outbox.push({ payload: { hook_event_name: "SessionStart" }, sent: () => {}, begins: { after } })
+  wakeDelivery?.()
 }
 /** What Cate wants next, of `askId` when given; null when nothing for now, and
  *  undefined when there will be nothing more. */
@@ -67,10 +114,10 @@ async function obey($) {
     if (next?.kind === "interrupt" && running) void $.turn.abort({ turnId }).catch(() => {})
   }
 }
-async function context($, sessionId) {
+async function context($) {
   try {
     const response = await $.http.fetch(endpoint + "/prompt-context", { method: "POST", headers: headers(),
-      body: JSON.stringify({ agentId: "claude-code", terminalId, sessionId }), timeoutMs: 10000 })
+      body: JSON.stringify({ agentId: "claude-code", terminalId, sessionId: await $.session.id() }), timeoutMs: 10000 })
     return response.status === 200 ? response.text : ""
   } catch { return "" }
 }
@@ -112,10 +159,16 @@ function decided(said, { tool, input, suggestions }) {
     ...(said.always ? { updatedPermissions: plan ? [{ type: "setMode", mode: "acceptEdits", destination: "session" }] : suggestions } : {}) }
 }
 const waitsForPerson = () => state.status === "waiting" && state.waitingFor !== "dialog open" && state.waitingFor !== "goal proposal"
-/** One of Claude's own hooks, as it is; `turn`: the turn it is of. */
-async function forward(e, turn) {
-  if (!e.agent_id) base = { session_id: e.session_id, transcript_path: e.transcript_path, cwd: e.cwd }
-  await post({ ...e, prompt_id: undefined, turn_id: turn })
+/** Where a call runs: Claude moves as its commands do, an agent may have a
+ *  checkout of its own. */
+async function locate($, agentId) {
+  try {
+    if (!agentId) base = { ...base, cwd: await $.session.cwd() }
+    else {
+      const agent = (await $.agent.list()).find(({ id }) => id === agentId)
+      if (agent?.cwd) folders.set(agentId, agent.cwd)
+    }
+  } catch {}
 }
 /** The engine rests although it never said that the turn ended. */
 async function watchRest($) {
@@ -139,20 +192,32 @@ export const register = (on) => {
       for (const { sent } of outbox.splice(0)) sent()
       return next(e)
     }
+    base = { cwd: e.cwd }
     try {
-      const { platform, transcriptPath } = await $.session.info()
+      const { platform } = await $.session.info()
       const parent = platform === "windows"
         ? ["powershell", "-NoProfile", "-Command", "(Get-CimInstance Win32_Process -Filter \"ProcessId=$PID\").ParentProcessId"]
         : ["/bin/sh", "-c", "echo $PPID"]
       pid = Number((await $.process.run(parent)).stdout.trim()) || undefined
-      if (transcriptPath) base = { session_id: transcriptPath.split(/[\\/]/).at(-1).replace(/\.jsonl$/, ""), transcript_path: transcriptPath, cwd: e.cwd }
     } catch {}
+    outbox.unshift({ payload: { hook_event_name: "SessionStart" }, sent: () => {}, begins: {} })
     void deliver($)
+    void release($)
     void watchRest($)
     if (e.isInteractive) {
       linked = await command($, undefined, true) === null
       if (linked) void obey($)
     }
+    return next(e)
+  })
+  on("session.end", async ($, e, next) => {
+    // Claude goes on, without this module.
+    if (e.reason === "unload") return next(e)
+    for (const id of [...asks.keys()]) await settle(id)
+    running = false
+    await post({ hook_event_name: "SessionEnd", reason: e.reason })
+    // The same Claude goes on with another conversation.
+    if (e.reason === "clear" || e.reason === "resume") begin(e.sessionId)
     return next(e)
   })
 
@@ -171,19 +236,26 @@ export const register = (on) => {
     return next(e)
   })
   on("turn.start", async ($, e, next) => {
-    if (!e.agentId) {
+    if (e.agentId) {
+      await locate($, e.agentId)
+      await post({ hook_event_name: "SubagentStart", agent_id: e.agentId })
+    } else {
       turnId = e.turnId
       running = true
-      interrupted = false
+      refused = false
       failure = background = undefined
       await post({ hook_event_name: "TurnStart", turn_id: turnId, prompt: e.text })
     }
     return next(e)
   })
   on("turn.complete", async ($, e, next) => {
-    if (!e.agentId && e.turnId === turnId && running) {
+    if (e.agentId) {
+      await post({ hook_event_name: "SubagentStop", agent_id: e.agentId })
+      folders.delete(e.agentId)
+    } else if (e.turnId === turnId && running) {
       running = false
-      const stopped = interrupted || e.reason === "aborted"
+      // A turn that ends on a refusal reads as answered, but Claude never stopped by itself.
+      const stopped = e.reason === "aborted" || (refused && e.reason === "answer")
       await post({ hook_event_name: "TurnEnd", turn_id: turnId, background_tasks: background, ...(stopped ? { interrupted: true }
         : failure !== undefined || e.reason === "error" ? { error: failure ?? "The request failed." } : {}) })
     }
@@ -197,8 +269,23 @@ export const register = (on) => {
   })
   on("tool.call", async ($, e, next) => {
     const { tool, tool_use_id: id, agentId, consent, ...input } = e
-    await post({ hook_event_name: "PreToolUse", turn_id: turnId, tool_name: tool, tool_use_id: id, tool_input: input, agent_id: agentId })
-    try { return await next(e) } finally { await settle(id) }
+    const call = { turn_id: turnId, tool_name: tool, tool_use_id: id, tool_input: input, agent_id: agentId }
+    let cut = false
+    next.signal.addEventListener("abort", () => { cut = true; if (!agentId) refused = true })
+    await locate($, agentId)
+    await post({ hook_event_name: "PreToolUse", ...call })
+    let result, broke
+    try { result = await next(e) } catch (error) { broke = error; throw error } finally {
+      await settle(id)
+      // Of one that was cut off, the end of its turn says it.
+      if (!cut) {
+        if (!agentId) await locate($)
+        const error = broke !== undefined ? String(broke) : result?.deny ?? (result?.isError ? result.text ?? result.result : undefined)
+        await post(error !== undefined ? { hook_event_name: "PostToolUseFailure", ...call, error }
+          : { hook_event_name: "PostToolUse", ...call, tool_response: result?.result })
+      }
+    }
+    return result
   })
   on("tool.run", async ($, e, next) => {
     await settle(e.tool_use_id)
@@ -213,38 +300,40 @@ export const register = (on) => {
     asks.set(ask.id, ask)
     // Refused, or interrupted: the engine lets go of the question.
     next.signal.addEventListener("abort", () => {
-      if (!ask.agentId) interrupted = true
+      if (!ask.agentId) refused = true
       void settle(ask.id)
     })
     if (waitsForPerson()) await show(ask)
     // The dialog stays up meanwhile, and what is picked there counts too.
     const said = linked ? await answer($, ask) : undefined
+    if (said?.kind === "deny" && !ask.agentId) refused = true
     return said ? { decision: decided(said, ask) } : next(e)
   })
 
-  // Claude says this before the session is there to deliver it.
-  on("classic.SessionStart", ($, e, next) => { void forward(e); return next(e) })
-  on("classic.SessionEnd", async ($, e, next) => { await forward(e); return next(e) })
-  on("classic.UserPromptSubmit", async ($, e, next) => {
-    await forward(e)
+  on("prompt.submit", async ($, e, next) => {
+    await post({ hook_event_name: "UserPromptSubmit", prompt: e.text })
     // Claude's own word that background work ended is nobody's prompt.
-    const said = off || /^\s*<task-notification>/.test(e.prompt) ? "" : await context($, e.session_id)
-    const result = await next(e)
-    return said ? { ...result, additionalContext: [...(result?.additionalContext ?? []), said] } : result
+    const said = off || e.origin?.kind === "task-notification" ? "" : await context($)
+    return next(said ? { ...e, context: [...(e.context ?? []), said] } : e)
   })
-  on("classic.PostToolUse", async ($, e, next) => { await forward(e, turnId); return next(e) })
-  on("classic.PostToolUseFailure", async ($, e, next) => { await forward(e, turnId); return next(e) })
-  on("classic.PermissionDenied", async ($, e, next) => { await forward(e, turnId); return next(e) })
-  on("classic.PreCompact", async ($, e, next) => { await forward(e); return next(e) })
-  on("classic.PostCompact", async ($, e, next) => { await forward(e); return next(e) })
-  on("classic.SubagentStart", async ($, e, next) => { await forward(e); return next(e) })
-  on("classic.SubagentStop", async ($, e, next) => { await forward(e); return next(e) })
-  on("classic.Interrupt", ($, e, next) => { if (!e.agent_id) interrupted = true; return next(e) })
-  on("classic.Stop", ($, e, next) => { background = e.background_tasks; return next(e) })
-  on("classic.StopFailure", async ($, e, next) => {
-    // Claude compacts in an agent of its own.
-    if (e.agent_id) await forward(e)
-    else { failure = e.last_assistant_message ?? e.error; background = e.background_tasks }
+  on("session.compact", async ($, e, next) => {
+    // An agent's own is its business.
+    if (e.agentId) return next(e)
+    await post({ hook_event_name: "PreCompact", trigger: e.trigger })
+    try {
+      const result = await next(e)
+      await post({ hook_event_name: "PostCompact", trigger: e.trigger })
+      return result
+    } catch (error) {
+      await post(next.signal.aborted ? { hook_event_name: "PostCompact", trigger: e.trigger, interrupted: true }
+        : { hook_event_name: "CompactFailed", error: String(error?.message ?? error).replace(/^.*?Error during compaction: /s, "") })
+      throw error
+    }
+  })
+
+  on("classic.Stop", ($, e, next) => { refused = false; background = e.background_tasks; return next(e) })
+  on("classic.StopFailure", ($, e, next) => {
+    if (!e.agent_id) { failure = e.last_assistant_message ?? e.error; background = e.background_tasks }
     return next(e)
   })
 }

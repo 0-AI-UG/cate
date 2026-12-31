@@ -3,14 +3,22 @@
 const ENDPOINT = process.env.CATE_HOOK_ENDPOINT
 const TOKEN = process.env.CATE_HOOK_TOKEN
 const TRACKED = new Set(["session.created", "session.status", "session.error", "session.compacted", "permission.asked", "permission.replied", "question.asked", "question.replied", "question.rejected", "message.part.updated", "message.updated"])
-/** Posts one after another, and again when Cate was too busy to answer: a lost
+/** Tells Cate, and again for a minute when it was too busy to answer: a lost
  *  post would leave the agent's state wrong. */
 async function deliver(url, headers, body) {
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try { await fetch(url, { method: "POST", headers, signal: AbortSignal.timeout(3000), body }); return }
-    catch (error) { if (/refused/i.test(String(error?.cause?.code ?? error?.code ?? ""))) return }
+  // Cate may have taken one it was too slow to answer: the id says it is the same.
+  const id = Date.now() + "-" + Math.random()
+  for (const since = Date.now(); ;) {
+    try { await (await fetch(url, { method: "POST", headers: { ...headers, "x-cate-post": id }, signal: AbortSignal.timeout(3000), body })).arrayBuffer(); return }
+    catch (error) { if (/refused/i.test(String(error?.cause?.code ?? error?.code ?? "")) || Date.now() - since > 60000) return }
+    await new Promise((resolve) => setTimeout(resolve, 500))
   }
 }
+/** Until Cate heard it; the agent goes on when that takes long. */
+const briefly = (delivery) => new Promise((resolve) => {
+  const timer = setTimeout(resolve, 3000)
+  void delivery.then(() => { clearTimeout(timer); resolve() })
+})
 /** An agent's sessions started for it, by the one they work for. */
 const SUBAGENT_SESSIONS = new Map()
 async function promptContext(sessionId) {
@@ -130,6 +138,7 @@ export const CateHookBridge = async ({ client }) => {
         agentId: "opencode",
         terminalId: process.env.CATE_TERMINAL_ID ?? null,
         pid: process.pid, // in-process: this IS the agent, for presence tracking
+        at: Date.now(),
         payload: {
           type: event.type,
           sessionID,

@@ -485,6 +485,15 @@ fn step_time() -> String {
     format!("{:.3}", jiff::Timestamp::now())
 }
 
+/// When a report says it happened, which is not later than now.
+fn told_time(told_at: Option<i64>) -> String {
+    told_at
+        .filter(|at| *at > 0)
+        .and_then(|at| jiff::Timestamp::from_millisecond(at).ok())
+        .filter(|at| *at < jiff::Timestamp::now())
+        .map_or_else(step_time, |at| format!("{at:.3}"))
+}
+
 impl AgentEntry {
     /// One that just opened and has said nothing yet.
     fn new(
@@ -1939,6 +1948,7 @@ impl TrustHandle {
         source: HookSource,
         provider: AgentProvider,
         payload: serde_json::Value,
+        told_at: Option<i64>,
         document: &crate::DocumentHandle,
     ) -> Result<(), TrustedProcessError> {
         let opens_span = super::agent_edits::opens_span(&payload);
@@ -1952,7 +1962,14 @@ impl TrustHandle {
             .process_work(move |inner, state| {
                 let entry = hook_agent(inner, state, source, provider)?;
                 let root = entry.launch_root.clone();
-                entry.observe_hook(inner, source, provider, &payload, panels.as_deref())?;
+                entry.observe_hook(
+                    inner,
+                    source,
+                    provider,
+                    &payload,
+                    told_at,
+                    panels.as_deref(),
+                )?;
                 inner.agent_changes.send_replace(());
                 inner.process_activity_changed(state);
                 Ok::<_, TrustedProcessError>(root)

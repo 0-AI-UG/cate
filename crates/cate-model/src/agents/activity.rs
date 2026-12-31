@@ -97,11 +97,6 @@ fn shown(text: &str, max: usize) -> String {
 /// Legacy `PERMISSION_BODY_MAX`.
 pub const PERMISSION_DETAIL_CHARS: usize = 120;
 
-enum SessionFence {
-    DistinctStart,
-    ClaudeClear,
-}
-
 /// What an interrupt would stop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Interruptible {
@@ -149,7 +144,7 @@ pub struct AgentActivity {
     /// Turns begun in this process, interrupted ones included.
     started_turns: u64,
     waiting_after_completion: bool,
-    session_fence: Option<SessionFence>,
+    session_over: bool,
 }
 
 struct Tool {
@@ -233,7 +228,7 @@ impl AgentActivity {
             interrupted: false,
             started_turns: 0,
             waiting_after_completion: false,
-            session_fence: None,
+            session_over: false,
         }
     }
 
@@ -436,7 +431,7 @@ impl AgentActivity {
     }
 
     pub fn can_receive_prompt(&self) -> bool {
-        self.status() == AgentStatus::Idle && self.session_fence.is_none()
+        self.status() == AgentStatus::Idle && !self.session_over
     }
 
     /// An approval wait is still within a turn, but only running work retains
@@ -478,13 +473,7 @@ impl AgentActivity {
         {
             return None;
         }
-        if let Some(fence) = &self.session_fence
-            && !(event.kind == Hook::SessionStart
-                && (different_session
-                    || (matches!(fence, SessionFence::ClaudeClear)
-                        && event.reopens_cleared_session
-                        && event.session_id == self.session_id())))
-        {
+        if self.session_over && !(event.kind == Hook::SessionStart && different_session) {
             return None;
         }
         if (different_session && !beginning)
@@ -524,10 +513,10 @@ impl AgentActivity {
             // The CLI confirms the question of an agent that works on.
             && !(event.kind == Hook::PermissionWait && self.asked_by().is_some())
         {
-            return None;
+            return self.ended_late(&event).then_some(false);
         }
         if event.kind == Hook::SessionStart {
-            self.session_fence = None;
+            self.session_over = false;
         }
         // Opened again.
         if event.turn_id.is_some() && event.turn_id == self.retired_turn.as_deref() {
@@ -578,13 +567,7 @@ impl AgentActivity {
                     self.clear_work();
                     self.now_asks(Vec::new());
                     self.forget_background();
-                    if exact_session_end {
-                        self.session_fence = Some(if event.conversation_reset {
-                            SessionFence::ClaudeClear
-                        } else {
-                            SessionFence::DistinctStart
-                        });
-                    }
+                    self.session_over = exact_session_end;
                 } else {
                     // An interrupt and a compaction are silent: no work of
                     // the agent's finished.
@@ -666,7 +649,7 @@ impl AgentActivity {
         self.retired_session_id = None;
         self.retired_turn = None;
         self.waiting_after_completion = false;
-        self.session_fence = None;
+        self.session_over = false;
         self.forget_background();
         self.status = AgentStatus::Exited;
     }
@@ -720,6 +703,21 @@ impl AgentActivity {
                 ask.by.as_deref() == Some(child.id) && (child.done || settles(event, ask))
             });
         }
+    }
+
+    /// Whether it is the end of a command that seemed to run on after its turn,
+    /// which ended with it: only the word of it came late.
+    fn ended_late(&mut self, event: &AgentHookEvent<'_>) -> bool {
+        let Some(call) = event
+            .tool
+            .filter(|call| call.done && call.background.is_none())
+        else {
+            return false;
+        };
+        let before = self.background.len();
+        self.background
+            .retain(|work| work.call.as_deref() != Some(call.id));
+        self.background.len() < before
     }
 
     fn agent_ended(&mut self, id: &str) {

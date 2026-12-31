@@ -4,6 +4,10 @@
 //! that waits right now, so none is taken later than meant or twice.
 
 use cate_model::AgentAnswer;
+use rustix::{
+    io::Errno,
+    process::{Pid, test_kill_process},
+};
 use serde::Serialize;
 use std::{
     collections::BTreeMap,
@@ -53,7 +57,21 @@ type Side = (u64, String);
 #[derive(Default)]
 struct Waiting {
     turn: u64,
-    sides: BTreeMap<Side, (u64, oneshot::Sender<Next>)>,
+    sides: BTreeMap<Side, Waits>,
+}
+
+struct Waits {
+    turn: u64,
+    tell: oneshot::Sender<Next>,
+    /// The CLI's process, when it says so.
+    pid: Option<u32>,
+}
+
+/// Whether the process still runs, also one that is not ours.
+fn runs(pid: u32) -> bool {
+    let pid = i32::try_from(pid).ok().filter(|pid| *pid > 1);
+    pid.and_then(Pid::from_raw)
+        .is_some_and(|pid| test_kill_process(pid) != Err(Errno::SRCH))
 }
 
 #[derive(Default)]
@@ -68,7 +86,7 @@ impl Drop for Left<'_> {
         if waiting
             .sides
             .get(&self.1)
-            .is_some_and(|(turn, _)| *turn == self.2)
+            .is_some_and(|waits| waits.turn == self.2)
         {
             waiting.sides.remove(&self.1);
         }
@@ -80,16 +98,17 @@ impl Links {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The next command, of what `ask` asks when given.
-    pub(super) async fn next(&self, terminal: u64, ask: Option<&str>) -> Next {
+    /// The next command, of what `ask` asks when given, for the CLI `pid`.
+    pub(super) async fn next(&self, terminal: u64, ask: Option<&str>, pid: Option<u32>) -> Next {
         let side = (terminal, ask.unwrap_or_default().to_owned());
         let (tell, told) = oneshot::channel();
         let turn = {
             let mut waiting = self.waiting();
             waiting.turn += 1;
             let turn = waiting.turn;
-            if let Some((_, before)) = waiting.sides.insert(side.clone(), (turn, tell)) {
-                let _ = before.send(Next::Over);
+            let waits = Waits { turn, tell, pid };
+            if let Some(before) = waiting.sides.insert(side.clone(), waits) {
+                let _ = before.tell.send(Next::Over);
             }
             turn
         };
@@ -100,9 +119,13 @@ impl Links {
         }
     }
 
-    /// Hands it to who waits right now; false when nobody does.
+    /// Hands it to who waits right now; false when nobody does. A CLI that quit
+    /// may seem to wait a moment longer, and would take the command with it.
     pub(crate) fn hand(&self, terminal: u64, ask: Option<&str>, command: Command) -> bool {
-        self.tell(terminal, ask.unwrap_or_default(), Next::Command(command))
+        let ask = ask.unwrap_or_default();
+        let side = (terminal, ask.to_owned());
+        let pid = self.waiting().sides.get(&side).and_then(|side| side.pid);
+        pid.is_none_or(runs) && self.tell(terminal, ask, Next::Command(command))
     }
 
     /// Hands it over once the agent comes for it; false when it did not.
@@ -119,7 +142,7 @@ impl Links {
 
     fn tell(&self, terminal: u64, ask: &str, next: Next) -> bool {
         let side = self.waiting().sides.remove(&(terminal, ask.to_owned()));
-        side.is_some_and(|(_, side)| side.send(next).is_ok())
+        side.is_some_and(|side| side.tell.send(next).is_ok())
     }
 
     /// Nothing is asked under this id any more.
@@ -135,7 +158,7 @@ mod tests {
 
     fn wait(links: &Arc<Links>, ask: Option<&'static str>) -> tokio::task::JoinHandle<Next> {
         let links = links.clone();
-        tokio::spawn(async move { links.next(7, ask).await })
+        tokio::spawn(async move { links.next(7, ask, None).await })
     }
 
     #[tokio::test]
@@ -152,6 +175,29 @@ mod tests {
         assert!(links.give(7, None, stop()).await);
         assert_eq!(main.await.unwrap(), Next::Command(stop()));
         assert!(!links.hand(7, None, stop()));
+    }
+
+    #[tokio::test]
+    async fn a_cli_that_quit_takes_no_command_along() {
+        let links = Arc::new(Links::default());
+        let stop = || Command::Interrupt { session_id: None };
+        let mut gone = std::process::Command::new("true").spawn().unwrap();
+        gone.wait().unwrap();
+        for (pid, handed) in [(gone.id(), false), (std::process::id(), true)] {
+            let waits = links.clone();
+            let waits = tokio::spawn(async move { waits.next(7, None, Some(pid)).await });
+            while links.waiting().sides.is_empty() {
+                tokio::task::yield_now().await;
+            }
+            assert_eq!(links.hand(7, None, stop()), handed);
+            links.settled(7, "");
+            let next = if handed {
+                Next::Command(stop())
+            } else {
+                Next::Nothing
+            };
+            assert_eq!(waits.await.unwrap(), next);
+        }
     }
 
     #[tokio::test]

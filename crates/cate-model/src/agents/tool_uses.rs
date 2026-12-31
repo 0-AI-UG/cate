@@ -151,13 +151,6 @@ fn snake(payload: &Value, phase: AgentToolPhase) -> Option<AgentToolUse> {
 
 fn claude(payload: &Value) -> Vec<AgentToolUse> {
     use AgentToolPhase::*;
-    let failed = |output: Option<String>| {
-        snake(payload, End).map(|mut used| {
-            used.failed = true;
-            used.output = output.or(used.output);
-            used
-        })
-    };
     let used = match payload["hook_event_name"].as_str() {
         Some("PreToolUse") => snake(payload, Start),
         Some("PostToolUse") => match claude_task(payload) {
@@ -168,10 +161,11 @@ fn claude(payload: &Value) -> Vec<AgentToolUse> {
             }),
             None => snake(payload, End),
         },
-        Some("PostToolUseFailure") => failed(output_text(&payload["error"])),
-        Some("PermissionDenied") => {
-            failed(output_text(&payload["reason"]).or_else(|| Some("Not allowed.".into())))
-        }
+        Some("PostToolUseFailure") => snake(payload, End).map(|mut used| {
+            used.failed = true;
+            used.output = output_text(&payload["error"]).or(used.output);
+            used
+        }),
         Some("UserPromptSubmit") => {
             return ended_tasks(payload["prompt"].as_str().unwrap_or_default())
                 .into_iter()

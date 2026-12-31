@@ -3,7 +3,10 @@
 use http_body_util::BodyExt;
 use hyper_util::rt::TokioIo;
 use serde_json::{Map, Value, json};
-use std::{io, time::Duration};
+use std::{
+    io,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
 use tokio::{net::TcpStream, sync::mpsc, time::timeout};
 
 use super::words::put;
@@ -17,13 +20,25 @@ pub enum Next {
     Over,
 }
 
+/// How long Cate is told something, and the pause between two tries.
+const DELIVER: Duration = Duration::from_secs(60);
+const AGAIN: Duration = Duration::from_millis(500);
+
+/// What happened, and when, in milliseconds.
+struct Post(Map<String, Value>, u64);
+
+fn now() -> u64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    now.map_or(0, |now| now.as_millis() as u64)
+}
+
 #[derive(Clone)]
 pub struct Cate {
     authority: String,
     token: String,
     terminal: Option<String>,
     pid: i32,
-    posts: mpsc::UnboundedSender<Map<String, Value>>,
+    posts: mpsc::UnboundedSender<Post>,
 }
 
 impl Cate {
@@ -43,7 +58,7 @@ impl Cate {
     }
 
     pub fn post(&self, payload: Map<String, Value>) {
-        let _ = self.posts.send(payload);
+        let _ = self.posts.send(Post(payload, now()));
     }
 
     fn body(&self, fields: Value) -> String {
@@ -59,13 +74,22 @@ impl Cate {
         Value::Object(body).to_string()
     }
 
-    async fn request(&self, path: &str, body: String) -> io::Result<(u16, Vec<u8>)> {
+    async fn request(
+        &self,
+        path: &str,
+        id: Option<&str>,
+        body: String,
+    ) -> io::Result<(u16, Vec<u8>)> {
         let stream = TcpStream::connect(&self.authority).await?;
         let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
             .await
             .map_err(io::Error::other)?;
         tokio::task::spawn_local(connection);
-        let request = hyper::Request::post(path)
+        let mut request = hyper::Request::post(path);
+        if let Some(id) = id {
+            request = request.header("x-cate-post", id);
+        }
+        let request = request
             .header("host", &self.authority)
             .header("content-type", "application/json")
             .header("authorization", format!("Bearer {}", self.token))
@@ -88,7 +112,11 @@ impl Cate {
             put(&mut fields, "hello", hello.then_some(Value::Bool(true)));
             let body = self.body(Value::Object(fields));
             // The runtime answers well before this.
-            let answer = timeout(Duration::from_secs(300), self.request("/commands", body)).await;
+            let answer = timeout(
+                Duration::from_secs(300),
+                self.request("/commands", None, body),
+            )
+            .await;
             match answer {
                 Ok(Ok((204, _))) => return Next::Nothing,
                 Ok(Ok((200, body))) => {
@@ -107,7 +135,7 @@ impl Cate {
     /// What the connected panels say before a prompt of the session.
     pub async fn prompt_context(&self, session: &str) -> Option<String> {
         let body = self.body(json!({"sessionId": session}));
-        let request = self.request("/prompt-context", body);
+        let request = self.request("/prompt-context", None, body);
         let (status, body) = timeout(Duration::from_secs(5), request).await.ok()?.ok()?;
         let text = String::from_utf8_lossy(&body).into_owned();
         ((200..300).contains(&status) && !text.is_empty()).then_some(text)
@@ -118,16 +146,22 @@ fn refused(error: &io::Error) -> bool {
     error.kind() == io::ErrorKind::ConnectionRefused
 }
 
-/// Again when Cate was too busy to answer.
-async fn deliver(cate: Cate, mut waiting: mpsc::UnboundedReceiver<Map<String, Value>>) {
-    while let Some(payload) = waiting.recv().await {
-        let body = cate.body(json!({"pid": cate.pid, "payload": payload}));
-        for _ in 0..3 {
-            let request = cate.request("/hook", body.clone());
+/// Again when Cate was too busy to answer, which knows a post it already took
+/// by its id.
+async fn deliver(cate: Cate, mut waiting: mpsc::UnboundedReceiver<Post>) {
+    let mut count = 0_u64;
+    while let Some(Post(payload, at)) = waiting.recv().await {
+        count += 1;
+        let id = format!("{}-{at}-{count}", cate.pid);
+        let body = cate.body(json!({"pid": cate.pid, "at": at, "payload": payload}));
+        let end = Instant::now() + DELIVER;
+        loop {
+            let request = cate.request("/hook", Some(&id), body.clone());
             match timeout(Duration::from_secs(3), request).await {
                 Ok(Ok(_)) => break,
                 Ok(Err(error)) if refused(&error) => break,
-                _ => {}
+                _ if Instant::now() >= end => break,
+                _ => tokio::time::sleep(AGAIN).await,
             }
         }
     }

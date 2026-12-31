@@ -1,4 +1,4 @@
-use cate_model::{AgentActivity, AgentProvider, AgentStatus, normalize_agent_hook};
+use cate_model::{AgentActivity, AgentProvider, AgentStatus, AgentWork, normalize_agent_hook};
 use serde_json::json;
 
 fn codex(activity: &mut AgentActivity, name: &str, session: &str, turn: Option<&str>) -> bool {
@@ -12,87 +12,32 @@ fn codex(activity: &mut AgentActivity, name: &str, session: &str, turn: Option<&
 }
 
 #[test]
-fn claude_session_end_fences_prompt_delivery_and_clear_has_an_exact_reopen() {
+fn claude_session_end_fences_prompt_delivery_until_another_session_starts() {
     let mut activity = AgentActivity::new(AgentProvider::ClaudeCode);
-    let mut report = |name: &str, session: Option<&str>, source, reason, accepted, receives| {
-        let payload = json!({
-            "hook_event_name": name,
-            "session_id": session,
-            "source": source,
-            "reason": reason,
-        });
+    for (name, session, reason, accepted, receives) in [
+        ("SessionStart", Some("a"), None, Some(false), true),
+        ("TurnStart", Some("a"), None, Some(false), false),
+        ("SessionEnd", None, Some("clear"), None, false),
+        ("SessionEnd", Some("other"), Some("clear"), None, false),
+        ("SessionEnd", Some("a"), Some("clear"), Some(true), false),
+        ("TurnEnd", Some("a"), None, None, false),
+        ("TurnStart", Some("a"), None, None, false),
+        ("SessionStart", Some("a"), None, None, false),
+        ("SessionStart", Some("b"), None, Some(true), true),
+        (
+            "SessionEnd",
+            Some("a"),
+            Some("prompt_input_exit"),
+            None,
+            true,
+        ),
+    ] {
+        let payload = json!({"hook_event_name": name, "session_id": session, "reason": reason});
         let event = normalize_agent_hook(AgentProvider::ClaudeCode, &payload).unwrap();
-        assert_eq!(
-            activity.observe_hook(event),
-            accepted,
-            "{name} {session:?} {source:?} {reason:?}"
-        );
+        assert_eq!(activity.observe_hook(event), accepted, "{name} {session:?}");
         assert_eq!(activity.can_receive_prompt(), receives);
         assert_eq!(activity.waiting_completion(), None);
-    };
-    report(
-        "SessionStart",
-        Some("a"),
-        Some("startup"),
-        None,
-        Some(false),
-        true,
-    );
-    report("TurnStart", Some("a"), None, None, Some(false), false);
-    for stale in [None, Some("other")] {
-        report("SessionEnd", stale, None, Some("clear"), None, false);
     }
-    report(
-        "SessionEnd",
-        Some("a"),
-        None,
-        Some("clear"),
-        Some(true),
-        false,
-    );
-    report("TurnEnd", Some("a"), None, None, None, false);
-    report("TurnStart", Some("a"), None, None, None, false);
-    report(
-        "SessionStart",
-        Some("a"),
-        Some("startup"),
-        None,
-        None,
-        false,
-    );
-    report(
-        "SessionStart",
-        Some("a"),
-        Some("clear"),
-        None,
-        Some(false),
-        true,
-    );
-    report(
-        "SessionEnd",
-        Some("a"),
-        None,
-        Some("resume"),
-        Some(false),
-        false,
-    );
-    report("SessionStart", Some("a"), Some("clear"), None, None, false);
-    report(
-        "SessionStart",
-        Some("b"),
-        Some("resume"),
-        None,
-        Some(true),
-        true,
-    );
-    report(
-        "SessionEnd",
-        Some("a"),
-        None,
-        Some("prompt_input_exit"),
-        None,
-        true,
-    );
 }
 
 #[test]
@@ -497,4 +442,50 @@ fn only_a_compaction_the_person_asked_claude_for_keeps_it_busy() {
     // Its own is often made ahead of time, and its end not said.
     assert_eq!(read(compact("auto")), None);
     assert_eq!(read(compact("manual")), Some(Some(true)));
+}
+
+#[test]
+fn a_compaction_the_person_stopped_or_that_failed_says_so() {
+    for (end, work) in [
+        (
+            json!({"hook_event_name": "PostCompact", "trigger": "manual", "interrupted": true}),
+            Some(AgentWork::Interrupted),
+        ),
+        (
+            json!({"hook_event_name": "PostCompact", "trigger": "manual"}),
+            None,
+        ),
+        (
+            json!({"hook_event_name": "CompactFailed", "error": "No room left."}),
+            Some(AgentWork::Failed {
+                message: "No room left.".into(),
+            }),
+        ),
+    ] {
+        let mut agent = AgentActivity::new(AgentProvider::ClaudeCode);
+        for payload in [
+            json!({"hook_event_name": "SessionStart", "session_id": "s"}),
+            json!({"hook_event_name": "PreCompact", "trigger": "manual", "session_id": "s"}),
+            end,
+        ] {
+            agent.observe_hook(normalize_agent_hook(AgentProvider::ClaudeCode, &payload).unwrap());
+        }
+        assert_eq!(agent.status(), AgentStatus::Idle);
+        assert_eq!(agent.work(&[]), work);
+    }
+}
+
+#[test]
+fn a_command_that_ended_with_its_turn_runs_no_more_once_its_end_comes() {
+    let mut agent = AgentActivity::new(AgentProvider::Codex);
+    let mut report = |name: &str| {
+        let payload = json!({"hook_event_name": name, "session_id": "s", "turn_id": "t",
+            "tool_name": "Bash", "tool_use_id": "a", "tool_input": {"command": "sleep 9"}});
+        agent.observe_hook(normalize_agent_hook(AgentProvider::Codex, &payload).unwrap());
+        agent.background_commands().len()
+    };
+    assert_eq!(report("TurnStart"), 0);
+    assert_eq!(report("PreToolUse"), 0);
+    assert_eq!(report("TurnEnd"), 1);
+    assert_eq!(report("PostToolUse"), 0);
 }

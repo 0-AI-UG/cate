@@ -52,9 +52,13 @@ pub(super) fn install_script(provider: AgentProvider) -> &'static str {
     }
 }
 
-/// The oldest release whose hooks Cate supports.
+/// The oldest release that runs Cate's code as Cate needs it.
 fn minimum_version(provider: AgentProvider) -> Option<[u64; 3]> {
-    (provider == AgentProvider::Pi).then_some([1, 4, 0])
+    match provider {
+        AgentProvider::ClaudeCode => Some([2, 1, 333]),
+        AgentProvider::Pi => Some([1, 4, 0]),
+        _ => None,
+    }
 }
 
 struct Output {
@@ -470,6 +474,16 @@ mod tests {
             }
         );
         assert_eq!(
+            installation(
+                AgentProvider::ClaudeCode,
+                Some(output("2.1.332 (Claude Code)", true))
+            ),
+            AgentInstallation::Outdated {
+                version: "2.1.332 (Claude Code)".into(),
+                minimum: "2.1.333".into(),
+            }
+        );
+        assert_eq!(
             installation(AgentProvider::Codex, Some(output("boom", false))),
             AgentInstallation::Failed
         );
@@ -486,7 +500,7 @@ mod tests {
         std::fs::write(
             &executable,
             "#!/bin/sh\ncase \"$1\" in\n\
-             --version) echo \"2.1.3 (Claude Code)\";;\n\
+             --version) echo \"2.1.333 (Claude Code)\";;\n\
              auth) printf '{\"loggedIn\":true,\"email\":\"%s\"}' \"$FIXTURE_EMAIL\";;\n\
              esac\n",
         )
@@ -507,7 +521,7 @@ mod tests {
             AgentSetup {
                 provider: AgentProvider::ClaudeCode,
                 installation: AgentInstallation::Installed {
-                    version: "2.1.3 (Claude Code)".into()
+                    version: "2.1.333 (Claude Code)".into()
                 },
                 sign_in: AgentSignIn::SignedIn {
                     plan: None,

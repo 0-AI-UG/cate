@@ -337,17 +337,15 @@ async fn claude_notifies_once_for_a_repeated_ask() {
 
 #[tokio::test]
 async fn claude_denied_permission_and_failed_tool_reports_resume_silently() {
-    for event in ["PostToolUseFailure", "PermissionDenied"] {
-        check(
-            AgentProvider::ClaudeCode,
-            [
-                step(bash("TurnStart"), Running),
-                attention(bash("Ask"), AwaitingApproval, Attention::Permission),
-                step(bash(event), Running),
-            ],
-        )
-        .await;
-    }
+    check(
+        AgentProvider::ClaudeCode,
+        [
+            step(bash("TurnStart"), Running),
+            attention(bash("Ask"), AwaitingApproval, Attention::Permission),
+            step(bash("PostToolUseFailure"), Running),
+        ],
+    )
+    .await;
 }
 
 #[tokio::test]

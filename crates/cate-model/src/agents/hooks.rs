@@ -40,7 +40,6 @@ pub struct AgentHookEvent<'a> {
     pub session_id: Option<&'a str>,
     pub turn_id: Option<&'a str>,
     pub conversation_reset: bool,
-    pub reopens_cleared_session: bool,
     pub interrupted: bool,
     /// What the agent asks, in a few words: trimmed, never empty. With a turn's
     /// end, what it offers to go on with: it is at its prompt all the same.
@@ -117,7 +116,6 @@ impl<'a> AgentHookEvent<'a> {
             session_id,
             turn_id: None,
             conversation_reset: false,
-            reopens_cleared_session: false,
             interrupted: false,
             permission: None,
             ask: None,
@@ -307,7 +305,7 @@ fn snake_event<'a>(event: &mut AgentHookEvent<'a>, payload: &'a Value) -> Option
                 Activity
             }
         }
-        "PostToolUseFailure" | "PermissionDenied" if claude => {
+        "PostToolUseFailure" if claude => {
             event.tool = snake_tool(payload, true);
             TurnResume
         }
@@ -315,9 +313,16 @@ fn snake_event<'a>(event: &mut AgentHookEvent<'a>, payload: &'a Value) -> Option
         // turn or while it idles, uses that at a later prompt or never, and
         // says no end: it takes prompts all along. Only what the person asked
         // for keeps it busy.
-        "PreCompact" if claude && payload["trigger"] == "auto" => return None,
+        "PreCompact" | "PostCompact" if claude && payload["trigger"] != "manual" => return None,
         "PreCompact" | "PostCompact" => {
             event.compacting = Some(name == "PreCompact");
+            event.interrupted = name == "PostCompact" && payload["interrupted"] == true;
+            Activity
+        }
+        "CompactFailed" if claude => {
+            event.compaction_error = words(&payload["error"])
+                .or(Some("Compaction failed."))
+                .map(str::to_owned);
             Activity
         }
         "SessionEnd" if claude => {
@@ -326,8 +331,6 @@ fn snake_event<'a>(event: &mut AgentHookEvent<'a>, payload: &'a Value) -> Option
         }
         _ => return None,
     };
-    event.reopens_cleared_session =
-        claude && event.kind == SessionStart && payload["source"] == "clear";
     Some(())
 }
 
@@ -372,15 +375,6 @@ fn child_event<'a>(
         done: false,
     };
     match name {
-        // Claude compacts in one, whose failure is the only word of a failed
-        // compaction.
-        "StopFailure" if claude => {
-            event.compaction_error = words(&payload["last_assistant_message"])
-                .or_else(|| words(&payload["error"]))
-                .or(Some("Compaction failed."))
-                .map(str::to_owned);
-            return Some(());
-        }
         // Answered in the terminal.
         "Ask" => {
             asked(event, payload, None, false);
@@ -394,9 +388,7 @@ fn child_event<'a>(
             child.runs_on = !claude;
         }
         "PreToolUse" => event.tool = snake_tool(payload, false),
-        "PostToolUse" | "PostToolUseFailure" | "PermissionDenied" => {
-            event.tool = snake_tool(payload, true);
-        }
+        "PostToolUse" | "PostToolUseFailure" => event.tool = snake_tool(payload, true),
         _ => return None,
     }
     event.subagent = Some(child);
