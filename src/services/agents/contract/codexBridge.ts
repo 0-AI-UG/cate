@@ -423,10 +423,12 @@ async function obey() {
 // ---- Cate's client
 
 let socket, calls = new Map(), lastId = 0
-function call(method, params) {
+/** answered: takes the result before any message after it is heard, which a
+ *  promise does not when they come together. */
+function call(method, params, answered) {
   return new Promise((resolve, reject) => {
     const id = ++lastId
-    calls.set(id, { resolve, reject })
+    calls.set(id, { resolve, reject, answered })
     try { socket.send(JSON.stringify({ id, method, params })) } catch (error) { calls.delete(id); reject(error) }
   })
 }
@@ -434,14 +436,14 @@ function call(method, params) {
  *  joined as it goes to work, and brings what happened until then. */
 function join(threadId) {
   if (joined.has(threadId)) return joined.get(threadId)
-  const joining = call("thread/resume", { threadId }).then(({ thread }) => {
+  const joining = call("thread/resume", { threadId }, ({ thread }) => {
     threads.set(threadId, { ...threads.get(threadId), ...thread, turns: undefined })
     const turn = thread.turns?.at(-1)
     if (turn?.status !== "inProgress") return
     threads.get(threadId).turnId = turn.id
     turnStarts(threadId, turn)
     for (const value of turn.items) if (value.status === "inProgress") item(threadId, value, turn.id, false)
-  }, () => { joined.delete(threadId) })
+  }).catch(() => { joined.delete(threadId) })
   joined.set(threadId, joining)
   return joining
 }
@@ -494,7 +496,10 @@ async function connect() {
     if (!waiting) return heard(message)
     calls.delete(message.id)
     if (message.error) waiting.reject(new Error(message.error.message))
-    else waiting.resolve(message.result)
+    else {
+      waiting.answered?.(message.result)
+      waiting.resolve(message.result)
+    }
   }
   await call("initialize", { clientInfo: { name: "cate", title: "Cate", version: "1" }, capabilities: { experimentalApi: true } })
   next.send(JSON.stringify({ method: "initialized" }))
