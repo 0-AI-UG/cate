@@ -122,6 +122,8 @@ impl Dimensions for Size {
 pub(crate) struct ScreenRevision {
     pub revision: u64,
     pub exhausted: bool,
+    /// How often something was typed at the program.
+    pub inputs: u64,
 }
 /// Where one viewer looks: the live screen, or lines of the history that stay
 /// in place while output arrives.
@@ -221,6 +223,7 @@ pub(crate) struct TerminalScreen {
     history_extras: HistoryExtras,
     size: NativePtySize,
     revision: u64,
+    inputs: u64,
     title: String,
     blocked: bool,
     replies: Vec<u8>,
@@ -328,12 +331,14 @@ impl TerminalScreen {
             self.changes.send_replace(ScreenRevision {
                 revision,
                 exhausted: false,
+                inputs: self.inputs,
             });
         } else {
             self.blocked = true;
             self.changes.send_replace(ScreenRevision {
                 revision: self.revision,
                 exhausted: true,
+                inputs: self.inputs,
             });
         }
     }
@@ -708,6 +713,7 @@ impl TerminalScreen {
             self.changes.send_replace(ScreenRevision {
                 revision: self.revision,
                 exhausted,
+                inputs: self.inputs,
             });
         }
         self.blocked = true;
@@ -768,6 +774,7 @@ impl TerminalScreen {
             changes: tokio::sync::watch::channel(ScreenRevision {
                 revision: 0,
                 exhausted: false,
+                inputs: 0,
             })
             .0,
             term,
@@ -778,6 +785,7 @@ impl TerminalScreen {
             history_extras: HistoryExtras::default(),
             size,
             revision: 0,
+            inputs: 0,
             title: String::new(),
             blocked: false,
             replies: Vec::new(),
@@ -930,6 +938,7 @@ impl TerminalScreen {
         self.changes.send_replace(ScreenRevision {
             revision: self.revision,
             exhausted: false,
+            inputs: self.inputs,
         });
         Ok(())
     }
@@ -1034,6 +1043,11 @@ impl TerminalScreen {
             _ => p.foreground,
         };
         Rgb { r, g, b }
+    }
+    /// A person or a caller wrote to the program: what it shows next is not
+    /// held back.
+    pub(crate) fn typed(&mut self) {
+        self.inputs = self.inputs.wrapping_add(1);
     }
     pub(crate) fn pending_reply(&self) -> &[u8] {
         &self.replies[self.reply_offset..]

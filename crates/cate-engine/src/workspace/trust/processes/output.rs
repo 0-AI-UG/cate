@@ -41,9 +41,7 @@ impl Readiness {
             if self.events.is_empty() {
                 return Ok(());
             }
-            ids.extend(
-                (self.events.iter()).map(|event| TrustedProcessId(event.token().0 as u64)),
-            );
+            ids.extend((self.events.iter()).map(|event| TrustedProcessId(event.token().0 as u64)));
         }
     }
 }

@@ -2,9 +2,15 @@ use cate_protocol::terminal_screen::{
     self as screen, Cursor, Delta, Frame, MetadataPatch, Packet, Patch, ScreenEncoding, ScreenError,
 };
 use std::hash::{DefaultHasher, Hash, Hasher};
+/// A packet not yet kept, with its bytes.
+pub(crate) struct Proposal {
+    frame: Frame,
+    packet: Packet,
+    pub(crate) bytes: Vec<u8>,
+}
 /// One acknowledged baseline and one retained packet. A slow observer cannot
 /// queue frames or force PTY output replay; latest state stays with the owner.
-#[derive(Default, Clone)]
+#[derive(Default)]
 pub struct ScreenPublisher {
     encoding: ScreenEncoding,
     acknowledged: Option<Frame>,
@@ -32,37 +38,61 @@ impl ScreenPublisher {
     }
     pub fn prepare(&mut self, frame: Frame) -> Result<Option<&Packet>, ScreenError> {
         if self.pending.is_none() {
-            if !frame.valid() {
-                return Err(ScreenError::Invalid);
-            }
-            let packet = if let Some(previous) = &self.acknowledged {
-                if frame.metadata.clipboard_requests_denied
-                    < previous.metadata.clipboard_requests_denied
-                    || (previous.metadata.blocked && !frame.metadata.blocked)
-                {
-                    return Err(ScreenError::Conflict);
-                }
-                if previous.cursor.epoch != frame.cursor.epoch
-                    || previous.cursor.terminal != frame.cursor.terminal
-                    || frame.cursor.revision < previous.cursor.revision
-                {
-                    return Err(ScreenError::BaseMismatch);
-                }
-                if previous.cursor == frame.cursor {
-                    return if previous == &frame {
-                        Ok(None)
-                    } else {
-                        Err(ScreenError::Conflict)
-                    };
-                }
-                choose_packet(previous, &frame, self.encoding)?
-            } else {
-                Packet::Snapshot(frame.snapshot())
+            let Some(proposal) = self.propose(frame)? else {
+                return Ok(None);
             };
-            self.encoding.encode(&packet)?;
-            self.pending = Some((frame, packet));
+            self.install(proposal);
         }
         Ok(self.pending())
+    }
+    /// The packet that takes the observer to `frame`, without keeping it: the
+    /// caller installs it once it could send it. None while one is pending or
+    /// when the observer has this frame.
+    pub(crate) fn propose(&self, frame: Frame) -> Result<Option<Proposal>, ScreenError> {
+        if self.pending.is_some() {
+            return Ok(None);
+        }
+        if !frame.valid() {
+            return Err(ScreenError::Invalid);
+        }
+        let (packet, bytes) = if let Some(previous) = &self.acknowledged {
+            if frame.metadata.clipboard_requests_denied
+                < previous.metadata.clipboard_requests_denied
+                || (previous.metadata.blocked && !frame.metadata.blocked)
+            {
+                return Err(ScreenError::Conflict);
+            }
+            if previous.cursor.epoch != frame.cursor.epoch
+                || previous.cursor.terminal != frame.cursor.terminal
+                || frame.cursor.revision < previous.cursor.revision
+            {
+                return Err(ScreenError::BaseMismatch);
+            }
+            if previous.cursor == frame.cursor {
+                return if previous == &frame {
+                    Ok(None)
+                } else {
+                    Err(ScreenError::Conflict)
+                };
+            }
+            choose_packet(previous, &frame, self.encoding)?
+        } else {
+            let packet = Packet::Snapshot(frame.snapshot());
+            let bytes = self.encoding.encode(&packet)?;
+            (packet, bytes)
+        };
+        Ok(Some(Proposal {
+            frame,
+            packet,
+            bytes,
+        }))
+    }
+    pub(crate) fn install(&mut self, proposal: Proposal) {
+        self.pending = Some((proposal.frame, proposal.packet));
+    }
+    /// What this would retain with `proposal` installed.
+    pub(crate) fn retained_with(&self, proposal: &Proposal) -> usize {
+        self.retained_bytes() + frame_bytes(&proposal.frame) + packet_bytes(&proposal.packet)
     }
     pub fn acknowledge(&mut self, cursor: &Cursor) -> Result<bool, ScreenError> {
         if self
@@ -103,15 +133,22 @@ fn patches(old: &[screen::Cell], new: &[screen::Cell]) -> Vec<Patch> {
     patches
 }
 fn delta(previous: &Frame, next: &Frame, scroll: i16) -> Result<Packet, ScreenError> {
-    let mut shifted = previous.clone();
-    shifted.scroll(scroll)?;
+    let shifted;
+    let base = if scroll == 0 {
+        previous
+    } else {
+        let mut moved = previous.clone();
+        moved.scroll(scroll)?;
+        shifted = moved;
+        &shifted
+    };
     Ok(Packet::Delta(Delta {
         format: screen::FORMAT,
         from: previous.cursor.clone(),
         to: next.cursor.clone(),
         scroll,
         metadata: MetadataPatch::between(&previous.metadata, &next.metadata),
-        patches: patches(&shifted.cells, &next.cells),
+        patches: patches(&base.cells, &next.cells),
     }))
 }
 fn row_hashes(frame: &Frame) -> Vec<u64> {
@@ -125,23 +162,35 @@ fn row_hashes(frame: &Frame) -> Vec<u64> {
         })
         .collect()
 }
+/// Less than any encoding of the snapshot of `frame`: its palette and title,
+/// and at least three bytes for each run of equal cells.
+fn snapshot_floor(frame: &Frame) -> usize {
+    let runs = 1 + frame
+        .cells
+        .windows(2)
+        .filter(|two| two[0] != two[1])
+        .count();
+    frame.metadata.palette.len() * 3 + frame.metadata.title.len() + runs * 3
+}
+/// The smallest packet and its bytes. The snapshot is encoded only when a
+/// delta could be as large as it.
 fn choose_packet(
     previous: &Frame,
     next: &Frame,
     encoding: ScreenEncoding,
-) -> Result<Packet, ScreenError> {
-    let mut best = Packet::Snapshot(next.snapshot());
-    let mut length = encoding.encode(&best)?.len();
+) -> Result<(Packet, Vec<u8>), ScreenError> {
+    let snapshot = || -> Result<_, ScreenError> {
+        let packet = Packet::Snapshot(next.snapshot());
+        let bytes = encoding.encode(&packet)?;
+        Ok((packet, bytes))
+    };
     // Another place in the same revision has no order a delta could name.
     if previous.size != next.size || previous.cursor.revision >= next.cursor.revision {
-        return Ok(best);
+        return snapshot();
     }
     let direct = delta(previous, next, 0)?;
-    let size = encoding.encode(&direct)?.len();
-    if size < length {
-        best = direct;
-        length = size;
-    }
+    let bytes = encoding.encode(&direct)?;
+    let mut best = (direct, bytes);
     // Hashes select one candidate only. Exact cell comparisons produce patches,
     // so even a hash collision cannot corrupt the reconstructed frame.
     let old = row_hashes(previous);
@@ -166,8 +215,15 @@ fn choose_packet(
     }
     if candidate != 0 {
         let scrolled = delta(previous, next, candidate)?;
-        if encoding.encode(&scrolled)?.len() < length {
-            best = scrolled;
+        let bytes = encoding.encode(&scrolled)?;
+        if bytes.len() < best.1.len() {
+            best = (scrolled, bytes);
+        }
+    }
+    if best.1.len() >= snapshot_floor(next) {
+        let whole = snapshot()?;
+        if whole.1.len() <= best.1.len() {
+            return Ok(whole);
         }
     }
     Ok(best)

@@ -1,5 +1,6 @@
 use cate_model::EpochId;
 use cate_protocol::terminal_screen::{Cursor, Delta, Frame, Packet, ScreenError};
+use std::sync::Arc;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ScreenAttachment(u64);
 /// Pure screen projection. No PTY bytes, native parser, clock or action authority.
@@ -7,7 +8,7 @@ pub struct ScreenAttachment(u64);
 pub struct ScreenProjection {
     generation: u64,
     binding: Option<(EpochId, u64)>,
-    frame: Option<Frame>,
+    frame: Option<Arc<Frame>>,
     last_delta: Option<Delta>,
 }
 impl ScreenProjection {
@@ -36,7 +37,11 @@ impl ScreenProjection {
         }
     }
     pub fn frame(&self) -> Option<&Frame> {
-        self.frame.as_ref()
+        self.frame.as_deref()
+    }
+    /// The frame to keep beyond the next update, without a copy.
+    pub fn shared_frame(&self) -> Option<Arc<Frame>> {
+        self.frame.clone()
     }
     pub fn cursor(&self) -> Option<&Cursor> {
         self.frame.as_ref().map(|f| &f.cursor)
@@ -71,14 +76,14 @@ impl ScreenProjection {
                         return Err(ScreenError::BaseMismatch);
                     }
                     if next.cursor == current.cursor {
-                        return if next == *current {
+                        return if next == **current {
                             Ok(false)
                         } else {
                             Err(ScreenError::Conflict)
                         };
                     }
                 }
-                self.frame = Some(next);
+                self.frame = Some(Arc::new(next));
                 self.last_delta = None;
             }
             Packet::Delta(delta) => {
@@ -91,7 +96,7 @@ impl ScreenProjection {
                     };
                 }
                 let next = current.apply(&delta)?;
-                self.frame = Some(next);
+                self.frame = Some(Arc::new(next));
                 self.last_delta = Some(delta);
             }
         }

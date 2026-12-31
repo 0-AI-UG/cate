@@ -304,6 +304,9 @@ impl ScreenConnection {
     pub fn frame(&self, id: ScreenViewId) -> Option<&Frame> {
         self.views.get(&id)?.projection.frame()
     }
+    pub fn shared_frame(&self, id: ScreenViewId) -> Option<std::sync::Arc<Frame>> {
+        self.views.get(&id)?.projection.shared_frame()
+    }
     pub fn requested_history_offset(&self, id: ScreenViewId) -> Option<u16> {
         Some(self.views.get(&id)?.desired_offset)
     }
