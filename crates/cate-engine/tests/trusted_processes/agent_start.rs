@@ -18,20 +18,34 @@ use tokio::time::{sleep, timeout};
 #[path = "agent_start/places.rs"]
 mod places;
 
-/// Codex before its first prompt: it reports nothing. Its first line is its
-/// first prompt.
-pub(super) const CODEX_OPENS: &str = r#"
-# Its TUI takes pastes, as Codex's does at its input.
-printf '\033[?2004h'
-pasted() { printf '%s' "$1" | /usr/bin/sed "s/$(printf '\033')\\[20[01]~//g"; }
+/// How Codex is in its terminal: at its prompt as it opens, which it reports,
+/// and then what Cate hands it.
+const CODEX_OPENS: &str = r#"
+at_prompt() {
+    printf '{"hook_event_name":"SessionStart","session_id":"%s"}' "$1" | cate_hook codex
+}
+# The text of the next prompt handed over.
+handed() {
+    while :; do
+        command=$(printf '{"agentId":"codex","terminalId":"%s","pid":%s}' "$CATE_TERMINAL_ID" "$$" |
+            /usr/bin/curl -sS --fail --noproxy '*' -H "authorization: Bearer $CATE_HOOK_TOKEN" --data-binary @- "$CATE_HOOK_ENDPOINT/commands") || return 1
+        case $command in *'"kind":"prompt"'*) break ;; esac
+    done
+    printf '%b' "$(printf '%s' "$command" | /usr/bin/sed -E -e 's/.*"text":"(([^"\\]|\\.)*)".*/\1/' -e 's/\\"/"/g')"
+}
 "#;
+
+/// The start of a stand-in for Codex.
+pub(super) fn codex_opens() -> String {
+    format!("{}{CODEX_OPENS}", cate_test_support::HOOK_FUNCTION)
+}
 const CODEX_FIRST_TURN: &str = r#"
-IFS= read -r first
-first=$(pasted "$first")
 report() {
     printf '{"hook_event_name":"%s","session_id":"6925f46a-a0ff-464b-a96e-5193d5116da5","prompt":"%s"}' "$1" "$first" |
         cate_hook codex
 }
+at_prompt 6925f46a-a0ff-464b-a96e-5193d5116da5
+first=$(handed)
 report TurnStart
 report TurnEnd
 printf '%s\n' "$first" > agent-first-prompt
@@ -51,9 +65,9 @@ cate_hook codex < test-session-start.json
     fs::write(
         &script,
         format!(
-            "#!/bin/sh\nset -eu\n{hook}{CODEX_OPENS}\nprintf '%s\\n%s\\n' \"$PWD\" \"$*\" >> '{}'\n{title_hook}\n{CODEX_FIRST_TURN}\n{terminal_input}",
+            "#!/bin/sh\nset -eu\n{opens}\nprintf '%s\\n%s\\n' \"$PWD\" \"$*\" >> '{}'\n{title_hook}\n{CODEX_FIRST_TURN}\n{terminal_input}",
             log.display(),
-            hook = cate_test_support::HOOK_FUNCTION,
+            opens = codex_opens(),
         ),
     )
     .unwrap();
@@ -143,7 +157,6 @@ fn verify_agent_start_lifecycle(
             r#"
 printf '%s\n' "$$" > agent-started
 while IFS= read -r line; do
-    line=$(pasted "$line")
     case "$line" in
         finish-e2e) exit 0 ;;
         *) printf '%s %s\n' "$$" "$line" > agent-follow-up ;;

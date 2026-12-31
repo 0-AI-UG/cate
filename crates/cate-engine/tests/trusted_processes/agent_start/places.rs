@@ -1,5 +1,6 @@
 //! Where `cate agent start` runs the agent (legacy daemon.agents.test.ts and
 //! start.test.ts): an idle terminal panel, or a worktree made for it.
+use std::os::unix::fs::PermissionsExt;
 use super::*;
 use cate_engine::EngineConfig;
 use cate_protocol::DocumentSnapshot;
@@ -124,6 +125,14 @@ impl Places {
                     .outcome,
                 terminal_rpc::LaunchOutcome::Started { .. }
             ));
+        }
+        if broken_agent {
+            // Codex starts through Cate's launcher: that cannot run either.
+            let launcher = config
+                .runtime
+                .directory()
+                .join("agents/hooks/cate-hook-codex/codex");
+            fs::set_permissions(launcher, fs::Permissions::from_mode(0o600)).unwrap();
         }
         Self {
             fixture,

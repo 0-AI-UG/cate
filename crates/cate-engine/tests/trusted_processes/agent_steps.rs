@@ -10,8 +10,8 @@ use serde_json::json;
 use std::{collections::BTreeMap, fs, os::unix::fs::PermissionsExt, path::Path, time::Duration};
 use tokio::time::timeout;
 
-async fn report(payload: serde_json::Value) {
-    cate_test_support::report("codex", &payload).await;
+async fn report(provider: &str, payload: serde_json::Value) {
+    cate_test_support::report(provider, &payload).await;
 }
 
 #[test]
@@ -20,10 +20,11 @@ fn codex_step_fixture() {
     run(async {
         ready(Path::new("steps-open")).await;
         let session = CODEX_TITLE_SESSION;
-        report(json!({"hook_event_name":"SessionStart","session_id":session})).await;
-        report(json!({"hook_event_name":"TurnStart","session_id":session,"prompt":"Run tests"}))
+        report("codex", json!({"hook_event_name":"SessionStart","session_id":session})).await;
+        report("codex", json!({"hook_event_name":"TurnStart","session_id":session,"prompt":"Run tests"}))
             .await;
         report(
+            "codex",
             json!({"hook_event_name":"PostToolUse","session_id":session,"tool_name":"shell",
                    "tool_use_id":"call-1","tool_input":{"command":["cargo","test"]}}),
         )
@@ -166,10 +167,11 @@ fn opencode_step_fixture() {
     run(async {
         ready(Path::new("steps-open")).await;
         let session = "ses_steps1";
-        report(json!({"type":"session.created","sessionID":session})).await;
-        report(json!({"type":"session.status","sessionID":session,"status":{"type":"busy"}})).await;
+        report("opencode", json!({"type":"session.created","sessionID":session})).await;
+        report("opencode", json!({"type":"session.status","sessionID":session,"status":{"type":"busy"}})).await;
         // The plugin forwards a completed tool part with its input cut down.
         report(
+            "opencode",
             json!({"type":"message.part.updated","sessionID":session,"part":{
                 "type":"tool","tool":"grep","callID":"call-1","sessionID":session,
                 "state":{"status":"completed","input":{"pattern":"fn main"}}}}),
@@ -177,6 +179,7 @@ fn opencode_step_fixture() {
         .await;
         // Another session's tool part is not this agent's step.
         report(
+            "opencode",
             json!({"type":"message.part.updated","sessionID":"ses_other","part":{
                 "type":"tool","tool":"bash","callID":"call-2","sessionID":"ses_other",
                 "state":{"status":"completed","input":{"command":"ls"}}}}),
@@ -206,9 +209,10 @@ fn pi_step_fixture() {
     run(async {
         ready(Path::new("steps-open")).await;
         let session = "pi-steps-session";
-        report(json!({"type":"session_start","sessionId":session})).await;
-        report(json!({"type":"before_agent_start","sessionId":session,"turnId":"turn-1"})).await;
+        report("pi", json!({"type":"session_start","sessionId":session})).await;
+        report("pi", json!({"type":"before_agent_start","sessionId":session,"turnId":"turn-1"})).await;
         report(
+            "pi",
             json!({"type":"tool_execution_end","sessionId":session,"turnId":"turn-1",
                    "toolName":"read","input":{"path":"Cargo.toml"},"isError":false}),
         )

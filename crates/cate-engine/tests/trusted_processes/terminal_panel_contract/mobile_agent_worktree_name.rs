@@ -14,11 +14,11 @@ fn native_agents_run_in_managed_checkouts_with_the_exact_supplied_prompt_names()
             &executable,
             format!(
                 "#!/bin/sh\nset -eu\n{}{}",
-                crate::agent_start::CODEX_OPENS,
+                crate::agent_start::codex_opens(),
                 r#"
 test -t 0 && test -t 1 && test -t 2
-IFS= read -r prompt
-prompt=$(pasted "$prompt")
+at_prompt "named-$$"
+prompt=$(handed)
 printf '%s\n' "$(pwd -P)" "$prompt" > agent-receipt-tmp
 /bin/mv agent-receipt-tmp agent-receipt
 "#
@@ -33,6 +33,7 @@ printf '%s\n' "$(pwd -P)" "$prompt" > agent-receipt-tmp
             .await
             .unwrap();
         let provider = AgentProvider::Codex;
+        runtime.use_cli("/usr/bin/true".into());
         runtime
             .configure_agent_launches(BTreeMap::from([(
                 provider,

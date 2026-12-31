@@ -4484,9 +4484,11 @@ fn direct_agent_hook_fixture() {
             }
             fs::write(marker, b"true").unwrap();
             if event == "TurnEnd" {
-                let mut line = String::new();
-                std::io::stdin().read_line(&mut line).unwrap();
-                assert_eq!(line.trim_end(), "edited");
+                let command = cate_test_support::AgentCode::from_env()
+                    .command("codex", None)
+                    .await;
+                assert_eq!(command["kind"], "prompt", "{command}");
+                assert_eq!(command["text"], "edited", "{command}");
                 fs::write("agent-delivered", b"true").unwrap();
                 while !Path::new("agent-ack").exists() {
                     sleep(Duration::from_millis(10)).await;
@@ -5276,8 +5278,9 @@ fn owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn() {
         assert_eq!(ready.agents[0].panel_id, session.panel);
         assert_eq!(ready.agents[0].state, AgentStatus::Idle);
         assert_eq!(ready.agents[0].prompts, api::AgentPromptCounts::default());
-        // The fixture terminal has bracketed paste disabled. Multiline input
-        // fails before any bytes reach its input.
+        // A command is typed, even where prompts are handed over. The fixture
+        // terminal has bracketed paste disabled, so multiline input fails
+        // before any bytes reach it.
         assert!(matches!(
             caller_terminal::<agent::ChangePrompt>(
                 &mut workspace_peer,
@@ -5285,7 +5288,7 @@ fn owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn() {
                     session: session.clone(),
                     expected_revision: consumed.revision,
                     action: agent::PromptAction::Enqueue {
-                        text: "first line\nsecond line".into(),
+                        text: "/first line\nsecond line".into(),
                         now: false
                     },
                 }
@@ -11882,6 +11885,19 @@ fn desktop_session_shell_launch_uses_shared_lifecycle_lane_and_returns_fallback_
     });
 }
 
+/// What the login shell printed, without the folders of Cate's that go first
+/// on the PATH of every terminal.
+fn login_output(output: &Path) -> Option<String> {
+    let text = fs::read_to_string(output).ok()?;
+    let lines = text.split('\n').map(|line| {
+        let folders = line.split(':');
+        folders
+            .filter(|folder| !folder.contains("/agents/hooks/"))
+            .collect::<Vec<_>>()
+            .join(":")
+    });
+    Some(lines.collect::<Vec<_>>().join("\n"))
+}
 fn login_capture_profile(
     fixture: &TestRun,
     login: &str,
@@ -12048,7 +12064,7 @@ fn login_capture_merges_private_profile_atomically_before_shell_mapping_and_keep
             program.display()
         );
         loop {
-            if fs::read(&output).is_ok_and(|b| b == expected.as_bytes()) {
+            if login_output(&output).is_some_and(|text| text == expected) {
                 break;
             }
             sleep(Duration::from_millis(5)).await;
@@ -12153,7 +12169,7 @@ fn login_capture_timeout_overflow_and_bad_output_never_replace_the_base_environm
                 program.display()
             );
             loop {
-                if fs::read(&output).is_ok_and(|b| b == expected.as_bytes()) {
+                if login_output(&output).is_some_and(|text| text == expected) {
                     break;
                 }
                 sleep(Duration::from_millis(5)).await;
@@ -12239,7 +12255,13 @@ fn trust_revocation_joins_a_pending_login_probe_without_applying_its_values() {
                 reason: LoginCaptureFailure::Stopped
             }
         );
-        assert_eq!(trust.tracked_processes().unwrap(), 0);
+        let tracked = loop {
+            match trust.tracked_processes() {
+                Err(TrustError::Capacity) => sleep(Duration::from_millis(5)).await,
+                tracked => break tracked.unwrap(),
+            }
+        };
+        assert_eq!(tracked, 0);
         shutdown.send(()).unwrap();
         serving.await.unwrap().unwrap();
     });
@@ -12375,7 +12397,7 @@ fn login_capture_api_reauthorizes_receipts_and_keeps_values_out_of_public_state(
         assert_eq!(launched.login_capture, Some(completed));
         let expected_prefix = "wire-private-value\n/login/bin\n";
         loop {
-            if fs::read_to_string(&output).is_ok_and(|s| s.starts_with(expected_prefix)) {
+            if login_output(&output).is_some_and(|text| text.starts_with(expected_prefix)) {
                 break;
             }
             sleep(Duration::from_millis(5)).await;
@@ -12468,7 +12490,7 @@ fn login_capture_cli_polls_exact_intent_and_shell_receipt_reports_capture_summar
         assert_eq!(result["stopped"]["outcome"]["kind"], "stopped");
         assert_eq!(fs::read(&count).unwrap(), b"x");
         assert!(
-            fs::read_to_string(&output)
+            login_output(&output)
                 .unwrap()
                 .starts_with("cli-private-value\n/login/bin\n")
         );

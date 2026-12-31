@@ -4,7 +4,7 @@ use super::{
     ScreenPeer, caller_terminal, create_caller_panels, grant, panel_change, run, session_catalog,
     terminal_panel_contract::initialize_worktree_fixture_repository,
 };
-use super::{agent_start::CODEX_OPENS, config};
+use super::{agent_start::codex_opens, config};
 use cate_engine::EngineConfig;
 use cate_model::{AgentProvider, Batch, Discard, Operation, Panel, PanelId};
 use cate_protocol::{
@@ -29,7 +29,7 @@ fn fake_codex(bin: &Path) {
     let script = format!(
         r#"#!/bin/sh
 set -eu
-{hook}{CODEX_OPENS}
+{opens}
 printf '%s|%s\n' "$PWD" "$*" >> "$MOVE_LOG/launches"
 rollout="$CODEX_HOME/sessions/2026/09/27/rollout-move-{SESSION}.jsonl"
 if [ ! -f "$rollout" ]; then
@@ -45,19 +45,21 @@ report() {{
 context() {{
     printf '{{"agentId":"codex","terminalId":"%s","sessionId":"{SESSION}"}}' "$CATE_TERMINAL_ID" |
         /usr/bin/curl -sS --fail --noproxy '*' -H "authorization: Bearer $CATE_HOOK_TOKEN" --data-binary @- "$CATE_HOOK_ENDPOINT/prompt-context"
-    echo
 }}
+at_prompt {SESSION}
 case "$*" in
     *resume*) while [ ! -f "$MOVE_LOG/go" ]; do /bin/sleep 0.02; done ;;
 esac
 if [ -z "${{MOVE_SILENT:-}}" ]; then
-    context >> "$MOVE_LOG/contexts"
+    # Nothing is noted where there is nothing to tell.
+    given=$(context)
+    [ -z "$given" ] || printf '%s\n' "$given" >> "$MOVE_LOG/contexts"
     report TurnStart
     report TurnEnd
 fi
 exec /bin/cat
 "#,
-        hook = cate_test_support::HOOK_FUNCTION,
+        opens = codex_opens(),
     );
     let path = bin.join("codex");
     fs::write(&path, script).unwrap();

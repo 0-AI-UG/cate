@@ -100,23 +100,22 @@ fn edit_profiles(root: &Path) -> BTreeMap<AgentProvider, AgentLaunchProfile> {
     let executable = root.join("codex");
     fs::write(
         &executable,
-        format!("#!/bin/sh\n{}{}", super::agent_start::CODEX_OPENS, r#"
-printf '\033[?2004h'
-IFS= read -r input
+        format!("#!/bin/sh\n{}{}", super::agent_start::codex_opens(), r#"
+# A review is handed to it as a prompt, what names a source is typed.
+if [ -f review-next ]; then
+    at_prompt recorded-conversation
+    input=$(handed)
+else
+    printf '\033[?2004h'
+    IFS= read -r input
+fi
 case "$input" in
     *'Review only the recorded agent edits below'*)
-        {
-            printf '%s\n' "$input"
-            while IFS= read -r line; do
-                printf '%s\n' "$line"
-                case "$line" in *'Report actionable findings in your response'*) break;; esac
-            done
-        } > existing-review-prompt.pending
+        printf '%s\n' "$input" > existing-review-prompt.pending
         /bin/mv existing-review-prompt.pending existing-review-prompt.received
         exec /bin/cat;;
-    *'Review one.txt')
-        IFS= read -r rest
-        printf '%s\n%s\n%s\n%s' "$#" "$PWD" "$input" "$rest" > review-prompt.pending
+    *'Review one.txt'*)
+        printf '%s\n%s\n%s' "$#" "$PWD" "$input" > review-prompt.pending
         /bin/mv review-prompt.pending review-prompt.received
         exec /bin/cat;;
     *one) CATE_TEST_EDIT_SOURCE=one;;
@@ -526,6 +525,7 @@ fn selected_recorded_edit_reaches_a_new_native_review_terminal_as_one_prompt() {
             .iter()
             .find(|row| row.id.panel.as_str() == "review-terminal")
             .unwrap();
+        fs::write(cwd.join("review-next"), b"").unwrap();
         let launch = read::<terminal::LaunchAgent>(
             &mut peer,
             &terminal::AgentLaunchRequest {
@@ -561,7 +561,7 @@ fn selected_recorded_edit_reaches_a_new_native_review_terminal_as_one_prompt() {
         .expect("the native reviewer did not receive its selected edit");
         assert_eq!(
             fs::read_to_string(receipt).unwrap(),
-            format!("0\n{}\n\x1b[200~{prompt}\x1b[201~", cwd.display())
+            format!("0\n{}\n{prompt}", cwd.display())
         );
         assert_eq!(
             read::<agent::EditHistory>(&mut peer, &request)
@@ -1287,6 +1287,7 @@ fn seed_native_desktop_review_history() {
         )
         .unwrap();
         fs::write(cwd.join("new.txt"), b"independent fixture write\n").unwrap();
+        fs::write(cwd.join("review-next"), b"").unwrap();
         let removed: Vec<_> = [PanelId::new("one").unwrap(), PanelId::new("two").unwrap()].into();
         let remove = Batch {
             operations: removed
