@@ -49,6 +49,7 @@ enum Input {
     AgentWait(api::AgentWaitRequest),
     AgentPrompts(api::AgentPromptTarget),
     AgentInterrupt(api::AgentPromptTarget),
+    Notify(api::NotificationSend),
     AgentWithdraw(api::AgentPromptWithdraw),
     LoginStatus,
     CaptureLogin {
@@ -123,6 +124,7 @@ enum Output {
     AgentWait(api::AgentWaitReply),
     AgentPrompts(api::AgentPromptList),
     AgentInterrupted,
+    Notified,
     AgentWithdrawn(api::AgentPromptEntry),
     LoginStatus(terminal::LoginCaptureState),
     LoginSummary(terminal::LoginCaptureSummary),
@@ -242,7 +244,7 @@ impl Output {
             }
             Self::AgentWait(r) => serde_json::to_string(r),
             Self::AgentPrompts(r) => serde_json::to_string(r),
-            Self::AgentInterrupted => serde_json::to_string(&serde_json::json!({"ok": true})),
+            Self::AgentInterrupted | Self::Notified => serde_json::to_string(&serde_json::json!({"ok": true})),
             Self::AgentWithdrawn(r) => serde_json::to_string(r),
             Self::LoginStatus(r) => serde_json::to_string(r),
             Self::LoginSummary(r) => serde_json::to_string(r),
@@ -438,7 +440,7 @@ impl Output {
                 }
             }
             Self::AgentWithdrawn(entry) => println!("{}", entry.prompt),
-            Self::AgentInterrupted => println!("ok"),
+            Self::AgentInterrupted | Self::Notified => println!("ok"),
             Self::LoginStatus(r) => {
                 println!(
                     "Shell profile: {}; environment: {}",
@@ -856,6 +858,10 @@ fn commands() -> Command {
     let mut groups = BTreeMap::new();
     // Commands of three words, such as `browser tab list`.
     for spec in api::COMMANDS {
+        if spec.arguments == api::ApiArguments::Notify {
+            root = root.subcommand(notify_command(spec.help));
+            continue;
+        }
         let group = groups
             .remove(spec.words[0])
             .unwrap_or_else(|| Command::new(spec.words[0]).subcommand_required(true));
@@ -964,7 +970,7 @@ fn commands() -> Command {
                             .help("The first prompt"),
                     );
             }
-            api::ApiArguments::AgentTypes => {}
+            api::ApiArguments::AgentTypes | api::ApiArguments::Notify => {}
             api::ApiArguments::AgentSend => {
                 command = command
                     .override_usage(
@@ -1309,6 +1315,27 @@ fn commands() -> Command {
     help_width(root)
 }
 
+const NOTIFY: &str = "notify";
+
+fn notify_command(help: &'static str) -> Command {
+    Command::new(NOTIFY)
+        .about(help)
+        .arg(json_arg())
+        .arg(
+            Arg::new(api::AGENT_TITLE_ARG)
+                .long(api::AGENT_TITLE_ARG)
+                .value_name("TITLE")
+                .help("Default: the title of your panel"),
+        )
+        .arg(
+            Arg::new(api::TEXT_ARG)
+                .value_name("TEXT")
+                .num_args(1..)
+                .required(true)
+                .help("What to tell"),
+        )
+}
+
 /// A tab as `tab list` prints it (`t2`) or its bare number.
 /// `--tab` of the commands that work on the page.
 fn shown_tab_argument() -> Arg {
@@ -1381,15 +1408,20 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     }
-    let (action, args) = matches.subcommand().expect("required action");
-    let (parent, (action, args)) = match args.subcommand() {
-        Some(nested) => (Some(action), nested),
-        None => (None, (action, args)),
+    let (spec, args) = if name == NOTIFY {
+        (&api::NOTIFY, matches)
+    } else {
+        let (action, args) = matches.subcommand().expect("required action");
+        let (parent, (action, args)) = match args.subcommand() {
+            Some(nested) => (Some(action), nested),
+            None => (None, (action, args)),
+        };
+        let spec = api::COMMANDS
+            .iter()
+            .find(|c| c.words[0] == name && nested(c.words[1]) == (parent, action))
+            .expect("declared command");
+        (spec, args)
     };
-    let spec = api::COMMANDS
-        .iter()
-        .find(|c| c.words[0] == name && nested(c.words[1]) == (parent, action))
-        .expect("declared command");
     let input = match spec.arguments {
         arguments @ (api::ApiArguments::BrowserClick
         | api::ApiArguments::BrowserSnapshot
@@ -1814,6 +1846,22 @@ fn main() -> ExitCode {
                     })
                 }
             }
+        }
+        api::ApiArguments::Notify => {
+            let words: Vec<_> = args
+                .get_many::<String>(api::TEXT_ARG)
+                .expect("required text")
+                .map(String::as_str)
+                .collect();
+            let request = api::NotificationSend {
+                text: words.join(" "),
+                title: args.get_one::<String>(api::AGENT_TITLE_ARG).cloned(),
+            };
+            if !request.valid() {
+                eprintln!("cate: the text and title must not be empty or longer than 16 KiB");
+                return ExitCode::from(2);
+            }
+            Input::Notify(request)
         }
         api::ApiArguments::None if spec.words == api::PANEL_LIST.words => Input::PanelList,
         api::ApiArguments::None => Input::PanelCurrent,
@@ -2726,6 +2774,11 @@ mod native {
                         )
                         .await?;
                         Ok(Output::AgentPrompts(queue))
+                    }
+                    Input::Notify(request) => {
+                        call::<api::SendNotification>(&mut read, &mut write, &mut next, &request)
+                            .await?;
+                        Ok(Output::Notified)
                     }
                     Input::AgentInterrupt(request) => {
                         call::<api::InterruptAgent>(&mut read, &mut write, &mut next, &request)

@@ -8,6 +8,8 @@ crate::rpc::methods! {
 }
 
 pub const MAX_WORKSPACE_WARNINGS: usize = 16;
+/// The newest sent messages a runtime keeps, for clients that read late.
+pub const MAX_SENT_MESSAGES: usize = 16;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -58,6 +60,32 @@ pub struct NotificationSnapshot {
     /// The unreadable files this runtime reset, and where the old ones went.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reset: Vec<ResetFile>,
+    /// What was sent with `cate notify`, oldest first. A client tells the
+    /// ones it did not read before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub messages: Vec<SentMessage>,
+}
+
+/// A message somebody sent the person on purpose.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SentMessage {
+    /// Its own: every message stands beside the others.
+    pub id: String,
+    /// Where it came from.
+    pub panel: cate_model::PanelId,
+    pub title: String,
+    pub body: String,
+}
+
+impl SentMessage {
+    /// The event kind a notification and a push name.
+    pub const EVENT: &str = "message.sent";
+
+    /// What it is about, for the id a device files it under.
+    pub fn subject(&self) -> String {
+        format!("msg.{}", self.id)
+    }
 }
 
 impl WorkspaceWarning {

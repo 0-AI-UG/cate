@@ -293,6 +293,38 @@ impl CallerService {
         Ok(api::PanelsClosed { panels })
     }
 
+    /// `cate notify`: the message goes into the workspace's notifications,
+    /// and every client and push takes it from there.
+    pub(super) async fn send_notification(
+        &self,
+        request: api::NotificationSend,
+    ) -> Result<(), RpcError> {
+        if !request.valid() {
+            return Err(unavailable(Code::InvalidRequest));
+        }
+        let state = self
+            .trust
+            .caller_target(&self.token, api::NOTIFY)
+            .await
+            .map_err(|_| unavailable(Code::Unauthorized))?;
+        let panel = state.cursor.caller.panel;
+        let document = self
+            .document
+            .snapshot()
+            .await
+            .map_err(|_| unavailable(Code::Gone))?;
+        let own = document.document.panels.get(&panel);
+        let title = request
+            .title
+            .as_deref()
+            .or_else(|| own.map(|panel| panel.title.as_str()))
+            .filter(|title| !title.is_empty())
+            .unwrap_or("Cate");
+        self.notifications
+            .send(panel.clone(), title, &request.text)
+            .map_err(|_| unavailable(Code::Internal))
+    }
+
     pub(super) async fn rename_panel(
         &self,
         request: api::PanelTitleRequest,

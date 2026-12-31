@@ -1,9 +1,10 @@
 use cate_model::EpochId;
 use cate_protocol::{
+    push::{MAX_PUSH_BODY_CHARS, MAX_PUSH_TITLE_CHARS},
     Reply, RpcError, RpcErrorCode, RpcMethod,
     notification_rpc::{
-        self as rpc, MAX_WORKSPACE_WARNINGS, NotificationCursor, NotificationSnapshot, ResetFile,
-        WorkspaceWarning,
+        self as rpc, MAX_SENT_MESSAGES, MAX_WORKSPACE_WARNINGS, NotificationCursor,
+        NotificationSnapshot, ResetFile, SentMessage, WorkspaceWarning,
     },
 };
 use cate_transport::RpcRequest;
@@ -25,6 +26,7 @@ impl WorkspaceNotifications {
             cursor: NotificationCursor { epoch, revision: 0 },
             warnings: Vec::new(),
             reset: Vec::new(),
+            messages: Vec::new(),
         });
         Self { warnings }
     }
@@ -49,6 +51,32 @@ impl WorkspaceNotifications {
             snapshot.cursor.revision = revision;
             true
         });
+    }
+
+    /// What `cate notify` sends from `panel`.
+    pub(crate) fn send(
+        &self,
+        panel: cate_model::PanelId,
+        title: &str,
+        body: &str,
+    ) -> Result<(), getrandom::Error> {
+        // Short: a device's id for it takes 64 characters.
+        let mut id = [0; 8];
+        getrandom::fill(&mut id)?;
+        let message = SentMessage {
+            id: id.iter().map(|byte| format!("{byte:02x}")).collect(),
+            panel,
+            title: title.chars().take(MAX_PUSH_TITLE_CHARS).collect(),
+            body: body.chars().take(MAX_PUSH_BODY_CHARS).collect(),
+        };
+        self.warnings.send_modify(|snapshot| {
+            if snapshot.messages.len() == MAX_SENT_MESSAGES {
+                snapshot.messages.remove(0);
+            }
+            snapshot.messages.push(message);
+            snapshot.cursor.revision = snapshot.cursor.revision.saturating_add(1);
+        });
+        Ok(())
     }
 
     /// Publish a warning about a state file that was reset, with where the

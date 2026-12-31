@@ -437,6 +437,7 @@ mod tests {
                 file: "/data/document.json".into(),
                 kept: "/data/document.json.quarantine".into(),
             }],
+            messages: Vec::new(),
         }));
         let mut view = WorkspaceAlerts::default();
         assert!(view.observe(Some(&attached), Duration::ZERO).is_empty());

@@ -39,6 +39,7 @@ crate::rpc::methods! {
     AddCanvasSkill, ADD_CANVAS_SKILL, "api.canvas.skill.add", CanvasSkillAddRequest => CanvasSkillNamed, ExternalApi, 5000;
     RemoveCanvasSkill, REMOVE_CANVAS_SKILL, "api.canvas.skill.remove", CanvasSkillRemoveRequest => CanvasSkillNamed, ExternalApi, 5000;
     ListAreas, LIST_AREAS, "api.canvas.area.list", () => Vec<AreaRow>, ExternalApi, 5000;
+    SendNotification, SEND_NOTIFICATION, "api.notification.send", NotificationSend => (), ExternalApi, 5000;
     Target, TARGET, "api.target", () => TargetState, ExternalApi, 5000;
     ChangeTarget, CHANGE_TARGET, "api.target.change", TargetChange => TargetChanged, ExternalApi, 5000;
     PrepareTerminal, PREPARE_TERMINAL, "api.terminal.prepare", TerminalResolve => SessionPreparation, ExternalApi, 5000;
@@ -68,6 +69,23 @@ crate::rpc::methods! {
     BrowserEdit, BROWSER_EDIT, "api.browser.edit", BrowserEditRequest => BrowserEditReply, ExternalApi, 5000;
     BrowserDrive, BROWSER_DRIVE, "api.browser.drive", BrowserDriveRequest => BrowserDriveReply, ExternalApi, 15000;
     StoreOutput, STORE_OUTPUT, "api.file.store", StoreOutputRequest => StoredOutput, ExternalApi, 15000;
+}
+/// The most of a sent message's text and title a request carries.
+pub const MAX_NOTIFICATION_TEXT_BYTES: usize = 16 * 1024;
+/// `cate notify`: a message somebody sends the person on purpose.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NotificationSend {
+    pub text: String,
+    /// Default: the title of the calling panel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+}
+impl NotificationSend {
+    pub fn valid(&self) -> bool {
+        let words = |text: &str| !text.is_empty() && text.len() <= MAX_NOTIFICATION_TEXT_BYTES;
+        words(&self.text) && self.title.as_deref().is_none_or(words)
+    }
 }
 /// What a command's output is too big or binary to print. Not a command: the
 /// CLI stores it on its way to printing the path. No Debug: it holds what a
@@ -185,6 +203,7 @@ pub enum ApiFormat {
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ApiArguments {
+    Notify,
     None,
     PanelSet,
     PanelClear,
@@ -307,6 +326,17 @@ pub const PANEL_TITLE: ApiCommand = ApiCommand {
     access: ApiAccess::Control,
     format: ApiFormat::Acknowledgement,
     arguments: ApiArguments::PanelTitle,
+    ..PANEL_LIST
+};
+/// `cate notify`, a command of one word.
+pub const NOTIFY: ApiCommand = ApiCommand {
+    method: SendNotification::SPEC,
+    words: ["notification", "send"],
+    help: "Send the person a notification",
+    access: ApiAccess::Control,
+    opt_in: Some(ApiOptIn::Notify),
+    format: ApiFormat::Acknowledgement,
+    arguments: ApiArguments::Notify,
     ..PANEL_LIST
 };
 pub const TARGET_CHANGE: ApiCommand = ApiCommand {
@@ -509,6 +539,7 @@ pub const COMMANDS: &[ApiCommand] = &[
     PANEL_LIST,
     PANEL_CLOSE,
     PANEL_TITLE,
+    NOTIFY,
     TARGET_CHANGE,
     TARGET_READ,
     TARGET_CLEAR,

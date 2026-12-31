@@ -24,6 +24,7 @@ pub(crate) struct CallerAdmission {
     pages: Option<crate::browser_data_rpc::PageOperationRouter>,
     texts: crate::TextBuffers,
     skills: Arc<crate::skills::Skills>,
+    notifications: crate::workspace_notifications::WorkspaceNotifications,
 }
 impl CallerAdmission {
     pub fn new(
@@ -34,6 +35,7 @@ impl CallerAdmission {
         pages: Option<crate::browser_data_rpc::PageOperationRouter>,
         texts: crate::TextBuffers,
         skills: Arc<crate::skills::Skills>,
+        notifications: crate::workspace_notifications::WorkspaceNotifications,
     ) -> Self {
         Self {
             trust,
@@ -43,6 +45,7 @@ impl CallerAdmission {
             pages,
             texts,
             skills,
+            notifications,
         }
     }
     pub async fn admit(&self, token: CallerToken) -> io::Result<Arc<CallerService>> {
@@ -82,6 +85,7 @@ impl CallerAdmission {
             pages: self.pages.clone(),
             texts: self.texts.clone(),
             skills: self.skills.clone(),
+            notifications: self.notifications.clone(),
             agent_wait: tokio::sync::Mutex::new(()),
         }))
     }
@@ -95,6 +99,7 @@ pub(crate) struct CallerService {
     pages: Option<crate::browser_data_rpc::PageOperationRouter>,
     texts: crate::TextBuffers,
     skills: Arc<crate::skills::Skills>,
+    notifications: crate::workspace_notifications::WorkspaceNotifications,
     agent_wait: tokio::sync::Mutex<()>,
 }
 impl CallerService {
@@ -917,6 +922,9 @@ impl RpcService for CallerService {
             }
             api::Call::ClosePanel(request) => {
                 agent_reply::<api::ClosePanel>(self.close_panel(request).await)
+            }
+            api::Call::SendNotification(request) => {
+                agent_reply::<api::SendNotification>(self.send_notification(request).await)
             }
             api::Call::RenamePanel(request) => {
                 agent_reply::<api::RenamePanel>(self.rename_panel(request).await)

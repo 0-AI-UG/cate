@@ -2,7 +2,7 @@ use cate_model::EpochId;
 use cate_protocol::{
     Message, Reply, RpcMethod,
     notification_rpc::{
-        MAX_WORKSPACE_WARNINGS, NotificationCursor, NotificationSnapshot, Poll, PollRequest,
+        MAX_SENT_MESSAGES, MAX_WORKSPACE_WARNINGS, NotificationCursor, NotificationSnapshot, Poll, PollRequest,
     },
 };
 use std::time::{Duration, Instant};
@@ -93,8 +93,8 @@ impl WorkspaceWarningRequests {
         let NotificationCursor { epoch, revision } = &snapshot.cursor;
         self.epoch.as_ref() == Some(epoch)
             && snapshot.warnings.len() <= MAX_WORKSPACE_WARNINGS
-            && *revision >= snapshot.warnings.len() as u64
-            && (snapshot.warnings.is_empty() == (*revision == 0))
+            && snapshot.messages.len() <= MAX_SENT_MESSAGES
+            && *revision >= (snapshot.warnings.len() + snapshot.messages.len()) as u64
             && snapshot
                 .warnings
                 .iter()
@@ -142,6 +142,7 @@ mod tests {
             },
             warnings: vec![WorkspaceWarning::DocumentQuarantined],
             reset: Vec::new(),
+            messages: Vec::new(),
         };
         requests.receive(1, Poll::reply(&snapshot).unwrap(), now);
         assert_eq!(requests.take_snapshot(), Some(snapshot.clone()));

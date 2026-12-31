@@ -10961,6 +10961,70 @@ fn every_kind_of_control_command_names_the_switch_that_refuses_it() {
 }
 
 #[test]
+fn an_agent_sends_the_person_a_message_only_while_they_allow_it() {
+    use cate_protocol::{Reply, RpcMethod, notification_rpc as notices};
+    run(async {
+        let (fixture, config) = config();
+        let runtime = config.start_local_terminals().await.unwrap();
+        grant(&runtime.trust()).await;
+        let epoch = runtime.endpoint().epoch().clone();
+        let (shutdown, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stopped.await;
+        }));
+        let mut peer = ScreenPeer::open(&config, Some(127), false).await;
+        create_caller_panels(&mut peer, &epoch, &["sender"]).await;
+        let session = session_catalog(&mut peer).await.sessions.remove(0).id;
+        let marker = fixture.root().join("sender");
+        caller_wire_launch(&mut peer, session, &marker).await;
+        let token = captured_caller(&marker, &config).await;
+
+        let early = legacy_cli_terminal_call(&config, &token, &["notify", "Too early"]).await;
+        assert_eq!(early.status.code(), Some(1));
+        let message = String::from_utf8_lossy(&early.stderr);
+        assert!(
+            message.contains(
+                "notify-disabled: turn on “Agents can send notifications” in Cate Settings → Agents"
+            ),
+            "{message}"
+        );
+
+        let mut policy = cli_policy(&mut peer).await;
+        policy.notify = true;
+        assert!(matches!(change_cli(&mut peer, &policy).await, Reply::Ok(_)));
+        for args in [
+            &["notify", "The", "build", "failed"][..],
+            &["notify", "--title", "Build", "The build failed"],
+        ] {
+            let sent = legacy_cli_terminal_call(&config, &token, args).await;
+            let message = String::from_utf8_lossy(&sent.stderr);
+            assert!(sent.status.success(), "{message}");
+        }
+        let poll = notices::PollRequest { after: None };
+        let Reply::Ok(value) = peer.call::<notices::Poll>(&poll).await else {
+            panic!("no notifications")
+        };
+        let messages = notices::Poll::decode_output(value).unwrap().messages;
+        let told: Vec<_> = messages
+            .iter()
+            .map(|sent| (sent.panel.as_str(), sent.title.as_str(), sent.body.as_str()))
+            .collect();
+        let own = told[0].1.to_owned();
+        assert_eq!(
+            told,
+            [
+                ("sender", own.as_str(), "The build failed"),
+                ("sender", "Build", "The build failed"),
+            ]
+        );
+        assert_ne!(messages[0].id, messages[1].id);
+        drop(peer);
+        shutdown.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    });
+}
+
+#[test]
 fn legacy_cli_socket_reports_unknown_caller_token_as_connection_failure() {
     run(async {
         let (_, _, _, unknown) = legacy_cli_socket_results(&["panel", "list"]).await;

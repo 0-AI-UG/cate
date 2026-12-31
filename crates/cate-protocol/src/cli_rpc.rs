@@ -17,12 +17,15 @@ pub enum ApiAccess {
 pub enum ApiOptIn {
     /// Agents using and saving browser passwords.
     BrowserPasswords,
+    /// Agents sending the person notifications (`cate notify`).
+    Notify,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CliPolicy {
     pub enabled: bool,
     pub passwords: bool,
+    pub notify: bool,
 }
 
 impl CliPolicy {
@@ -52,10 +55,11 @@ impl CliPolicy {
             .collect()
     }
 
-    fn fields(&mut self) -> [(&'static str, &mut bool); 2] {
+    fn fields(&mut self) -> [(&'static str, &mut bool); 3] {
         [
             ("cliEnabled", &mut self.enabled),
             ("cliBrowserPasswordsEnabled", &mut self.passwords),
+            ("cliNotifyEnabled", &mut self.notify),
         ]
     }
 
@@ -73,6 +77,7 @@ impl CliPolicy {
             Some(ApiOptIn::BrowserPasswords) if !self.passwords => {
                 Some(BROWSER_PASSWORDS_DISABLED_MESSAGE)
             }
+            Some(ApiOptIn::Notify) if !self.notify => Some(NOTIFY_DISABLED_MESSAGE),
             _ => None,
         }
     }
@@ -82,3 +87,5 @@ impl CliPolicy {
 pub const CLI_DISABLED_MESSAGE: &str =
     "cli-disabled: turn on “Agents can control Cate” in Cate Settings → Agents";
 pub const BROWSER_PASSWORDS_DISABLED_MESSAGE: &str = "browser-passwords-disabled: turn on “Agents can use saved passwords” in Cate Settings → Agents";
+pub const NOTIFY_DISABLED_MESSAGE: &str =
+    "notify-disabled: turn on “Agents can send notifications” in Cate Settings → Agents";
