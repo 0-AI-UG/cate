@@ -342,9 +342,11 @@ describe.skipIf(process.platform === 'win32')('cate agent', () => {
 
   it('a review of an agent\'s panel lists that agent\'s edits only, also after a runtime restart', async () => {
     fs.writeFileSync(path.join(root, 'by-hand.txt'), 'mine\n')
+    // One after the other: what is written while both write may be of either.
     const claude = await start('claude-code', 'go [write own.txt]')
+    await ok('wait', claude, '--wait-timeout', '30000')
     const codex = await start('codex', 'go [write other.txt]')
-    await ok('wait', claude, codex, '--wait-timeout', '30000')
+    await ok('wait', codex, '--wait-timeout', '30000')
     const review = async (panelId: string, agentPanel?: string) => workspace!.apply({
       kind: 'addPanel',
       record: { id: panelId, type: 'review', title: panelId, fields: { repoPath: '', ...(agentPanel ? { request: { agentChanges: { panelId: agentPanel } } } : {}) } },
