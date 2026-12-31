@@ -7,7 +7,10 @@ use std::{
     rc::Rc,
     time::Duration,
 };
-use tokio::{sync::watch, time::timeout};
+use tokio::{
+    sync::{Notify, watch},
+    time::timeout,
+};
 
 use super::{
     cate::{Cate, Next},
@@ -130,6 +133,8 @@ pub struct Bridge {
     /// Where the server listens now.
     server: RefCell<String>,
     over: Cell<bool>,
+    /// The terminal has opened its first session.
+    opened: Notify,
 }
 
 impl Bridge {
@@ -140,6 +145,7 @@ impl Bridge {
             cate,
             server: RefCell::default(),
             over: Cell::new(false),
+            opened: Notify::new(),
         })
     }
 
@@ -214,7 +220,7 @@ impl Bridge {
         let bridge = self.clone();
         let thread = thread.clone();
         tokio::task::spawn_local(async move {
-            bridge.join(&id).await;
+            bridge.join(&id, true).await;
             bridge.show(&thread);
         });
     }
@@ -230,7 +236,9 @@ impl Bridge {
             if state.shown.as_deref() == Some(id) {
                 return;
             }
-            state.shown = Some(id.into());
+            if state.shown.replace(id.into()).is_none() {
+                self.opened.notify_one();
+            }
             thread.as_object().map(about).unwrap_or_default()
         };
         self.post(event("SessionStart", &at, Value::Null));
@@ -615,13 +623,15 @@ impl Bridge {
             bridge.give_context(&session).await;
             let started = client::call(&bridge.client, "turn/start", params.into());
             if started.await.is_ok() {
-                bridge.join(&session).await;
+                bridge.join(&session, false).await;
             }
         });
     }
 
     /// Does what Cate wants until it wants nothing more.
     pub async fn obey(self: Rc<Self>) {
+        // Codex refuses a prompt for a session it has not opened yet.
+        self.opened.notified().await;
         if !matches!(self.cate.command(None, true).await, Next::Nothing) {
             return;
         }
@@ -650,13 +660,14 @@ impl Bridge {
 
     /// Follows a session, and returns once it does. One without a prompt yet
     /// has nothing to join: it is joined as it goes to work, and brings what
-    /// happened until then.
-    async fn join(self: &Rc<Self>, session: &str) {
-        let mut joined = self.joining(session);
+    /// happened until then, also a whole turn. `opens`: its last turn is from
+    /// before.
+    async fn join(self: &Rc<Self>, session: &str, opens: bool) {
+        let mut joined = self.joining(session, opens);
         let _ = joined.wait_for(|done| *done).await;
     }
 
-    fn joining(self: &Rc<Self>, session: &str) -> watch::Receiver<bool> {
+    fn joining(self: &Rc<Self>, session: &str, opens: bool) -> watch::Receiver<bool> {
         let (done, joined) = {
             let mut state = self.state.borrow_mut();
             if let Some(joined) = state.joined.get(session) {
@@ -671,7 +682,7 @@ impl Bridge {
         let params = json!({"threadId": session});
         let then = move |reply: Result<Value, String>| {
             match reply {
-                Ok(result) => bridge.resumed(&session, &result["thread"]),
+                Ok(result) => bridge.resumed(&session, &result["thread"], opens),
                 Err(_) => {
                     bridge.state.borrow_mut().joined.remove(&session);
                 }
@@ -683,20 +694,41 @@ impl Bridge {
     }
 
     /// What happened in a session before Cate joined it.
-    fn resumed(&self, session: &str, thread: &Value) {
+    fn resumed(self: &Rc<Self>, session: &str, thread: &Value, opens: bool) {
         self.state.borrow_mut().learn(thread);
         let Some(turn) = thread["turns"].as_array().and_then(|turns| turns.last()) else {
             return;
         };
-        if turn["status"] != "inProgress" {
-            return;
+        let over = turn["status"] != "inProgress";
+        {
+            let mut state = self.state.borrow_mut();
+            let id = turn["id"].to_string();
+            let runs = state.turn_id(session).as_deref() == turn["id"].as_str();
+            if over && (opens || (state.turns.contains(&id) && !runs)) {
+                state.turns.insert(id);
+                return;
+            }
         }
-        self.state.borrow_mut().set_turn_id(session, turn.get("id"));
-        self.turn_starts(session, turn);
+        let says = |method: &str, own: Value| {
+            let mut params = Map::from_iter([("threadId".to_owned(), json!(session))]);
+            params.extend(own.as_object().cloned().unwrap_or_default());
+            self.heard(&json!({"method": method, "params": params}));
+        };
+        says("turn/started", json!({"turn": turn}));
         for value in turn["items"].as_array().into_iter().flatten() {
-            if value["status"] == "inProgress" {
+            let runs = value["status"] == "inProgress";
+            if runs || (truthy(&value["status"]) && !opens) {
                 self.item(session, value, &turn["id"], false, &Value::Null);
             }
+            if !runs && !opens {
+                says(
+                    "item/completed",
+                    json!({"turnId": turn["id"], "item": value}),
+                );
+            }
+        }
+        if over {
+            says("turn/completed", json!({"turn": turn}));
         }
     }
 
@@ -720,7 +752,7 @@ impl Bridge {
             }
             "thread/status/changed" => {
                 if params["status"]["type"] == "active" {
-                    self.joining(session);
+                    self.joining(session, false);
                 } else if params["status"]["type"] == "notLoaded" {
                     self.state.borrow_mut().joined.remove(session);
                 }
@@ -813,7 +845,7 @@ impl Bridge {
     pub async fn join_shown(self: &Rc<Self>) {
         let shown = self.state.borrow().shown.clone();
         if let Some(session) = shown {
-            self.join(&session).await;
+            self.join(&session, true).await;
         }
     }
 }

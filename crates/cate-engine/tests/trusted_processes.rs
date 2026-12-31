@@ -6252,46 +6252,52 @@ const CLAUDE_TRANSCRIPT_SESSION: &str = "01234567-89ab-4cde-8123-456789abcdef";
 #[ignore = "spawned in an owned Claude Code PTY"]
 fn claude_transcript_fixture() {
     run(async {
-        let path = PathBuf::from(std::env::var_os("CLAUDE_CONFIG_DIR").unwrap())
-            .join("projects/project")
-            .join(format!("{CLAUDE_TRANSCRIPT_SESSION}.jsonl"));
-        for (kind, marker, gate) in [
-            ("SessionStart", "claude-ready", "claude-clear"),
-            ("SessionEnd", "claude-cleared", "claude-reopen"),
-            ("SessionStart", "claude-reopened", "claude-close"),
-        ] {
+        let projects =
+            PathBuf::from(std::env::var_os("CLAUDE_CONFIG_DIR").unwrap()).join("projects/project");
+        let of = |session: &str| projects.join(format!("{session}.jsonl"));
+        let say = async |kind: &str, session: &str| {
             let mut payload = serde_json::json!({
-                "hook_event_name": kind, "session_id": CLAUDE_TRANSCRIPT_SESSION,
-                "transcript_path": path, "cwd": std::env::current_dir().unwrap(),
+                "hook_event_name": kind, "session_id": session,
+                "transcript_path": of(session), "cwd": std::env::current_dir().unwrap(),
             });
-            if kind == "SessionEnd" {
-                payload["reason"] = serde_json::json!("clear");
-            } else {
-                payload["source"] = serde_json::json!(if marker == "claude-ready" {
-                    "startup"
-                } else {
-                    "clear"
-                });
+            match kind {
+                "SessionEnd" => payload["reason"] = "clear".into(),
+                "TurnStart" => payload["prompt"] = "Continue".into(),
+                _ => {}
             }
             cate_test_support::report("claude-code", &payload).await;
-            if kind == "SessionStart" {
-                let turn = serde_json::json!({
-                    "hook_event_name": "TurnStart",
-                    "prompt": "Continue",
-                    "session_id": CLAUDE_TRANSCRIPT_SESSION,
-                    "transcript_path": path,
-                    "cwd": std::env::current_dir().unwrap(),
-                });
-                cate_test_support::report("claude-code", &turn).await;
-            } else {
-                for late_hook in ["SessionStart", "TurnEnd"] {
-                    let late = serde_json::json!({
-                        "hook_event_name": late_hook, "session_id": CLAUDE_TRANSCRIPT_SESSION,
-                        "transcript_path": path, "cwd": std::env::current_dir().unwrap(),
-                        "source": "startup",
-                    });
-                    cate_test_support::report("claude-code", &late).await;
-                }
+        };
+        let first = CLAUDE_TRANSCRIPT_SESSION;
+        // A clear begins another conversation, here with the same messages.
+        let second = "11234567-89ab-4cde-8123-456789abcdef";
+        for (said, marker, gate) in [
+            (
+                &[("SessionStart", first), ("TurnStart", first)][..],
+                "claude-ready",
+                "claude-clear",
+            ),
+            (
+                &[
+                    ("SessionEnd", first),
+                    // Late ones of the session that ended.
+                    ("SessionStart", first),
+                    ("TurnEnd", first),
+                ],
+                "claude-cleared",
+                "claude-reopen",
+            ),
+            (
+                &[("SessionStart", second), ("TurnStart", second)],
+                "claude-reopened",
+                "claude-close",
+            ),
+        ] {
+            if marker == "claude-reopened" {
+                let text = fs::read_to_string(of(first)).unwrap();
+                fs::write(of(second), text.replace(first, second)).unwrap();
+            }
+            for (kind, session) in said {
+                say(kind, session).await;
             }
             fs::write(marker, b"true").unwrap();
             while !Path::new(gate).exists() {

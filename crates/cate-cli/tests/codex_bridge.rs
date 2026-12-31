@@ -109,6 +109,10 @@ struct Codex {
     thread: Value,
     saved: bool,
     turn: Option<String>,
+    /// The last turn, once over.
+    done: Value,
+    /// What the next turn does, which is over before Cate joins.
+    quick: Value,
     turns: u32,
     context: Value,
     asked: u32,
@@ -159,10 +163,12 @@ impl Codex {
                 }
                 if self.saved {
                     let mut thread = self.thread.clone();
-                    thread["turns"] = self
-                        .turn
-                        .iter()
-                        .map(|turn| json!({"id": turn, "status": "inProgress", "items": []}))
+                    let runs = |turn| json!({"id": turn, "status": "inProgress", "items": []});
+                    let done = Some(&self.done).filter(|done| !done.is_null());
+                    thread["turns"] = done
+                        .cloned()
+                        .into_iter()
+                        .chain(self.turn.as_ref().map(runs))
                         .collect();
                     self.send(client, &reply(json!({"thread": thread})));
                 } else {
@@ -190,8 +196,16 @@ impl Codex {
                 let context = std::mem::take(&mut self.context);
                 self.send(client, &reply(json!({"turn": turn, "context": context})));
                 let session = self.thread["id"].clone();
+                let quick = std::mem::take(&mut self.quick);
+                if !quick.is_null() {
+                    self.done = json!({"id": turn, "status": "completed", "items": [quick]});
+                    self.turn = None;
+                }
                 self.tell(&json!({"method": "thread/status/changed",
                     "params": {"threadId": session, "status": {"type": "active"}}}));
+                if self.turn.is_none() {
+                    return;
+                }
                 self.tell(
                     &json!({"method": "turn/started", "params": {"threadId": session,
                     "turn": {"id": turn, "status": "inProgress", "items": []}}}),
@@ -210,6 +224,8 @@ impl Codex {
                 );
                 self.send(client, &reply(json!({})));
             }
+            "fake/quick" => self.quick = params.clone(),
+            "fake/before" => self.done = params.clone(),
             // The terminal's Codex does something: the others hear of it.
             "fake/tell" => {
                 let mut said = json!({"threadId": self.thread["id"], "turnId": self.turn});
@@ -510,6 +526,10 @@ struct Terminal {
 
 impl Terminal {
     fn open(bridge: &Bridge, method: &str, cwd: &Path) -> Self {
+        Self::connect(bridge).opens(method, cwd)
+    }
+
+    fn connect(bridge: &Bridge) -> Self {
         let mut stream = TcpStream::connect(&bridge.address).unwrap();
         write!(
             stream,
@@ -529,15 +549,18 @@ impl Terminal {
                 }
             }
         });
-        let mut terminal = Self {
+        Self {
             stream,
             got,
             last: 0,
-        };
+        }
+    }
+
+    fn opens(mut self, method: &str, cwd: &Path) -> Self {
         let thread = json!({"id": "th", "path": "/rollout", "cwd": cwd,
             "ephemeral": false, "parentThreadId": null});
-        terminal.call(method, json!({"fake": thread}));
-        terminal
+        self.call(method, json!({"fake": thread}));
+        self
     }
 
     fn send(&mut self, message: Value) {
@@ -712,6 +735,38 @@ fn a_session_is_followed_from_its_start_to_the_end_of_the_terminals_codex() {
     assert!(status.success());
     assert!(rustix::process::test_kill_process(server).is_err());
     assert!(!stand.codex.lock().unwrap().compressed);
+}
+
+#[test]
+fn a_turn_that_is_over_before_cate_joins_is_told_whole_and_in_its_order() {
+    let mut stand = Stand::new();
+    let bridge = Bridge::start(&stand);
+    let cwd = stand.path().to_path_buf();
+    let mut codex = Terminal::open(&bridge, "thread/start", &cwd);
+    stand.hears("SessionStart");
+    let item = json!({"type": "commandExecution", "id": "c1", "status": "completed",
+        "command": "ls", "cwd": cwd, "aggregatedOutput": "a"});
+    codex.send(json!({"method": "fake/quick", "params": item}));
+    let turn = codex.prompt("go", Value::Null)["turn"].clone();
+    for name in ["TurnStart", "PreToolUse", "PostToolUse", "TurnEnd"] {
+        assert_eq!(stand.hears(name)["turn_id"], turn, "{name}");
+    }
+}
+
+#[test]
+fn a_prompt_waits_for_the_resumed_session_whose_last_turn_is_old_news() {
+    let mut stand = Stand::new();
+    stand.wants(json!({"kind": "prompt", "text": "go on", "sessionId": "th"}));
+    let bridge = Bridge::start(&stand);
+    let cwd = stand.path().to_path_buf();
+    let mut first = Terminal::connect(&bridge);
+    first.send(json!({"method": "fake/before", "params":
+        {"id": "old", "status": "completed", "items": []}}));
+    let mut codex = first.opens("thread/resume", &cwd);
+    stand.hears("SessionStart");
+    assert_eq!(codex.told("fake/take")["text"], "go on");
+    let turn = codex.prompt("go", Value::Null)["turn"].clone();
+    assert_eq!(stand.hears("TurnStart")["turn_id"], turn);
 }
 
 #[test]
