@@ -331,13 +331,7 @@ mod caller {
         params: &M::Params,
         reply: Reply,
     ) -> Output {
-        exchange_in_fixture::<M>(
-            &Endpoint::new(),
-            arguments,
-            input,
-            params,
-            reply,
-        )
+        exchange_in_fixture::<M>(&Endpoint::new(), arguments, input, params, reply)
     }
 
     fn exchange_in_fixture<M: RpcMethod>(
@@ -347,14 +341,7 @@ mod caller {
         params: &M::Params,
         reply: Reply,
     ) -> Output {
-        exchange_then_stored::<M>(
-            fixture,
-            arguments,
-            input,
-            params,
-            reply,
-            None,
-        )
+        exchange_then_stored::<M>(fixture, arguments, input, params, reply, None)
     }
 
     /// The exchange, after which the CLI may hand the runtime what it cannot

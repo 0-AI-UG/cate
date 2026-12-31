@@ -15,7 +15,6 @@ fn a_report_names_a_known_cli_and_words_that_are_not_read_are_left() {
         )
         .is_none()
     );
-
 }
 
 #[test]
