@@ -20,9 +20,16 @@ fn codex_step_fixture() {
     run(async {
         ready(Path::new("steps-open")).await;
         let session = CODEX_TITLE_SESSION;
-        report("codex", json!({"hook_event_name":"SessionStart","session_id":session})).await;
-        report("codex", json!({"hook_event_name":"TurnStart","session_id":session,"prompt":"Run tests"}))
-            .await;
+        report(
+            "codex",
+            json!({"hook_event_name":"SessionStart","session_id":session}),
+        )
+        .await;
+        report(
+            "codex",
+            json!({"hook_event_name":"TurnStart","session_id":session,"prompt":"Run tests"}),
+        )
+        .await;
         report(
             "codex",
             json!({"hook_event_name":"PostToolUse","session_id":session,"tool_name":"shell",
@@ -167,8 +174,16 @@ fn opencode_step_fixture() {
     run(async {
         ready(Path::new("steps-open")).await;
         let session = "ses_steps1";
-        report("opencode", json!({"type":"session.created","sessionID":session})).await;
-        report("opencode", json!({"type":"session.status","sessionID":session,"status":{"type":"busy"}})).await;
+        report(
+            "opencode",
+            json!({"type":"session.created","sessionID":session}),
+        )
+        .await;
+        report(
+            "opencode",
+            json!({"type":"session.status","sessionID":session,"status":{"type":"busy"}}),
+        )
+        .await;
         // The plugin forwards a completed tool part with its input cut down.
         report(
             "opencode",
@@ -210,7 +225,11 @@ fn pi_step_fixture() {
         ready(Path::new("steps-open")).await;
         let session = "pi-steps-session";
         report("pi", json!({"type":"session_start","sessionId":session})).await;
-        report("pi", json!({"type":"before_agent_start","sessionId":session,"turnId":"turn-1"})).await;
+        report(
+            "pi",
+            json!({"type":"before_agent_start","sessionId":session,"turnId":"turn-1"}),
+        )
+        .await;
         report(
             "pi",
             json!({"type":"tool_execution_end","sessionId":session,"turnId":"turn-1",

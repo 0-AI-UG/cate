@@ -1,9 +1,9 @@
 //! Where `cate agent start` runs the agent (legacy daemon.agents.test.ts and
 //! start.test.ts): an idle terminal panel, or a worktree made for it.
-use std::os::unix::fs::PermissionsExt;
 use super::*;
 use cate_engine::EngineConfig;
 use cate_protocol::DocumentSnapshot;
+use std::os::unix::fs::PermissionsExt;
 
 fn git(root: &Path, home: &Path, args: &[&str]) -> String {
     let output = std::process::Command::new("/usr/bin/git")
