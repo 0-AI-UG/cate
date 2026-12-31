@@ -80,6 +80,9 @@ test('follows running subagents from what the call reports, and ends those of a 
   await rm(directory!, { recursive: true, force: true })
   const cut = await piSession({ role: 'user', content: 'Go' }, callOf({ agent: 'a', task: 'One' }), { role: 'user', content: 'Never mind' })
   expect(await states(cut)).toEqual([['One', true]])
+  await rm(directory!, { recursive: true, force: true })
+  const aborted = await piSession({ role: 'user', content: 'Go' }, callOf({ tasks }), { role: 'toolResult', toolCallId: 'c', isError: true, content: [{ type: 'text', text: 'Subagent was aborted' }], details: {} })
+  expect(await states(aborted)).toEqual([['One', true], ['Two', true]])
 })
 
 test('resumes incremental usage accounting and includes compaction and standalone usage without subtracting cached input twice', () => {

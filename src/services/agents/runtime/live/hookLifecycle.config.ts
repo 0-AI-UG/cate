@@ -19,9 +19,8 @@ export const NATIVE_HOOK_KINDS: Record<string, AgentHookEventKind | 'stored-edit
   TurnStart: 'turn-start', TurnEnd: 'turn-end', Ask: 'permission-wait', AskEnd: 'turn-resume', State: 'activity',
   'permission.asked': 'permission-wait',
   PreToolUse: 'turn-resume', PostToolUse: 'turn-resume', PostToolUseFailure: 'turn-resume',
-  PermissionDenied: 'turn-resume',
   'permission.replied': 'turn-resume',
-  StopFailure: 'activity', // Only a compaction's: Claude's own turn says it in TurnEnd.
+  CompactFailed: 'activity',
   SubagentStart: 'activity', SubagentStop: 'activity',
   PreCompact: 'activity', PostCompact: 'activity', 'session.error': 'activity', 'session.compacted': 'activity',
   'message.updated': 'activity', // Only an aborted message's.
@@ -41,7 +40,7 @@ export const PI_MANUAL_COMPACTION_CASES = [
 /** What only agentStates.itest.ts drives, which reads the chat against the
  *  screen; these count for the hook coverage too. */
 export const AGENT_STATE_HOOKS: Record<AgentId, string[]> = {
-  'claude-code': ['PreCompact', 'PostCompact', 'StopFailure', 'SubagentStart', 'SubagentStop'],
+  'claude-code': ['PreCompact', 'PostCompact', 'CompactFailed', 'SubagentStart', 'SubagentStop'],
   codex: ['PreCompact', 'PostCompact', 'SubagentStart', 'SubagentStop'],
   opencode: ['question.asked', 'question.replied', 'question.rejected', 'session.error', 'session.compacted', 'message.updated'],
   pi: ['tool_execution_start'],
@@ -58,7 +57,7 @@ export const HOOK_LIFECYCLE_CASES: Record<AgentId, Record<string, string[]>> = {
     'session-reset': ['SessionEnd', 'SessionStart'],
     'permission-allow': ['Ask', 'AskEnd', 'PostToolUse'],
     'permission-deny': ['Ask', 'AskEnd'],
-    'automatic-denial': ['PermissionDenied'],
+    'automatic-denial': ['PostToolUseFailure'],
     'tool-failure': ['PostToolUseFailure'],
     'provider-failure': ['TurnEnd'],
   },

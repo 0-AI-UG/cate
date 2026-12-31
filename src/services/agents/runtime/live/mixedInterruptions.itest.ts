@@ -8,46 +8,11 @@
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, test, vi } from 'vitest'
-import type { AgentId, AgentPhase } from '../../contract'
 import type { MockHookReply } from './hookMockProvider'
 import { selectHookSmokeAgents } from './hookSmoke.config'
 import { pause, PROMPT, withAgent, type ChatSession } from './liveChatFixture'
+import { asking, everywhere, idle, LONG, model, said, shell, TOOL, working } from './storyFixture'
 
-const LONG = 'sleep 100'
-const TOOL: Record<AgentId, string> = { 'claude-code': 'Bash', codex: 'exec_command', opencode: 'bash', pi: 'bash' }
-const shell = (agentId: AgentId, command: string, asks = false): MockHookReply => ({ type: 'tool', name: TOOL[agentId], arguments: {
-  'claude-code': { command, description: 'Work' },
-  codex: { cmd: command, yield_time_ms: 30_000, ...(asks ? { sandbox_permissions: 'require_escalated', justification: 'Run it?' } : {}) },
-  opencode: { command, description: 'Work' },
-  pi: { command },
-}[agentId] })
-
-/** The model does what `plan` says for the last prompt's mark, the first time;
- *  otherwise it answers it. */
-const model = (agentId: AgentId, plan: Record<string, MockHookReply>) => {
-  const done = new Set<string>()
-  return (request: string): MockHookReply | undefined => {
-    if (!request.includes('CATE_STATE') || !request.includes(`"${TOOL[agentId]}"`)) return undefined
-    const last = request.match(/CATE_(?:STATE|[A-Z]\d)/g)!.at(-1)!
-    if (plan[last] && !done.has(last)) { done.add(last); return { ...plan[last], ...(plan[last].type === 'tool' ? { id: `call_${last}` } : {}) } as MockHookReply }
-    return { type: 'text', text: `answered ${last}` }
-  }
-}
-const said = (session: ChatSession) => session.chat.chat().items.flatMap((item) => item.kind === 'prompt' ? [item.text.trim()] : [])
-const idle = { status: 'waitingForInput', turn: null, ask: null, canReceivePrompt: true, queued: [], failed: [] }
-const working = { status: 'running', canReceivePrompt: false }
-const asking = (file: string) => ({ status: 'waitingForInput', canReceivePrompt: false, now: { kind: 'asking' }, ask: { request: `touch ${file}` } })
-/** The chat, threads and `cate agent list` say the same. */
-const everywhere = async (session: ChatSession, chat: object, phase: AgentPhase, onScreen?: string | RegExp) => {
-  await session.shows(chat, onScreen)
-  await vi.waitFor(async () => {
-    expect(session.chat.phase()).toBe(phase)
-    const listed = await session.chat.listed()
-    expect(listed?.canReceivePrompt).toBe('canReceivePrompt' in chat && chat.canReceivePrompt)
-    expect(listed?.blocked !== undefined).toBe(phase === 'blocked')
-  }, { timeout: 10_000, interval: 100 })
-  session.checkpoint({ chat, phase })
-}
 const agents = selectHookSmokeAgents(process.env.CATE_HOOK_SMOKE_AGENTS)
 
 describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('chat and terminal in turns', () => {

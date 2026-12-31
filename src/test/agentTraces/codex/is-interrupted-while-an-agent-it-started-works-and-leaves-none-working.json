@@ -1,0 +1,30 @@
+{
+  "agentId": "codex",
+  "cli": "codex-cli 0.180.0",
+  "story": "is interrupted while an agent it started works, and leaves none working",
+  "entries": [
+    {"declared":"idle"},
+    {"hook":{"hook_event_name":"SessionStart","session_id":"01a2c907-e1b3-7d90-8b9a-1756f0e653f9","transcript_path":"/work/codex/sessions/2026/12/30/rollout-2026-12-30T23-17-46-01a2c907-e1b3-7d90-8b9a-1756f0e653f9.jsonl","cwd":"/work/repo"}},
+    {"declared":"working"},
+    {"hook":{"hook_event_name":"TurnStart","session_id":"01a2c907-e1b3-7d90-8b9a-1756f0e653f9","transcript_path":"/work/codex/sessions/2026/12/30/rollout-2026-12-30T23-17-46-01a2c907-e1b3-7d90-8b9a-1756f0e653f9.jsonl","cwd":"/work/repo","turn_id":"01a2c907-e20b-7422-9f18-797f677e221a"}},
+    {"messages":[{"role":"user","text":"CATE_STATE: go.","createdAt":"2026-12-30T22:17:46.790Z"}]},
+    {"hook":{"hook_event_name":"PreToolUse","session_id":"01a2c907-e1b3-7d90-8b9a-1756f0e653f9","transcript_path":"/work/codex/sessions/2026/12/30/rollout-2026-12-30T23-17-46-01a2c907-e1b3-7d90-8b9a-1756f0e653f9.jsonl","cwd":"/work/repo","turn_id":"01a2c907-e20b-7422-9f18-797f677e221a","tool_use_id":"call_spawn","tool_name":"spawn_agent","tool_input":{"description":"look"},"started_at_ms":1798669066866}},
+    {"hook":{"hook_event_name":"PostToolUse","session_id":"01a2c907-e1b3-7d90-8b9a-1756f0e653f9","transcript_path":"/work/codex/sessions/2026/12/30/rollout-2026-12-30T23-17-46-01a2c907-e1b3-7d90-8b9a-1756f0e653f9.jsonl","cwd":"/work/repo","turn_id":"01a2c907-e20b-7422-9f18-797f677e221a","tool_use_id":"call_spawn","tool_name":"spawn_agent","tool_input":{"description":"look"},"tool_response":{"output":""}}},
+    {"hook":{"hook_event_name":"SubagentStart","session_id":"01a2c907-e1b3-7d90-8b9a-1756f0e653f9","transcript_path":"/work/codex/sessions/2026/12/30/rollout-2026-12-30T23-17-46-01a2c907-e1b3-7d90-8b9a-1756f0e653f9.jsonl","cwd":"/work/repo","agent_id":"01a2c907-e235-7b11-b447-848e682948f9","turn_id":"01a2c907-e272-7841-9af3-1feea2638110"}},
+    {"hook":{"hook_event_name":"PreToolUse","session_id":"01a2c907-e1b3-7d90-8b9a-1756f0e653f9","transcript_path":"/work/codex/sessions/2026/12/30/rollout-2026-12-30T23-17-46-01a2c907-e1b3-7d90-8b9a-1756f0e653f9.jsonl","cwd":"/work/repo","agent_id":"01a2c907-e235-7b11-b447-848e682948f9","turn_id":"01a2c907-e272-7841-9af3-1feea2638110","tool_use_id":"call_sub","tool_name":"Bash","tool_input":{"command":"sleep 9"},"started_at_ms":1798669067066}},
+    {"hook":{"hook_event_name":"PreToolUse","session_id":"01a2c907-e1b3-7d90-8b9a-1756f0e653f9","transcript_path":"/work/codex/sessions/2026/12/30/rollout-2026-12-30T23-17-46-01a2c907-e1b3-7d90-8b9a-1756f0e653f9.jsonl","cwd":"/work/repo","turn_id":"01a2c907-e20b-7422-9f18-797f677e221a","tool_use_id":"call_long","tool_name":"Bash","tool_input":{"command":"sleep 100"},"started_at_ms":1798669067069}},
+    {"typed":"\u0003"},
+    {"hook":{"hook_event_name":"TurnEnd","session_id":"01a2c907-e1b3-7d90-8b9a-1756f0e653f9","transcript_path":"/work/codex/sessions/2026/12/30/rollout-2026-12-30T23-17-46-01a2c907-e1b3-7d90-8b9a-1756f0e653f9.jsonl","cwd":"/work/repo","turn_id":"01a2c907-e20b-7422-9f18-797f677e221a","interrupted":true}},
+    {"declared":"idle"},
+    {"sent":"CATE_J1 on without it"},
+    {"did":"prompt:CATE_J1 on without it"},
+    {"hook":{"hook_event_name":"TurnStart","session_id":"01a2c907-e1b3-7d90-8b9a-1756f0e653f9","transcript_path":"/work/codex/sessions/2026/12/30/rollout-2026-12-30T23-17-46-01a2c907-e1b3-7d90-8b9a-1756f0e653f9.jsonl","cwd":"/work/repo","turn_id":"01a2c907-eb66-7673-b900-50b750f63a5e"}},
+    {"declared":"working"},
+    {"hook":{"hook_event_name":"TurnEnd","session_id":"01a2c907-e1b3-7d90-8b9a-1756f0e653f9","transcript_path":"/work/codex/sessions/2026/12/30/rollout-2026-12-30T23-17-46-01a2c907-e1b3-7d90-8b9a-1756f0e653f9.jsonl","cwd":"/work/repo","turn_id":"01a2c907-eb66-7673-b900-50b750f63a5e"}},
+    {"declared":"done"},
+    {"messages":[{"role":"user","text":"CATE_STATE: go.","createdAt":"2026-12-30T22:17:46.790Z"},{"role":"user","text":"CATE_J1 on without it","createdAt":"2026-12-30T22:17:49.170Z"},{"role":"assistant","text":"answered CATE_J1","createdAt":"2026-12-30T22:17:49.177Z"}]},
+    {"hook":{"hook_event_name":"PostToolUse","session_id":"01a2c907-e1b3-7d90-8b9a-1756f0e653f9","transcript_path":"/work/codex/sessions/2026/12/30/rollout-2026-12-30T23-17-46-01a2c907-e1b3-7d90-8b9a-1756f0e653f9.jsonl","cwd":"/work/repo","agent_id":"01a2c907-e235-7b11-b447-848e682948f9","turn_id":"01a2c907-e272-7841-9af3-1feea2638110","tool_use_id":"call_sub","tool_name":"Bash","tool_input":{"command":"sleep 9"},"tool_response":{"output":""}}},
+    {"hook":{"hook_event_name":"SubagentStop","session_id":"01a2c907-e1b3-7d90-8b9a-1756f0e653f9","transcript_path":"/work/codex/sessions/2026/12/30/rollout-2026-12-30T23-17-46-01a2c907-e1b3-7d90-8b9a-1756f0e653f9.jsonl","cwd":"/work/repo","agent_id":"01a2c907-e235-7b11-b447-848e682948f9"}},
+    {"shows":{"chat":{"status":"waitingForInput","turn":null,"ask":null,"canReceivePrompt":true,"queued":[],"failed":[],"now":{"kind":"background"}},"phase":"running"}}
+  ]
+}

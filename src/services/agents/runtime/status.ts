@@ -382,6 +382,14 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
   const left = (terminalId: string, agents: boolean) => [...trackers.get(terminalId)?.background ?? []]
     .flatMap(([id, { agent, name, input, startedAt }]) => !!agent === agents ? [{ id, name, input, startedAt }] : [])
 
+  /** A command that seemed to run on after its turn ended with it: its end came
+   *  late. */
+  const noteLate = (t: Tracker, { terminalId, tool }: AgentHookEvent): void => {
+    const over = tool?.done && !tool.background ? [...t.background].filter(([, { callId }]) => callId === tool.id) : []
+    for (const [task] of over) t.background.delete(task)
+    if (over.length) recompute(terminalId)
+  }
+
   const note = (t: Tracker, event: AgentHookEvent): void => {
     // Metadata and delayed child or previous-session hooks cannot end or
     // block the current turn. Session and turn starts are the identity
@@ -389,12 +397,12 @@ export function createAgentStatusMachine(onChange: (change: AgentStatusChange) =
     if (event.kind !== 'session-start' && event.kind !== 'turn-start' && event.kind !== 'session-title') {
       if (t.agentId && t.agentId !== event.agentId) return
       if (t.sessionId && event.sessionId && t.sessionId !== event.sessionId) return
-      if (t.activeTurnId && event.turnId && t.activeTurnId !== event.turnId) return
+      if (t.activeTurnId && event.turnId && t.activeTurnId !== event.turnId) return noteLate(t, event)
       if (event.turnId && event.turnId === t.endedTurnId) {
         const goesOn = event.kind === 'turn-resume' && event.tool && !event.tool.done && !t.interrupted
         // The CLI confirms the question of an agent that works on.
         const confirms = event.kind === 'permission-wait' && t.askedBy !== null
-        if (!goesOn && !confirms) return
+        if (!goesOn && !confirms) return noteLate(t, event)
         if (goesOn) t.endedTurnId = null
       }
     }

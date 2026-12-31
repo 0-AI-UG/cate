@@ -97,10 +97,10 @@ export function createAgentStepLog(onStep: (terminalId: string, step: AgentStep,
   const iso = (): string => new Date(now()).toISOString()
   const report = (terminalId: string, key: string, { step }: OpenStep): void => onStep(terminalId, step, subagentOf(key) || undefined)
 
-  const end = (terminalId: string, key: string, open: OpenStep, change: Partial<AgentStep>): void => {
+  const end = (terminalId: string, key: string, open: OpenStep, change: Partial<AgentStep>, at = iso()): void => {
     const { open: running, ended } = stepsOf(terminalId)
     running.delete(key)
-    open.step = { ...open.step, ...change, endedAt: open.step.endedAt ?? iso() }
+    open.step = { ...open.step, ...change, endedAt: open.step.endedAt ?? at }
     ended.set(key, open)
     if (ended.size > MAX_ENDED) ended.delete(ended.keys().next().value!)
     report(terminalId, key, open)
@@ -139,14 +139,14 @@ export function createAgentStepLog(onStep: (terminalId: string, step: AgentStep,
       entry = {
         call,
         ...(use.task ?? entry?.task ? { task: use.task ?? entry?.task } : {}),
-        step: { ...entry?.step, id: use.callId ?? entry!.step.id, ...agentStepWords(call, cwd), state: 'running', at: entry?.step.at ?? use.at ?? iso(),
+        step: { ...entry?.step, id: use.callId ?? entry!.step.id, ...agentStepWords(call, cwd), state: 'running', at: entry?.step.at ?? use.at ?? use.toldAt ?? iso(),
           ...(use.phase === 'background' ? { background: true as const } : {}) },
       }
       if (use.phase === 'end') {
         // One that failed changed nothing; of one that was made, its lines say all.
         if (use.failed) delete entry.step.edits
         const output = entry.step.edits ? undefined : toolOutput(use.output)
-        end(terminalId, key, entry, { state: use.failed ? 'failed' : 'done', ...(output ? { output } : {}) })
+        end(terminalId, key, entry, { state: use.failed ? 'failed' : 'done', ...(output ? { output } : {}) }, use.toldAt)
         return
       }
       open.set(key, entry)

@@ -11,6 +11,7 @@
 // Verified live against Codex 0.180 (live/*.itest.ts).
 
 import { launcherFiles } from './launcher'
+import { DELIVERY_JS } from './delivery'
 
 /** The folder of the launcher, put first on PATH. */
 export const CODEX_LAUNCHER_FOLDER = 'cate-hook-codex'
@@ -199,15 +200,11 @@ const door = net.createServer((near) => {
 
 const headers = { "content-type": "application/json", authorization: "Bearer " + hookToken }
 let posts = Promise.resolve()
-/** One after another, and again when Cate was too busy to answer. */
+${DELIVERY_JS}
+/** One after another. */
 function post(payload) {
-  const body = JSON.stringify({ agentId: "codex", terminalId, pid: Number(tui), payload })
-  posts = posts.then(async () => {
-    for (let attempt = 0; attempt < 3; attempt++) {
-      try { await (await fetch(endpoint + "/hook", { method: "POST", headers, signal: AbortSignal.timeout(3000), body })).arrayBuffer(); return }
-      catch (error) { if (/refused/i.test(String(error?.cause?.code ?? error?.code ?? ""))) return }
-    }
-  })
+  const body = JSON.stringify({ agentId: "codex", terminalId, pid: Number(tui), at: Date.now(), payload })
+  posts = posts.then(() => deliver(endpoint + "/hook", headers, body))
 }
 
 /** The sessions the server has open, those Cate's client joined, and the one

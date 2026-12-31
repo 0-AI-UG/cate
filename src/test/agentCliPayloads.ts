@@ -83,14 +83,13 @@ export function agentCliPayloads(agentId: AgentId, dir: string, session = 's'): 
       ask: () => asks({ tool_use_id: 'q', tool_name: 'AskUserQuestion', tool_input: { questions } } as { tool_use_id: string }),
       answer: () => [hook('AskEnd', { ask_id: 'q' }), hook('PostToolUse', { tool_use_id: 'q', tool_name: 'AskUserQuestion' })],
       compact: () => [said('PreCompact', { trigger: 'manual' })],
-      compacted: () => [said('SessionStart', { source: 'compact' }), said('PostCompact', { trigger: 'manual' }), said('State', { state: 'idle' })],
+      compacted: () => [said('PostCompact', { trigger: 'manual' }), said('State', { state: 'idle' })],
       fail: (message) => [hook('TurnEnd', { error: message })],
       interrupt: () => [hook('TurnEnd', { interrupted: true })],
       permit: () => asks({ tool_use_id: 'p', ...remove }),
       allowed: () => [hook('AskEnd', { ask_id: 'p' }), hook('PostToolUse', { tool_use_id: 'p', ...remove })],
-      // Said by the agent that compacts.
-      compactFailed: (message) => [said('StopFailure', { agent_id: 'compactor', last_assistant_message: message }), said('State', { state: 'idle' })],
-      compactCancelled: () => [said('State', { state: 'idle' })],
+      compactFailed: (message) => [said('CompactFailed', { error: message }), said('State', { state: 'idle' })],
+      compactCancelled: () => [said('PostCompact', { trigger: 'manual', interrupted: true }), said('State', { state: 'idle' })],
       subagent: {
         id: 'sub-1',
         start: () => {
@@ -100,7 +99,7 @@ export function agentCliPayloads(agentId: AgentId, dir: string, session = 's'): 
         },
         tool: (id) => [hook('PreToolUse', { ...agent, ...bash(id) })],
         toolDone: (id, output) => [hook('PostToolUse', { ...agent, ...bash(id), tool_response: { stdout: output, stderr: '' } })],
-        end: () => { working = []; return [hook('SubagentStop', { ...agent, background_tasks: running })] },
+        end: () => { working = []; return [hook('SubagentStop', agent)] },
       },
       background: {
         leave: (id, command) => [hook('PreToolUse', bash(id, command)), hook('PostToolUse', { ...bash(id, command), tool_response: { stdout: '', stderr: '', backgroundTaskId: `task-${id}` } })],

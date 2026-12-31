@@ -27,6 +27,8 @@ export interface ChatSession {
   screen(): string
   /** The checkout the agent works in. */
   cwd: string
+  /** Cate hears nothing the CLI says meanwhile; only in a story with a `trace`. */
+  busy(busy: boolean): void
   /** What the chat and threads show here, for the replay in CI. */
   checkpoint(shown: { chat: object; phase: string | null }): void
 }
@@ -58,8 +60,9 @@ export async function withAgent(agentId: AgentId, reply: (request: string) => Mo
   let screen = '', done = false
   let chat: AgentChatHarness | undefined
   let running: Promise<void> | undefined
-  const recorder = trace && process.env.CATE_RECORD_TRACES === '1'
-    ? createAgentTraceRecorder({ agentId, story: trace, cli: (await runLiveCli(AGENT_DEFS[agentId].command, ['--version'], { cwd: directory, env: cleanHookEnv() })).stdout.trim() }, directory) : undefined
+  const recording = process.env.CATE_RECORD_TRACES === '1'
+  const recorder = trace
+    ? createAgentTraceRecorder({ agentId, story: trace, cli: recording ? (await runLiveCli(AGENT_DEFS[agentId].command, ['--version'], { cwd: directory, env: cleanHookEnv() })).stdout.trim() : '' }, directory) : undefined
   try {
     await mkdir(cwd)
     await runLiveCli('git', ['init', '-q'], { cwd, env: cleanHookEnv() })
@@ -107,6 +110,7 @@ export async function withAgent(agentId: AgentId, reply: (request: string) => Mo
       answer: provider.answer,
       screen: () => screen,
       cwd,
+      busy: (busy) => { recorder!.busy(busy) },
       checkpoint: (shown) => { recorder?.add({ shows: shown }) },
       shows: (expected, onScreen) => vi.waitFor(() => {
         expect(harness.chat()).toMatchObject(expected)
@@ -114,6 +118,9 @@ export async function withAgent(agentId: AgentId, reply: (request: string) => Mo
       }, { timeout: 45_000, interval: 100 }).catch((error) => { throw new Error(`${error.message}\nchat: ${JSON.stringify(harness.chat())}\nscreen:\n${screen.trimEnd()}`) }),
       async type(text) {
         harness.type(text)
+        // An Enter that arrives with the text is part of it.
+        const plain = (value: string) => value.replace(/\s/g, '')
+        await vi.waitFor(() => expect(plain(screen)).toContain(plain(text)), { timeout: 20_000 })
         await pause(700)
         harness.type('\r')
       },
@@ -132,7 +139,7 @@ export async function withAgent(agentId: AgentId, reply: (request: string) => Mo
     })
     done = true
     await running
-    await recorder?.save()
+    if (recording) await recorder?.save()
   } finally {
     done = true
     await running?.catch(() => {})

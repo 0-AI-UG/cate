@@ -18,11 +18,11 @@ async function fixture() {
 }
 
 describe('agent setup', () => {
-  it('requires Pi 1.4 and preserves an explicit upgrade instruction', async () => {
+  it.each([['pi', '0.76.0', '1.4.0'], ['claude-code', '2.1.332 (Claude Code)', '2.1.333']])('says which version of %s to update to', async (agentId, found, needed) => {
     const { setup, probe } = await fixture()
-    probe.mockResolvedValue({ code: 0, stdout: '0.76.0' })
-    const info = (await setup.inspect()).agents.find((agent) => agent.agentId === 'pi')!
-    expect(info.installation).toMatchObject({ status: 'error', detail: expect.stringContaining('1.4.0') })
+    probe.mockResolvedValue({ code: 0, stdout: found })
+    const info = (await setup.inspect()).agents.find((agent) => agent.agentId === agentId)!
+    expect(info.installation).toMatchObject({ status: 'error', detail: expect.stringContaining(needed) })
     expect(info.canInstall).toBe(true)
   })
   const loginCommands: Record<AgentId, string[]> = {
@@ -31,7 +31,7 @@ describe('agent setup', () => {
   }
   it('asks the CLIs once for all workspaces, and tells each what holds in its own folder', async () => {
     const { deps, probe, setup } = await fixture()
-    probe.mockImplementation(async (_command, args) => ({ code: 0, stdout: args[0] === '--version' ? '1.4.0' : '{"loggedIn":true}' }))
+    probe.mockImplementation(async (_command, args) => ({ code: 0, stdout: args[0] === '--version' ? '9.0.0' : '{"loggedIn":true}' }))
     const second = createAgentSetup({ ...deps, workspaceId: 'second', agentsDir: path.join(deps.root, 'second'), hooksReady: async () => true })
     disposals.push(() => second.dispose())
     const codex = (snapshot: Awaited<ReturnType<typeof setup.inspect>>) => snapshot.agents.find((agent) => agent.agentId === 'codex')!
@@ -58,7 +58,7 @@ describe('agent setup', () => {
     expect(await launch.get('agents.setup')!({ operationId: op.id }, { cwd: deps.root, panelId: op.panelId! })).toEqual({ command: { executable: AGENT_DEFS[id].command, args: id === 'pi' ? ['--extension', expect.stringMatching(/setup[/\\].+\.js$/)] : loginCommands[id] } })
     expect((await setup.begin({ agentId: id, action: 'login' })).id).toBe(op.id)
     expect(deps.start.terminals.create).toHaveBeenCalledTimes(1)
-    probe.mockImplementation(async (_command, args) => ({ code: 0, stdout: args[0] === '--version' ? '1.4.0' : '{"loggedIn":true,"email":"signed-in@example.test"}' }))
+    probe.mockImplementation(async (_command, args) => ({ code: 0, stdout: args[0] === '--version' ? '9.0.0' : '{"loggedIn":true,"email":"signed-in@example.test"}' }))
     for (const exit of exits) exit('pty', 0)
     expect(setups.get(op.id)?.status).toBe('completed')
     const info = (await setup.inspect()).agents.find((a) => a.agentId === id)!
@@ -83,7 +83,7 @@ describe('agent setup', () => {
     probe.mockImplementation(async () => ({ code: 127, stdout: '', missing: true }))
     await expect(setup.begin({ agentId: id, action: 'login' })).rejects.toThrow('Install the CLI')
     expect(deps.start.terminals.create).not.toHaveBeenCalled()
-    probe.mockImplementation(async () => ({ code: 0, stdout: '1.4.0' }))
+    probe.mockImplementation(async () => ({ code: 0, stdout: '9.0.0' }))
     vi.mocked(deps.start.terminals.create).mockRejectedValueOnce(new Error('private setup error'))
     const failed = await setup.begin({ agentId: id, action: 'login' })
     expect(failed.status).toBe('failed')
@@ -192,7 +192,7 @@ describe('authoritative agent availability', () => {
     try {
       await vi.waitFor(() => expect(codex()).toBe(false))
       await f.setup.begin({ agentId: 'codex', action: 'login' })
-      f.probe.mockImplementation(async (_command, args) => ({ code: 0, stdout: args[0] === '--version' ? '1.4.0' : 'Logged in using ChatGPT' }))
+      f.probe.mockImplementation(async (_command, args) => ({ code: 0, stdout: args[0] === '--version' ? '9.0.0' : 'Logged in using ChatGPT' }))
       for (const exit of f.exits) exit('pty', 0)
       await vi.waitFor(() => expect(codex()).toBe(true))
     } finally { off() }

@@ -61,6 +61,14 @@ describe('agent step log', () => {
     ])
   })
 
+  it('says when a call started and ended, although it heard so only later', () => {
+    const { log, last, at } = setup()
+    at(60_000)
+    log.use(T, { ...start, toldAt: '1970-01-01T00:00:01.000Z' }, null)
+    log.use(T, { phase: 'end', callId: 'a', toldAt: '1970-01-01T00:00:03.000Z' }, null)
+    expect(last()).toMatchObject({ at: '1970-01-01T00:00:01.000Z', endedAt: '1970-01-01T00:00:03.000Z' })
+  })
+
   it('shows what an edit changed instead of its result, and nothing changed when it failed', () => {
     dir = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), 'cate-steps-')))
     const { log, last } = setup()
