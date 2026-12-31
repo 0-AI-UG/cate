@@ -84,8 +84,10 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('what an agent asks, a
       await shows({ ask: { kind: 'questions' } }, 'Which color?')
       const { id } = chat.chat().ask!
       chat.type('\r')
-      if (agentId === 'pi') await type('Sky')
-      else {
+      if (agentId === 'pi') {
+        await shows({}, 'Which name?')
+        await type('Sky')
+      } else {
         await pause(700)
         if (agentId === 'claude-code') { chat.type(' '); await pause(300); chat.type('\x1b[C') } else if (agentId === 'opencode') { chat.type('\r'); await pause(300); chat.type('\t') }
         await pause(500)
