@@ -169,7 +169,6 @@ const CLIS = {
     copyFork(path.join(os.homedir(), '.claude', 'projects'), transcript)
     const user = (content) => appendTo(transcript, { type: 'user', sessionId, timestamp: now(), message: { role: 'user', content } })
     let engine, turnId, call
-    const own = (event, extra, run) => engine.fire(`classic.${event}`, { hook_event_name: event, session_id: sessionId, transcript_path: transcript, cwd, ...extra }, run)
     const state = (status, waitingFor) => engine.fire('session.state', { status, waitingFor })
     const ends = async (reason) => {
       await engine.fire('turn.complete', { turnId, reason })
@@ -193,8 +192,8 @@ const CLIS = {
         }
         await engine.fire('tool.run', { tool, tool_use_id: id })
         run()
-        await own('PostToolUse', { tool_name: tool, tool_input: input, tool_use_id: id })
-      })
+        return { result: {} }
+      }, refused.signal)
       call.done = done
       if (asks) await new Promise((resolve) => { call.shown = resolve })
       else await done
@@ -203,34 +202,32 @@ const CLIS = {
       interruptKeys: '\x1b',
       folderDialog: () => fs.existsSync(at('claude-folder-dialog')),
       async open() {
-        engine = await require('./claudeEngine.cjs').createClaudeEngine({ env: process.env, transcriptPath: transcript, abort: () => cli.stop() })
-        void own('SessionStart', { source: resumed ? 'resume' : 'startup' })
+        engine = await require('./claudeEngine.cjs').createClaudeEngine({ env: process.env, transcriptPath: transcript, cwd, abort: () => cli.stop() })
         await engine.fire('session.start', { cwd, isInteractive: true })
         await state('idle')
       },
       async begin(prompt) {
         user(prompt)
-        const said = await own('UserPromptSubmit', { prompt })
+        const said = await engine.fire('prompt.submit', { text: prompt, wait: false, origin: { kind: 'composer' } }, async (e) => e)
         turnId = randomUUID()
         await state('busy')
         await engine.fire('turn.start', { turnId, text: prompt })
-        return said?.additionalContext?.join('\n') ?? null
+        return said?.context?.join('\n') ?? null
       },
       ask: () => calls('Bash', COMMAND, () => {}, true),
       async approved() { call.allow(); await call.done },
       tool: (input, run) => calls('Write', input, run),
       async end(answer) {
         appendTo(transcript, { type: 'assistant', sessionId, timestamp: now(), message: { id: randomUUID(), role: 'assistant', content: [{ type: 'text', text: answer }] } })
-        await own('Stop', { background_tasks: [] })
+        await engine.fire('classic.Stop', { background_tasks: [] })
         await ends('answer')
       },
       async interrupted() {
         call?.refuse()
         user([{ type: 'text', text: '[Request interrupted by user]' }])
-        await own('Interrupt', {})
         await ends('aborted')
       },
-      exits: () => own('SessionEnd', { reason: 'exit' }),
+      exits: () => engine.fire('session.end', { reason: 'prompt_input_exit', sessionId }),
     }
     return cli
   },

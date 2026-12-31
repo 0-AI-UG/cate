@@ -14,8 +14,7 @@ test('real CLI scenarios cover every hook Cate installs', () => {
     if (agent === 'opencode') installed.push(...JSON.parse(code.match(/const TRACKED = new Set\((\[[^\n]+\])\)/)![1]))
     else if (agent === 'pi') installed.push(...[...code.matchAll(/pi\.on\("([^"]+)"/g)].map((match) => match[1]).filter((name) => !['tool_execution_update', 'agent_end'].includes(name)))
     else if (agent === 'codex') installed.push(...[...code.matchAll(/hook_event_name: ([^,}]+)/g)].flatMap((match) => [...match[1].matchAll(/"(\w+)"/g)].map((name) => name[1])))
-    // What the module posts of its own, and the hooks it passes on.
-    else installed.push(...[...code.matchAll(/hook_event_name: "(\w+)"/g), ...code.matchAll(/on\("classic\.(\w+)"(?:(?!\n {2}on\()[\s\S])*?forward\(/g)].map((match) => match[1]))
+    else installed.push(...[...code.matchAll(/hook_event_name: "(\w+)"/g)].map((match) => match[1]))
     expect([...exercised].sort(), agent).toEqual([...new Set(installed)].sort())
   }
 })

@@ -328,7 +328,7 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent full 
             expect(events.slice(boundary).filter((event) => ['turn-start', 'turn-end'].includes(event.kind)).every((event) => event.sessionId === session)).toBe(true)
           }
           if (scenario === 'automatic-denial') {
-            expect(posts.some((post) => post.hook_event_name === 'PermissionDenied')).toBe(true)
+            expect(posts.some((post) => post.hook_event_name === 'PostToolUseFailure')).toBe(true)
             expect(await readFile(path.join(directory, 'permission-target.txt'), 'utf8')).toBe('disposable\n')
           }
           if (scenario === 'session-reset') {

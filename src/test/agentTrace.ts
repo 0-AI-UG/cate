@@ -40,13 +40,15 @@ export interface AgentTraceRecorder {
   add(entry: AgentTraceEntry): void
   /** The hook endpoint for the CLI: records each post and passes it on. */
   endpoint(target: string): Promise<string>
+  /** Cate hangs up on every post while it is `busy`. */
+  busy(busy: boolean): void
   save(): Promise<void>
   close(): void
 }
 
 export function createAgentTraceRecorder(trace: Omit<AgentTrace, 'entries'>, directory: string): AgentTraceRecorder {
   const entries: AgentTraceEntry[] = []
-  let target = ''
+  let target = '', tooBusy = false
   const server = createServer((request, response) => {
     const chunks: Buffer[] = []
     // An agent that waits no more is not given anything.
@@ -54,11 +56,12 @@ export function createAgentTraceRecorder(trace: Omit<AgentTrace, 'entries'>, dir
     response.on('close', () => { if (!response.writableEnded) gone.abort() })
     request.on('data', (chunk: Buffer) => { chunks.push(chunk) })
     request.on('end', () => { void (async () => {
+      if (tooBusy && request.url === '/hook') { request.socket.destroy(); return }
       const body = Buffer.concat(chunks)
       if (request.url === '/hook') entries.push({ hook: (JSON.parse(body.toString('utf8')) as { payload: Record<string, unknown> }).payload })
       const answer = await fetch(target + request.url, {
         method: request.method,
-        headers: Object.fromEntries(['content-type', 'authorization'].flatMap((name) => request.headers[name] ? [[name, String(request.headers[name])]] : [])),
+        headers: Object.fromEntries(['content-type', 'authorization', 'x-cate-post'].flatMap((name) => request.headers[name] ? [[name, String(request.headers[name])]] : [])),
         ...(body.length ? { body } : {}),
         signal: gone.signal,
       })
@@ -75,6 +78,7 @@ export function createAgentTraceRecorder(trace: Omit<AgentTrace, 'entries'>, dir
       await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve) })
       return `http://127.0.0.1:${(server.address() as AddressInfo).port}`
     },
+    busy: (busy) => { tooBusy = busy },
     async save() {
       const folder = path.join(TRACES, trace.agentId)
       await mkdir(folder, { recursive: true })

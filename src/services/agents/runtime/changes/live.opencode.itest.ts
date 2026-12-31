@@ -33,6 +33,9 @@ describe.skipIf(!LIVE_AGENT_CHANGES)('real CLI recorded changes', () => {
       await mkdir(path.join(fixture.cwd, 'src'))
       await writeFile(path.join(fixture.cwd, filePath), before)
       await fixture.run('git', ['add', filePath])
+      // Cate's baseline has it, so only what the agent changes is new.
+      fixture.hooks.registerChangeTerminal(fixture.terminalId, { cwd: fixture.cwd, panelId: fixture.panelId })
+      await fixture.records()
       await fixture.run('opencode', opencodeArgs)
       expect(await readFile(path.join(fixture.cwd, filePath), 'utf8')).toBe(after)
       expect(await readFile(path.join(fixture.cwd, 'target.txt'), 'utf8')).toBe('before\n')

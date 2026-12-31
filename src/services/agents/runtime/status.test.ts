@@ -162,6 +162,20 @@ describe('agent activity coordinator (hook FSM + presence edges)', () => {
     expect(notify).toHaveBeenCalledTimes(1)
   })
 
+  it.each(['before', 'after'] as const)('a command whose end comes late, %s the next turn starts, does not run on', (when) => {
+    const tool = { id: 'a', name: 'Bash' }
+    noteAgentPresence(PTY, true)
+    noteAgentHookEvent({ ...hookEvent('turn-start', 'codex'), turnId: 'turn-a' })
+    noteAgentHookEvent({ ...hookEvent('activity', 'codex'), turnId: 'turn-a', tool })
+    // Its terminal said that the turn is over.
+    noteAgentHookEvent({ ...hookEvent('turn-end', 'codex'), turnId: undefined })
+    expect(machine.background(PTY)).toHaveLength(1)
+    if (when === 'after') noteAgentHookEvent({ ...hookEvent('turn-start', 'codex'), turnId: 'turn-b' })
+    noteAgentHookEvent({ ...hookEvent('turn-resume', 'codex'), turnId: 'turn-a', tool: { ...tool, done: true } })
+    expect(machine.background(PTY)).toEqual([])
+    expect(state()).toBe(when === 'after' ? 'running' : 'waitingForInput')
+  })
+
   it.each([['codex', true], ['opencode', false], ['claude-code', true], ['pi', true]] as const)('%s: a session report alone puts it at its prompt: %s', (agentId, atPrompt) => {
     // OpenCode reports a session with the prompt that opened it: a
     // queued prompt typed then would land in that turn.

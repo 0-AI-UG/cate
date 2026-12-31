@@ -1,5 +1,5 @@
 // What the installed CLIs really did (src/test/agentTraces, recorded by
-// mixedInterruptions.itest.ts), replayed over the real runtime path: the chat
+// mixedInterruptions.itest.ts and hardTimes.itest.ts), replayed over the real runtime path: the chat
 // and threads must come to show the same at every point. And once more with
 // no hook for any turn's end, for the CLIs that declare their status.
 
@@ -17,12 +17,14 @@ const traces = AGENTS.flatMap(({ id }) => readdirSync(path.join(TRACES, id)).map
 
 /** The CLI's word that it is at rest came just after the hook that says so,
  *  and after what followed from that hook: here ahead of that. */
-function restsFirst(entries: AgentTraceEntry[]): AgentTraceEntry[] {
+function restsFirst({ agentId, entries }: AgentTrace): AgentTraceEntry[] {
+  const follows = (entry: AgentTraceEntry): boolean => 'did' in entry || 'messages' in entry || 'shows' in entry
+    || ('hook' in entry && AGENT_HOOK_SPECS[agentId].normalize(entry.hook)?.state === 'idle')
   const ordered: AgentTraceEntry[] = []
   for (const entry of entries) {
     let at = ordered.length
     if ('declared' in entry && entry.declared !== 'working' && entry.declared !== 'blocked') {
-      while (at > 0 && ('did' in ordered[at - 1] || 'messages' in ordered[at - 1] || 'shows' in ordered[at - 1])) at--
+      while (at > 0 && follows(ordered[at - 1])) at--
     }
     ordered.splice(at, 0, entry)
   }
@@ -32,8 +34,9 @@ function restsFirst(entries: AgentTraceEntry[]): AgentTraceEntry[] {
 /** A turn that seems to go on after Claude's key is interrupted once more. */
 const INTERRUPTED_AGAIN = 'interrupt'
 
-async function replay({ agentId, entries: recorded }: AgentTrace, keep: (entry: AgentTraceEntry) => boolean = () => true, besides?: string): Promise<void> {
-  const entries = restsFirst(recorded)
+async function replay(trace: AgentTrace, keep: (entry: AgentTraceEntry) => boolean = () => true, besides?: string): Promise<void> {
+  const { agentId } = trace
+  const entries = restsFirst(trace)
   const dir = mkdtempSync(path.join(os.tmpdir(), 'cate-agent-trace-'))
   const harness = await createAgentChatHarness(agentId, dir)
   const did: string[] = []
@@ -74,14 +77,31 @@ const endsTurn = (agentId: AgentId, entry: AgentTraceEntry): boolean => {
   return event?.kind === 'turn-end' || event?.state === 'idle'
 }
 
+/** Whether the CLI declared itself at rest after every turn: not when the next
+ *  prompt came at once. */
+function declaresEveryRest(trace: AgentTrace): boolean {
+  const { agentId, entries } = trace
+  let ended = false, rested = false
+  for (const entry of [...restsFirst(trace), null]) {
+    const event = entry && 'hook' in entry ? AGENT_HOOK_SPECS[agentId].normalize(entry.hook) : null
+    if (entry && 'declared' in entry && entry.declared !== 'working' && entry.declared !== 'blocked') rested = true
+    else if (event?.kind === 'turn-end') ended = true
+    if (entry && event?.kind !== 'turn-start') continue
+    if (ended && !rested) return false
+    ended = rested = false
+  }
+  return entries.some((entry) => 'declared' in entry)
+}
+
 it('has every story of every CLI', () => {
   const stories = (id: AgentId) => traces.filter(({ agentId }) => agentId === id).map(({ story }) => story).sort()
   for (const { id } of AGENTS) expect(stories(id), id).toEqual(stories('claude-code'))
-  expect(traces.length).toBeGreaterThanOrEqual(16)
+  expect(traces.length).toBeGreaterThanOrEqual(44)
+  for (const id of ['claude-code', 'codex', 'pi']) expect(traces.filter((trace) => trace.agentId === id && declaresEveryRest(trace)).length, id).toBeGreaterThanOrEqual(3)
 })
 
 describe.concurrent.each(traces)('$cli: $story', (trace) => {
   it('shows the same again', () => replay(trace))
-  it.runIf(trace.entries.some((entry) => 'declared' in entry))('although no hook says that a turn ended', () =>
+  it.runIf(declaresEveryRest(trace))('although no hook says that a turn ended', () =>
     replay(trace, (entry) => !endsTurn(trace.agentId, entry), INTERRUPTED_AGAIN))
 })

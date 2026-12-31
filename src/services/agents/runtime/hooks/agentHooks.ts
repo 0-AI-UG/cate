@@ -224,6 +224,12 @@ export function withoutInheritedHookIdentity(env: NodeJS.ProcessEnv): Record<str
   return own
 }
 
+/** Whether the process still runs, also one that is not ours. */
+function isRunning(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 1) return false
+  try { process.kill(pid, 0); return true } catch (error) { return (error as NodeJS.ErrnoException).code === 'EPERM' }
+}
+
 export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
   const installed = (agentId: AgentId): boolean => deps.installed?.(agentId) ?? false
   const changes = createAgentChangesStore(deps.changesDir, deps.panelTitle, deps.patchHistory, deps.pullRequestNumber, deps.onChangeError)
@@ -232,6 +238,8 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
   const toolUseListeners = new Set<(terminalId: string, use: AgentToolUse) => void>()
   /** Sessions of agents that run inside a terminal's own, by terminal. */
   const nestedSessions = new Map<string, Set<string>>()
+  /** The last posts taken, by terminal: the CLI repeats one it got no answer to. */
+  const taken = new Map<string, string[]>()
   /** The agents each terminal's environment brings Cate's code to. */
   const reaches = new Map<string, Set<AgentId>>()
   let ready: Promise<HookState> | null = null
@@ -307,6 +315,7 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
             agentId?: unknown
             terminalId?: unknown
             pid?: unknown
+            at?: unknown
             payload?: unknown
             sessionId?: unknown
             askId?: unknown
@@ -326,7 +335,7 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
             }
             const gone = new AbortController()
             res.on('close', () => { gone.abort() })
-            const next = await links.next(terminalId, typeof body.askId === 'string' ? body.askId : undefined, gone.signal)
+            const next = await links.next(terminalId, typeof body.askId === 'string' ? body.askId : undefined, gone.signal, () => typeof pid !== 'number' || isRunning(pid))
             res.statusCode = next === 'over' ? 409 : next ? 200 : 204
             if (next && next !== 'over') res.setHeader('content-type', 'application/json')
             res.end(next && next !== 'over' ? JSON.stringify(next) : undefined)
@@ -359,6 +368,12 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
               res.statusCode = 401
               res.end()
               return
+            }
+            const postId = req.headers['x-cate-post']
+            const last = taken.get(body.terminalId) ?? []
+            if (typeof postId === 'string') {
+              if (last.includes(postId)) { res.statusCode = 204; res.end(); return }
+              taken.set(body.terminalId, [...last.slice(-99), postId])
             }
             const event = normalizeAgentHookPayload(body.agentId, body.terminalId, body.payload as Record<string, unknown>)
             const agentId = body.agentId
@@ -402,7 +417,8 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
               // By then the store has what the last turn's calls did.
               if (event?.sessionId && (event.kind === 'turn-start' || event.kind === 'session-end')) toolProgress.delete(event.sessionId)
               if (spec) {
-                reportUses(terminalId, spec.toolUses(body.payload as Record<string, unknown>))
+                const told = typeof body.at === 'number' && body.at > 0 ? { toldAt: new Date(Math.min(body.at, Date.now())).toISOString() } : {}
+                reportUses(terminalId, spec.toolUses(body.payload as Record<string, unknown>).map((use) => ({ ...told, ...use })))
               }
               if (event) {
                 if (event.askId && event.kind !== 'permission-wait' && !event.ask) links.settled(terminalId, event.askId)
@@ -464,6 +480,7 @@ export function createAgentHooks(deps: AgentHooksDeps): AgentHooks {
       titleTracker?.forget(terminalId)
       promptContexts.delete(terminalId)
       nestedSessions.delete(terminalId)
+      taken.delete(terminalId)
     },
     setPromptContext(terminalId, context) {
       if (context) promptContexts.set(terminalId, context)

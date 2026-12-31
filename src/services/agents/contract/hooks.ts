@@ -13,6 +13,7 @@ import type { AgentId } from './registry'
 import { covers, permissionAsk, planAsk, promptAsk, questionsAsk, type AgentAskContent } from './ask'
 import { toolName, toolRequest } from './tools'
 import { launcherFiles } from './launcher'
+import { DELIVERY_JS } from './delivery'
 import { CODEX_LAUNCHER_FILES, CODEX_LAUNCHER_FOLDER } from './codexBridge'
 import { CLAUDE_MODULE_ENV, CLAUDE_MODULE_FILES, CLAUDE_MODULE_FOLDER } from './claudeModule'
 
@@ -153,6 +154,8 @@ export interface AgentToolUse {
   subagentId?: string
   /** When it started, when the CLI says (ISO). */
   at?: string
+  /** When Cate's code in the CLI said so (ISO): Cate may hear it later. */
+  toldAt?: string
 }
 
 /** One tool call, as a hook payload reports it starting or having run: the
@@ -358,7 +361,7 @@ function childAgentEvent(p: Record<string, unknown>, id: string): NormalizedHook
     case 'SubagentStop': return { kind: 'activity', ...base, subagent: { id, done: true } }
     case 'SubagentStart': return { kind: 'activity', ...base, subagent: { id, started: true } }
     case 'PreToolUse': return { kind: 'activity', ...base, subagent: { id }, ...hookTool(p) }
-    case 'PostToolUse': case 'PostToolUseFailure': case 'PermissionDenied':
+    case 'PostToolUse': case 'PostToolUseFailure':
       return { kind: 'activity', ...base, subagent: { id }, ...hookTool(p, true) }
     default: return null
   }
@@ -454,7 +457,7 @@ function stripSharedHooksFile(existing: string, events: readonly string[]): Agen
 
 // ---------------------------------------------------------------------------
 // claude: a module of Cate's inside the CLI (claudeModule.ts) says what Claude
-// itself knows of its turns and questions and passes on its tool hooks, with
+// itself knows of its turns, calls and questions, with
 // session_id/transcript_path/cwd on every payload.
 // ---------------------------------------------------------------------------
 
@@ -495,6 +498,8 @@ const claudeBackground = (p: Record<string, unknown>): Pick<AgentHookEvent, 'bac
 const claudeSpec: AgentHookSpec = {
   reportsAtLaunch: true,
   // Its own abort leaves a running command behind.
+  // A prompt given by code is not the person's to Claude: it goes missing
+  // after an interrupt, and comes without Cate's context.
   takes: { interrupts: 'afterKey' },
   asksAtOnce: true,
   code: { folder: CLAUDE_MODULE_FOLDER, files: CLAUDE_MODULE_FILES, via: {
@@ -509,14 +514,8 @@ const claudeSpec: AgentHookSpec = {
       cwd: str(p.cwd) ?? undefined,
       transcriptPath: str(p.transcript_path) ?? undefined,
     }
-    // Claude compacts in an agent of its own, whose failure is the only word
-    // of a compaction that failed.
     const child = childAgent(p)
-    if (child) {
-      return p.hook_event_name === 'StopFailure'
-        ? { kind: 'activity', ...base, compactionError: words(p.last_assistant_message) ?? words(p.error) ?? 'Compaction failed.' }
-        : childAgentEvent(p, child)
-    }
+    if (child) return childAgentEvent(p, child)
     switch (p.hook_event_name) {
       case 'SessionStart': return { kind: 'session-start', ...base }
       // A turn nobody's prompt started: background work ended, or it goes on.
@@ -534,8 +533,7 @@ const claudeSpec: AgentHookSpec = {
       }
       case 'PreToolUse': return { kind: 'turn-resume', ...base, ...hookTool(p) }
       case 'PostToolUse':
-      case 'PostToolUseFailure':
-      case 'PermissionDenied': {
+      case 'PostToolUseFailure': {
         const { tool } = hookTool(p, true)
         const background = claudeTask(p)
         return { kind: 'turn-resume', ...base, ...(tool ? { tool: { ...tool, input: p.tool_input, ...(background ? { background } : {}) } } : {}) }
@@ -544,8 +542,9 @@ const claudeSpec: AgentHookSpec = {
       // turn or while it idles, uses that at a later prompt or never, and says
       // no end: it takes prompts all along. Only what the person asked for
       // keeps it busy.
-      case 'PreCompact': return p.trigger === 'auto' ? null : { kind: 'activity', ...base, compacting: true }
-      case 'PostCompact': return { kind: 'activity', ...base, compacting: false }
+      case 'PreCompact': return p.trigger === 'manual' ? { kind: 'activity', ...base, compacting: true } : null
+      case 'PostCompact': return p.trigger === 'manual' ? { kind: 'activity', ...base, compacting: false, ...(p.interrupted === true ? { interrupted: true as const } : {}) } : null
+      case 'CompactFailed': return { kind: 'activity', ...base, compactionError: words(p.error) ?? 'Compaction failed.' }
       case 'SessionEnd': return { kind: 'session-end', ...base, ...(p.reason === 'clear' ? { conversationReset: true as const } : {}) }
       default: return null
     }
@@ -563,7 +562,6 @@ const claudeSpec: AgentHookSpec = {
         return task ? snakeCaseToolUse(p, 'background', { task: task.id, output: undefined }) : snakeCaseToolUse(p, 'end')
       }
       case 'PostToolUseFailure': return snakeCaseToolUse(p, 'end', { failed: true, output: outputText(p.error) })
-      case 'PermissionDenied': return snakeCaseToolUse(p, 'end', { failed: true, output: outputText(p.reason) ?? 'Not allowed.' })
       case 'UserPromptSubmit': return endedTasks(p.prompt).map(({ id, failed, summary }) =>
         ({ phase: 'end', task: id, ...(failed ? { failed: true as const } : {}), ...(summary ? { output: summary } : {}) }))
       case 'SubagentStop': return childAgent(p) ? [{ phase: 'end', task: childAgent(p) }] : []
@@ -713,14 +711,7 @@ const OPENCODE_PLUGIN_SOURCE = `// cate-hook — generated by Cate (agent integr
 const ENDPOINT = process.env.${CATE_HOOK_ENDPOINT_ENV}
 const TOKEN = process.env.${CATE_HOOK_TOKEN_ENV}
 const TRACKED = new Set(["session.created", "session.status", "session.error", "session.compacted", "permission.asked", "permission.replied", "question.asked", "question.replied", "question.rejected", "message.part.updated", "message.updated"])
-/** Posts one after another, and again when Cate was too busy to answer: a lost
- *  post would leave the agent's state wrong. */
-async function deliver(url, headers, body) {
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try { await fetch(url, { method: "POST", headers, signal: AbortSignal.timeout(3000), body }); return }
-    catch (error) { if (/refused/i.test(String(error?.cause?.code ?? error?.code ?? ""))) return }
-  }
-}
+${DELIVERY_JS}
 /** An agent's sessions started for it, by the one they work for. */
 const SUBAGENT_SESSIONS = new Map()
 async function promptContext(sessionId) {
@@ -840,6 +831,7 @@ export const CateHookBridge = async ({ client }) => {
         agentId: "opencode",
         terminalId: process.env.${CATE_TERMINAL_ID_ENV} ?? null,
         pid: process.pid, // in-process: this IS the agent, for presence tracking
+        at: Date.now(),
         payload: {
           type: event.type,
           sessionID,
@@ -962,14 +954,7 @@ const PI_LAUNCHER_JS = `run(${JSON.stringify(PI_COMMANDS)}.includes(args[0]) ? a
 // Pi's extension runs inside the CLI; no subprocess or global config.
 // Target Pi >= 1.4: agent_settled includes retries, compaction and queued work.
 const PI_EXTENSION_SOURCE = `// cate-hook — generated by Cate; do not edit.
-/** Posts one after another, and again when Cate was too busy to answer: a lost
- *  post would leave the agent's state wrong. */
-async function deliver(url, headers, body) {
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try { await fetch(url, { method: "POST", headers, signal: AbortSignal.timeout(3000), body }); return }
-    catch (error) { if (/refused/i.test(String(error?.cause?.code ?? error?.code ?? ""))) return }
-  }
-}
+${DELIVERY_JS}
 export default function (pi) {
   const endpoint = process.env.CATE_HOOK_ENDPOINT
   const token = process.env.CATE_HOOK_TOKEN
@@ -990,9 +975,9 @@ export default function (pi) {
   function post(event, ctx, extra = {}) {
     const payload = { type: event.type, sessionId: ctx.sessionManager.getSessionId(), cwd: ctx.cwd,
       transcriptPath: ctx.sessionManager.getSessionFile(), leafId: running ? undefined : ctx.sessionManager.getLeafId(), turnId, reason: event.reason, ...extra }
-    const body = JSON.stringify({ agentId: "pi", terminalId, pid: process.pid, payload })
+    const body = JSON.stringify({ agentId: "pi", terminalId, pid: process.pid, at: Date.now(), payload })
     delivery = delivery.then(() => deliver(endpoint + "/hook", headers, body))
-    return delivery
+    return briefly(delivery)
   }
   pi.on("tool_execution_start", (event, ctx) => {
     calls.set(event.toolCallId, { id: event.toolCallId, name: event.toolName, input: event.args })

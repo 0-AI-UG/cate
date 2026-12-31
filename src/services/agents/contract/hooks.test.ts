@@ -287,15 +287,16 @@ describe('what an agent does beyond running', () => {
     for (const agent of ['claude-code', 'codex'] as const) {
       expect(read(agent, { hook_event_name: 'TurnEnd', error: 'API Error: 429' })).toMatchObject({ kind: 'turn-end', error: 'API Error: 429' })
     }
-    expect(read('claude-code', { hook_event_name: 'StopFailure', agent_id: 'a', last_assistant_message: 'API Error: 400' }))
+    expect(read('claude-code', { hook_event_name: 'CompactFailed', error: 'API Error: 400' }))
       .toMatchObject({ kind: 'activity', compactionError: 'API Error: 400' })
     for (const agent of ['claude-code', 'codex'] as const) {
-      expect(read(agent, { hook_event_name: 'PreCompact' })?.compacting).toBe(true)
-      expect(read(agent, { hook_event_name: 'PostCompact' })?.compacting).toBe(false)
+      expect(read(agent, { hook_event_name: 'PreCompact', trigger: 'manual' })?.compacting).toBe(true)
+      expect(read(agent, { hook_event_name: 'PostCompact', trigger: 'manual' })?.compacting).toBe(false)
     }
-    // Claude's own is often made ahead of time, and its end not said.
-    expect(read('claude-code', { hook_event_name: 'PreCompact', trigger: 'auto' })).toBeNull()
-    expect(read('claude-code', { hook_event_name: 'PreCompact', trigger: 'manual' })?.compacting).toBe(true)
+    // Claude's own goes on beside its turn, often ahead of time.
+    for (const trigger of ['auto', 'precompute']) for (const name of ['PreCompact', 'PostCompact']) {
+      expect(read('claude-code', { hook_event_name: name, trigger })).toBeNull()
+    }
     expect(read('opencode', { type: 'message.part.updated', part: { type: 'compaction' } })?.compacting).toBe(true)
     expect(read('opencode', { type: 'session.compacted' })?.compacting).toBe(false)
     expect(read('opencode', { type: 'session.status', status: { type: 'retry', message: 'overloaded' } })).toBeNull()

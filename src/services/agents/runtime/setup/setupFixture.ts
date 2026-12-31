@@ -12,7 +12,7 @@ export async function createSetupFixture(overrides: Partial<AgentClisDeps> = {})
   const launch = new Map<string, LaunchResolver>()
   const contributors = new Set<EnvContributor>()
   const exits = new Set<ExitObserver>()
-  const probe = vi.fn(async (_command: string, args: readonly string[]) => ({ code: 0, stdout: args[0] === '--version' ? '1.4.0' : '{"loggedIn":false}' }))
+  const probe = vi.fn(async (_command: string, args: readonly string[]) => ({ code: 0, stdout: args[0] === '--version' ? '9.0.0' : '{"loggedIn":false}' }))
   const clis = createAgentClis({ homeDir: root, env: () => ({}), probe, ...overrides })
   const setups = createAgentSetupOperations({ file: path.join(root, 'setup.json'), onFinished: () => clis.invalidate() })
   const deps: AgentSetupDeps = {

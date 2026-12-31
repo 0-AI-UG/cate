@@ -89,7 +89,11 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('installed agent relat
           cwd, env: terminalEnv, renderScreen: true, timeout: 150_000,
           complete: (screen) => step === steps.length - 1 && submitted && turnDone(screen),
           respond: (screen) => {
+            // An Enter that arrives with the text is part of it.
+            const shows = (text: string) => screen.replace(/\s/g, '').includes(text)
+            if (typedAt && !submitted && !shows(`CATE_CONTEXT_TURN_${step}`)) return undefined
             if (typedAt && !submitted && Date.now() - typedAt > 500) { submitted = true; return '\r' }
+            if (resetAt && !resetSubmitted && !shows(CONVERSATION_RESET_COMMANDS[agentId])) return undefined
             if (resetAt && !resetSubmitted && Date.now() - resetAt > 500) { resetSubmitted = true; return '\r' }
             if (resetAt && Date.now() - resetAt < 5000) return undefined
             if (!resetAt && !turnDone(screen)) return undefined

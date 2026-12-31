@@ -242,6 +242,13 @@ describe('agentHooks capability', () => {
       cwd: '/w',
     })
 
+    // One the CLI got no answer to in time comes again, and counts once.
+    const again = () => fetch(`${url}/hook`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${tokenFor('rpty-9')}`, 'x-cate-post': 'one' },
+      body: JSON.stringify({ agentId: 'claude-code', terminalId: 'rpty-9', payload: claudeStart }) })
+    expect([(await again()).status, (await again()).status]).toEqual([204, 204])
+    expect(events).toHaveLength(2)
+    events.pop()
+
     // Wrong/missing token → rejected, no event.
     expect((await post(url, 'not-the-token', { agentId: 'claude-code', terminalId: 'rpty-9', payload: claudeStart })).status).toBe(401)
     expect((await post(url, null, { agentId: 'claude-code', terminalId: 'rpty-9', payload: claudeStart })).status).toBe(401)

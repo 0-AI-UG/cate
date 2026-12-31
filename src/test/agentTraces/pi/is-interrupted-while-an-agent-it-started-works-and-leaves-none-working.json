@@ -1,0 +1,26 @@
+{
+  "agentId": "pi",
+  "cli": "1.4.0",
+  "story": "is interrupted while an agent it started works, and leaves none working",
+  "entries": [
+    {"declared":"idle"},
+    {"hook":{"type":"session_start","sessionId":"01a2c909-7205-72e2-8363-49c0614f949e","cwd":"/work/repo","transcriptPath":"/work/pi/sessions/--private-tmp-cate-states-pi-2OyRRg-repo--/2026-12-30T22-19-29-157Z_01a2c909-7205-72e2-8363-49c0614f949e.jsonl","leafId":"f20514b6","reason":"startup"}},
+    {"hook":{"type":"before_agent_start","sessionId":"01a2c909-7205-72e2-8363-49c0614f949e","cwd":"/work/repo","transcriptPath":"/work/pi/sessions/--private-tmp-cate-states-pi-2OyRRg-repo--/2026-12-30T22-19-29-157Z_01a2c909-7205-72e2-8363-49c0614f949e.jsonl","turnId":"7779e560-7ecc-4fdd-ad4e-306505fe1d08"}},
+    {"declared":"working"},
+    {"hook":{"type":"tool_execution_start","sessionId":"01a2c909-7205-72e2-8363-49c0614f949e","cwd":"/work/repo","transcriptPath":"/work/pi/sessions/--private-tmp-cate-states-pi-2OyRRg-repo--/2026-12-30T22-19-29-157Z_01a2c909-7205-72e2-8363-49c0614f949e.jsonl","turnId":"7779e560-7ecc-4fdd-ad4e-306505fe1d08","toolName":"subagent","toolCallId":"call_spawn","input":{"agent":"scout","task":"SUBTASK: look"}}},
+    {"messages":[{"role":"user","text":"CATE_STATE: go.","createdAt":"2026-12-30T22:19:29.507Z"}]},
+    {"hook":{"type":"tool_execution_update","sessionId":"01a2c909-7205-72e2-8363-49c0614f949e","cwd":"/work/repo","transcriptPath":"/work/pi/sessions/--private-tmp-cate-states-pi-2OyRRg-repo--/2026-12-30T22-19-29-157Z_01a2c909-7205-72e2-8363-49c0614f949e.jsonl","turnId":"7779e560-7ecc-4fdd-ad4e-306505fe1d08","toolCallId":"call_spawn","details":{"results":[{"agent":"scout","task":"SUBTASK: look","exitCode":0,"stopReason":"toolUse","messages":[{"role":"assistant","timestamp":1798669169739,"content":[{"type":"toolCall","id":"call_sub","name":"bash","arguments":{"command":"sleep 9"}}]}]}]}}},
+    {"typed":"\u001b"},
+    {"hook":{"type":"tool_execution_end","sessionId":"01a2c909-7205-72e2-8363-49c0614f949e","cwd":"/work/repo","transcriptPath":"/work/pi/sessions/--private-tmp-cate-states-pi-2OyRRg-repo--/2026-12-30T22-19-29-157Z_01a2c909-7205-72e2-8363-49c0614f949e.jsonl","turnId":"7779e560-7ecc-4fdd-ad4e-306505fe1d08","toolName":"subagent","toolCallId":"call_spawn","input":{"agent":"scout","task":"SUBTASK: look"},"result":{"content":[{"type":"text","text":"Subagent was aborted"}],"details":{}},"isError":true,"executed":true}},
+    {"hook":{"type":"agent_settled","sessionId":"01a2c909-7205-72e2-8363-49c0614f949e","cwd":"/work/repo","transcriptPath":"/work/pi/sessions/--private-tmp-cate-states-pi-2OyRRg-repo--/2026-12-30T22-19-29-157Z_01a2c909-7205-72e2-8363-49c0614f949e.jsonl","leafId":"45500cbc","turnId":"7779e560-7ecc-4fdd-ad4e-306505fe1d08","aborted":true,"error":"This operation was aborted"}},
+    {"declared":"idle"},
+    {"sent":"CATE_J1 on without it"},
+    {"did":"prompt:CATE_J1 on without it"},
+    {"hook":{"type":"before_agent_start","sessionId":"01a2c909-7205-72e2-8363-49c0614f949e","cwd":"/work/repo","transcriptPath":"/work/pi/sessions/--private-tmp-cate-states-pi-2OyRRg-repo--/2026-12-30T22-19-29-157Z_01a2c909-7205-72e2-8363-49c0614f949e.jsonl","turnId":"f5d8f781-91d2-4053-bcb3-845e90acfdfb"}},
+    {"declared":"working"},
+    {"hook":{"type":"agent_settled","sessionId":"01a2c909-7205-72e2-8363-49c0614f949e","cwd":"/work/repo","transcriptPath":"/work/pi/sessions/--private-tmp-cate-states-pi-2OyRRg-repo--/2026-12-30T22-19-29-157Z_01a2c909-7205-72e2-8363-49c0614f949e.jsonl","leafId":"cd4b25c5","turnId":"f5d8f781-91d2-4053-bcb3-845e90acfdfb","aborted":false}},
+    {"messages":[{"role":"user","text":"CATE_STATE: go.","createdAt":"2026-12-30T22:19:29.507Z"},{"role":"user","text":"CATE_J1 on without it","createdAt":"2026-12-30T22:19:32.755Z"},{"role":"assistant","text":"answered CATE_J1","createdAt":"2026-12-30T22:19:32.755Z"}]},
+    {"declared":"done"},
+    {"shows":{"chat":{"status":"waitingForInput","turn":null,"ask":null,"canReceivePrompt":true,"queued":[],"failed":[],"now":null},"phase":"attention"}}
+  ]
+}

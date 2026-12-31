@@ -8,13 +8,20 @@ const os = require('node:os')
 const path = require('node:path')
 const { spawnSync } = require('node:child_process')
 
-/** `abort`: ends the running turn. */
-exports.createClaudeEngine = async ({ env, transcriptPath, abort = () => {} }) => {
+/** `abort`: ends the running turn. `live`: what the session is now, which a
+ *  test may change: its transcript, folder and agents. */
+exports.createClaudeEngine = async ({ env, transcriptPath, cwd, abort = () => {}, live = {} }) => {
   const hooks = []
+  Object.assign(live, { transcriptPath, cwd, agents: [], ...live })
   const $ = {
     env: { get: async (name) => env[name] },
     clock: { sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)) },
-    session: { info: async () => ({ platform: process.platform === 'win32' ? 'windows' : process.platform, transcriptPath }) },
+    session: {
+      info: async () => ({ platform: process.platform === 'win32' ? 'windows' : process.platform, transcriptPath: live.transcriptPath }),
+      id: async () => path.basename(live.transcriptPath, '.jsonl'),
+      cwd: async () => live.cwd,
+    },
+    agent: { list: async () => live.agents },
     process: { run: async ([command, ...args]) => spawnSync(command, args, { encoding: 'utf8' }) },
     http: { fetch: async (url, { timeoutMs, ...init }) => {
       const response = await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) }).catch((error) => { throw new Error(String(error.cause?.code ?? error)) })

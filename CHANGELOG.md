@@ -20,7 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - **Cate talks to Claude Code, Codex, OpenCode and Pi directly** instead of guessing from their hooks. When a turn starts and ends and what an agent asks comes from the agent itself. Answers from a chat go to the very question they are for, also while someone types in the terminal, and Codex, OpenCode and Pi take prompts and interrupts without keystrokes.
 - **Codex needs no hook approval any more**, and works with Cate in every folder. In Cate's terminals `codex` runs on a server of its own that Cate follows. Cate no longer writes to a project's `.codex/hooks.json`, and takes its old entries out. `codex exec` and a Codex started by its full path run as without Cate, so their status is not shown.
 - **Nothing of Cate's in your projects any more**: OpenCode and Pi get Cate's code with the terminal too, not as a file in `.opencode` or `.pi`. All four agents work with Cate in every folder, not only in the workspace, and Cate takes its old files out. OpenCode started with a configuration of your own in `OPENCODE_CONFIG_CONTENT` keeps it.
-- **Claude Code 2.1.287 or later** is needed for Cate's integration. Cate no longer writes to a project's `.claude/settings.local.json`, and takes its old entries out.
+- **Claude Code 2.1.333 or later** is needed for Cate's integration, and Cate says so when yours is older. Cate no longer writes to a project's `.claude/settings.local.json`, and takes its old entries out.
 - **Images in a phone chat** open large over the chat, to zoom into and drag away. **Open on canvas** there opens the file in a panel, as a tap did before.
 - **Image previews** in a phone chat load faster: the computer sends large PNG and JPEG files as small previews, and the whole image only when you open it.
 - **Switching workspaces** shows the canvas with all its panels and terminals in the first frame, instead of empty terminals and panels appearing one after another.
@@ -29,6 +29,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Fixed
 
+- **A busy Cate loses nothing an agent says**: Claude Code, Codex, OpenCode and Pi keep telling it for up to a minute, and go on with their work after three seconds. What arrives late shows with its real time and in its place in the chat, and what arrives twice counts once.
+- **Moving a Codex, OpenCode or Pi session** to another worktree no longer loses the next prompt to the old one while it still closes.
+- **Codex no longer "runs in background" forever** when Cate heard only after a turn that its command had ended.
+- **Agents that Pi started** stay in the chat as ended when you interrupt their turn, instead of disappearing.
 - **Tool calls in a phone chat** always show in the order things happened. One could stay above a message that came before it, or above the last reply when it ran after it.
 - **"Compacting" no longer blocks a chat**: Claude Code now summarizes long conversations ahead of time and never says that it is done. The chat then showed "Compacting" and held back every message.
 - **Prompts typed in Claude's terminal while it works** show in the chat. They were missing before.

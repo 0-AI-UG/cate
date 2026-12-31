@@ -41,6 +41,17 @@ describe('what Cate wants from an agent', () => {
     expect(await links.give('t', { kind: 'answer', answer: { kind: 'allow' } }, 'one')).toBe(false)
   })
 
+  it('is not taken by an agent that quit, but by the next one in its terminal', async () => {
+    const links = createAgentLinks()
+    let runs = true
+    const old = links.next('t', undefined, here(), () => runs)
+    runs = false
+    const given = links.give('t', { kind: 'prompt', text: 'go', sessionId: 's' })
+    expect(await links.next('t', undefined, here())).toEqual({ kind: 'prompt', text: 'go', sessionId: 's' })
+    expect(await old).toBe('over')
+    expect(await given).toBe(true)
+  })
+
   it('goes to who came last when two wait in one place, and tells the first', async () => {
     const links = createAgentLinks()
     const first = links.next('t', undefined, here()), second = links.next('t', undefined, here())
