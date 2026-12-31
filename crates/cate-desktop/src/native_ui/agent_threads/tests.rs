@@ -212,7 +212,7 @@ fn agents_without_a_status_are_counted_not_listed() {
 
     // One just opened is ready like any other.
     fixture.agents(&[("one", AgentStatus::Unknown), ("two", AgentStatus::Unknown)]);
-    fixture.issue("one", AgentHooksIssue::NeedsApproval);
+    fixture.issue("one", AgentHooksIssue::Off);
     assert_eq!(fixture.read(10), (vec![], 1, Some(MS(1_510))));
 }
 
@@ -292,7 +292,7 @@ fn threads_of_every_open_workspace_list_in_sidebar_order() {
         ]
     );
 
-    // Agents whose hooks are off or wait for approval are counted, not listed.
+    // Agents that are off or said nothing are counted, not listed.
     let unreported = |watches: &ThreadWatches| {
         let order = [local("/first"), local("/second")];
         let counts = watches.in_order(&order).map(|(_, read)| read.unreported);
@@ -303,7 +303,7 @@ fn threads_of_every_open_workspace_list_in_sidebar_order() {
     off.issue("a", AgentHooksIssue::Off);
     let mut waiting = Fixture::new(&["b"]);
     waiting.agents(&[("b", AgentStatus::Unknown)]);
-    waiting.issue("b", AgentHooksIssue::NeedsApproval);
+    waiting.issue("b", AgentHooksIssue::Unconfirmed);
     let open = BTreeMap::from([(0, kept("/second", &waiting)), (1, kept("/first", &off))]);
     watches.read(None, &open, MS(5));
     assert_eq!(unreported(&watches), [1, 1]);

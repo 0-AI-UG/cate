@@ -3,6 +3,8 @@ set -eu
 
 # The runtime's subscription limits read (agent.limits) speaks
 # `codex app-server` over pipes, outside any terminal.
+# Cate's bridge would have a server of its own; this one has none.
+[ "${1-}:${2-}" != app-server:--listen ] || exit 1
 if [ "${1-}" = app-server ]; then
     IFS= read -r _
     printf '%s\n' '{"id":1,"result":{}}'

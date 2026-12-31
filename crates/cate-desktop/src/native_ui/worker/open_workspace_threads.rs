@@ -1,6 +1,6 @@
 //! Agent threads across two open workspaces, each with its own runtime and a
-//! fixture Codex: one reports its turns, the other waits for the person to
-//! approve Cate's hooks.
+//! fixture Codex: one reports its turns, the other says nothing, as behind a
+//! question of its own.
 
 use super::{phase2_desktop_app_opening::open_after_trust, *};
 use crate::native_ui::agent_threads::{
@@ -21,14 +21,12 @@ struct Codex {
 }
 
 impl Codex {
-    /// `reports`: its hooks run from the start of its first turn. Else Codex
-    /// still holds them back for approval.
+    /// `reports`: it reports from the start of its first turn, else nothing.
     async fn serve(fixture: &Path, data: &DataPaths, name: &str, reports: bool) -> Self {
         let root = fixture.join(name);
         let state = fixture.join(format!("{name}-codex"));
         fs::create_dir(&root).unwrap();
         fs::create_dir_all(state.join("sessions")).unwrap();
-        let bridge = std::env::var_os("CATE_TEST_CLI").expect("inject the fixture CLI");
         let header = json!({
             "type": "session_meta",
             "payload": { "id": "fixture-session", "cwd": root }
@@ -49,12 +47,10 @@ impl Codex {
                     "executable": executable,
                     "environment": {
                         "CATE_PROVIDER_FIXTURE": state,
-                        "CATE_PROVIDER_BRIDGE": bridge.to_str().unwrap(),
                         "CATE_PROVIDER_TRANSCRIPT": transcript(&state),
                         "CODEX_HOME": state,
                         "HOME": state,
-                    },
-                    "hook_bridge": bridge.to_str().unwrap(),
+                    }
                 }});
                 let catalog = fixture.join(format!("{name}-profiles.json"));
                 fs::write(&catalog, profiles.to_string()).unwrap();
@@ -84,7 +80,7 @@ impl Codex {
             state,
         };
         if reports {
-            let prompt = codex.hook("UserPromptSubmit").to_string();
+            let prompt = codex.hook("TurnStart").to_string();
             fs::write(codex.state.join("payload"), prompt).unwrap();
         } else {
             fs::write(codex.state.join("unverified"), []).unwrap();
@@ -103,7 +99,7 @@ impl Codex {
         })
     }
 
-    /// Codex reports `event` through Cate's hook.
+    /// Codex reports `event` to Cate.
     fn report(&self, event: &str) {
         let draft = self.state.join("hook.draft");
         fs::write(&draft, self.hook(event).to_string()).unwrap();
@@ -203,9 +199,10 @@ impl Window {
         self.requests.send(request).await.unwrap();
     }
 
-    /// Reads until `reached`, also as time passes.
+    /// Reads until `reached`, also as time passes: a silent agent is only
+    /// told of as unconfirmed after a while.
     async fn until(&mut self, stage: &str, reached: impl Fn(&Self) -> bool) -> Snapshot {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(25);
         loop {
             self.snapshot = self.snapshots.borrow_and_update().clone();
             self.threads
@@ -341,7 +338,7 @@ impl Window {
 #[tokio::test]
 async fn threads_cover_a_shown_and_a_kept_workspace_with_real_agents() {
     tokio::time::timeout(
-        Duration::from_secs(60),
+        Duration::from_secs(90),
         Box::pin(async {
             let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
             let root = fixture.root().canonicalize().unwrap();
@@ -408,11 +405,12 @@ async fn threads_cover_a_shown_and_a_kept_workspace_with_real_agents() {
                 .await;
                 reporting.start(&mut window).await;
 
-                // Codex in the workspace that is not shown waits for approval.
+                // Codex in the workspace that is not shown has said nothing.
                 let snapshot = window
                     .until("warning for the kept workspace", |window| {
                         reporting.status(&window.snapshot) == Some(AgentStatus::Running)
                             && window.warning() == Some((1, silent.workspace.clone()))
+                            && window.listed().is_empty()
                     })
                     .await;
                 let kept: Vec<_> = snapshot.kept.values().collect();
@@ -422,7 +420,7 @@ async fn threads_cover_a_shown_and_a_kept_workspace_with_real_agents() {
                 assert_eq!(issues[0].terminal.session.panel, silent.panel);
                 assert_eq!(
                     issues[0].issue,
-                    cate_protocol::agent_rpc::AgentHooksIssue::NeedsApproval
+                    cate_protocol::agent_rpc::AgentHooksIssue::Unconfirmed
                 );
                 assert_eq!(window.listed(), []);
 
@@ -440,7 +438,7 @@ async fn threads_cover_a_shown_and_a_kept_workspace_with_real_agents() {
                 assert_eq!(window.listed(), []);
 
                 // Its turn ends there: a thread, once the wait lasted.
-                reporting.report("Stop");
+                reporting.report("TurnEnd");
                 window
                     .until("ended turn", |window| {
                         reporting.status(&window.snapshot) == Some(AgentStatus::Idle)

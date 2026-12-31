@@ -30,9 +30,12 @@ case "${1-}:${2-}" in
     printf '%s\n' '{"loggedIn":true,"email":"private-account@example.invalid","name":"Private fixture account","plan":"Pro","authMethod":"fixture"}'
     exit 0;;
   auth:list) printf '1 credential\n'; exit 0;;
+  # Codex's bridge runs a server of its own; this one has none.
+  app-server:*) exit 1;;
 esac
 test -t 0 && test -t 1 && test -t 2
 name=${CATE_SETTINGS_PROVIDER:-${0##*/}}
+printf '%s' "${CLAUDE_CODE_PLUGIN_DIRS-}" > "$name.plugins"
 printf '%s\n' "$*" >> "$name.launches"
 if test -f "$name.fail-on-release"; then
   while ! test -f "$name.fail"; do /bin/sleep 0.02; done
@@ -41,34 +44,33 @@ fi
 exec /bin/cat
 "#;
 
-/// A Codex that trusts Cate's hooks and keeps what is typed into it.
-const TYPED_CODEX: &str = r#"#!/bin/sh
-set -eu
-if [ "${1-}" = app-server ]; then
-    IFS= read -r _
-    printf '%s\n' '{"id":1,"result":{}}'
-    IFS= read -r _
-    IFS= read -r request
-    cwd=$(printf '%s\n' "$request" | /usr/bin/sed 's/.*"cwds":\["\([^"]*\)".*/\1/')
-    printf '{"id":2,"result":{"data":[{"cwd":"%s","errors":[],"hooks":[{"sourcePath":"%s/.codex/hooks.json","handlerType":"command","command":"CATE_HOOK_PROVIDER=codex fixture agent-hook","enabled":true,"trustStatus":"trusted"}]}]}}\n' "$cwd" "$cwd"
-    exit 0
-fi
-# A terminal line in the usual mode holds only 1024 bytes.
-stty -icanon -echo -icrnl min 1 time 0
+/// A Codex at its prompt as it opens, which it reports, and which keeps the
+/// prompts Cate hands it.
+const TAKING_CODEX: &str = r#"
+[ "${1-}" != app-server ] || exit 1
 printf '%s\n' "$*" >> codex.launches
-# Its TUI takes pastes, as Codex's does at its input.
-printf '\033[?2004h'
-exec /bin/cat > codex.typed
+printf '{"hook_event_name":"SessionStart","session_id":"taking-%s"}' "$$" | cate_hook codex
+while :; do
+    command=$(printf '{"agentId":"codex","terminalId":"%s","pid":%s}' "$CATE_TERMINAL_ID" "$$" |
+        /usr/bin/curl -sS --fail --noproxy '*' -H "authorization: Bearer $CATE_HOOK_TOKEN" --data-binary @- "$CATE_HOOK_ENDPOINT/commands")
+    case $command in *'"kind":"prompt"'*) break ;; esac
+done
+text=$(printf '%s' "$command" | /usr/bin/sed -E -e 's/.*"text":"(([^"\\]|\\.)*)".*/\1/' -e 's/\\"/"/g')
+printf '%b' "$text" > codex.taken
+exec /bin/cat > /dev/null
 "#;
 
-/// What was typed, without the marks around a paste.
-fn typed_text(typed: &std::path::Path) -> String {
-    let typed = fs::read_to_string(typed).unwrap_or_default();
-    typed.replace("\x1b[200~", "").replace("\x1b[201~", "")
+fn taking_codex() -> String {
+    let hook = cate_test_support::HOOK_FUNCTION;
+    format!("#!/bin/sh\nset -eu\n{hook}{TAKING_CODEX}")
+}
+
+fn taken_text(taken: &std::path::Path) -> String {
+    fs::read_to_string(taken).unwrap_or_default()
 }
 
 enum Discovery {
-    Configured { bridge: Option<PathBuf> },
+    Configured,
     TerminalPath,
 }
 
@@ -93,10 +95,6 @@ impl SetupWorkspace {
         fs::create_dir(&workspace).unwrap();
         fs::create_dir(&home).unwrap();
         fs::create_dir(&bin).unwrap();
-        let bridge = match &discovery {
-            Discovery::Configured { bridge } => bridge.as_deref(),
-            Discovery::TerminalPath => None,
-        };
         let mut profiles = BTreeMap::new();
         for provider in providers {
             let path = bin.join(provider.definition().executable);
@@ -106,8 +104,7 @@ impl SetupWorkspace {
                 provider.as_str(),
                 json!({
                     "executable": path,
-                    "environment": {"CATE_SETTINGS_PROVIDER": provider.as_str()},
-                    "hook_bridge": bridge,
+                    "environment": {"CATE_SETTINGS_PROVIDER": provider.as_str()}
                 }),
             );
         }
@@ -128,7 +125,7 @@ impl SetupWorkspace {
             .env("HOME", &home)
             .current_dir(&root);
         match discovery {
-            Discovery::Configured { .. } => {
+            Discovery::Configured => {
                 command.arg("--agent-profiles").arg(profile_path);
             }
             Discovery::TerminalPath => {
@@ -190,8 +187,8 @@ impl SetupWorkspace {
         );
     }
 
-    async fn open(providers: &[AgentProvider], bridge: Option<PathBuf>) -> Self {
-        let mut fixture = Self::launch_runtime(providers, Discovery::Configured { bridge }).await;
+    async fn open(providers: &[AgentProvider]) -> Self {
+        let mut fixture = Self::launch_runtime(providers, Discovery::Configured).await;
         fixture.connect().await;
         fixture.watch(true);
         fixture.wait_for_inspection().await;
@@ -498,7 +495,7 @@ impl SetupWorkspace {
 async fn reopening_providers_preserves_the_exact_running_setup_and_its_cancel_target() {
     tokio::time::timeout(Duration::from_secs(30), async {
         let provider = AgentProvider::Codex;
-        let mut workspace = SetupWorkspace::open(&[provider], None).await;
+        let mut workspace = SetupWorkspace::open(&[provider]).await;
         let panel = workspace.start(provider, Some(AgentSetupAction::SignIn));
         workspace.wait_until_running(&panel).await;
         workspace.wait_for_launch(provider).await;
@@ -535,7 +532,7 @@ async fn reopening_providers_preserves_the_exact_running_setup_and_its_cancel_ta
 #[tokio::test]
 async fn all_registered_provider_setup_actions_start_and_cancel_only_their_native_pty() {
     tokio::time::timeout(Duration::from_secs(35), async {
-        let mut workspace = SetupWorkspace::open(&AgentProvider::ALL, None).await;
+        let mut workspace = SetupWorkspace::open(&AgentProvider::ALL).await;
         assert_eq!(
             workspace.owner.screen().setups.as_ref().unwrap().len(),
             AgentProvider::ALL.len()
@@ -577,9 +574,7 @@ async fn all_registered_provider_setup_actions_start_and_cancel_only_their_nativ
 async fn enabling_hooks_for_an_installed_provider_is_applied_to_the_next_workspace_pty() {
     tokio::time::timeout(Duration::from_secs(30), async {
         let provider = AgentProvider::ClaudeCode;
-        let bridge =
-            PathBuf::from(std::env::var_os("CATE_TEST_CLI").expect("inject the fixture CLI"));
-        let mut workspace = SetupWorkspace::open(&[provider], Some(bridge)).await;
+        let mut workspace = SetupWorkspace::open(&[provider]).await;
         assert!(matches!(
             workspace.setup(provider).installation,
             AgentInstallation::Installed { .. }
@@ -605,15 +600,17 @@ async fn enabling_hooks_for_an_installed_provider_is_applied_to_the_next_workspa
         assert_eq!(screen.hooks, Some(serde_json::json!({})));
         assert_eq!(
             status(Some(true), screen.hook_mode(provider)),
-            "Installs when a terminal opens"
+            "On for new terminals"
         );
         assert!(!settings.exists());
         let panel = workspace.start(provider, None);
         workspace.wait_until_running(&panel).await;
         workspace.wait_for_launch(provider).await;
-        let published: serde_json::Value =
-            serde_json::from_slice(&fs::read(settings).unwrap()).unwrap();
-        assert!(published["hooks"]["UserPromptSubmit"].is_array());
+        // The CLI is started with Cate's code, and its project is left alone.
+        let plugins = format!("{}.plugins", provider.as_str());
+        let plugins = fs::read_to_string(workspace.workspace.join(plugins)).unwrap();
+        assert!(plugins.contains("cate-hook-claude"), "{plugins}");
+        assert!(!settings.exists());
         assert_eq!(workspace.launches(provider), [""]);
     })
     .await
@@ -623,7 +620,7 @@ async fn enabling_hooks_for_an_installed_provider_is_applied_to_the_next_workspa
 #[tokio::test]
 async fn unknown_account_is_explained_while_a_missing_provider_can_still_install_or_download() {
     tokio::time::timeout(Duration::from_secs(15), async {
-        let workspace = SetupWorkspace::open(&[AgentProvider::Pi], None).await;
+        let workspace = SetupWorkspace::open(&[AgentProvider::Pi]).await;
         let unknown = workspace.setup(AgentProvider::Pi);
         assert_eq!(unknown.sign_in, AgentSignIn::Unknown);
         let missing = workspace.setup(AgentProvider::Codex);
@@ -647,7 +644,7 @@ async fn unknown_account_is_explained_while_a_missing_provider_can_still_install
 #[tokio::test]
 async fn the_setup_row_names_the_account_and_plan_and_debug_output_hides_the_account() {
     tokio::time::timeout(Duration::from_secs(15), async {
-        let workspace = SetupWorkspace::open(&[AgentProvider::Codex], None).await;
+        let workspace = SetupWorkspace::open(&[AgentProvider::Codex]).await;
         let setup = workspace.owner.screen().setups.as_ref().unwrap();
         assert_eq!(setup.len(), AgentProvider::ALL.len());
         assert!(
@@ -674,11 +671,8 @@ async fn the_setup_row_names_the_account_and_plan_and_debug_output_hides_the_acc
 #[tokio::test]
 async fn a_selected_but_unattached_workspace_shows_pending_providers_until_its_runtime_answers() {
     tokio::time::timeout(Duration::from_secs(15), async {
-        let mut workspace = SetupWorkspace::launch_runtime(
-            &[AgentProvider::Codex],
-            Discovery::Configured { bridge: None },
-        )
-        .await;
+        let mut workspace =
+            SetupWorkspace::launch_runtime(&[AgentProvider::Codex], Discovery::Configured).await;
         workspace.watch(true);
         assert!(!workspace.client.session().workspace_ready());
         let waiting = workspace.owner.screen();
@@ -774,7 +768,7 @@ async fn one_runtime_roster_change_removes_the_launch_choice_and_labels_the_prov
 async fn the_native_setup_view_keeps_the_failed_login_terminal_available_for_inspection() {
     tokio::time::timeout(Duration::from_secs(15), async {
         let provider = AgentProvider::Codex;
-        let mut workspace = SetupWorkspace::open(&[provider], None).await;
+        let mut workspace = SetupWorkspace::open(&[provider]).await;
         fs::write(workspace.workspace.join("codex.fail-on-release"), b"").unwrap();
         let panel = workspace.start(provider, Some(AgentSetupAction::SignIn));
         workspace.wait_until_running(&panel).await;
@@ -807,7 +801,7 @@ async fn the_native_setup_view_keeps_the_failed_login_terminal_available_for_ins
 async fn a_closed_failed_setup_terminal_is_no_longer_a_navigation_target() {
     tokio::time::timeout(Duration::from_secs(15), async {
         let provider = AgentProvider::Codex;
-        let mut workspace = SetupWorkspace::open(&[provider], None).await;
+        let mut workspace = SetupWorkspace::open(&[provider]).await;
         fs::write(workspace.workspace.join("codex.fail-on-release"), b"").unwrap();
         let panel = workspace.start(provider, Some(AgentSetupAction::SignIn));
         workspace.wait_until_running(&panel).await;
@@ -834,8 +828,7 @@ async fn a_failed_native_version_probe_has_a_distinct_provider_settings_diagnost
     tokio::time::timeout(Duration::from_secs(15), async {
         let provider = AgentProvider::Codex;
         let mut workspace =
-            SetupWorkspace::launch_runtime(&[provider], Discovery::Configured { bridge: None })
-                .await;
+            SetupWorkspace::launch_runtime(&[provider], Discovery::Configured).await;
         let probe = workspace
             .workspace
             .parent()
@@ -866,7 +859,7 @@ async fn a_failed_native_version_probe_has_a_distinct_provider_settings_diagnost
 async fn closing_a_running_setup_terminal_restores_the_original_provider_action() {
     tokio::time::timeout(Duration::from_secs(15), async {
         let provider = AgentProvider::Codex;
-        let mut workspace = SetupWorkspace::open(&[provider], None).await;
+        let mut workspace = SetupWorkspace::open(&[provider]).await;
         let original = workspace.setup(provider).clone();
         let initial_action = setup_action(Some(true), Some(&original));
         assert_eq!(
@@ -901,7 +894,7 @@ async fn closing_a_running_setup_terminal_restores_the_original_provider_action(
 #[ignore = "gap: native-auto-hook-status-without-provider-config"]
 async fn hooks_that_are_on_report_an_unconfigured_workspace_when_codex_has_no_config() {
     let provider = AgentProvider::Codex;
-    let mut workspace = SetupWorkspace::open(&[provider], None).await;
+    let mut workspace = SetupWorkspace::open(&[provider]).await;
     workspace.wait_for_hook_policy().await;
     let screen = workspace.owner.screen();
     let installed = screen
@@ -993,10 +986,9 @@ async fn shared_native_agent_roster_keeps_codex_until_refresh_then_publishes_cla
 async fn a_review_takes_over_an_open_terminal_but_not_a_busy_one() {
     tokio::time::timeout(Duration::from_secs(60), async {
         let provider = AgentProvider::Codex;
-        let bridge = std::env::var_os("CATE_TEST_CLI").expect("inject the Cargo-built cate CLI");
-        let mut workspace = SetupWorkspace::open(&[provider], Some(bridge.into())).await;
+        let mut workspace = SetupWorkspace::open(&[provider]).await;
         let codex = workspace.workspace.parent().unwrap().join("bin/codex");
-        fs::write(codex, TYPED_CODEX).unwrap();
+        fs::write(codex, taking_codex()).unwrap();
         // The first agent makes the terminal; it runs there, so it is busy.
         let panel = workspace.start(provider, None);
         workspace.wait_until_running(&panel).await;
@@ -1062,9 +1054,9 @@ async fn a_review_takes_over_an_open_terminal_but_not_a_busy_one() {
                 workspace.launches(provider).len() == 2
             })
             .await;
-        let typed = workspace.workspace.join("codex.typed");
+        let taken = workspace.workspace.join("codex.taken");
         workspace
-            .until("the prompt", |_| typed_text(&typed) == "Review the edits\r")
+            .until("the prompt", |_| taken_text(&taken) == "Review the edits")
             .await;
         assert_ne!(session(&workspace).id, first.id, "the shell was replaced");
         let projection = workspace.client.session().core().projection().unwrap();
@@ -1081,10 +1073,9 @@ async fn a_review_takes_over_an_open_terminal_but_not_a_busy_one() {
 async fn a_review_starts_the_agent_with_its_prompt_in_a_named_terminal() {
     tokio::time::timeout(Duration::from_secs(30), async {
         let provider = AgentProvider::Codex;
-        let bridge = std::env::var_os("CATE_TEST_CLI").expect("inject the Cargo-built cate CLI");
-        let mut workspace = SetupWorkspace::open(&[provider], Some(bridge.into())).await;
+        let mut workspace = SetupWorkspace::open(&[provider]).await;
         let codex = workspace.workspace.parent().unwrap().join("bin/codex");
-        fs::write(codex, TYPED_CODEX).unwrap();
+        fs::write(codex, taking_codex()).unwrap();
         assert_eq!(
             workspace
                 .client
@@ -1123,16 +1114,15 @@ async fn a_review_starts_the_agent_with_its_prompt_in_a_named_terminal() {
         workspace.wait_until_running(&panel).await;
         workspace.wait_for_launch(provider).await;
         assert_eq!(workspace.launches(provider), [""]);
-        // Cate types it into the open session, then presses Enter.
-        prompt.push('\r');
-        let typed = workspace.workspace.join("codex.typed");
+        // Cate hands it to the open session.
+        let taken = workspace.workspace.join("codex.taken");
         let received = tokio::time::timeout(Duration::from_secs(15), async {
-            while typed_text(&typed) != prompt {
+            while taken_text(&taken) != prompt {
                 workspace.step().await;
             }
         })
         .await;
-        let length = typed_text(&typed).len();
+        let length = taken_text(&taken).len();
         assert!(
             received.is_ok(),
             "the agent received {length:?} of {} bytes",
@@ -1156,7 +1146,7 @@ async fn a_review_starts_the_agent_with_its_prompt_in_a_named_terminal() {
 async fn native_agent_launch_reports_progress_and_refuses_a_second_start_until_reply() {
     tokio::time::timeout(Duration::from_secs(15), async {
         let provider = AgentProvider::Codex;
-        let mut workspace = SetupWorkspace::open(&[provider], None).await;
+        let mut workspace = SetupWorkspace::open(&[provider]).await;
         let panel = workspace.start(provider, None);
         assert_eq!(workspace.owner.screen().starting, Some(provider));
         assert!(workspace.launches(provider).is_empty());

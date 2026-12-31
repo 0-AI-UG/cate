@@ -67,9 +67,9 @@ fn agents(root: &Path, now: jiff::Timestamp) -> serde_json::Value {
     write_program(&root.join("bin/codex"), "exit 1");
     json!({
         "claude-code": {"executable": root.join("bin/claude"),
-            "environment": {"CLAUDE_CONFIG_DIR": claude}, "hook_bridge": null},
+            "environment": {"CLAUDE_CONFIG_DIR": claude}},
         "codex": {"executable": root.join("bin/codex"),
-            "environment": {"CODEX_HOME": codex}, "hook_bridge": null},
+            "environment": {"CODEX_HOME": codex}},
     })
 }
 
