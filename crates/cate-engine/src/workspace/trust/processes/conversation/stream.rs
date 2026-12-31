@@ -17,6 +17,8 @@ pub(super) struct ReverseRecords<'a> {
 pub(super) struct Record<'a> {
     pub(super) line: &'a [u8],
     pub(super) skipped_bytes: bool,
+    /// Where the record starts in the file.
+    pub(super) offset: u64,
 }
 
 impl<'a> ReverseRecords<'a> {
@@ -56,9 +58,11 @@ impl<'a> ReverseRecords<'a> {
         let window = self.window.as_ref().unwrap_or(self.initial);
         let (start, line) = prior_record(&window.bytes, self.first, self.end);
         self.end = start;
+        let offset = self.before + (start - self.first) as u64;
         Ok(Some(Record {
             line,
             skipped_bytes,
+            offset,
         }))
     }
 }
