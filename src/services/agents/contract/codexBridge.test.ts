@@ -153,6 +153,7 @@ describe.skipIf(process.platform === 'win32')('the bridge', () => {
     const tell = (name: string, params: object, asks = false) => socket.send(JSON.stringify({ method: 'fake/tell', params: { method: name, params, asks } }))
     const thread = { id: 'th', path: '/rollout', cwd: dir, ephemeral: false, parentThreadId: null }
     await call(method, { fake: thread })
+    const item = (command: string, id = 'c1') => ({ item: { type: 'commandExecution', id, command, status: 'inProgress', aggregatedOutput: '' } })
     let turn: unknown
     return {
       got, tell, call,
@@ -161,7 +162,8 @@ describe.skipIf(process.platform === 'win32')('the bridge', () => {
         turn = said?.turn
         return said
       },
-      item: (command: string, id = 'c1') => ({ item: { type: 'commandExecution', id, command, status: 'inProgress', aggregatedOutput: '' } }),
+      item,
+      quick: (command: string) => socket.send(JSON.stringify({ method: 'fake/quick', params: item(command) })),
       ends: (status = 'completed', error?: object) => tell('turn/completed', { turn: { id: turn, status, items: [], error } }),
     }
   }
@@ -177,6 +179,14 @@ describe.skipIf(process.platform === 'win32')('the bridge', () => {
     codex.tell('item/completed', codex.item('/bin/zsh -lc ls'))
     codex.ends('failed', { message: 'no credit' })
     await hears('SessionStart', 'TurnStart', 'PreToolUse echo "it\'s"', 'PostToolUse ls', 'TurnEnd no credit')
+  })
+
+  it('says a turn in its order that is over as Cate joins it', async () => {
+    const codex = await start()
+    await hears('SessionStart')
+    codex.quick('ls')
+    await codex.prompt('go')
+    await hears('SessionStart', 'TurnStart', 'PreToolUse ls', 'PostToolUse ls', 'TurnEnd')
   })
 
   it('says a resumed session as it opens, before any prompt', async () => {

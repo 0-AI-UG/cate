@@ -49,7 +49,7 @@ function codexServer() {
   const { createHash } = require('node:crypto')
   const expected = args[args.indexOf('--ws-token-sha256') + 1]
   const clients = new Set()
-  let tui, thread, turn, saved = false, context = null, lastId = 0
+  let tui, thread, turn, quick, saved = false, context = null, lastId = 0
   const send = (client, message) => {
     const body = Buffer.from(JSON.stringify(message))
     const head = body.length < 126 ? Buffer.from([0x81, body.length]) : Buffer.from([0x81, 126, body.length >> 8, body.length & 255])
@@ -65,8 +65,20 @@ function codexServer() {
         if (params.fake) { tui = client; thread = params.fake; saved = true }
         // One without a prompt yet cannot be joined.
         if (!saved) send(client, { id, error: { message: 'no rollout found' } })
-        else reply({ thread: { ...thread, turns: turn ? [{ id: turn, status: 'inProgress', items: [] }] : [] } })
+        else {
+          // What follows the answer comes with it, in one piece.
+          client.cork()
+          reply({ thread: { ...thread, turns: turn ? [{ id: turn, status: 'inProgress', items: quick ? [quick] : [] }] : [] } })
+          if (turn && quick) {
+            tell('item/completed', { threadId: thread.id, turnId: turn, item: { ...quick, status: 'completed' } })
+            tell('turn/completed', { threadId: thread.id, turn: { id: turn, status: 'completed', items: [] } })
+            turn = quick = undefined
+          }
+          client.uncork()
+        }
         return
+      // The next turn is over as soon as Cate's client joins it.
+      case 'fake/quick': quick = params.item; return
       case 'thread/inject_items': context = params.items[0].content[0].text; reply({}); return
       case 'turn/start':
         if (client !== tui) { send(tui, { method: 'fake/take', params: { text: params.input[0].text, collaborationMode: params.collaborationMode } }); reply({}); return }
