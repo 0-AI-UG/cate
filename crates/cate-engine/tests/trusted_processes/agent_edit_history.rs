@@ -1326,7 +1326,10 @@ fn start_native_desktop_review_source() {
             .into_iter()
             .find(|session| session.id.panel.as_str() == "empty")
             .unwrap();
+        // The marker is for the review started after this source.
+        let _ = fs::remove_file(cwd.join("review-next"));
         launch_fixture_source(&mut peer, &cwd, &source.id).await;
+        fs::write(cwd.join("review-next"), b"").unwrap();
     });
 }
 

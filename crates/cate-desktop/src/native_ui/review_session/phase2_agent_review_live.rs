@@ -56,7 +56,8 @@ async fn start_live_review_source(fixture: &TestRun, paths: &WorkspacePaths) -> 
         .unwrap();
     assert!(
         started.status.success(),
-        "live Review fixture did not start: {}",
+        "live Review fixture did not start: {}{}",
+        String::from_utf8_lossy(&started.stdout),
         String::from_utf8_lossy(&started.stderr)
     );
 
