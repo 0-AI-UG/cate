@@ -19,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Changed
 
+- **You hear of an agent's reply at once**, also while a command or subagent it started still runs, and the notification says what runs. There is no second alert when that ends. The agent still shows as working meanwhile. It works the same for Claude Code, Codex, OpenCode and Pi.
 - **Every tool call in a phone chat has its own row**, with its image under it, instead of folding into one "14 steps" row. It shows commands, files read, written and edited, searches, the web and questions, not an agent's own housekeeping such as looking up tools.
 - **Cate talks to Claude Code, Codex, OpenCode and Pi directly** instead of guessing from their hooks. When a turn starts and ends and what an agent asks comes from the agent itself. Answers from a chat go to the very question they are for, also while someone types in the terminal, and Codex, OpenCode and Pi take prompts and interrupts without keystrokes.
 - **Codex needs no hook approval any more**, and works with Cate in every folder. In Cate's terminals `codex` runs on a server of its own that Cate follows. Cate no longer writes to a project's `.codex/hooks.json`, and takes its old entries out. `codex exec` and a Codex started by its full path run as without Cate, so their status is not shown.

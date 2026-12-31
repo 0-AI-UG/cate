@@ -139,13 +139,15 @@ export interface TerminalResumeStamp {
 
 
 /** The one "agent needs you" notification. `permission` carries what is
- *  blocked, or what is asked when `question` says it is a question. */
+ *  blocked, or what is asked when `question` says it is a question; without it
+ *  the agent has replied, and `running` is what it started that still does. */
 export function agentAttentionNotification(options: {
   panelId: string
   agentName: string | null
   permission?: string
   /** `askId`: a typed reply answers it. */
   question?: { askId?: string }
+  running?: readonly AgentBackgroundWork[]
 }): NotificationEvent {
   const name = options.agentName ?? 'Agent'
   if (options.permission && options.question) {
@@ -154,7 +156,16 @@ export function agentAttentionNotification(options: {
   }
   return options.permission
     ? { kind: 'agent.needsPermission', panelId: options.panelId, title: `${name} needs permission`, body: options.permission }
-    : { kind: 'agent.needsInput', panelId: options.panelId, title: `${name} needs input`, body: `${name} is waiting for your response.` }
+    : { kind: 'agent.needsInput', panelId: options.panelId, title: `${name} needs input`, body: repliedBody(name, options.running ?? []) }
+}
+
+function repliedBody(name: string, running: readonly AgentBackgroundWork[]): string {
+  if (!running.length) return `${name} is waiting for your response.`
+  const counts = (['command', 'agent'] as const).flatMap((kind) => {
+    const count = running.filter((work) => work.kind === kind).length
+    return count ? [`${count} ${kind}${count === 1 ? '' : 's'}`] : []
+  })
+  return `${name} has replied. ${counts.join(' and ')} ${running.length === 1 ? 'is' : 'are'} still running.`
 }
 
 /** Foreground process of a terminal, as its activity scan reports it. */

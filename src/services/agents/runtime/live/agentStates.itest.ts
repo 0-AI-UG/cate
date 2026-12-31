@@ -94,17 +94,21 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('an agent chat against
         const own = chat.openSubagent(row.subagents[0].id)
         await vi.waitFor(() => expect(own()).toMatchObject({ status: 'running', now: { kind: 'tool', since: expect.any(String) } }), { timeout: 5000 })
         expect(chat.phase()).toBe('running')
-        expect(chat.notifications).toEqual([])
+        // Pi runs the agents it starts inside its turn.
+        const told = agentId === 'pi' ? [] : [{ kind: 'agent.needsInput', body: expect.stringContaining('has replied. 1 agent is still running.') }]
+        await vi.waitFor(() => expect(chat.notifications).toMatchObject(told), { timeout: 10_000 })
         await rows({ finished: true })
         await vi.waitFor(() => expect(own()).toMatchObject({ status: 'finished', now: null }), { timeout: 10_000 })
         expect(own().items.flatMap((item) => item.kind === 'steps' ? item.steps : [])).toMatchObject([{ subject: 'sleep 8', state: 'done' }])
         await shows({ turn: null, now: null, canReceivePrompt: true })
-        await vi.waitFor(() => expect(chat.notifications).toMatchObject([{ kind: 'agent.needsInput' }]), { timeout: 10_000 })
+        // Pi's turn ends only now; a CLI that starts a turn of its own to say
+        // that the agent ended is told as replying again.
+        await vi.waitFor(() => expect(chat.notifications[0]).toMatchObject({ kind: 'agent.needsInput' }), { timeout: 10_000 })
         expect(chat.phase()).toBe('attention')
       }))
 
     // Off unless the person turns it on in OpenCode.
-    inTurn.skipIf(agentId !== 'opencode')('does not need attention while an agent it left in the background works', { timeout: 180_000 }, () => withAgent(agentId,
+    inTurn.skipIf(agentId !== 'opencode')('is told of the reply while an agent it left in the background works, and does not need attention', { timeout: 180_000 }, () => withAgent(agentId,
       (request) => {
         if (request.includes('SUBTASK') && !request.includes('CATE_STATE')) return request.includes('call_sub') ? { type: 'text', text: 'Looked.' } : { type: 'tool', ...SHELL[agentId], id: 'call_sub' }
         return request.includes('CATE_STATE') && !request.includes('call_cate_lifecycle') && request.includes('"task"')
@@ -112,11 +116,9 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('an agent chat against
       },
       async ({ chat, shows }) => {
         await shows({ turn: null, canReceivePrompt: true, now: { kind: 'background', text: expect.stringContaining('Agent working') } })
-        await pause(3000)
+        await vi.waitFor(() => expect(chat.notifications).toMatchObject([{ kind: 'agent.needsInput', body: expect.stringContaining('has replied. 1 agent is still running.') }]), { timeout: 10_000 })
         expect(chat.phase()).toBe('running')
-        expect(chat.notifications).toEqual([])
         await shows({ turn: null, now: null, canReceivePrompt: true })
-        await vi.waitFor(() => expect(chat.notifications).toMatchObject([{ kind: 'agent.needsInput' }]), { timeout: 10_000 })
         expect(chat.phase()).toBe('attention')
       }, { cliEnv: { OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS: 'true' } }))
 

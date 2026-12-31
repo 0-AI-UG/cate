@@ -30,7 +30,6 @@ import {
   type AgentHooksIssue,
   type AgentHookSpec,
   type AgentId,
-  type AgentPhase,
   type AgentSendResult,
   type AgentSession,
   type AgentSessionLocator,
@@ -210,36 +209,29 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
     if (!panelId) return
     resets.observe(terminalId, sessionOf(panelId, terminalId))
     for (const listener of changeListeners) listener(panelId)
-    if (turnOver.has(terminalId) && !pendingAttention.has(terminalId) && phaseOf(panelId) === 'attention') announce(terminalId)
   }
 
   /** Attention notifications wait as long as clients wait to show a wait
    *  (settle.ts): one whose wait a turn ends within that time never goes. */
   const pendingAttention = new Map<string, ReturnType<typeof setTimeout>>()
-  /** Terminals whose agent's turn ended and nobody was told yet: what it
-   *  started still runs, or the wait has not lasted. */
-  const turnOver = new Set<string>()
-  const phaseOf = (panelId: string): AgentPhase | null => agentPhase(state(panelId) ?? undefined)
-  /** Tells the person what the agent asks (`permission`), or that its turn is
-   *  over, once that has lasted. */
+  /** Tells the person what the agent asks (`permission`), or that it has
+   *  replied, once that has lasted. What it started and still runs does not
+   *  hold that back: it takes prompts meanwhile. */
   const announce = (terminalId: string, permission?: string): void => {
     clearTimeout(pendingAttention.get(terminalId))
     const timer = setTimeout(async () => {
-      // A turn's end is told only when nothing the agent started still runs.
+      // The reply's notification says what still runs.
       if (permission === undefined) await lookAtWorkers(terminalId)
       if (disposed || pendingAttention.get(terminalId) !== timer) return
       pendingAttention.delete(terminalId)
       const panelId = panelOf(terminalId)
       if (!panelId) return
-      const phase = phaseOf(panelId)
+      const current = state(panelId)
+      const phase = agentPhase(current ?? undefined)
       if (permission !== undefined) {
         // Answered meanwhile.
         if (phase !== 'blocked' && status.standing(terminalId) !== permission) return
-      } else {
-        // `changed` announces it when that is over.
-        if (status.status(terminalId) !== 'waitingForInput' || phase === 'running' || phase === 'blocked') return
-        turnOver.delete(terminalId)
-      }
+      } else if (status.status(terminalId) !== 'waitingForInput' || phase === 'blocked') return
       const agentId = status.agentId(terminalId)
       const asked = permission ?? status.offer(terminalId) ?? status.standing(terminalId) ?? undefined
       notifications.publish(agentAttentionNotification({
@@ -247,6 +239,7 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
         agentName: agentId ? AGENT_DEFS[agentId].displayName : null,
         permission: asked,
         question: asked === undefined ? undefined : status.question(terminalId, asked) ?? undefined,
+        running: current?.background,
       }))
     }, AGENT_WAIT_SETTLE_MS)
     pendingAttention.set(terminalId, timer)
@@ -287,13 +280,9 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
 
   const status: AgentStatusMachine = createAgentStatusMachine((change) => {
     const { terminalId, attention } = change
-    if (change.status !== 'waitingForInput') {
-      turnOver.delete(terminalId)
-      dropWorkers(terminalId)
-    }
+    if (change.status !== 'waitingForInput') dropWorkers(terminalId)
     clearTimeout(pendingAttention.get(terminalId))
     pendingAttention.delete(terminalId)
-    if (attention && attention.permission === undefined) turnOver.add(terminalId)
     if (attention && panelOf(terminalId)) announce(terminalId, attention.permission)
     // First, so the end of a turn never shows without what still works.
     void lookAtWorkers(terminalId)
@@ -335,7 +324,6 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
     resets.drop(terminalId)
     clearTimeout(pendingAttention.get(terminalId))
     pendingAttention.delete(terminalId)
-    turnOver.delete(terminalId)
     dropWorkers(terminalId)
     const info = terminals.get(terminalId)
     presence.drop(terminalId)
