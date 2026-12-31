@@ -348,16 +348,16 @@ pub static TERMINAL_DEFINITION: PanelDefinition = PanelDefinition {
     label: "Terminal",
     default_title: "Terminal",
     default_size: PanelSize {
-        width: 540.0,
-        height: 500.0,
+        width: 640.0,
+        height: 400.0,
     },
     minimum_size: PanelSize {
         width: 320.0,
         height: 200.0,
     },
     drop_size: PanelSize {
-        width: 540.0,
-        height: 500.0,
+        width: 520.0,
+        height: 340.0,
     },
     can_live_on_canvas: true,
     placeholder: false,
@@ -503,16 +503,16 @@ pub static REVIEW_DEFINITION: PanelDefinition = PanelDefinition {
     label: "Review",
     default_title: "Review",
     default_size: PanelSize {
-        width: 680.0,
-        height: 520.0,
+        width: 640.0,
+        height: 500.0,
     },
     minimum_size: PanelSize {
         width: 320.0,
         height: 220.0,
     },
     drop_size: PanelSize {
-        width: 680.0,
-        height: 520.0,
+        width: 540.0,
+        height: 420.0,
     },
     can_live_on_canvas: true,
     placeholder: false,
@@ -778,5 +778,23 @@ mod node_minimum_tests {
             children: vec![stack("a"), stack("b")],
         };
         assert_eq!(size(&split), (643.0, 244.0));
+    }
+}
+
+#[cfg(test)]
+mod default_sizes {
+    use super::*;
+
+    /// The sizes the Electron app gives a new and a dropped panel.
+    #[test]
+    fn a_terminal_and_a_review_open_at_their_sizes() {
+        for (definition, default, drop) in [
+            (&TERMINAL_DEFINITION, (640.0, 400.0), (520.0, 340.0)),
+            (&REVIEW_DEFINITION, (640.0, 500.0), (540.0, 420.0)),
+        ] {
+            let size = |size: PanelSize| (size.width, size.height);
+            assert_eq!(size(definition.default_size), default);
+            assert_eq!(size(definition.drop_size), drop);
+        }
     }
 }

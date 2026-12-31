@@ -141,6 +141,10 @@ fn dragging_a_panel_out_of_a_popup_closes_it_and_selecting_text_does_not() {
     app.click("AXMenuItem", NEW);
     let field = app.wait_element("AXTextField", NAME);
     app.text("some words");
+    // The typed name adds a row, which lifts the field.
+    app.wait_element("AXMenuItem", "Create some-words");
+    app.standing_still("AXTextField", NAME);
+    let field = app.wait_element("AXTextField", NAME);
     app.mouse(MousePhase::Down, LEFT, field.center(), 1);
     app.mouse(MousePhase::Drag, LEFT, (field.x + 4.0, field.center().1), 1);
     app.mouse(MousePhase::Drag, LEFT, AWAY, 1);
@@ -231,13 +235,18 @@ fn a_new_panel_lands_where_its_ghost_shows_and_nowhere_else() {
 
     app.drag_from("Add Files Panel", (603.0, 304.0));
     let shown = ghost(&mut app);
+    let [left, top, ..] = app.scene();
     app.release((603.0, 304.0));
-    let tab = app.wait_element("AXRadioButton", "Untitled");
-    // The tab stands in the node's upper left corner.
-    let (right, down) = (tab.x - shown.x, tab.y - shown.y);
+    app.wait_element("AXRadioButton", "Untitled");
+    // The camera then centres on it, so where it is on the canvas is read.
+    let landed = app.wait_for("the node", |app| {
+        let canvas = app.document().canvases.into_values().next()?;
+        canvas.nodes.into_values().next().map(|node| node.rect)
+    });
+    let (right, down) = (landed.x - (shown.x - left), landed.y - (shown.y - top));
     assert!(
-        (0.0..5.0).contains(&right) && (0.0..5.0).contains(&down),
-        "{tab:?} {shown:?}"
+        right.abs() < 1.0 && down.abs() < 1.0,
+        "{landed:?} {shown:?} {left} {top}"
     );
 }
 

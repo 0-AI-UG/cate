@@ -2,6 +2,8 @@ use super::{WorkspaceCanvas, panel_of_kind, surface_picker::panel_opening};
 use crate::native_ui::{
     app_menu::OpenDetachedBrowserSettings,
     bind_button_action, browser_tabs,
+    browser_tabs::bar_button,
+    design::ui_px,
     design::{
         self, ActiveCateTheme, Glyph, MenuButton, MenuRow, RowIcon, Tipped, area_in_window, button,
         dialog_has_keyboard, icon, menu_open, metrics,
@@ -64,7 +66,7 @@ use gpui_kit::{
     canvas,
     component::{
         ActiveTheme, Icon, Sizable,
-        button::{Button, ButtonVariants},
+        button::{Button, ButtonCustomVariant, ButtonVariants},
         input::{Input, InputEvent, InputState},
         spinner::Spinner,
     },
@@ -654,7 +656,7 @@ fn browser_zoom_row(
                 .flex()
                 .items_center()
                 .rounded_md()
-                .border_1()
+                .border(crate::native_ui::design::HAIRLINE)
                 .border_color(border)
                 .child(
                     control("browser-zoom-out", "Zoom out", steps(false), PageZoom::Out).child("−"),
@@ -663,7 +665,7 @@ fn browser_zoom_row(
                     control("browser-zoom-reset", "Reset zoom", true, PageZoom::Reset)
                         .aria_value(percent.clone())
                         .min_w(px(48.0))
-                        .border_x_1()
+                        .border_x(crate::native_ui::design::HAIRLINE)
                         .border_color(border)
                         .child(percent),
                 )
@@ -1678,8 +1680,42 @@ impl WorkspaceCanvas {
             };
             // The offer says whose password it is.
             let label = format!("{name}  {}", login.origin);
+            let palette = &cx.cate().app;
+            let row = div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .items_start()
+                .child(
+                    div()
+                        .max_w(ui_px(288.0))
+                        .truncate()
+                        .text_size(ui_px(14.0))
+                        .text_color(palette.text_primary)
+                        .child(name.to_owned()),
+                )
+                .child(
+                    div()
+                        .max_w(ui_px(288.0))
+                        .truncate()
+                        .text_size(ui_px(11.0))
+                        .text_color(palette.text_muted)
+                        .child(login.origin.clone()),
+                );
             bind_button_action(
-                button(("browser-saved-login", index), label),
+                Button::new(("browser-saved-login", index))
+                    .custom(
+                        ButtonCustomVariant::new(cx)
+                            .foreground(palette.text_primary)
+                            .hover(palette.hover)
+                            .active(palette.hover_strong),
+                    )
+                    .w_full()
+                    .h(ui_px(44.0))
+                    .px_3()
+                    .rounded(px(0.0))
+                    .accessibility_label(label)
+                    .child(row),
                 cx,
                 move |view, window, cx| {
                     cx.stop_propagation();
@@ -1713,12 +1749,26 @@ impl WorkspaceCanvas {
             .absolute()
             .left(bounds.origin.x + px(x as f32))
             .top(bounds.origin.y + px(y as f32))
+            .min_w(ui_px(224.0))
             .flex()
             .flex_col()
-            .gap_1()
-            .rounded_md()
-            .bg(cx.cate().app.surface[2])
+            .overflow_hidden()
+            .rounded(ui_px(8.0))
+            .border(crate::native_ui::design::HAIRLINE)
+            .border_color(crate::native_ui::design::dialog_border())
+            .shadow(browser_data::popover_shadow())
+            .bg(cx.cate().app.surface[1])
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                div()
+                    .px_3()
+                    .py_2()
+                    .border_b(crate::native_ui::design::HAIRLINE)
+                    .border_color(cx.cate().app.border_subtle)
+                    .text_size(ui_px(12.0))
+                    .text_color(cx.cate().app.text_muted)
+                    .child("Saved passwords"),
+            )
             .children(candidates)
             .into_any_element()
     }
@@ -1876,6 +1926,11 @@ impl WorkspaceCanvas {
                 panel,
                 &state,
                 browser_tabs::BrowserTabsOptions {
+                    compact: node.is_some(),
+                    address_focused: address.is_some_and(|edit| {
+                        window.is_window_active()
+                            && edit.input.read(cx).focus_handle(cx).is_focused(window)
+                    }),
                     selected: self.browser_selection.get(panel).copied(),
                     favicons: self
                         .presence_attachment
@@ -1916,9 +1971,9 @@ impl WorkspaceCanvas {
                             .in_window(panel, window)
                             .is_some_and(|surface| surface.visual.borrow().loading()),
                     actions: self
-                        .browser_toolbar_actions(panel, &state, window, cx)
+                        .browser_toolbar_actions(panel, &state, node.is_some(), window, cx)
                         .into_iter()
-                        .chain([self.browser_menu(panel, &state, window, cx)])
+                        .chain([self.browser_menu(panel, &state, node.is_some(), window, cx)])
                         .collect(),
                     page: match address.map(|edit| edit.url.as_str()) {
                         Some(BROWSER_HISTORY_URL) => {
@@ -1946,6 +2001,7 @@ impl WorkspaceCanvas {
         &self,
         panel: &PanelId,
         state: &BrowserPanelState,
+        compact: bool,
         window: &Window,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -1959,10 +2015,8 @@ impl WorkspaceCanvas {
         let detached_workspace =
             shows::<super::detached::DetachedWindow>(window, cx).then(|| self.folder.clone());
         let name = format!("browser-menu-{}", panel.as_str());
-        let button = Button::new(name.clone())
-            .ghost()
-            .small()
-            .icon(Icon::default().path("icons/ellipsis-vertical.svg"))
+        let button = bar_button(Button::new(name.clone()), compact, cx)
+            .icon(Icon::default().path(Glyph::Ellipsis.path()))
             .tip("Browser menu")
             .accessibility_label("Browser menu");
         // Edits the tabs while they are still as the menu showed them.

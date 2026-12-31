@@ -30,7 +30,12 @@ fn tab_bars_and_minimap_follow_the_interface_size() {
 
         app.click("AXButton", "Show minimap");
         let map = app.wait_element("AXGroup", "Minimap");
-        assert_eq!((map.width, map.height), (168.0 * scale, 84.0 * scale));
+        // The card grows into the map; then within a pixel, as its line is
+        // half a point wide.
+        let map = app.wait_for("the map at its full size", |app| {
+            let map = app.find("AXGroup", "Minimap")?;
+            ((map.width - 167.0 * scale).abs() <= 0.5 && map.height == 84.0 * scale).then_some(map)
+        });
         assert!(map.x + map.width <= 1100.0 && map.y + map.height <= 720.0);
         // The map draws from its top left corner, so its middle lies right of
         // the middle of the canvas; further right the terminal leaves the view.

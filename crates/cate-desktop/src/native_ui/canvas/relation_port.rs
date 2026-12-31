@@ -276,7 +276,7 @@ impl WorkspaceCanvas {
             .flex_none()
             .size(dot)
             .rounded_full()
-            .border_1()
+            .border(crate::native_ui::design::HAIRLINE)
             .border_color(border)
             .bg(idle)
             .when(marked, |dot| {

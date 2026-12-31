@@ -23,10 +23,7 @@ use cate_model::{Document, Operation, PanelId, PanelKind, WorktreeId, WorktreeSt
 use cate_protocol::repository_rpc::{Checkouts, MoveEditorRequest};
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, Bounds, Context, Div, Hsla, MouseButton, PromptLevel, Role,
-    Stateful, Window, canvas,
-    component::{Icon, Sizable},
-    div,
-    prelude::*,
+    Stateful, Window, canvas, component::Icon, div, prelude::*,
 };
 use std::{cell::Cell, rc::Rc};
 
@@ -118,6 +115,7 @@ impl WorkspaceCanvas {
     pub(super) fn worktree_tab_switch(
         &self,
         panel: &PanelId,
+        compact: bool,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let current = current_checkout(&self.document, self.workspace_root(), panel)?;
@@ -133,6 +131,7 @@ impl WorkspaceCanvas {
             Some(row.label.clone()),
             color,
             move |view, cx| view.worktree_tab_switch_rows(&target, &checkout, cx),
+            compact,
             cx,
         );
         let button = button.on_hover(cx.listener(move |view, hovered: &bool, _, cx| {
@@ -143,6 +142,7 @@ impl WorkspaceCanvas {
 
     /// The button that opens the checkouts to switch to, with the `name` of
     /// the current one.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn worktree_switch(
         &self,
         id: String,
@@ -150,8 +150,15 @@ impl WorkspaceCanvas {
         name: Option<String>,
         color: Hsla,
         rows: impl Fn(&Self, &Context<Self>) -> Vec<Vec<MenuRow>> + 'static,
+        compact: bool,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
+        // In a node's compact bar the switch is smaller than in the window dock.
+        let (height, widest, size) = if compact {
+            (16.0, 96.0, 10.0)
+        } else {
+            (18.0, 120.0, 11.0)
+        };
         let hover = cx.cate().app.hover;
         let open = active_row(&menu, cx).is_some();
         let place = Rc::new(Cell::new(Bounds::default()));
@@ -165,20 +172,20 @@ impl WorkspaceCanvas {
             .relative()
             .flex()
             .min_w_0()
-            .max_w(ui_px(120.0))
+            .max_w(ui_px(widest))
             .items_center()
             .gap_1()
             .px_1()
-            .h(ui_px(18.0))
+            .h(ui_px(height))
             .rounded_md()
-            .text_xs()
+            .text_size(ui_px(size))
             .text_color(color)
             .hover(move |button| button.bg(hover))
             .when(open, move |button| button.bg(hover))
             .child(
                 Icon::default()
                     .path(Glyph::GitFork.path())
-                    .xsmall()
+                    .size(ui_px(size))
                     .text_color(color),
             )
             .children(name.map(|name| div().min_w_0().truncate().child(name)))

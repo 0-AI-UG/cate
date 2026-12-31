@@ -6,7 +6,7 @@ use crate::native_ui::{
 };
 use gpui_kit::{
     AnyElement, Context, Entity, IntoElement, MouseButton, Role, Task,
-    component::input::InputState, div, prelude::*, px,
+    component::input::InputState, div, prelude::*,
 };
 use std::{rc::Rc, time::Duration};
 use tokio::sync::oneshot;
@@ -132,33 +132,44 @@ impl WorkspaceCanvas {
                 .right_1()
                 .p_1()
                 .occlude()
-                .rounded(px(metrics::RADIUS))
-                .border_1()
+                .rounded(ui_px(8.0))
+                .border(crate::native_ui::design::HAIRLINE)
                 .border_color(palette.border_subtle)
+                .shadow(super::browser_data::popover_shadow())
                 .bg(palette.surface[2])
                 .children(rows.iter().enumerate().map(|(index, row)| {
                     let rows = Rc::clone(rows);
-                    let label = if row.title.is_empty() || row.title == row.url {
-                        row.url.clone()
-                    } else {
-                        format!("{} · {}", row.title, row.url)
-                    };
+                    let shown = row
+                        .url
+                        .trim_start_matches("https://")
+                        .trim_start_matches("http://")
+                        .trim_start_matches("www.")
+                        .trim_end_matches('/')
+                        .to_owned();
+                    let title =
+                        (!row.title.is_empty() && row.title != row.url && row.title != shown)
+                            .then(|| row.title.clone());
                     let input = input.clone();
+                    let (primary, muted, picked) = (
+                        palette.text_primary,
+                        palette.text_muted,
+                        palette.text_primary.opacity(0.07),
+                    );
                     div()
                         .id(("browser-address-suggestion", index))
                         .role(Role::Button)
                         .aria_label(format!("Open {}", row.url))
                         .px_2()
-                        .h(px(23.0))
+                        .h(ui_px(32.0))
                         .min_w_0()
                         .flex()
                         .items_center()
                         .gap_2()
-                        .rounded_sm()
-                        .text_size(px(metrics::TEXT_XS))
+                        .rounded(ui_px(8.0))
+                        .text_size(ui_px(13.0))
                         .cursor_pointer()
                         .when(edit.suggestions.selected == Some(index), |row| {
-                            row.bg(hover)
+                            row.bg(picked)
                         })
                         .hover(move |row| row.bg(hover))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -178,7 +189,21 @@ impl WorkspaceCanvas {
                                 .opacity(0.6)
                                 .child(site_icon(favicons.site(&row.url), cx)),
                         )
-                        .child(div().min_w_0().truncate().child(label))
+                        .children(title.clone().map(|title| {
+                            div()
+                                .flex_none()
+                                .max_w(gpui_kit::relative(0.5))
+                                .truncate()
+                                .text_color(primary)
+                                .child(title)
+                        }))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_color(if title.is_some() { muted } else { primary })
+                                .child(shown),
+                        )
                 }))
                 .into_any_element(),
         )

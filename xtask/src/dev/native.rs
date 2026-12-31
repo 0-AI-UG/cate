@@ -6,6 +6,7 @@ use crate::{
     run,
 };
 use cate_foundation::{SigningKey, prepare_private_directory};
+use std::os::unix::ffi::OsStringExt as _;
 use std::{
     fs::{self, OpenOptions},
     os::unix::fs::{OpenOptionsExt, PermissionsExt},
@@ -204,6 +205,24 @@ pub(crate) fn prepare(directory: &Path) -> Result {
     Ok(())
 }
 
+/// The project a persistent profile had open last, to open it again; `None`
+/// for a fresh run, or when that folder is gone.
+fn last_project(directory: &Path) -> Option<PathBuf> {
+    if directory.file_name()? != super::PROFILE_RUN {
+        return None;
+    }
+    let history = fs::read(directory.join("device/local-workspace-history.json")).ok()?;
+    let history: serde_json::Value = serde_json::from_slice(&history).ok()?;
+    // A path is kept as its bytes.
+    let path = history["history"]["recent"][0]
+        .as_array()?
+        .iter()
+        .map(|byte| byte.as_u64().and_then(|byte| u8::try_from(byte).ok()))
+        .collect::<Option<Vec<u8>>>()?;
+    let path = PathBuf::from(std::ffi::OsString::from_vec(path));
+    path.is_dir().then_some(path)
+}
+
 pub(crate) fn launch(
     directory: &Path,
     workspace: &WorkspacePaths,
@@ -217,9 +236,12 @@ pub(crate) fn launch(
         .open(directory.join("desktop.stderr.log"))?;
     let mut command = tokio::process::Command::new(&desktop.executable);
     command.env_clear();
+    let reopened = last_project(directory);
+    let project = reopened.as_deref().unwrap_or(workspace.workspace());
     // The desktop honours this only for a workspace inside its data root:
     // this run's disposable project.
-    if trust {
+    // Another project keeps the trust the person gave it in the app.
+    if trust && project == workspace.workspace() {
         command.env("CATE_DESKTOP_DEV_TRUST", "1");
     }
     // The cleared environment would drop the view a screenshot run asked for.
@@ -235,7 +257,7 @@ pub(crate) fn launch(
         )
         .env("CATE_DESKTOP_DEV_CONTROL", "1")
         .arg("--workspace")
-        .arg(workspace.workspace())
+        .arg(project)
         .current_dir(directory)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

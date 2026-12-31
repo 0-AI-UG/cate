@@ -201,6 +201,12 @@ impl WorkspaceCanvas {
                 panel,
                 screen,
                 &review::ReviewView {
+                    compact: self.document.placements().is_ok_and(|placements| {
+                        matches!(
+                            placements.get(panel),
+                            Some(cate_model::Placement::Canvas { .. })
+                        )
+                    }),
                     display,
                     agents: self
                         .agents

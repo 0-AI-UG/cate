@@ -7,6 +7,7 @@
 //! hand-tool pan, CanvasToolbar's SpawnButton and the minimap handle.
 
 use super::{WorkspaceCanvas, camera::center_of, node_dock::NODE_RADIUS, worktree_menu::RowKey};
+use crate::native_ui::design::ui_scale;
 use crate::native_ui::design::{
     ActiveCateTheme,
     metrics::{TEXT_MD, TEXT_XS},
@@ -307,9 +308,12 @@ impl WorkspaceCanvas {
         let canvas_at = self
             .viewport(window)
             .and_then(|viewport| viewport.screen_to_canvas(at));
-        // A new thing lands on the canvas, not on the toolbar over it.
+        // A new thing lands on the canvas, not on the toolbar or the window's
+        // tab bar over it.
         let on_toolbar = self.dock_state.flyouts.on_toolbar(event.position);
-        let lands = !on_toolbar && self.in_scene(event.position);
+        let lands = !on_toolbar
+            && self.in_scene(event.position)
+            && at.y >= super::node_dock::WINDOW_TAB_BAR * f64::from(ui_scale(cx));
         let snap = self.snap_to_grid && !event.modifiers.alt;
         match &mut self.dock_state.background {
             Some(BackgroundDrag::Pan {
@@ -542,7 +546,7 @@ impl WorkspaceCanvas {
                     .h(px(self.dock_state.bars.node_tabs as f32))
                     .px(ui_px(10.0))
                     .text_size(ui_px(TEXT_XS))
-                    .border_b_1()
+                    .border_b(crate::native_ui::design::HAIRLINE)
                     .border_color(cx.cate().app.border_subtle)
             })
             .child(title);
@@ -559,7 +563,7 @@ impl WorkspaceCanvas {
             .flex_col()
             .overflow_hidden()
             .rounded(px(NODE_RADIUS))
-            .border_1()
+            .border(crate::native_ui::design::HAIRLINE)
             .border_color(theme.drag_border)
             .bg(theme.drop_target)
             .shadow_lg()
@@ -628,7 +632,7 @@ impl WorkspaceCanvas {
                     .top(px(rect.y as f32))
                     .w(px(rect.width as f32))
                     .h(px(rect.height as f32))
-                    .border_1()
+                    .border(crate::native_ui::design::HAIRLINE)
                     .border_color(theme.drag_border)
                     .bg(theme.drop_target)
                     .into_any_element()]),

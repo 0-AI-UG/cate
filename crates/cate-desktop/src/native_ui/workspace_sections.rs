@@ -426,12 +426,13 @@ impl WorkspacesView {
             .min_w_0()
             .flex()
             .items_center()
-            .gap_1()
+            .gap(ui_px(6.0))
             .text_size(ui_px(TEXT_XS))
+            .line_height(ui_px(16.0))
             .text_color(theme.text_muted)
             .cursor_pointer()
             .when(group.computer.is_none(), |header| {
-                header.px_1().pt_3().pb_1()
+                header.px_1().pt_4().pb_1()
             })
             .hover(|header| header.text_color(theme.text_primary))
             .on_click(cx.listener(move |view, _, _, cx| {

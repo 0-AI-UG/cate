@@ -1,6 +1,7 @@
 use crate::{Result, building, cargo, root};
 use cate_foundation::{
     FileLockMode, JsonStore, PrivateFileLock, fill_random, local_runtime_command,
+    machine_runtime_command,
     paths::{DataPaths, WorkspacePaths},
     prepare_private_directory,
 };
@@ -219,6 +220,17 @@ async fn supervise(
             .arg(native::runtime_bonjour(&directory, desktop)?);
     }
     command.stdout(Stdio::piped()).stderr(log);
+    // Settings, sharing and usage are this computer's: the app reaches them
+    // through the computer's own daemon, beside the project's engine.
+    let machine = desktop
+        .as_ref()
+        .map(|_| -> Result<_> {
+            let mut machine = machine_runtime_command(&directory, &engine)?;
+            machine.env_clear().current_dir(&directory);
+            dev_shell(&directory, &mut machine)?;
+            Ok(machine)
+        })
+        .transpose()?;
 
     let mut record = Run {
         format: 1,
@@ -247,6 +259,10 @@ async fn supervise(
     };
     record.engine_pid = child.id();
     let mut output = child.stdout.take().expect("piped engine readiness");
+    // Killed with the supervisor, however the run ends.
+    let _machine = machine
+        .map(|machine| Command::from(machine).kill_on_drop(true).spawn())
+        .transpose()?;
     let mut desktop_child: Option<Child> = None;
     let mut desktop_pipe: Option<ChildStdin> = None;
     let work = async {
@@ -423,19 +439,34 @@ async fn supervise(
 /// launcher does for an installed runtime, but with a private empty home
 /// inside the run so no account configuration is read or changed. The empty
 /// `.zshrc` keeps zsh from opening its new-user setup.
+///
+/// `CATE_DEV_REAL_HOME=1` gives the terminals this account's home instead, to
+/// work in the run with the tools and logins installed there.
 fn dev_shell(directory: &Path, command: &mut std::process::Command) -> Result {
     let program = ["/bin/zsh", "/bin/bash", "/bin/sh"]
         .into_iter()
         .map(Path::new)
         .find(|path| path.is_file())
         .ok_or("no system shell for the development run")?;
-    let home = directory.join("home");
-    prepare_private_directory(&home)?;
-    OpenOptions::new()
-        .create(true)
-        .append(true)
-        .mode(0o600)
-        .open(home.join(".zshrc"))?;
+    let real = std::env::var_os("CATE_DEV_REAL_HOME").is_some_and(|value| value == "1");
+    let home = if real {
+        // The login shell reads these, and agents find their logins by them.
+        for name in ["USER", "LOGNAME"] {
+            if let Some(value) = std::env::var_os(name) {
+                command.env(name, value);
+            }
+        }
+        std::env::home_dir().ok_or("this account has no home directory")?
+    } else {
+        let home = directory.join("home");
+        prepare_private_directory(&home)?;
+        OpenOptions::new()
+            .create(true)
+            .append(true)
+            .mode(0o600)
+            .open(home.join(".zshrc"))?;
+        home
+    };
     command
         .arg("--shell")
         .arg(program)

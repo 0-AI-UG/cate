@@ -18,8 +18,8 @@ use cate_desktop::{DesktopWorkspace, OpenWorkspace};
 use cate_model::PanelId;
 pub(super) use cate_model::matches_search;
 use gpui_kit::{
-    AnyElement, App, ElementId, Entity, IntoElement, MouseButton, Pixels, Point, SharedString,
-    Window,
+    Animation, AnimationExt, AnyElement, App, ElementId, Entity, IntoElement, MouseButton, Pixels,
+    Point, SharedString, Window,
     component::{Sizable, input::InputState},
     div, img,
     prelude::*,
@@ -363,7 +363,7 @@ pub(super) fn render(
             let (workspace, panel) = (workspace.clone(), panel.clone());
             div()
                 .absolute()
-                .top(ui_px(8.0))
+                .top(ui_px(10.0))
                 .right(ui_px(6.0))
                 .opacity(0.0)
                 .group_hover(group.clone(), |dismiss| dismiss.opacity(0.8))
@@ -398,13 +398,14 @@ pub(super) fn render(
                 .child(thread.title.clone())
                 .into_any_element(),
         };
+        let entrance = SharedString::from(format!("{group}-entrance"));
         div()
             .id(ElementId::Name(group.clone()))
             .group(group)
             .relative()
             .role(gpui_kit::Role::Button)
             .aria_label(SharedString::from(format!("{}, {name}", thread.title)))
-            .my_1()
+            .my(ui_px(6.0))
             .p(ui_px(10.0))
             .rounded(ui_px(8.0))
             .bg(theme.surface[if focused { 3 } else { 2 }])
@@ -455,6 +456,12 @@ pub(super) fn render(
                     .text_color(theme.text_muted)
                     .child(name),
             )
+            // Legacy `sidebar-view-in`: it fades in and rises into place.
+            .with_animation(
+                entrance,
+                Animation::new(Duration::from_millis(200)),
+                |card, passed| card.opacity(passed).top(ui_px(4.0 * (1.0 - passed))),
+            )
     };
     let listed: Vec<_> = open
         .iter()
@@ -493,13 +500,12 @@ pub(super) fn render(
                     .pb(ui_px(6.0))
                     .flex()
                     .items_center()
-                    .gap_2()
+                    .gap_1()
                     .cursor_pointer()
                     .text_size(ui_px(metrics::TEXT_XS))
                     .text_color(theme.text_secondary)
+                    .hover(|header| header.text_color(theme.text_primary))
                     .on_click(move |_, window, cx| act(ThreadAction::ToggleAttention, window, cx))
-                    .child(div().flex_1().child("Needs attention"))
-                    .child(count.to_string())
                     .child(
                         design::icon(if collapsed {
                             Glyph::ChevronRight
@@ -507,7 +513,9 @@ pub(super) fn render(
                             Glyph::ChevronDown
                         })
                         .size(ui_px(12.0)),
-                    ),
+                    )
+                    .child(div().flex_1().child("Needs attention"))
+                    .child(count.to_string()),
             )
             .when(!collapsed, |section| {
                 section.children(listed.into_iter().map(card))

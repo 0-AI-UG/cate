@@ -9,7 +9,7 @@ use super::{
 };
 use crate::native_ui::{
     WORKSPACE_HEADER,
-    design::{Tip, Tipped},
+    design::{self, Glyph, Tip, ui_px},
 };
 use cate_model::{
     CanvasId, Dock, DockId, Document, NodeId, PanelId, PanelKind, Rect, WindowId,
@@ -17,7 +17,8 @@ use cate_model::{
 };
 use gpui_kit::{
     AnyElement, AnyWindowHandle, App, Bounds, Context, DisplayId, IntoElement, Pixels, Render,
-    Subscription, Task, Window, WindowHandle, canvas, component::ActiveTheme, div, prelude::*,
+    SharedString, Subscription, Task, Window, WindowHandle, canvas, component::ActiveTheme, div,
+    prelude::*,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -104,6 +105,11 @@ pub(super) struct DockState {
     pub relation_bend: Option<super::relations::RelationBend>,
     /// A dragged new-panel button does not also click.
     pub suppress_spawn_click: bool,
+    /// The panel being created came from a key or a menu: it goes beside the
+    /// focused one without asking (legacy `placeNewPanel`).
+    pub place_beside: bool,
+    /// The split divider under the pointer, which lights up.
+    pub hovered_divider: Option<SharedString>,
     pub minimap_corner: super::tools::MinimapCorner,
     /// A drag of the minimap toggle moved the card instead of toggling it.
     pub corner_dragged: bool,
@@ -130,6 +136,8 @@ pub(super) struct DockState {
     pub surface_focus: Option<PanelId>,
     /// Canvases whose minimap is open.
     pub minimap: BTreeSet<CanvasId>,
+    /// When a minimap was last opened or shut, while its card resizes.
+    pub minimap_moved: Option<std::time::Instant>,
     pub minimap_bounds: Rc<Cell<Bounds<Pixels>>>,
     /// Where this client's camera was heading on each canvas.
     pub cameras: BTreeMap<CanvasId, super::camera::Place>,
@@ -248,7 +256,8 @@ impl WorkspaceCanvas {
             return (width, height);
         }
         let (width, height) = self.root_size(window);
-        let chrome = if self.main_dock().is_some() {
+        // A canvas runs under its floating tab bar.
+        let chrome = if self.main_dock().is_some() && !self.dock_state.canvas_visible {
             self.dock_state.bars.window_tabs
         } else {
             0.0
@@ -389,30 +398,29 @@ impl WorkspaceCanvas {
         }
         let stack = stack.clone();
         vec![
-            div()
-                .id(format!("dock-maximize-{}", stack.as_str()))
-                .role(gpui_kit::Role::Button)
-                .aria_label(if maximized { "Restore" } else { "Maximize" })
-                .tip(
-                    Tip::new(if maximized { "Restore" } else { "Maximize" })
-                        .action(PanelAction::ToggleMaximized.command()),
-                )
-                .flex_none()
-                .px_1()
-                .rounded_md()
-                .text_xs()
-                .text_color(cx.theme().muted_foreground)
-                .cursor_pointer()
-                .hover(|button| button.opacity(0.7))
-                .child(if maximized { "⤡" } else { "⤢" })
-                .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
-                    cx.stop_propagation()
-                })
-                .on_click(cx.listener(move |view, _, _, cx| {
-                    cx.stop_propagation();
-                    view.toggle_stack_maximized(&stack, cx);
-                }))
-                .into_any_element(),
+            design::muted_button(
+                SharedString::from(format!("dock-maximize-{}", stack.as_str())),
+                SharedString::from(format!("dock-maximize-{}", stack.as_str())),
+                if maximized {
+                    Glyph::Minimize2
+                } else {
+                    Glyph::Maximize2
+                },
+                14.0,
+                Tip::new(if maximized { "Restore" } else { "Maximize" })
+                    .action(PanelAction::ToggleMaximized.command()),
+                cx,
+            )
+            .size(ui_px(24.0))
+            .flex_none()
+            .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
+                cx.stop_propagation()
+            })
+            .on_click(cx.listener(move |view, _, _, cx| {
+                cx.stop_propagation();
+                view.toggle_stack_maximized(&stack, cx);
+            }))
+            .into_any_element(),
         ]
     }
 }

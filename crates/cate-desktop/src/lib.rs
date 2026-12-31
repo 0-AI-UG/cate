@@ -34,15 +34,15 @@ pub use app::BrowserPreferences;
 #[cfg(unix)]
 #[cfg(unix)]
 pub use app::{
-    AppearancePreferences, CanvasGridStyle, CanvasWallpaper, DesktopBrowserHostConfig,
-    DesktopBundledEngineConfig, DesktopBusyUpdate, DesktopDevice, DesktopDeviceConfig,
-    DesktopDiagramPreview, DesktopFeedConfig, DesktopLocalWorkspaces, DesktopMarkdownDiagram,
-    DesktopNavigation, DesktopOpeningWorkspace, DesktopPdfPreview, DesktopRuntimeStop,
-    DesktopSavedWorkspaceOpen, DesktopSshReleaseConfig, DesktopTrustPrompt, DesktopWindowOpening,
-    DesktopWindowRequest, DesktopWindowStart, DesktopWorkspace, DesktopWorkspaceConnection,
-    DesktopWorkspaces, DeviceWorkspaceHistory, DirectSelectedWorkspace, MarkdownDiagramBlock,
-    NotificationPreferenceChange, PagesFuture, PreparedWorkspace, RunningAt, RunningHere,
-    UnshownPages, UnshownWorkspacePages, WorkspaceHistorySnapshot, is_pdf_path,
+    AppearancePreferences, CanvasGridStyle, CanvasOpacity, CanvasWallpaper,
+    DesktopBrowserHostConfig, DesktopBundledEngineConfig, DesktopBusyUpdate, DesktopDevice,
+    DesktopDeviceConfig, DesktopDiagramPreview, DesktopFeedConfig, DesktopLocalWorkspaces,
+    DesktopMarkdownDiagram, DesktopNavigation, DesktopOpeningWorkspace, DesktopPdfPreview,
+    DesktopRuntimeStop, DesktopSavedWorkspaceOpen, DesktopSshReleaseConfig, DesktopTrustPrompt,
+    DesktopWindowOpening, DesktopWindowRequest, DesktopWindowStart, DesktopWorkspace,
+    DesktopWorkspaceConnection, DesktopWorkspaces, DeviceWorkspaceHistory, DirectSelectedWorkspace,
+    MarkdownDiagramBlock, NotificationPreferenceChange, PagesFuture, PreparedWorkspace, RunningAt,
+    RunningHere, UnshownPages, UnshownWorkspacePages, WorkspaceHistorySnapshot, is_pdf_path,
 };
 #[cfg(all(target_os = "macos", feature = "native-ui"))]
 pub use app::{BrowserPageHosts, DesktopBrowserPageSource, PageSources};

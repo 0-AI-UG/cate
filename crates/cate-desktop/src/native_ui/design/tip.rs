@@ -386,7 +386,7 @@ fn label(window: &mut Window, cx: &mut App) -> Option<Placed> {
         .px(ui_px(6.0))
         .py(ui_px(2.0))
         .rounded(ui_px(if custom { 8.0 } else { 4.0 }))
-        .border_1()
+        .border(crate::native_ui::design::HAIRLINE)
         .border_color(theme.border_subtle)
         .bg(theme.surface[1])
         .shadow_lg()
@@ -506,7 +506,7 @@ impl Element for Placed {
         let Some(control) = control else {
             return false;
         };
-        let scale = window.rem_size().as_f32() / super::metrics::TEXT_MD;
+        let scale = window.rem_size().as_f32() / super::metrics::REM;
         let room = window.viewport_size();
         let widest = AvailableSpace::Definite(room.width - px(2.0 * MARGIN * scale));
         let label = self

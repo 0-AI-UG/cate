@@ -6,7 +6,12 @@ use cate_protocol::{
     presence_rpc::{Attention, MAX_VIEWED_PANELS},
     runtime_rpc::DirectNetworkMode,
 };
-use gpui_kit::{AnyElement, App, FontWeight, IntoElement, Role, SharedString, div, prelude::*};
+use gpui_kit::{
+    AnyElement, App, FontWeight, IntoElement, Role, SharedString,
+    component::button::{ButtonCustomVariant, ButtonVariants},
+    div,
+    prelude::*,
+};
 use std::collections::BTreeSet;
 use tokio::sync::watch;
 
@@ -140,13 +145,35 @@ pub(super) fn share_computer(
     };
     let label = SharedString::from(label);
     let action = Box::new(RunCommand(ShellCommand::ShareWorkspace));
-    design::icon_button("share-computer", glyph, Tip::new(label).action(action))
+    let shared = network.is_some_and(|network| network != DirectNetworkMode::Off);
+    let tip = Tip::new(label).action(action);
+    let button = design::muted_icon_button("share-computer", glyph, tip, cx)
+        .w_auto()
+        .min_w(ui_px(24.0))
+        .px(ui_px(4.0));
+    // Legacy: in full text while the computer can be reached.
+    let button = match shared {
+        true => {
+            let theme = &cx.cate().app;
+            button.custom(
+                ButtonCustomVariant::new(cx)
+                    .foreground(theme.text_primary)
+                    .hover(theme.hover)
+                    .active(theme.hover_strong),
+            )
+        }
+        false => button,
+    };
+    button
         .flex_none()
         .on_click(|_, window, cx| {
             cx.stop_propagation();
             window.dispatch_action(Box::new(RunCommand(ShellCommand::ShareWorkspace)), cx);
         })
-        .children((!connected.is_empty()).then(|| div().flex().children(avatars(connected, cx))))
+        .children(
+            (!connected.is_empty())
+                .then(|| div().flex().ml(ui_px(6.0)).children(avatars(connected, cx))),
+        )
         .into_any_element()
 }
 
@@ -161,7 +188,7 @@ fn avatars(devices: &[(String, bool)], cx: &App) -> Vec<AnyElement> {
             .items_center()
             .justify_center()
             .rounded_full()
-            .border_1()
+            .border(crate::native_ui::design::HAIRLINE)
             .border_color(theme.border_subtle)
             .bg(theme.surface[3])
             .text_size(ui_px(8.0))

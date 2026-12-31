@@ -83,8 +83,7 @@ impl App {
     pub(super) fn scene(&mut self) -> Frame {
         let window = self.window().unwrap().id;
         let areas = self.driver.shapes(window).unwrap().into_iter();
-        let beside_sidebar =
-            areas.filter(|area| area.kind == ShapeKind::Area && area.x > 100.0 && area.y > 10.0);
+        let beside_sidebar = areas.filter(|area| area.kind == ShapeKind::Area && area.x > 100.0);
         let canvas =
             beside_sidebar.max_by(|a, b| (a.width * a.height).total_cmp(&(b.width * b.height)));
         let canvas = canvas.expect("the canvas");
@@ -333,7 +332,11 @@ fn a_review_scales_as_a_whole() {
 
 #[test]
 fn a_connection_and_a_split_panel_scale_with_the_canvas() {
-    let chrome = empty_canvas(&mut App::start("zoom-connection", &[], None));
+    let chrome = {
+        let mut bare = App::start("zoom-connection", &[], None);
+        bare.wide_window();
+        empty_canvas(&mut bare)
+    };
     let mut app = App::start_connected("zoom-connection");
     app.widen(PanelKind::Terminal);
     split_right(&mut app, "Terminal 1");
@@ -521,7 +524,7 @@ fn borders_bars_and_split_lines_follow_the_pointer() {
         let half = 0.5 + zoom / 2.0;
         app.zoom_on(percent, ("AXButton", "Lock"));
         let before = bar(&mut app);
-        let edge = (before.x + before.width - 3.0 * zoom, before.y + 60.0 * zoom);
+        let edge = (before.x + before.width + 4.0 * zoom, before.y + 60.0 * zoom);
         app.drag_by(edge, (70.0, 0.0));
         app.wait_for(&format!("the wider panel at {percent}%"), |app| {
             let wider = bar(app).width - before.width;
@@ -563,14 +566,14 @@ fn a_list_in_a_panel_scrolls_as_far_in_its_own_points_at_every_zoom() {
         app.zoom_on(percent, ("AXTextField", "Filter files"));
         app.click("AXTextField", "Filter files");
         let zoom = f64::from(percent) / 100.0;
-        let row = app.wait_element("AXButton", "file-11.txt");
+        let row = app.wait_element("AXButton", "file-10.txt");
         let (x, y) = row.center();
         for (dy, way) in [(-20, -20.0), (20, 0.0)] {
             app.scroll((x, y), (0, dy));
             app.wait_for(
                 &format!("the list to scroll by {way} at {percent}%"),
                 |app| {
-                    let now = app.find("AXButton", "file-11.txt")?;
+                    let now = app.find("AXButton", "file-10.txt")?;
                     ((now.y - row.y - way * zoom).abs() < 1.0).then_some(())
                 },
             );
@@ -587,6 +590,9 @@ fn hints_and_menus_of_a_panel_keep_their_size_beside_it() {
     let mut sizes = Vec::new();
     for percent in ZOOMS {
         app.zoom_on(percent, ("AXButton", "Lock"));
+        // A press in the panel gives it the focus; its tab may be out of view.
+        let lock = app.wait_element("AXGroup", "Canvas Toolbar");
+        app.press_at(MouseButton::Left, (lock.center().0, lock.y - 250.0));
         let (button, hint) = app.wait_label("Lock", "Lock");
         let gap = hint.y - (button.y + button.height);
         let above = button.y - (hint.y + hint.height);

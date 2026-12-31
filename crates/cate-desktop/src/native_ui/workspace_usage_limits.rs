@@ -360,7 +360,7 @@ fn window_card(account: &AgentLimits, window: &LimitWindow, now_ms: i64, cx: &Ap
         .gap_6()
         .p_4()
         .rounded(ui_px(8.0))
-        .border_1()
+        .border(crate::native_ui::design::HAIRLINE)
         .border_color(theme.border_subtle)
         .child(summary)
         .child(bar)
@@ -429,7 +429,7 @@ fn details_card(
                 .flex_col()
                 .gap_1()
                 .pt_2()
-                .border_t_1()
+                .border_t(crate::native_ui::design::HAIRLINE)
                 .border_color(theme.border_subtle)
                 .children(rows.iter().map(|(label, value)| {
                     div()
@@ -448,7 +448,7 @@ fn details_card(
         .children(credits.map(|credits| {
             div()
                 .pt_2()
-                .border_t_1()
+                .border_t(crate::native_ui::design::HAIRLINE)
                 .border_color(theme.border_subtle)
                 .text_color(theme.text_muted)
                 .child(credits.to_owned())

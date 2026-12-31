@@ -5,6 +5,31 @@
 use gpui_kit::{AssetSource, Result, SharedString};
 use std::borrow::Cow;
 
+/// A panel type's glyph, the icon its definition names in the legacy desktop.
+pub(in crate::native_ui) fn panel_glyph(kind: cate_model::PanelKind) -> Glyph {
+    use cate_model::PanelKind;
+    match kind {
+        PanelKind::Terminal => Glyph::Terminal,
+        PanelKind::Editor => Glyph::Folders,
+        PanelKind::Browser => Glyph::Globe,
+        PanelKind::Review => Glyph::GitCompare,
+        PanelKind::Canvas => Glyph::Grid2x2,
+        PanelKind::Surface => Glyph::Plus,
+    }
+}
+
+/// The interface font: Inter, as the legacy desktop bundles it.
+pub(in crate::native_ui) fn fonts() -> Vec<Cow<'static, [u8]>> {
+    [
+        &include_bytes!("../../../../../assets/fonts/inter/Inter-Regular.ttf")[..],
+        include_bytes!("../../../../../assets/fonts/inter/Inter-Medium.ttf"),
+        include_bytes!("../../../../../assets/fonts/inter/Inter-SemiBold.ttf"),
+        include_bytes!("../../../../../assets/fonts/inter/Inter-Bold.ttf"),
+    ]
+    .map(Cow::Borrowed)
+    .to_vec()
+}
+
 /// GPUI Kit's default control icons (its pinned default list, except the
 /// GitHub glyph whose terms are still under review).
 const DEFAULTS: &[(&str, &[u8])] = &[
@@ -465,10 +490,25 @@ macro_rules! glyphs {
 }
 
 glyphs! {
+    FilePlus => "file-plus",
+    FolderPlus => "folder-plus",
+    FileCode => "file-code",
+    Code => "code",
+    Braces => "braces",
+    Paintbrush => "paintbrush",
+    Image => "image",
+    File => "file",
+    Archive => "archive",
     ArrowDown => "arrow-down",
     ArrowLeft => "arrow-left",
     ArrowRight => "arrow-right",
     ArrowUp => "arrow-up",
+    ArrowUpDown => "arrow-up-down",
+    ArrowUpRight => "arrow-up-right",
+    FolderGit2 => "folder-git-2",
+    Maximize2 => "maximize-2",
+    Minimize2 => "minimize-2",
+    ArrowUpFromLine => "arrow-up-from-line",
     Bell => "bell",
     Bot => "bot",
     ChartNoAxes => "chart-no-axes-combined",
@@ -476,6 +516,8 @@ glyphs! {
     ChevronDown => "chevron-down",
     ChevronLeft => "chevron-left",
     ChevronRight => "chevron-right",
+    ChevronUp => "chevron-up",
+    ChevronsDownUp => "chevrons-down-up",
     ChevronsUpDown => "chevrons-up-down",
     CircleAlert => "circle-alert",
     CircleCheck => "circle-check",
@@ -484,19 +526,25 @@ glyphs! {
     Clock3 => "clock-3",
     Close => "x",
     Coffee => "coffee",
+    Columns2 => "columns-2",
+    Copy => "copy",
     Command => "command",
     Ellipsis => "ellipsis",
     ExternalLink => "external-link",
+    FileSearch => "file-search",
     FileText => "file-text",
     Files => "files",
     Folder => "folder",
+    Folders => "folders",
     FolderOpen => "folder-open",
     GitBranch => "git-branch",
     GitCompare => "git-compare-arrows",
     GitFork => "git-fork",
     GitPullRequest => "git-pull-request",
     Globe => "globe",
+    Grid2x2 => "grid-2x2",
     GripVertical => "grip-vertical",
+    History => "rotate-ccw-clock",
     House => "house",
     Inbox => "inbox",
     Crosshair => "crosshair",
@@ -512,6 +560,8 @@ glyphs! {
     Minus => "minus",
     Palette => "palette",
     PanelLeft => "panel-left",
+    PanelLeftClose => "panel-left-close",
+    PanelLeftOpen => "panel-left-open",
     Plus => "plus",
     Power => "power",
     Puzzle => "puzzle",
@@ -527,6 +577,7 @@ glyphs! {
     Sparkles => "sparkles",
     Split => "split",
     Square => "square",
+    SquareArrowOut => "square-arrow-out-up-right",
     SquareDashed => "square-dashed",
     StickyNote => "sticky-note",
     Terminal => "terminal",

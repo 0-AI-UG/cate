@@ -89,7 +89,7 @@ impl WorkspaceCanvas {
             .w(px(rect.width as f32))
             .h(px(rect.height as f32))
             .rounded(px(RADIUS))
-            .border_1()
+            .border(crate::native_ui::design::HAIRLINE)
             .border_color(color.opacity(0.3))
             // What is behind it shows through.
             .bg(paper(color, 0.1, 0.03, 0.14, cx).opacity(0.7))

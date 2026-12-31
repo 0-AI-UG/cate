@@ -32,7 +32,7 @@ use gpui_kit::{
         button::{Button, ButtonVariants},
         input::{InputEvent, InputState},
     },
-    div,
+    div, linear_color_stop, linear_gradient,
     prelude::*,
     px, relative,
 };
@@ -52,6 +52,9 @@ pub(super) fn drag_window(event: &MouseDownEvent, window: &mut Window) {
 pub(super) enum EmptyOverlay {
     Usage,
 }
+
+/// The room legacy gives the reopen button beside the window controls.
+const REOPEN_BUTTON_WIDTH: f32 = 40.0;
 
 impl EmptyOverlay {
     /// Its id, title, the label of its Hide button and what it says.
@@ -221,8 +224,36 @@ impl WorkspacesView {
             close_label,
             close,
             Some(navigation),
+            None,
             children,
             Some(scroll),
+            (1040.0, 820.0),
+            cx,
+        )
+    }
+
+    /// `overlay` with buttons of its own in the header, over a body that
+    /// keeps its own margins.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn overlay_with_actions(
+        &self,
+        id: &'static str,
+        title: SharedString,
+        close_label: &'static str,
+        close: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        actions: AnyElement,
+        body: AnyElement,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        self.overlay_sized_scrolled(
+            id,
+            title,
+            close_label,
+            close,
+            None,
+            Some(actions),
+            vec![body],
+            None,
             (1040.0, 820.0),
             cx,
         )
@@ -248,6 +279,7 @@ impl WorkspacesView {
             close_label,
             close,
             navigation,
+            None,
             vec![body],
             None,
             size,
@@ -263,12 +295,14 @@ impl WorkspacesView {
         close_label: &'static str,
         close: impl Fn(&mut Self, &mut Context<Self>) + 'static,
         navigation: Option<AnyElement>,
+        actions: Option<AnyElement>,
         children: Vec<AnyElement>,
         scroll: Option<&gpui_kit::ScrollHandle>,
         (width, height): (f32, f32),
         cx: &Context<Self>,
     ) -> AnyElement {
         let theme = &cx.cate().app;
+        let mut flush = false;
         let close = std::rc::Rc::new(close);
         let outside = close.clone();
         div()
@@ -295,11 +329,11 @@ impl WorkspacesView {
                     .max_h(ui_px(height))
                     .flex()
                     .rounded(ui_px(RADIUS_DIALOG))
-                    .border_1()
+                    .border(crate::native_ui::design::HAIRLINE)
                     .border_color(design::dialog_border())
                     .bg(theme.surface[1])
                     .overflow_hidden()
-                    .shadow_lg()
+                    .shadow(design::modal_shadow())
                     .when_some(navigation, |card, navigation| {
                         card.child(
                             div()
@@ -308,9 +342,9 @@ impl WorkspacesView {
                                 // The card's corners do not clip what fills them.
                                 .rounded_l(ui_px(RADIUS_DIALOG - 1.0))
                                 .flex_none()
-                                .border_r_1()
+                                .border_r(crate::native_ui::design::HAIRLINE)
                                 .border_color(theme.border_subtle)
-                                .bg(theme.surface[0])
+                                .bg(theme.surface[0].opacity(0.4))
                                 .child(navigation),
                         )
                     })
@@ -337,39 +371,82 @@ impl WorkspacesView {
                                             .truncate()
                                             .text_size(ui_px(TEXT_TITLE))
                                             .text_color(theme.text_primary)
+                                            .font_weight(gpui_kit::FontWeight::MEDIUM)
                                             .child(title),
                                     )
+                                    .map(|header| match actions {
+                                        Some(actions) => {
+                                            flush = true;
+                                            header.child(actions)
+                                        }
+                                        None => header,
+                                    })
                                     .child(bind_button_action(
-                                        design::icon_button(
+                                        design::muted_button(
                                             SharedString::from(format!("{id}-close")),
+                                            format!("{id}-close"),
                                             Glyph::Close,
+                                            14.0,
                                             close_label,
-                                        ),
+                                            cx,
+                                        )
+                                        .size(ui_px(28.0)),
                                         cx,
                                         move |view, _, cx| close(view, cx),
                                     )),
                             )
+                            // Legacy `OverlayHeader`: what scrolls under the
+                            // header fades into it over 16 points.
                             .child(
                                 div()
-                                    .id(SharedString::from(format!("{id}-body")))
+                                    .relative()
                                     .flex_1()
                                     .min_h_0()
-                                    .overflow_y_scroll()
-                                    .px_6()
-                                    .pb_6()
-                                    .when_some(scroll, |body, scroll| {
-                                        // A person who scrolls or clicks keeps
-                                        // the place where they are.
-                                        body.track_scroll(scroll)
-                                            .on_scroll(cx.listener(|view, _, _, cx| {
-                                                view.settings_scrolled = true;
-                                                cx.notify();
-                                            }))
-                                            .on_any_mouse_down(cx.listener(|view, _, _, _| {
-                                                view.settings_scrolled = true;
-                                            }))
-                                    })
-                                    .children(children),
+                                    .flex()
+                                    .flex_col()
+                                    .child(
+                                        div()
+                                            .id(SharedString::from(format!("{id}-body")))
+                                            .flex_1()
+                                            .min_h_0()
+                                            .overflow_y_scroll()
+                                            // A dialog with its own header buttons
+                                            // keeps its own margins.
+                                            .when(!flush, |body| body.px_6().pb_6())
+                                            // Legacy keeps a gutter for its scroll bar.
+                                            .when(scroll.is_some(), |body| body.pr(ui_px(37.5)))
+                                            .when_some(scroll, |body, scroll| {
+                                                // A person who scrolls or clicks keeps
+                                                // the place where they are.
+                                                body.track_scroll(scroll)
+                                                    .on_scroll(cx.listener(|view, _, _, cx| {
+                                                        view.settings_scrolled = true;
+                                                        cx.notify();
+                                                    }))
+                                                    .on_any_mouse_down(cx.listener(
+                                                        |view, _, _, _| {
+                                                            view.settings_scrolled = true;
+                                                        },
+                                                    ))
+                                            })
+                                            .children(children),
+                                    )
+                                    .child(
+                                        div()
+                                            .absolute()
+                                            .top_0()
+                                            .left_0()
+                                            .right_0()
+                                            .h(ui_px(16.0))
+                                            .bg(linear_gradient(
+                                                180.0,
+                                                linear_color_stop(theme.surface[1], 0.0),
+                                                linear_color_stop(
+                                                    theme.surface[1].opacity(0.0),
+                                                    1.0,
+                                                ),
+                                            )),
+                                    ),
                             ),
                     )
                     .map(|card| design::dialog(format!("{id}-dialog"), card)),
@@ -513,8 +590,13 @@ impl WorkspacesView {
                 ShellCommand::OpenFolder => self.choose_folder(cx),
                 ShellCommand::ConnectComputer => self.open_connect(Default::default(), cx),
                 ShellCommand::Canvas(command) => {
-                    use super::canvas::CanvasCommand::{NewBrowser, NewFilesPanel, NewTerminal};
-                    if matches!(command, NewFilesPanel | NewTerminal | NewBrowser) {
+                    use super::canvas::CanvasCommand::{
+                        NewBrowser, NewFilesPanel, NewReview, NewTerminal,
+                    };
+                    if matches!(
+                        command,
+                        NewFilesPanel | NewTerminal | NewBrowser | NewReview
+                    ) {
                         self.show_canvas(&folder, cx);
                     }
                     if let Some((current, canvas)) = &self.canvas
@@ -619,6 +701,7 @@ impl WorkspacesView {
             .bg(theme.surface[0])
             .text_color(theme.text_primary)
             .text_size(ui_px(TEXT_MD))
+            .line_height(gpui_kit::relative(1.5))
             .capture_any_mouse_down(
                 cx.listener(|view, _, _, _| super::presence_chrome::interact(&view.presence)),
             )
@@ -674,27 +757,56 @@ impl WorkspacesView {
     }
 
     fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
-        self.sidebar_hidden = !self.sidebar_hidden;
-        cx.notify();
+        self.set_sidebar_hidden(!self.sidebar_hidden, cx);
     }
 
     /// Legacy `LeftSidebarReopen`: beside the window controls.
+    /// What the window's top left holds while the sidebar is hidden.
+    pub(super) fn leading_inset(&self) -> f32 {
+        if self.sidebar_hidden {
+            design::metrics::window_controls(self.fullscreen) + REOPEN_BUTTON_WIDTH
+        } else {
+            0.0
+        }
+    }
+
     pub(super) fn show_sidebar_button(&self, cx: &Context<Self>) -> Option<Div> {
         self.sidebar_hidden.then(|| {
+            let muted = cx.cate().app.text_muted;
             div()
                 .absolute()
                 .top_0()
                 .left_0()
                 .h(px(HEADER_HEIGHT))
-                .pl(px(design::metrics::WINDOW_CONTROLS_INSET))
+                .pl(px(design::metrics::toggle_inset(self.fullscreen)))
                 .flex()
                 .items_center()
                 // A press on it is none on the strip that moves the window.
-                .child(div().occlude().child(bind_button_action(
-                    design::icon_button("show-sidebar", Glyph::PanelLeft, "Show Sidebar"),
-                    cx,
-                    |view, _, cx| view.toggle_sidebar(cx),
-                )))
+                .child(
+                    div().occlude().child(bind_button_action(
+                        design::muted_icon_button(
+                            "show-sidebar",
+                            Glyph::PanelLeft,
+                            "Show Sidebar",
+                            cx,
+                        )
+                        .relative()
+                        // Legacy `SidebarToggleIcon`: the pane fills in while
+                        // the sidebar is hidden.
+                        .child(
+                            div()
+                                .absolute()
+                                .left(ui_px(6.0))
+                                .top(ui_px(6.0))
+                                .w(ui_px(4.0))
+                                .h(ui_px(12.0))
+                                .rounded_l(ui_px(1.0))
+                                .bg(muted.opacity(0.9)),
+                        ),
+                        cx,
+                        |view, _, cx| view.toggle_sidebar(cx),
+                    )),
+                )
         })
     }
 
@@ -774,7 +886,11 @@ impl WorkspacesView {
         let picker = welcome.then(|| {
             design::card(cx)
                 .w_full()
-                .p_3()
+                .p_2()
+                // Legacy `CARD_SURFACE`.
+                .rounded(ui_px(10.0))
+                .border_color(design::dialog_border())
+                .shadow(design::modal_shadow())
                 .text_color(theme.text_primary)
                 .child(self.workspace_picker(window.viewport_size().height * 0.4, cx))
         });
@@ -797,6 +913,7 @@ impl WorkspacesView {
                     cate_model::Point { x: 0.0, y: 0.0 },
                     1.0,
                     self.snapshot.canvas_grid_style,
+                    self.snapshot.canvas_opacity.grid,
                     cx.cate(),
                 ))
             })
@@ -813,20 +930,21 @@ impl WorkspacesView {
                         div()
                             .mx_auto()
                             .w_full()
-                            .max_w(ui_px(520.0))
+                            .max_w(ui_px(448.0))
                             .flex()
                             .flex_col()
                             .items_center()
                             .gap_4()
                             .pt_10()
-                            .child(design::logo(56.0, theme.text_primary))
+                            .child(design::logo(64.0, theme.text_primary))
                             .child(
                                 div()
                                     .id("welcome-sentence")
                                     .role(Role::Label)
                                     .aria_label(SENTENCE)
-                                    .text_size(ui_px(TEXT_LG))
+                                    .text_size(ui_px(15.0))
                                     .text_color(theme.text_secondary)
+                                    .text_center()
                                     .child(SENTENCE),
                             )
                             .children(notice)
@@ -914,7 +1032,7 @@ impl WorkspacesView {
                         .aria_label("Cate update ready")
                         .w(ui_px(360.0))
                         .rounded(ui_px(RADIUS_LG))
-                        .border_1()
+                        .border(crate::native_ui::design::HAIRLINE)
                         .border_color(theme.border_strong)
                         .bg(theme.surface[1])
                         .shadow_lg()
@@ -958,7 +1076,7 @@ impl WorkspacesView {
                                 .gap_2()
                                 .px_4()
                                 .py_2()
-                                .border_t_1()
+                                .border_t(crate::native_ui::design::HAIRLINE)
                                 .border_color(theme.border_subtle)
                                 .bg(theme.surface[0])
                                 .child(later)

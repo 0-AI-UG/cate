@@ -371,7 +371,7 @@ impl WorkspaceCanvas {
             .gap(px(8.0))
             .px(px(13.0))
             .rounded(px(super::node_dock::NODE_RADIUS))
-            .border_1()
+            .border(crate::native_ui::design::HAIRLINE)
             .border_color(theme.accent)
             .bg(theme.accent.opacity(0.12))
             .shadow_lg()

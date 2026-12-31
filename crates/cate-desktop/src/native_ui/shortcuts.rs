@@ -215,7 +215,7 @@ pub(super) static REBINDABLE: LazyLock<Vec<Rebindable>> = LazyLock::new(|| {
         .collect()
 });
 
-const SHELL: [Rebindable; 28] = [
+const SHELL: [Rebindable; 30] = [
     rebindable!(
         "commandPalette",
         "Command Palette",
@@ -267,6 +267,18 @@ const SHELL: [Rebindable; 28] = [
         "New Browser",
         "shift-cmd-b",
         canvas(CanvasCommand::NewBrowser)
+    ),
+    rebindable!(
+        "panel.new.review",
+        "New Review",
+        "shift-cmd-d",
+        canvas(CanvasCommand::NewReview)
+    ),
+    rebindable!(
+        "panel.new.canvas",
+        "New Canvas",
+        "shift-cmd-c",
+        canvas(CanvasCommand::NewCanvas)
     ),
     rebindable!(
         "saveFile",

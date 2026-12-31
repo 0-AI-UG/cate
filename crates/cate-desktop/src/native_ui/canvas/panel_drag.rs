@@ -11,7 +11,10 @@ use super::{
     node_dock::{NODE_RADIUS, offset},
     window_dock::content_bounds,
 };
-use crate::native_ui::{design::in_window, worker::Request};
+use crate::native_ui::{
+    design::{ActiveCateTheme, in_window},
+    worker::Request,
+};
 use cate_desktop::snap_node_origin;
 use cate_model::{
     BROWSER_DEFINITION, CANVAS_DEFINITION, DockId, EDITOR_DEFINITION, EpochId, NodeId, Operation,
@@ -783,7 +786,9 @@ impl WorkspaceCanvas {
     /// dock view's coordinates.
     pub(super) fn panel_drop_overlay(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let theme = cx.theme();
-        let (fill, edge) = (theme.drop_target, theme.drag_border);
+        let blue = cx.cate().app.border_focus;
+        // Legacy `--drop-fill` and `--drop-outline`.
+        let (fill, edge) = (blue.opacity(0.12), blue.opacity(0.7));
         let (title_bg, title_fg, border) = (theme.tab_bar, theme.foreground, theme.border);
         let root = rect_of(self.dock_state.root.get());
         let local = |rect: Rect| Rect {
@@ -833,9 +838,10 @@ impl WorkspaceCanvas {
                 .flex_col()
                 .overflow_hidden()
                 .rounded(px(NODE_RADIUS - 1.0))
-                .border_1()
+                .border(px(1.5))
                 .border_color(edge)
                 .bg(fill)
+                .shadow_lg()
                 .child(
                     div()
                         .h(px(24.0))
@@ -843,9 +849,10 @@ impl WorkspaceCanvas {
                         .flex()
                         .items_center()
                         .px_2()
-                        .text_xs()
+                        .text_size(crate::native_ui::design::ui_px(11.0))
+                        .font_weight(gpui_kit::FontWeight::MEDIUM)
                         .bg(title_bg)
-                        .border_b_1()
+                        .border_b(crate::native_ui::design::HAIRLINE)
                         .border_color(border)
                         .text_color(title_fg)
                         .child(title),
@@ -856,8 +863,9 @@ impl WorkspaceCanvas {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .text_xs()
-                        .text_color(edge)
+                        .text_size(crate::native_ui::design::ui_px(11.0))
+                        .font_weight(gpui_kit::FontWeight::MEDIUM)
+                        .text_color(blue)
                         .child("Drop to place"),
                 )
                 .into_any_element(),
@@ -874,7 +882,7 @@ impl WorkspaceCanvas {
         if drop.window.as_ref() != Some(id) || matches!(drop.target, DockDropTarget::Tab { .. }) {
             return None;
         }
-        let theme = cx.theme();
+        let blue = cx.cate().app.border_focus;
         Some(
             positioned(drop_indicator(
                 drop.stack_rect,
@@ -884,8 +892,8 @@ impl WorkspaceCanvas {
             .id("dock-drop-indicator")
             .rounded(px(6.0))
             .border_2()
-            .border_color(theme.drag_border)
-            .bg(theme.drop_target)
+            .border_color(blue.opacity(0.7))
+            .bg(blue.opacity(0.12))
             .into_any_element(),
         )
     }

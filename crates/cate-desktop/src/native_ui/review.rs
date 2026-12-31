@@ -3,7 +3,7 @@ use super::{
     agent_spawn::agent_logo,
     bind_button_action,
     canvas::WorkspaceCanvas,
-    design::{self, Glyph, MenuButton, MenuRow, Tipped},
+    design::{self, ActiveCateTheme, Glyph, MenuButton, MenuRow, Tipped},
     repository::file_path_label,
     review_session::{
         DiffState, OpenDiff, ReviewAction, ReviewDisplay, ReviewOption, ReviewScreen,
@@ -20,7 +20,7 @@ use gpui_kit::{
     base::{Disableable, StyledExt, TextSelection},
     component::{
         ActiveTheme, Sizable,
-        button::{Button, ButtonVariants},
+        button::{Button, ButtonCustomVariant, ButtonVariants},
         input::{Input, InputState},
         spinner::Spinner,
     },
@@ -34,6 +34,8 @@ mod selection;
 
 /// What the canvas keeps for a Review panel beside its session's screen.
 pub(super) struct ReviewView<'a> {
+    /// Inside a Canvas node, where the bar is lower.
+    pub compact: bool,
     pub display: ReviewDisplay,
     /// The agents a review can start with now.
     pub agents: Option<&'a [AgentProvider]>,
@@ -104,6 +106,7 @@ pub(super) fn render(
     let display = view.display;
     let theme = cx.theme();
     let (border, muted, danger) = (theme.border, theme.muted_foreground, theme.danger);
+    let secondary = cx.cate().app.text_secondary;
     if screen.panel.as_ref() != Some(panel) {
         return div()
             .id("review-status")
@@ -148,13 +151,13 @@ pub(super) fn render(
         .role(Role::Toolbar)
         .aria_label("Review actions")
         .flex_none()
-        .min_h(ui_px(36.0))
-        .px_2()
-        .py_1()
+        .min_h(ui_px(if view.compact { 26.0 } else { 36.0 }))
+        .px(ui_px(if view.compact { 2.0 } else { 6.0 }))
+        .bg(cx.cate().app.surface[1])
         .flex()
         .items_center()
         .gap_2()
-        .border_b_1()
+        .border_b(crate::native_ui::design::HAIRLINE)
         .border_color(border)
         .child(
             div()
@@ -274,7 +277,12 @@ pub(super) fn render(
                     .gap_2()
                     .px_6()
                     .py_8()
-                    .child(design::icon(Glyph::GitCompare).text_color(muted))
+                    .child(
+                        design::icon(Glyph::GitCompare)
+                            .size(ui_px(28.0))
+                            .mb_1()
+                            .text_color(muted),
+                    )
                     .child(
                         div()
                             .id("review-empty-title")
@@ -282,9 +290,17 @@ pub(super) fn render(
                             .aria_value(title)
                             .text_sm()
                             .font_medium()
+                            .text_color(secondary)
                             .child(title),
                     )
-                    .child(div().text_xs().text_color(muted).child(detail))
+                    .child(
+                        div()
+                            .max_w(ui_px(384.0))
+                            .text_center()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(detail),
+                    )
             });
     let body = div()
         .id(format!("review-{}", panel.as_str()))
@@ -415,8 +431,19 @@ fn scope_chip(
         let picking = panel.clone();
         return bind_button_action(
             Button::new("review-scope-pick")
-                .outline()
-                .xsmall()
+                .custom(
+                    ButtonCustomVariant::new(cx)
+                        .color(cx.cate().app.surface[2])
+                        .foreground(cx.cate().app.text_secondary)
+                        .hover(cx.cate().app.surface[3])
+                        .active(cx.cate().app.surface[3]),
+                )
+                .border(crate::native_ui::design::HAIRLINE)
+                .border_color(cx.cate().app.border_subtle)
+                .h(ui_px(22.0))
+                .rounded(gpui_kit::px(6.5))
+                .px_2()
+                .text_size(ui_px(12.0))
                 .icon(design::icon(Glyph::Crosshair))
                 .label("All terminals")
                 .accessibility_label("Select source panel on canvas")
@@ -483,7 +510,7 @@ fn scope_chip(
         .flex()
         .items_center()
         .rounded_md()
-        .border_1()
+        .border(crate::native_ui::design::HAIRLINE)
         .border_color(theme.border)
         .bg(theme.secondary)
         .text_xs()
@@ -526,7 +553,7 @@ fn pagination(
         .gap_3()
         .px_2()
         .py_1()
-        .border_t_1()
+        .border_t(crate::native_ui::design::HAIRLINE)
         .border_color(theme.border)
         .bg(theme.secondary)
         .text_xs()
@@ -632,12 +659,14 @@ pub(super) fn render_row(
         .flex()
         .items_center()
         .gap_1()
-        .bg(theme.secondary)
-        .border_b_1()
+        .bg(cx.cate().app.surface[1])
+        .border_b(crate::native_ui::design::HAIRLINE)
         .border_color(theme.border)
         .text_xs()
-        .text_color(theme.muted_foreground)
-        .when(view.active, |header| header.bg(theme.secondary_hover))
+        .text_color(cx.cate().app.text_secondary)
+        .when(view.active, |header| {
+            header.bg(cx.cate().app.text_primary.opacity(0.07))
+        })
         .child(toggle)
         .child(div().flex_1().min_w_0().flex().items_center().child(name))
         .child(small(if files == 1 {
@@ -848,9 +877,18 @@ fn render_file(
         .h(ui_px(32.0))
         .pl(ui_px(indent))
         .pr_3()
-        .hover(|row| row.bg(theme.secondary_hover))
+        .bg(if row.open {
+            cx.cate().app.surface[2]
+        } else {
+            cx.cate().app.surface[0]
+        })
+        .hover({
+            let hover = cx.cate().app.hover;
+            move |row| row.bg(hover)
+        })
         .when(view.active, |row| {
-            row.bg(theme.secondary_hover).aria_active_descendant()
+            row.bg(cx.cate().app.text_primary.opacity(0.07))
+                .aria_active_descendant()
         })
         .on_click(move |_, window, cx| toggle(&(), window, cx))
         .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
@@ -861,7 +899,7 @@ fn render_file(
         .w_full()
         .flex()
         .flex_col()
-        .border_b_1()
+        .border_b(crate::native_ui::design::HAIRLINE)
         .border_color(theme.border)
         .child(button)
         .when(row.open_edit().is_some(), |card| {
@@ -997,7 +1035,7 @@ fn render_diff(
                 .flex_none()
                 .px_3()
                 .py_1()
-                .border_y_1()
+                .border_y(crate::native_ui::design::HAIRLINE)
                 .border_color(border)
                 .bg(cx.theme().secondary)
                 .text_color(muted)
@@ -1407,7 +1445,7 @@ fn split_row(
     div()
         .flex()
         .flex_none()
-        .child(side(old, 0).border_r_1())
+        .child(side(old, 0).border_r(crate::native_ui::design::HAIRLINE))
         .child(side(new, 1))
 }
 

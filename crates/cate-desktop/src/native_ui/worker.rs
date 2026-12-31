@@ -245,6 +245,7 @@ pub(super) enum Request {
     NoticeSeen(String),
     ToggleCanvasSnapping,
     SetCanvasGridStyle(cate_desktop::CanvasGridStyle),
+    SetCanvasOpacity(cate_desktop::CanvasOpacity),
     /// Uses a copy of this image behind the canvases, or none.
     SetCanvasWallpaper(Option<cate_desktop::CanvasWallpaper>),
     ToggleWarnBeforeQuit,
@@ -772,6 +773,7 @@ pub(super) struct Snapshot {
     pub added: remote::FolderAdded,
     pub canvas_snapping: bool,
     pub canvas_grid_style: cate_desktop::CanvasGridStyle,
+    pub canvas_opacity: cate_desktop::CanvasOpacity,
     /// The image file behind the canvases.
     pub canvas_wallpaper: Option<cate_desktop::CanvasWallpaper>,
     /// Settings › General's "Warn before quit".
@@ -817,6 +819,7 @@ impl Snapshot {
             added: Default::default(),
             canvas_snapping: false,
             canvas_grid_style: Default::default(),
+            canvas_opacity: Default::default(),
             canvas_wallpaper: None,
             warn_before_quit: false,
             notification_settings: None,
@@ -1283,6 +1286,9 @@ async fn observe_device_settings(
         publish(&updates, workspaces.canvas_grid_style().await, |s| {
             &mut s.canvas_grid_style
         });
+        publish(&updates, workspaces.canvas_opacity().await, |s| {
+            &mut s.canvas_opacity
+        });
         publish(&updates, workspaces.canvas_wallpaper().await, |s| {
             &mut s.canvas_wallpaper
         });
@@ -1385,6 +1391,10 @@ impl Owner {
         if let Ok(wallpaper) = workspaces.canvas_wallpaper().await {
             self.updates
                 .send_modify(|snapshot| snapshot.canvas_wallpaper = wallpaper);
+        }
+        if let Ok(opacity) = workspaces.canvas_opacity().await {
+            self.updates
+                .send_modify(|snapshot| snapshot.canvas_opacity = opacity);
         }
         match workspaces.canvas_grid_style().await {
             Ok(style) => self
@@ -4598,6 +4608,16 @@ impl Owner {
             Request::ToggleCanvasSnapping => self.toggle_canvas_snapping(workspaces).await,
             Request::SetCanvasGridStyle(style) => {
                 self.set_canvas_grid_style(workspaces, style).await
+            }
+            Request::SetCanvasOpacity(opacity) => {
+                match workspaces.set_canvas_opacity(opacity).await {
+                    Ok(()) => {
+                        self.updates
+                            .send_modify(|snapshot| snapshot.canvas_opacity = opacity);
+                        None
+                    }
+                    Err(error) => Some(format!("Could not save canvas opacity. {error}")),
+                }
             }
             Request::SetCanvasWallpaper(wallpaper) => {
                 self.set_canvas_wallpaper(workspaces, wallpaper).await

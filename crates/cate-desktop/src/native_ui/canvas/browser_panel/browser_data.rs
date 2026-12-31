@@ -13,6 +13,7 @@ use crate::native_ui::{
     browser_favicons::thumbnail,
     browser_session::{BrowserBookmarkTarget, BrowserData},
     browser_tabs,
+    browser_tabs::bar_button,
     design::{ActiveCateTheme, Glyph, Palette, Tipped, icon, icon_button, metrics, ui_px},
     saved_passwords::{SavedPasswordsIntent, SavedPasswordsScreen},
     worker::{BrowserIntent, Request},
@@ -24,15 +25,15 @@ use cate_protocol::{
     browser_host::PageDownloadState,
 };
 use gpui_kit::{
-    AnyElement, AnyWindowHandle, Context, Div, Entity, IntoElement, MouseButton, PromptLevel,
-    RenderImage, Role, Window,
+    AnyElement, AnyWindowHandle, BoxShadow, Context, Div, Entity, IntoElement, MouseButton,
+    PromptLevel, RenderImage, Role, Window,
     base::{Disableable, Selectable, StyledExt},
     component::{
         Icon, Sizable,
         button::{Button, ButtonVariants},
         input::{Input, InputEvent, InputState},
     },
-    div,
+    div, point,
     prelude::*,
     px,
 };
@@ -111,6 +112,17 @@ fn download_text(
     .collect()
 }
 
+/// Legacy `POPOVER_SURFACE`'s shadow.
+pub(super) fn popover_shadow() -> Vec<BoxShadow> {
+    vec![BoxShadow {
+        color: gpui_kit::hsla(0.0, 0.0, 0.0, 0.8),
+        offset: point(px(0.0), px(12.0)),
+        blur_radius: px(32.0),
+        spread_radius: px(-12.0),
+        inset: false,
+    }]
+}
+
 /// A file a page saves on this device. Only a person opens it.
 fn local_download_row(local: &LocalDownload, cx: &Context<WorkspaceCanvas>) -> Div {
     let palette = &cx.cate().app;
@@ -122,7 +134,7 @@ fn local_download_row(local: &LocalDownload, cx: &Context<WorkspaceCanvas>) -> D
     let (glyph, color) = match file.state {
         PageDownloadState::Completed => (Glyph::CircleCheck, palette.agent),
         PageDownloadState::Interrupted => (Glyph::CircleAlert, palette.git_deleted),
-        _ => (Glyph::FileText, palette.text_secondary),
+        _ => (Glyph::ArrowDown, palette.text_secondary),
     };
     let progress = (local.is_active() && file.total > 0).then_some((file.received, file.total));
     div()
@@ -324,6 +336,7 @@ impl WorkspaceCanvas {
         &self,
         panel: &PanelId,
         state: &BrowserPanelState,
+        compact: bool,
         window: &Window,
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
@@ -337,14 +350,17 @@ impl WorkspaceCanvas {
                     .relative()
                     .flex_none()
                     .child(
-                        Button::new(format!("browser-downloads-{}", panel.as_str()))
-                            .ghost()
-                            .small()
-                            .icon(Icon::default().path("icons/arrow-down.svg"))
-                            .tip("Downloads")
-                            .accessibility_label("Downloads")
-                            .selected(open)
-                            .on_click(cx.listener(move |view, _, window, cx| {
+                        bar_button(
+                            Button::new(format!("browser-downloads-{}", panel.as_str())),
+                            compact,
+                            cx,
+                        )
+                        .icon(Icon::default().path("icons/arrow-down.svg"))
+                        .tip("Downloads")
+                        .accessibility_label("Downloads")
+                        .selected(open)
+                        .on_click(cx.listener(
+                            move |view, _, window, cx| {
                                 cx.stop_propagation();
                                 let chrome = &mut view.browser_chrome;
                                 chrome.downloads_open = if chrome.shows_downloads(window, &target) {
@@ -353,7 +369,8 @@ impl WorkspaceCanvas {
                                     Some((Some(window.window_handle()), target.clone()))
                                 };
                                 cx.notify();
-                            })),
+                            },
+                        )),
                     )
                     .when(downloads.is_busy(), |button| {
                         button.child(
@@ -443,12 +460,16 @@ impl WorkspaceCanvas {
                 .hover(move |row| row.bg(hover))
                 .child(
                     icon(if saved.is_some() {
-                        Glyph::Check
+                        Glyph::CircleCheck
                     } else {
-                        Glyph::FileText
+                        Glyph::ArrowDown
                     })
-                    .size(px(18.0))
-                    .text_color(palette.text_secondary),
+                    .size(ui_px(20.0))
+                    .text_color(if saved.is_some() {
+                        palette.agent
+                    } else {
+                        palette.text_secondary
+                    }),
                 )
                 .child(
                     div()
@@ -510,12 +531,13 @@ impl WorkspaceCanvas {
                 .absolute()
                 .top(ui_px(metrics::HEADER_HEIGHT * 2.0))
                 .right_2()
-                .w(px(320.0))
+                .w(ui_px(320.0))
                 .occlude()
-                .rounded(px(metrics::RADIUS))
-                .border_1()
-                .border_color(palette.border_subtle)
-                .bg(palette.surface[2])
+                .rounded(ui_px(8.0))
+                .border(crate::native_ui::design::HAIRLINE)
+                .border_color(crate::native_ui::design::dialog_border())
+                .shadow(popover_shadow())
+                .bg(palette.surface[1])
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_mouse_down_out(cx.listener(|view, _, _, cx| {
                     if view.browser_chrome.downloads_open.take().is_some() {
@@ -526,14 +548,14 @@ impl WorkspaceCanvas {
                     div()
                         .flex()
                         .items_center()
-                        .h(px(32.0))
+                        .h(ui_px(32.0))
                         .px_3()
-                        .border_b_1()
+                        .border_b(crate::native_ui::design::HAIRLINE)
                         .border_color(palette.border_subtle)
                         .child(
                             div()
                                 .flex_1()
-                                .text_size(px(metrics::TEXT_MD))
+                                .text_size(ui_px(13.0))
                                 .font_medium()
                                 .text_color(palette.text_primary)
                                 .child("Downloads"),
@@ -550,7 +572,7 @@ impl WorkspaceCanvas {
                 .child(
                     div()
                         .id("browser-downloads-rows")
-                        .max_h(px(320.0))
+                        .max_h(ui_px(320.0))
                         .overflow_y_scroll()
                         .p_1()
                         .children(local)
@@ -624,7 +646,7 @@ impl WorkspaceCanvas {
                 .gap_3()
                 .px_4()
                 .py_3()
-                .border_b_1()
+                .border_b(crate::native_ui::design::HAIRLINE)
                 .border_color(palette.border_subtle)
                 .child(site_icon(favicons.site(&entry.url), cx))
                 .child(
@@ -746,7 +768,7 @@ impl WorkspaceCanvas {
                     .child(
                         div()
                             .rounded(px(12.0))
-                            .border_1()
+                            .border(crate::native_ui::design::HAIRLINE)
                             .border_color(palette.border_subtle)
                             .overflow_hidden()
                             .when_some(empty, |list, message| {

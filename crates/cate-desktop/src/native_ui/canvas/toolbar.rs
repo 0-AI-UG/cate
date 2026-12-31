@@ -16,6 +16,7 @@ use super::{
     tools::{CanvasTool, SpawnKind},
 };
 use crate::native_ui::{
+    agent_spawn::agent_logo,
     bind_button_action,
     design::{ActiveCateTheme, CateTheme, Glyph, Tip, Tipped, ui_px, ui_scale},
     worker::Request,
@@ -26,19 +27,19 @@ use cate_model::{
     interaction::CanvasAction,
 };
 use gpui_kit::{
-    AnyElement, Context, Hsla, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, Role,
-    Window,
-    base::{Disableable, FocusTrapElement, Selectable},
+    Animation, AnimationExt, AnyElement, App, BoxShadow, Context, Hsla, IntoElement, MouseButton,
+    MouseDownEvent, MouseMoveEvent, Role, Window,
+    base::{Disableable, FocusTrapElement, Selectable, animation::cubic_bezier},
     canvas,
     component::{
         Icon,
-        button::{Button, ButtonVariants},
+        button::{Button, ButtonCustomVariant, ButtonVariants},
     },
-    div,
+    div, img, linear_color_stop, linear_gradient,
     prelude::*,
     px,
 };
-use std::{collections::BTreeMap, rc::Rc};
+use std::{collections::BTreeMap, rc::Rc, time::Duration};
 
 pub(super) fn toolbar_spawns() -> impl Iterator<Item = SpawnKind> {
     creatable_surfaces(true, true)
@@ -97,21 +98,63 @@ fn toolbar_fits(area: f32, toolbar: f32, corner: super::tools::MinimapCorner, ca
     area <= 0.0 || toolbar <= 0.0 || (left >= left_inset && left + toolbar <= area - right_inset)
 }
 
+/// Legacy `.bar-outline:hover`: `0 2px 8px -3px`.
+fn bar_shadow() -> BoxShadow {
+    BoxShadow {
+        color: gpui_kit::hsla(0.0, 0.0, 0.0, 0.4),
+        offset: gpui_kit::point(px(0.0), px(2.0)),
+        blur_radius: px(8.0),
+        spread_radius: px(-3.0),
+        inset: false,
+    }
+}
+
 fn glyph(path: &'static str) -> Icon {
     Icon::default().path(path)
 }
 
 /// The size of every button of the toolbar and the zoom card.
-pub(super) fn tool_size(button: Button) -> Button {
-    button.size(ui_px(TOOL)).rounded(px(8.0))
+pub(super) fn tool_size(button: Button, cx: &App) -> Button {
+    // Legacy `CanvasToolbarButton`: muted at rest; hovered or on, the
+    // stronger overlay (the glyph turns primary, see `tool_glyph`).
+    let theme = &cx.cate().app;
+    button.size(ui_px(TOOL)).p_0().rounded(px(8.0)).custom(
+        ButtonCustomVariant::new(cx)
+            .foreground(theme.text_muted)
+            .hover(theme.hover_strong)
+            .active(theme.hover_strong),
+    )
 }
 
-/// A square toolbar button.
-fn tool_button(id: &'static str, icon: &'static str, label: &str, tip: Tip) -> Button {
+/// The glyph of a toolbar button grouped as `group`: primary while the pointer
+/// is on the button or it is on.
+pub(super) fn tool_glyph(group: &'static str, icon: Icon, on: bool, cx: &App) -> gpui_kit::Div {
+    let primary = cx.cate().app.text_primary;
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .when(on, |glyph| glyph.text_color(primary))
+        .group_hover(group, move |glyph| glyph.text_color(primary))
+        .child(icon)
+}
+
+/// A square toolbar button, `on` while what it opens or picks is shown.
+fn tool_button(
+    id: &'static str,
+    icon: &'static str,
+    label: &str,
+    tip: Tip,
+    on: bool,
+    cx: &App,
+) -> Button {
     Button::new(id)
         .ghost()
-        .map(tool_size)
-        .icon(glyph(icon).size(ui_px(16.0)))
+        .map(|button| tool_size(button, cx))
+        .group(id)
+        .child(tool_glyph(id, glyph(icon).size(ui_px(16.0)), on, cx))
+        .selected(on)
         .accessibility_label(label.to_owned())
         .tip(tip)
 }
@@ -162,6 +205,7 @@ impl WorkspaceCanvas {
         {
             self.dock_state.minimap.insert(canvas);
         }
+        self.dock_state.minimap_moved = (!cx.reduce_motion()).then(std::time::Instant::now);
         cx.notify();
     }
 
@@ -183,7 +227,7 @@ impl WorkspaceCanvas {
         let theme = &cx.cate().app;
         div()
             .rounded(ui_px(12.0))
-            .border_1()
+            .border(px(0.5))
             .border_color(theme.border_subtle.opacity(0.6))
             .bg(theme.surface[1])
     }
@@ -274,8 +318,9 @@ impl WorkspaceCanvas {
                 picture,
                 name,
                 tip(text, CanvasCommand::Action(CanvasAction::ToggleTool)),
-            )
-            .selected(tool == CanvasTool::Hand),
+                tool == CanvasTool::Hand,
+                cx,
+            ),
             cx,
             |view, _, cx| view.set_tool(view.dock_state.tool.toggled(), cx),
         );
@@ -285,9 +330,11 @@ impl WorkspaceCanvas {
                 editable,
                 tool_button(
                     "canvas-add-files",
-                    "icons/file-text.svg",
+                    Glyph::Folders.path(),
                     "Add Files Panel",
                     tip("New files panel", CanvasCommand::NewFilesPanel),
+                    false,
+                    cx,
                 ),
                 cx,
             ),
@@ -300,6 +347,8 @@ impl WorkspaceCanvas {
                     "icons/globe.svg",
                     "Add Browser Panel",
                     tip("New browser", CanvasCommand::NewBrowser),
+                    false,
+                    cx,
                 ),
                 cx,
             ),
@@ -311,6 +360,8 @@ impl WorkspaceCanvas {
                     Glyph::GitCompare.path(),
                     "Add Review Panel",
                     beside_bar(Tip::new("New review"), horizontal),
+                    false,
+                    cx,
                 ),
                 cx,
             ),
@@ -324,12 +375,15 @@ impl WorkspaceCanvas {
             .chain([self.new_item_button(horizontal, window, cx)])
             .chain([divider().into_any_element()])
             .chain(spawn_buttons)
-            .chain(screenshots)
             .collect::<Vec<_>>();
         if horizontal {
             items.extend([divider().into_any_element(), keep_awake]);
+            items.extend(screenshots);
         } else {
-            items.splice(0..0, [keep_awake, divider().into_any_element()]);
+            let lead = screenshots
+                .into_iter()
+                .chain([keep_awake, divider().into_any_element()]);
+            items.splice(0..0, lead);
         }
         let card = self
             .card(cx)
@@ -341,7 +395,8 @@ impl WorkspaceCanvas {
             .child(self.dock_state.flyouts.track_card())
             .flex()
             .flex_none()
-            .items_center();
+            .items_center()
+            .hover(|bar| bar.shadow(vec![bar_shadow()]));
         if horizontal {
             let bar = Rc::clone(&self.dock_state.flyouts.bar);
             return div()
@@ -386,14 +441,25 @@ impl WorkspaceCanvas {
         let toggle = bind_button_action(
             Button::new("canvas-toolbar-toggle")
                 .ghost()
-                .map(tool_size)
-                .icon(
+                .size(ui_px(TOOL))
+                .rounded(px(12.0))
+                .custom(
+                    ButtonCustomVariant::new(cx)
+                        .foreground(theme.text_secondary)
+                        .hover(gpui_kit::transparent_black())
+                        .active(gpui_kit::transparent_black()),
+                )
+                .group("canvas-toolbar-toggle")
+                .child(tool_glyph(
+                    "canvas-toolbar-toggle",
                     glyph(match tool {
                         CanvasTool::Select => "icons/mouse-pointer-2.svg",
                         CanvasTool::Hand => "icons/hand.svg",
                     })
                     .size(ui_px(16.0)),
-                )
+                    false,
+                    cx,
+                ))
                 .selected(expanded)
                 .accessibility_label("Toolbar")
                 .expanded(expanded)
@@ -423,11 +489,19 @@ impl WorkspaceCanvas {
             .items_end()
             .gap(ui_px(10.0))
             .when(expanded, |column| {
+                // Legacy: the column fades in as it slides up.
                 column.child(
                     card.flex_col_reverse()
                         .gap(ui_px(1.0))
                         .p(ui_px(2.0))
-                        .children(items),
+                        .children(items)
+                        .relative()
+                        .with_animation(
+                            "canvas-toolbar-column",
+                            Animation::new(Duration::from_millis(160))
+                                .with_easing(cubic_bezier(0.2, 0.8, 0.2, 1.0)),
+                            |column, done| column.opacity(done).top(ui_px(6.0 * (1.0 - done))),
+                        ),
                 )
             })
             .child(
@@ -458,7 +532,7 @@ impl WorkspaceCanvas {
             editable,
             tool_button(
                 "canvas-add-terminal",
-                "icons/square-terminal.svg",
+                Glyph::Terminal.path(),
                 "Add Terminal",
                 // The agents open where the label would be.
                 beside_bar(tip, horizontal).suppressed(self.flyout_shows(
@@ -466,6 +540,8 @@ impl WorkspaceCanvas {
                     window,
                     cx,
                 )),
+                false,
+                cx,
             ),
             cx,
         );
@@ -493,8 +569,9 @@ impl WorkspaceCanvas {
                 Glyph::Split.path(),
                 "New Terminal in Worktree",
                 beside_bar(Tip::new("Worktrees"), horizontal).suppressed(open),
+                open || self.focused_checkout().is_some(),
+                cx,
             )
-            .selected(open || self.focused_checkout().is_some())
             .expanded(open)
             .disabled(!editable),
             cx,
@@ -618,6 +695,8 @@ impl WorkspaceCanvas {
                 "icons/minus.svg",
                 "Zoom Out",
                 tip_for("Zoom out", CanvasCommand::Action(CanvasAction::ZoomOut)).top(),
+                false,
+                cx,
             ),
             cx,
             |view, window, cx| view.zoom_by(-ZOOM_STEP, window, cx),
@@ -628,6 +707,8 @@ impl WorkspaceCanvas {
                 "icons/plus.svg",
                 "Zoom In",
                 tip_for("Zoom in", CanvasCommand::Action(CanvasAction::ZoomIn)).top(),
+                false,
+                cx,
             ),
             cx,
             |view, window, cx| view.zoom_by(ZOOM_STEP, window, cx),
@@ -642,8 +723,9 @@ impl WorkspaceCanvas {
                     map_label,
                     CanvasCommand::Action(CanvasAction::ToggleMinimap),
                 ),
-            )
-            .selected(open),
+                open,
+                cx,
+            ),
             cx,
             |view, _, cx| {
                 if std::mem::take(&mut view.dock_state.corner_dragged) {
@@ -653,10 +735,24 @@ impl WorkspaceCanvas {
             },
         );
         let corner = self.dock_state.minimap_corner;
-        let map = open.then(|| {
+        // Legacy: height and width ease over 220ms as the map opens or shuts.
+        let passed = self.dock_state.minimap_moved.and_then(|since| {
+            let passed = since.elapsed().as_secs_f32() / 0.22;
+            (passed < 1.0).then_some(passed)
+        });
+        let shown = match passed {
+            Some(passed) => {
+                window.request_animation_frame();
+                let eased = cubic_bezier(0.2, 0.8, 0.2, 1.0)(passed);
+                if open { eased } else { 1.0 - eased }
+            }
+            None => f32::from(u8::from(open)),
+        };
+        let map = (shown > 0.0).then(|| {
             div()
                 .relative()
-                .h(ui_px(MAP_HEIGHT as f32))
+                .h(ui_px(MAP_HEIGHT as f32 * shown))
+                .overflow_hidden()
                 .children(self.render_minimap(window, cx))
         });
         let controls = div()
@@ -704,11 +800,9 @@ impl WorkspaceCanvas {
             (false, _) => placed.left(ui_px(CARD_INSET)),
         };
         placed
-            .w(ui_px(if open {
-                CARD_WIDTH_OPEN
-            } else {
-                CARD_WIDTH_CLOSED
-            }))
+            .w(ui_px(
+                CARD_WIDTH_CLOSED + (CARD_WIDTH_OPEN - CARD_WIDTH_CLOSED) * shown,
+            ))
             .child(
                 self.card(cx)
                     .id("canvas-zoom-card")
@@ -717,6 +811,7 @@ impl WorkspaceCanvas {
                     .flex()
                     .flex_col()
                     .overflow_hidden()
+                    .hover(|card| card.shadow(vec![bar_shadow()]))
                     .p_1()
                     .children(map_first)
                     .child(controls)
@@ -750,10 +845,16 @@ impl WorkspaceCanvas {
             let (shown, fill) =
                 minimap_node_color(theme, &self.document, &self.active_tabs, &node.dock);
             // Legacy: a node outlined in its shown panel's worktree color.
-            let outline = shown
-                .and_then(|panel| self.worktree_tint(panel, cx))
-                .unwrap_or(fill.opacity(0.75));
+            // The ring sits outside the rectangle, so the fill keeps its size.
+            let ring = shown.and_then(|panel| self.worktree_tint(panel, cx));
             let rect = map.to_map(node.rect);
+            // Legacy: the logo its tab shows, where the rectangle has room.
+            let logo = shown
+                .and_then(|panel| {
+                    super::agent_status::panel_agent(self.agent_activity.as_deref()?, panel)
+                })
+                .map(|(provider, _)| provider);
+            let icon = (rect.width.min(rect.height) as f32 - 2.0).min(16.0);
             let node_id = id.clone();
             div()
                 .id(format!("minimap-node-{}", id.as_str()))
@@ -763,9 +864,24 @@ impl WorkspaceCanvas {
                 .w(ui_px(rect.width as f32))
                 .h(ui_px(rect.height as f32))
                 .rounded(ui_px(2.0))
-                .border_1()
-                .border_color(outline)
+                .border(px(1.0))
+                .border_color(fill.opacity(0.75))
                 .bg(fill.opacity(0.42))
+                .flex()
+                .items_center()
+                .justify_center()
+                .when_some(logo.filter(|_| icon >= 6.0), |node, provider| {
+                    node.child(img(agent_logo(provider)).size(ui_px(icon)).flex_none())
+                })
+                .when_some(ring, |node, color| {
+                    node.shadow(vec![BoxShadow {
+                        color,
+                        offset: gpui_kit::point(px(0.0), px(0.0)),
+                        blur_radius: px(0.0),
+                        spread_radius: px(1.0),
+                        inset: false,
+                    }])
+                })
                 .cursor_pointer()
                 .on_mouse_down(
                     MouseButton::Left,
@@ -794,7 +910,7 @@ impl WorkspaceCanvas {
                 .w(ui_px(rect.width as f32))
                 .h(ui_px(rect.height as f32))
                 .rounded(ui_px(2.0))
-                .border_1()
+                .border(crate::native_ui::design::HAIRLINE)
                 .border_color(color.opacity(0.6))
                 .bg(color.opacity(0.08))
         });
@@ -829,6 +945,20 @@ impl WorkspaceCanvas {
                 )
                 .children(items)
                 .children(nodes)
+                // Legacy masks the nodes away toward the controls.
+                .child({
+                    let fade = theme.app.surface[1];
+                    let toward = if self.dock_state.minimap_corner.bottom() {
+                        180.0
+                    } else {
+                        0.0
+                    };
+                    div().absolute().inset_0().bg(linear_gradient(
+                        toward,
+                        linear_color_stop(fade.opacity(0.0), 0.3),
+                        linear_color_stop(fade.opacity(0.7), 1.0),
+                    ))
+                })
                 .child(
                     div()
                         .absolute()
@@ -836,9 +966,10 @@ impl WorkspaceCanvas {
                         .top(ui_px(outline.y as f32))
                         .w(ui_px(outline.width as f32))
                         .h(ui_px(outline.height as f32))
-                        .rounded(ui_px(2.0))
-                        .border_1()
-                        .border_color(theme.app.text_secondary),
+                        .rounded(ui_px(3.0))
+                        .border(px(1.0))
+                        .border_color(theme.app.border_strong)
+                        .bg(gpui_kit::white().opacity(0.035)),
                 )
                 .into_any_element(),
         )
@@ -928,7 +1059,7 @@ mod tests {
         let map = Minimap::new([node], node, MAP_WIDTH, MAP_HEIGHT).unwrap();
         let drawn = map.to_map(node);
         for scale in [0.8, 1.0, 1.5] {
-            let rem = gpui_kit::px(crate::native_ui::design::metrics::TEXT_MD * scale);
+            let rem = gpui_kit::px(crate::native_ui::design::metrics::REM * scale);
             let at = |units: f64| ui_px(units as f32).to_pixels(rem);
             let pressed =
                 map.to_canvas(map_point(gpui_kit::point(at(drawn.x), at(drawn.y)), scale));

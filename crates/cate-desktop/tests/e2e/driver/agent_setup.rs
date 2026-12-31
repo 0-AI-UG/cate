@@ -18,38 +18,19 @@ fn without_an_agent_the_launcher_leads_to_a_row_of_modes_for_each_agent() {
     app.key("enter");
     app.wait_element("AXWindow", "Settings");
     app.wait_element("AXButton", "Close Settings");
-    app.wait_text_shown("No agent CLI was found on this computer's terminal PATH.");
+    app.wait_element("AXButton", "Claude Code settings");
 
-    let elements = app.elements();
-    let toggles = agents.map(|agent| {
+    // Every agent has a closed row; opening one shows its integration.
+    let rows = ["Claude Code", "Codex", "OpenCode", "Pi"];
+    for agent in rows {
+        app.wait_element("AXButton", &format!("{agent} settings"));
         let label = format!("{agent} Cate integration");
-        let mut shown = elements.iter();
-        let toggle = shown.find(|element| element.role == "AXCheckBox" && element.label == label);
-        toggle
-            .unwrap_or_else(|| panic!("no toggle of {agent}"))
-            .clone()
-    });
-    let names = agents.map(|agent| {
-        let mut shown = elements.iter();
-        let name = shown.find(|element| [&element.label, &element.value].contains(&&agent.into()));
-        name.unwrap_or_else(|| panic!("no row of {agent}")).y
-    });
-    let captions = elements
-        .iter()
-        .filter(|element| {
-            let caption = "Not found on this computer's terminal PATH";
-            element.label == caption || element.value == caption
-        })
-        .count();
-    assert_eq!(captions, agents.len(), "one caption for each agent");
-    for (row, toggle) in toggles.iter().enumerate() {
-        assert_eq!(toggle.value, "1", "{}: on unless turned off", agents[row]);
-        assert!(
-            names[row] < toggle.y + toggle.height,
-            "{} is above",
-            agents[row]
-        );
-        assert!(names.get(row + 1).is_none_or(|next| toggle.y < *next));
+        assert!(app.find("AXCheckBox", &label).is_none(), "{label}");
+    }
+    for agent in rows {
+        app.click("AXButton", &format!("{agent} settings"));
+        let toggle = app.wait_element("AXCheckBox", &format!("{agent} Cate integration"));
+        assert_eq!(toggle.value, "1", "{agent}: on unless turned off");
     }
 }
 
@@ -68,6 +49,7 @@ fn sign_in_waits_behind_settings_until_its_terminal_is_opened() {
     let home = app.fixture.root().join("home");
     app.open_settings("Agents");
     app.wait_element("AXButton", "Close Settings");
+    app.click("AXButton", "Claude Code settings");
     app.click("AXButton", "Sign in");
     app.wait_for("the program that signs in", |_| {
         home.join("asked").exists().then_some(())

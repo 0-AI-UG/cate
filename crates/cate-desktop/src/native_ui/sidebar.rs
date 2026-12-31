@@ -10,7 +10,8 @@ use super::{
     app_updates, bind_button_action,
     design::{
         self, ActiveCateTheme, At, Glyph, Tip, Tipped,
-        metrics::{HEADER_HEIGHT, RADIUS, ROW_HEIGHT, TEXT_MD, WINDOW_CONTROLS_INSET},
+        metrics::{HEADER_HEIGHT, RADIUS, ROW_HEIGHT, TEXT_MD, toggle_inset},
+        resize_line,
     },
     repository::RepositoryTab,
     repository_session::RepositoryScreen,
@@ -27,18 +28,25 @@ use cate_desktop::DesktopWorkspace;
 use cate_model::{Document, PanelId, PanelKind, Placement, WindowId, WorktreeStatus};
 use cate_protocol::terminal_rpc::ForegroundProgram;
 use gpui_kit::{
-    AnyElement, App, Bounds, ClickEvent, Context, DragMoveEvent, ElementId, IntoElement,
-    MouseButton, MouseDownEvent, ParentElement, Pixels, Render, SharedString, Styled, Window,
+    Animation, AnimationExt, AnyElement, App, Bounds, ClickEvent, Context, DragMoveEvent,
+    ElementId, IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels, Render,
+    SharedString, Styled, Window,
+    base::animation::cubic_bezier,
     canvas,
     component::{
         ActiveTheme, Disableable, Selectable, Sizable,
+        button::{ButtonCustomVariant, ButtonVariants},
         input::{Input, InputEvent, InputState},
     },
-    div, img,
+    div, img, linear_color_stop, linear_gradient,
     prelude::*,
     px,
 };
-use std::{cell::Cell, rc::Rc, time::Duration};
+use std::{
+    cell::Cell,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 /// How long a peek outlasts the pointer leaving a thread, for it to reach the
 /// next one (Electron `PEEK_LEAVE_MS`).
@@ -48,33 +56,49 @@ fn row_group(index: usize) -> SharedString {
     format!("sidebar-workspace-{index}").into()
 }
 
-/// Opens the row's menu under itself; seen while the row is hovered. It
-/// keeps its width, so hovering never moves what is beside it.
+/// Opens the row's menu under itself; seen while the row is hovered or the
+/// menu is open. It keeps its width, so hovering never moves what is beside it.
 fn more_button(
     index: usize,
     workspace: &DesktopWorkspace,
+    open: bool,
     cx: &Context<WorkspacesView>,
 ) -> impl IntoElement + use<> {
     let place = Rc::new(Cell::new(Bounds::default()));
     let drawn = Rc::clone(&place);
     let workspace = workspace.clone();
+    let clear = gpui_kit::transparent_black();
     div()
+        .id(("sidebar-workspace-more-place", index))
         .relative()
         .flex_none()
-        .opacity(0.0)
-        .group_hover(row_group(index), |button| button.opacity(1.0))
+        .opacity(if open { 1.0 } else { 0.0 })
+        .when(!open, |button| {
+            button
+                .group_hover(row_group(index), |button| button.opacity(0.8))
+                .hover(|button| button.opacity(1.0))
+        })
         .child(
             canvas(move |bounds, _, _| drawn.set(bounds), |_, (), _, _| {})
                 .absolute()
                 .size_full(),
         )
         .child(bind_button_action(
-            design::icon_button(
+            design::muted_button(
                 ("sidebar-workspace-more", index),
+                format!("sidebar-workspace-more-{index}"),
                 Glyph::Ellipsis,
+                14.0,
                 "Workspace actions",
+                cx,
             )
-            .xsmall(),
+            .custom(
+                ButtonCustomVariant::new(cx)
+                    .foreground(cx.cate().app.text_secondary)
+                    .hover(clear)
+                    .active(clear),
+            )
+            .size(ui_px(20.0)),
             cx,
             move |view, window, cx| {
                 view.open_sidebar_menu(
@@ -87,12 +111,30 @@ fn more_button(
         ))
 }
 
+/// Legacy `transition-[width] duration-200 ease-in-out`.
+const SLIDE: Duration = Duration::from_millis(200);
+
+#[derive(Clone, Copy)]
+pub(super) struct Slide {
+    since: Instant,
+    /// How much of the sidebar showed as it began, from none to all.
+    from: f32,
+}
+
+impl Slide {
+    fn shown(self, hidden: bool, passed: Duration) -> f32 {
+        let to = f32::from(u8::from(!hidden));
+        let passed = (passed.as_secs_f32() / SLIDE.as_secs_f32()).min(1.0);
+        self.from + (to - self.from) * cubic_bezier(0.4, 0.0, 0.2, 1.0)(passed)
+    }
+}
+
 pub(super) const MIN_WIDTH: f32 = 220.0;
-/// The wordmark's glyphs in the header bar: legacy `CateLogo` is `h-7`
-/// (28 px) with 20 of its 224 viewBox units empty above the glyphs.
-const LOGO_HEIGHT: f32 = 28.0 * 204.0 / 224.0;
-/// The space legacy's viewBox leaves above the glyphs.
-const LOGO_TOP: f32 = 28.0 - LOGO_HEIGHT;
+/// The legacy header mark: a 28px square around the wordmark's 389 x 224 box,
+/// whose upper 20 units are air.
+const LOGO_BOX: f32 = 28.0;
+const LOGO_HEIGHT: f32 = LOGO_BOX * 204.0 / 389.0;
+const LOGO_TOP: f32 = LOGO_BOX * 20.0 / 389.0;
 /// Panel rows (legacy `rounded-lg`).
 const RADIUS_LG_ROW: f32 = 8.0;
 pub(super) const MAX_WIDTH: f32 = 400.0;
@@ -267,7 +309,10 @@ pub(super) fn panel_tree(document: &Document, root: Option<&str>, programs: Prog
                         node,
                         stack,
                         index,
-                    } if *on == canvas => Some(((node.clone(), stack.clone(), *index), child)),
+                    } if *on == canvas => {
+                        let creation = document.canvases.get(on)?.nodes.get(node)?.creation;
+                        Some(((creation, node.clone(), stack.clone(), *index), child))
+                    }
                     _ => None,
                 })
                 .collect();
@@ -303,17 +348,6 @@ impl PanelTree {
     }
 }
 
-fn kind_glyph(kind: PanelKind) -> Glyph {
-    match kind {
-        PanelKind::Terminal => Glyph::Terminal,
-        PanelKind::Editor => Glyph::FileText,
-        PanelKind::Browser => Glyph::Globe,
-        PanelKind::Review => Glyph::GitCompare,
-        PanelKind::Canvas => Glyph::LayoutDashboard,
-        PanelKind::Surface => Glyph::Square,
-    }
-}
-
 /// The panel's kind, or the logo of the agent that runs there.
 fn panel_icon(kind: PanelKind, mark: &PanelMark) -> AnyElement {
     match mark.agent {
@@ -324,7 +358,7 @@ fn panel_icon(kind: PanelKind, mark: &PanelMark) -> AnyElement {
             .size(ui_px(11.0))
             .flex_none()
             .into_any_element(),
-        None => design::icon(kind_glyph(kind))
+        None => design::icon(design::panel_glyph(kind))
             .size(ui_px(11.0))
             .into_any_element(),
     }
@@ -344,11 +378,22 @@ fn workspace_glyph(theme: &design::Palette) -> gpui_kit::Div {
         )
 }
 
-/// A workspace's row and what it shows below.
-fn workspace_card(row: AnyElement, expanded: Option<AnyElement>) -> AnyElement {
+/// A workspace's row and what it shows below, lit while the pointer is over
+/// it, its menu is open or it is one of several selected.
+fn workspace_card(
+    row: AnyElement,
+    expanded: Option<AnyElement>,
+    lit: bool,
+    under: gpui_kit::Hsla,
+) -> AnyElement {
     div()
+        .when(lit, |card| card.bg(under))
+        .hover(move |card| card.bg(under))
         .flex()
         .flex_col()
+        .my_1()
+        .pb_1()
+        .rounded(ui_px(RADIUS))
         .child(row)
         .children(expanded)
         .into_any_element()
@@ -442,7 +487,7 @@ impl WorkspacesView {
                 .my(ui_px(2.0))
                 .pl(ui_px(
                     28.0 + 12.0 * f32::from(row.depth)
-                        - if disclosure.is_some() { 17.0 } else { 0.0 },
+                        - if disclosure.is_some() { 16.0 } else { 0.0 },
                 ))
                 .pr_2()
                 .flex()
@@ -497,14 +542,19 @@ impl WorkspacesView {
                         })
                         .aria_expanded(!collapsed)
                         .flex_none()
-                        .size(ui_px(11.0))
+                        .size(ui_px(10.0))
+                        // Legacy `transition-transform`: it turns open and shut.
                         .child(
-                            design::icon(if collapsed {
-                                Glyph::ChevronRight
-                            } else {
-                                Glyph::ChevronDown
-                            })
-                            .size(ui_px(11.0)),
+                            design::icon(Glyph::ChevronRight)
+                                .size(ui_px(10.0))
+                                .with_animation(
+                                    ("sidebar-disclosure-turn", usize::from(collapsed)),
+                                    Animation::new(Duration::from_millis(150)),
+                                    move |chevron, passed| {
+                                        let turned = if collapsed { 1.0 - passed } else { passed };
+                                        chevron.rotate(gpui_kit::percentage(turned * 0.25))
+                                    },
+                                ),
                         )
                         .on_click(cx.listener(move |view, _, _, cx| {
                             cx.stop_propagation();
@@ -602,15 +652,12 @@ impl WorkspacesView {
             .px_1()
             .rounded(ui_px(RADIUS))
             .text_size(ui_px(TEXT_MD))
-            .text_color(if current {
+            .text_color(if current || selected {
                 theme.text_primary
             } else {
                 theme.text_secondary
             })
-            .when(selected, |row| row.bg(theme.accent.opacity(0.18)))
-            .when(!current, |row| {
-                row.cursor_pointer().hover(|row| row.bg(theme.hover))
-            })
+            .when(!current, |row| row.cursor_pointer())
             .on_click(cx.listener(move |view, event: &ClickEvent, window, cx| {
                 view.click_workspace_row(target.clone(), event.modifiers(), window, cx)
             }))
@@ -678,6 +725,7 @@ impl WorkspacesView {
                             .flex_1()
                             .min_w_0()
                             .truncate()
+                            .text_color(theme.text_secondary)
                             .when(!in_use, |name| name.opacity(0.7))
                             .when(current, |name| name.cursor_text())
                             .tip(if current {
@@ -707,7 +755,12 @@ impl WorkspacesView {
             )
             .children(self.row_status(workspace, cx))
             .children(self.presence_spot(workspace, cx))
-            .child(more_button(index, workspace, cx))
+            .child(more_button(
+                index,
+                workspace,
+                self.sidebar_lit.as_ref() == Some(workspace),
+                cx,
+            ))
             .into_any_element()
     }
 
@@ -773,6 +826,55 @@ impl WorkspacesView {
     }
 
     /// The left sidebar, beside every screen.
+    pub(super) fn set_sidebar_hidden(&mut self, hidden: bool, cx: &mut Context<Self>) {
+        if self.sidebar_hidden == hidden {
+            return;
+        }
+        // One turned back halfway leaves from where it is.
+        let from = match self.sidebar_slide {
+            Some(slide) => slide.shown(self.sidebar_hidden, slide.since.elapsed()),
+            None => f32::from(u8::from(!self.sidebar_hidden)),
+        };
+        self.sidebar_hidden = hidden;
+        self.sidebar_slide = (!cx.reduce_motion()).then(|| Slide {
+            since: Instant::now(),
+            from,
+        });
+        cx.notify();
+    }
+
+    /// The sidebar's place in the window: its width slides as legacy's did.
+    pub(super) fn sidebar_column(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        self.sidebar_slide = self
+            .sidebar_slide
+            .filter(|slide| slide.since.elapsed() < SLIDE);
+        self.sidebar_lit = design::menu_shows("sidebar-row-menu", window, cx)
+            .then(|| self.sidebar_menu_for.clone())
+            .flatten();
+        let Some(slide) = self.sidebar_slide else {
+            return self.sidebar_shown().then(|| self.sidebar(cx));
+        };
+        if matches!(self.snapshot.screen, super::Screen::Unavailable) {
+            return None;
+        }
+        window.request_animation_frame();
+        let shown = slide.shown(self.sidebar_hidden, slide.since.elapsed());
+        Some(
+            div()
+                .h_full()
+                .flex_none()
+                .flex()
+                .overflow_hidden()
+                .w(px(self.sidebar_width * shown))
+                .child(self.sidebar(cx))
+                .into_any_element(),
+        )
+    }
+
     pub(super) fn sidebar(&self, cx: &Context<Self>) -> AnyElement {
         let theme = cx.cate().app.clone();
         let shown = self.shown_workspace();
@@ -783,10 +885,11 @@ impl WorkspacesView {
             } if !matches!(repository, RepositoryScreen::Unavailable) => {
                 let folder = folder.clone();
                 Some(bind_button_action(
-                    design::icon_button(
+                    design::muted_icon_button(
                         "workspace-repository",
                         Glyph::GitPullRequest,
                         "Repository",
+                        cx,
                     ),
                     cx,
                     move |view, _, cx| {
@@ -798,7 +901,12 @@ impl WorkspacesView {
         };
         let usage = {
             bind_button_action(
-                design::icon_button("workspace-historical-usage", Glyph::ChartNoAxes, "Usage"),
+                design::muted_icon_button(
+                    "workspace-historical-usage",
+                    Glyph::ChartNoAxes,
+                    "Usage",
+                    cx,
+                ),
                 cx,
                 move |view, _, cx| {
                     let Some(folder) = view.workspace_on_canvas().cloned() else {
@@ -817,7 +925,7 @@ impl WorkspacesView {
         };
         let settings_shown = self.settings_page.is_some();
         let settings = bind_button_action(
-            design::icon_button("workspace-settings", Glyph::Settings, "Settings")
+            design::muted_icon_button("workspace-settings", Glyph::Settings, "Settings", cx)
                 .selected(settings_shown),
             cx,
             |view, _, cx| {
@@ -829,15 +937,27 @@ impl WorkspacesView {
         // Unread notes after an update tint the button (legacy `pending`).
         let unread = self.whats_new_launch() == super::whats_new::Launch::Pending;
         let whats_new = bind_button_action(
-            design::icon_button("whats-new", Glyph::FileText, "What's New")
-                .selected(self.whats_new_open)
-                .when(unread, |button| {
-                    button.icon(design::icon(Glyph::FileText).text_color(cx.cate().app.accent))
-                }),
+            match unread {
+                true => design::icon_button("whats-new", Glyph::FileText, "What's New")
+                    .map(design::wide_glyph)
+                    .icon(design::icon(Glyph::FileText).text_color(cx.cate().app.accent)),
+                false => design::muted_icon_button("whats-new", Glyph::FileText, "What's New", cx),
+            }
+            .selected(self.whats_new_open),
             cx,
             |view, _, cx| view.toggle_whats_new(cx),
         );
-        let update = self.update_button(unread, cx);
+        let update = design::Tone::Muted.of(
+            self.update_button(unread, cx).unwrap_or_else(|| {
+                design::icon_button(
+                    "sidebar-update",
+                    Glyph::RefreshCw,
+                    "Updates unavailable in this build",
+                )
+                .map(design::wide_glyph)
+            }),
+            cx,
+        );
         let listed = &self.snapshot.history.listed;
         let query = self.sidebar_query(cx);
         let mut workspaces: Vec<AnyElement> = Vec::new();
@@ -864,7 +984,10 @@ impl WorkspacesView {
                     let current = Some(workspace) == shown;
                     let row = self.workspace_row(*index, workspace, current, reached, cx);
                     let expanded = self.below_row(workspace, cx);
-                    rows.push(workspace_card(row, expanded));
+                    let lit = self.sidebar_lit.as_ref() == Some(workspace)
+                        || (!current && self.sidebar_selection.contains(workspace));
+                    let under = theme.surface[2].opacity(0.5);
+                    rows.push(workspace_card(row, expanded, lit, under));
                 }
             }
             workspaces.push(self.section(&group, rows, cx));
@@ -931,7 +1054,7 @@ impl WorkspacesView {
             .flex_col()
             // Legacy: surface-1 mixed with transparent at the tint.
             .bg(theme.surface[1])
-            .border_r_1()
+            .border_r(crate::native_ui::design::HAIRLINE)
             .border_color(theme.border_subtle)
             .text_color(theme.text_secondary)
             .child(
@@ -940,25 +1063,34 @@ impl WorkspacesView {
                     .flex_none()
                     .flex()
                     .items_center()
-                    .gap_1()
-                    .pl(px(WINDOW_CONTROLS_INSET))
+                    .pl(px(toggle_inset(self.fullscreen)))
                     .pr_2()
                     .child(bind_button_action(
-                        design::icon_button("hide-sidebar", Glyph::PanelLeft, "Hide Sidebar"),
+                        design::muted_icon_button(
+                            "hide-sidebar",
+                            Glyph::PanelLeft,
+                            "Hide Sidebar",
+                            cx,
+                        ),
                         cx,
                         |view, _, cx| {
-                            view.sidebar_hidden = true;
-                            cx.notify();
+                            view.set_sidebar_hidden(true, cx);
                         },
                     ))
                     // Legacy `SidebarSectionHeader large`: the wordmark sits
                     // in the header bar beside the hide button.
                     .child(
                         div()
-                            .ml_1()
-                            .mt(px(LOGO_TOP))
+                            .ml_2()
+                            .size(ui_px(LOGO_BOX))
                             .flex_none()
-                            .child(design::logo(LOGO_HEIGHT, theme.text_primary)),
+                            .flex()
+                            .items_center()
+                            .child(
+                                div()
+                                    .mt(ui_px(LOGO_TOP))
+                                    .child(design::logo(LOGO_HEIGHT, theme.text_primary)),
+                            ),
                     )
                     .child(div().flex_1().h_full().on_mouse_down(
                         MouseButton::Left,
@@ -975,6 +1107,7 @@ impl WorkspacesView {
                                     Glyph::Plus,
                                     "Open Workspace…",
                                 )
+                                .map(design::wide_glyph)
                                 .selected(self.workspace_picker_open),
                                 cx,
                                 |view, window, cx| view.toggle_workspace_picker(window, cx),
@@ -984,47 +1117,108 @@ impl WorkspacesView {
             )
             .children(search.map(|search| {
                 div().flex_none().px_2().pt_1().pb_1().child(
-                    Input::new(search)
-                        .small()
-                        .appearance(false)
-                        .prefix(design::icon(Glyph::Search).size(ui_px(14.0)))
-                        .aria_label("Search"),
+                    // Legacy `SearchField` here is `h-7`: a faint fill under
+                    // the pointer, a firmer one while it is being typed in.
+                    div()
+                        .h(ui_px(28.0))
+                        .rounded_md()
+                        .flex()
+                        .items_center()
+                        .map(|field| match self.search_focused {
+                            true => field.bg(theme.text_primary.opacity(0.07)),
+                            false => {
+                                let under = theme.text_primary.opacity(0.05);
+                                field.hover(move |field| field.bg(under))
+                            }
+                        })
+                        .child(
+                            Input::new(search)
+                                .small()
+                                .text_size(ui_px(13.0))
+                                .appearance(false)
+                                .cleanable(true)
+                                // Legacy puts the glyph 4.5px in, 8px before the text.
+                                .prefix(
+                                    div().ml(ui_px(-3.5)).mr(ui_px(3.5)).child(
+                                        design::icon(Glyph::Search)
+                                            .size(ui_px(14.0))
+                                            .text_color(theme.text_muted),
+                                    ),
+                                )
+                                .aria_label("Search"),
+                        ),
                 )
             }))
             .child(
                 div()
-                    .id("sidebar-workspaces")
-                    .track_focus(&self.sidebar_focus)
-                    .on_key_down(
-                        cx.listener(|view, event: &gpui_kit::KeyDownEvent, window, cx| {
-                            if view.delete_key_in_sidebar(event, window, cx) {
-                                cx.stop_propagation();
-                            }
-                        }),
-                    )
+                    .relative()
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .px_2()
-                    .pb_2()
-                    .child(content),
-            )
-            .child(
-                div()
-                    .flex_none()
                     .flex()
-                    .items_center()
-                    .gap_1()
-                    .px_2()
-                    .pt_1()
-                    .pb_2()
-                    .children(repository)
-                    .child(usage)
-                    .child(settings)
-                    .child(div().flex_1())
-                    .children(self.share_computer_button(cx))
-                    .child(whats_new)
-                    .children(update),
+                    .flex_col()
+                    .child(
+                        div()
+                            .id("sidebar-workspaces")
+                            .track_focus(&self.sidebar_focus)
+                            .on_key_down(cx.listener(
+                                |view, event: &gpui_kit::KeyDownEvent, window, cx| {
+                                    if view.delete_key_in_sidebar(event, window, cx) {
+                                        cx.stop_propagation();
+                                    }
+                                },
+                            ))
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .px_2()
+                            // Clear of the buttons that float over its end.
+                            .pb(px(80.0))
+                            .child(content),
+                    )
+                    // Rows scrolling up fade out under the search field.
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .right_0()
+                            .h(ui_px(12.0))
+                            .bg(linear_gradient(
+                                180.0,
+                                linear_color_stop(theme.surface[1], 0.0),
+                                linear_color_stop(theme.surface[1].opacity(0.0), 1.0),
+                            )),
+                    )
+                    // The list scrolls behind the buttons and fades out, no
+                    // hard edge; only the buttons take the pointer.
+                    .child(
+                        div()
+                            .absolute()
+                            .bottom_0()
+                            .left_0()
+                            .right_0()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .px_2()
+                            .pt(ui_px(64.0))
+                            .pb_2()
+                            .bg(linear_gradient(
+                                0.0,
+                                linear_color_stop(theme.surface[1], 0.25),
+                                linear_color_stop(theme.surface[1].opacity(0.0), 1.0),
+                            ))
+                            .children(repository.map(|button| div().occlude().child(button)))
+                            .child(div().occlude().child(usage))
+                            .children(
+                                self.share_computer_button(cx)
+                                    .map(|button| div().occlude().child(button)),
+                            )
+                            .child(div().occlude().child(settings))
+                            .child(div().flex_1())
+                            .child(div().occlude().child(whats_new))
+                            .child(div().occlude().child(update)),
+                    ),
             )
             .child(
                 div()
@@ -1032,11 +1226,27 @@ impl WorkspacesView {
                     .absolute()
                     .top_0()
                     .right(ui_px(-2.0))
-                    .w(ui_px(4.0))
+                    .w(ui_px(8.0))
                     .h_full()
                     .cursor_col_resize()
-                    .hover(|edge| edge.bg(theme.accent.opacity(0.3)))
-                    .on_drag(SidebarResize, |_, _, _, cx| cx.new(|_| SidebarResize)),
+                    .on_hover(cx.listener(|view, over: &bool, _, cx| {
+                        view.sidebar_edge_hovered = *over;
+                        cx.notify();
+                    }))
+                    .on_drag(SidebarResize, |_, _, _, cx| cx.new(|_| SidebarResize))
+                    // Legacy `Splitter`: a line that comes in after a moment.
+                    .children(self.sidebar_edge_hovered.then(|| {
+                        resize_line(true, theme.accent)
+                            .absolute()
+                            .top_0()
+                            .right(ui_px(2.0))
+                            .h_full()
+                            .with_animation(
+                                "sidebar-resize-line",
+                                Animation::new(Duration::from_millis(300)),
+                                |line, passed| line.opacity(((passed - 0.5) * 2.0).max(0.0)),
+                            )
+                    })),
             )
             .into_any_element()
     }
@@ -1806,6 +2016,7 @@ impl WorkspacesView {
         };
         Some(bind_button_action(
             design::icon_button("sidebar-update", glyph, label)
+                .map(design::wide_glyph)
                 .when_some(color, |button, color| {
                     button.icon(design::icon(glyph).text_color(color))
                 })
@@ -1822,5 +2033,22 @@ impl WorkspacesView {
                 }
             },
         ))
+    }
+}
+
+#[cfg(test)]
+mod slide {
+    use super::{Duration, Instant, SLIDE, Slide};
+
+    #[test]
+    fn the_sidebar_slides_shut_rather_than_jumping() {
+        let slide = Slide {
+            since: Instant::now(),
+            from: 1.0,
+        };
+        assert_eq!(slide.shown(true, Duration::ZERO), 1.0);
+        let half = slide.shown(true, SLIDE / 2);
+        assert!(half > 0.0 && half < 1.0, "{half}");
+        assert!(slide.shown(true, SLIDE).abs() < 0.001);
     }
 }

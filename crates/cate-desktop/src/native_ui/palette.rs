@@ -24,9 +24,10 @@ use cate_protocol::file_rpc::{
 };
 use cate_protocol::repository_rpc::Checkouts;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, FocusHandle, IntoElement, KeyBinding, ParentElement, Styled,
-    Task, Window, actions,
+    Animation, AnimationExt, AnyElement, App, BoxShadow, Context, Entity, FocusHandle, IntoElement,
+    KeyBinding, ParentElement, Styled, Task, Window, actions,
     base::actions::Cancel,
+    base::animation::cubic_bezier,
     component::command::{Command as Palette, CommandGroup, CommandItem, CommandState},
     div,
     prelude::*,
@@ -205,8 +206,10 @@ impl ShellCommand {
             Self::OpenFolder => Glyph::FolderOpen,
             Self::ConnectComputer => Glyph::Users,
             Self::Canvas(CanvasCommand::NewTerminal) => Glyph::Terminal,
-            Self::Canvas(CanvasCommand::NewFilesPanel) => Glyph::FileText,
+            Self::Canvas(CanvasCommand::NewFilesPanel) => Glyph::Folders,
             Self::Canvas(CanvasCommand::NewBrowser) => Glyph::Globe,
+            Self::Canvas(CanvasCommand::NewReview) => Glyph::GitCompare,
+            Self::Canvas(CanvasCommand::NewCanvas) => Glyph::Grid2x2,
             Self::Canvas(CanvasCommand::Panel(PanelAction::Close)) => Glyph::Close,
             Self::Canvas(CanvasCommand::Claimed(PanelClaim::ToggleSearch)) => Glyph::Search,
             Self::Canvas(_) => Glyph::LayoutDashboard,
@@ -458,17 +461,6 @@ fn document_order(document: &Document) -> Vec<&PanelId> {
         nodes.into_iter().flat_map(|node| node.dock.panels())
     });
     docked.chain(on_canvases).collect()
-}
-
-fn kind_glyph(kind: PanelKind) -> Glyph {
-    match kind {
-        PanelKind::Terminal => Glyph::Terminal,
-        PanelKind::Editor => Glyph::FileText,
-        PanelKind::Browser => Glyph::Globe,
-        PanelKind::Review => Glyph::GitCompare,
-        PanelKind::Canvas => Glyph::LayoutDashboard,
-        PanelKind::Surface => Glyph::Square,
-    }
 }
 
 /// A panel definition's command by index.
@@ -737,8 +729,15 @@ fn item(
                         .w_full()
                         .flex()
                         .items_center()
-                        .gap_2()
-                        .child(design::icon(Glyph::FolderOpen))
+                        .gap(design::ui_px(10.0))
+                        // Legacy marks a workspace with a muted dot.
+                        .child(
+                            div()
+                                .flex_none()
+                                .size(design::ui_px(10.0))
+                                .rounded_full()
+                                .bg(muted),
+                        )
                         .child(
                             div()
                                 .flex_1()
@@ -769,7 +768,7 @@ fn item(
         Entry::File { path, name } => {
             let name = name.clone();
             let relative = super::repository::file_path_label(path);
-            let file = cx.cate().app.git_modified;
+            let file = cx.cate().app.panel_editor;
             CommandItem::new()
                 .label(name.clone())
                 // The query that found it: the runtime matches the whole
@@ -802,7 +801,7 @@ fn item(
         }
         Entry::NewPanel { kind, label, .. } => CommandItem::new()
             .label(label.clone())
-            .icon(design::icon(kind_glyph(*kind)))
+            .icon(design::icon(design::panel_glyph(*kind)))
             .keywords(["worktree", "checkout"]),
         Entry::Panel { title, kind, .. } => {
             let title = title.clone();
@@ -816,11 +815,11 @@ fn item(
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(design::icon(kind_glyph(kind)))
+                        .child(design::icon(design::panel_glyph(kind)))
                         .child(div().flex_1().min_w_0().truncate().child(title.clone()))
                         .child(
                             div()
-                                .text_size(design::ui_px(design::metrics::TEXT_XS))
+                                .text_size(design::ui_px(11.0))
                                 .text_color(muted)
                                 .child(kind_label(kind)),
                         )
@@ -945,8 +944,12 @@ impl WorkspacesView {
                 "Search commands and workspaces"
             })
             .bordered(false)
-            // Legacy: agent-rgb at 25% behind the row, 40% as its inset ring.
-            .selected_colors(theme.agent.opacity(0.25), theme.agent.opacity(0.4))
+            // Legacy `bg-row-selected`: a neutral overlay and no ring.
+            .framed_search(theme.surface[2], theme.border_subtle, theme.border_strong)
+            .selected_colors(
+                theme.text_primary.opacity(0.07),
+                gpui_kit::transparent_black(),
+            )
             .max_h(design::ui_px(440.0))
             .empty(move |_, _, _| {
                 div()
@@ -1049,10 +1052,17 @@ impl WorkspacesView {
                         .flex()
                         .flex_col()
                         .rounded(design::ui_px(design::metrics::RADIUS_DIALOG))
-                        .border_1()
+                        .border(crate::native_ui::design::HAIRLINE)
                         .border_color(design::dialog_border())
                         .bg(theme.surface[1])
-                        .shadow_lg()
+                        // Legacy `CARD_SURFACE`.
+                        .shadow(vec![BoxShadow {
+                            color: gpui_kit::hsla(0.0, 0.0, 0.0, 0.8),
+                            offset: gpui_kit::point(gpui_kit::px(0.0), gpui_kit::px(16.0)),
+                            blur_radius: gpui_kit::px(48.0),
+                            spread_radius: gpui_kit::px(-16.0),
+                            inset: false,
+                        }])
                         .overflow_hidden()
                         .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
                             cx.stop_propagation()
@@ -1065,7 +1075,7 @@ impl WorkspacesView {
                                 .gap_3()
                                 .px_4()
                                 .py_1p5()
-                                .border_t_1()
+                                .border_t(crate::native_ui::design::HAIRLINE)
                                 .border_color(gpui_kit::hsla(0.0, 0.0, 1.0, 0.07))
                                 .bg(gpui_kit::hsla(0.0, 0.0, 1.0, 0.025))
                                 .text_size(design::ui_px(11.5))
@@ -1079,6 +1089,13 @@ impl WorkspacesView {
                             Some(_) => card.into_any_element(),
                             None => design::dialog("command-palette-card", card).into_any_element(),
                         }),
+                )
+                // Legacy fades the backdrop and card in.
+                .with_animation(
+                    "command-palette-in",
+                    Animation::new(Duration::from_millis(150))
+                        .with_easing(cubic_bezier(0.2, 0.8, 0.2, 1.0)),
+                    |overlay, done| overlay.opacity(done),
                 )
                 .into_any_element(),
         )

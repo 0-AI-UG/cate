@@ -135,7 +135,7 @@ fn the_canvas_moves_an_unused_page_which_keeps_its_document() {
         x,
         y,
         dx: -60,
-        dy: -90,
+        dy: -40,
     };
     pages.app.driver.send(&turn).unwrap();
     pages.app.wait_for("the canvas to have moved", |app| {

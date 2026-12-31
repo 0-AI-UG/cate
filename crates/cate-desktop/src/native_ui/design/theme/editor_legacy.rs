@@ -73,7 +73,7 @@ fn replacing_a_custom_palette_reprojects_all_native_colors_for_each_builtin_or_f
 #[ignore = "gap: theme-ui-scale-upper-bound"]
 fn native_appearance_scale_keeps_the_legacy_upper_clamp_and_nan_default() {
     let mut kit = KitTheme::default();
-    let base = super::super::metrics::TEXT_MD;
+    let base = super::super::metrics::REM;
 
     scale_text(&mut kit, 1.25);
     assert_eq!(kit.font_size, px(base * 1.25));

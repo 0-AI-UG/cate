@@ -570,7 +570,7 @@ pub(in crate::native_ui) fn ui_scale(cx: &App) -> f32 {
 }
 
 fn scale_of(kit: &KitTheme) -> f32 {
-    kit.font_size.as_f32() / super::metrics::TEXT_MD
+    kit.font_size.as_f32() / super::metrics::REM
 }
 
 /// The device UI scale: GPUI Kit's root sets each window's rem size from the
@@ -581,13 +581,13 @@ fn scale_text(kit: &mut KitTheme, scale: f64) {
     } else {
         1.0
     };
-    kit.font_size = px(super::metrics::TEXT_MD * scale);
+    kit.font_size = px(super::metrics::REM * scale);
     kit.mono_font_size = px(super::metrics::TEXT_MONO * scale);
 }
 
 fn project(theme: &CateTheme, kit: &mut KitTheme) {
     let p = &theme.app;
-    let [s0, s1, s2, s3, s4, _, s6] = p.surface;
+    let [s0, s1, s2, s3, _, _, s6] = p.surface;
     let transparent = gpui_kit::transparent_black();
     let c = &mut kit.colors;
     c.background = s0;
@@ -599,7 +599,12 @@ fn project(theme: &CateTheme, kit: &mut KitTheme) {
     c.selection = p.accent.opacity(0.3);
     c.muted = s2;
     c.muted_foreground = p.text_muted;
-    c.accent = s3;
+    // What the kit shows under a hovered quiet button. Dark mode halves it,
+    // which gives legacy's `--surface-hover` overlay.
+    c.accent = Hsla {
+        a: (p.hover.a * if theme.dark { 2.0 } else { 1.0 }).min(1.0),
+        ..p.hover
+    };
     c.accent_foreground = p.text_primary;
     c.primary = p.accent;
     c.primary_hover = p.accent.opacity(0.9);
@@ -607,8 +612,8 @@ fn project(theme: &CateTheme, kit: &mut KitTheme) {
     c.primary_foreground = p.text_inverse;
     c.secondary = s2;
     c.secondary_hover = s3;
-    c.secondary_active = s4;
-    c.secondary_foreground = p.text_primary;
+    c.secondary_active = p.hover_strong;
+    c.secondary_foreground = p.text_secondary;
     c.danger = p.git_deleted;
     c.danger_hover = p.git_deleted.opacity(0.9);
     c.danger_active = p.git_deleted.opacity(0.8);
@@ -659,6 +664,8 @@ fn project(theme: &CateTheme, kit: &mut KitTheme) {
     c.scrollbar_thumb = p.scrollbar_thumb;
     c.scrollbar_thumb_hover = p.scrollbar_thumb_hover;
     c.switch = s6;
+    // Legacy `SwitchTrack`: a white knob in every theme.
+    c.switch_thumb = gpui_kit::white();
     c.overlay = p.scrim;
     c.window_border = p.border_subtle;
     c.drag_border = p.border_focus;
@@ -673,7 +680,8 @@ fn project(theme: &CateTheme, kit: &mut KitTheme) {
     c.magenta = p.git_renamed;
     kit.radius = px(super::metrics::RADIUS);
     kit.radius_lg = px(super::metrics::RADIUS_LG);
-    kit.font_size = px(super::metrics::TEXT_MD);
+    kit.font_family = super::metrics::FONT.into();
+    kit.font_size = px(super::metrics::REM);
     kit.mono_font_size = px(super::metrics::TEXT_MONO);
     kit.shadow = false;
     kit.highlight_theme = theme.editor.highlight_theme(&theme.name);
@@ -919,13 +927,13 @@ mod ui_scale_tests {
     fn the_device_ui_scale_sizes_the_base_and_mono_text_within_its_range() {
         let mut kit = KitTheme::default();
         scale_text(&mut kit, 1.5);
-        assert_eq!(kit.font_size, px(super::super::metrics::TEXT_MD * 1.5));
+        assert_eq!(kit.font_size, px(super::super::metrics::REM * 1.5));
         assert_eq!(
             kit.mono_font_size,
             px(super::super::metrics::TEXT_MONO * 1.5)
         );
         scale_text(&mut kit, 3.0);
-        assert_eq!(kit.font_size, px(super::super::metrics::TEXT_MD));
+        assert_eq!(kit.font_size, px(super::super::metrics::REM));
     }
 
     #[test]

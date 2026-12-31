@@ -1,11 +1,11 @@
+use super::chrome;
 use super::{CheckoutNames, RepositoryAction, RepositoryPane, bind_button_action, file_path_label};
-use cate_protocol::{
-    file_rpc::FilePath,
-    repository_rpc::{
-        LinkedCheckout, LinkedWorktree, WorktreeInventory, WorktreeRecord,
-        WorktreeRepositorySelection,
-    },
+use crate::native_ui::design::ActiveCateTheme as _;
+use crate::native_ui::design::{self, Glyph, ui_px};
+use cate_protocol::repository_rpc::{
+    LinkedCheckout, LinkedWorktree, WorktreeInventory, WorktreeRecord, WorktreeRepositorySelection,
 };
+use gpui_kit::base::StyledExt as _;
 use gpui_kit::{
     Context, Div, Role,
     base::Disableable,
@@ -71,19 +71,21 @@ impl WorktreeView {
         current: Option<&WorktreeRepositorySelection>,
         names: &CheckoutNames,
         folder: &str,
+        folder_path: &str,
         cx: &Context<RepositoryPane>,
-    ) -> Div {
+    ) -> (usize, Div) {
+        let mut total = 0;
         let mut list = div()
             .id("repository-worktree-list")
-            .flex_1()
             .min_h_0()
             .overflow_y_scroll();
         if let Some(inventory) = self.inventory.as_ref() {
             if inventory.repository_present {
+                total += 1;
                 list = list.child(self.row(
                     "repository-worktree-primary",
                     names.primary(folder),
-                    None,
+                    Some(folder_path.to_owned()),
                     Some(if current.is_none() {
                         "changes"
                     } else {
@@ -106,10 +108,11 @@ impl WorktreeView {
                             && &current.observation == observation
                     });
                     let target = checkout.clone();
+                    total += 1;
                     list = list.child(self.row(
                         format!("repository-worktree-{:?}", checkout.registration),
                         names.linked(checkout),
-                        Some(path),
+                        Some(file_path_label(path)),
                         selected.then_some("changes"),
                         move || RepositoryAction::ReviewWorktree(Box::new(target.clone())),
                         cx,
@@ -125,30 +128,35 @@ impl WorktreeView {
                 );
             }
         }
-        div()
+        let shown = div()
             .flex()
             .flex_col()
-            .flex_1()
             .min_h_0()
             .when_some(self.status.as_ref(), |pane, status| {
                 pane.child(self.status_label(status, cx))
             })
-            .child(list)
+            .child(list);
+        (total, shown)
     }
 
     fn row(
         &self,
         id: impl Into<gpui_kit::ElementId>,
         name: String,
-        path: Option<&FilePath>,
+        path: Option<String>,
         tag: Option<&'static str>,
         action: impl Fn() -> RepositoryAction + 'static,
         cx: &Context<RepositoryPane>,
     ) -> Button {
-        let muted = cx.theme().muted_foreground;
+        let theme = &cx.cate().app;
+        let selected = tag == Some("changes");
         bind_button_action(
-            Button::new(id)
+            chrome::row(id, theme.hover, cx)
                 .w_full()
+                .h(ui_px(if path.is_some() { 64.0 } else { 44.0 }))
+                .px_4()
+                .rounded(gpui_kit::px(0.0))
+                .when(selected, |row| row.bg(theme.text_primary.opacity(0.07)))
                 .accessibility_label(name.clone())
                 .disabled(self.busy)
                 .child(
@@ -157,23 +165,41 @@ impl WorktreeView {
                         .flex()
                         .items_center()
                         .gap_3()
+                        .child(design::icon(Glyph::GitBranch).size(ui_px(12.0)).flex_none())
                         .child(
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .child(div().text_ellipsis_middle().child(name))
+                                .child(
+                                    div()
+                                        .text_ellipsis_middle()
+                                        .text_size(ui_px(13.0))
+                                        .font_medium()
+                                        .child(name),
+                                )
                                 .when_some(path, |column, path| {
                                     column.child(
                                         div()
-                                            .text_sm()
+                                            .mt_1()
+                                            .text_size(ui_px(12.0))
                                             .text_ellipsis_middle()
-                                            .text_color(muted)
-                                            .child(file_path_label(path)),
+                                            .text_color(theme.text_muted)
+                                            .child(path),
                                     )
                                 }),
                         )
                         .when_some(tag, |row, tag| {
-                            row.child(div().flex_none().text_xs().text_color(muted).child(tag))
+                            row.child(
+                                div()
+                                    .flex_none()
+                                    .text_size(ui_px(10.0))
+                                    .text_color(if selected {
+                                        theme.activity_green
+                                    } else {
+                                        theme.text_muted
+                                    })
+                                    .child(tag),
+                            )
                         }),
                 ),
             cx,
@@ -189,7 +215,7 @@ impl WorktreeView {
             .flex_none()
             .px_4()
             .py_2()
-            .border_b_1()
+            .border_b(crate::native_ui::design::HAIRLINE)
             .border_color(cx.theme().border)
             .child(
                 div()

@@ -34,7 +34,7 @@ fn cards_slide_out_of_the_toolbar_one_at_a_time() {
         let (_, card) = app.wait_card(button, name);
         assert_eq!(
             (card.x, card.width),
-            (bar.x + 14.0, bar.width - 28.0),
+            (bar.x + 13.0, bar.width - 26.0),
             "{name}"
         );
         assert!(
@@ -140,7 +140,7 @@ fn the_compact_toolbar_shows_its_cards_and_labels_beside_it() {
     for (button, name, width) in [
         ("Add Terminal", "Start an agent", 176.0),
         (WORKTREES, "Worktrees", 236.0),
-        ("Keep awake: off", "Keep awake duration", 159.0),
+        ("Keep awake: off", "Keep awake duration", 212.0),
     ] {
         let (trigger, card) = app.wait_card(button, name);
         assert_eq!(card.width, width, "{name}");

@@ -11,7 +11,7 @@
 //! draws one of its own, with `MenuList::embedded`.
 
 use super::{
-    ActiveCateTheme, Glyph, button,
+    ActiveCateTheme, Glyph,
     flyout::{Glide, Slide, attached, beside, popup_height},
     icon, icon_button, kbd,
     keys::Keys,
@@ -22,15 +22,17 @@ use super::{
 };
 use crate::native_ui::{StatefulButton, on_press};
 use gpui_kit::{
-    AccessibleAction, Action, Anchor, AnyElement, AnyView, App, Bounds, Context, Entity, EntityId,
-    FocusHandle, Focusable, Global, Image, KeyBinding, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, NoAction, Pixels, Point, Role, ScrollHandle, SharedString,
-    StatefulInteractiveElement, Subscription, Task, Toggled, Window, WindowId, anchored,
+    AccessibleAction, Action, Anchor, Animation, AnimationExt, AnyElement, AnyView, App, Bounds,
+    BoxShadow, Context, Entity, EntityId, FocusHandle, Focusable, Global, Image, KeyBinding,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, NoAction, Pixels, Point, Role,
+    ScrollHandle, SharedString, StatefulInteractiveElement, Subscription, Task, Toggled, Window,
+    WindowId, anchored,
+    base::animation::cubic_bezier,
     base::{Button, Disableable, Selectable},
     canvas,
     component::{
         Sizable,
-        button::Button as StyledButton,
+        button::{Button as StyledButton, ButtonCustomVariant, ButtonVariants},
         input::{Input, InputState, Paste},
         spinner::Spinner,
     },
@@ -110,6 +112,8 @@ pub(in crate::native_ui) struct MenuRow {
     /// Of a row that turns something on or off.
     checked: Option<bool>,
     icon: Option<RowIcon>,
+    /// Its glyph is small and muted.
+    quiet: bool,
     /// Quiet text at its end.
     hint: Option<SharedString>,
     keys: Option<Keys>,
@@ -188,6 +192,7 @@ impl MenuRow {
             enabled: true,
             checked: None,
             icon: None,
+            quiet: false,
             hint: None,
             keys: None,
             does,
@@ -216,6 +221,12 @@ impl MenuRow {
 
     pub fn name(mut self, name: impl Into<SharedString>) -> Self {
         self.name = Some(name.into());
+        self
+    }
+
+    /// Draws the row's glyph small and muted.
+    pub fn quiet(mut self) -> Self {
+        self.quiet = true;
         self
     }
 
@@ -489,9 +500,25 @@ pub(in crate::native_ui) fn select<T: Clone + PartialEq + 'static>(
     pick: impl Fn(T, &mut Window, &mut App) + 'static,
 ) -> MenuButton {
     let name = name.into();
-    let button = button(id, shown)
+    // Legacy `Select`: a 28 high field, at least 120 wide, with its chevron
+    // at the far end.
+    let button = StyledButton::new(id)
+        .small()
+        .border(crate::native_ui::design::HAIRLINE)
+        .h(ui_px(28.0))
+        .min_w(ui_px(120.0))
         .accessibility_label(name.clone())
-        .child(icon(Glyph::ChevronDown).xsmall());
+        .child(
+            div()
+                .w_full()
+                .min_w(ui_px(102.0))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(shown.into())
+                .child(icon(Glyph::ChevronDown).xsmall()),
+        );
     let pick = Rc::new(pick);
     let mut select = MenuButton::new(button, format!("{id}-menu"), name, move |_, _| {
         let rows = options.iter().enumerate().map(|(index, (value, label))| {
@@ -519,6 +546,19 @@ impl RenderOnce for MenuButton {
         let (disabled, select, over) = (self.disabled, self.select, self.over);
         let button = self
             .button
+            // Legacy `Select`: a raised field with the subtle border.
+            .when(select, |button| {
+                let theme = &cx.cate().app;
+                button
+                    .custom(
+                        ButtonCustomVariant::new(cx)
+                            .color(theme.surface[5])
+                            .foreground(theme.text_primary)
+                            .hover(theme.surface[5])
+                            .active(theme.surface[5]),
+                    )
+                    .border_color(theme.border_subtle)
+            })
             .disabled(disabled)
             .when(open, |button| button.selected(true));
         let press = Rc::new(move |window: &mut Window, cx: &mut App| {
@@ -539,8 +579,20 @@ impl RenderOnce for MenuButton {
             }
         });
         let down = Rc::clone(&press);
+        // Legacy `Select`: its border turns strong under the pointer.
+        let strong = cx.cate().app.border_strong;
+        let edge = select.then(|| {
+            div()
+                .absolute()
+                .inset_0()
+                .rounded_md()
+                .border(crate::native_ui::design::HAIRLINE)
+                .border_color(gpui_kit::transparent_black())
+                .group_hover("menu-select", move |edge| edge.border_color(strong))
+        });
         div()
             .relative()
+            .group("menu-select")
             .when(select, |button| {
                 button.on_key_down(move |event, window, cx| {
                     if event.keystroke.key == "down" && !event.keystroke.modifiers.modified() {
@@ -549,6 +601,7 @@ impl RenderOnce for MenuButton {
                 })
             })
             .child(on_press(button, move |window, cx| press(window, cx)))
+            .children(edge)
             .child(
                 canvas(move |bounds, _, _| drawn.set(bounds), |_, (), _, _| {})
                     .absolute()
@@ -852,6 +905,29 @@ fn draw(open: &Open, cx: &App) -> AnyElement {
 
 /// Icons and marks before a row's label that say what it does.
 const SMALL_ICON: f32 = 12.0;
+/// Legacy's menu text, and the arrow and check beside it.
+const ROW_TEXT: f32 = 13.0;
+const ROW_MARK: f32 = 13.0;
+/// Legacy `.cate-stagger`: a cell of a row of icons rises and fades in, each
+/// a moment after the one before.
+fn rise_in(index: usize, cell: AnyElement) -> AnyElement {
+    const RISE: f32 = 240.0;
+    let delay = 70.0 + 30.0 * index.min(4) as f32;
+    let total = delay + RISE;
+    div()
+        .relative()
+        .child(cell)
+        .with_animation(
+            ("menu-cell-in", index),
+            Animation::new(std::time::Duration::from_millis(total as u64)),
+            move |cell, done| {
+                let passed = ((done * total - delay) / RISE).clamp(0.0, 1.0);
+                let risen = cubic_bezier(0.2, 0.8, 0.2, 1.0)(passed);
+                cell.opacity(risen).top(ui_px(6.0 * (1.0 - risen)))
+            },
+        )
+        .into_any_element()
+}
 /// The room for a digit at the end of a row.
 const DIGIT: f32 = 18.0;
 /// The key contexts of text fields.
@@ -1534,9 +1610,10 @@ impl MenuList {
                     .aria_label(row.label.clone())
                     .flex_none()
                     .px_2()
-                    .py_0p5()
-                    .text_xs()
-                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                    .pt(ui_px(6.0))
+                    .pb(ui_px(2.0))
+                    .text_size(ui_px(11.0))
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                     .text_color(match row.state {
                         Some((_, true)) => theme.git_deleted,
                         _ => theme.text_muted,
@@ -1624,16 +1701,19 @@ impl MenuList {
             .px_2()
             .justify_start()
             .line_height(relative(1.5))
-            .gap_3()
+            .gap_2()
             .rounded_md()
-            .text_xs()
-            .text_color(if enabled {
-                theme.text_primary
-            } else {
-                theme.text_muted
-            })
+            .text_size(ui_px(ROW_TEXT))
+            .text_color(theme.text_primary)
+            .when(!enabled, |row| row.opacity(0.4))
             .when(self.nav.active == Some(index), |row| {
-                row.bg(theme.hover).aria_active_descendant()
+                // The cells of a row of icons light up more.
+                let fill = if self.in_row {
+                    theme.hover_strong
+                } else {
+                    theme.hover
+                };
+                row.bg(fill).aria_active_descendant()
             })
             .when(row.drag.is_some(), |row| {
                 row.child(
@@ -1654,7 +1734,15 @@ impl MenuList {
                         chevron.rotate(radians(std::f32::consts::FRAC_PI_2))
                     })
             }))
-            .children(row.icon.as_ref().map(RowIcon::draw))
+            .children(row.icon.as_ref().map(|picture| {
+                match picture {
+                    RowIcon::Glyph(glyph) if row.quiet => icon(*glyph)
+                        .size(ui_px(ROW_MARK + 1.0))
+                        .text_color(theme.text_muted)
+                        .into_any_element(),
+                    picture => picture.draw(),
+                }
+            }))
             .map(|cell| {
                 if let Some(beside) = &row.beside {
                     // It gives way before the label does.
@@ -1673,7 +1761,11 @@ impl MenuList {
                     .tip(Tip::new(name).top())
             })
             .when(row.checked == Some(true), |row| {
-                row.child(icon(Glyph::Check).xsmall())
+                row.child(
+                    icon(Glyph::Check)
+                        .size(ui_px(ROW_MARK))
+                        .text_color(theme.text_secondary),
+                )
             })
             .children(
                 [row.hint.clone(), keys.map(SharedString::from)]
@@ -1698,7 +1790,11 @@ impl MenuList {
             .children(row.busy.as_ref().map(|work| spinner(work, cx)))
             .when_some(row.tip.clone(), |cell, tip| cell.tip(tip))
             .when(opens, |row| {
-                row.child(div().flex_none().text_color(theme.text_muted).child("›"))
+                row.child(
+                    icon(Glyph::ChevronRight)
+                        .size(ui_px(ROW_MARK))
+                        .text_color(theme.text_muted),
+                )
             })
             .children(switched.map(|on| switch_track(on, &theme)))
             .children(digit.map(|digit| {
@@ -1919,8 +2015,9 @@ impl Render for MenuList {
             div()
                 .flex_none()
                 .h(px(1.0))
+                .mx_2()
                 .my_1()
-                .bg(theme.border_subtle)
+                .bg(theme.text_primary.opacity(0.07))
                 .into_any_element()
         };
         let (mut lead, mut rows, mut tail) = (None, Vec::new(), Vec::new());
@@ -1932,6 +2029,11 @@ impl Render for MenuList {
             let (stays, starts) = (row.stays, row.line && !self.in_row);
             let digit = numbered.then(|| digit_of(index, &reachable).filter(|_| counts));
             let drawn = self.draw_row(index, digit, window, cx);
+            let drawn = if self.in_row {
+                rise_in(index, drawn)
+            } else {
+                drawn
+            };
             if self.leads(index) {
                 lead = Some(drawn);
                 continue;
@@ -2020,10 +2122,17 @@ impl Render for MenuList {
                 list.min_w(ui_px(self.min_width))
                     .max_w(ui_px(MAX_WIDTH))
                     .rounded(ui_px(8.0))
-                    .border_1()
-                    .border_color(theme.border_subtle)
+                    .border(crate::native_ui::design::HAIRLINE)
+                    .border_color(super::controls::dialog_border())
                     .bg(theme.surface[1])
-                    .shadow_lg()
+                    // Legacy `POPOVER_SURFACE`.
+                    .shadow(vec![BoxShadow {
+                        color: gpui_kit::hsla(0.0, 0.0, 0.0, 0.8),
+                        offset: point(px(0.0), px(12.0)),
+                        blur_radius: px(32.0),
+                        spread_radius: px(-12.0),
+                        inset: false,
+                    }])
             })
             .capture_any_mouse_down(cx.listener(|list, _, window, cx| {
                 // A press on a heading, a gap or a button leaves the keys with

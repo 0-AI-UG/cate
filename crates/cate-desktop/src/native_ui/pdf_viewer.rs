@@ -414,7 +414,7 @@ impl Render for PdfViewer {
                     .flex_none()
                     .px_4()
                     .py_2()
-                    .border_b_1()
+                    .border_b(crate::native_ui::design::HAIRLINE)
                     .border_color(cx.theme().border)
                     .child(path),
             )

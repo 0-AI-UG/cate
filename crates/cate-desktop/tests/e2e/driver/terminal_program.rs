@@ -63,7 +63,7 @@ impl App {
 
 /// The middle of the first cell.
 fn first_cell(screen: &Element) -> (f64, f64) {
-    (screen.x + 9.0, screen.y + 12.0)
+    (screen.x + 3.0, screen.y + 8.0)
 }
 
 #[test]
@@ -410,7 +410,8 @@ fn panning_with_the_hand_tool_over_a_zoomed_terminal_selects_nothing() {
     // Drags over the first line and says how far the terminal moved.
     let drag = |app: &mut App| {
         let before = app.wait_element("AXButton", "Focus terminal");
-        let start = (before.x + 60.0, before.y + 18.0);
+        // Zoomed, the terminal's left edge is under the sidebar.
+        let start = (before.x + 120.0, before.y + 8.0);
         app.mouse(MousePhase::Move, MouseButton::Left, start, 0);
         app.mouse(MousePhase::Down, MouseButton::Left, start, 1);
         for step in 1..=6 {

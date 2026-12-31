@@ -11,10 +11,10 @@ use super::{
     tip::{Tip, Tipped},
 };
 use gpui_kit::{
-    App, Div, ElementId, Entity, Hsla, IntoElement, ParentElement, Role, SharedString, Stateful,
-    Styled, Svg,
+    App, BoxShadow, Div, ElementId, Entity, Hsla, IntoElement, ParentElement, Role, SharedString,
+    Stateful, Styled, Svg,
     component::{
-        Icon, Sizable,
+        Icon, Sizable, Size,
         button::{Button, ButtonCustomVariant, ButtonVariants},
         slider::{Slider, SliderState},
     },
@@ -55,6 +55,13 @@ pub(in crate::native_ui) fn icon_button(
         .tip(tip)
 }
 
+/// Legacy's 24 point button with a 16 point glyph (sidebar header and footer).
+/// The kit sizes a button's glyph from the button's size preset, so the preset
+/// and the box are set apart.
+pub(in crate::native_ui) fn wide_glyph(button: Button) -> Button {
+    button.with_size(Size::Medium).size(ui_px(24.0)).p_0()
+}
+
 /// How an icon button looks beside what it belongs to (Electron
 /// `IconButtonTone`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,7 +77,7 @@ impl Tone {
         let theme = &cx.cate().app;
         let hover = match self {
             Self::Muted => theme.hover,
-            Self::Danger => theme.git_deleted.opacity(0.15),
+            Self::Danger => theme.git_deleted.opacity(0.26),
         };
         button.custom(
             ButtonCustomVariant::new(cx)
@@ -81,12 +88,60 @@ impl Tone {
     }
 }
 
+/// A muted 24 point button whose glyph turns primary under the pointer
+/// (Electron `IconButton tone="muted"`).
+pub(in crate::native_ui) fn muted_icon_button(
+    id: &'static str,
+    glyph: Glyph,
+    label: impl Into<Tip>,
+    cx: &App,
+) -> Button {
+    muted_button(id, id, glyph, 16.0, label, cx).size(ui_px(24.0))
+}
+
+/// As [`muted_icon_button`] with the glyph's size, for a button whose id is
+/// one of many: `group` names it for the hover.
+pub(in crate::native_ui) fn muted_button(
+    id: impl Into<ElementId>,
+    group: impl Into<SharedString>,
+    glyph: Glyph,
+    size: f32,
+    label: impl Into<Tip>,
+    cx: &App,
+) -> Button {
+    let theme = &cx.cate().app;
+    let (group, primary) = (group.into(), theme.text_primary);
+    let tip = label.into();
+    Button::new(id)
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .foreground(theme.text_muted)
+                .hover(theme.hover)
+                .active(theme.hover_strong),
+        )
+        .small()
+        .p_0()
+        .group(group.clone())
+        .child(
+            div()
+                .flex()
+                .group_hover(group, move |mark| mark.text_color(primary))
+                .child(icon(glyph).size(ui_px(size))),
+        )
+        .accessibility_label(tip.text())
+        .tip(tip)
+}
+
 /// A bordered secondary button (legacy `Button` default variant).
 pub(in crate::native_ui) fn button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
 ) -> Button {
-    Button::new(id).outline().small().label(label)
+    Button::new(id)
+        .outline()
+        .small()
+        .border(super::HAIRLINE)
+        .label(label)
 }
 
 /// The filled accent button for the primary action of a view.
@@ -97,14 +152,26 @@ pub(in crate::native_ui) fn primary_button(
     Button::new(id).primary().small().label(label)
 }
 
-/// The dimmed backdrop behind every modal (legacy `BACKDROP`, `bg-black/60`).
+/// The dimmed backdrop behind every modal (legacy `BACKDROP`, `bg-black/65`).
 pub(in crate::native_ui) fn backdrop() -> Hsla {
-    gpui_kit::hsla(0.0, 0.0, 0.0, 0.6)
+    gpui_kit::hsla(0.0, 0.0, 0.0, 0.65)
 }
 
 /// The hairline around modal cards (legacy `CARD_SURFACE`, `border-white/[0.08]`).
 pub(in crate::native_ui) fn dialog_border() -> Hsla {
     gpui_kit::hsla(0.0, 0.0, 1.0, 0.08)
+}
+
+/// The shadow under a modal card (legacy `CARD_SURFACE`,
+/// `0 16px 48px -16px black/80`).
+pub(in crate::native_ui) fn modal_shadow() -> Vec<BoxShadow> {
+    vec![BoxShadow {
+        color: gpui_kit::hsla(0.0, 0.0, 0.0, 0.8),
+        offset: gpui_kit::point(px(0.0), px(16.0)),
+        blur_radius: px(48.0),
+        spread_radius: px(-16.0),
+        inset: false,
+    }]
 }
 
 /// Text an assistive tool reads. GPUI does not expose bare text.
@@ -122,10 +189,6 @@ pub(in crate::native_ui) fn read_text(
 
 /// A slider named `name`, like its row, with its value in words before the
 /// track (Electron `Slider`).
-#[allow(
-    dead_code,
-    reason = "the settings that Electron shows with a slider are still to come"
-)]
 pub(in crate::native_ui) fn slider(
     state: &Entity<SliderState>,
     name: impl Into<SharedString>,
@@ -178,7 +241,7 @@ pub(in crate::native_ui) fn card(cx: &App) -> Div {
     let theme = &cx.cate().app;
     div()
         .rounded(ui_px(RADIUS_LG))
-        .border_1()
+        .border(crate::native_ui::design::HAIRLINE)
         .border_color(theme.border_subtle)
         .bg(theme.surface[1])
         .px_3()
@@ -194,13 +257,16 @@ pub(in crate::native_ui) fn setting_row(
 ) -> Div {
     let theme = &cx.cate().app;
     div()
+        // The line under a row runs to the card's edges (legacy `-mx-3 px-3`).
+        .mx(ui_px(-12.0))
+        .px_3()
         .min_h(ui_px(56.0))
         .flex()
         .items_center()
         .justify_between()
         .gap_4()
         .py_2()
-        .border_b_1()
+        .border_b(crate::native_ui::design::HAIRLINE)
         .border_color(theme.border_subtle)
         .child(
             div()
@@ -210,6 +276,7 @@ pub(in crate::native_ui) fn setting_row(
                 .child(
                     div()
                         .text_size(ui_px(TEXT_MD))
+                        .font_weight(gpui_kit::FontWeight::MEDIUM)
                         .text_color(theme.text_primary)
                         .child(label.into()),
                 )

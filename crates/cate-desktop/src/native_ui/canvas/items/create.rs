@@ -6,13 +6,11 @@ use super::super::{
     camera::center_of,
     flyouts::{Flyout, NEW_ITEM_MENU},
     menu_commands::CanvasCommand,
-    toolbar::tool_size,
+    toolbar::{tool_glyph, tool_size},
 };
 use crate::native_ui::{
     bind_button_action,
-    design::{
-        Glyph, MenuRow, Picked, RowIcon, Tip, Tipped, icon, icon_button, show_menu_view, ui_px,
-    },
+    design::{Glyph, MenuRow, Picked, RowIcon, Tip, Tipped, icon, show_menu_view, ui_px},
     settings::DEVICE_NAME,
 };
 use cate_desktop::snap_node_origin;
@@ -23,7 +21,10 @@ use cate_model::{
 };
 use gpui_kit::{
     AnyElement, Context, IntoElement, Window,
-    component::{Disableable, Selectable},
+    component::{
+        Disableable, Selectable,
+        button::{Button, ButtonVariants as _},
+    },
     prelude::*,
 };
 
@@ -96,16 +97,21 @@ impl WorkspaceCanvas {
         let open = self.flyout_shows(Flyout::NewItem, window, cx);
         let tip = Tip::new("Notes, areas and skills").suppressed(open);
         let button = bind_button_action(
-            icon_button(
-                "canvas-new-item-button",
-                Glyph::StickyNote,
-                if horizontal { tip.top() } else { tip.right() },
-            )
-            .map(tool_size)
-            .icon(icon(Glyph::StickyNote).size(ui_px(16.0)))
-            .selected(open)
-            .expanded(open)
-            .disabled(self.editable_epoch().is_none()),
+            Button::new("canvas-new-item-button")
+                .ghost()
+                .accessibility_label("Notes, areas and skills")
+                .tip(if horizontal { tip.top() } else { tip.right() })
+                .map(|button| tool_size(button, cx))
+                .group("canvas-new-item-button")
+                .child(tool_glyph(
+                    "canvas-new-item-button",
+                    icon(Glyph::StickyNote).size(ui_px(16.0)),
+                    open,
+                    cx,
+                ))
+                .selected(open)
+                .expanded(open)
+                .disabled(self.editable_epoch().is_none()),
             cx,
             |view: &mut Self, window, cx| view.open_flyout(Flyout::NewItem, window, cx),
         );
@@ -128,6 +134,7 @@ impl WorkspaceCanvas {
             let id = format!("canvas-new-{}", kind.label());
             MenuRow::new(id, label, cx.listener(add))
                 .icon(RowIcon::Glyph(kind.glyph()))
+                .quiet()
                 .enabled(self.editable_epoch().is_some())
         };
         let menu = self.dock_state.skills.menu.as_ref();

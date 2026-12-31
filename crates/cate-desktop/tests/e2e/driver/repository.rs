@@ -10,8 +10,22 @@ use std::{
 impl App {
     /// Opens the Repository dialog once it lists this change.
     fn open_changes(&mut self, file: &str) {
+        // The dialog is three quarters of the window: in the window a test
+        // starts with, its list shows only a few rows.
+        self.tall_window();
         self.click("AXButton", "Repository");
         self.wait_element("AXButton", file);
+    }
+
+    pub(super) fn tall_window(&mut self) {
+        let window = self.window().unwrap().id;
+        self.driver
+            .send(&DriverRequest::Resize {
+                window,
+                width: 1400.0,
+                height: 900.0,
+            })
+            .unwrap();
     }
 
     /// Turns the wheel over the list of changed files.
@@ -517,7 +531,6 @@ fn staging_in_a_linked_worktree_keeps_the_primary_index() {
     fs::write(linked.join("a.txt"), "linked\n").unwrap();
     app.open_changes("a.txt");
     app.click("AXButton", "Changes worktree: topic");
-    app.wait_labelled("Branch topic");
     app.click("AXButton", "a.txt");
     app.wait_labelled("linked");
     assert!(app.elements().iter().all(|row| row.label != "primary"));

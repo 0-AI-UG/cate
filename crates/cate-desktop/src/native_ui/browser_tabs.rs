@@ -20,7 +20,7 @@ use gpui_kit::{
     canvas,
     component::{
         Sizable,
-        button::{Button, ButtonVariants},
+        button::{Button, ButtonCustomVariant, ButtonVariants},
         input::{Input, InputState},
         spinner::Spinner,
     },
@@ -31,7 +31,6 @@ use gpui_kit::{
 
 use std::{cell::Cell, rc::Rc};
 
-const TAB_HEIGHT: f32 = 24.0;
 const PINNED_TAB_WIDTH: f32 = 28.0;
 const BROWSER_CONTEXT: &str = "CateBrowserPanel";
 /// A Browser's web page itself has the keyboard.
@@ -100,6 +99,10 @@ pub(super) enum BrowserTabsAction {
 }
 
 pub(super) struct BrowserTabsOptions<'a> {
+    /// The address field has the keyboard.
+    pub address_focused: bool,
+    /// In a canvas node the bars and their buttons are smaller.
+    pub compact: bool,
     pub selected: Option<u64>,
     pub favicons: Option<(&'a BrowserFavicons, u64)>,
     pub address_input: Option<&'a Entity<InputState>>,
@@ -245,6 +248,49 @@ impl RenderOnce for BrowserTabStrip {
     }
 }
 
+/// The toolbar's square buttons, for what the Canvas adds beside them.
+pub(super) fn bar_button(button: Button, compact: bool, cx: &gpui_kit::App) -> Button {
+    let bar = Bar::new(compact);
+    let palette = &cx.cate().app;
+    button
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .color(gpui_kit::transparent_black())
+                .foreground(palette.text_secondary)
+                .hover(palette.hover)
+                .active(palette.hover_strong),
+        )
+        .flex_none()
+        .size(ui_px(bar.control))
+        .p_0()
+        .rounded(px(bar.radius))
+}
+
+/// The metrics of the browser's two bars.
+#[derive(Clone, Copy)]
+struct Bar {
+    height: f32,
+    pad: f32,
+    control: f32,
+    radius: f32,
+}
+
+impl Bar {
+    fn new(compact: bool) -> Self {
+        let (height, pad, control, radius) = if compact {
+            (26.0, 2.0, 22.0, 6.5)
+        } else {
+            (36.0, 6.0, 24.0, 6.0)
+        };
+        Self {
+            height,
+            pad,
+            control,
+            radius,
+        }
+    }
+}
+
 pub(super) fn render<T: 'static>(
     panel: &PanelId,
     state: &BrowserPanelState,
@@ -253,6 +299,8 @@ pub(super) fn render<T: 'static>(
     action: impl Fn(&mut T, PanelId, BrowserTabsAction, &mut Window, &mut Context<T>) + Copy + 'static,
 ) -> AnyElement {
     let BrowserTabsOptions {
+        address_focused,
+        compact,
         selected,
         favicons,
         address_input,
@@ -272,6 +320,24 @@ pub(super) fn render<T: 'static>(
         })
     };
     let palette = &cx.cate().app;
+    let bar = Bar::new(compact);
+    let quiet = ButtonCustomVariant::new(cx)
+        .color(gpui_kit::transparent_black())
+        .hover(gpui_kit::transparent_black())
+        .active(gpui_kit::transparent_black());
+    let tool = ButtonCustomVariant::new(cx)
+        .color(gpui_kit::transparent_black())
+        .foreground(palette.text_secondary)
+        .hover(palette.hover)
+        .active(palette.hover_strong);
+    let square = move |button: Button| {
+        button
+            .custom(tool)
+            .flex_none()
+            .size(ui_px(bar.control))
+            .p_0()
+            .rounded(px(bar.radius))
+    };
     let render_tab = |tab: &BrowserTab| {
         let label = tab_label(tab);
         let is_active = active.is_some_and(|selected| tab.id == selected.id);
@@ -281,12 +347,23 @@ pub(super) fn render<T: 'static>(
             label.clone()
         };
         let tab_id = tab.id;
+        // The chip draws the tab; its button only takes the press.
         let mut selection = Button::new(("browser-tab", tab_id))
-            .ghost()
-            .h(ui_px(TAB_HEIGHT))
+            .custom(quiet)
+            .h(ui_px(bar.control))
             .accessibility_label(accessible)
             .tip(label.clone())
             .selected(is_active);
+        let title_color = if is_active {
+            palette.text_primary
+        } else {
+            palette.text_muted
+        };
+        let title_hover = if is_active {
+            palette.text_primary
+        } else {
+            palette.text_secondary
+        };
         selection = match favicons.and_then(|(icons, attachment)| icons.tab(attachment, panel, tab))
         {
             Some(image) => selection.child(thumbnail(image)),
@@ -295,10 +372,14 @@ pub(super) fn render<T: 'static>(
         if tab.pinned {
             selection = selection.w(ui_px(PINNED_TAB_WIDTH));
         } else {
-            selection = selection.flex_1().min_w_0().child(
+            selection = selection.flex_1().min_w_0().pl(ui_px(10.0)).child(
                 div()
                     .flex_1()
                     .min_w_0()
+                    .text_color(title_color)
+                    .group_hover("browser-tab-chip", move |title| {
+                        title.text_color(title_hover)
+                    })
                     .truncate()
                     .text_size(ui_px(metrics::TEXT_XS))
                     .child(label.clone()),
@@ -312,9 +393,9 @@ pub(super) fn render<T: 'static>(
             .flex()
             .flex_none()
             .items_center()
-            .rounded(ui_px(metrics::RADIUS))
+            .rounded(ui_px(bar.radius))
             .when(is_active, |chip| chip.bg(palette.surface[2]))
-            .hover(|chip| chip.bg(palette.hover))
+            .when(!is_active, |chip| chip.hover(|chip| chip.bg(palette.hover)))
             .on_aux_click(cx.listener(move |view, event: &ClickEvent, window, cx| {
                 let ClickEvent::Mouse(event) = event else {
                     return;
@@ -465,9 +546,9 @@ pub(super) fn render<T: 'static>(
                 .min_w_0()
                 .flex()
                 .items_center()
-                .h(ui_px(metrics::HEADER_HEIGHT))
+                .h(ui_px(bar.height))
                 .gap_1()
-                .px(ui_px(6.0))
+                .px(ui_px(bar.pad))
                 .bg(palette.surface[1])
                 .overflow_x_scroll()
                 .children(state.tabs.iter().filter(|tab| tab.pinned).map(render_tab))
@@ -476,10 +557,7 @@ pub(super) fn render<T: 'static>(
                 })
                 .children(state.tabs.iter().filter(|tab| !tab.pinned).map(render_tab))
                 .child(bind(
-                    icon_button("browser-new-tab", Glyph::Plus, "Open New Tab")
-                        .flex_none()
-                        .h(ui_px(TAB_HEIGHT))
-                        .w(ui_px(PINNED_TAB_WIDTH))
+                    square(icon_button("browser-new-tab", Glyph::Plus, "Open New Tab"))
                         .disabled(!writable || state.tabs.len() >= MAX_BROWSER_TABS),
                     BrowserTabsAction::Edit(BrowserTabOperation::Open {
                         opener: None,
@@ -496,7 +574,6 @@ pub(super) fn render<T: 'static>(
             let edit_panel = panel.clone();
             let reload_button = if loading {
                 Button::new("browser-stop")
-                    .ghost()
                     .icon(Spinner::new().color(palette.text_secondary))
                     .accessibility_label("Stop")
                     .tip("Stop")
@@ -506,9 +583,8 @@ pub(super) fn render<T: 'static>(
                     Glyph::RotateCw,
                     Tip::new("Reload").action(Box::new(ReloadPage)),
                 )
-            }
-            .flex_none()
-            .disabled(reload_generation.is_none());
+            };
+            let reload_button = square(reload_button).disabled(reload_generation.is_none());
             let reload_button = if let Some(generation) = reload_generation {
                 let step = if loading {
                     BrowserTabsAction::Stop(generation)
@@ -526,39 +602,56 @@ pub(super) fn render<T: 'static>(
                     .flex()
                     .items_center()
                     .gap_1()
-                    .px(ui_px(6.0))
-                    .py_1()
-                    .min_h(ui_px(metrics::HEADER_HEIGHT))
+                    .px(ui_px(bar.pad))
+                    .h(ui_px(bar.height))
                     .bg(palette.surface[1])
-                    .border_b_1()
+                    .border_b(crate::native_ui::design::HAIRLINE)
                     .border_color(border)
                     .child(bind(
-                        icon_button(
+                        square(icon_button(
                             "browser-back",
                             Glyph::ArrowLeft,
                             Tip::new("Back").action(Box::new(GoBack)),
-                        )
-                        .flex_none()
+                        ))
                         .disabled(!writable || !traversal.back),
                         BrowserTabsAction::Traverse(Direction::Back),
                     ))
                     .child(bind(
-                        icon_button(
+                        square(icon_button(
                             "browser-forward",
                             Glyph::ArrowRight,
                             Tip::new("Forward").action(Box::new(GoForward)),
-                        )
-                        .flex_none()
+                        ))
                         .disabled(!writable || !traversal.forward),
                         BrowserTabsAction::Traverse(Direction::Forward),
                     ))
                     .child(reload_button)
                     .when_some(address_input, |row, input| {
+                        let start = address.is_empty();
+                        let focused = address_focused;
                         row.child(
                             div()
                                 .id("browser-address-editor")
                                 .flex_1()
                                 .min_w_0()
+                                .h(ui_px(bar.control))
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .px_3()
+                                .rounded(ui_px(bar.radius))
+                                .border(crate::native_ui::design::HAIRLINE)
+                                .map(|field| {
+                                    if focused || start {
+                                        field
+                                            .border_color(palette.border_strong)
+                                            .bg(palette.surface[1])
+                                    } else {
+                                        field
+                                            .border_color(gpui_kit::transparent_black())
+                                            .hover(|field| field.bg(palette.surface[2]))
+                                    }
+                                })
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
                                 .capture_key_down(cx.listener(
@@ -578,20 +671,30 @@ pub(super) fn render<T: 'static>(
                                     },
                                 ))
                                 .child(
-                                    Input::new(input)
-                                        .small()
-                                        .id("browser-address-input")
-                                        .aria_label("Web address")
+                                    div().flex_1().min_w_0().child(
+                                        Input::new(input)
+                                            .small()
+                                            .appearance(false)
+                                            .px_0()
+                                            .when(!start, |input| input.text_center())
+                                            .id("browser-address-input")
+                                            .aria_label("Web address")
+                                            .disabled(!writable),
+                                    ),
+                                )
+                                .when(start, |field| {
+                                    field.child(bind(
+                                        icon_button(
+                                            "browser-go",
+                                            Glyph::ArrowUpRight,
+                                            "Open address",
+                                        )
+                                        .flex_none()
                                         .disabled(!writable),
-                                ),
+                                        BrowserTabsAction::Navigate,
+                                    ))
+                                }),
                         )
-                        .when(address.is_empty(), |row| {
-                            row.child(bind(
-                                icon_button("browser-go", Glyph::ChevronRight, "Open address")
-                                    .disabled(!writable),
-                                BrowserTabsAction::Navigate,
-                            ))
-                        })
                     })
                     .children(actions),
             )
@@ -620,7 +723,7 @@ pub(super) fn render<T: 'static>(
                     )
                     .child(
                         div()
-                            .text_size(ui_px(metrics::TEXT_LG))
+                            .text_size(ui_px(16.0))
                             .text_color(palette.text_primary)
                             .font_semibold()
                             .child("Browse"),
@@ -628,7 +731,7 @@ pub(super) fn render<T: 'static>(
                     .child(
                         div()
                             .mt(ui_px(12.0))
-                            .text_size(ui_px(metrics::TEXT_MD))
+                            .text_size(ui_px(14.0))
                             .text_color(palette.text_secondary)
                             .child("Enter a URL to open a page"),
                     )

@@ -1,6 +1,6 @@
 //! The picture behind the canvas, chosen in Settings > Appearance.
 
-use super::App;
+use super::{App, DriverRequest};
 use cate_desktop::e2e_channel::driver::{DrawnPicture, DriverWindow, Element};
 use image::{ImageFormat, RgbImage};
 use std::{fs, os::unix::fs::PermissionsExt};
@@ -130,6 +130,29 @@ fn an_unknown_wallpaper_of_cate_leaves_the_canvas_plain_and_can_be_replaced() {
 impl App {
     fn open_appearance(&mut self) {
         self.open_settings("Appearance");
+        // The wallpapers stand below the themes: scroll until their row is
+        // well inside the window.
+        self.wait_for("the wallpaper row in view", |app| {
+            let settings = app.find("AXWindow", "Settings")?;
+            let row = app.find("AXCheckBox", "Canvas wallpaper: None")?;
+            let (top, bottom) = (settings.y + 60.0, settings.y + settings.height - 10.0);
+            if row.y > top && row.y + row.height < bottom {
+                return Some(());
+            }
+            let window = app.window().expect("a key window").id;
+            let (x, y) = settings.center();
+            // One step of a wheel toward the row.
+            let dy = if row.y > top { -60 } else { 60 };
+            let scroll = DriverRequest::Scroll {
+                window,
+                x,
+                y,
+                dx: 0,
+                dy,
+            };
+            app.driver.send(&scroll).unwrap();
+            None
+        });
     }
 
     /// The selected swatches.

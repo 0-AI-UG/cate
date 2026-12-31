@@ -14,13 +14,15 @@ pub(in crate::native_ui) fn render(
     origin: Point,
     zoom: f64,
     style: CanvasGridStyle,
+    percent: u8,
     theme: &CateTheme,
 ) -> Option<AnyElement> {
     let color = match style {
         CanvasGridStyle::Dots => theme.app.grid_dot,
         CanvasGridStyle::Lines => theme.app.grid_line,
         CanvasGridStyle::None => return None,
-    };
+    }
+    .opacity(f32::from(percent) / 100.0);
     let step = grid_screen_step(zoom)?;
     let (first_x, first_y) = (
         first_line(origin.x, zoom, step) as f32,

@@ -4,7 +4,9 @@ use super::{
 };
 use crate::native_ui::design::{ActiveCateTheme, Tip, Tipped, ui_px};
 use cate_model::{Rect, interaction::CanvasAction};
-use gpui_kit::{AnyElement, Context, IntoElement, MouseButton, Role, Window, div, prelude::*};
+use gpui_kit::{
+    AnyElement, Context, FontFeatures, IntoElement, MouseButton, Role, Window, div, prelude::*,
+};
 
 /// Canvas points Zoom to Fit and Zoom to Selection leave around the panels.
 const FIT_PADDING: f64 = 60.0;
@@ -68,7 +70,7 @@ impl WorkspaceCanvas {
     pub(super) fn zoom_button(&self, cx: &Context<Self>) -> AnyElement {
         let theme = &cx.cate().app;
         let percent = format!("{}%", (self.zoom * 100.0).round());
-        let hover = theme.hover;
+        let (hover, primary) = (theme.hover_strong, theme.text_primary);
         div()
             .id("canvas-reset-zoom")
             .role(Role::Button)
@@ -76,15 +78,18 @@ impl WorkspaceCanvas {
             .aria_value(percent.clone())
             .flex_none()
             .min_w(ui_px(40.0))
-            .h(ui_px(24.0))
+            .h(ui_px(28.0))
+            .px(ui_px(6.0))
             .flex()
             .items_center()
             .justify_center()
-            .rounded_md()
-            .text_xs()
+            .rounded(ui_px(8.0))
+            .text_size(ui_px(11.0))
+            // Tabular figures, so the card keeps its width while zooming.
+            .font_features(FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)])))
             .text_color(theme.text_muted)
             .cursor_pointer()
-            .hover(move |button| button.bg(hover))
+            .hover(move |button| button.bg(hover).text_color(primary))
             .tip(
                 Tip::new("Reset zoom")
                     .action(CanvasCommand::Action(CanvasAction::ZoomReset).action())

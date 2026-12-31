@@ -5,6 +5,7 @@ use super::{
     pull_requests::{PullRequestsIntent, PullRequestsScreen},
     repository_diff::{self, InlineDiff},
 };
+use crate::native_ui::design::ActiveCateTheme as _;
 use crate::native_ui::design::ui_px;
 use cate_protocol::{
     file_rpc::FilePath,
@@ -25,9 +26,9 @@ use gpui_kit::{
     canvas,
     component::{
         ActiveTheme, Sizable,
-        button::{Button, ButtonVariants},
+        button::{Button, ButtonCustomVariant, ButtonVariants},
         diff::{Diff, DiffInlineUnit, DiffMode, DiffState},
-        input::{Input, InputEvent, InputState, Textarea, TextareaState},
+        input::{InputEvent, InputState, Textarea, TextareaState},
         scroll::Scrollbar,
         spinner::Spinner,
     },
@@ -44,6 +45,9 @@ use std::{
 #[path = "repository_combined.rs"]
 pub(super) mod combined;
 use combined::{CombinedRepository, CombinedRow};
+
+#[path = "repository_chrome.rs"]
+mod chrome;
 
 #[path = "repository_branches.rs"]
 mod branches;
@@ -584,7 +588,7 @@ pub(super) enum RepositoryTab {
 }
 
 /// What a row of the changes counts for until it is drawn.
-const ROW_HEIGHT: Pixels = px(30.0);
+const ROW_HEIGHT: Pixels = px(52.5);
 
 pub(super) struct RepositoryPane {
     snapshot: Arc<RepositorySnapshot>,
@@ -615,6 +619,10 @@ pub(super) struct RepositoryPane {
     names: CheckoutNames,
     /// The commit area stands beside the files.
     wide: bool,
+    /// The cards of this view that are folded away.
+    folded: BTreeSet<&'static str>,
+    /// The Branches card shows the name field in place of its filter.
+    naming_branch: bool,
 }
 
 struct RepositoryBranchInput {
@@ -672,6 +680,8 @@ impl RepositoryPane {
         Self {
             snapshot,
             on_action: Box::new(on_action),
+            folded: BTreeSet::new(),
+            naming_branch: false,
             asked_discard: None,
             tab,
             diff_views: BTreeMap::new(),
@@ -730,13 +740,49 @@ impl RepositoryPane {
     /// The view tabs (legacy "Repository views"): Source Control shows the
     /// changes, Pull Requests the pull request checkout.
     fn tabs(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        // Legacy underline tabs: the shown one in full text over its line.
+        let app = cx.cate().app.clone();
         let tab = |id: &'static str, label: &'static str, glyph: Glyph, target: RepositoryTab| {
+            let shown = self.tab == target;
+            let primary = app.text_primary;
+            let color = if shown {
+                app.text_primary
+            } else {
+                app.text_muted
+            };
             bind_button_action(
                 Button::new(id)
-                    .ghost()
-                    .icon(design::icon(glyph))
-                    .label(label)
-                    .selected(self.tab == target),
+                    // Only the text changes under the pointer.
+                    .custom(
+                        ButtonCustomVariant::new(cx)
+                            .foreground(color)
+                            .hover(gpui_kit::transparent_black())
+                            .active(gpui_kit::transparent_black()),
+                    )
+                    .group(id)
+                    .h(ui_px(34.0))
+                    .px_1()
+                    .rounded(px(0.0))
+                    .border_b_2()
+                    .border_color(if shown {
+                        app.text_primary
+                    } else {
+                        gpui_kit::transparent_black()
+                    })
+                    .accessibility_label(label)
+                    .selected(shown)
+                    .bg(gpui_kit::transparent_black())
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .text_size(crate::native_ui::design::ui_px(12.0))
+                            .text_color(color)
+                            .group_hover(id, move |tab| tab.text_color(primary))
+                            .child(design::icon(glyph).small())
+                            .child(label),
+                    ),
                 cx,
                 move |view: &mut Self, _, cx| {
                     cx.stop_propagation();
@@ -751,10 +797,9 @@ impl RepositoryPane {
             .flex()
             .flex_none()
             .items_center()
-            .gap_2()
-            .px_4()
-            .pb_2()
-            .border_b_1()
+            .gap_5()
+            .mt_4()
+            .border_b(crate::native_ui::design::HAIRLINE)
             .border_color(cx.theme().border)
             .child(tab(
                 "repository-tab-changes",
@@ -824,7 +869,7 @@ impl RepositoryPane {
         }
         let input = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .placeholder("Commit message")
+                .placeholder("Describe what changed…")
                 .default_value(form.draft.clone())
                 .auto_grow(2, 4)
         });
@@ -923,7 +968,6 @@ impl RepositoryPane {
 
     fn branch_form(&self, cx: &Context<Self>) -> Option<Div> {
         let form = self.branch_input.as_ref()?;
-        let input = form.input.clone();
         let remote_checkout = form.checkout.clone();
         let remote_inventory = Arc::clone(&form.inventory);
         let remote_disabled = self.snapshot.branch_mutating
@@ -932,6 +976,8 @@ impl RepositoryPane {
         let branch_remote_disabled = remote_disabled || attached_branch(&form.inventory).is_none();
         let fetch = bind_button_action(
             Button::new("repository-remote-fetch")
+                .ghost()
+                .small()
                 .label("Fetch")
                 .disabled(remote_disabled),
             cx,
@@ -948,6 +994,8 @@ impl RepositoryPane {
             let inventory = Arc::clone(&form.inventory);
             bind_button_action(
                 Button::new("repository-remote-pull-fast-forward")
+                    .ghost()
+                    .small()
                     .label("Pull")
                     .disabled(branch_remote_disabled),
                 cx,
@@ -965,6 +1013,8 @@ impl RepositoryPane {
             let inventory = Arc::clone(&form.inventory);
             bind_button_action(
                 Button::new("repository-remote-push")
+                    .ghost()
+                    .small()
                     .label("Push")
                     .disabled(branch_remote_disabled),
                 cx,
@@ -977,27 +1027,6 @@ impl RepositoryPane {
                 },
             )
         };
-        let cleanup = branch_cleanup_candidates(&form.inventory).next().map(|_| {
-            let checkout = form.checkout.clone();
-            let inventory = Arc::clone(&form.inventory);
-            bind_button_action(
-                Button::new("repository-branch-cleanup")
-                    .label("Clean Up Merged Branches")
-                    .disabled(
-                        self.snapshot.branch_mutating
-                            || self.snapshot.branch_cleanup.is_some()
-                            || self.snapshot.refresh_error.is_some(),
-                    ),
-                cx,
-                move |view, _, cx| {
-                    (view.on_action)(RepositoryAction::PrepareBranchCleanup {
-                        checkout: checkout.clone(),
-                        inventory: Arc::clone(&inventory),
-                    });
-                    cx.stop_propagation();
-                },
-            )
-        });
         let cleanup_status = self
             .snapshot
             .branch_cleanup_receipt
@@ -1014,16 +1043,6 @@ impl RepositoryPane {
                     format!("Deleted {deleted}, kept {kept}, unconfirmed {unconfirmed}.")
                 }
             });
-        let disabled = self.snapshot.branch_mutating
-            || self.snapshot.refresh_error.is_some()
-            || !valid_branch_name(input.read(cx).value().trim());
-        let button = Button::new("repository-create-branch")
-            .label(if self.snapshot.branch_mutating {
-                "Updating branches…"
-            } else {
-                "Create and Switch"
-            })
-            .disabled(disabled);
         Some(
             div()
                 .flex()
@@ -1032,25 +1051,6 @@ impl RepositoryPane {
                 .gap_1()
                 .px_4()
                 .py_2()
-                .border_b_1()
-                .border_color(cx.theme().border)
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            div().min_w_0().flex_1().child(
-                                Input::new(&input)
-                                    .id("repository-branch-name")
-                                    .aria_label("Branch name"),
-                            ),
-                        )
-                        .child(bind_button_action(button, cx, move |view, _, cx| {
-                            view.submit_branch(&input, cx);
-                            cx.stop_propagation();
-                        })),
-                )
                 .child(
                     div()
                         .flex()
@@ -1058,8 +1058,7 @@ impl RepositoryPane {
                         .gap_2()
                         .child(fetch)
                         .child(pull)
-                        .child(push)
-                        .when_some(cleanup, |row, button| row.child(button)),
+                        .child(push),
                 )
                 .when_some(cleanup_status, |form, status| {
                     form.child(div().text_sm().child(status))
@@ -1093,7 +1092,7 @@ impl RepositoryPane {
                 .gap_2()
                 .px_4()
                 .py_2()
-                .border_b_1()
+                .border_b(crate::native_ui::design::HAIRLINE)
                 .border_color(cx.theme().border)
                 .child(div().flex_1().text_sm().child(message))
                 .child(bind_button_action(
@@ -1154,18 +1153,32 @@ impl RepositoryPane {
         self.snapshot.combined.as_ref()?;
         let running = self.snapshot.index_all;
         let buttons = [
-            (IndexEdit::Stage, "Stage All", "Staging…"),
-            (IndexEdit::Unstage, "Unstage All", "Unstaging…"),
+            (
+                IndexEdit::Stage,
+                Glyph::Plus,
+                "Stage all",
+                "Stage All",
+                "Staging…",
+            ),
+            (
+                IndexEdit::Unstage,
+                Glyph::Minus,
+                "Unstage all",
+                "Unstage All",
+                "Unstaging…",
+            ),
         ]
-        .map(|(edit, label, busy)| {
+        .map(|(edit, glyph, shown, label, busy)| {
             let available = self.snapshot.index_all_available(edit);
             bind_button_action(
-                Button::new(format!("repository-index-all-{label}"))
-                    .ghost()
-                    .small()
-                    .label(if running == Some(edit) { busy } else { label })
-                    .accessibility_label(label)
-                    .disabled(!available || committing),
+                chrome::action(
+                    format!("repository-index-all-{label}"),
+                    Some(glyph),
+                    if running == Some(edit) { busy } else { shown },
+                    !available || committing,
+                    cx,
+                )
+                .accessibility_label(label),
                 cx,
                 move |view, _, cx| {
                     (view.on_action)(RepositoryAction::IndexAll(edit));
@@ -1190,12 +1203,22 @@ impl RepositoryPane {
             Some(0) if prepared.is_some_and(|prepared| prepared.merging) => {
                 "Merge without changes".into()
             }
-            Some(0) => "No staged files".into(),
             Some(1) => "1 staged file".into(),
             Some(count) => format!("{count} staged files"),
             None => String::new(),
         };
-        let (border, muted) = (cx.theme().border, cx.theme().muted_foreground);
+        let branch = self.snapshot.combined.as_ref().map_or_else(
+            || "Detached HEAD".into(),
+            |combined| {
+                combined
+                    .position
+                    .branch
+                    .as_ref()
+                    .map_or_else(|| "Detached HEAD".into(), branch_label)
+            },
+        );
+        let app = cx.cate().app.clone();
+        let (border, muted) = (app.border_subtle, app.text_muted);
         let index_all = self.index_all_buttons(form.busy, cx);
         let stash_disabled = form.busy
             || self.snapshot.stash_mutating
@@ -1204,13 +1227,13 @@ impl RepositoryPane {
         let stash = [
             (
                 "repository-stash-save",
-                Glyph::Inbox,
+                Glyph::Archive,
                 "Stash changes",
                 StashOperation::Save { message: None },
             ),
             (
                 "repository-stash-pop",
-                Glyph::ArrowUp,
+                Glyph::SquareArrowOut,
                 "Pop latest stash",
                 StashOperation::Pop,
             ),
@@ -1218,7 +1241,7 @@ impl RepositoryPane {
         .map(|(id, glyph, label, operation)| {
             let checkout = self.snapshot.checkout.clone();
             bind_button_action(
-                design::icon_button(id, glyph, label).disabled(stash_disabled),
+                row_button(id, glyph, label).disabled(stash_disabled),
                 cx,
                 move |view, _, cx| {
                     (view.on_action)(RepositoryAction::Stash {
@@ -1229,74 +1252,87 @@ impl RepositoryPane {
                 },
             )
         });
+        let status = [count, branch]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ");
+        let commit = chrome::row("repository-create-commit", app.hover, cx)
+            .flex_1()
+            .h(ui_px(28.0))
+            .bg(app.surface[2])
+            .accessibility_label("Commit")
+            .disabled(rendered_preparation.is_none())
+            .child(
+                div()
+                    .text_size(ui_px(11.0))
+                    .font_medium()
+                    .text_color(match rendered_preparation {
+                        Some(_) => app.text_secondary,
+                        None => app.text_secondary.opacity(0.4),
+                    })
+                    .child(if form.busy { "Committing…" } else { "Commit" }),
+            );
         Some(
             div()
                 .flex()
                 .flex_none()
                 .flex_col()
-                .gap_1()
                 .id("repository-commit")
                 .role(Role::Group)
                 .aria_label("Commit area")
                 .overflow_y_scroll()
-                .px_4()
-                .py_2()
+                .p_4()
+                .rounded(ui_px(12.0))
+                .border(crate::native_ui::design::HAIRLINE)
                 .border_color(border)
+                .bg(app.surface[1])
                 .map(|composer| match self.wide {
-                    true => composer.w(ui_px(260.0)).border_l_1(),
-                    false => composer.max_h(ui_px(240.0)).border_t_1(),
+                    true => composer.w(ui_px(260.0)).max_h_full(),
+                    false => composer.max_h(ui_px(300.0)),
                 })
-                .when_some(index_all, |composer, buttons| composer.child(buttons))
+                .child(
+                    div()
+                        .text_size(ui_px(14.0))
+                        .line_height(ui_px(20.0))
+                        .font_semibold()
+                        .child("Commit"),
+                )
+                .child(
+                    div()
+                        .mt_1()
+                        .mb_4()
+                        .line_height(ui_px(16.0))
+                        .text_color(muted)
+                        .child(status),
+                )
+                .when_some(index_all, |composer, buttons| {
+                    composer.child(buttons.mb_3())
+                })
+                .child(
+                    Textarea::new(&input)
+                        .aria_label("Commit message")
+                        .readonly(form.busy)
+                        .h(ui_px(72.0))
+                        .text_size(ui_px(12.0))
+                        .bg(app.surface[2])
+                        .rounded(ui_px(8.0))
+                        .border(crate::native_ui::design::HAIRLINE)
+                        .border_color(border),
+                )
                 .child(
                     div()
                         .flex()
-                        .gap_2()
-                        .map(|row| match self.wide {
-                            true => row.flex_col(),
-                            false => row.items_end(),
-                        })
-                        .child(
-                            div().flex_1().min_w_0().child(
-                                Textarea::new(&input)
-                                    .aria_label("Commit message")
-                                    .readonly(form.busy),
-                            ),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_none()
-                                .flex_col()
-                                .items_end()
-                                .gap_1()
-                                .when(!count.is_empty(), |actions| {
-                                    actions.child(div().text_sm().text_color(muted).child(count))
-                                })
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap_1()
-                                        .child(bind_button_action(
-                                            Button::new("repository-create-commit")
-                                                .label(if form.busy {
-                                                    "Committing…"
-                                                } else {
-                                                    "Commit"
-                                                })
-                                                .accessibility_label("Commit")
-                                                .disabled(rendered_preparation.is_none()),
-                                            cx,
-                                            move |view, _, cx| {
-                                                if let Some(rendered) = &rendered_preparation {
-                                                    view.submit_commit_draft(rendered, cx);
-                                                }
-                                                cx.stop_propagation();
-                                            },
-                                        ))
-                                        .children(stash),
-                                ),
-                        ),
+                        .items_center()
+                        .gap_1()
+                        .mt_1p5()
+                        .child(bind_button_action(commit, cx, move |view, _, cx| {
+                            if let Some(rendered) = &rendered_preparation {
+                                view.submit_commit_draft(rendered, cx);
+                            }
+                            cx.stop_propagation();
+                        }))
+                        .children(stash),
                 )
                 .when_some(
                     commit_draft_problem(draft.as_ref())
@@ -1326,22 +1362,26 @@ impl RepositoryPane {
         )
     }
 
-    fn sources(&self, cx: &Context<Self>) -> Option<Div> {
-        let border = cx.theme().border;
-        let rows = match self.snapshot.sources.as_ref()? {
-            RepositorySources::Branches(inventory) => self.branch_list(inventory, cx),
-            RepositorySources::History(history) => self.commit_list(history, cx),
+    /// The card of the branches or of the commits, in place of the changes.
+    fn sources(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        Some(match self.snapshot.sources.as_ref()? {
+            RepositorySources::Branches(inventory) => {
+                let body = div()
+                    .flex()
+                    .flex_col()
+                    .min_h_0()
+                    .child(self.branch_list(inventory, cx))
+                    .children(self.branch_form(cx))
+                    .children(self.branch_cleanup_confirmation(cx))
+                    .into_any_element();
+                self.section("Branches", inventory.branches.len(), body, cx)
+            }
+            RepositorySources::History(history) => {
+                let body = self.commit_list(history, cx);
+                self.section("Commit history", history.commits.len(), body, cx)
+            }
             RepositorySources::Worktrees(_) => return None,
-        };
-        Some(
-            div()
-                .flex_none()
-                .px_4()
-                .py_2()
-                .border_b_1()
-                .border_color(border)
-                .child(rows),
-        )
+        })
     }
 
     /// Tells the list which rows came, went, opened or closed, and keeps the
@@ -1413,8 +1453,9 @@ impl RepositoryPane {
                             .id("repository-inventory-status")
                             .role(Role::Label)
                             .aria_value(status.clone())
-                            .p_2()
-                            .text_sm()
+                            .p_6()
+                            .flex()
+                            .justify_center()
                             .text_color(muted)
                             .child(status),
                     )
@@ -1439,83 +1480,68 @@ impl RepositoryPane {
                 net.additions, net.deletions
             )
         });
-        let badge = change_badge(row.as_deref(), file.kind);
+        let badge = change_badge(row.as_deref(), file.kind)
+            .or((file.kind == ChangeKind::Untracked).then_some("New"));
         let counts = net.map(|net| (net.additions, net.deletions));
         let path = file.path.clone();
         let checkout = self.snapshot.checkout.clone();
         let open = self.open_working_file_button(file, cx);
         let actions = self.file_actions(&path, cx);
         let expanded = self.snapshot.expanded.contains_key(&path);
+        let app = cx.cate().app.clone();
+        // The name stands out; the folder it is in follows, muted.
+        let (folder, name) = match label.rsplit_once('/') {
+            Some((folder, name)) if !label.contains(" → ") => {
+                (Some(folder.to_owned()), name.to_owned())
+            }
+            _ => (None, label.clone()),
+        };
         let select = bind_button_action(
-            Button::new(format!("repository-file-{path:?}"))
-                .ghost()
-                .small()
-                .w_full()
-                .accessibility_label(label.clone())
-                .when_some(tooltip, |button, tooltip| button.tip(tooltip))
-                .selected(expanded)
-                .child(
-                    div()
-                        .w_full()
-                        .min_w_0()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            div()
-                                .flex()
-                                .flex_1()
-                                .min_w_0()
-                                .items_center()
-                                .gap_1()
-                                .child(
-                                    design::icon(if expanded {
-                                        Glyph::ChevronDown
-                                    } else {
-                                        Glyph::ChevronRight
-                                    })
-                                    .small()
-                                    .flex_none()
-                                    .text_color(muted),
-                                )
-                                .child(div().min_w_0().text_ellipsis_middle().child(label)),
-                        )
-                        .when_some(badge, |row, badge| {
-                            let conflict = file.kind == ChangeKind::Conflicted;
-                            row.child(
-                                div()
-                                    .id("repository-file-badge")
-                                    .role(Role::Label)
-                                    .aria_label(badge)
-                                    .flex_none()
-                                    .px_1()
-                                    .rounded_sm()
-                                    .bg(cx.theme().secondary)
-                                    .text_xs()
-                                    .text_color(if conflict { cx.theme().warning } else { muted })
-                                    .child(badge),
-                            )
+            chrome::row(
+                format!("repository-file-{path:?}"),
+                gpui_kit::transparent_black(),
+                cx,
+            )
+            .w_full()
+            .h(ui_px(28.0))
+            .p_0()
+            .accessibility_label(label.clone())
+            .when_some(tooltip, |button, tooltip| button.tip(tooltip))
+            .selected(expanded)
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_size(ui_px(13.0))
+                    .child(
+                        design::icon(if expanded {
+                            Glyph::ChevronDown
+                        } else {
+                            Glyph::ChevronRight
                         })
-                        .when_some(counts, |row, (additions, deletions)| {
-                            row.child(
-                                div()
-                                    .flex_none()
-                                    .flex()
-                                    .gap_1()
-                                    .text_xs()
-                                    .child(
-                                        div()
-                                            .text_color(cx.theme().success)
-                                            .child(format!("+{additions}")),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_color(cx.theme().danger)
-                                            .child(format!("−{deletions}")),
-                                    ),
-                            )
-                        }),
-                ),
+                        .size(ui_px(12.0))
+                        .flex_none()
+                        .text_color(app.text_primary),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .font_medium()
+                            .text_color(app.text_primary)
+                            .child(name),
+                    )
+                    .children(folder.map(|folder| {
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(app.text_muted)
+                            .child(folder)
+                    })),
+            ),
             cx,
             move |view, _, cx| {
                 let action = match &row {
@@ -1536,10 +1562,7 @@ impl RepositoryPane {
                 .id(format!("repository-expanded-{:?}", file.path))
                 .flex_none()
                 .min_w_0()
-                .mx_1()
-                .mb_1()
-                .border_1()
-                .rounded_md()
+                .border_t(crate::native_ui::design::HAIRLINE)
                 .border_color(border)
                 .overflow_hidden()
                 // Working in a diff focuses it, which shows its index actions.
@@ -1567,17 +1590,65 @@ impl RepositoryPane {
                 })
                 .child(self.expanded_diff(&file.path, expanded, cx))
         });
+        let total = |id: &'static str, color: Hsla, text: String| {
+            div().id(id).flex_none().text_color(color).child(text)
+        };
         div()
             .flex()
             .flex_col()
             .w_full()
+            .border_b(crate::native_ui::design::HAIRLINE)
+            .border_color(app.border_subtle)
             .child(
                 div()
+                    .id(format!("repository-row-{:?}", file.path))
                     .flex()
                     .items_center()
-                    .gap_1()
-                    .px_1()
+                    .gap_3()
+                    .px_4()
+                    .py_3()
+                    .text_size(ui_px(12.0))
+                    .hover(|row| row.bg(app.hover))
                     .child(div().flex_1().min_w_0().child(select))
+                    .when_some(badge, |row, badge| {
+                        let conflict = file.kind == ChangeKind::Conflicted;
+                        row.child(
+                            div()
+                                .id("repository-file-badge")
+                                .role(Role::Label)
+                                .aria_label(badge)
+                                .flex_none()
+                                .text_size(ui_px(10.0))
+                                .map(|chip| {
+                                    if badge == "New" {
+                                        chip.text_color(app.text_muted)
+                                    } else {
+                                        chip.px_1p5()
+                                            .py_0p5()
+                                            .rounded(ui_px(4.0))
+                                            .bg(app.surface[3])
+                                            .text_color(if conflict {
+                                                app.git_deleted
+                                            } else {
+                                                app.text_secondary
+                                            })
+                                    }
+                                })
+                                .child(badge),
+                        )
+                    })
+                    .when_some(counts, |row, (additions, deletions)| {
+                        row.child(total(
+                            "repository-row-added",
+                            app.git_added,
+                            format!("+{additions}"),
+                        ))
+                        .child(total(
+                            "repository-row-removed",
+                            app.git_deleted,
+                            format!("−{deletions}"),
+                        ))
+                    })
                     .children(open)
                     .children(actions),
             )
@@ -1585,16 +1656,20 @@ impl RepositoryPane {
             .into_any_element()
     }
 
-    /// Electron's single column of changes in one scrolling list. Only the rows
-    /// in view are built.
+    /// Electron's card of changes: its header over one scrolling list. Only
+    /// the rows in view are built.
     fn changes(&self, cx: &mut Context<Self>) -> Div {
+        let border = cx.cate().app.border_subtle;
         div()
             .flex_1()
             .min_w_0()
             .min_h_0()
             .flex()
             .flex_col()
-            .children(self.changes_bar(cx))
+            .rounded(ui_px(8.0))
+            .border(crate::native_ui::design::HAIRLINE)
+            .border_color(border)
+            .overflow_hidden()
             .child(self.render_diff_controls(cx))
             .child(
                 div()
@@ -1609,8 +1684,7 @@ impl RepositoryPane {
                             self.file_list.clone(),
                             cx.processor(|view, index, _, cx| view.file_row(index, cx)),
                         )
-                        .size_full()
-                        .py_1(),
+                        .size_full(),
                     )
                     .child(
                         div()
@@ -1666,7 +1740,7 @@ impl RepositoryPane {
             files if self.snapshot.truncated => Some(format!("{files}+ files changed")),
             files => Some(format!("{files} files changed")),
         };
-        let muted = cx.theme().muted_foreground;
+        let muted = cx.cate().app.text_muted;
         let label = |id: &'static str, text: String| {
             div()
                 .id(id)
@@ -1681,18 +1755,20 @@ impl RepositoryPane {
             ahead => format!("Push ({ahead})"),
         };
         let buttons = [
-            (RemoteOperation::Fetch, "Fetch".to_owned()),
-            (RemoteOperation::Pull, "Pull".to_owned()),
-            (RemoteOperation::Push, push),
+            (RemoteOperation::Fetch, Glyph::Download, "Fetch".to_owned()),
+            (RemoteOperation::Pull, Glyph::ArrowDown, "Pull".to_owned()),
+            (RemoteOperation::Push, Glyph::ArrowUp, push),
         ]
-        .map(|(operation, label)| {
+        .map(|(operation, glyph, label)| {
             let checkout = self.snapshot.checkout.clone();
             bind_button_action(
-                Button::new(format!("repository-changes-{operation:?}"))
-                    .ghost()
-                    .small()
-                    .label(label)
-                    .disabled(!self.snapshot.remote_available(operation)),
+                chrome::action(
+                    format!("repository-changes-{operation:?}"),
+                    Some(glyph),
+                    label,
+                    !self.snapshot.remote_available(operation),
+                    cx,
+                ),
                 cx,
                 move |view, _, cx| {
                     (view.on_action)(RepositoryAction::ChangesRemote {
@@ -1704,34 +1780,46 @@ impl RepositoryPane {
             )
         });
         let status = self.snapshot.branch_notice.clone();
+        let scope = self.checkout_chips(cx).unwrap_or_else(|| {
+            div()
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .child(
+                    design::icon(Glyph::GitBranch)
+                        .size(ui_px(11.0))
+                        .text_color(muted),
+                )
+                .child(
+                    div()
+                        .id("repository-changes-branch")
+                        .role(Role::Label)
+                        .aria_label(format!("Branch {name}"))
+                        .min_w_0()
+                        .truncate()
+                        .child(name),
+                )
+                .into_any_element()
+        });
         Some(
             div()
                 .flex_none()
-                .px_4()
-                .py_1()
-                .text_sm()
+                .px_1()
+                .pb_2()
                 .child(
                     div()
                         .flex()
                         .flex_wrap()
                         .items_center()
-                        .gap_2()
-                        .child(design::icon(Glyph::GitBranch).small().text_color(muted))
-                        .child(
-                            div()
-                                .id("repository-changes-branch")
-                                .role(Role::Label)
-                                .aria_label(format!("Branch {name}"))
-                                .min_w_0()
-                                .truncate()
-                                .child(name),
-                        )
+                        .gap_3()
+                        .py_2()
+                        .child(scope)
                         .when(!position.is_empty(), |row| {
                             row.child(label("repository-changes-position", position))
                         })
                         .children(files.map(|files| label("repository-changes-count", files)))
                         .child(div().flex_1())
-                        .children(buttons),
+                        .child(div().flex().gap_2().children(buttons)),
                 )
                 .children(status.map(|status| label("repository-changes-remote", status))),
         )
@@ -1800,7 +1888,7 @@ impl RepositoryPane {
         let name = row.label();
         let index = |edit, glyph, action: &str| {
             let key = key.clone();
-            let button = design::icon_button(
+            let button = row_button(
                 format!("repository-row-{action}-{key:?}"),
                 glyph,
                 format!("{action} {name}"),
@@ -1824,9 +1912,9 @@ impl RepositoryPane {
             .is_some_and(|row| discardable(row.kind))
         {
             let path = key.clone();
-            let button = design::icon_button(
+            let button = row_button(
                 format!("repository-row-Discard-{key:?}"),
-                Glyph::Undo2,
+                Glyph::Trash2,
                 format!("Discard {name}"),
             )
             .disabled(self.snapshot.file_discard(key).is_none());
@@ -1877,9 +1965,9 @@ impl RepositoryPane {
         let label = format!("Open {}", file_path_label(&action.path));
         let key = &row.path;
         Some(bind_button_action(
-            design::icon_button(
+            row_button(
                 format!("repository-open-working-file-{key:?}"),
-                Glyph::FileText,
+                Glyph::FileSearch,
                 label,
             ),
             cx,
@@ -1943,7 +2031,7 @@ impl RepositoryPane {
                     .flex_none()
                     .px_4()
                     .py_2()
-                    .border_b_1()
+                    .border_b(crate::native_ui::design::HAIRLINE)
                     .border_color(cx.theme().border)
                     .child(
                         div()
@@ -2005,59 +2093,18 @@ impl RepositoryPane {
         };
         let focused = self.snapshot.selected.as_ref() == Some(key);
         let ignore_whitespace = self.snapshot.ignore_whitespace;
-        let net = if ignore_whitespace {
-            combined.inventory_net.get(key)
-        } else {
-            match expanded {
-                ExpandedRepositoryFile::Combined(diff) => diff.net.as_ref(),
-                _ => None,
-            }
-        };
         let patches = [
-            (IndexEdit::Unstage, "Staged Changes"),
-            (IndexEdit::Stage, "Working Tree Changes"),
+            (IndexEdit::Unstage, "Staged changes"),
+            (IndexEdit::Stage, "Working changes"),
         ];
+        // A part is named only when the file has both.
+        let both = patches.iter().all(|(edit, _)| row.in_area(*edit).is_some());
+        let app = cx.cate().app.clone();
         div()
             .id("repository-combined-diff")
             .min_w_0()
             .flex()
             .flex_col()
-            .child(
-                div()
-                    .flex_none()
-                    .px_4()
-                    .py_2()
-                    .flex()
-                    .gap_3()
-                    .items_center()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_ellipsis_middle()
-                            .font_semibold()
-                            .child(row.label()),
-                    )
-                    .child(
-                        div()
-                            .id("repository-combined-area")
-                            .role(Role::Label)
-                            .aria_label(row.area_label())
-                            .text_sm()
-                            .child(row.area_label()),
-                    )
-                    .when_some(net, |header, net| {
-                        let counts = format!("Net changes +{} −{}", net.additions, net.deletions);
-                        header.child(
-                            div()
-                                .id("repository-combined-counts")
-                                .role(Role::Label)
-                                .aria_label(counts.clone())
-                                .text_sm()
-                                .child(counts),
-                        )
-                    }),
-            )
             .children(
                 patches
                     .into_iter()
@@ -2078,35 +2125,29 @@ impl RepositoryPane {
                                 muted,
                             )
                         });
+                        let title = div()
+                            .id("repository-combined-patch-title")
+                            .role(Role::Label)
+                            .aria_label(if focused {
+                                heading.to_owned()
+                            } else {
+                                format!("{heading} for {}", file_path_label(key))
+                            })
+                            .flex_none()
+                            .px_3()
+                            .py_1p5()
+                            .bg(app.surface[2])
+                            .border_b(crate::native_ui::design::HAIRLINE)
+                            .border_color(app.border_subtle)
+                            .text_size(ui_px(11.0))
+                            .text_color(app.text_secondary)
+                            .child(heading);
                         div()
                             .id(format!("repository-combined-patch-{heading}"))
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .border_t_1()
-                            .border_color(cx.theme().border)
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_none()
-                                    .items_center()
-                                    .gap_2()
-                                    .px_4()
-                                    .py_1()
-                                    .child(
-                                        div()
-                                            .id("repository-combined-patch-title")
-                                            .role(Role::Label)
-                                            .aria_label(if focused {
-                                                heading.to_owned()
-                                            } else {
-                                                format!("{heading} for {}", file_path_label(key))
-                                            })
-                                            .flex_1()
-                                            .font_semibold()
-                                            .child(heading),
-                                    ),
-                            )
+                            .when(both, |part| part.child(title))
                             .child(body)
                     }),
             )
@@ -2387,8 +2428,6 @@ impl RepositoryPane {
                 .flex_none()
                 .flex_wrap()
                 .gap_1()
-                .px_4()
-                .pt_2()
                 .child(primary)
                 .children(chips)
                 .into_any_element(),
@@ -2399,9 +2438,6 @@ impl RepositoryPane {
     fn folder_heading(&self, cx: &Context<Self>) -> Div {
         let (name, path) = &self.folder;
         div()
-            .px_4()
-            .pt_2()
-            .pb_1()
             .child(
                 div()
                     .id("repository-name")
@@ -2409,14 +2445,17 @@ impl RepositoryPane {
                     .aria_label(name.clone())
                     .truncate()
                     .text_size(ui_px(20.0))
+                    .line_height(ui_px(28.0))
                     .font_medium()
                     .child(name.clone()),
             )
             .child(
                 div()
+                    .mt_2()
                     .text_ellipsis_middle()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
+                    .text_size(ui_px(12.0))
+                    .line_height(ui_px(16.0))
+                    .text_color(cx.cate().app.text_muted)
                     .child(path.clone()),
             )
     }
@@ -2448,7 +2487,6 @@ impl RepositoryPane {
             .flex_1()
             .min_w_0()
             .truncate()
-            .text_sm()
             .font_semibold()
             .child(title)
             .into_any_element();
@@ -2470,11 +2508,8 @@ impl RepositoryPane {
                 .flex_none()
                 .gap_2()
                 .text_xs()
-                .child(
-                    div()
-                        .text_color(theme.muted_foreground)
-                        .child(files.to_string()),
-                )
+                .items_center()
+                .child(chrome::count(files, cx))
                 .child(
                     div()
                         .text_color(theme.success)
@@ -2502,19 +2537,28 @@ impl RepositoryPane {
             self.snapshot.ignore_whitespace,
             self.diff_context == DiffContext::Full,
         );
+        let (border, surface) = {
+            let app = &cx.cate().app;
+            (app.border_subtle, app.surface[1])
+        };
         div()
             .id("repository-diff-controls")
             .flex()
             .flex_none()
+            .flex_wrap()
             .items_center()
             .gap_2()
             .px_4()
-            .py_1()
+            .py_3()
+            .bg(surface)
+            .border_b(crate::native_ui::design::HAIRLINE)
+            .border_color(border)
+            .text_size(ui_px(13.0))
             .children(self.comparison_title(cx))
             .child(bind_button_action(
-                design::icon_button(
+                row_button(
                     "repository-collapse-all",
-                    Glyph::ChevronsUpDown,
+                    Glyph::ChevronsDownUp,
                     "Collapse all",
                 )
                 .disabled(self.snapshot.expanded.is_empty()),
@@ -2525,11 +2569,13 @@ impl RepositoryPane {
                 },
             ))
             .child(MenuButton::new(
-                Button::new("repository-display")
-                    .ghost()
-                    .small()
-                    .icon(design::icon(Glyph::Settings2))
-                    .label("Display"),
+                chrome::action(
+                    "repository-display",
+                    Some(Glyph::Settings2),
+                    "Display",
+                    false,
+                    cx,
+                ),
                 "repository-display-menu",
                 "Display",
                 move |_, _| {
@@ -2585,6 +2631,18 @@ impl RepositoryPane {
                     vec![toggles.into(), vec![copy]]
                 },
             ))
+            .child(bind_button_action(
+                row_button(
+                    "repository-refresh-changes",
+                    Glyph::RefreshCw,
+                    "Refresh changes",
+                ),
+                cx,
+                |view, _, cx| {
+                    (view.on_action)(RepositoryAction::Refresh);
+                    cx.stop_propagation();
+                },
+            ))
     }
 }
 
@@ -2596,73 +2654,85 @@ impl Render for RepositoryPane {
         self.sync_commit_input(window, cx);
         self.sync_branch_input(window, cx);
         self.sync_branch_filter(window, cx);
-        let theme = cx.theme();
-        let (border, background, foreground) = (theme.border, theme.background, theme.foreground);
-        let choosing_worktrees =
-            matches!(self.snapshot.sources, Some(RepositorySources::Worktrees(_)));
+        let app = cx.cate().app.clone();
+        let (border, foreground) = (app.border_subtle, cx.theme().foreground);
+        type Shown = fn(&RepositoryPane) -> bool;
+        type Ask = fn() -> RepositoryAction;
+        let sections: [(&'static str, &'static str, Shown, Ask); 4] = [
+            (
+                "repository-combined",
+                "Changes",
+                |view| view.snapshot.combined.is_some() && view.snapshot.sources.is_none(),
+                || RepositoryAction::CompareCombined,
+            ),
+            (
+                "repository-branches",
+                "Branches",
+                |view| matches!(view.snapshot.sources, Some(RepositorySources::Branches(_))),
+                || RepositoryAction::Branches,
+            ),
+            (
+                "repository-history",
+                "History",
+                |view| matches!(view.snapshot.sources, Some(RepositorySources::History(_))),
+                || RepositoryAction::History,
+            ),
+            (
+                "repository-worktrees",
+                "Worktrees",
+                |view| matches!(view.snapshot.sources, Some(RepositorySources::Worktrees(_))),
+                || RepositoryAction::Worktrees,
+            ),
+        ];
+        let sections = sections.map(|(id, label, shown, ask)| {
+            let shown = shown(self);
+            let color = if shown {
+                app.text_primary
+            } else {
+                app.text_secondary
+            };
+            bind_button_action(
+                chrome::row(id, app.hover, cx)
+                    .h(ui_px(28.0))
+                    .px_2()
+                    .selected(shown)
+                    .when(shown, |button| button.bg(app.surface[3]))
+                    .accessibility_label(label)
+                    .child(
+                        div()
+                            .text_size(ui_px(11.0))
+                            .text_color(color)
+                            .when(shown, |label| label.font_semibold())
+                            .child(label),
+                    ),
+                cx,
+                move |view, _, cx| {
+                    (view.on_action)(ask());
+                    cx.stop_propagation();
+                },
+            )
+        });
         let toolbar = div()
             .flex()
             .flex_none()
             .flex_wrap()
             .items_center()
-            .gap_2()
-            .px_4()
-            .py_2()
-            .border_b_1()
+            .gap_1()
+            .mt_3()
+            .mb_2()
+            .pb_3()
+            .border_b(crate::native_ui::design::HAIRLINE)
             .border_color(border)
-            .child(bind_button_action(
-                Button::new("repository-combined")
-                    .label("Changes")
-                    .selected(self.snapshot.combined.is_some() && self.snapshot.sources.is_none()),
-                cx,
-                |view, _, cx| {
-                    (view.on_action)(RepositoryAction::CompareCombined);
-                    cx.stop_propagation();
-                },
-            ))
-            .child(bind_button_action(
-                Button::new("repository-history")
-                    .label("History")
-                    .selected(matches!(
-                        self.snapshot.sources,
-                        Some(RepositorySources::History(_))
-                    )),
-                cx,
-                |view, _, cx| {
-                    (view.on_action)(RepositoryAction::History);
-                    cx.stop_propagation();
-                },
-            ))
-            .child(bind_button_action(
-                Button::new("repository-branches")
-                    .label("Branches")
-                    .selected(matches!(
-                        self.snapshot.sources,
-                        Some(RepositorySources::Branches(_))
-                    )),
-                cx,
-                |view, _, cx| {
-                    (view.on_action)(RepositoryAction::Branches);
-                    cx.stop_propagation();
-                },
-            ))
-            .child(bind_button_action(
-                Button::new("repository-worktrees")
-                    .label("Worktrees")
-                    .selected(choosing_worktrees),
-                cx,
-                |view, _, cx| {
-                    (view.on_action)(RepositoryAction::Worktrees);
-                    cx.stop_propagation();
-                },
-            ))
+            .children(sections)
             .child(div().flex_1())
             .child(bind_button_action(
-                Button::new("repository-refresh")
-                    .ghost()
-                    .small()
-                    .icon(design::icon(Glyph::RotateCw))
-                    .label("Refresh"),
+                chrome::action(
+                    "repository-refresh",
+                    Some(Glyph::RotateCw),
+                    "Refresh",
+                    false,
+                    cx,
+                ),
                 cx,
                 |view, _, cx| {
                     (view.on_action)(RepositoryAction::Refresh);
@@ -2684,59 +2754,105 @@ impl Render for RepositoryPane {
             .child(self.folder_heading(cx))
             .child(self.remote_row(cx))
             .child(self.tabs(cx));
+        let pane = div()
+            .relative()
+            .size_full()
+            .min_h_0()
+            .px_5()
+            .pt_2()
+            .pb_4()
+            .text_color(foreground)
+            .flex()
+            .flex_col()
+            .child(header);
         if self.tab == RepositoryTab::PullRequests {
             let worktrees = match &self.snapshot.sources {
                 Some(RepositorySources::Worktrees(worktrees)) => Some(worktrees),
                 _ => None,
             };
-            return div()
-                .size_full()
-                .min_h_0()
-                .bg(background)
-                .text_color(foreground)
-                .flex()
-                .flex_col()
-                .child(header)
+            return pane
                 .children(worktrees.map(|worktrees| worktrees.pull_request_status()))
                 .child(self.pull_request_list(window, cx))
                 .into_any_element();
         }
-        let body = if let Some(RepositorySources::Worktrees(worktrees)) = &self.snapshot.sources {
-            worktrees
-                .render(
-                    self.snapshot.checkout.as_ref(),
-                    &self.names,
-                    &self.folder.0,
-                    cx,
+        let plain_folder = self
+            .snapshot
+            .checkouts
+            .as_ref()
+            .is_some_and(|checkouts| !checkouts.repository_present);
+        if plain_folder {
+            return pane
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .items_center()
+                        .justify_center()
+                        .gap_3()
+                        .text_size(ui_px(14.0))
+                        .text_color(app.text_muted)
+                        .child(design::icon(Glyph::FolderGit2).size(ui_px(32.0)))
+                        .child(design::read_text(
+                            "repository-none",
+                            "No Git repository found in this workspace.",
+                        ))
+                        .child(bind_button_action(
+                            design::button("repository-browse-pulls", "Browse pull requests"),
+                            cx,
+                            |view: &mut Self, _, cx| {
+                                cx.stop_propagation();
+                                view.select_tab(RepositoryTab::PullRequests, cx);
+                            },
+                        )),
                 )
-                .into_any_element()
+                .into_any_element();
+        }
+        let body = if let Some(RepositorySources::Worktrees(worktrees)) = &self.snapshot.sources {
+            let (total, list) = worktrees.render(
+                self.snapshot.checkout.as_ref(),
+                &self.names,
+                &self.folder.0,
+                &self.folder.1,
+                cx,
+            );
+            let card = self.section("Worktrees", total, list.into_any_element(), cx);
+            div().pt_2().min_h_0().flex().flex_col().child(card)
+        } else if let Some(card) = self.sources(cx) {
+            div().pt_2().min_h_0().flex().flex_col().child(card)
         } else {
             let form = self.commit_form(cx);
+            let bar = self.changes_bar(cx);
+            // A comparison of commits has no line above it.
+            let chips = match bar {
+                Some(_) => None,
+                None => self.checkout_chips(cx),
+            };
             div()
                 .flex()
+                .flex_col()
                 .flex_1()
                 .min_h_0()
-                .when(!self.wide, |body| body.flex_col())
-                .child(self.changes(cx))
-                .children(form)
-                .into_any_element()
+                .text_size(ui_px(12.0))
+                .children(chips)
+                .children(bar)
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_h_0()
+                        .items_start()
+                        .gap_4()
+                        .pt_2()
+                        .when(!self.wide, |body| body.flex_col().items_stretch())
+                        .child(self.changes(cx).map(|card| match self.wide {
+                            true => card.h_full(),
+                            false => card,
+                        }))
+                        .children(form),
+                )
         };
-        div()
-            .relative()
-            .size_full()
-            .min_h_0()
-            .bg(background)
-            .text_color(foreground)
-            .flex()
-            .flex_col()
-            .child(header)
-            .child(toolbar)
-            .children(self.checkout_chips(cx))
-            .when_some(self.branch_form(cx), |pane, form| pane.child(form))
-            .when_some(self.branch_cleanup_confirmation(cx), |pane, prompt| {
-                pane.child(prompt)
-            })
-            .when_some(self.sources(cx), |pane, sources| pane.child(sources))
+        pane.child(toolbar)
             .when_some(self.snapshot.action_error().cloned(), |pane, error| {
                 pane.child(
                     div()
@@ -2753,6 +2869,9 @@ impl Render for RepositoryPane {
                                 .role(Role::Label)
                                 .aria_label(error.clone())
                                 .flex_1()
+                                // A long message wraps; the button stays in
+                                // the dialog.
+                                .min_w_0()
                                 .child(error),
                         )
                         .child(bind_button_action(
@@ -2777,9 +2896,9 @@ impl Render for RepositoryPane {
                         .gap_3()
                         .px_4()
                         .py_2()
-                        .border_b_1()
+                        .border_b(crate::native_ui::design::HAIRLINE)
                         .border_color(border)
-                        .child(div().flex_1().text_sm().child(error))
+                        .child(div().flex_1().min_w_0().text_sm().child(error))
                         .child(Button::new("repository-retry").label("Retry").on_click(
                             cx.listener(|view, _, _, cx| {
                                 (view.on_action)(RepositoryAction::Retry);
@@ -2811,6 +2930,15 @@ impl Render for RepositoryPane {
             )
             .into_any_element()
     }
+}
+
+/// A 28 point button of one glyph on a row or a card's header.
+fn row_button(
+    id: impl Into<gpui_kit::ElementId>,
+    glyph: Glyph,
+    label: impl Into<design::Tip>,
+) -> Button {
+    design::icon_button(id, glyph, label).size(ui_px(28.0))
 }
 
 /// From this width the commit area stands beside the files, as in Electron.

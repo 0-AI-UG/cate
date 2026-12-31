@@ -11,8 +11,7 @@ use cate_model::{
 };
 use gpui_kit::{
     AnyElement, App, Context, CursorStyle, DispatchPhase, IntoElement, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Subscription, Window, canvas, component::ActiveTheme,
-    div, point, prelude::*, px,
+    MouseMoveEvent, MouseUpEvent, Pixels, Subscription, Window, canvas, div, point, prelude::*, px,
 };
 use std::{collections::BTreeMap, rc::Rc};
 
@@ -243,12 +242,7 @@ impl WorkspaceCanvas {
         // Locked neighbors keep their border.
         let shared = edge
             .and_then(|edge| SharedBorderResize::new(&self.document, model, node, edge))
-            .filter(|shared| {
-                !shared
-                    .members()
-                    .iter()
-                    .any(|member| self.node_locked(&member.node))
-            });
+            .and_then(|shared| shared.without(|neighbor| self.node_locked(neighbor)));
         // A press on one of several selected nodes moves them together, only
         // on their own canvas.
         let group: Vec<_> =
@@ -284,7 +278,7 @@ impl WorkspaceCanvas {
         });
         let activation = cx.observe_window_activation(window, |view, window, cx| {
             if !window.is_window_active() {
-                view.cancel_node_drag(cx);
+                view.leave_node_drag(cx);
             }
         });
         self.node_drag = Some(NodeDrag {
@@ -370,6 +364,24 @@ impl WorkspaceCanvas {
         self.detach_panel(&panel, display, screen - grab, size)
     }
 
+    /// The window lost focus: a resize keeps the size it last showed, as
+    /// legacy does; a move is given up.
+    fn leave_node_drag(&mut self, cx: &mut Context<Self>) {
+        let current = self.editable_epoch().cloned();
+        if let Some(mut drag) = self
+            .node_drag
+            .take_if(|drag| drag.resize.is_some() && current.as_ref() == Some(&drag.epoch))
+            && let Some(replacement) = drag.replacement.take()
+        {
+            self.layout_send_failed = self
+                .requests
+                .try_send(drag.request(self.folder.clone(), replacement))
+                .is_err();
+            cx.notify();
+        }
+        self.cancel_node_drag(cx);
+    }
+
     pub(super) fn cancel_node_drag(&mut self, cx: &mut Context<Self>) -> bool {
         self.dock_state.spring = None;
         let panel = self.panel_drag.take().is_some();
@@ -380,6 +392,20 @@ impl WorkspaceCanvas {
         }
         cx.notify();
         true
+    }
+
+    /// The one node a running drag moves by itself, and where it would land.
+    /// It shows as a ghost there, as legacy hides the node meanwhile.
+    pub(super) fn lone_node_move(&self) -> Option<(&NodeId, Rect)> {
+        let drag = self.node_drag.as_ref()?;
+        match &drag.replacement {
+            Some(DragPreview::Single(rect))
+                if drag.started && drag.resize.is_none() && drag.group.is_empty() =>
+            {
+                Some((&drag.node, *rect))
+            }
+            _ => None,
+        }
     }
 
     pub(super) fn preview_node_rects(&self) -> BTreeMap<&NodeId, Rect> {
@@ -623,18 +649,24 @@ impl WorkspaceCanvas {
     }
 }
 
-/// The edges and corners of what is at `rect`, which `press` resizes.
+const RESIZE_BAND: f32 = 8.0;
+const RESIZE_CORNER: f32 = 16.0;
+
+/// The edges and corners around what is at `rect`, which `press` resizes.
 pub(super) fn resize_handles(
     id: &str,
     rect: Rect,
     press: impl Fn(&(ResizeEdge, MouseDownEvent), &mut Window, &mut App) + 'static,
-    cx: &App,
+    _: &App,
 ) -> Vec<AnyElement> {
     use ResizeEdge::*;
     let press = Rc::new(press);
-    let corner_side = (rect.width.min(rect.height) as f32 / 3.0).min(13.0);
-    let border = px(corner_side.min(5.0));
-    let corner = px(corner_side);
+    // Legacy `NodeResizeOverlay`: a band outside the border, so that the
+    // inside, a scrollbar at its edge included, never resizes.
+    let band = px(RESIZE_BAND);
+    let out = -band;
+    let inset = px((rect.width.min(rect.height) as f32 / 3.0).min(RESIZE_CORNER));
+    let corner = inset + band;
     [
         ("top", Top),
         ("right", Right),
@@ -657,26 +689,14 @@ pub(super) fn resize_handles(
                 press(&(edge, event.clone()), window, cx)
             });
         match edge {
-            Top => handle.top_0().left(corner).right(corner).h(border),
-            Right => handle.right_0().top(corner).bottom(corner).w(border),
-            Bottom => handle.bottom_0().left(corner).right(corner).h(border),
-            Left => handle.left_0().top(corner).bottom(corner).w(border),
-            // Like legacy, the top corners stay off the tab bar: a full
-            // corner square there hid the centre of its rightmost control
-            // (Lock) and first tab from presses.
-            TopLeft => handle.top_0().left_0().w(corner).h(border),
-            TopRight => handle.top_0().right_0().w(corner).h(border),
-            BottomLeft => handle.bottom_0().left_0().size(corner),
-            BottomRight => handle.bottom_0().right_0().size(corner).child(
-                div()
-                    .absolute()
-                    .right(px(corner_side * 0.15))
-                    .bottom(px(corner_side * 0.15))
-                    .size(px(corner_side * 0.45))
-                    .border_r_1()
-                    .border_b_1()
-                    .border_color(cx.theme().muted_foreground),
-            ),
+            Top => handle.top(out).left(inset).right(inset).h(band),
+            Right => handle.right(out).top(inset).bottom(inset).w(band),
+            Bottom => handle.bottom(out).left(inset).right(inset).h(band),
+            Left => handle.left(out).top(inset).bottom(inset).w(band),
+            TopLeft => handle.top(out).left(out).size(corner),
+            TopRight => handle.top(out).right(out).size(corner),
+            BottomLeft => handle.bottom(out).left(out).size(corner),
+            BottomRight => handle.bottom(out).right(out).size(corner),
         }
         .into_any_element()
     })

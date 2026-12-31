@@ -124,42 +124,37 @@ impl WorkspaceCanvas {
             x: f64::from(delta.x.as_f32()),
             y: f64::from(delta.y.as_f32()),
         };
-        let (next, zoom) = match intent {
+        match intent {
             WheelIntent::Panel => return,
-            WheelIntent::Pan => (viewport.pan_by(delta), self.zoom),
-            WheelIntent::Zoom => {
-                let zoom = wheel_zoom(self.zoom, mouse_wheel, delta.y);
-                (viewport.zoom_at(at, zoom), zoom)
+            WheelIntent::Pan => {
+                if let Some(origin) = viewport
+                    .pan_by(delta)
+                    .and_then(|next| next.screen_to_canvas(Point { x: 0.0, y: 0.0 }))
+                {
+                    self.set_camera(origin, self.zoom);
+                }
             }
-        };
-        cx.stop_propagation();
-        if let Some(origin) = next.and_then(|next| next.screen_to_canvas(Point { x: 0.0, y: 0.0 }))
-        {
-            self.set_camera(origin, zoom);
-            cx.notify();
+            WheelIntent::Zoom => {
+                let zoom = wheel_zoom(self.zoom_heading(), mouse_wheel, delta.y);
+                self.zoom_smoothly(zoom, at);
+            }
         }
+        cx.stop_propagation();
+        cx.notify();
     }
 
     /// A pinch zooms around the pinch point, over panels and empty canvas
     /// alike, like legacy's Control-wheel.
-    fn scene_pinch(&mut self, event: &PinchEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn scene_pinch(&mut self, event: &PinchEvent, _: &mut Window, cx: &mut Context<Self>) {
         self.show_port(None, cx);
         cx.stop_propagation();
         if self.gesture_active() || self.dock_state.relation_drag.is_some() {
             return;
         }
-        let Some(viewport) = self.viewport(window) else {
-            return;
-        };
-        let zoom = pinch_zoom(self.zoom, f64::from(event.delta));
+        let zoom = pinch_zoom(self.zoom_heading(), f64::from(event.delta));
         let at = self.scene_point(event.position);
-        if let Some(origin) = viewport
-            .zoom_at(at, zoom)
-            .and_then(|next| next.screen_to_canvas(Point { x: 0.0, y: 0.0 }))
-        {
-            self.set_camera(origin, zoom);
-            cx.notify();
-        }
+        self.zoom_smoothly(zoom, at);
+        cx.notify();
     }
 
     /// Whether `at` (scene coordinates) is over the content of a focused

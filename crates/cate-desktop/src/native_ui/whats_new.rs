@@ -215,7 +215,7 @@ fn render_release(release: &Release, first: bool, cx: &App) -> AnyElement {
         .when(!first, |section| {
             section
                 .pt_8()
-                .border_t_1()
+                .border_t(crate::native_ui::design::HAIRLINE)
                 .border_color(theme.border_subtle)
         })
         .child(
@@ -269,7 +269,7 @@ fn render_release(release: &Release, first: bool, cx: &App) -> AnyElement {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .border_b_1()
+                        .border_b(crate::native_ui::design::HAIRLINE)
                         .border_color(theme.border_subtle)
                         .text_size(ui_px(15.0))
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
