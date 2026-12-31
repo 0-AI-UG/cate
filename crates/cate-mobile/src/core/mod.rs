@@ -174,11 +174,12 @@ async fn run(
             biased;
             call = calls.recv() => {
                 let Some(call) = call else { return };
-                if let Some(result) = app.handle(&call).await {
+                let result = app.handle(&call).await;
+                if !leaves_state(&call.method) {
                     app.push();
+                }
+                if let Some(result) = result {
                     bridge.reply(call.id, result);
-                } else {
-                    app.push();
                 }
             }
             Some(update) = updates.recv() => {
@@ -195,6 +196,12 @@ async fn run(
             _ = refresh.tick() => app.push(),
         }
     }
+}
+
+/// Whether a call only speaks to a terminal. What it changes comes back as an
+/// update, so typing need not have the whole state built and compared again.
+fn leaves_state(method: &str) -> bool {
+    matches!(method, "terminal.input" | "terminal.fit" | "terminal.show")
 }
 
 async fn due(at: Option<std::time::Instant>) {
@@ -1480,4 +1487,22 @@ struct Search {
 #[derive(Deserialize)]
 struct LinkTarget {
     target: device::LinkOpenTarget,
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn typing_and_sizing_a_terminal_leave_the_state_as_it_is() {
+        for method in ["terminal.input", "terminal.fit", "terminal.show"] {
+            assert!(super::leaves_state(method));
+        }
+        for method in [
+            "terminal.open",
+            "terminal.close",
+            "panel.create",
+            "search.set",
+        ] {
+            assert!(!super::leaves_state(method));
+        }
+    }
 }
