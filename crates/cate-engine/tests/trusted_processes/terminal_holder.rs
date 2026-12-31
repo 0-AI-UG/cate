@@ -206,7 +206,7 @@ impl Screen {
             }
         }
         while let Some(fetch) = self.screens.take_bulk_fetch() {
-            let bytes = screen_download(config, self.key, fetch.handle.clone())
+            let bytes = bulk_download(config, self.key, fetch.handle.clone())
                 .await
                 .unwrap();
             self.screens.complete_bulk_fetch(&fetch, bytes).unwrap();

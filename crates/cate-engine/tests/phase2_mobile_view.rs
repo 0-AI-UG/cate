@@ -180,14 +180,14 @@ fn offer_frame(
         &screen::ScreenReply::Update {
             view: next.view,
             cursor: frame.cursor.clone(),
-            frame: BulkHandle {
+            frame: screen::ScreenContent::Bulk(BulkHandle {
                 ticket: BulkTicket::from_bytes([1; 16]),
                 descriptor: BulkDescriptor {
                     id: frame.cursor.revision,
                     length: bytes.len() as u64,
                     sha256: Sha256::digest(&bytes).into(),
                 },
-            },
+            }),
             exit,
             reset: None,
         },

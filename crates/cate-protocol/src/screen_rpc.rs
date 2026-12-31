@@ -5,6 +5,27 @@ crate::rpc::methods! {
     Next, NEXT, "screen.next", ScreenNext => ScreenReply, Workspace, 30000;
     Close, CLOSE, "screen.close", ScreenClose => bool, Workspace, 5000;
 }
+/// Packets and VT bytes up to this size come in the reply itself, so that an
+/// update costs no transfer of its own.
+pub const MAX_INLINE_BYTES: usize = 32 * 1024;
+/// Where the bytes of an update are.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub enum ScreenContent {
+    Inline(#[serde(with = "inline")] Vec<u8>),
+    Bulk(BulkHandle),
+}
+mod inline {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use serde::{Deserialize, Deserializer, Serializer, de::Error};
+    pub fn serialize<S: Serializer>(bytes: &[u8], serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&STANDARD.encode(bytes))
+    }
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<u8>, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        STANDARD.decode(text).map_err(D::Error::custom)
+    }
+}
 /// Screens one client shows at once: every terminal of a workspace.
 pub const MAX_VIEWS: usize = crate::terminal_rpc::MAX_TERMINALS;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,7 +133,7 @@ pub enum ScreenReply {
         view: u64,
         cursor: Cursor,
         /// A frame, or for a `vt` viewer the next bytes of its terminal.
-        frame: BulkHandle,
+        frame: ScreenContent,
         exit: Option<ScreenExit>,
         /// A `vt` viewer clears its screen and takes this grid first.
         #[serde(default, skip_serializing_if = "Option::is_none")]

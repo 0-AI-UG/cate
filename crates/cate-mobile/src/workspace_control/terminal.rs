@@ -1082,7 +1082,18 @@ impl MobileTerminal {
             return Ok(());
         };
         match self.screens.receive(screens, message) {
-            Ok(()) => Ok(()),
+            Ok(()) => {
+                // A live frame replaces the one kept while the feed reopened.
+                if let Some(Selection {
+                    state: SelectionState::Viewing { view, .. },
+                    ..
+                }) = &self.selected
+                    && self.screens.frame(*view).is_some()
+                {
+                    self.retained_history_frame = None;
+                }
+                Ok(())
+            }
             Err(ScreenConnectionIssue::DeadlineExceeded) => {
                 // An unconfirmable remote close needs transport cleanup.
                 Err(io::Error::other("mobile terminal screen close exhausted"))

@@ -221,6 +221,18 @@ struct Preparation {
     _scratch: OwnedSemaphorePermit,
     _busy: Busy,
 }
+/// Small bytes go in the reply; larger ones are published to be fetched.
+fn content(
+    publisher: &crate::BulkPublisher,
+    bytes: Vec<u8>,
+) -> Result<(rpc::ScreenContent, Option<BulkPublication>), Failure> {
+    if bytes.len() <= rpc::MAX_INLINE_BYTES {
+        return Ok((rpc::ScreenContent::Inline(bytes), None));
+    }
+    let publication = publisher.publish_owned(bytes).map_err(Failure::from)?;
+    let handle = publication.handle().clone();
+    Ok((rpc::ScreenContent::Bulk(handle), Some(publication)))
+}
 struct PreparedInput {
     shown: (tokio::time::Instant, u64),
     frame: cate_protocol::terminal_screen::Frame,
@@ -246,7 +258,12 @@ impl PreparedInput {
             .map_err(|_| Failure::Busy)?
             .ok_or(Failure::Conflict)?;
         let bytes = std::mem::take(&mut proposal.bytes);
-        let publication = self.publisher.publish_owned(bytes).map_err(Failure::from)?;
+        let inline = if bytes.len() <= rpc::MAX_INLINE_BYTES {
+            bytes.len()
+        } else {
+            0
+        };
+        let (content, publication) = content(&self.publisher, bytes)?;
         let exit = self.exit.map(|status| rpc::ScreenExit {
             code: status.code().and_then(|n| u32::try_from(n).ok()),
             signal: status.signal().and_then(|n| u16::try_from(n).ok()),
@@ -257,18 +274,19 @@ impl PreparedInput {
         let reply = rpc::ScreenReply::Update {
             view,
             cursor,
-            frame: publication.handle().clone(),
+            frame: content,
             exit,
             reset: None,
         };
         if !self.slot.open.load(Ordering::Acquire) || screen_retired(state.screen_open.as_ref()) {
             return Err(Failure::Gone);
         }
-        let retained = state.publisher.retained_with(&proposal);
+        // An inline reply is kept until it is acknowledged.
+        let retained = state.publisher.retained_with(&proposal) + inline;
         state.charge.resize(retained)?;
         state.publisher.install(proposal);
         state.position = position;
-        state.publication = Some(publication);
+        state.publication = publication;
         state.reply = Some(reply.clone());
         state.sent = Some(self.shown);
         Ok(reply)
@@ -468,8 +486,9 @@ impl ScreenService {
                     if request.after.as_ref() != state.publisher.acknowledged_cursor() {
                         return Err(Failure::Conflict);
                     }
-                    let publication = state.publication.as_ref().ok_or(Failure::Internal)?;
-                    if !publisher.available(publication.handle()) {
+                    if let Some(publication) = &state.publication
+                        && !publisher.available(publication.handle())
+                    {
                         return Err(Failure::Gone);
                     }
                     return state.reply.clone().ok_or(Failure::Internal);
@@ -654,7 +673,12 @@ impl ScreenService {
                     state.vt.exit_sent |= exit.is_some();
                     state.vt.sent = None;
                     state.publication = None;
-                } else if request.after == state.vt.acked && publisher.available(frame) {
+                } else if request.after == state.vt.acked
+                    && match frame {
+                        rpc::ScreenContent::Inline(_) => true,
+                        rpc::ScreenContent::Bulk(handle) => publisher.available(handle),
+                    }
+                {
                     return Ok(sent);
                 } else {
                     return Err(Failure::Conflict);
@@ -756,16 +780,16 @@ impl ScreenService {
                         .map_or(read.revision, |old| read.revision.max(old.revision + 1)),
                     viewport: 0,
                 };
-                let publication = publisher.publish_owned(bytes).map_err(Failure::from)?;
+                let (content, publication) = content(&publisher, bytes)?;
                 let reply = rpc::ScreenReply::Update {
                     view: request.view,
                     cursor,
-                    frame: publication.handle().clone(),
+                    frame: content,
                     exit,
                     reset,
                 };
                 let mut state = slot.state.try_lock().map_err(|_| Failure::Busy)?;
-                state.publication = Some(publication);
+                state.publication = publication;
                 state.vt.sent = Some(reply.clone());
                 state.sent = Some((tokio::time::Instant::now(), inputs));
                 read.kept();

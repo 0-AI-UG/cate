@@ -397,7 +397,7 @@ pub struct LocalDocumentSession {
     terminal_generation: Option<TerminalAttachment>,
     terminal_retries: BTreeMap<TerminalRetryKind, (TerminalRetry, Instant)>,
     screen_generation: Option<ScreenConnectionId>,
-    screen_download: Option<(ScreenBulkFetch, Download)>,
+    screen_downloads: Vec<(ScreenBulkFetch, Download)>,
     screen_retries: BTreeMap<ScreenViewId, (ScreenRetry, Instant)>,
     file_generation: Option<FileAttachment>,
     file_download: Option<(FileBulkFetch, FileDownload)>,
@@ -574,7 +574,7 @@ impl LocalDocumentSession {
             terminal_generation: None,
             terminal_retries: BTreeMap::new(),
             screen_generation: None,
-            screen_download: None,
+            screen_downloads: Vec::new(),
             screen_retries: BTreeMap::new(),
             file_generation: None,
             file_download: None,
@@ -1040,13 +1040,8 @@ impl LocalDocumentSession {
             return Err(ScreenConnectionIssue::NotReady);
         }
         let changed = self.screens.set_history_offset(view, offset)?;
-        if self
-            .screen_download
-            .as_ref()
-            .is_some_and(|(fetch, _)| !self.screens.is_bulk_fetch_current(fetch))
-        {
-            self.screen_download = None;
-        }
+        self.screen_downloads
+            .retain(|(fetch, _)| self.screens.is_bulk_fetch_current(fetch));
         Ok(changed)
     }
     /// The grid the view would show as its own; its terminal takes it while
@@ -1088,13 +1083,8 @@ impl LocalDocumentSession {
     }
     pub fn close_screen(&mut self, view: ScreenViewId) -> bool {
         let closed = self.screens.close(view);
-        if self
-            .screen_download
-            .as_ref()
-            .is_some_and(|(fetch, _)| !self.screens.is_bulk_fetch_current(fetch))
-        {
-            self.screen_download = None;
-        }
+        self.screen_downloads
+            .retain(|(fetch, _)| self.screens.is_bulk_fetch_current(fetch));
         closed
     }
     /// The view's directory listing, once the view has used one.
@@ -2805,7 +2795,7 @@ impl LocalDocumentSession {
             self.terminals.connection_lost(attachment);
         }
 
-        self.screen_download = None;
+        self.screen_downloads.clear();
         self.screen_retries.clear();
         if let Some(attachment) = self.screen_generation.take() {
             self.screens.connection_lost(attachment);
@@ -2941,13 +2931,8 @@ impl LocalDocumentSession {
         if self.workspace_warning_connection().is_none() {
             self.workspace_warnings.watch(None);
         }
-        if self
-            .screen_download
-            .as_ref()
-            .is_some_and(|(fetch, _)| !self.screens.is_bulk_fetch_current(fetch))
-        {
-            self.screen_download = None;
-        }
+        self.screen_downloads
+            .retain(|(fetch, _)| self.screens.is_bulk_fetch_current(fetch));
         if self
             .text_download
             .as_ref()
@@ -3176,16 +3161,14 @@ impl LocalDocumentSession {
             let downloading = self.download_file(&fetch, &resources);
             self.file_download = Some((fetch, downloading));
         }
-        if self.screen_download.is_none()
-            && let Some(fetch) = self.screens.take_bulk_fetch()
-        {
+        while let Some(fetch) = self.screens.take_bulk_fetch() {
             let task = download(
                 resources.clone(),
                 self.declaration.clone().expect("connected declaration"),
                 fetch.handle.clone(),
                 cate_protocol::terminal_screen::MAX_PACKET_BYTES as u64,
             );
-            self.screen_download = Some((fetch, task));
+            self.screen_downloads.push((fetch, task));
         }
         if self.upload.is_none()
             && let Some(upload) = self.core.take_bulk_upload()
@@ -3674,8 +3657,13 @@ impl LocalDocumentSession {
                 self.finish_file_download(&fetch, result)?;
                 Ok(DocumentTransportProgress::FileCompleted)
             }
-            result=async{match self.screen_download.as_mut(){Some((_,task))=>task.await,None=>pending().await}}=>{
-                let(fetch,_)=self.screen_download.take().expect("screen download");
+            (at,result)=std::future::poll_fn(|context|{
+                for (at,(_,task)) in self.screen_downloads.iter_mut().enumerate(){
+                    if let std::task::Poll::Ready(result)=task.as_mut().poll(context){return std::task::Poll::Ready((at,result));}
+                }
+                std::task::Poll::Pending
+            })=>{
+                let(fetch,_)=self.screen_downloads.swap_remove(at);
                 match result{Ok(bytes)=>{self.screens.complete_bulk_fetch(&fetch,bytes)?;},Err(_)=>self.screens.fail_bulk_fetch(&fetch)?,}
                 Ok(DocumentTransportProgress::ScreenCompleted)
             }
