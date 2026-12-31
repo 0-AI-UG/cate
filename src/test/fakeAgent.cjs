@@ -464,7 +464,6 @@ async function interactive() {
   process.stdin.setRawMode(true)
   process.stdin.setEncoding('utf8')
   let reading = !fs.existsSync(at('slow-start'))
-  if (reading) process.stdout.write('\x1b[?2004h')
   let escapes = ''
   let pasting = false
   process.stdin.on('data', (chunk) => {
@@ -500,6 +499,7 @@ async function interactive() {
   }
 
   if (cli.folderDialog?.()) {
+    process.stdout.write('\x1b[?2004h')
     say('Do you trust the files in this folder? (Enter to proceed)')
     await new Promise((resolve) => { dialog = resolve })
   }
@@ -511,6 +511,8 @@ async function interactive() {
   say('> ')
   await pause(50)
   process.stdin.resume()
+  // Cate types once pastes are taken: said only when it reads.
+  process.stdout.write('\x1b[?2004h')
 }
 
 /** `opencode export <id>` and `import <file>`, which moves the session to the
