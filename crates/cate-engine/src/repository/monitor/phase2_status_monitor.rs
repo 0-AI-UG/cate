@@ -121,6 +121,34 @@ async fn idle_repository_watch_keeps_one_shared_snapshot_and_backs_off() {
 }
 
 #[tokio::test]
+async fn a_watched_checkout_is_read_again_after_a_change_and_else_rarely() {
+    let checkout = Checkout::start().await;
+    let trust = checkout.runtime.trust();
+    let monitor = checkout.monitor();
+    let RepositoryWatchResult::Changed { revision, .. } = snapshot(&monitor, &trust).await else {
+        panic!("initial status must be published");
+    };
+    let first = checked(&monitor).await;
+    if events::reports_every_change() {
+        assert!(first.refresh_at - first.event_refresh_at > Duration::from_secs(4));
+    }
+    checkout.write("tracked.txt", "edited\n");
+    // Sooner than the slow look would find it.
+    let request = RepositoryWatch {
+        after: Some(revision),
+    };
+    timeout(Duration::from_secs(3), async {
+        while !matches!(
+            monitor.watch(&trust, request.clone()).await.unwrap(),
+            RepositoryWatchResult::Changed { .. }
+        ) {}
+    })
+    .await
+    .expect("the change has the checkout read again");
+    checkout.stop().await;
+}
+
+#[tokio::test]
 async fn stopped_status_probe_discards_a_real_observation_that_finishes_late() {
     let checkout = Checkout::start().await;
     let trust = checkout.runtime.trust();

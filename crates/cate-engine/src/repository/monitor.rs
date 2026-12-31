@@ -30,6 +30,9 @@ mod phase2_status_monitor;
 
 const EVENT_REFRESH_INTERVAL: Duration = Duration::from_millis(75);
 const REFRESH_INTERVAL: Duration = Duration::from_millis(350);
+/// While the watcher reports every change of a checkout, a change is what has
+/// it read again; this only catches what lies outside what is watched.
+const WATCHED_REFRESH_INTERVAL: Duration = Duration::from_secs(5);
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
 const WATCH_RETRY_INTERVAL: Duration = Duration::from_secs(5);
 const MAX_ACTIVE_WORKTREE_MONITORS: usize = 8;
@@ -253,7 +256,22 @@ impl RepositoryMonitor {
             cache.native = watcher;
             cache.retry_native_at = Some(Instant::now() + WATCH_RETRY_INTERVAL);
         }
-        Ok(cache.install(&self.epoch, sample, self.refresh_interval))
+        // A failed read is tried again soon.
+        let watched = cache.native.is_some()
+            && events::reports_every_change()
+            && matches!(
+                sample,
+                Sample::Fresh {
+                    observed: Ok(_),
+                    ..
+                }
+            );
+        let interval = if watched {
+            self.refresh_interval.max(WATCHED_REFRESH_INTERVAL)
+        } else {
+            self.refresh_interval
+        };
+        Ok(cache.install(&self.epoch, sample, interval))
     }
 }
 

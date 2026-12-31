@@ -15,6 +15,12 @@ use tokio::sync::watch;
 
 const MAX_LOOSE_REF_CHAIN: usize = 5;
 
+/// Whether a watch sees changes in every folder of a checkout. Elsewhere the
+/// other backends watch only its top folder.
+pub(super) fn reports_every_change() -> bool {
+    RecommendedWatcher::kind() == WatcherKind::Fsevent
+}
+
 pub(super) struct NativeWatch {
     pub(super) paths: Arc<Paths>,
     _watcher: RecommendedWatcher,
