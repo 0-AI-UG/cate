@@ -410,7 +410,7 @@ describe('terminal agents', () => {
   })
 
   // Seen live: until its session files were read, the thread asked for attention.
-  it.each(['claude-code', 'codex'] as const)('%s is told of its reply while an agent it started works, and at its prompt never needs attention meanwhile, whatever its files say yet', async (agentId) => {
+  it.each(['claude-code', 'codex'] as const)('%s at its prompt never needs attention while an agent it started works, whatever its files say yet', async (agentId) => {
     const phases: unknown[] = []
     agents.panels.subscribe((change) => phases.push(agentPhase(change.term ?? undefined)))
     const env = await terminal.spawn({ terminalId: 'pty-1', panelId: 'term', cwd: root })
@@ -425,13 +425,10 @@ describe('terminal agents', () => {
     // Longer than its files are looked at again.
     await new Promise((resolve) => setTimeout(resolve, 1_300))
     expect(new Set(phases)).toEqual(new Set(['running']))
-    const told = [{ kind: 'agent.needsInput', title: expect.stringContaining('has replied'), body: '1 agent is still running.' }]
-    await vi.waitFor(() => expect(notifications).toMatchObject(told), { timeout: 5_000 })
+    expect(notifications).toEqual([])
     await say({ hook_event_name: 'SubagentStop', agent_id: 'sub-1' })
     await vi.waitFor(() => expect(agentPhase(agents.panels.state('term') ?? undefined)).toBe('attention'), { timeout: 5_000 })
-    // The end of what was left is no news of its own.
-    await new Promise((resolve) => setTimeout(resolve, AGENT_WAIT_SETTLE_MS + 300))
-    expect(notifications).toMatchObject(told)
+    await vi.waitFor(() => expect(notifications).toMatchObject([{ kind: 'agent.needsInput' }]), { timeout: 5_000 })
   })
 
   it.each([['in place of the shell', 1], ['from the shell', 4242]])('an agent started %s stays open while its launcher becomes the CLI, and ends with it', async (_from, pid) => {

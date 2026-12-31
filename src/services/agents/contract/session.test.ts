@@ -39,21 +39,6 @@ describe('agentAttentionNotification', () => {
   })
 })
 
-describe('the notification of a reply', () => {
-  const work = (...kinds: Array<'command' | 'agent'>) => kinds.map((kind, i) => ({ id: `${i}`, kind, title: 'x', startedAt: new Date(0).toISOString() }))
-  it.each([
-    [work(), 'Codex is waiting for your response.'],
-    [work('command'), '1 command is still running.'],
-    [work('command', 'command'), '2 commands are still running.'],
-    [work('agent'), '1 agent is still running.'],
-    [work('agent', 'agent'), '2 agents are still running.'],
-    [work('command', 'agent'), '1 command and 1 agent are still running.'],
-    [work('command', 'agent', 'agent'), '1 command and 2 agents are still running.'],
-  ])('says in plain words what still runs', (running, body) => {
-    expect(agentAttentionNotification({ panelId: 'p', agentName: 'Codex', running })).toMatchObject({ kind: 'agent.needsInput', body })
-  })
-})
-
 describe('agentPhase', () => {
   const base: PanelAgentState = { panelId: 'p', agentId: 'claude-code', agentName: 'Claude', label: 'Claude', status: 'notRunning', present: false, canReceivePrompt: false, session: null }
   it('maps the runtime status to the one phase every view reads', () => {

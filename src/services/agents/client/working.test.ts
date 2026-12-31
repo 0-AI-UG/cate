@@ -32,22 +32,3 @@ it('tells when a panel\'s agent works again, per open workspace, and detaches', 
   expect(panels.sub.cancel).toHaveBeenCalled()
   stop()
 })
-
-it('counts what only still runs beside a turn that is over as no work, but an answered question as answered', () => {
-  const panels = fakeStream<ChannelEvent<AgentPanelStates, AgentPanelStatesChange>>()
-  const runtime = { agents: { panels: vi.fn(() => panels.sub) } }
-  stopResolver = setWorkspaceResolver((id) => (id === 'ws-bg' ? (runtime as never) : null))
-  const working = vi.fn()
-  const stop = onAgentsWorking({ getSnapshot: () => [{ workspaceId: 'ws-bg' }], subscribe: () => () => {} }, working)
-  const background = [{ id: 'b', kind: 'command' as const, title: 'Build', startedAt: new Date(0).toISOString() }]
-  const left = { ...panel('waitingForInput'), background }
-
-  panels.emit({ kind: 'snapshot', rev: 1, snapshot: { p1: left } })
-  expect(working).not.toHaveBeenCalled()
-  // What it started asks, and is answered: it runs on in the background.
-  panels.emit({ kind: 'change', rev: 2, change: { p1: { ...left, canReceivePrompt: false } } })
-  expect(working).not.toHaveBeenCalled()
-  panels.emit({ kind: 'change', rev: 3, change: { p1: left } })
-  expect(working).toHaveBeenCalledExactlyOnceWith('ws-bg', 'p1')
-  stop()
-})
