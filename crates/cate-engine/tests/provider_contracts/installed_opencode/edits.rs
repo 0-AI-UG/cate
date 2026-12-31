@@ -63,7 +63,9 @@ pub(super) fn prepare_workspace(workspace: &Path, profile: &AgentLaunchProfile, 
     if let Some(before) = edit.before {
         fs::write(&target, before).unwrap();
     }
-    // A non-Git project uses "/" as its worktree for edit permissions.
+    // Edits are found by comparing the checkout before and after. Git does not
+    // work in OpenCode's sandbox: it takes "/" for the project's folder.
+    cate_test_support::commit_all(workspace, &[]);
     let permission_path = target.strip_prefix("/").unwrap().to_str().unwrap();
     let path = &profile.environment["OPENCODE_CONFIG"];
     let mut settings: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
@@ -173,13 +175,7 @@ pub(super) async fn verify_record(
             ChangeKind::Added
         }
     );
-    assert_eq!(
-        file.coverage,
-        match edit.before {
-            Some(_) => EditCoverage::Fragment,
-            None => EditCoverage::Patch,
-        }
-    );
+    assert_eq!(file.coverage, EditCoverage::Patch);
     let capture = retry_terminal::<agent_rpc::ReadEditDiff>(
         peer,
         &EditDiffRequest {

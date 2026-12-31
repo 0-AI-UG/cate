@@ -34,7 +34,7 @@ async fn verify_manual_compaction(succeeds: bool) {
     let config = EngineConfig::new(&workspace, &root.join("d")).unwrap();
     let model = model::ModelFixture::bind().await;
     let provider = AgentProvider::Pi;
-    let profile = prepare_profile(&root, &workspace, &config.runtime.socket(), &model).await;
+    let profile = prepare_profile(&root, &workspace, &model).await;
     let mut settings = model::ModelFixture::settings();
     settings["compaction"] = json!({"enabled": false, "keepRecentTokens": 0});
     let pi = root.join("home/pi");
@@ -155,10 +155,15 @@ async fn verify_manual_compaction(succeeds: bool) {
             .turn_completions
             .is_empty()
     );
-    assert_eq!(
-        fs::read_to_string(audit).unwrap(),
-        format!("session_before_compact manual\n{settled} manual\n")
-    );
+    // Cate hears of it before the extension that writes this down.
+    let audited = format!("session_before_compact manual\n{settled} manual\n");
+    timeout(Duration::from_secs(5), async {
+        while fs::read_to_string(&audit).unwrap() != audited {
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("Pi did not tell its extensions how the compaction ended");
     let transcript = fs::read_to_string(pi_transcript(&pi, &session)).unwrap();
     assert_eq!(
         transcript
@@ -195,14 +200,4 @@ async fn reject_summary(mut stream: tokio::net::TcpStream) {
         .await
         .unwrap();
     stream.shutdown().await.unwrap();
-}
-
-async fn assert_completion(peer: &mut Peer, target: &TerminalResource, sequence: u64) {
-    assert_eq!(
-        peer.call::<agent_rpc::Activity>(&()).await.turn_completions,
-        [agent_rpc::AgentTurnCompletion {
-            terminal: target.clone(),
-            sequence
-        }]
-    );
 }

@@ -47,7 +47,7 @@ async fn verify_retry(recovers: bool) {
     let config = EngineConfig::new(&workspace, &root.join("d")).unwrap();
     let model = model::ModelFixture::bind().await;
     let provider = AgentProvider::Pi;
-    let profile = prepare_profile(&root, &workspace, &config.runtime.socket(), &model).await;
+    let profile = prepare_profile(&root, &workspace, &model).await;
     let mut settings = model::ModelFixture::settings();
     settings["retry"] = json!({
         "enabled": true, "maxRetries": 1, "baseDelayMs": 250, "provider": {"maxRetries": 0}
@@ -134,14 +134,7 @@ async fn verify_retry(recovers: bool) {
         unavailable(retry).await;
     }
     activity(&mut peer, &idle).await;
-    let settled = peer.call::<agent_rpc::Activity>(&()).await;
-    assert_eq!(
-        settled.turn_completions,
-        [agent_rpc::AgentTurnCompletion {
-            terminal: target,
-            sequence: 1
-        }]
-    );
+    assert_completion(&mut peer, &target, 1).await;
     assert_eq!(
         fs::read_to_string(audit).unwrap(),
         "agent_end\nagent_end\nagent_settled\n"

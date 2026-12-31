@@ -49,6 +49,8 @@ pub(super) fn prepare_workspace(workspace: &Path) {
             .unwrap(),
     )
     .unwrap();
+    // Edits are found by comparing the checkout before and after.
+    cate_test_support::commit_all(workspace, &[]);
 }
 
 pub(super) async fn initial_request(listener: &TcpListener, prompt: &str) -> TcpStream {
@@ -220,10 +222,15 @@ pub(super) async fn verify_sub_agent_record(
     assert_eq!(
         fragment.old,
         DiffSide::Text {
-            text: BEFORE.into()
+            text: file_contents(BEFORE)
         }
     );
-    assert_eq!(fragment.new, DiffSide::Text { text: AFTER.into() });
+    assert_eq!(
+        fragment.new,
+        DiffSide::Text {
+            text: file_contents(AFTER)
+        }
+    );
     record.clone()
 }
 
@@ -342,9 +349,14 @@ pub(super) async fn verify_record(
     assert_eq!(
         fragment.old,
         DiffSide::Text {
-            text: BEFORE.into()
+            text: file_contents(BEFORE)
         }
     );
-    assert_eq!(fragment.new, DiffSide::Text { text: AFTER.into() });
+    assert_eq!(
+        fragment.new,
+        DiffSide::Text {
+            text: file_contents(AFTER)
+        }
+    );
     record.clone()
 }

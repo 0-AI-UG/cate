@@ -1,6 +1,6 @@
 //! What a terminal does when its program ends or it starts again.
 
-use super::{App, MouseButton, MousePhase, artifact};
+use super::{App, MouseButton, MousePhase};
 use std::{fs, os::unix::fs::PermissionsExt, time::Duration};
 
 /// Like Electron: quitting an agent leaves a shell in its terminal.
@@ -71,17 +71,15 @@ fn an_agent_continues_by_itself_after_the_engine_restarts() {
         });
         fs::write(home.join(kind), hook.to_string()).unwrap();
     }
-    let cli = artifact("CATE_E2E_CLI");
     let claude = app.fixture.root().join("bin/claude");
     fs::write(
         &claude,
-        format!(
-            "#!/bin/sh\nif [ \"${{1-}}\" = --version ]; then exit 0; fi\n\
+        cate_test_support::hook_script(
+            "#!/bin/sh\nif [ \"${1-}\" = --version ]; then exit 0; fi\n\
              echo \"$*\" >> \"$HOME/starts\"\nif [ $# = 0 ]; then\n\
              for hook in SessionStart UserPromptSubmit; do\n\
-             CATE_HOOK_PROVIDER=claude-code '{}' agent-hook < \"$HOME/$hook\"\ndone\nfi\n\
+             cate_hook claude-code < \"$HOME/$hook\"\ndone\nfi\n\
              : > \"$HOME/ready-$#\"\nwhile IFS= read -r line; do echo \"$line\" >> \"$HOME/typed\"; done\n",
-            cli.display()
         ),
     )
     .unwrap();

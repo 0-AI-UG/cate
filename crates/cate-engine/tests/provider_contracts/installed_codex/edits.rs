@@ -28,8 +28,8 @@ fn contents(line: &str) -> String {
 /// native freeform `apply_patch` tool (its fallback metadata has none).
 const CATALOG: &str = r#"{"models":[{"slug":"fixture-model","display_name":"Cate fixture","support_verbosity":false,"apply_patch_tool_type":"freeform","shell_type":"unified_exec","truncation_policy":{"mode":"tokens","limit":10000},"supported_reasoning_levels":[],"visibility":"hide","supported_in_api":true,"priority":1,"base_instructions":"You are the Cate fixture model.","experimental_supported_tools":[]}]}"#;
 
-/// Codex applies one native `apply_patch` in the authenticated terminal;
-/// its PostToolUse hook becomes one Review record for the conversation.
+/// Codex applies one native `apply_patch` in its terminal, which becomes one
+/// Review record for the conversation.
 #[tokio::test]
 #[ignore = "requires the pinned macOS Codex executable, Cate CLI, and native sandbox access"]
 async fn installed_codex_records_its_native_edit() {
@@ -65,53 +65,11 @@ async fn verify_native_patch(multi_file: bool) {
             ),
         )
         .unwrap();
-        let mut profile = profile(&root, &command, fixture.address(), true);
-        // Every turn hook is trusted, but the turn runs noninteractively.
-        profile
-            .environment
-            .insert("CATE_FIXTURE_INTERACTIVE".into(), "0".into());
-        profile
-            .environment
-            .insert("CATE_FIXTURE_PROMPT".into(), PATCH_TURN.prompt.into());
+        cate_test_support::commit_all(workspace, &[]);
+        let profile = profile(&root, &command, fixture.address());
         let config = EngineConfig::new(workspace, &root.join("d")).unwrap();
-        let mut runtime = config.start_local_terminals().await.unwrap();
-        runtime
-            .configure_agent_launches(BTreeMap::from([(AgentProvider::Codex, profile)]))
-            .unwrap();
-        let trust = runtime.trust();
-        trust
-            .change(TrustChange {
-                expected: trust.current().cursor,
-                trusted: true,
-            })
-            .await
-            .unwrap();
-        let epoch = runtime.endpoint().epoch().clone();
-        let (stop, stopped) = oneshot::channel();
-        let serving = tokio::spawn(runtime.serve(async {
-            let _ = stopped.await;
-        }));
-        let mut peer = Peer::open(&config).await;
-        let codex = contracts()
-            .into_iter()
-            .find(|contract| contract.provider == AgentProvider::Codex)
-            .unwrap();
-        create_panels(&mut peer, epoch, &[codex]).await;
-        let session = peer
-            .call::<terminal_rpc::Sessions>(&())
-            .await
-            .sessions
-            .remove(0)
-            .id;
-        let outcome = peer
-            .call::<terminal_rpc::LaunchAgent>(&launch(AgentProvider::Codex, session.clone()))
-            .await
-            .outcome;
-        let terminal_rpc::LaunchOutcome::Started { terminal } = outcome else {
-            panic!("installed Codex launch failed: {outcome:?}");
-        };
-        let terminal = TerminalResource { terminal, session };
-        let page = authenticated_conversation(&mut peer, terminal.clone(), &root).await;
+        let session = Session::start(&config, &profile, PATCH_TURN.prompt).await;
+        let Session { mut peer, owner: terminal, stop, serving } = session;
         let single_patch = format!(
             "*** Begin Patch\n*** Update File: {FILE}\n@@\n-{BEFORE}\n+{AFTER}\n*** End Patch\n"
         );
@@ -121,13 +79,14 @@ async fn verify_native_patch(multi_file: bool) {
             .await
             .unwrap_or_else(|error| {
                 panic!(
-                    "installed Codex did not complete the apply_patch exchange: {error}\n{}",
-                    diagnostics(&root)
+                    "installed Codex did not complete the apply_patch exchange: {error}"
                 )
             });
         assert!(output.contains("Success. Updated the following files:"), "{output}");
-        verify_codex_turn(&root, &page.provider_session, &PATCH_TURN).await;
+        interactive::activity(&mut peer, &terminal, AgentStatus::Idle, "the edit").await;
+        let page = authenticated_conversation(&mut peer, terminal.clone()).await;
         verify_workspace(workspace, multi_file);
+        interactive::input(&mut peer, &terminal, 1, &[4]).await;
         exited(&mut peer).await;
 
         let request = EditHistoryRequest {
@@ -139,9 +98,8 @@ async fn verify_native_patch(multi_file: bool) {
         let history = retry::<agent_rpc::EditHistory>(&mut peer, &request).await;
         let [record] = history.records.as_slice() else {
             panic!(
-                "expected one Codex apply_patch Review record: {:?}\n{}",
-                history.records,
-                diagnostics(&root)
+                "expected one Codex apply_patch Review record: {:?}",
+                history.records
             );
         };
         assert_eq!(record.source, terminal.session);
@@ -150,16 +108,10 @@ async fn verify_native_patch(multi_file: bool) {
         assert!(record.turn.is_some());
         let details = verify_captured_files(&mut peer, record, multi_file).await;
         drop(peer);
-        drop(trust);
         stop.send(()).unwrap();
-        serving.await.unwrap().unwrap();
+        serving.await.unwrap();
 
-        let runtime = config.start_local_terminals().await.unwrap();
-        let (stop, stopped) = oneshot::channel();
-        let serving = tokio::spawn(runtime.serve(async {
-            let _ = stopped.await;
-        }));
-        let mut peer = Peer::open(&config).await;
+        let (mut peer, _, stop, serving) = serve(&config, &profile).await;
         let retained = retry::<agent_rpc::EditHistory>(&mut peer, &request).await;
         assert_ne!(retained.cursor.epoch, history.cursor.epoch);
         assert_eq!(retained.records, history.records);
@@ -169,7 +121,7 @@ async fn verify_native_patch(multi_file: bool) {
         );
         drop(peer);
         stop.send(()).unwrap();
-        serving.await.unwrap().unwrap();
+        serving.await.unwrap();
         println!("Pinned Codex native patch persisted exact Review evidence across restart (multi-file={multi_file}).");
     })
     .await
@@ -199,27 +151,42 @@ async fn verify_captured_files(
     record: &agent_rpc::RecordedEdit,
     multi_file: bool,
 ) -> Vec<agent_rpc::EditDiff> {
-    let expected: &[(_, _, _, _, _)] = if multi_file {
+    let (before, after) = (contents(BEFORE), contents(AFTER));
+    let expected: &[(_, _, _, &str, &str)] = if multi_file {
         &[
-            ("created.txt", None, ChangeKind::Added, "", "created"),
+            ("created.txt", None, ChangeKind::Added, "", "created\n"),
             (
                 "nested/é.txt",
                 None,
                 ChangeKind::Modified,
-                "first\nbefore\nlast",
-                "first\nafter\nlast",
+                "first\nbefore\nlast\n",
+                "first\nafter\nlast\n",
             ),
-            ("obsolete.txt", None, ChangeKind::Deleted, "", ""),
+            (
+                "obsolete.txt",
+                None,
+                ChangeKind::Deleted,
+                "deleted-before-image\n",
+                "",
+            ),
+            // Its only line changed too, so nothing tells that it was moved.
             (
                 "rename-after.txt",
-                Some("rename-before.txt"),
-                ChangeKind::Renamed,
-                "old-name",
-                "new-name",
+                None,
+                ChangeKind::Added,
+                "",
+                "new-name\n",
+            ),
+            (
+                "rename-before.txt",
+                None,
+                ChangeKind::Deleted,
+                "old-name\n",
+                "",
             ),
         ]
     } else {
-        &[(FILE, None, ChangeKind::Modified, BEFORE, AFTER)]
+        &[(FILE, None, ChangeKind::Modified, &before, &after)]
     };
     assert_eq!(record.files.len(), expected.len(), "{record:?}");
     let mut details = Vec::new();
@@ -245,27 +212,14 @@ async fn verify_captured_files(
         )
         .await;
         assert_eq!(&detail.file, file);
-        if kind == ChangeKind::Deleted {
-            assert_eq!(file.coverage, EditCoverage::Unavailable);
-            assert!(detail.fragment.is_none());
-        } else {
-            let coverage = if kind == ChangeKind::Added {
-                EditCoverage::Patch
-            } else {
-                EditCoverage::Fragment
-            };
-            assert_eq!(file.coverage, coverage);
-            let fragment = detail.fragment.as_ref().unwrap();
-            let expected_side = |text: &str| DiffSide::Text {
-                text: if text.is_empty() {
-                    String::new()
-                } else {
-                    format!("{text}\n")
-                },
-            };
-            assert_eq!(fragment.old, expected_side(before), "{name}");
-            assert_eq!(fragment.new, expected_side(after), "{name}");
-        }
+        assert_eq!(file.coverage, EditCoverage::Patch);
+        let fragment = detail.fragment.as_ref().unwrap();
+        let expected_side = |text: &str| match text {
+            "" => DiffSide::Missing,
+            text => DiffSide::Text { text: text.into() },
+        };
+        assert_eq!(fragment.old, expected_side(before), "{name}");
+        assert_eq!(fragment.new, expected_side(after), "{name}");
         details.push(detail);
     }
     details

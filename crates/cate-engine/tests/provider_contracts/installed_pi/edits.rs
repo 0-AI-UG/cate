@@ -33,10 +33,11 @@ async fn verify_native_edit(edit_succeeds: bool) {
     let workspace = root.join("p");
     fs::create_dir(&workspace).unwrap();
     fs::write(workspace.join(FILE), ORIGINAL).unwrap();
+    cate_test_support::commit_all(&workspace, &[]);
     let config = EngineConfig::new(&workspace, &root.join("d")).unwrap();
     let model = model::ModelFixture::bind().await;
     let provider = AgentProvider::Pi;
-    let profile = prepare_profile(&root, &workspace, &config.runtime.socket(), &model).await;
+    let profile = prepare_profile(&root, &workspace, &model).await;
     // The shared fixture disables Pi's built-in tools; this turn needs edit and write.
     let mut settings = model::ModelFixture::settings();
     settings["defaultTools"] = json!(["edit", "write"]);
@@ -159,11 +160,11 @@ async fn verify_native_edit(edit_succeeds: bool) {
     };
     let expected = if edit_succeeds {
         vec![
-            ("edit", Some(FILE), false),
-            ("write", Some(WRITTEN_FILE), false),
+            ("Edit", Some(FILE), false),
+            ("Write", Some(WRITTEN_FILE), false),
         ]
     } else {
-        vec![("edit", Some(FILE), true)]
+        vec![("Edit", Some(FILE), true)]
     };
     let mut steps: Vec<_> = snapshot
         .steps
@@ -237,7 +238,7 @@ async fn verify_records(peer: &mut Peer, resource: &TerminalResource, session: &
     let history = timeout(Duration::from_secs(5), async {
         loop {
             let history = peer.call::<agent_rpc::EditHistory>(&request).await;
-            if history.records.len() >= 2 {
+            if !history.records.is_empty() {
                 return history;
             }
             sleep(Duration::from_millis(20)).await;
@@ -248,55 +249,50 @@ async fn verify_records(peer: &mut Peer, resource: &TerminalResource, session: &
     assert_eq!(history.next, None);
     let path = FilePath::Utf8(FILE.into());
     let written = FilePath::Utf8(WRITTEN_FILE.into());
-    let [first, second] = history.records.as_slice() else {
+    // Pi runs both calls at once, so their changes are found together.
+    let [record] = history.records.as_slice() else {
         panic!(
-            "expected one Review record per Pi call: {:?}",
+            "expected one Review record of both calls: {:?}",
             history.records
         );
     };
-    let (edit, write) = if first.files[0].changed.path == path {
-        (first, second)
-    } else {
-        (second, first)
-    };
-    for (record, expected, kind, coverage) in [
-        (edit, &path, ChangeKind::Modified, EditCoverage::Fragment),
-        (write, &written, ChangeKind::Added, EditCoverage::Patch),
-    ] {
-        assert_eq!(record.source, resource.session);
-        assert_eq!(record.provider, AgentProvider::Pi.into());
-        assert_eq!(record.conversation, session);
-        let [file] = record.files.as_slice() else {
-            panic!("expected one Review file per Pi call: {:?}", record.files);
-        };
-        assert_eq!(&file.changed.path, expected);
-        assert_eq!(file.changed.kind, kind);
-        assert_eq!(file.coverage, coverage);
-    }
+    assert_eq!(record.source, resource.session);
+    assert_eq!(record.provider, AgentProvider::Pi.into());
+    assert_eq!(record.conversation, session);
+    let files: Vec<_> = (record.files.iter())
+        .map(|file| (&file.changed.path, file.changed.kind, file.coverage))
+        .collect();
+    assert_eq!(
+        files,
+        [
+            (&path, ChangeKind::Modified, EditCoverage::Patch),
+            (&written, ChangeKind::Added, EditCoverage::Patch),
+        ]
+    );
     let fragment = |record: u64, path: FilePath| EditDiffRequest {
         record,
         path,
         page: 0,
     };
     let replaced = peer
-        .call::<agent_rpc::ReadEditDiff>(&fragment(edit.id, path))
+        .call::<agent_rpc::ReadEditDiff>(&fragment(record.id, path))
         .await
         .fragment
         .expect("Pi edit captured its replacements");
     assert_eq!(
         replaced.old,
         DiffSide::Text {
-            text: "first Pi fixture line\nlast Pi fixture line\n".into()
+            text: ORIGINAL.into()
         }
     );
     assert_eq!(
         replaced.new,
         DiffSide::Text {
-            text: "first Pi edited line\nlast Pi edited line\n".into()
+            text: EDITED.into()
         }
     );
     let created = peer
-        .call::<agent_rpc::ReadEditDiff>(&fragment(write.id, written))
+        .call::<agent_rpc::ReadEditDiff>(&fragment(record.id, written))
         .await
         .fragment
         .expect("Pi write captured its content");

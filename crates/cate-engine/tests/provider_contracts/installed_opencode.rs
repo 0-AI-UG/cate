@@ -64,17 +64,16 @@ const PROFILE: &str = r#"
 (allow sysctl-read)
 (allow process-info* (target self))
 (allow process-fork)
-(allow process-exec (literal (param "binary") (param "bridge") "/usr/bin/git" "/bin/sh"))
+(allow process-exec (literal (param "binary") "/usr/bin/git" "/bin/sh"))
 (allow file-map-executable (subpath "/System/Library") (subpath "/usr/lib")
-    (literal (param "binary") (param "bridge") "/usr/bin/git" "/bin/sh"))
+    (literal (param "binary") "/usr/bin/git" "/bin/sh"))
 (allow file-read-metadata file-test-existence (path-ancestors (param "run")))
 (allow file-read* (subpath (param "run")) (subpath "/System/Library") (subpath "/usr/lib")
     (subpath "/usr/share/icu") (subpath "/private/var/db/timezone")
     (literal (param "tty") "/usr/bin/git" "/bin/sh" "/dev/null" "/dev/random" "/dev/urandom" "/private/etc/localtime"))
 (allow file-write* (subpath (param "run")) (literal (param "tty") "/dev/null"))
 (allow file-ioctl (literal (param "tty")))
-(allow network-outbound (remote tcp (param "endpoint")))
-(allow network-outbound (remote unix-socket (literal (param "socket"))))
+(allow network-outbound (remote tcp (param "endpoint")) (remote tcp (param "cate")))
 "#;
 
 // Keep the fixture PTY live until the client has read the completed transcript.
@@ -93,8 +92,8 @@ if [ "$CATE_OPENCODE_INTERACTIVE" = 0 ]; then
 fi
 /usr/bin/sandbox-exec \
   -D "run=$CATE_OPENCODE_RUN" -D "binary=$CATE_OPENCODE_BINARY" \
-  -D "bridge=$CATE_OPENCODE_BRIDGE" -D "endpoint=$CATE_OPENCODE_ENDPOINT" \
-  -D "socket=$CATE_SOCKET" -D "tty=$terminal" -f "$CATE_OPENCODE_RUN/opencode.sb" \
+  -D "endpoint=$CATE_OPENCODE_ENDPOINT" -D "cate=localhost:${CATE_HOOK_ENDPOINT##*:}" \
+  -D "tty=$terminal" -f "$CATE_OPENCODE_RUN/opencode.sb" \
   "$CATE_OPENCODE_BINARY" "$@"
 if [ "$CATE_OPENCODE_INTERACTIVE" = 0 ]; then
   IFS= read -r result
@@ -146,9 +145,6 @@ async fn launch_profile(
             .success()
     );
 
-    let bridge = root.join("cate");
-    fs::copy(input("CATE_TEST_CLI"), &bridge).unwrap();
-    fs::set_permissions(&bridge, fs::Permissions::from_mode(0o500)).unwrap();
     let executable = root.join("opencode");
     fs::write(&executable, WRAPPER).unwrap();
     fs::set_permissions(&executable, fs::Permissions::from_mode(0o500)).unwrap();
@@ -189,10 +185,6 @@ async fn launch_profile(
         (
             "CATE_OPENCODE_BINARY".into(),
             binary.to_str().unwrap().into(),
-        ),
-        (
-            "CATE_OPENCODE_BRIDGE".into(),
-            bridge.to_str().unwrap().into(),
         ),
         (
             "CATE_OPENCODE_ENDPOINT".into(),

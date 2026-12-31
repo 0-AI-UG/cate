@@ -1,13 +1,50 @@
 use super::*;
-use crate::responses::{AFTER_INTERRUPT, write_events};
+use crate::responses::{AFTER_INTERRUPT, ResponsesFixture, Turn, write_events};
 use agent_rpc::{
     ConversationPoll, ConversationUpdate, PollConversation, PromptAction, PromptQueue, PromptState,
     TerminalPromptChange,
 };
+use serde_json::Value;
 use std::io::ErrorKind;
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-pub(super) async fn verify_interrupt() {
+/// The model answers `turn`, which Codex begins and ends in the terminal.
+pub(super) async fn turn(
+    peer: &mut Peer,
+    owner: &TerminalResource,
+    fixture: &ResponsesFixture,
+    turn: &Turn,
+) {
+    let mut held = match fixture.hold_once(turn).await {
+        Ok(request) => request,
+        Err(error) => panic!(
+            "Codex did not ask the fixture model: {error}\n{:?}",
+            reply::<terminal_rpc::List>(peer, &()).await
+        ),
+    };
+    activity(peer, owner, AgentStatus::Running, "the prompt").await;
+    write_events(&mut held, turn).await.unwrap();
+    held.shutdown().await.unwrap();
+    activity(peer, owner, AgentStatus::Idle, "the answer").await;
+}
+
+/// Hands Codex `text` as the next prompt.
+pub(super) async fn enqueue(peer: &mut Peer, owner: &TerminalResource, text: &str) {
+    let queue = prompts(peer, owner).await;
+    let change = TerminalPromptChange {
+        terminal: owner.clone(),
+        expected_revision: queue.revision,
+        action: PromptAction::Enqueue {
+            text: text.into(),
+            now: false,
+        },
+    };
+    peer.call::<agent_rpc::ChangeTerminalPrompt>(&change).await;
+}
+
+#[tokio::test]
+#[ignore = "requires the verified installed macOS Codex fixture and local PTY access"]
+async fn installed_codex_stops_its_turn_for_cate_and_takes_the_queued_prompt() {
     verify_interrupt_with(InterruptInput::AgentAction).await;
 }
 
@@ -30,58 +67,18 @@ async fn verify_interrupt_with(interrupt: InterruptInput) {
         let attachment = workspace.join("fixture-attachment.txt");
         fs::write(&attachment, "the original attached text").unwrap();
         let config = EngineConfig::new(workspace, &root.join("d")).unwrap();
-        let mut runtime = config.start_local_terminals().await.unwrap();
-        runtime
-            .configure_agent_launches(BTreeMap::from([(
-                AgentProvider::Codex,
-                profile(&root, &command, fixture.address(), true),
-            )]))
-            .unwrap();
-        let trust = runtime.trust();
-        trust
-            .change(TrustChange {
-                expected: trust.current().cursor,
-                trusted: true,
-            })
-            .await
-            .unwrap();
-        let epoch = runtime.endpoint().epoch().clone();
-        let (stop, stopped) = oneshot::channel();
-        let serving = tokio::spawn(runtime.serve(async {
-            let _ = stopped.await;
-        }));
-        let mut peer = Peer::open(&config).await;
-        let codex = contracts()
-            .into_iter()
-            .find(|contract| contract.provider == AgentProvider::Codex)
-            .unwrap();
-        create_panels(&mut peer, epoch, &[codex]).await;
-        let session = peer
-            .call::<terminal_rpc::Sessions>(&())
-            .await
-            .sessions
-            .remove(0)
-            .id;
-        let mut request = launch(AgentProvider::Codex, session.clone());
-        request.prompt = None;
-        let outcome = peer
-            .call::<terminal_rpc::LaunchAgent>(&request)
-            .await
-            .outcome;
-        let terminal_rpc::LaunchOutcome::Started { terminal } = outcome else {
-            panic!("interactive Codex launch failed: {outcome:?}");
-        };
-        let owner = TerminalResource { terminal, session };
+        let profile = profile(&root, &command, fixture.address());
+        let session = Session::start(&config, &profile, FIRST_TURN.prompt).await;
+        let Session { mut peer, owner, stop, serving } = session;
         let mut held = match fixture.hold_once(&FIRST_TURN).await {
             Ok(request) => request,
             Err(error) => panic!(
-                "interactive Codex did not make a valid fixture Responses request: {error}\n{}\n{:?}",
-                diagnostics(&root),
+                "interactive Codex did not make a valid fixture Responses request: {error}\n{:?}",
                 reply::<terminal_rpc::List>(&mut peer, &()).await
             ),
         };
-        activity(&mut peer, &owner, AgentStatus::Running, &root, "submit").await;
-        let initial = authenticated_conversation(&mut peer, owner.clone(), &root).await;
+        activity(&mut peer, &owner, AgentStatus::Running, "submit").await;
+        let initial = authenticated_conversation(&mut peer, owner.clone()).await;
         let empty = prompts(&mut peer, &owner).await;
         assert!(empty.prompts.is_empty());
         assert!(empty.text_files);
@@ -129,13 +126,12 @@ async fn verify_interrupt_with(interrupt: InterruptInput) {
                 }),
             "unexpected Codex request data after interrupt: {disconnected:?}"
         );
-        activity(&mut peer, &owner, AgentStatus::Idle, &root, "interrupt").await;
-
+        // Codex says at once that the turn ended, and the queue goes on.
         let (mut next, request) = fixture
             .hold_request(&AFTER_INTERRUPT)
             .await
             .expect("interactive Codex did not make the queued Responses request after interrupt");
-        activity(&mut peer, &owner, AgentStatus::Running, &root, "queued submit").await;
+        activity(&mut peer, &owner, AgentStatus::Running, "queued submit").await;
         let consumed = prompts(&mut peer, &owner).await;
         assert!(consumed.prompts.is_empty());
         assert!(consumed.revision > queued.revision);
@@ -151,12 +147,12 @@ async fn verify_interrupt_with(interrupt: InterruptInput) {
                 .filter_map(|part| part["text"].as_str())
                 .flat_map(str::lines)
                 .any(|line| line.strip_prefix("- ") == Some(path)),
-            "pinned Codex received no attachment path as hook context"
+            "pinned Codex received no attachment path as context"
         );
         write_events(&mut next, &AFTER_INTERRUPT).await.unwrap();
         next.shutdown().await.unwrap();
-        activity(&mut peer, &owner, AgentStatus::Idle, &root, "queued stop").await;
-        let completed = authenticated_conversation(&mut peer, owner.clone(), &root).await;
+        activity(&mut peer, &owner, AgentStatus::Idle, "queued stop").await;
+        let completed = authenticated_conversation(&mut peer, owner.clone()).await;
         assert_eq!(completed.terminal, owner);
         assert_eq!(completed.provider_session, initial.provider_session);
         assert_eq!(completed.generation, initial.generation);
@@ -236,10 +232,9 @@ async fn verify_interrupt_with(interrupt: InterruptInput) {
         assert_eq!(exit.code, Some(0));
         assert_eq!(exit.signal, None);
         drop(peer);
-        drop(trust);
         stop.send(()).unwrap();
-        serving.await.unwrap().unwrap();
-        println!("pinned interactive Codex canceled its held request, received the path of the queued attachment through the authenticated submit hook, and exposed matching live and historical usage for the completed follow-up");
+        serving.await.unwrap();
+        println!("pinned interactive Codex canceled its held request, received the path of the queued attachment and exposed matching live and historical usage for the completed follow-up");
     })
     .await
     .expect("interactive Codex interrupt deadline");
@@ -316,11 +311,10 @@ async fn prompts(peer: &mut Peer, owner: &TerminalResource) -> PromptQueue {
     .expect("interactive Codex prompt queue observation deadline")
 }
 
-async fn activity(
+pub(super) async fn activity(
     peer: &mut Peer,
     owner: &TerminalResource,
     status: AgentStatus,
-    root: &Path,
     phase: &str,
 ) {
     let expected = agent_rpc::ActivityEntry {
@@ -351,15 +345,10 @@ async fn activity(
         }
     })
     .await
-    .unwrap_or_else(|_| {
-        panic!(
-            "interactive Codex did not report authenticated {status:?} after {phase}\n{}",
-            diagnostics(root)
-        )
-    });
+    .unwrap_or_else(|_| panic!("interactive Codex did not report {status:?} after {phase}"));
 }
 
-async fn input(peer: &mut Peer, owner: &TerminalResource, sequence: u64, bytes: &[u8]) {
+pub(super) async fn input(peer: &mut Peer, owner: &TerminalResource, sequence: u64, bytes: &[u8]) {
     let accepted = u32::try_from(bytes.len()).unwrap();
     let command = terminal_rpc::TerminalCommand {
         epoch: owner.session.epoch.clone(),

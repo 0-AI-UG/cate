@@ -29,7 +29,7 @@ async fn observe_setup_editor(prefill_window: Duration) -> (bool, bool) {
         let config = EngineConfig::new(&workspace, &root.join("d")).unwrap();
         // Keep the only permitted model endpoint private and verify it is never contacted.
         let model = model::ModelFixture::bind().await;
-        let profile = prepare_profile(&root, &workspace, &config.runtime.socket(), &model).await;
+        let profile = prepare_profile(&root, &workspace, &model).await;
         let provider = AgentProvider::Pi;
         let mut runtime = config.start_local_terminals().await.unwrap();
         runtime

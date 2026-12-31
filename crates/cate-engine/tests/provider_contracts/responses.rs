@@ -120,30 +120,31 @@ impl ResponsesFixture {
         self.hold_request(turn).await.map(|(stream, _)| stream)
     }
 
+    /// The next request of the conversation. The interactive client also asks
+    /// for a title of its own, which is answered.
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    async fn next_request(&self) -> io::Result<(TcpStream, Value)> {
+        loop {
+            let (mut stream, _) = self.listener.accept().await?;
+            let request = read_request(&mut stream, self.address).await?;
+            let format = &request["text"]["format"];
+            if format["type"] != "json_schema" || format["schema"]["required"] != json!(["title"]) {
+                return Ok((stream, request));
+            }
+            // One of a client that ended meanwhile has nobody to read it.
+            let _ = write_events(&mut stream, &THREAD_TITLE).await;
+            let _ = stream.shutdown().await;
+        }
+    }
+
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     pub(super) async fn hold_request(&self, turn: &Turn) -> io::Result<(TcpStream, Value)> {
         timeout(DEADLINE, async {
-            for accepted in 0..2 {
-                let (mut stream, _) = self.listener.accept().await?;
-                let request = read_request(&mut stream, self.address).await?;
-                // The pinned interactive client can start one structured
-                // title request alongside its foreground conversation.
-                let format = &request["text"]["format"];
-                if accepted == 0
-                    && format["type"] == "json_schema"
-                    && format["schema"]["required"] == json!(["title"])
-                    && format["schema"]["properties"]["title"]["type"] == "string"
-                    && format["schema"]["additionalProperties"] == false
-                {
-                    write_events(&mut stream, &THREAD_TITLE).await?;
-                    stream.shutdown().await?;
-                } else if turn.matches_input(&request["input"]) {
-                    return Ok((stream, request));
-                } else {
-                    return Err(invalid());
-                }
+            let (stream, request) = self.next_request().await?;
+            if !turn.matches_input(&request["input"]) {
+                return Err(invalid_request(&request));
             }
-            Err(invalid())
+            Ok((stream, request))
         })
         .await
         .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "fixture Responses deadline"))?
@@ -191,17 +192,16 @@ impl ResponsesFixture {
         call: &str,
         patch: &str,
     ) -> io::Result<String> {
-        let (mut stream, _) = timeout(DEADLINE, self.listener.accept())
+        let (mut stream, request) = timeout(DEADLINE, self.next_request())
             .await
             .map_err(|_| invalid())??;
-        let request = read_request(&mut stream, self.address).await?;
         let declared = request["tools"].as_array().is_some_and(|tools| {
             tools
                 .iter()
                 .any(|tool| tool["type"] == "custom" && tool["name"] == "apply_patch")
         });
         if !declared || !turn.matches_input(&request["input"]) {
-            return Err(invalid());
+            return Err(invalid_request(&request));
         }
         let item = json!({
             "type": "custom_tool_call", "id": "ctc_cate_fixture", "call_id": call,
@@ -210,10 +210,9 @@ impl ResponsesFixture {
         write_item(&mut stream, "resp_cate_fixture_patch", item).await?;
         stream.shutdown().await?;
 
-        let (mut stream, _) = timeout(DEADLINE, self.listener.accept())
+        let (mut stream, request) = timeout(DEADLINE, self.next_request())
             .await
             .map_err(|_| invalid())??;
-        let request = read_request(&mut stream, self.address).await?;
         let output = request["input"]
             .as_array()
             .and_then(|input| {
@@ -266,6 +265,16 @@ async fn write_item(stream: &mut TcpStream, response_id: &str, item: Value) -> i
             .await?;
     }
     Ok(())
+}
+
+/// [`invalid`], with the request to look at.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn invalid_request(request: &Value) -> io::Error {
+    let request = json!({"input": request["input"], "text": request["text"]});
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        format!("unexpected request: {request}"),
+    )
 }
 
 fn invalid() -> io::Error {

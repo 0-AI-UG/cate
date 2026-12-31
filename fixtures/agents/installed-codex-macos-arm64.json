@@ -4,5 +4,8 @@
     "archive_sha256": "9eb3caae45daee637a37506a91a8bd8c003edeba984093547474854a971589d4",
     "executable_sha256": "b0b14f9c1901c1ec44671094b2dc18b39e4bd8d36a6dc2302cc9d961a7e2a197",
     "license_url": "https://github.com/openai/codex/blob/rust-v0.155.0/LICENSE"
+  },
+  "0.180.0": {
+    "executable_sha256": "80203a1d83c9e8ec14ae4089f33adc3cd0d9df1007498cb129f14b2fe811316c"
   }
 }

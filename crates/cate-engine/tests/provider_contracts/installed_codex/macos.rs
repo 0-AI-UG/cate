@@ -53,6 +53,10 @@ const PROFILE: &str = r#"
     (literal "/private/etc/localtime"))
 (allow file-write* (subpath (param "root")) (literal "/dev/null"))
 (allow network-outbound (remote tcp (param "endpoint")))
+;; Without the preferences service Codex does not load its configuration.
+(allow mach-lookup (global-name "com.apple.cfprefsd.agent" "com.apple.cfprefsd.daemon"))
+(allow ipc-posix-shm-read* (ipc-posix-name-prefix "apple.cfprefs."))
+(allow user-preference-read)
 ;; Codex treats a denied optional machine policy as a configuration failure.
 (deny file-read* file-test-existence (with errno ENOENT)
     (subpath "/etc/codex")

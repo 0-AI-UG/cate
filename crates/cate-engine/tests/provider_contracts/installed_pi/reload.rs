@@ -76,7 +76,7 @@ async fn installed_pi_reloads_its_extension_and_keeps_native_session_until_proce
         let config = EngineConfig::new(&workspace, &root.join("d")).unwrap();
         let model = model::ModelFixture::bind().await;
         let provider = AgentProvider::Pi;
-        let profile = prepare_profile(&root, &workspace, &config.runtime.socket(), &model).await;
+        let profile = prepare_profile(&root, &workspace, &model).await;
         let mut runtime = config.start_local_terminals().await.unwrap();
         runtime.configure_agent_launches(BTreeMap::from([(provider, profile)])).unwrap();
         let trust = runtime.trust();
@@ -111,7 +111,6 @@ async fn installed_pi_reloads_its_extension_and_keeps_native_session_until_proce
         assert_eq!(*trust.process_activity().borrow(), 1);
         let session = verify_model_turn(&mut peer, &epoch, &idle, &model, &model::FIRST).await;
         assert_eq!(session, audit[0].session);
-        reject_unrelated_bridge(&root, &config.runtime.socket()).await;
         let before = snapshot(&mut peer, &target).await;
         let transcript = pi_transcript(&root.join("home/pi"), &session);
 

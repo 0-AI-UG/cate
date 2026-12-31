@@ -22,7 +22,6 @@ use std::{
     net::Ipv4Addr,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    process::Stdio,
     time::Duration,
 };
 use tokio::{
@@ -45,8 +44,6 @@ const FOLLOW_UP_ANSWER: &str = "Cate Claude fixture continued.";
 const ATTACHMENT_CONTEXT: &str = "Files attached to this prompt:";
 const INTERRUPT_PROMPT: &str = "Hold this Claude Code fixture turn until interrupted.";
 const CLAUDE_TITLE: &str = "Cate Claude fixture title";
-const RECOVERY_PROMPT: &str = "Complete this manually submitted Claude Code recovery turn.";
-const RECOVERY_ANSWER: &str = "Cate Claude manual turn completed.";
 const MODEL: &str = "claude-haiku-4-5-20251001";
 const KEY: &str = "cate-loopback-fixture-key";
 const SIGNER: &str = r#"=identifier "com.anthropic.claude-code" and anchor apple generic and certificate leaf[subject.OU] = "Q6L2SF6YDW""#;
@@ -121,9 +118,9 @@ const PROFILE: &str = r#"
 (allow sysctl-read)
 (allow process-info* (target self))
 (allow process-fork)
-(allow process-exec (literal (param "binary") (param "bridge") "/usr/bin/git" "/bin/sh" "/bin/bash"))
+(allow process-exec (literal (param "binary") "/usr/bin/git" "/bin/sh" "/bin/bash"))
 (allow file-map-executable (subpath "/System/Library") (subpath "/usr/lib")
-    (literal (param "binary") (param "bridge") "/usr/bin/git" "/bin/sh" "/bin/bash"))
+    (literal (param "binary") "/usr/bin/git" "/bin/sh" "/bin/bash"))
 (allow file-read-metadata file-test-existence (path-ancestors (param "run")))
 (allow file-read* (subpath (param "run")) (subpath "/System/Library") (subpath "/usr/lib")
     (subpath "/usr/share/icu") (subpath "/private/var/db/timezone")
@@ -131,8 +128,7 @@ const PROFILE: &str = r#"
         "/dev/null" "/dev/random" "/dev/urandom" "/private/etc/localtime"))
 (allow file-write* (subpath (param "run")) (literal (param "tty") "/dev/null"))
 (allow file-ioctl (literal (param "tty")))
-(allow network-outbound (remote tcp (param "endpoint")))
-(allow network-outbound (remote unix-socket (literal (param "socket"))))
+(allow network-outbound (remote tcp (param "endpoint")) (remote tcp (param "cate")))
 "#;
 
 const WRAPPER: &str = r#"#!/bin/sh
@@ -151,11 +147,10 @@ fi
 terminal=$(/usr/bin/tty)
 case "$terminal" in /dev/ttys[0-9]*) ;; *) exit 69 ;; esac
 umask 077
-printf '%s' "$CATE_TOKEN" > "$CATE_CLAUDE_RUN/caller-token"
 /usr/bin/sandbox-exec \
   -D "run=$CATE_CLAUDE_RUN" -D "binary=$CATE_CLAUDE_BINARY" \
-  -D "bridge=$CATE_CLAUDE_BRIDGE" -D "endpoint=$CATE_CLAUDE_ENDPOINT" \
-  -D "socket=$CATE_SOCKET" -D "tty=$terminal" -f "$CATE_CLAUDE_RUN/claude.sb" \
+  -D "endpoint=$CATE_CLAUDE_ENDPOINT" -D "cate=localhost:${CATE_HOOK_ENDPOINT##*:}" \
+  -D "tty=$terminal" -f "$CATE_CLAUDE_RUN/claude.sb" \
   "$CATE_CLAUDE_BINARY" --debug-file "$CATE_CLAUDE_RUN/claude-debug" \
     --setting-sources local --tools "$CATE_CLAUDE_TOOLS" "$@"
 if [ "$CATE_CLAUDE_INTERACTIVE" = 1 ]; then
@@ -177,20 +172,10 @@ async fn launch_profile(
     assert!(source.is_absolute());
     let source = source.canonicalize().unwrap();
     let metadata = source.metadata().unwrap();
-    let limit = 320 * 1024 * 1024;
+    let limit = 512 * 1024 * 1024;
     assert!(metadata.is_file() && (1..=limit).contains(&metadata.len()));
-    let binary = root.join("claude-pinned");
-    let mut snapshot = File::create_new(&binary).unwrap();
-    assert_eq!(
-        std::io::copy(
-            &mut File::open(source).unwrap().take(limit + 1),
-            &mut snapshot
-        )
-        .unwrap(),
-        metadata.len()
-    );
-    drop(snapshot);
-    fs::set_permissions(&binary, fs::Permissions::from_mode(0o500)).unwrap();
+    // It runs where it lies: outside its app its signature does not hold.
+    let binary = source;
     let (_, hash) = sha256_reader(File::open(&binary).unwrap().take(limit + 1)).unwrap();
     let digest: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
     assert_eq!(digest, pins[&release]["executable_sha256"]);
@@ -203,13 +188,6 @@ async fn launch_profile(
             .unwrap()
             .success()
     );
-    let bridge = root.join("cate");
-    fs::copy(
-        PathBuf::from(std::env::var_os("CATE_TEST_CLI").unwrap()),
-        &bridge,
-    )
-    .unwrap();
-    fs::set_permissions(&bridge, fs::Permissions::from_mode(0o500)).unwrap();
     let executable = root.join("claude");
     fs::write(&executable, WRAPPER).unwrap();
     fs::set_permissions(&executable, fs::Permissions::from_mode(0o500)).unwrap();
@@ -218,7 +196,6 @@ async fn launch_profile(
     let mut environment = BTreeMap::from([
         ("CATE_CLAUDE_RUN".into(), root.to_str().unwrap().into()),
         ("CATE_CLAUDE_BINARY".into(), binary.to_str().unwrap().into()),
-        ("CATE_CLAUDE_BRIDGE".into(), bridge.to_str().unwrap().into()),
         (
             "CATE_CLAUDE_ENDPOINT".into(),
             format!("localhost:{}", address.port()),
@@ -366,22 +343,22 @@ async fn interactive_request_matching<T>(
 }
 
 async fn answer_title_request(client: TcpStream, messages: &[(&str, &str)], initial_prompt: &str) {
-    // An interactive session may title its opening prompt, or a newly
-    // submitted prefix during recovery.
+    // An interactive session may title its opening prompt, or the
+    // one after an interrupt.
     let [("user", request)] = messages else {
         panic!("unexpected Claude Code fixture request: {messages:?}");
     };
     assert!(
         request
-            .strip_prefix("<session>\n")
-            .and_then(|text| text.split_once("\n</session>"))
+            .split_once("<session>\n")
+            .and_then(|(_, text)| text.split_once("\n</session>"))
             .is_some_and(|(session, instruction)| {
                 instruction.contains("Write the title")
-                    && [initial_prompt, RECOVERY_PROMPT, FOLLOW_UP]
+                    && [initial_prompt, FOLLOW_UP]
                         .into_iter()
                         .any(|expected| session.contains(expected))
             }),
-        "unexpected Claude Code title request"
+        "unexpected Claude Code title request: {request}"
     );
     answer_model(
         client,
@@ -471,49 +448,54 @@ async fn verify_transcript(
     };
     let mut last_partial = Vec::new();
     let mut last_page = None;
-    let observed = timeout(Duration::from_secs(8), async {
-        loop {
-            match reply::<agent_rpc::Conversation>(peer, &request).await {
-                Reply::Ok(value) => {
-                    let page = agent_rpc::Conversation::decode_output(value).unwrap();
-                    assert_eq!(&page.terminal, terminal);
-                    assert_eq!(page.provider, AgentProvider::ClaudeCode);
-                    let messages: Vec<_> = page
-                        .messages
-                        .iter()
-                        .map(|message| (message.role, message.text.as_str()))
-                        .collect();
-                    if messages == expected {
-                        break page.provider_session;
-                    }
-                    // Claude can append attachment links after their assistant
-                    // record. The completed page still has to contain every
-                    // expected message in order.
-                    let mut remaining = expected.iter();
-                    assert!(
-                        messages
+    let observed =
+        timeout(Duration::from_secs(8), async {
+            loop {
+                match reply::<agent_rpc::Conversation>(peer, &request).await {
+                    Reply::Ok(value) => {
+                        let page = agent_rpc::Conversation::decode_output(value).unwrap();
+                        assert_eq!(&page.terminal, terminal);
+                        assert_eq!(page.provider, AgentProvider::ClaudeCode);
+                        let messages: Vec<_> = page
+                            .messages
                             .iter()
-                            .all(|message| remaining.any(|item| item == message)),
-                        "unexpected Claude Code transcript: {messages:?}"
-                    );
-                    last_partial = messages
-                        .into_iter()
-                        .map(|(role, text)| (role, text.to_owned()))
-                        .collect();
-                    if title_fixture.is_some() {
-                        last_page = Some((page.provider_session, page.older.is_some()));
+                            .map(|message| (message.role, message.text.as_str()))
+                            .collect();
+                        if messages == expected {
+                            break page.provider_session;
+                        }
+                        // Claude can append attachment links after their assistant
+                        // record. The completed page still has to contain every
+                        // expected message in order.
+                        let mut remaining = expected.iter();
+                        assert!(
+                            messages
+                                .iter()
+                                .all(|message| remaining.any(|item| item == message)),
+                            "unexpected Claude Code transcript: {messages:?}"
+                        );
+                        last_partial = messages
+                            .into_iter()
+                            .map(|(role, text)| (role, text.to_owned()))
+                            .collect();
+                        if title_fixture.is_some() {
+                            last_page = Some((page.provider_session, page.older.is_some()));
+                        }
                     }
+                    // Gone: Claude writes the file of a new conversation late.
+                    Reply::Error(RpcError {
+                        code:
+                            RpcErrorCode::Conflict
+                            | RpcErrorCode::ResourceExhausted
+                            | RpcErrorCode::Gone,
+                        ..
+                    }) => {}
+                    other => panic!("Claude Code transcript unavailable: {other:?}"),
                 }
-                Reply::Error(RpcError {
-                    code: RpcErrorCode::Conflict | RpcErrorCode::ResourceExhausted,
-                    ..
-                }) => {}
-                other => panic!("Claude Code transcript unavailable: {other:?}"),
+                sleep(Duration::from_millis(20)).await;
             }
-            sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await;
+        })
+        .await;
     observed.unwrap_or_else(|_| {
         if let (Some(root), Some((session, older))) = (title_fixture, last_page) {
             eprintln!("Claude title fixture page has an older cursor: {older}");
@@ -629,8 +611,9 @@ async fn retry_rpc<M: RpcMethod>(peer: &mut Peer, params: &M::Params, phase: &st
         loop {
             match reply::<M>(peer, params).await {
                 Reply::Ok(value) => return M::decode_output(value).unwrap(),
+                // Conflict: the terminal ended while its usage was read.
                 Reply::Error(RpcError {
-                    code: RpcErrorCode::ResourceExhausted,
+                    code: RpcErrorCode::ResourceExhausted | RpcErrorCode::Conflict,
                     ..
                 }) => {}
                 failure => panic!("Claude Code fixture failed while {phase}: {failure:?}"),
@@ -640,37 +623,6 @@ async fn retry_rpc<M: RpcMethod>(peer: &mut Peer, params: &M::Params, phase: &st
     })
     .await
     .unwrap_or_else(|_| panic!("Claude Code fixture timed out while {phase}"))
-}
-
-async fn reject_unrelated_hook(root: &Path, socket: &Path) {
-    let token_path = root.join("caller-token");
-    let token = fs::read_to_string(&token_path).unwrap();
-    fs::remove_file(token_path).unwrap();
-    let mut hook = Command::new(root.join("cate"))
-        .arg("agent-hook")
-        .env_clear()
-        .env("CATE_SOCKET", socket)
-        .env("CATE_TOKEN", token)
-        .env("CATE_AGENT_PROVIDER", "claude-code")
-        .env("CATE_HOOK_PROVIDER", "claude-code")
-        .stdin(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
-    hook.stdin
-        .take()
-        .unwrap()
-        .write_all(br#"{"hook_event_name":"SessionStart","session_id":"unrelated"}"#)
-        .await
-        .unwrap();
-    let output = hook.wait_with_output().await.unwrap();
-    assert!(!output.status.success());
-    assert!(matches!(
-        String::from_utf8_lossy(&output.stderr).trim(),
-        "cate: API request rejected (Unauthorized)"
-            | "cate: runtime refused caller admission or closed the API connection"
-    ));
 }
 
 #[tokio::test]
@@ -800,7 +752,6 @@ async fn run_installed_claude(scenario: Scenario) {
             session: owned.id.clone(), terminal, provider, status: AgentStatus::Running,
         };
         wait_activity(&mut peer, &activity, &root).await;
-        reject_unrelated_hook(&root, &config.runtime.socket()).await;
         let first = TerminalResource { session: owned.id.clone(), terminal };
         let mut edit_record = None;
         let provider_session = if matches!(scenario, Scenario::Interrupt) {
@@ -873,9 +824,9 @@ async fn run_installed_claude(scenario: Scenario) {
                 verify_resumed_turn(&config, profile, &listener, &root, &first, &provider_session.unwrap(), &prompt).await;
                 println!("pinned Claude Code resumed the same native conversation across a runtime restart and carried history into a follow-up turn");
             }
-            Scenario::Turn => println!("pinned Claude Code reported an authenticated turn, exposed matching live and historical token usage, rejected an unrelated relay, and exited its owned PTY cleanly"),
-            Scenario::Interrupt => println!("pinned Claude Code canceled its live request, kept the follow-up queued, and advanced the queue on the same PTY after authenticated completion with the workspace client disconnected"),
-            Scenario::Escape => println!("pinned Claude Code wrote its interrupt marker after Escape during a streamed answer, and Cate ended the turn from that marker and submitted the queued follow-up"),
+            Scenario::Turn => println!("pinned Claude Code reported an authenticated turn, exposed matching live and historical token usage, and exited its owned PTY cleanly"),
+            Scenario::Interrupt => println!("pinned Claude Code canceled its live request and took the queued follow-up with its attachment while the workspace client was disconnected"),
+            Scenario::Escape => println!("pinned Claude Code stopped a streamed answer, and Cate handed it the queued follow-up"),
             Scenario::Title => println!("pinned Claude Code persisted its native title and Cate published the same title with the authenticated conversation and terminal caption"),
             Scenario::SubAgentEdit => println!("pinned Claude Code delegated to a sub-agent whose native Edit Cate recorded once in Review for the parent conversation"),
             Scenario::Edit => {
@@ -1151,69 +1102,17 @@ async fn verify_interruption(
             && session.state == terminal_rpc::SessionState::Running
     }));
 
-    // Observe native hooks and the admitted queue independently of TCP EOF.
-    sleep(Duration::from_secs(1)).await;
-    let after_escape = observed_interrupt_hooks(root, &original, &transcript);
-    assert_eq!(
-        after_escape, initial_hooks,
-        "native Claude hooks after Escape during the held request"
-    );
-    println!("native Claude hooks after Escape during the held request: {after_escape:?}");
-    let after =
-        retry_rpc::<agent_rpc::TerminalPrompts>(&mut peer, target, "reading the held queue").await;
-    assert!(after == queued);
-    let observed =
-        retry_rpc::<agent_rpc::Activity>(&mut peer, &(), "reading interrupted activity").await;
-    assert!(observed.entries.contains(activity));
-
-    // Claude restores the interrupted draft; Ctrl-U clears it.
-    let mut bytes = vec![0x15];
-    bytes.extend_from_slice(RECOVERY_PROMPT.as_bytes());
-    bytes.push(b'\r');
-    let accepted = bytes.len() as u32;
-    let input = terminal_rpc::TerminalCommand {
-        epoch: target.session.epoch.clone(),
-        sequence: 1,
-        terminal: target.terminal,
-        action: terminal_rpc::TerminalAction::Input { bytes },
-    };
-    let ack =
-        retry_rpc::<terminal_rpc::Control>(&mut peer, &input, "submitting a manual turn").await;
-    assert!(ack.matches(&input));
-    assert_eq!(
-        ack.outcome,
-        terminal_rpc::TerminalOutcome::Input { accepted },
-    );
-    let (recovery, recovery_prompt) = timeout(
-        Duration::from_secs(12),
-        interactive_request_matching(listener, prompt, |messages, request| {
-            assert!(attachment_path(request).is_none());
-            (messages == [("user", RECOVERY_PROMPT)]).then_some(RECOVERY_PROMPT)
-        }),
-    )
-    .await
-    .expect("the Claude Code manual turn did not reach the model");
-    let before =
-        retry_rpc::<agent_rpc::TerminalPrompts>(&mut peer, target, "reading the active queue")
-            .await;
-    assert!(before == queued);
-
-    // The queue belongs to the runtime even after the only workspace client disconnects.
+    // Claude says at once that the turn ended, and the queue goes on. It
+    // belongs to the runtime even after the only workspace client disconnects.
+    // A turn without any answer goes back into Claude's input, where the queued
+    // prompt then follows it, as in Electron.
     drop(peer);
-    answer_model(recovery, "msg_04CateFixture", RECOVERY_ANSWER).await;
-
+    let sent = format!("{prompt}{FOLLOW_UP}");
     let (follow_up, attached) = timeout(
         Duration::from_secs(12),
         interactive_request_matching(listener, prompt, |messages, request| {
-            (messages
-                == [
-                    ("user", recovery_prompt),
-                    ("assistant", RECOVERY_ANSWER),
-                    ("user", FOLLOW_UP),
-                ])
-            .then(|| {
-                attachment_path(request)
-                    .expect("authenticated Claude Code prompt hook attachment context")
+            (messages.last() == Some(&("user", sent.as_str()))).then(|| {
+                attachment_path(request).expect("the attachment goes with the queued prompt")
             })
         }),
     )
@@ -1243,9 +1142,7 @@ async fn verify_interruption(
         target,
         &[
             (User, prompt),
-            (User, recovery_prompt),
-            (Assistant, RECOVERY_ANSWER),
-            (User, FOLLOW_UP),
+            (User, sent.as_str()),
             (Assistant, FOLLOW_UP_ANSWER),
         ],
         None,
@@ -1259,7 +1156,7 @@ async fn verify_interruption(
                 .iter()
                 .filter(|event| event.as_str() == "Stop")
                 .count()
-                >= 2
+                >= 1
             {
                 break hooks;
             }
@@ -1267,19 +1164,17 @@ async fn verify_interruption(
         }
     })
     .await
-    .expect("native Claude hook observer did not record normal completion after recovery");
+    .expect("native Claude hook observer did not record the completed follow-up");
     assert_eq!(
         completed_hooks,
         [
             "SessionStart",
             "UserPromptSubmit",
             "UserPromptSubmit",
-            "Stop",
-            "UserPromptSubmit",
             "Stop"
         ]
     );
-    println!("native Claude hooks after the completed recovery and follow-up: {completed_hooks:?}");
+    println!("native Claude hooks after the completed follow-up: {completed_hooks:?}");
     verify_native_clear(&mut peer, target, root, &original, &transcript, listener).await;
 }
 

@@ -57,33 +57,32 @@ const PROFILE: &str = r#"
 (allow sysctl-read)
 (allow process-info* (target self))
 (allow process-fork)
-(allow process-exec (literal (param "node") (param "bridge")))
+(allow process-exec (literal (param "node")))
 (allow file-map-executable
-    (literal (param "node") (param "bridge"))
+    (literal (param "node"))
     (subpath (param "modules")) (subpath "/System/Library") (subpath "/usr/lib"))
 (allow file-read-metadata file-test-existence
     (path-ancestors (param "run")) (path-ancestors (param "node")) (path-ancestors (param "modules")))
 (allow file-read*
-    (literal (param "node") (param "bridge")) (subpath (param "run")) (subpath (param "modules"))
+    (literal (param "node")) (subpath (param "run")) (subpath (param "modules"))
     (subpath "/System/Library") (subpath "/usr/lib")
     (literal "/dev/null" "/dev/random" "/dev/urandom" "/private/etc/localtime"))
 (allow file-write* (subpath (param "run")) (literal "/dev/null"))
 (allow file-ioctl (literal (param "tty")))
-(allow network-outbound (remote tcp (param "endpoint")))
-(allow network-outbound (remote unix-socket (literal (param "socket"))))
+(allow network-outbound (remote tcp (param "endpoint")) (remote tcp (param "cate")))
 "#;
 
 // The wrapper enters the reviewed sandbox before executing the pinned Node
-// binary. Pi discovers Cate's extension through its ordinary project loader.
+// binary. Cate's launcher names its extension among the arguments.
 const WRAPPER: &str = r#"#!/bin/sh
 set -eu
-umask 077
-printf '%s' "$CATE_TOKEN" > "$CATE_PI_RUN/caller-token"
 terminal=$(/usr/bin/tty)
 case "$terminal" in /dev/ttys[0-9]*) ;; *) exit 69 ;; esac
+# A setup terminal has no agent for Cate to reach.
+cate=${CATE_HOOK_ENDPOINT:-:1}
 exec /usr/bin/sandbox-exec \
   -D "run=$CATE_PI_RUN" -D "node=$CATE_PI_NODE" -D "modules=$CATE_PI_MODULES" \
-  -D "bridge=$CATE_PI_BRIDGE" -D "tty=$terminal" -D "socket=$CATE_SOCKET" \
+  -D "tty=$terminal" -D "cate=localhost:${cate##*:}" \
   -D "endpoint=$CATE_PI_MODEL_ENDPOINT" \
   -f "$CATE_PI_RUN/pi.sb" "$CATE_PI_NODE" "$CATE_PI_MODULES/@earendil-works/pi-coding-agent/dist/bundle/cli.js" \
   --no-context-files --no-mcp "$@"
@@ -156,13 +155,12 @@ fn verify_install(nodes: &Path, expected: &Value) {
     );
 }
 
-fn confined_command(root: &Path, environment: &BTreeMap<String, String>, socket: &Path) -> Command {
+fn confined_command(root: &Path, environment: &BTreeMap<String, String>) -> Command {
     let mut sandbox = Command::new("/usr/bin/sandbox-exec");
     for (key, var) in [
         ("run", "CATE_PI_RUN"),
         ("node", "CATE_PI_NODE"),
         ("modules", "CATE_PI_MODULES"),
-        ("bridge", "CATE_PI_BRIDGE"),
         ("endpoint", "CATE_PI_MODEL_ENDPOINT"),
     ] {
         sandbox.args(["-D", &format!("{key}={}", environment[var])]);
@@ -172,19 +170,15 @@ fn confined_command(root: &Path, environment: &BTreeMap<String, String>, socket:
         .envs(environment)
         .current_dir(root)
         .kill_on_drop(true)
-        .args([
-            "-D",
-            "tty=/dev/null",
-            "-D",
-            &format!("socket={}", socket.display()),
-        ])
+        // Outside Cate there is nobody to reach.
+        .args(["-D", "tty=/dev/null", "-D", "cate=localhost:1"])
         .arg("-f")
         .arg(root.join("pi.sb"))
         .arg(&environment["CATE_PI_NODE"]);
     sandbox
 }
 
-async fn verify_confinement(root: &Path, environment: &BTreeMap<String, String>, socket: &Path) {
+async fn verify_confinement(root: &Path, environment: &BTreeMap<String, String>) {
     let outside = TestRun::new_in(Path::new("/tmp")).unwrap();
     let file = outside.root().join("outside");
     fs::write(&file, b"must not be visible").unwrap();
@@ -199,7 +193,7 @@ async fn verify_confinement(root: &Path, environment: &BTreeMap<String, String>,
     "#;
     let outcome = timeout(
         Duration::from_secs(5),
-        confined_command(root, environment, socket)
+        confined_command(root, environment)
             .args(["-e", script])
             .arg(file)
             .arg(listener.local_addr().unwrap().port().to_string())
@@ -209,41 +203,6 @@ async fn verify_confinement(root: &Path, environment: &BTreeMap<String, String>,
     .unwrap()
     .unwrap();
     assert!(outcome.status.success(), "confinement failed: {outcome:?}");
-}
-
-async fn reject_unrelated_bridge(root: &Path, socket: &Path) {
-    let token_file = root.join("caller-token");
-    let token = fs::read_to_string(&token_file).unwrap();
-    fs::remove_file(token_file).unwrap();
-    let mut child = Command::new(root.join("cate"))
-        .arg("agent-hook")
-        .env_clear()
-        .env("CATE_SOCKET", socket)
-        .env("CATE_TOKEN", token)
-        .env("CATE_AGENT_PROVIDER", "pi")
-        .env("CATE_HOOK_PROVIDER", "pi")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(br#"{"type":"session_start","sessionId":"unrelated"}"#)
-        .await
-        .unwrap();
-    let output = child.wait_with_output().await.unwrap();
-    assert!(
-        !output.status.success(),
-        "an unrelated caller authenticated as Pi"
-    );
-    assert_eq!(
-        String::from_utf8_lossy(&output.stderr).trim(),
-        "cate: API request rejected (Unauthorized)"
-    );
 }
 
 async fn activity(peer: &mut Peer, expected: &agent_rpc::ActivityEntry) {
@@ -264,6 +223,23 @@ async fn activity(peer: &mut Peer, expected: &agent_rpc::ActivityEntry) {
             expected.status
         )
     });
+}
+
+/// A finished turn is told once no agent it started works on.
+async fn assert_completion(peer: &mut Peer, target: &TerminalResource, sequence: u64) {
+    let expected = [agent_rpc::AgentTurnCompletion {
+        terminal: target.clone(),
+        sequence,
+    }];
+    let mut told = Vec::new();
+    let done = timeout(Duration::from_secs(5), async {
+        while told != expected {
+            told = peer.call::<agent_rpc::Activity>(&()).await.turn_completions;
+            sleep(Duration::from_millis(20)).await;
+        }
+    });
+    let done = done.await.is_ok();
+    assert!(done, "expected {expected:?}, told {told:?}");
 }
 
 async fn terminal_input(
@@ -383,7 +359,6 @@ async fn verify_transcript(
 async fn prepare_profile(
     root: &Path,
     workspace: &Path,
-    socket: &Path,
     model: &model::ModelFixture,
 ) -> AgentLaunchProfile {
     let release = std::env::var("CATE_TEST_PI_RELEASE").unwrap();
@@ -414,9 +389,6 @@ async fn prepare_profile(
         digest(&node, 256 * 1024 * 1024).1,
         pin["node_executable_sha256"]
     );
-    let bridge = root.join("cate");
-    fs::copy(path_input("CATE_TEST_CLI"), &bridge).unwrap();
-    fs::set_permissions(&bridge, fs::Permissions::from_mode(0o500)).unwrap();
     let home = root.join("home");
     let pi = home.join("pi");
     let temp = root.join("tmp");
@@ -434,7 +406,6 @@ async fn prepare_profile(
         ("CATE_PI_RUN", root),
         ("CATE_PI_NODE", &node),
         ("CATE_PI_MODULES", &nodes),
-        ("CATE_PI_BRIDGE", &bridge),
         ("HOME", &home),
         ("PI_CODING_AGENT_DIR", &pi),
         ("TMPDIR", &temp),
@@ -456,8 +427,8 @@ async fn prepare_profile(
         fs::create_dir(&path).unwrap();
         environment.insert(format!("XDG_{kind}_HOME"), path.to_str().unwrap().into());
     }
-    verify_confinement(root, &environment, socket).await;
-    let version = confined_command(root, &environment, socket)
+    verify_confinement(root, &environment).await;
+    let version = confined_command(root, &environment)
         .arg(nodes.join(ENTRY))
         .arg("--version")
         .current_dir(workspace)
@@ -486,9 +457,8 @@ async fn installed_pi_authenticates_its_native_session_hook() {
         fs::create_dir(&workspace).unwrap();
         let pi = root.join("home/pi");
         let config = EngineConfig::new(&workspace, &root.join("d")).unwrap();
-        let socket = config.runtime.socket();
         let model = model::ModelFixture::bind().await;
-        let profile = prepare_profile(&root, &workspace, &socket, &model).await;
+        let profile = prepare_profile(&root, &workspace, &model).await;
         let provider = AgentProvider::Pi;
         let contracts: Vec<_> = contracts()
             .into_iter()
@@ -582,7 +552,6 @@ async fn installed_pi_authenticates_its_native_session_hook() {
                 assert_eq!(&pi_session, previous_session);
             } else {
                 verify_historical_usage(&mut peer).await;
-                reject_unrelated_bridge(&root, &socket).await;
             }
             terminal_input(&mut peer, epoch.clone(), terminal, quit_sequence, "/quit").await;
             wait_for_exit(&mut peer, terminal).await;

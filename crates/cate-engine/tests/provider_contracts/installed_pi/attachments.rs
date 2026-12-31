@@ -22,7 +22,7 @@ async fn installed_pi_delivers_a_queued_attachment_for_its_exact_turn() {
         let config = EngineConfig::new(&workspace, &root.join("d")).unwrap();
         let model = model::ModelFixture::bind().await;
         let provider = AgentProvider::Pi;
-        let profile = prepare_profile(&root, &workspace, &config.runtime.socket(), &model).await;
+        let profile = prepare_profile(&root, &workspace, &model).await;
         let mut runtime = config.start_local_terminals().await.unwrap();
         runtime.configure_agent_launches(BTreeMap::from([(provider, profile)])).unwrap();
         let trust = runtime.trust();

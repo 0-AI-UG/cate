@@ -1,11 +1,12 @@
-//! Review over the edits that a fixture agent reports through Cate's hooks.
+//! Review over the edits that a fixture agent reports as Cate's code in the CLI does.
 
-use super::{App, Element, MouseButton, MousePhase, artifact, git};
+use super::{App, Element, MouseButton, MousePhase, git};
 use serde_json::{Value, json};
 use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf, time::Duration};
 
 /// Reports the files of its folder below `$HOME/agents` in order. The first
-/// agent takes the folder 1, the next one 2. What Cate types is kept in `asked`.
+/// agent takes the folder 1, the next one 2. What Cate types
+/// or hands it is kept in `asked`.
 const AGENT: &str = r#"#!/bin/sh
 if [ "${1-}" = --version ]; then exit 0; fi
 agent=1
@@ -14,12 +15,14 @@ cd "$HOME/agents/$agent"
 stty -icanon -echo
 printf '\033[?2004h'
 exec 3<&0
-/bin/cat <&3 > asked &
+/bin/cat <&3 >> asked &
 : > ready
 next=1
 while :; do
     if [ -e "$next.json" ]; then
-        CATE_HOOK_PROVIDER=claude-code 'CLI' agent-hook < "$next.json" >> log 2>&1
+        cate_hook claude-code < "$next.json" >> log 2>&1
+        # It takes prompts once Cate knows of its session.
+        if [ "$next" = 1 ]; then cate_commands claude-code asked 2>> log & fi
         : > "$next.sent"
         next=$((next + 1))
     else
@@ -75,8 +78,7 @@ impl App {
         let root = app.fixture.root();
         fs::create_dir(root.join("home/agents")).unwrap();
         let claude = root.join("bin/claude");
-        let cli = artifact("CATE_E2E_CLI");
-        fs::write(&claude, AGENT.replace("CLI", cli.to_str().unwrap())).unwrap();
+        fs::write(&claude, cate_test_support::hook_script(AGENT)).unwrap();
         fs::set_permissions(&claude, fs::Permissions::from_mode(0o700)).unwrap();
         app
     }

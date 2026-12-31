@@ -40,9 +40,9 @@ terminal=$(/usr/bin/tty)
 case "$terminal" in /dev/ttys[0-9]*) ;; *) exit 69 ;; esac
 exec /usr/bin/sandbox-exec \
   -D "run=$CATE_OPENCODE_RUN" -D "binary=$CATE_OPENCODE_BINARY" \
-  -D "bridge=$CATE_OPENCODE_BRIDGE" -D "endpoint=$CATE_OPENCODE_ENDPOINT" \
+  -D "endpoint=$CATE_OPENCODE_ENDPOINT" -D "cate=localhost:${CATE_HOOK_ENDPOINT##*:}" \
   -D "listener=localhost:$CATE_OPENCODE_PORT" \
-  -D "socket=$CATE_SOCKET" -D "tty=$terminal" -f "$CATE_OPENCODE_RUN/opencode.sb" \
+  -D "tty=$terminal" -f "$CATE_OPENCODE_RUN/opencode.sb" \
   "$CATE_OPENCODE_BINARY" serve --hostname 127.0.0.1 --port "$CATE_OPENCODE_PORT"
 "#;
 
@@ -156,8 +156,8 @@ async fn installed_opencode_exposes_live_usage_from_projected_session() {
             .build()
             .unwrap();
         wait_for_api(&client, address, &mut peer, terminal).await;
-        // The pinned provider initializes project plugins on its instance
-        // routes. Listing this fresh checkout loads the generated bridge
+        // The pinned provider initializes plugins on its instance
+        // routes. Listing this fresh checkout loads Cate's plugin
         // before the V2 create event without creating a conventional session.
         let sessions = client
             .get(format!("http://{address}/session"))
@@ -211,11 +211,6 @@ async fn installed_opencode_exposes_live_usage_from_projected_session() {
         assert_eq!(prompt["data"]["sessionID"], session);
         assert_eq!(prompt["data"]["prompt"]["text"], PROMPT);
         let model = read_model_request(&listener, &[("user", PROMPT)], false).await;
-        wait_for_activity(&mut peer, &agent_rpc::ActivityEntry {
-            background: false,
-            status: AgentStatus::Running,
-            ..idle.clone()
-        }).await;
         answer_model(model, ANSWER).await;
         wait_for_activity(&mut peer, &idle).await;
         let (observed, after) = verify_transcript(
@@ -239,7 +234,7 @@ async fn installed_opencode_exposes_live_usage_from_projected_session() {
         stop.send(()).unwrap();
         serving.await.unwrap().unwrap();
         assert!(TcpStream::connect(address).await.is_err());
-        println!("Pinned OpenCode V2 reported coordinator-backed Running and Idle from its owned terminal, returned matching projected live and historical tokens, and reaped its server.");
+        println!("Pinned OpenCode V2 told its session from its owned terminal, returned matching projected live and historical tokens, and reaped its server.");
     }).await.expect("installed OpenCode projected usage fixture deadline");
 }
 

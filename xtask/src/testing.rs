@@ -233,9 +233,9 @@ fn installed_agent_fixture(args: &[String]) -> Result<InstalledAgentFixture<'_>>
     ];
     const CODEX_TESTS: &[&str] = &[
         "installed_codex::macos::installed_codex_resumes_a_sandboxed_fixture_thread",
-        "installed_codex::macos::authenticated::installed_codex_authenticates_its_native_session_hook",
+        "installed_codex::macos::authenticated::installed_codex_continues_its_session_across_a_runtime_restart",
         "installed_codex::macos::authenticated::edits::installed_codex_records_its_native_edit",
-        "installed_codex::macos::approval::installed_codex_resolves_its_approval_configuration",
+        "installed_codex::macos::authenticated::interactive::installed_codex_stops_its_turn_for_cate_and_takes_the_queued_prompt",
         "installed_codex::macos::authenticated::interactive::installed_codex_accepts_typed_control_c_and_keeps_its_interactive_session",
         "installed_codex::macos::bootstrap::installed_codex_remote_bootstrap_failure_returns_to_the_manual_shell",
         "installed_codex::macos::bootstrap::installed_codex_remote_bootstrap_failure_exits_the_direct_native_pty",
@@ -251,7 +251,7 @@ fn installed_agent_fixture(args: &[String]) -> Result<InstalledAgentFixture<'_>>
         "installed_pi::attachments::installed_pi_delivers_a_queued_attachment_for_its_exact_turn",
         "installed_pi::compaction::installed_pi_keeps_manual_compaction_busy_and_recovers_after_success_and_failure",
         "installed_pi::edits::installed_pi_records_its_native_edits",
-        "installed_pi::opt_out::installed_pi_runs_without_the_bridge_outside_cate_with_hooks_off_and_before_project_approval",
+        "installed_pi::opt_out::installed_pi_runs_without_cates_code_outside_cate_and_turned_off",
         "installed_pi::reload::installed_pi_reloads_its_extension_and_keeps_native_session_until_process_exit",
         "installed_pi::retry::installed_pi_keeps_one_busy_turn_across_recovered_and_exhausted_retries",
     ];

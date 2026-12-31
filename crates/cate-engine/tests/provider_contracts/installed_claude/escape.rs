@@ -1,6 +1,6 @@
 //! Escape after Claude Code has streamed part of an answer. Claude Code
-//! sends no hook for a user interrupt; the runtime ends the turn only after
-//! Claude Code appends its interrupt marker to the authenticated transcript.
+//! runs no hook of its settings then; Cate's code inside it says that the turn
+//! ended.
 
 use super::{
     FOLLOW_UP, FOLLOW_UP_ANSWER, MODEL, Peer, answer_model, interactive_request_matching,
@@ -134,7 +134,7 @@ pub(super) async fn verify(
         "Claude Code sent unexpected data on the streaming connection: {disconnected:?}"
     );
 
-    // No hook reports the interrupt. The transcript marker is the witness.
+    // What was streamed stays, with a marker after it.
     let marked = timeout(Duration::from_secs(5), async {
         while marker_records(&transcript, &original) == 0 {
             sleep(Duration::from_millis(20)).await;
@@ -165,9 +165,9 @@ pub(super) async fn verify(
         }),
     )
     .await
-    .expect("the queued Claude Code follow-up did not advance after the interrupt marker");
+    .expect("the queued Claude Code follow-up did not advance after the interrupt");
     let (follow_up, messages) = follow_up;
-    // The marker ends the turn without restoring the draft, so the
+    // Nothing comes back to the input, so the
     // queued text reaches the model exactly.
     assert_eq!(
         messages,
