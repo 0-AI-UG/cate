@@ -133,6 +133,10 @@ impl NativePty {
     pub fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         self.io.write(bytes)
     }
+    /// The nonblocking descriptor, to wait for it to be ready.
+    pub fn as_raw_fd(&self) -> RawFd {
+        self.io.as_raw_fd()
+    }
     /// The process group currently in the foreground of this terminal.
     pub fn foreground_process_group(&self) -> Option<u32> {
         self.master

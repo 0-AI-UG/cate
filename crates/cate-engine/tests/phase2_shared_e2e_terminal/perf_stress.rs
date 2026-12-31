@@ -332,3 +332,16 @@ async fn terminal_catalog_scans_back_off_after_native_presence_goes_away() {
         "background attention should reduce the catalog scan rate below 60% of the focused rate"
     );
 }
+
+// Read on a timer, a kilobyte at a time, this took over a minute.
+#[tokio::test]
+async fn a_megabyte_of_output_passes_in_seconds() {
+    let mut fixture = SharedTerminal::start().await;
+    type_command(
+        &mut fixture.a,
+        fixture.a_screen,
+        "head -c 1000000 /dev/zero | tr '\\0' a; echo; echo end-$((40+2))",
+    );
+    wait_screen(&mut fixture.a, fixture.a_screen, "end-42").await;
+    fixture.finish().await;
+}
