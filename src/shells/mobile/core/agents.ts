@@ -8,6 +8,7 @@ import { documentStoreFor } from '@client/document'
 import { pushCollapseId } from '@runtime/push/contract'
 import { acquireAgentPanels, agentPanelTitle, onAgentsWorking } from '@services/agents/client'
 import { attachNotifications, createNotificationGate } from '@workspace/notifications/client'
+import { notificationSubject, panelSubject } from '@workspace/notifications/contract'
 import { AGENT_HOOKS_LABELS, agentHooksIssue, agentHooksIssueText, agentPhase, type AgentPanelStates, type AgentPhase } from '@services/agents/contract'
 import type { MobileAgent, MobileBridge } from '../contract'
 import type { MobileClient } from './boot'
@@ -40,11 +41,11 @@ export function createMobileAgents(client: MobileClient, bridge: MobileBridge): 
     for (const listener of [...listeners]) listener()
   }
 
-  /** As the computer files a push about the same panel. */
-  const collapseId = (workspaceId: string, panelId: string | undefined): string => {
+  /** As the computer files a push about the same subject. */
+  const collapseId = (workspaceId: string, subject: string | undefined): string => {
     const connection = client.connections.get(workspaceId)
     const target = connection?.machine.target
-    return pushCollapseId(connection && target?.kind === 'paired' ? `${target.machineId}.${connection.idOnMachine}` : workspaceId, panelId, Date.now())
+    return pushCollapseId(connection && target?.kind === 'paired' ? `${target.machineId}.${connection.idOnMachine}` : workspaceId, subject, Date.now())
   }
 
   const attach = (connection: WorkspaceConnection): (() => void) => {
@@ -87,7 +88,7 @@ export function createMobileAgents(client: MobileClient, bridge: MobileBridge): 
     isFocused: () => false,
     show(workspaceId, event) {
       void bridge('notification.show', {
-        id: collapseId(workspaceId, event.panelId),
+        id: collapseId(workspaceId, notificationSubject(event).name),
         workspaceId,
         panelId: event.panelId ?? null,
         kind: event.kind,
@@ -99,7 +100,8 @@ export function createMobileAgents(client: MobileClient, bridge: MobileBridge): 
   })
   attachNotifications(client.connections, (workspaceId, event) => {
     const entry = live.get(workspaceId)
-    if (entry && event.panelId) entry.attention.set(event.panelId, event.kind === 'agent.needsPermission' || event.kind === 'agent.question' ? event.body : null)
+    const { waitingPanelId } = notificationSubject(event)
+    if (entry && waitingPanelId) entry.attention.set(waitingPanelId, event.kind === 'agent.needsPermission' || event.kind === 'agent.question' ? event.body : null)
     changed()
     gate.show(workspaceId, event)
   })
@@ -107,7 +109,7 @@ export function createMobileAgents(client: MobileClient, bridge: MobileBridge): 
     gate.cancel(workspaceId, panelId)
     if (!live.get(workspaceId)?.attention.delete(panelId)) return
     changed()
-    void bridge('notification.withdraw', { id: collapseId(workspaceId, panelId) }).catch(() => {})
+    void bridge('notification.withdraw', { id: collapseId(workspaceId, panelSubject(panelId).name) }).catch(() => {})
   })
 
   return {

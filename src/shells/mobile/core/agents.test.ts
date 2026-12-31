@@ -101,6 +101,22 @@ describe('mobile agents', () => {
     expect(t.withdrawn).toEqual(['mmmmmmmmmmmmmmmm.w1.p1'])
   })
 
+  it('hands on sent messages under ids of their own, as their pushes have, without marking the agent or withdrawing them', async () => {
+    const t = setup()
+    cleanup = t.stopResolver
+    t.panels.emit({ kind: 'snapshot', rev: 0, snapshot: { p1: state({ status: 'waitingForInput' }) } })
+    t.notifications.emit({ kind: 'agent.needsPermission', panelId: 'p1', title: 'Claude Code needs permission', body: 'Bash: npm test' })
+    for (const id of ['a', 'b']) t.notifications.emit({ kind: 'message.sent', id, panelId: 'p1', title: 'Build', body: 'Done' })
+    // The message is no request of the agent's.
+    expect(t.agents.agents('ws')[0].attention).toBe('Bash: npm test')
+    await vi.waitFor(() => expect(t.shown).toHaveLength(3))
+    expect(t.shown.map((n) => n.id)).toEqual(['mmmmmmmmmmmmmmmm.w1.p1', 'mmmmmmmmmmmmmmmm.w1.msg.a', 'mmmmmmmmmmmmmmmm.w1.msg.b'])
+    expect(t.shown[1]).toMatchObject({ kind: 'message.sent', panelId: 'p1', title: 'Build', body: 'Done' })
+
+    t.panels.emit({ kind: 'change', rev: 1, change: { p1: state({ status: 'running' }) } })
+    expect(t.withdrawn).toEqual(['mmmmmmmmmmmmmmmm.w1.p1'])
+  })
+
   it('carries what the agent status line shows: changed lines and a hooks issue', () => {
     const t = setup()
     cleanup = t.stopResolver

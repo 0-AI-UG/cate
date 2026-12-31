@@ -1,8 +1,8 @@
 // What a client shows of the events it gets: each waits a moment for a newer
-// one (or a cancel, when the agent went back to work), then shows when this
+// one about the same subject (or a cancel, when the agent went back to work), then shows when this
 // client's settings and focus allow. Every shell gives it its own `show`.
 
-import { shouldShowNotification, type NotificationEvent, type NotificationSettings } from '../contract'
+import { notificationSubject, panelSubject, shouldShowNotification, type NotificationEvent, type NotificationSettings } from '../contract'
 import { createNotificationDebouncer } from './debouncer'
 
 export const NOTIFICATION_DEBOUNCE_MS = 300
@@ -30,8 +30,7 @@ export interface NotificationGate {
   dispose(): void
 }
 
-const keyOf = (workspaceId: string, event: { panelId?: string; kind: string }) =>
-  `${workspaceId}\0${event.panelId ?? `kind:${event.kind}`}`
+const keyOf = (workspaceId: string, name: string) => `${workspaceId}\0${name}`
 
 export function createNotificationGate(deps: NotificationGateDeps): NotificationGate {
   const debouncer = createNotificationDebouncer(deps.debounceMs ?? NOTIFICATION_DEBOUNCE_MS, ({ workspaceId, event }: { workspaceId: string; event: NotificationEvent }) => {
@@ -42,8 +41,9 @@ export function createNotificationGate(deps: NotificationGateDeps): Notification
     if (shouldShowNotification(settings, deps.isFocused())) deps.show(workspaceId, event)
   })
   return {
-    show: (workspaceId, event) => debouncer.request(keyOf(workspaceId, event), { workspaceId, event }),
-    cancel: (workspaceId, panelId) => debouncer.cancel(keyOf(workspaceId, { panelId, kind: '' })),
+    // Warnings about no panel replace one another by their kind.
+    show: (workspaceId, event) => debouncer.request(keyOf(workspaceId, notificationSubject(event).name ?? `kind:${event.kind}`), { workspaceId, event }),
+    cancel: (workspaceId, panelId) => debouncer.cancel(keyOf(workspaceId, panelSubject(panelId).name)),
     dispose: () => debouncer.dispose(),
   }
 }

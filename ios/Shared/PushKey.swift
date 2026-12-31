@@ -25,6 +25,12 @@ struct PushMessage: Codable {
     let askId: String?
 }
 
+/// The event kinds this app treats apart from the rest.
+enum NotificationKind {
+    /// A message somebody sent with `cate notify`.
+    static let message = "message.sent"
+}
+
 /// How this app shows a notification event: its category's actions.
 enum NotificationCategory {
     /// An agent waits for the person's next prompt, or asks a question a
@@ -47,10 +53,12 @@ struct ShownBanners {
     /// How long after one the other counts as the same event.
     private static let window: TimeInterval = 120
 
-    /// Whether this one is to show; if so it is noted. `identifier` names the
-    /// panel; without a panel the two differ, and the words alone tell.
-    mutating func show(identifier: String, panelId: String?, title: String, body: String, pushed isPush: Bool, now: Date = Date()) -> Bool {
-        let key = [panelId == nil ? "" : identifier, title, body].joined(separator: "\u{0}")
+    /// Whether this one is to show; if so it is noted. `identifier` names what
+    /// the event is about, the same for both; only a warning about no panel
+    /// has two, and then the words alone tell.
+    mutating func show(identifier: String, kind: String, panelId: String?, title: String, body: String, pushed isPush: Bool, now: Date = Date()) -> Bool {
+        let named = panelId != nil || kind == NotificationKind.message
+        let key = [named ? identifier : "", title, body].joined(separator: "\u{0}")
         let since = now.addingTimeInterval(-Self.window)
         local = local.filter { $0.value > since }
         pushed = pushed.filter { $0.value > since }
