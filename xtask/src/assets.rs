@@ -699,10 +699,6 @@ mod tests {
                 "installed_codex_records_its_native_edit",
             ),
             (
-                "crates/cate-engine/tests/provider_contracts/installed_codex/approval.rs",
-                "installed_codex_resolves_its_approval_configuration",
-            ),
-            (
                 "crates/cate-engine/tests/provider_contracts/installed_pi/setup_login.rs",
                 "installed_pi_setup_accepts_login_text_without_submitting_or_contacting_a_model",
             ),
