@@ -333,10 +333,10 @@ pub(super) fn render(
         .flex()
         .flex_col()
         .rounded(ui_px(RADIUS_DIALOG))
-        .border_1()
+        .border(crate::native_ui::design::HAIRLINE)
         .border_color(design::dialog_border())
         .bg(theme.surface[1])
-        .shadow_lg()
+        .shadow(design::modal_shadow())
         .overflow_hidden()
         .child(
             div()

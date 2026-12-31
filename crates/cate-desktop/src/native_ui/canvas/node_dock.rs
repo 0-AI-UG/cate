@@ -6,7 +6,9 @@ use super::{
     WorkspaceCanvas, agent_status::agent_title, detached::window_rect, tab_menu::PanelAction,
 };
 use crate::native_ui::{
-    design::{Glyph, Tip, Tipped, area_in_window, in_window, ui_px},
+    design::{
+        self, ActiveCateTheme, Glyph, Tip, Tipped, area_in_window, in_window, resize_line, ui_px,
+    },
     worker::Request,
 };
 use cate_model::{
@@ -18,12 +20,10 @@ use cate_model::{
     node_minimum,
 };
 use gpui_kit::{
-    AnyElement, Bounds, BoxShadow, ClickEvent, Context, CursorStyle, Hsla, InteractiveElement,
-    IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, Role, Subscription, Window, canvas,
-    component::{ActiveTheme, Icon},
-    div, hsla, point,
-    prelude::*,
-    px,
+    Animation, AnimationExt, AnyElement, App, Bounds, BoxShadow, ClickEvent, Context, CursorStyle,
+    Hsla, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, Role,
+    SharedString, Subscription, Window, canvas, component::ActiveTheme, div, hsla, point,
+    prelude::*, px,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -57,11 +57,15 @@ pub(super) fn active_panels<'a>(
 /// Legacy node corner radius.
 pub(super) const NODE_RADIUS: f32 = 9.0;
 const TAB_HEIGHT: f32 = 22.0;
-const TAB_MAX_WIDTH: f32 = 160.0;
+const TAB_MAX_WIDTH: f32 = 240.0;
+const WINDOW_TAB_MAX_WIDTH: f32 = 300.0;
+/// A tab's corners in a node: the node's radius less its border and the bar's
+/// inset.
+const NODE_TAB_RADIUS: f32 = 6.5;
 /// Each side of a one-point divider accepts a press this far away.
 const DIVIDER_HIT: f32 = 6.0;
 /// Tab bar of a window stack.
-const WINDOW_TAB_BAR: f64 = 36.0;
+pub(super) const WINDOW_TAB_BAR: f64 = 36.0;
 
 /// How tall the bars are drawn: they grow with the device UI scale, like the
 /// text in them.
@@ -199,6 +203,8 @@ pub(super) enum DockOwner<'a> {
         moves_node: bool,
         /// The empty tab bar moves the node.
         grabs_node: bool,
+        /// The focused node. Legacy hides the tab bar's actions on others.
+        active: bool,
     },
     Window,
     /// A detached window's dock.
@@ -221,6 +227,11 @@ impl<'a> DockOwner<'a> {
             }
         )
     }
+    /// Whether the tab bar keeps its buttons out of sight.
+    fn quiet(self) -> bool {
+        matches!(self, Self::Node { active: false, .. })
+    }
+
     fn grabs_node(self) -> bool {
         matches!(
             self,
@@ -325,6 +336,8 @@ impl WorkspaceCanvas {
         node: &CanvasNode,
         rect: Rect,
         bodies: &NodeBodies<'_>,
+        // The focused node, whose tab bar shows its actions.
+        active: bool,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let theme = cx.theme();
@@ -351,7 +364,7 @@ impl WorkspaceCanvas {
                     .justify_end()
                     .pr_1()
                     .bg(tab_bar)
-                    .border_b_1()
+                    .border_b(crate::native_ui::design::HAIRLINE)
                     .border_color(border)
                     .when(editable, |strip| {
                         strip.cursor(CursorStyle::OpenHand).on_mouse_down(
@@ -375,7 +388,7 @@ impl WorkspaceCanvas {
                             view.open_node_menu(&node, event, window, cx);
                         })
                     })
-                    .children(self.node_controls(id, &node.dock, cx))
+                    .children(self.node_controls(id, &node.dock, active, cx))
                     .into_any_element(),
             );
         }
@@ -384,11 +397,12 @@ impl WorkspaceCanvas {
                 node: id,
                 moves_node: single_panel && editable,
                 grabs_node: editable && !split_root,
+                active,
             };
             let controls = if split_root {
                 Vec::new()
             } else {
-                self.node_controls(id, &node.dock, cx)
+                self.node_controls(id, &node.dock, active, cx)
             };
             out.push(self.render_stack(owner, frame, bodies, controls, cx));
         }
@@ -417,8 +431,12 @@ impl WorkspaceCanvas {
             .map(|panel| self.render_tab(owner, frame.stack, panel, shown == Some(panel), cx))
             .collect();
         tabs.extend(self.new_tab_placeholder(frame.stack, compact, cx));
-        tabs.extend(self.new_tab_button(frame.stack, compact, cx));
-        let split = self.split_right_button(frame.stack, shown, compact, cx);
+        let quiet = owner.quiet();
+        let new_tab = self.new_tab_button(frame.stack, compact, cx);
+        tabs.extend(new_tab.map(|button| hidden_when(quiet, button)));
+        let split = self
+            .split_right_button(frame.stack, shown, compact, cx)
+            .map(|button| hidden_when(quiet, button));
         let bar_stack = frame.stack.clone();
         let body = match shown {
             Some(panel) => match owner {
@@ -433,6 +451,9 @@ impl WorkspaceCanvas {
             None => placeholder("No panel", muted),
         };
         let grab = owner.node().filter(|_| owner.grabs_node()).cloned();
+        // Legacy `floatingTabBar`: a canvas runs under its window tab bar.
+        let floating = matches!(owner, DockOwner::Window)
+            && shown.is_some_and(|panel| self.shows_canvas(panel));
         let bar = div()
             .id(format!("dock-tab-bar-{}", frame.stack.as_str()))
             .role(Role::TabList)
@@ -448,10 +469,24 @@ impl WorkspaceCanvas {
             .items_center()
             .gap(ui_px(if compact { 2.0 } else { 4.0 }))
             .px(ui_px(if compact { 2.0 } else { 6.0 }))
+            .when(compact, |bar| bar.pr(ui_px(6.0)))
+            .when(
+                matches!(owner, DockOwner::Window)
+                    && self.leading_inset > 0.0
+                    && frame.rect.x == 0.0
+                    && frame.rect.y == 0.0,
+                |bar| bar.pl(px(self.leading_inset)),
+            )
             .overflow_hidden()
-            .bg(tab_bar)
-            .border_b_1()
-            .border_color(border)
+            .when(floating, |bar| {
+                bar.absolute().top_0().left_0().right_0().occlude()
+            })
+            // Only a plain window dock draws its bar and the line under it.
+            .when(!floating && !compact, |bar| bar.bg(tab_bar))
+            .when(!floating && !compact, |bar| {
+                bar.border_b(crate::native_ui::design::HAIRLINE)
+                    .border_color(border)
+            })
             .children(tabs)
             // The empty bar of a stack node moves the node.
             .child(
@@ -484,6 +519,35 @@ impl WorkspaceCanvas {
             )
             .children(split)
             .children(controls);
+        let pane = div()
+            .id("dock-pane")
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .when_some(shown.cloned(), |pane, panel| {
+                let node = owner.node().cloned();
+                pane.on_click(cx.listener(move |view, event: &ClickEvent, window, cx| {
+                    match &node {
+                        Some(node) => {
+                            view.click_node(node, Some(&panel), event, window, cx);
+                        }
+                        // A dock has no selection that names the panel.
+                        None => {
+                            view.return_to_browser(&panel, None);
+                            cx.notify();
+                        }
+                    }
+                }))
+            })
+            .child(body);
+        // A floating bar is drawn over its pane, so it comes after it.
+        let (above, below) = if floating {
+            (None, Some(bar))
+        } else {
+            (Some(bar), None)
+        };
         div()
             .id(format!("dock-stack-{}", frame.stack.as_str()))
             .absolute()
@@ -494,32 +558,9 @@ impl WorkspaceCanvas {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .child(bar)
-            .child(
-                div()
-                    .id("dock-pane")
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .overflow_hidden()
-                    .when_some(shown.cloned(), |pane, panel| {
-                        let node = owner.node().cloned();
-                        pane.on_click(cx.listener(move |view, event: &ClickEvent, window, cx| {
-                            match &node {
-                                Some(node) => {
-                                    view.click_node(node, Some(&panel), event, window, cx);
-                                }
-                                // A dock has no selection that names the panel.
-                                None => {
-                                    view.return_to_browser(&panel, None);
-                                    cx.notify();
-                                }
-                            }
-                        }))
-                    })
-                    .child(body),
-            )
+            .children(above)
+            .child(pane)
+            .children(below)
             .into_any_element()
     }
 
@@ -549,8 +590,33 @@ impl WorkspaceCanvas {
                     .top(px(-DIVIDER_HIT))
                     .bottom(px(-DIVIDER_HIT))
             });
+        let key = SharedString::from(format!("dock-split-{}-{index}", split.as_str()));
+        let lit = self.dock_state.hovered_divider.as_ref() == Some(&key);
+        let accent = cx.cate().app.accent;
+        // Legacy `Splitter`: the line fades in once the pointer has rested,
+        // and stays while the divider is dragged.
+        let line = (editable && lit).then(|| {
+            resize_line(horizontal, accent)
+                .absolute()
+                .when(horizontal, |line| line.top_0().bottom_0().left_0())
+                .when(!horizontal, |line| line.left_0().right_0().top_0())
+                .with_animation(
+                    "dock-split-line",
+                    Animation::new(std::time::Duration::from_millis(300)),
+                    |line, done| line.opacity((done * 2.0 - 1.0).max(0.0)),
+                )
+        });
+        let hovered = key.clone();
         div()
-            .id(format!("dock-split-{}-{index}", split.as_str()))
+            .id(key)
+            .on_hover(cx.listener(move |view, over: &bool, _, cx| {
+                if *over {
+                    view.dock_state.hovered_divider = Some(hovered.clone());
+                } else if view.dock_state.hovered_divider.as_ref() == Some(&hovered) {
+                    view.dock_state.hovered_divider = None;
+                }
+                cx.notify();
+            }))
             .absolute()
             .left(px(handle.rect.x as f32))
             .top(px(handle.rect.y as f32))
@@ -558,6 +624,7 @@ impl WorkspaceCanvas {
             .h(px(handle.rect.height as f32))
             .bg(border)
             .child(hit)
+            .children(line)
             .when(editable, |divider| {
                 divider
                     .cursor(if horizontal {
@@ -603,7 +670,7 @@ impl WorkspaceCanvas {
                 .min_w(ui_px(100.0))
                 .px_2()
                 .rounded(px(NODE_RADIUS - 3.0))
-                .border_1()
+                .border(crate::native_ui::design::HAIRLINE)
                 .border_dashed()
                 .border_color(focus.opacity(0.7))
                 .bg(focus.opacity(0.18))
@@ -630,9 +697,16 @@ impl WorkspaceCanvas {
         }
     }
 
-    /// Move into Dock and Lock for a node's tab bar.
-    fn node_controls(&self, node: &NodeId, dock: &Dock, cx: &Context<Self>) -> Vec<AnyElement> {
-        let muted = cx.theme().muted_foreground;
+    /// Move into Dock, Lock and Close for a node's tab bar.
+    fn node_controls(
+        &self,
+        node: &NodeId,
+        dock: &Dock,
+        active: bool,
+        cx: &Context<Self>,
+    ) -> Vec<AnyElement> {
+        let theme = &cx.cate().app;
+        let (muted, secondary, focus) = (theme.text_muted, theme.text_secondary, theme.accent);
         let mut controls = Vec::new();
         let mut shown = Vec::new();
         self.active_panels(dock, &mut shown);
@@ -645,8 +719,9 @@ impl WorkspaceCanvas {
                     format!("canvas-node-into-dock-{}", node.as_str()),
                     "Move into Dock",
                     Tip::new("Move into Dock").action(PanelAction::MoveIntoDock.command()),
-                    "⇡",
+                    Glyph::ArrowUpFromLine,
                     muted,
+                    cx,
                 )
                 .on_click(cx.listener(move |view, _, _, cx| {
                     cx.stop_propagation();
@@ -660,38 +735,50 @@ impl WorkspaceCanvas {
         let locked = self.node_locked(node);
         let lock = node.clone();
         controls.push(
-            div()
-                .id(format!("canvas-node-lock-{}", node.as_str()))
-                .role(Role::Button)
-                .aria_label(if locked { "Unlock" } else { "Lock" })
-                .aria_selected(locked)
-                .tip(if locked { "Unlock" } else { "Lock" })
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(ui_px(20.0))
-                .rounded_md()
-                .cursor_pointer()
-                .hover(|button| button.opacity(0.7))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(move |view, _, _, cx| {
-                    cx.stop_propagation();
-                    view.toggle_node_lock(&lock, cx);
-                }))
-                .child(
-                    Icon::default()
-                        .path(if locked {
-                            Glyph::Lock.path()
-                        } else {
-                            Glyph::LockOpen.path()
-                        })
-                        .size(ui_px(12.0))
-                        .text_color(if locked { cx.theme().primary } else { muted }),
-                )
-                .into_any_element(),
+            control_button(
+                format!("canvas-node-lock-{}", node.as_str()),
+                if locked { "Unlock" } else { "Lock" },
+                if locked { "Unlock" } else { "Lock" }.into(),
+                if locked { Glyph::Lock } else { Glyph::LockOpen },
+                if locked { focus } else { secondary },
+                cx,
+            )
+            .aria_selected(locked)
+            .on_click(cx.listener(move |view, _, _, cx| {
+                cx.stop_propagation();
+                view.toggle_node_lock(&lock, cx);
+            }))
+            .into_any_element(),
         );
+        if self.editable_epoch().is_some() {
+            let close = node.clone();
+            controls.push(
+                control_button(
+                    format!("canvas-node-close-{}", node.as_str()),
+                    // Its own name: a question's "Close" answers something else.
+                    "Close node",
+                    Tip::new("Close").action(PanelAction::Close.command()),
+                    Glyph::Close,
+                    secondary,
+                    cx,
+                )
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    cx.stop_propagation();
+                    let Some(canvas) = view.canvas.clone() else {
+                        return;
+                    };
+                    let panels = view
+                        .document
+                        .panels_of_nodes(&canvas, &[close.clone()].into());
+                    view.close(&panels, window, cx);
+                }))
+                .into_any_element(),
+            );
+        }
         controls
+            .into_iter()
+            .map(|control| hidden_when(!active, control))
+            .collect()
     }
 
     fn render_tab(
@@ -704,16 +791,43 @@ impl WorkspaceCanvas {
     ) -> AnyElement {
         let compact = owner.node().is_some();
         let theme = cx.theme();
-        let (active_bg, inactive_bg) = (theme.tab_active, theme.tab_bar);
-        let (mut active_fg, mut inactive_fg) =
-            (theme.tab_active_foreground, theme.muted_foreground);
+        let (foreground, muted) = (theme.tab_active_foreground, theme.muted_foreground);
         let danger = theme.danger;
+        let app = cx.cate().app.clone();
+        let icon_color = if active {
+            cx.cate().app.text_secondary
+        } else {
+            cx.cate().app.text_muted
+        };
+        let quiet = owner.quiet();
         // Legacy: the worktree's hue, softened toward the text color.
         let tint = self.previewed_tint(panel, cx);
-        if let Some(tint) = tint.or_else(|| self.worktree_tint(panel, cx)) {
-            active_fg = super::worktree_tint::mix(tint, active_fg, 0.6);
-            inactive_fg = super::worktree_tint::mix(tint, inactive_fg, 0.6);
-        }
+        let tint = tint.or_else(|| self.worktree_tint(panel, cx));
+        // A worktree's tab takes its hue: behind it, and in its title.
+        let (background, color, hover) = match tint {
+            Some(tint) => {
+                let background = if active {
+                    super::worktree_tint::mix(tint, app.surface[2], 0.18)
+                } else {
+                    tint.opacity(0.09)
+                };
+                let color = super::worktree_tint::mix(tint, foreground, 0.6);
+                (background, color, (background, color))
+            }
+            None => {
+                let (background, color) = if active {
+                    (app.surface[2], foreground)
+                } else {
+                    (app.surface[2].opacity(0.45), muted)
+                };
+                let hovered = if active {
+                    foreground
+                } else {
+                    app.text_secondary
+                };
+                (background, color, (app.surface[2], hovered))
+            }
+        };
         let record = self.document.panels.get(panel);
         let title = match record {
             Some(record) if record.kind == PanelKind::Terminal => {
@@ -740,23 +854,31 @@ impl WorkspaceCanvas {
             .relative()
             .flex()
             .items_center()
-            .gap_1()
+            .gap(ui_px(6.0))
             .h(ui_px(if compact { TAB_HEIGHT } else { 24.0 }))
             .min_w_0()
-            .max_w(ui_px(if compact { TAB_MAX_WIDTH } else { 200.0 }))
+            .max_w(ui_px(if compact {
+                TAB_MAX_WIDTH
+            } else {
+                WINDOW_TAB_MAX_WIDTH
+            }))
             .pl(ui_px(if compact { 8.0 } else { 10.0 }))
-            .pr_1()
-            .rounded(px(NODE_RADIUS - 3.0))
+            .pr(ui_px(match (closable, compact) {
+                (true, _) => 4.0,
+                (false, true) => 8.0,
+                (false, false) => 10.0,
+            }))
+            .rounded(px(if compact {
+                NODE_TAB_RADIUS
+            } else {
+                NODE_RADIUS - 3.0
+            }))
             // Legacy DockTabBar: 11px titles in a node's compact bar, 12px
             // in the window dock.
             .text_size(ui_px(if compact { 11.0 } else { 12.0 }))
-            .bg(if active {
-                active_bg
-            } else {
-                inactive_bg.opacity(0.45)
-            })
-            .text_color(if active { active_fg } else { inactive_fg })
-            .hover(|tab| tab.bg(active_bg))
+            .bg(background)
+            .text_color(color)
+            .hover(move |tab| tab.bg(hover.0).text_color(hover.1))
             .cursor(CursorStyle::OpenHand)
             .when(self.dragged_panel() == Some(panel), |tab| tab.opacity(0.0))
             .child(
@@ -813,6 +935,12 @@ impl WorkspaceCanvas {
                 )
             })
             .children(self.agent_tab_mark(panel))
+            .children(record.map(|record| {
+                design::icon(design::panel_glyph(record.kind))
+                    .size(ui_px(if compact { 11.0 } else { 13.0 }))
+                    .flex_none()
+                    .text_color(icon_color)
+            }))
             .child(agent_title(
                 div().flex().flex_1().min_w_0().child(
                     match (self.render_tab_rename(panel, cx), owner.node()) {
@@ -842,7 +970,19 @@ impl WorkspaceCanvas {
                 self.agent_title_state(panel),
                 cx,
             ))
-            .children(self.worktree_tab_switch(panel, cx))
+            // Legacy keeps a slot for tab accessories, which adds one gap.
+            .child(match self.worktree_tab_switch(panel, compact, cx) {
+                // Legacy dims it on a tab that is not shown.
+                Some(switch) => div()
+                    .when(!active, |accessory| {
+                        accessory
+                            .opacity(0.6)
+                            .group_hover("dock-tab", |accessory| accessory.opacity(1.0))
+                    })
+                    .child(switch)
+                    .into_any_element(),
+                None => div().into_any_element(),
+            })
             .when(closable, |tab| {
                 tab.child(
                     div()
@@ -855,13 +995,18 @@ impl WorkspaceCanvas {
                             "Close panel".into()
                         })
                         .flex_none()
-                        .px_1()
+                        .p(ui_px(2.0))
                         .rounded_md()
-                        .text_color(inactive_fg)
+                        .text_color(muted)
                         .opacity(if active { 0.7 } else { 0.0 })
                         .group_hover("dock-tab", |close| close.opacity(1.0))
-                        .hover(|close| close.text_color(danger))
-                        .child("×")
+                        .hover(move |close| close.bg(app.hover).text_color(danger))
+                        .child(design::icon(Glyph::Close).size(ui_px(if compact {
+                            12.0
+                        } else {
+                            11.0
+                        })))
+                        .when(quiet, |close| close.invisible())
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(move |view, _, window, cx| {
                             cx.stop_propagation();
@@ -1128,30 +1273,56 @@ fn split_ratios<'a>(dock: &'a Dock, split: &DockId) -> Option<&'a Vec<f64>> {
     }
 }
 
+/// Out of sight and out of reach, keeping its place.
+fn hidden_when(hidden: bool, element: AnyElement) -> AnyElement {
+    if hidden {
+        div()
+            .flex_none()
+            .invisible()
+            .child(element)
+            .into_any_element()
+    } else {
+        element
+    }
+}
+
+/// Legacy GrabButton: a 22 point glyph button in a node's tab bar.
 fn control_button(
     id: String,
     label: &'static str,
     tip: Tip,
-    glyph: &'static str,
+    glyph: Glyph,
     color: gpui_kit::Hsla,
+    cx: &App,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let theme = &cx.cate().app;
+    let (hover, primary) = (theme.hover, theme.text_primary);
+    // A muted glyph turns primary under the pointer; an accented one stays.
+    let brightens = color == theme.text_muted;
+    let group = SharedString::from(id.clone());
     div()
         .id(id)
+        .group(group.clone())
         .role(Role::Button)
         .aria_label(label)
         .flex_none()
         .flex()
         .items_center()
         .justify_center()
-        .size(ui_px(20.0))
-        .rounded_md()
-        .text_xs()
-        .text_color(color)
+        .size(ui_px(22.0))
+        .rounded(ui_px(6.5))
         .cursor_pointer()
-        .hover(|button| button.opacity(0.7))
+        .hover(move |button| button.bg(hover))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .tip(tip)
-        .child(glyph)
+        .child(
+            div()
+                .text_color(color)
+                .when(brightens, |mark| {
+                    mark.group_hover(group, move |mark| mark.text_color(primary))
+                })
+                .child(design::icon(glyph).size(ui_px(12.0))),
+        )
 }
 
 pub(super) fn placeholder(label: &str, color: gpui_kit::Hsla) -> AnyElement {
@@ -1182,7 +1353,7 @@ mod tests {
     #[test]
     fn content_starts_where_the_scaled_tab_bars_end() {
         for scale in [0.8, 1.0, 1.5] {
-            let rem = px(crate::native_ui::design::metrics::TEXT_MD * scale);
+            let rem = px(crate::native_ui::design::metrics::REM * scale);
             let bars = BarHeights::at(scale);
             for (drawn, counted) in [
                 (NODE_TAB_BAR, bars.node_tabs),

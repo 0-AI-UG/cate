@@ -1,9 +1,10 @@
 use super::{
     bind_button_action,
     browser_tabs::web_url,
-    design::{At, Menu, MenuRow, show_menu},
+    design::{self, ActiveCateTheme, At, Glyph, Menu, MenuRow, show_menu},
     editor_markdown,
     editor_preview_resources::PreviewImages,
+    on_press,
     repository::file_path_label,
 };
 use cate_client::{EditorHistoryDirection, EditorHistoryState, FileAttachment, FileReadId};
@@ -19,7 +20,7 @@ use gpui_kit::{
     base::{Disableable, StyledExt, input::InputContextMenuCapabilities},
     component::{
         ActiveTheme, Sizable,
-        button::{Button, ButtonVariants},
+        button::{Button, ButtonCustomVariant, ButtonVariants},
         input::{
             Copy, Cut, Editor, EditorState, Escape as EscapeInput, Input, InputEditsEvent,
             InputEvent, InputState, Paste, Position, Redo, Rope, RopeExt, SelectAll, TabSize, Undo,
@@ -436,6 +437,8 @@ pub(super) struct EditorPane {
     save_as_path: Option<Entity<InputState>>,
     /// A draft was saved, which asks where to.
     asks_destination: bool,
+    /// A host draws this editor's header controls.
+    hosted: bool,
     /// The field of a finished Save As, which may still have the keyboard.
     closed_save_as: Option<Entity<InputState>>,
     go_to_line: Option<Entity<InputState>>,
@@ -474,6 +477,7 @@ impl EditorPane {
             replaces_file: false,
             save_as_path: None,
             asks_destination: false,
+            hosted: false,
             closed_save_as: None,
             go_to_line: None,
             missing_dismissed: false,
@@ -539,6 +543,134 @@ impl EditorPane {
 
     fn unsaved(&self) -> bool {
         self.snapshot.dirty || self.revision > self.snapshot.edited_through || self.too_large()
+    }
+
+    /// The host draws the header row and takes these controls into it.
+    pub(super) fn set_hosted(&mut self, cx: &mut Context<Self>) {
+        if !self.hosted {
+            self.hosted = true;
+            cx.notify();
+        }
+    }
+
+    /// The unsaved mark and the actions of a hosted editor's header.
+    pub(super) fn hosted_header(pane: &Entity<Self>, cx: &App) -> (AnyElement, Vec<AnyElement>) {
+        pane.read(cx).header(pane.clone(), cx)
+    }
+
+    fn supports_preview(&self) -> bool {
+        !self.is_draft()
+            && self
+                .snapshot
+                .title
+                .rsplit_once('.')
+                .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("md"))
+    }
+
+    fn header(&self, pane: Entity<Self>, cx: &App) -> (AnyElement, Vec<AnyElement>) {
+        let theme = cx.theme();
+        let (foreground, danger) = (theme.foreground, theme.danger);
+        let unsaved = self.unsaved();
+        // Like legacy tabs, a dot marks unsaved edits; Save, Undo and Redo
+        // are shortcuts. Its accessible value names the shortcuts in effect.
+        let shortcuts = [
+            ("Save", self.can_save()),
+            (
+                "Undo",
+                self.history_source(EditorHistoryDirection::Undo).is_some(),
+            ),
+            (
+                "Redo",
+                self.history_source(EditorHistoryDirection::Redo).is_some(),
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(name, available)| available.then_some(name))
+        .collect::<Vec<_>>();
+        let shortcuts = if shortcuts.is_empty() {
+            "None".to_owned()
+        } else {
+            shortcuts.join(", ")
+        };
+        let dirty_dot = div()
+            .id("editor-dirty")
+            .role(gpui_kit::Role::Label)
+            .aria_label("Editor shortcuts")
+            .aria_value(shortcuts)
+            .flex_none()
+            .size(px(8.0))
+            .rounded_full()
+            .when(unsaved, |dot| dot.bg(foreground));
+        let save_reconciliation = self
+            .snapshot
+            .save_reconciliation
+            .clone()
+            .filter(|_| self.snapshot.save_needs_reconcile);
+        let supports_preview = self.supports_preview();
+        let action = |button: Button, run: fn(&mut Self, &mut Window, &mut Context<Self>)| {
+            let pane = pane.clone();
+            on_press(button, move |window, cx| {
+                pane.update(cx, |view, cx| run(view, window, cx));
+            })
+        };
+        let mut actions = Vec::new();
+        if let Some(observed) = save_reconciliation {
+            let pane = pane.clone();
+            actions.push(
+                on_press(
+                    Button::new("editor-save-retry")
+                        .ghost()
+                        .small()
+                        .label("Save failed · Retry")
+                        .text_color(danger)
+                        .disabled(self.snapshot.busy),
+                    move |_, cx| {
+                        let view = pane.read(cx);
+                        if !view.snapshot.busy
+                            && view.snapshot.save_reconciliation.as_ref() == Some(&observed)
+                        {
+                            (view.on_action)(EditorAction::ReconcileSave(observed.clone()));
+                        }
+                    },
+                )
+                .into_any_element(),
+            );
+        }
+        if self.is_draft() {
+            actions.push(
+                action(
+                    Button::new("editor-save-as")
+                        .ghost()
+                        .small()
+                        .label("Save As\u{2026}"),
+                    |view, window, cx| view.open_save_as(window, cx),
+                )
+                .into_any_element(),
+            );
+        }
+        if self.snapshot.web_page {
+            actions.push(
+                action(
+                    bar_pill("editor-open-in-browser", "Open in browser", false, cx),
+                    Self::open_in_browser,
+                )
+                .into_any_element(),
+            );
+        }
+        if supports_preview {
+            let preview = self.snapshot.preview_visible;
+            let label = if preview { "Source" } else { "Preview" };
+            let button = bar_pill("editor-preview", label, preview, cx);
+            actions.push(if self.snapshot.text.is_some() {
+                action(button, |view, _, _| {
+                    (view.on_action)(EditorAction::SetPreview(!view.snapshot.preview_visible));
+                })
+                .into_any_element()
+            } else {
+                button.disabled(true).into_any_element()
+            });
+        }
+        (dirty_dot.into_any_element(), actions)
     }
 
     fn can_save(&self) -> bool {
@@ -859,7 +991,7 @@ impl EditorPane {
                     .gap_3()
                     .p_4()
                     .rounded(px(8.0))
-                    .border_1()
+                    .border(crate::native_ui::design::HAIRLINE)
                     .border_color(border)
                     .bg(background)
                     .shadow_lg()
@@ -1221,50 +1353,9 @@ impl Render for EditorPane {
             self.asks_destination = false;
         }
         let body = self.body(window, cx);
+        let own_bar = (!self.hosted).then(|| self.header(cx.entity(), cx));
         let theme = cx.theme();
-        let (border, background, foreground, muted, danger) = (
-            theme.border,
-            theme.background,
-            theme.foreground,
-            theme.muted_foreground,
-            theme.danger,
-        );
-        let unsaved = self.unsaved();
-        // Like legacy tabs, a dot marks unsaved edits; Save, Undo and Redo
-        // are shortcuts. Its accessible value names the shortcuts in effect.
-        let shortcuts = [
-            ("Save", self.can_save()),
-            (
-                "Undo",
-                self.history_source(EditorHistoryDirection::Undo).is_some(),
-            ),
-            (
-                "Redo",
-                self.history_source(EditorHistoryDirection::Redo).is_some(),
-            ),
-        ]
-        .into_iter()
-        .filter_map(|(name, available)| available.then_some(name))
-        .collect::<Vec<_>>();
-        let shortcuts = if shortcuts.is_empty() {
-            "None".to_owned()
-        } else {
-            shortcuts.join(", ")
-        };
-        let dirty_dot = div()
-            .id("editor-dirty")
-            .role(gpui_kit::Role::Label)
-            .aria_label("Editor shortcuts")
-            .aria_value(shortcuts)
-            .flex_none()
-            .size(px(8.0))
-            .rounded_full()
-            .when(unsaved, |dot| dot.bg(foreground));
-        let save_reconciliation = self
-            .snapshot
-            .save_reconciliation
-            .clone()
-            .filter(|_| self.snapshot.save_needs_reconcile);
+        let (border, background, foreground) = (theme.border, theme.background, theme.foreground);
         let unreadable = match self.snapshot.disk {
             Some(DiskObservation::Unavailable)
                 if self.unsaved() && self.observed_copy_source().is_some() =>
@@ -1280,12 +1371,7 @@ impl Render for EditorPane {
         };
         let missing =
             self.snapshot.disk == Some(DiskObservation::Missing) && !self.missing_dismissed;
-        let supports_preview = !self.is_draft()
-            && self
-                .snapshot
-                .title
-                .rsplit_once('.')
-                .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("md"));
+        let supports_preview = self.supports_preview();
         if supports_preview && self.snapshot.preview_visible {
             self.render_diagrams(cx);
         }
@@ -1331,6 +1417,9 @@ impl Render for EditorPane {
                     },
                 )
             });
+        let chrome = cx.cate().app.surface[1];
+        let warning = cx.cate().app.activity_orange;
+        let secondary = cx.cate().app.text_secondary;
         let banner = |label: &'static str| {
             div()
                 .id("editor-banner")
@@ -1341,15 +1430,22 @@ impl Render for EditorPane {
                 .gap_2()
                 .px_2()
                 .py_1()
-                .border_b_1()
+                .border_b(crate::native_ui::design::HAIRLINE)
                 .border_color(border)
-                .text_sm()
+                .bg(chrome)
+                .text_size(design::ui_px(11.0))
+                .child(
+                    design::icon(Glyph::TriangleAlert)
+                        .size(design::ui_px(12.0))
+                        .flex_none()
+                        .text_color(warning),
+                )
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_color(muted)
+                        .text_color(secondary)
                         .child(label),
                 )
         };
@@ -1384,31 +1480,21 @@ impl Render for EditorPane {
                         "The shared draft changed before your edit was confirmed."
                     })
                     .child(self.conflict_button(
-                        Button::new("editor-reload").ghost().small().label("Reload"),
+                        banner_button("editor-reload", "Reload", false, cx),
                         ConflictChoice::Reload,
                         cx,
                     ))
-                    .child(
-                        self.conflict_button(
-                            Button::new("editor-keep")
-                                .ghost()
-                                .small()
-                                .label("Keep mine"),
-                            ConflictChoice::KeepDraft,
-                            cx,
-                        ),
-                    )
+                    .child(self.conflict_button(
+                        banner_button("editor-keep", "Keep mine", false, cx),
+                        ConflictChoice::KeepDraft,
+                        cx,
+                    ))
                     .when(disk, |row| {
-                        row.child(
-                            self.conflict_button(
-                                Button::new("editor-merge")
-                                    .ghost()
-                                    .small()
-                                    .label("Keep both"),
-                                ConflictChoice::Merge,
-                                cx,
-                            ),
-                        )
+                        row.child(self.conflict_button(
+                            banner_button("editor-merge", "Keep both", true, cx),
+                            ConflictChoice::Merge,
+                            cx,
+                        ))
                     }),
                 )
             })
@@ -1416,10 +1502,7 @@ impl Render for EditorPane {
                 pane.child(
                     banner("Deleted on disk. Save to restore, or lose it on close.")
                         .child(bind_button_action(
-                            Button::new("editor-dismiss-missing")
-                                .ghost()
-                                .small()
-                                .label("Dismiss"),
+                            banner_button("editor-dismiss-missing", "Dismiss", false, cx),
                             cx,
                             |view, _, cx| {
                                 view.missing_dismissed = true;
@@ -1427,97 +1510,56 @@ impl Render for EditorPane {
                             },
                         ))
                         .child(bind_button_action(
-                            Button::new("editor-recreate")
-                                .ghost()
-                                .small()
-                                .label("Save to restore")
+                            banner_button("editor-recreate", "Save to restore", true, cx)
                                 .disabled(!self.can_restore()),
                             cx,
                             |view, _, _| view.restore(),
                         )),
                 )
             })
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap_2()
-                    .px_2()
-                    .py_1()
-                    .border_b_1()
-                    .border_color(border)
-                    .child(div().flex_1())
-                    .child(dirty_dot)
-                    .when_some(save_reconciliation, |bar, observed| {
-                        bar.child(bind_button_action(
-                            Button::new("editor-save-retry")
-                                .ghost()
-                                .small()
-                                .label("Save failed · Retry")
-                                .text_color(danger)
-                                .disabled(self.snapshot.busy),
-                            cx,
-                            move |view, _, _| {
-                                if !view.snapshot.busy
-                                    && view.snapshot.save_reconciliation.as_ref() == Some(&observed)
-                                {
-                                    (view.on_action)(EditorAction::ReconcileSave(observed.clone()));
-                                }
-                            },
-                        ))
-                    })
-                    .when(self.is_draft(), |bar| {
-                        bar.child(bind_button_action(
-                            Button::new("editor-save-as")
-                                .ghost()
-                                .small()
-                                .label("Save As\u{2026}"),
-                            cx,
-                            |view, window, cx| view.open_save_as(window, cx),
-                        ))
-                    })
-                    .when(self.snapshot.web_page, |bar| {
-                        bar.child(bind_button_action(
-                            Button::new("editor-open-in-browser")
-                                .ghost()
-                                .small()
-                                .label("Open in browser"),
-                            cx,
-                            Self::open_in_browser,
-                        ))
-                    })
-                    .when(supports_preview, |bar| {
-                        let button = Button::new("editor-preview").ghost().small().label(
-                            if self.snapshot.preview_visible {
-                                "Source"
-                            } else {
-                                "Preview"
-                            },
-                        );
-                        if self.snapshot.text.is_some() {
-                            bar.child(bind_button_action(button, cx, |view, _, _| {
-                                (view.on_action)(EditorAction::SetPreview(
-                                    !view.snapshot.preview_visible,
-                                ));
-                            }))
-                        } else {
-                            bar.child(button.disabled(true))
-                        }
-                    }),
-            )
+            .when_some(own_bar, |pane, (dot, actions)| {
+                pane.child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap_2()
+                        .px_2()
+                        .py_1()
+                        .border_b(crate::native_ui::design::HAIRLINE)
+                        .border_color(border)
+                        .child(div().flex_1())
+                        .child(dot)
+                        .children(actions),
+                )
+            })
             .when_some(unreadable, |pane, message| pane.child(banner(message)))
             .when_some(self.snapshot.error.clone(), |pane, error| {
+                // With nothing to show, the failure takes the pane.
+                let empty = self.snapshot.text.is_none();
                 pane.child(
                     div()
                         .id("editor-status")
                         .role(gpui_kit::Role::Label)
                         .aria_label("Editor status")
                         .aria_value(error.clone())
-                        .flex_none()
                         .px_4()
                         .py_2()
                         .text_sm()
+                        .map(|status| {
+                            if empty {
+                                status
+                                    .flex_1()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_center()
+                                    .px_6()
+                                    .text_color(secondary)
+                            } else {
+                                status.flex_none()
+                            }
+                        })
                         .child(error),
                 )
             })
@@ -1527,7 +1569,7 @@ impl Render for EditorPane {
                         .flex_none()
                         .px_4()
                         .py_2()
-                        .border_b_1()
+                        .border_b(crate::native_ui::design::HAIRLINE)
                         .border_color(border)
                         .capture_action(cx.listener(|view, _: &EscapeInput, window, cx| {
                             view.close_go_to_line(window, cx);
@@ -1581,6 +1623,57 @@ fn save_as_destination(value: &str) -> Option<FilePath> {
             .split('/')
             .all(|part| !matches!(part, "" | "." | "..")))
     .then_some(path)
+}
+
+/// Legacy `EditorView`'s small pill in the file's bar.
+fn bar_pill(id: &'static str, label: &'static str, active: bool, cx: &App) -> Button {
+    let theme = &cx.cate().app;
+    let (fill, text, over) = if active {
+        (
+            theme.agent.opacity(0.15),
+            theme.agent,
+            theme.agent.opacity(0.25),
+        )
+    } else {
+        (theme.surface[3], theme.text_secondary, theme.surface[4])
+    };
+    Button::new(id)
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .color(fill)
+                .foreground(text)
+                .hover(over)
+                .active(over),
+        )
+        .h(design::ui_px(22.0))
+        .px_2()
+        .rounded(gpui_kit::px(6.5))
+        .text_size(design::ui_px(12.0))
+        .font_weight(gpui_kit::FontWeight::MEDIUM)
+        .label(label)
+}
+
+/// Legacy `BannerButton`.
+fn banner_button(id: &'static str, label: &'static str, emphasis: bool, cx: &App) -> Button {
+    let theme = &cx.cate().app;
+    let (text, over) = if emphasis {
+        (theme.activity_orange, theme.activity_orange.opacity(0.15))
+    } else {
+        (theme.text_secondary, theme.surface[3])
+    };
+    Button::new(id)
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .foreground(text)
+                .hover(over)
+                .active(over),
+        )
+        .h(design::ui_px(20.0))
+        .px_2()
+        .rounded(gpui_kit::px(4.0))
+        .text_size(design::ui_px(11.0))
+        .font_weight(gpui_kit::FontWeight::MEDIUM)
+        .label(label)
 }
 
 #[cfg(test)]

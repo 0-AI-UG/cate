@@ -593,7 +593,7 @@ impl WorkspacesView {
             .when(step.hero, |card| card.px_6().pt_6().pb_5())
             .when(!step.hero, |card| card.p_5())
             .rounded(ui_px(design::metrics::RADIUS_DIALOG))
-            .border_1()
+            .border(crate::native_ui::design::HAIRLINE)
             .border_color(design::dialog_border())
             .bg(theme.surface[1])
             .shadow_lg()

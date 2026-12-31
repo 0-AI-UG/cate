@@ -27,6 +27,9 @@ pub(crate) struct CommandOptions {
     /// The highlighted row's background and inset ring, in place of the
     /// theme's accent.
     pub(crate) selected_colors: Option<(Hsla, Hsla)>,
+    /// The fill, border and hovered or focused border of a framed search
+    /// field, with the denser rows that go with it.
+    pub(crate) framed_search: Option<(Hsla, Hsla, Hsla)>,
 }
 
 impl Default for CommandOptions {
@@ -41,6 +44,7 @@ impl Default for CommandOptions {
             header: None,
             footer: None,
             selected_colors: None,
+            framed_search: None,
         }
     }
 }
@@ -233,6 +237,14 @@ impl Command {
     /// instead of the theme's accent; its text keeps its normal color.
     pub fn selected_colors(mut self, background: Hsla, ring: Hsla) -> Self {
         self.options.selected_colors = Some((background, ring));
+        self
+    }
+
+    /// Draw the search field as a box of its own, filled with `fill` and
+    /// outlined with `border` (`strong` while hovered or focused), over rows
+    /// of 13 point text.
+    pub fn framed_search(mut self, fill: Hsla, border: Hsla, strong: Hsla) -> Self {
+        self.options.framed_search = Some((fill, border, strong));
         self
     }
 

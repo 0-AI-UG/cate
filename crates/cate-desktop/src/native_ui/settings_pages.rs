@@ -12,12 +12,13 @@ use super::{
 use crate::native_ui::design::ui_px;
 use cate_desktop::{AppearancePreferences, CanvasGridStyle};
 use gpui_kit::{
-    AnyElement, AsKeystroke, Context, Div, Hsla, IntoElement, Keymap, Menu, MenuItem,
-    ParentElement, PathPromptOptions, Role, SharedString, Styled, Window,
+    AnyElement, AsKeystroke, Context, Div, Entity, Hsla, IntoElement, Keymap, Menu, MenuItem,
+    ParentElement, PathPromptOptions, Role, SharedString, Styled, Subscription, Window,
     component::{
         ActiveTheme, Disableable, Selectable, Sizable,
         button::{Button, ButtonVariants},
         kbd::Kbd,
+        slider::{SliderEvent, SliderState},
         switch::Switch,
     },
     div,
@@ -27,13 +28,26 @@ use gpui_kit::{
 /// What a theme card keeps beside its swatches.
 const CARD_PAD: f32 = 8.0;
 
+/// The guide "Create your own theme" opens.
+const THEME_GUIDE_URL: &str =
+    "https://github.com/0-AI-UG/cate/blob/main/skills/cate-theme/SKILL.md";
+
+/// Theme cards in a row (legacy `grid-cols-2 md:grid-cols-3 xl:grid-cols-4`).
+fn theme_columns(window_width: f32) -> u16 {
+    match window_width {
+        width if width >= 1280.0 => 4,
+        width if width >= 768.0 => 3,
+        _ => 2,
+    }
+}
+
 /// Two overlapping swatches standing for a theme (legacy `OrbPair`).
 fn orbs(first: Hsla, second: Hsla, border: Hsla) -> Div {
     let orb = |color: Hsla| {
         div()
             .size(ui_px(16.0))
             .rounded_full()
-            .border_1()
+            .border(crate::native_ui::design::HAIRLINE)
             .border_color(border)
             .bg(color)
     };
@@ -43,6 +57,53 @@ fn orbs(first: Hsla, second: Hsla, border: Hsla) -> Div {
         .items_center()
         .child(orb(first))
         .child(orb(second).ml(ui_px(-6.0)))
+}
+
+/// "Create your own theme": opens the theme guide.
+fn theme_guide_card(cx: &Context<WorkspacesView>) -> impl IntoElement + use<> {
+    let app = cx.cate().app.clone();
+    Button::new("appearance-theme-guide")
+        .ghost()
+        .w_full()
+        .h_auto()
+        .mb_3()
+        .px_3()
+        .py_2()
+        .rounded(gpui_kit::px(8.0))
+        .border(crate::native_ui::design::HAIRLINE)
+        .border_color(app.border_subtle)
+        .bg(app.surface[2])
+        .accessibility_label("Create your own theme")
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .gap(ui_px(10.0))
+                .child(
+                    div()
+                        .size(ui_px(28.0))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(ui_px(6.0))
+                        .bg(app.accent.opacity(0.15))
+                        .child(
+                            design::icon(design::Glyph::Sparkles)
+                                .small()
+                                .text_color(app.accent),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_size(ui_px(design::metrics::TEXT_XS))
+                        .font_weight(gpui_kit::FontWeight::MEDIUM)
+                        .text_color(app.text_primary)
+                        .child("Create your own theme"),
+                ),
+        )
+        .on_click(|_, _, cx| cx.open_url(THEME_GUIDE_URL))
 }
 
 /// Whether the settings search `query` (lowercase) shows the row `title` of
@@ -78,19 +139,20 @@ impl WorkspacesView {
         theme: Option<(&str, bool)>,
         cx: &Context<Self>,
     ) -> AnyElement {
+        let app = cx.cate().app.clone();
         let card = bind_button_action(
             Button::new(id.clone())
-                // Every card has the border's room, so all names line up.
-                .map(|card| match active {
-                    true => card.outline(),
-                    false => card
-                        .ghost()
-                        .border_1()
-                        .border_color(gpui_kit::transparent_black()),
-                })
-                .small()
-                .px(ui_px(CARD_PAD))
+                .ghost()
                 .w_full()
+                .h(ui_px(36.0))
+                .px(ui_px(CARD_PAD))
+                .rounded(gpui_kit::px(8.0))
+                .border(crate::native_ui::design::HAIRLINE)
+                .border_color(match active {
+                    true => app.accent,
+                    false => app.border_subtle,
+                })
+                .when(active, |card| card.bg(app.accent.opacity(0.1)))
                 .selected(active)
                 .accessibility_label(format!("Theme {name}"))
                 .child(
@@ -99,8 +161,15 @@ impl WorkspacesView {
                         .flex()
                         .items_center()
                         .gap_2()
+                        .text_size(ui_px(design::metrics::TEXT_XS))
+                        .text_color(app.text_primary)
                         .child(swatches)
-                        .child(div().min_w_0().truncate().child(name)),
+                        .child(div().flex_1().min_w_0().truncate().child(name))
+                        .children(active.then(|| {
+                            design::icon(design::Glyph::Check)
+                                .xsmall()
+                                .text_color(app.accent)
+                        })),
                 ),
             cx,
             move |view, window, cx| {
@@ -224,7 +293,7 @@ impl WorkspacesView {
         let entity = cx.entity().downgrade();
         design::select(
             "appearance-ui-scale",
-            "Interface size",
+            "UI scale",
             percent(current),
             current,
             CHOICES.map(|scale| (scale, percent(scale).into())).into(),
@@ -309,7 +378,12 @@ impl WorkspacesView {
     }
 
     /// The Appearance page: the theme catalog and the System mapping.
-    pub(super) fn appearance_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn appearance_page(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let [grid_opacity, wallpaper_opacity] = self.opacity_rows(window, cx);
         let theme = cx.cate().app.clone();
         let choice = design::selected(cx);
         let system = choice.active == design::SYSTEM;
@@ -350,12 +424,6 @@ impl WorkspacesView {
         div()
             .flex()
             .flex_col()
-            .child(design::setting_row(
-                "Interface size",
-                Some("Zooms Cate's text and controls on this device.".into()),
-                Self::ui_scale_select(choice.ui_scale, cx),
-                cx,
-            ))
             .child(
                 div()
                     .py_2()
@@ -364,12 +432,22 @@ impl WorkspacesView {
                     .justify_between()
                     .text_size(ui_px(design::metrics::TEXT_MD))
                     .text_color(theme.text_primary)
+                    .font_weight(gpui_kit::FontWeight::MEDIUM)
                     .child("Theme")
                     .child(bind_button_action(
                         Button::new("appearance-import-theme")
                             .outline()
                             .small()
-                            .label("Import…")
+                            .border(crate::native_ui::design::HAIRLINE)
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .text_size(ui_px(design::metrics::TEXT_XS))
+                                    .child(design::icon(design::Glyph::ArrowUpFromLine).xsmall())
+                                    .child("Import…"),
+                            )
                             .accessibility_label("Import a theme from a JSON file"),
                         cx,
                         |view, window, cx| view.import_theme(window, cx),
@@ -379,10 +457,8 @@ impl WorkspacesView {
                 div()
                     .id("theme-catalog")
                     .grid()
-                    .grid_cols(3)
+                    .grid_cols(theme_columns(self.window_width))
                     .gap_1p5()
-                    // The swatches start where the headings do.
-                    .mx(ui_px(-CARD_PAD - 1.0))
                     .pb_3()
                     .children(cards),
             )
@@ -408,14 +484,78 @@ impl WorkspacesView {
                     cx,
                 ))
             })
+            .child(theme_guide_card(cx))
+            .child(design::setting_row(
+                "UI scale",
+                Some("Zooms Cate's interface; doesn't affect browser-panel pages".into()),
+                Self::ui_scale_select(choice.ui_scale, cx),
+                cx,
+            ))
             .child(self.wallpaper_setting(cx))
+            .child(wallpaper_opacity)
             .child(design::setting_row(
                 "Canvas grid",
                 None,
                 Self::canvas_grid_select(self.snapshot.canvas_grid_style, cx),
                 cx,
             ))
+            .child(grid_opacity)
             .into_any_element()
+    }
+
+    /// The grid's and the wallpaper's opacity, each as a slider row.
+    fn opacity_rows(&mut self, window: &mut Window, cx: &mut Context<Self>) -> [Div; 2] {
+        let opacity = self.snapshot.canvas_opacity;
+        let values = [opacity.grid, opacity.wallpaper];
+        let sliders = self.opacity_sliders.get_or_insert_with(|| {
+            let states = values.map(|value| {
+                cx.new(|_| {
+                    SliderState::new()
+                        .min(0.0)
+                        .max(100.0)
+                        .step(5.0)
+                        .default_value(f32::from(value))
+                })
+            });
+            let changes = [0, 1].map(|which| {
+                cx.subscribe(&states[which], move |view: &mut Self, _, event, cx| {
+                    let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
+                    let percent = value.end().round() as u8;
+                    let mut opacity = view.snapshot.canvas_opacity;
+                    if which == 0 {
+                        opacity.grid = percent;
+                    } else {
+                        opacity.wallpaper = percent;
+                    }
+                    if opacity != view.snapshot.canvas_opacity {
+                        view.request(Request::SetCanvasOpacity(opacity), cx);
+                    }
+                })
+            });
+            OpacitySliders {
+                states,
+                shown: values,
+                _changes: changes,
+            }
+        });
+        // Changed elsewhere, as by another window: the thumbs follow.
+        if sliders.shown != values {
+            sliders.shown = values;
+            for (state, value) in sliders.states.iter().zip(values) {
+                state.update(cx, |state, cx| {
+                    state.set_value(f32::from(value), window, cx)
+                });
+            }
+        }
+        let states = sliders.states.clone();
+        [("Grid opacity", 0), ("Wallpaper opacity", 1)].map(|(name, which)| {
+            design::setting_row(
+                name,
+                None,
+                design::slider(&states[which], name, format!("{}%", values[which]), cx),
+                cx,
+            )
+        })
     }
 
     /// The General page: notifications as one choice, and Warn before quit.
@@ -559,6 +699,13 @@ impl WorkspacesView {
     }
 }
 
+/// The sliders of Settings › Appearance, with what they last showed.
+pub(super) struct OpacitySliders {
+    states: [Entity<SliderState>; 2],
+    shown: [u8; 2],
+    _changes: [Subscription; 2],
+}
+
 /// When an agent's news is shown outside the window.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum NotificationChoice {
@@ -658,7 +805,7 @@ impl WorkspacesView {
                 .flex()
                 .flex_col()
                 .py_2()
-                .border_b_1()
+                .border_b(crate::native_ui::design::HAIRLINE)
                 .border_color(theme.border_subtle)
                 .child(line)
         };
@@ -923,3 +1070,15 @@ mod tests {
 #[cfg(test)]
 #[path = "settings_pages/phase2_shortcut_registry.rs"]
 mod phase2_shortcut_registry;
+
+#[cfg(test)]
+mod theme_grid_tests {
+    use super::theme_columns;
+
+    #[test]
+    fn theme_cards_fill_more_columns_in_a_wider_window() {
+        assert_eq!(theme_columns(700.0), 2);
+        assert_eq!(theme_columns(1000.0), 3);
+        assert_eq!(theme_columns(1440.0), 4);
+    }
+}

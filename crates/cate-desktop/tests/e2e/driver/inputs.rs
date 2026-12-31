@@ -122,7 +122,11 @@ fn macos_is_told_what_is_a_dialog_what_is_selected_and_what_a_tooltip_adds() {
 
     super::open_worktrees_menu(&mut app);
     app.create_worktree("topic");
-    app.click("AXGroup", "topic");
+    app.standing_still("AXGroup", "topic");
+    // On the name: the middle of a row has the buttons it shows under the
+    // pointer.
+    let topic = app.wait_element("AXGroup", "topic");
+    app.press_at(MouseButton::Left, (topic.x + 24.0, topic.center().1));
     for (row, selected) in [("main", false), ("topic", true)] {
         app.wait_for(row, |app| {
             app.find("AXGroup", row)

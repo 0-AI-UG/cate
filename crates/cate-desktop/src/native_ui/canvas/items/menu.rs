@@ -194,6 +194,7 @@ impl WorkspaceCanvas {
             name,
             color.unwrap_or(cx.cate().app.text_muted),
             move |view, cx| view.area_worktree_rows(&area, key.as_ref(), cx),
+            false,
             cx,
         ))
     }

@@ -703,6 +703,22 @@ impl DesktopWorkspaces {
         .map_err(io::Error::other)?
     }
 
+    pub async fn canvas_opacity(&self) -> io::Result<super::CanvasOpacity> {
+        let directory = self.data.device.clone();
+        tokio::task::spawn_blocking(move || super::canvas_preferences::opacity(&directory))
+            .await
+            .map_err(io::Error::other)?
+    }
+
+    pub async fn set_canvas_opacity(&self, opacity: super::CanvasOpacity) -> io::Result<()> {
+        let directory = self.data.device.clone();
+        tokio::task::spawn_blocking(move || {
+            super::canvas_preferences::set_opacity(&directory, opacity)
+        })
+        .await
+        .map_err(io::Error::other)?
+    }
+
     /// The picture behind the canvases (Settings › Appearance).
     pub async fn canvas_wallpaper(&self) -> io::Result<Option<super::CanvasWallpaper>> {
         let directory = self.data.device.clone();

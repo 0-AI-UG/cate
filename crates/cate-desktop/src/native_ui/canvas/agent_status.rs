@@ -12,7 +12,7 @@ use crate::native_ui::{
 };
 use cate_desktop::AgentNotificationSnapshot;
 use cate_model::{
-    AgentProvider, AgentStatus, EDITOR_DEFINITION, PanelId, RelationId,
+    AgentProvider, AgentStatus, EDITOR_DEFINITION, PanelId, Placement, RelationId,
     relations::{FlowContent, FlowSource, RelationContextMode, context_sources, panel_reference},
 };
 use cate_protocol::{agent_rpc::ActivityEntry, terminal_screen::Cursor};
@@ -83,7 +83,7 @@ impl Chip {
         let title = panel.title.clone();
         Self {
             key: id.as_str().to_owned(),
-            glyph: super::surface_picker::kind_glyph(panel.kind),
+            glyph: crate::native_ui::design::panel_glyph(panel.kind),
             label: format!("Insert reference to {title}"),
             hint: format!("Insert a reference to {title} at the prompt. Right-click for more."),
             text: panel_reference(id, panel, root),
@@ -240,6 +240,10 @@ impl WorkspaceCanvas {
             .map_or(RelationContextMode::Auto, RelationContextMode::of);
         let theme = cx.cate().app.clone();
         let id = panel.as_str().to_owned();
+        // Legacy: tighter and lower inside a canvas node.
+        let compact = self.document.placements().is_ok_and(|placements| {
+            matches!(placements.get(panel), Some(Placement::Canvas { .. }))
+        });
         let mut line = div()
             .id(format!("agent-status-line-{id}"))
             .relative()
@@ -247,13 +251,13 @@ impl WorkspaceCanvas {
             .flex_none()
             .items_center()
             .gap_0p5()
-            .h(ui_px(26.0))
-            .px(ui_px(4.0))
+            .h(ui_px(if compact { 26.0 } else { 36.0 }))
+            .px(ui_px(if compact { 2.0 } else { 6.0 }))
             .overflow_hidden()
-            .border_t_1()
+            .border_t(crate::native_ui::design::HAIRLINE)
             .border_color(theme.border_subtle)
             .bg(theme.surface[1])
-            .text_size(ui_px(11.0))
+            .text_size(ui_px(12.0))
             .text_color(theme.text_secondary)
             .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
                 cx.stop_propagation()

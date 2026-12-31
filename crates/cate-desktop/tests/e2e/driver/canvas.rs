@@ -1,7 +1,7 @@
 //! The canvas's own keys and controls.
 
 use super::{App, DriverRequest, MouseButton, MousePhase};
-use cate_model::PanelKind;
+use cate_model::{DockId, NodeId, Operation, Panel, PanelId, PanelKind, PlacementTarget, Rect};
 use std::time::Duration;
 
 /// The canvas follows a press on it from the next frame on.
@@ -127,7 +127,7 @@ fn zoom_to_fit_enlarges_a_small_panel() {
             app.click("AXButton", "Reset Zoom");
             zoomed_to(&mut app, "100%");
             app.key(key);
-            zoomed_to(&mut app, "110%");
+            zoomed_to(&mut app, "114%");
         }
     }
 }
@@ -590,7 +590,8 @@ fn a_canvas_revealed_behind_another_tab_opens_on_the_panel() {
     let tab = app
         .elements()
         .into_iter()
-        .find(|button| button.label == "New Tab");
+        .filter(|button| button.label == "New Tab")
+        .min_by(|a, b| a.y.total_cmp(&b.y));
     app.press_at(MouseButton::Left, tab.unwrap().center());
     app.wait_gone("AXGroup", "Canvas Files");
     app.click("AXButton", "Reveal Untitled");
@@ -631,4 +632,39 @@ fn the_canvas_is_where_it_was_left_after_a_restart() {
     app.restart_desktop();
     app.key("c");
     zoomed_to(&mut app, "80%");
+}
+
+/// Like Electron: a canvas nobody has looked at shows its own corner at full
+/// size. It does not centre what is on it.
+#[test]
+fn a_canvas_seen_for_the_first_time_shows_its_corner() {
+    let mut app = App::start("canvas-first-look", &[], None);
+    app.key("c");
+    app.wait_element("AXButton", "Reset Zoom");
+    let canvas = app.document().canvases.keys().next().unwrap().clone();
+    app.edit_document(vec![Operation::CreatePanel {
+        id: PanelId::new("first").unwrap(),
+        panel: Panel {
+            kind: PanelKind::Browser,
+            title: "First".into(),
+            fields: Default::default(),
+            canvas: None,
+            worktree: None,
+        },
+        target: PlacementTarget::CanvasNode {
+            canvas,
+            node: NodeId::new("first-node").unwrap(),
+            stack: DockId::new("first-stack").unwrap(),
+            rect: Rect {
+                x: 80.0,
+                y: 60.0,
+                width: 640.0,
+                height: 500.0,
+            },
+        },
+    }]);
+    let left = app.wait_element("AXRadioButton", "Canvas").x;
+    let tab = app.wait_element("AXRadioButton", "First");
+    assert!((70.0..=100.0).contains(&(tab.x - left)), "{}", tab.x - left);
+    assert!((58.0..=72.0).contains(&tab.y), "{}", tab.y);
 }

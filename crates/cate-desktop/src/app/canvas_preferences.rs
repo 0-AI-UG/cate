@@ -16,6 +16,23 @@ pub enum CanvasGridStyle {
     None,
 }
 
+/// How strongly this device draws the grid and the wallpaper, in percent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CanvasOpacity {
+    pub grid: u8,
+    pub wallpaper: u8,
+}
+
+impl Default for CanvasOpacity {
+    fn default() -> Self {
+        Self {
+            grid: 100,
+            wallpaper: 100,
+        }
+    }
+}
+
 const BUILTIN_PREFIX: &str = "builtin:";
 
 /// The picture behind this device's canvases.
@@ -36,6 +53,7 @@ struct CanvasPreferences {
     /// `builtin:<id>`, or the name of the managed copy of an own image.
     #[serde(skip_serializing_if = "Option::is_none")]
     wallpaper: Option<String>,
+    opacity: CanvasOpacity,
 }
 
 fn store(directory: &Path) -> io::Result<JsonStore<CanvasPreferences>> {
@@ -59,6 +77,18 @@ pub(super) fn grid_style(directory: &Path) -> io::Result<CanvasGridStyle> {
 
 pub(super) fn set_grid_style(directory: &Path, style: CanvasGridStyle) -> io::Result<()> {
     edit(directory, |preferences| preferences.grid_style = style)
+}
+
+pub(super) fn opacity(directory: &Path) -> io::Result<CanvasOpacity> {
+    let stored = load(directory)?.opacity;
+    Ok(CanvasOpacity {
+        grid: stored.grid.min(100),
+        wallpaper: stored.wallpaper.min(100),
+    })
+}
+
+pub(super) fn set_opacity(directory: &Path, opacity: CanvasOpacity) -> io::Result<()> {
+    edit(directory, |preferences| preferences.opacity = opacity)
 }
 
 pub(super) fn wallpaper(directory: &Path) -> io::Result<Option<CanvasWallpaper>> {
@@ -153,6 +183,21 @@ mod tests {
         assert!(snapping(root).is_err());
         assert!(toggle_snapping(root).is_err());
         assert_eq!(fs::read(path).unwrap(), corrupt);
+    }
+
+    #[test]
+    fn canvas_opacity_is_full_until_set_and_kept_beside_the_other_choices() {
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let root = fixture.root();
+        assert_eq!(opacity(root).unwrap(), CanvasOpacity::default());
+        set_grid_style(root, CanvasGridStyle::Dots).unwrap();
+        let faint = CanvasOpacity {
+            grid: 40,
+            wallpaper: 65,
+        };
+        set_opacity(root, faint).unwrap();
+        assert_eq!(opacity(root).unwrap(), faint);
+        assert_eq!(grid_style(root).unwrap(), CanvasGridStyle::Dots);
     }
 
     #[test]

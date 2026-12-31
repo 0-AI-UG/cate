@@ -190,7 +190,7 @@ impl WorkspaceCanvas {
         let tip = Tip::new(label.clone()).suppressed(open);
         let button = Button::new("canvas-recent-screenshot")
             .ghost()
-            .map(tool_size)
+            .map(|button| tool_size(button, cx))
             .p_0()
             .selected(open)
             .accessibility_label(label)
@@ -210,7 +210,7 @@ impl WorkspaceCanvas {
                 .flex()
                 .justify_center()
                 .rounded_full()
-                .border_1()
+                .border(crate::native_ui::design::HAIRLINE)
                 .border_color(theme.border_subtle)
                 .px(ui_px(2.0))
                 .bg(theme.surface[3])

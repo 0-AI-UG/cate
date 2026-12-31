@@ -19,9 +19,9 @@ use cate_protocol::{
     terminal_screen::{Frame, Size, modes},
 };
 use gpui_kit::{
-    AccessibleAction, AnyElement, AnyView, App, ClickEvent, Context, Entity, FocusHandle,
-    IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, RenderImage, Role, Subscription, Task, Window,
+    AccessibleAction, Animation, AnimationExt, AnyElement, AnyView, App, ClickEvent, Context,
+    Entity, FocusHandle, IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, RenderImage, Role, SharedString, Subscription, Task, Window,
     component::{
         ActiveTheme, Sizable,
         button::{Button, ButtonVariants},
@@ -123,7 +123,6 @@ use terminal_navigation::PendingLink;
 use terminal_selection::Selection;
 pub(super) use worktree_tint::checkout_choices;
 
-const MARGIN: f64 = 24.0;
 const MIN_ZOOM: f64 = 0.3;
 const MAX_ZOOM: f64 = 3.0;
 /// What a zoom key, menu item or button adds or takes.
@@ -149,8 +148,12 @@ pub(super) struct WorkspaceCanvas {
     /// The tab each stack shows; client state, never in the document.
     active_tabs: BTreeMap<cate_model::DockId, PanelId>,
     dock_state: window_dock::DockState,
+    /// Room the top-left tab bar leaves for the window controls and the
+    /// button that brings the sidebar back.
+    leading_inset: f32,
     snap_to_grid: bool,
     grid_style: cate_desktop::CanvasGridStyle,
+    opacity: cate_desktop::CanvasOpacity,
     wallpaper: Option<Arc<RenderImage>>,
     /// Settings › Canvas: new panels wait for a picked spot.
     /// How many spots something new can be put at (Settings › Canvas).
@@ -202,6 +205,11 @@ pub(super) struct WorkspaceCanvas {
     runtime_editor_reveal_pending: Option<(PanelId, FilePath)>,
     /// Sidebar choices, including commands given while a panel loads.
     files_sidebar_choices: BTreeMap<PanelId, Option<super::files::FilesView>>,
+    /// Editors showing only their sidebar, with the file they held then:
+    /// another file brings the text back.
+    files_tree_only: BTreeMap<PanelId, Option<cate_model::FilePath>>,
+    /// Sidebars whose width was dragged.
+    files_sidebar_widths: BTreeMap<PanelId, f32>,
     terminal_find: Option<TerminalFindInput>,
     terminal_pointers: BTreeMap<PanelId, Pointer>,
     terminal_selection: Option<Selection>,
@@ -245,6 +253,13 @@ pub(super) struct CanvasPorts {
 }
 
 impl WorkspaceCanvas {
+    pub(super) fn set_leading_inset(&mut self, inset: f32, cx: &mut Context<Self>) {
+        if self.leading_inset != inset {
+            self.leading_inset = inset;
+            cx.notify();
+        }
+    }
+
     /// Where the toolbar or the empty window's chooser painted last.
     /// Whether the main window shows a canvas.
     pub(super) fn canvas_on_screen(&self) -> bool {
@@ -298,8 +313,10 @@ impl WorkspaceCanvas {
             split_drag: None,
             active_tabs: BTreeMap::new(),
             dock_state: window_dock::DockState::default(),
+            leading_inset: 0.0,
             snap_to_grid: false,
             grid_style: Default::default(),
+            opacity: Default::default(),
             wallpaper: None,
             placement_spots: cate_model::canvas::MAX_PLACEMENTS,
             context_sent: BTreeMap::new(),
@@ -338,6 +355,8 @@ impl WorkspaceCanvas {
             runtime_editor_reveal_seen: None,
             runtime_editor_reveal_pending: None,
             files_sidebar_choices: BTreeMap::new(),
+            files_tree_only: BTreeMap::new(),
+            files_sidebar_widths: BTreeMap::new(),
             terminal_find: None,
             terminal_pointers: BTreeMap::new(),
             terminal_selection: None,
@@ -390,7 +409,7 @@ impl WorkspaceCanvas {
             browsers: &browsers,
             window,
         };
-        let drawn = self.render_node_dock(&exit.id, &exit.node, exit.node.rect, &bodies, cx);
+        let drawn = self.render_node_dock(&exit.id, &exit.node, exit.node.rect, &bodies, false, cx);
         self.document = document;
         self.terminals = terminals;
         self.review = review;
@@ -686,6 +705,17 @@ impl WorkspaceCanvas {
         }
     }
 
+    pub(super) fn update_opacity(
+        &mut self,
+        opacity: cate_desktop::CanvasOpacity,
+        cx: &mut Context<Self>,
+    ) {
+        if self.opacity != opacity {
+            self.opacity = opacity;
+            cx.notify();
+        }
+    }
+
     pub(super) fn update_wallpaper(
         &mut self,
         image: Option<&Arc<RenderImage>>,
@@ -758,28 +788,6 @@ impl WorkspaceCanvas {
     fn viewport(&self, window: &Window) -> Option<CanvasViewport> {
         let (width, height) = self.scene_dimensions(window);
         CanvasViewport::new(self.origin, self.zoom, width, height)
-    }
-
-    fn fit(&mut self, window: &Window) {
-        if self.gesture_active() {
-            return;
-        }
-        let Some(corners) = self.canvas().and_then(canvas_bounds) else {
-            return;
-        };
-        let (width, height) = self.scene_dimensions(window);
-        let available_width = (width - 2.0 * MARGIN).max(1.0);
-        let available_height = (height - 2.0 * MARGIN).max(1.0);
-        let zoom = (available_width / corners.width)
-            .min(available_height / corners.height)
-            .clamp(MIN_ZOOM, 1.0);
-        let origin = Point {
-            x: corners.x + (corners.width - width / zoom) / 2.0,
-            y: corners.y + (corners.height - height / zoom) / 2.0,
-        };
-        if CanvasViewport::new(origin, zoom, width, height).is_some() {
-            self.set_camera(origin, zoom);
-        }
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -1057,6 +1065,8 @@ impl WorkspaceCanvas {
             let scrolling = pane.scrolling;
             let mut body = div()
                 .id(format!("terminal-screen-{}", id.as_str()))
+                .group(terminal_scrollback::SCROLL_GROUP)
+                .on_drag_move(cx.listener(Self::terminal_thumb_drag(id.clone())))
                 .flex_1()
                 .min_h_0()
                 .overflow_hidden()
@@ -1256,7 +1266,7 @@ impl WorkspaceCanvas {
             }
             body = body
                 .relative()
-                .children(terminal_scrollback::scroll_thumb(frame, cx))
+                .children(terminal_scrollback::scroll_thumb(id, frame, cx))
                 .children(self.terminal_drag_capture(&surface, cx));
             let status_line =
                 self.agent_status_line(id, Some((&surface.panel, &surface.frame.cursor)), cx);
@@ -1354,6 +1364,7 @@ impl WorkspaceCanvas {
         // The terminal's own colour, so the first screen arrives without a
         // change of ground.
         let ground = cx.cate().terminal.background;
+        let palette = cx.cate().app.clone();
         let theme = cx.theme();
         let centered = div()
             .flex()
@@ -1371,15 +1382,16 @@ impl WorkspaceCanvas {
                         .flex_col()
                         .items_center()
                         .gap_2()
+                        .max_w(px(448.0))
                         .mx_6()
                         .p_4()
                         .rounded_lg()
-                        .border_1()
+                        .border(crate::native_ui::design::HAIRLINE)
                         .border_color(theme.border)
-                        .bg(theme.secondary)
+                        .bg(palette.surface[3])
                         .child(
                             div()
-                                .text_sm()
+                                .text_size(crate::native_ui::design::ui_px(13.0))
                                 .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                 .text_color(theme.foreground)
                                 .child("Failed to start terminal"),
@@ -1388,7 +1400,8 @@ impl WorkspaceCanvas {
                             Button::new(format!("start-terminal-{}", id.as_str()))
                                 .label("Retry")
                                 .primary()
-                                .small()
+                                .h(crate::native_ui::design::ui_px(32.0))
+                                .px(crate::native_ui::design::ui_px(12.0))
                                 .on_click(cx.listener(move |view, _, _, cx| {
                                     let _ = view
                                         .requests
@@ -1628,8 +1641,10 @@ impl WorkspaceCanvas {
         if !detached_active {
             self.sync_keyboard(window);
         }
-        if !self.fitted {
-            self.fit(window);
+        // A canvas nobody has looked at yet shows its own corner at full
+        // size, as the Electron app does.
+        if !self.fitted && !self.gesture_active() {
+            self.set_camera(Point { x: 0.0, y: 0.0 }, 1.0);
         }
         self.step_camera(window);
     }
@@ -1690,11 +1705,16 @@ impl WorkspaceCanvas {
             .overflow_hidden()
             .bg(cx.cate().app.canvas)
             .child(self.measure_scene())
-            .children(self.wallpaper.as_ref().map(super::canvas_wallpaper::layer))
+            .children(
+                self.wallpaper
+                    .as_ref()
+                    .map(|image| super::canvas_wallpaper::layer(image, self.opacity.wallpaper)),
+            )
             .children(grid::render(
                 self.origin,
                 self.zoom,
                 self.grid_style,
+                self.opacity.grid,
                 cx.cate(),
             ))
             .child(self.scene_wheel_capture(cx))
@@ -1847,121 +1867,166 @@ impl WorkspaceCanvas {
             }
             self.prepare_browser_surfaces(demanded_browsers.iter(), &visible_browsers, window, cx);
             let lens = self.active_lens();
-            world.extend(projected.into_iter().filter_map(|(id, node, rect)| {
-                let shown = scene_rect(viewport, rect, width, height)?;
-                let frame = self.dock_state.node_motion.frame(id, rect, now);
-                let emphasis = match node_dock::NodeEmphasis::of(
-                    self.selection.contains(id),
-                    self.selection_size(),
-                ) {
-                    node_dock::NodeEmphasis::Idle if relations.connected.contains(id) => {
-                        node_dock::NodeEmphasis::Connected
-                    }
-                    emphasis => emphasis,
-                };
-                let dimmed = emphasis != node_dock::NodeEmphasis::Active;
-                let peeked = self
-                    .dock_state
-                    .peek
-                    .as_ref()
-                    .and_then(|peek| peek.node.as_ref());
-                let emphasis = if peeked == Some(id) {
-                    node_dock::NodeEmphasis::Peeked
-                } else {
-                    emphasis
-                };
-                let mut titles = Vec::new();
-                let rows = ((shown.height.min(height) / 25.0) as usize).max(1);
-                panel_titles(&self.document, &node.dock, rows, &mut titles);
-                let node_id = id.clone();
-                let mut shown = Vec::new();
-                self.active_panels(&node.dock, &mut shown);
-                let (outline, recedes) = self.lens_on(&lens, shown.first().copied(), cx);
-                let emphasis = if self.relation_drop_target() == Some(id)
-                    || self.skill_drop_node() == Some(id)
-                {
-                    node_dock::NodeEmphasis::DropTarget
-                } else if self.placement_offers(id) {
-                    node_dock::NodeEmphasis::Eligible
-                } else {
-                    outline.unwrap_or(emphasis)
-                };
-                let mut terminals = BTreeSet::new();
-                let seen = !dock.canvas_covered && in_view(viewport, rect, width, height);
-                for panel in &shown {
-                    if demanded.len() < cate_client::MAX_CLIENT_SCREENS
-                        && self
-                            .document
-                            .panels
-                            .get(*panel)
-                            .is_some_and(|record| record.kind == PanelKind::Terminal)
-                    {
-                        demanded.push((*panel).clone());
-                        terminals.insert((*panel).clone());
-                        if !seen {
-                            off_screen.insert((*panel).clone());
+            world.extend(
+                projected
+                    .into_iter()
+                    .filter_map(|(id, node, rect)| {
+                        let shown = scene_rect(viewport, rect, width, height)?;
+                        let frame = self.dock_state.node_motion.frame(id, rect, now);
+                        let emphasis = match node_dock::NodeEmphasis::of(
+                            self.selection.contains(id),
+                            self.selection_size(),
+                        ) {
+                            node_dock::NodeEmphasis::Idle if relations.connected.contains(id) => {
+                                node_dock::NodeEmphasis::Connected
+                            }
+                            emphasis => emphasis,
+                        };
+                        let dimmed = emphasis != node_dock::NodeEmphasis::Active;
+                        let peeked = self
+                            .dock_state
+                            .peek
+                            .as_ref()
+                            .and_then(|peek| peek.node.as_ref());
+                        let emphasis = if peeked == Some(id) {
+                            node_dock::NodeEmphasis::Peeked
+                        } else {
+                            emphasis
+                        };
+                        let mut titles = Vec::new();
+                        let rows = ((shown.height.min(height) / 25.0) as usize).max(1);
+                        panel_titles(&self.document, &node.dock, rows, &mut titles);
+                        let node_id = id.clone();
+                        let mut shown = Vec::new();
+                        self.active_panels(&node.dock, &mut shown);
+                        let (outline, recedes) = self.lens_on(&lens, shown.first().copied(), cx);
+                        let emphasis = if self.relation_drop_target() == Some(id)
+                            || self.skill_drop_node() == Some(id)
+                        {
+                            node_dock::NodeEmphasis::DropTarget
+                        } else if self.placement_offers(id) {
+                            node_dock::NodeEmphasis::Eligible
+                        } else {
+                            outline.unwrap_or(emphasis)
+                        };
+                        let mut terminals = BTreeSet::new();
+                        let seen = !dock.canvas_covered && in_view(viewport, rect, width, height);
+                        for panel in &shown {
+                            if demanded.len() < cate_client::MAX_CLIENT_SCREENS
+                                && self
+                                    .document
+                                    .panels
+                                    .get(*panel)
+                                    .is_some_and(|record| record.kind == PanelKind::Terminal)
+                            {
+                                demanded.push((*panel).clone());
+                                terminals.insert((*panel).clone());
+                                if !seen {
+                                    off_screen.insert((*panel).clone());
+                                }
+                            }
                         }
-                    }
-                }
-                viewed.extend(titles.iter().map(|(panel, _)| (*panel).clone()));
-                viewed.extend(shown.into_iter().cloned());
-                let opacity = self.dock_state.node_motion.opacity(id, now);
-                let bodies = node_dock::NodeBodies {
-                    terminals: &terminals,
-                    browsers: &demanded_browsers,
-                    window,
-                };
-                Some(
-                    div()
-                        .id(format!("canvas-node-{}", id.as_str()))
-                        .absolute()
-                        .left(px(frame.x as f32))
-                        .top(px(frame.y as f32))
-                        .w(px(frame.width as f32))
-                        .h(px(frame.height as f32))
-                        .overflow_hidden()
-                        .rounded(px(node_dock::NODE_RADIUS))
-                        .border_1()
-                        .border_color(border)
-                        .shadow(emphasis.shadows(primary))
-                        .bg(node_background)
-                        .when(opacity < 1.0, |frame| frame.opacity(opacity))
-                        // A right press inside a node is the panel's own.
-                        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-                        .on_click(cx.listener(move |view, event: &ClickEvent, window, cx| {
-                            view.click_node(&node_id, None, event, window, cx);
-                        }))
-                        // Keep terminal grids and browser viewport dimensions stable
-                        // while the outer frame grows around the mounted dock.
-                        .child(
-                            div()
-                                .absolute()
-                                .left(px(((frame.width - rect.width) / 2.0) as f32))
-                                .top(px(((frame.height - rect.height) / 2.0) as f32))
-                                .w(px(rect.width as f32))
-                                .h(px(rect.height as f32))
-                                .children(self.render_node_dock(id, node, rect, &bodies, cx))
-                                .when(dimmed, |dock| {
-                                    dock.child(node_dock::dim_overlay(
-                                        matches!(node.dock, Dock::Split { .. }),
-                                        node_dim,
-                                    ))
-                                })
-                                .children(self.node_resize_handles(id, rect, cx)),
-                        )
-                        // Over all of it, so that the canvas does not show
-                        // through its content. It takes no presses.
-                        .when(recedes, |frame| {
-                            frame.child(
+                        viewed.extend(titles.iter().map(|(panel, _)| (*panel).clone()));
+                        viewed.extend(shown.into_iter().cloned());
+                        let lifted = self.lone_node_move().filter(|(moved, _)| *moved == id).map(
+                            |(_, rect)| {
+                                let title = titles.first().map(|(_, title)| title.to_string());
+                                self.ghost(title.unwrap_or_default(), rect, cx)
+                            },
+                        );
+                        let opacity = if lifted.is_some() {
+                            0.0
+                        } else {
+                            self.dock_state.node_motion.opacity(id, now)
+                        };
+                        // The resize band lies outside the frame, which clips.
+                        let handles = div()
+                            .absolute()
+                            .left(px(frame.x as f32))
+                            .top(px(frame.y as f32))
+                            .w(px(frame.width as f32))
+                            .h(px(frame.height as f32))
+                            .children(if lifted.is_some() {
+                                Vec::new()
+                            } else {
+                                self.node_resize_handles(id, rect, cx)
+                            })
+                            .into_any_element();
+                        let bodies = node_dock::NodeBodies {
+                            terminals: &terminals,
+                            browsers: &demanded_browsers,
+                            window,
+                        };
+                        let node_element = div()
+                            .id(format!("canvas-node-{}", id.as_str()))
+                            .absolute()
+                            .left(px(frame.x as f32))
+                            .top(px(frame.y as f32))
+                            .w(px(frame.width as f32))
+                            .h(px(frame.height as f32))
+                            .overflow_hidden()
+                            .rounded(px(node_dock::NODE_RADIUS))
+                            .border(crate::native_ui::design::HAIRLINE)
+                            .border_color(border)
+                            .shadow(emphasis.shadows(primary))
+                            .bg(node_background)
+                            .when(opacity < 1.0, |frame| frame.opacity(opacity))
+                            // A right press inside a node is the panel's own.
+                            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(move |view, event: &ClickEvent, window, cx| {
+                                view.click_node(&node_id, None, event, window, cx);
+                            }))
+                            // Keep terminal grids and browser viewport dimensions stable
+                            // while the outer frame grows around the mounted dock.
+                            .child(
                                 div()
                                     .absolute()
-                                    .inset_0()
-                                    .bg(canvas_background.opacity(0.5)),
+                                    .left(px(((frame.width - rect.width) / 2.0) as f32))
+                                    .top(px(((frame.height - rect.height) / 2.0) as f32))
+                                    .w(px(rect.width as f32))
+                                    .h(px(rect.height as f32))
+                                    .children(
+                                        self.render_node_dock(id, node, rect, &bodies, !dimmed, cx),
+                                    )
+                                    .when(dimmed, |dock| {
+                                        // Legacy: it fades over 150ms.
+                                        dock.child(
+                                            div()
+                                                .absolute()
+                                                .inset_0()
+                                                .child(node_dock::dim_overlay(
+                                                    matches!(node.dock, Dock::Split { .. }),
+                                                    node_dim,
+                                                ))
+                                                .with_animation(
+                                                    SharedString::from(format!(
+                                                        "node-dim-{}",
+                                                        id.as_str()
+                                                    )),
+                                                    Animation::new(
+                                                        std::time::Duration::from_millis(150),
+                                                    ),
+                                                    |dim, done| dim.opacity(done),
+                                                ),
+                                        )
+                                    }),
                             )
-                        })
-                        .into_any_element(),
-                )
-            }));
+                            // Over all of it, so that the canvas does not show
+                            // through its content. It takes no presses.
+                            .when(recedes, |frame| {
+                                frame.child(
+                                    div()
+                                        .absolute()
+                                        .inset_0()
+                                        .bg(canvas_background.opacity(0.5)),
+                                )
+                            })
+                            .into_any_element();
+                        Some([Some(node_element), Some(handles), lifted])
+                    })
+                    .flatten()
+                    .flatten(),
+            );
             // Closed nodes, leaving with what they showed.
             for exit in self.dock_state.node_motion.exits(now) {
                 if scene_rect(viewport, exit.rect, width, height).is_none() {
@@ -1978,7 +2043,7 @@ impl WorkspaceCanvas {
                         .h(px(rect.height as f32))
                         .overflow_hidden()
                         .rounded(px(node_dock::NODE_RADIUS))
-                        .border_1()
+                        .border(crate::native_ui::design::HAIRLINE)
                         .border_color(border)
                         .bg(background)
                         .opacity(exit.opacity)

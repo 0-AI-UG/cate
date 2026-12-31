@@ -1019,7 +1019,7 @@ fn row(
         .rounded(px(design::metrics::RADIUS))
         .text_size(ui_px(TEXT_MD))
         .text_color(theme.text_primary)
-        .when(active, |row| row.bg(theme.hover))
+        .when(active, |row| row.bg(theme.text_primary.opacity(0.07)))
         // A Button sizes its own content smaller than the dialog's rows.
         .child(div().flex_none().text_size(ui_px(TEXT_MD)).child(label))
         .child(
@@ -1316,7 +1316,7 @@ fn devices(screen: &ShareScreen, here: &Here, cx: &Context<WorkspacesView>) -> A
                 .px_2()
                 .py_0p5()
                 .rounded(ui_px(6.0))
-                .hover(|row| row.bg(theme.hover))
+                .hover(|row| row.bg(theme.text_primary.opacity(0.07)))
                 .child(
                     div()
                         .min_w_0()

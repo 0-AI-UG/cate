@@ -159,7 +159,7 @@ impl WorkspaceCanvas {
         let card = preview.map(|preview| {
             div()
                 .flex_none()
-                .border_1()
+                .border(crate::native_ui::design::HAIRLINE)
                 .border_color(theme.border_subtle)
                 .bg(background)
                 .px(ui_px(CARD.0 / 2.0))
@@ -239,6 +239,8 @@ impl WorkspaceCanvas {
                 .child(
                     Button::new(format!("use-terminal-{}", panel.as_str()))
                         .label("Use here")
+                        .text_size(ui_px(13.0))
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                         .custom(
                             ButtonCustomVariant::new(cx)
                                 .color(theme.text_primary)

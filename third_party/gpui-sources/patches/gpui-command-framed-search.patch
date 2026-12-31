@@ -1,0 +1,146 @@
+--- a/gpui-component-0.10.0/src/command/command.rs
++++ b/gpui-component-0.10.0/src/command/command.rs
+@@ -27,6 +27,9 @@
+     /// The highlighted row's background and inset ring, in place of the
+     /// theme's accent.
+     pub(crate) selected_colors: Option<(Hsla, Hsla)>,
++    /// The fill, border and hovered or focused border of a framed search
++    /// field, with the denser rows that go with it.
++    pub(crate) framed_search: Option<(Hsla, Hsla, Hsla)>,
+ }
+ 
+ impl Default for CommandOptions {
+@@ -41,6 +44,7 @@
+             header: None,
+             footer: None,
+             selected_colors: None,
++            framed_search: None,
+         }
+     }
+ }
+@@ -236,6 +240,14 @@
+         self
+     }
+ 
++    /// Draw the search field as a box of its own, filled with `fill` and
++    /// outlined with `border` (`strong` while hovered or focused), over rows
++    /// of 13 point text.
++    pub fn framed_search(mut self, fill: Hsla, border: Hsla, strong: Hsla) -> Self {
++        self.options.framed_search = Some((fill, border, strong));
++        self
++    }
++
+     /// Render a custom element above the search field and command list.
+     pub fn header<F, E>(mut self, f: F) -> Self
+     where
+--- a/gpui-component-0.10.0/src/command/state.rs
++++ b/gpui-component-0.10.0/src/command/state.rs
+@@ -7,7 +7,7 @@
+     Focusable, FontFallbacks, FontFeatures, FontStyle, FontWeight, InteractiveElement, IntoElement,
+     KeyBinding, Keystroke, ListSizingBehavior, ParentElement, Pixels, Render, Role, ScrollStrategy,
+     SharedString, Size, StatefulInteractiveElement as _, StyleRefinement, Styled, Subscription,
+-    TextOverflow, WhiteSpace, Window, div, prelude::FluentBuilder as _, px, size,
++    TextOverflow, WhiteSpace, Window, div, prelude::FluentBuilder as _, px, rems, size,
+ };
+ use rust_i18n::t;
+ 
+@@ -744,6 +744,9 @@
+             .px_2()
+             .py_1p5()
+             .text_sm()
++            .when(self.options.framed_search.is_some(), |this| {
++                this.gap(rems(0.625)).py_1().text_size(rems(0.8125))
++            })
+             .rounded(self.item_radius(window, cx))
+             .when(selected, |this| match self.options.selected_colors {
+                 // The ring is drawn over the row so it takes no layout space.
+@@ -768,6 +771,12 @@
+             .py_1p5()
+             .text_xs()
+             .font_medium()
++            .when(self.options.framed_search.is_some(), |this| {
++                this.pt_1p5()
++                    .pb_0p5()
++                    .text_size(rems(0.6875))
++                    .font_semibold()
++            })
+             .text_color(cx.theme().muted_foreground)
+             .child(heading)
+     }
+@@ -977,24 +986,59 @@
+             .when_some(self.options.header.as_ref(), |this, header| {
+                 this.child(header(self, window, cx))
+             })
+-            .when(self.model.searchable, |this| {
+-                this.child(
+-                    div()
+-                        .flex_none()
+-                        .px_3()
+-                        .border_b_1()
+-                        .border_color(cx.theme().border)
+-                        .child(
+-                            Input::new(&self.query_input)
+-                                .prefix(
+-                                    Icon::new(IconName::Search)
+-                                        .text_color(cx.theme().muted_foreground),
+-                                )
+-                                .appearance(false)
+-                                .p_0(),
++            .when_some(
++                self.options.framed_search.filter(|_| self.model.searchable),
++                |this, (fill, border, strong)| {
++                    let focused = self.query_input.focus_handle(cx).is_focused(window);
++                    this.child(
++                        div().flex_none().p_1p5().child(
++                            div()
++                                .id("command-search")
++                                .h_8()
++                                .flex()
++                                .items_center()
++                                .px_2p5()
++                                .rounded(cx.theme().radius)
++                                .border_1()
++                                .border_color(if focused { strong } else { border })
++                                .bg(fill)
++                                .hover(move |field| field.border_color(strong))
++                                .text_size(rems(0.8125))
++                                .child(
++                                    Input::new(&self.query_input)
++                                        .prefix(
++                                            Icon::new(IconName::Search)
++                                                .size(rems(0.9375))
++                                                .text_color(cx.theme().muted_foreground),
++                                        )
++                                        .appearance(false)
++                                        .p_0(),
++                                ),
+                         ),
+-                )
+-            })
++                    )
++                },
++            )
++            .when(
++                self.model.searchable && self.options.framed_search.is_none(),
++                |this| {
++                    this.child(
++                        div()
++                            .flex_none()
++                            .px_3()
++                            .border_b_1()
++                            .border_color(cx.theme().border)
++                            .child(
++                                Input::new(&self.query_input)
++                                    .prefix(
++                                        Icon::new(IconName::Search)
++                                            .text_color(cx.theme().muted_foreground),
++                                    )
++                                    .appearance(false)
++                                    .p_0(),
++                            ),
++                    )
++                },
++            )
+             .child(
+                 v_flex()
+                     .id("command-list-container")

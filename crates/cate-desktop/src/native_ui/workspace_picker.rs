@@ -12,7 +12,7 @@ use super::{
     design::{
         self, ActiveCateTheme, Glyph,
         list_nav::{ListKey, ListNav},
-        metrics::{ROW_HEIGHT, TEXT_MD, TEXT_TITLE, TEXT_XS},
+        metrics::{TEXT_MD, TEXT_TITLE, TEXT_XS},
         ui_px,
     },
     message_dialog,
@@ -276,15 +276,19 @@ impl WorkspacesView {
             .justify_start()
             .flex_1()
             .min_w_0()
-            .min_h(ui_px(ROW_HEIGHT + 4.0))
+            .min_h(ui_px(32.0))
             .flex()
             .items_center()
-            .gap_2()
-            .px_2()
+            .gap_2p5()
+            .px_2p5()
+            .py(ui_px(6.0))
             .rounded(ui_px(design::metrics::RADIUS))
             .text_size(ui_px(TEXT_MD))
             .text_color(theme.text_primary)
-            .when(active, |row| row.bg(theme.hover).aria_active_descendant())
+            .when(active, |row| {
+                row.bg(theme.text_primary.opacity(0.07))
+                    .aria_active_descendant()
+            })
             .when(!enabled, |row| row.opacity(0.5))
             .when(enabled, |row| {
                 row.cursor_pointer()
@@ -410,10 +414,10 @@ impl WorkspacesView {
                     .flex_col()
                     .overflow_hidden()
                     .rounded(ui_px(design::metrics::RADIUS_DIALOG))
-                    .border_1()
+                    .border(crate::native_ui::design::HAIRLINE)
                     .border_color(design::dialog_border())
                     .bg(theme.surface[1])
-                    .shadow_lg()
+                    .shadow(design::modal_shadow())
                     .on_key_down(keys)
                     .child(
                         div()
@@ -443,8 +447,10 @@ impl WorkspacesView {
                                 .flex()
                                 .items_center()
                                 .gap_3()
-                                .border_t_1()
-                                .border_color(design::dialog_border())
+                                .border_t(crate::native_ui::design::HAIRLINE)
+                                .border_color(gpui_kit::hsla(0.0, 0.0, 1.0, 0.07))
+                                .bg(gpui_kit::hsla(0.0, 0.0, 1.0, 0.025))
+                                .font_weight(gpui_kit::FontWeight::MEDIUM)
                                 .px_4()
                                 .py(ui_px(6.0))
                                 .text_size(ui_px(11.5))

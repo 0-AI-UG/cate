@@ -9,7 +9,7 @@ use super::{
     computer_settings::{ComputerIntent, ComputerScreen},
     design::{
         self, ActiveCateTheme, Glyph,
-        metrics::{TEXT_LG, TEXT_MD, TEXT_XS},
+        metrics::{TEXT_MD, TEXT_XS},
         ui_px,
     },
     github_account, shortcuts,
@@ -28,7 +28,7 @@ use gpui_kit::{
     base::StyledExt,
     component::{
         Selectable, Sizable,
-        button::{Button, ButtonVariants},
+        button::{Button, ButtonCustomVariant, ButtonVariants},
         input::Input,
     },
     div,
@@ -255,6 +255,7 @@ impl SettingsPage {
                 "background",
                 "canvas grid",
                 "dots",
+                "opacity",
             ],
             Self::Input => &[
                 "open links",
@@ -460,7 +461,7 @@ impl WorkspacesView {
             }
         }
         bodies.push((SettingsPage::General, self.general_page(cx)));
-        bodies.push((SettingsPage::Appearance, self.appearance_page(cx)));
+        bodies.push((SettingsPage::Appearance, self.appearance_page(window, cx)));
         bodies.push((SettingsPage::Input, self.input_page(cx)));
         bodies.push((
             SettingsPage::Advanced,
@@ -499,6 +500,7 @@ impl WorkspacesView {
                 &screen.key,
                 &screen.setups,
                 folder,
+                self.agent_expanded,
                 cx,
             ))
             .child(cli_settings::render(&screen.settings, cx))
@@ -541,19 +543,60 @@ impl WorkspacesView {
             .pt_3()
             .pb_3()
             .children(self.settings_search.as_ref().map(|search| {
-                div().px_1().pb_1().child(
-                    Input::new(search)
-                        .small()
-                        .prefix(design::icon(Glyph::Search).size(ui_px(14.0)))
-                        .aria_label("Search settings"),
+                // Legacy `SearchField`: 28 points, borderless, faintly filled.
+                div().pt_1().pb_1().child(
+                    div()
+                        .h(ui_px(28.0))
+                        .px_1()
+                        .flex()
+                        .items_center()
+                        .rounded_md()
+                        .map(|field| match self.settings_search_focused {
+                            true => field.bg(theme.text_primary.opacity(0.07)),
+                            false => {
+                                let under = theme.text_primary.opacity(0.05);
+                                field.hover(move |field| field.bg(under))
+                            }
+                        })
+                        .child(
+                            Input::new(search)
+                                .cleanable(true)
+                                .small()
+                                .appearance(false)
+                                .text_size(ui_px(13.0))
+                                .prefix(
+                                    design::icon(Glyph::Search)
+                                        .size(ui_px(14.0))
+                                        .text_color(theme.text_muted),
+                                )
+                                .aria_label("Search settings"),
+                        ),
                 )
             }));
         for block in &blocks {
             navigation = navigation.child(match *block {
+                // Legacy picks the computer in the nav's own heading.
+                Block::Heading(section) if section == Section::Workspaces && several => div()
+                    .mt_5()
+                    .mb_1()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_2()
+                    .child(
+                        design::icon(section.glyph())
+                            .size(ui_px(13.0))
+                            .text_color(theme.text_secondary),
+                    )
+                    .child(computer_picker(&computers, &key, cx))
+                    .into_any_element(),
                 Block::Heading(section) => div()
                     .h(ui_px(28.0))
                     .px_2()
-                    .mt_2()
+                    .mb_1()
+                    // Legacy: room above every scope but the first.
+                    .when(section != Section::Workspaces, |heading| heading.mt_5())
                     .flex()
                     .items_center()
                     .gap_2()
@@ -566,12 +609,34 @@ impl WorkspacesView {
                     .mt_0p5()
                     .child(bind_button_action(
                         Button::new(SharedString::from(format!("settings-page-{entry:?}")))
-                            .ghost()
+                            .custom(
+                                ButtonCustomVariant::new(cx)
+                                    .foreground(theme.text_secondary)
+                                    .hover(theme.hover)
+                                    // The kit shows the page it is on in this.
+                                    .active(theme.text_primary.opacity(0.07)),
+                            )
                             .small()
                             .w_full()
-                            .icon(design::icon(entry.glyph()).size(ui_px(15.0)))
-                            .label(entry.title())
-                            .child(div().flex_1())
+                            .h(ui_px(30.0))
+                            .px_2()
+                            .group(SharedString::from(format!("settings-nav-{entry:?}")))
+                            .child(
+                                div()
+                                    .w_full()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .text_size(ui_px(TEXT_MD))
+                                    .font_medium()
+                                    .when(entry == active, |row| row.text_color(theme.text_primary))
+                                    .group_hover(
+                                        SharedString::from(format!("settings-nav-{entry:?}")),
+                                        |row| row.text_color(theme.text_primary),
+                                    )
+                                    .child(design::icon(entry.glyph()).size(ui_px(15.0)))
+                                    .child(entry.title()),
+                            )
                             .selected(entry == active)
                             .accessibility_label(entry.title()),
                         cx,
@@ -599,22 +664,20 @@ impl WorkspacesView {
                     .mx_auto()
                     // As much room as above a page, under one that is there.
                     .map(|heading| match children.is_empty() {
-                        true => heading.mt_4(),
-                        false => heading.mt_10(),
+                        true => heading.mt(ui_px(54.0)),
+                        false => heading.mt_16(),
                     })
+                    .px_1()
                     .pb_3()
-                    .border_b_1()
+                    .border_b(crate::native_ui::design::HAIRLINE)
                     .border_color(theme.border_subtle)
-                    .child(if section == Section::Workspaces && several {
-                        computer_picker(&computers, &key, cx)
-                    } else {
+                    .child(
                         div()
-                            .text_size(ui_px(TEXT_LG))
+                            .text_size(ui_px(16.0))
                             .text_color(theme.text_primary)
                             .font_semibold()
-                            .child(section.title())
-                            .into_any_element()
-                    })
+                            .child(section.title()),
+                    )
                     .child(
                         design::read_text(
                             SharedString::from(format!("settings-section-{section:?}")),
@@ -634,32 +697,45 @@ impl WorkspacesView {
                         .w_full()
                         .max_w(ui_px(860.0))
                         .mx_auto()
-                        .mt_8()
+                        // Padding, not margin: a page scrolled to
+                        // keeps its room under the header's fade.
+                        .pt_7()
                         .flex()
                         .flex_col()
                         .child(
                             div()
-                                .text_size(ui_px(TEXT_MD))
-                                .text_color(theme.text_primary)
-                                .font_semibold()
+                                .px_1()
+                                .mb_2()
+                                .text_size(ui_px(14.0))
+                                .text_color(theme.text_secondary)
+                                .font_medium()
                                 .child(entry.title()),
                         )
-                        // Rows stand on the window's surface with a line
-                        // between them; the last one's line is cut off.
-                        .child(div().overflow_hidden().child(div().mb(ui_px(-1.0)).child(
-                            body.unwrap_or_else(|| {
-                                div()
-                                    .py_3()
-                                    .text_size(ui_px(TEXT_MD))
-                                    .text_color(theme.text_muted)
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(gpui_kit::component::spinner::Spinner::new())
-                                    .child("Loading…")
-                                    .into_any_element()
-                            }),
-                        )))
+                        // Rows stand on a card with a line between them; the
+                        // last one's line is cut off.
+                        .child(
+                            div()
+                                .rounded(ui_px(12.0))
+                                .border(crate::native_ui::design::HAIRLINE)
+                                .border_color(theme.border_subtle)
+                                .bg(theme.surface[1])
+                                .py_2()
+                                .overflow_hidden()
+                                .child(div().px_3().overflow_hidden().child(
+                                    div().mb(ui_px(-1.0)).child(body.unwrap_or_else(|| {
+                                        div()
+                                            .py_3()
+                                            .text_size(ui_px(TEXT_MD))
+                                            .text_color(theme.text_muted)
+                                            .flex()
+                                            .items_center()
+                                            .gap_2()
+                                            .child(gpui_kit::component::spinner::Spinner::new())
+                                            .child("Loading…")
+                                            .into_any_element()
+                                    })),
+                                )),
+                        )
                         .into_any_element()
                 }
             };

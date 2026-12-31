@@ -238,6 +238,7 @@ fn a_pull_conflict_is_finished_from_the_repository_view() {
     let mine = git(&project, &["rev-parse", "HEAD"]);
     let theirs = git(&other, &["rev-parse", "HEAD"]);
 
+    app.tall_window();
     app.click("AXButton", "Repository");
     app.wait_element("AXGroup", "Changed files");
     app.click("AXButton", "Pull");

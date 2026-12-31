@@ -294,7 +294,14 @@ impl WorkspaceCanvas {
                 self.open_flyout_menu(flyout, "Notes, areas and skills", 236.0, window, cx);
             }
             Flyout::KeepAwake => {
-                self.open_flyout_menu(flyout, "Keep awake duration", 148.0, window, cx);
+                // Legacy: wider where it also offers the screen or the lid.
+                let status = self.shown_keep_awake();
+                let width = if status.screen.is_some() || status.lid.is_some() {
+                    212.0
+                } else {
+                    148.0
+                };
+                self.open_flyout_menu(flyout, "Keep awake duration", width, window, cx);
             }
             Flyout::Screenshots | Flyout::Worktrees => {
                 self.dock_state

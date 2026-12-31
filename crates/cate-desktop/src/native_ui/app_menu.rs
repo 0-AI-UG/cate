@@ -137,6 +137,8 @@ pub(super) fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-n", canvas(CanvasCommand::NewFilesPanel), None),
         KeyBinding::new("cmd-t", canvas(CanvasCommand::NewTerminal), None),
         KeyBinding::new("shift-cmd-b", canvas(CanvasCommand::NewBrowser), None),
+        KeyBinding::new("shift-cmd-d", canvas(CanvasCommand::NewReview), None),
+        KeyBinding::new("shift-cmd-c", canvas(CanvasCommand::NewCanvas), None),
         KeyBinding::new(
             "cmd-w",
             canvas(CanvasCommand::Panel(PanelAction::Close)),
@@ -343,6 +345,8 @@ pub(super) fn menus() -> Vec<Menu> {
             canvas_item(CanvasCommand::NewFilesPanel),
             canvas_item(CanvasCommand::NewTerminal),
             canvas_item(CanvasCommand::NewBrowser),
+            canvas_item(CanvasCommand::NewReview),
+            canvas_item(CanvasCommand::NewCanvas),
             MenuItem::separator(),
             command("Open Workspace…", ShellCommand::OpenWorkspace),
             command("Open Folder…", ShellCommand::OpenFolder),

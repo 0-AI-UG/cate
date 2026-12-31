@@ -17,6 +17,7 @@ fn cancelling_placement_restores_the_original_camera_only_for_its_canvas() {
         },
         canvas: original.clone(),
         selected: CanvasThings::default(),
+        scene: (800.0, 600.0),
         candidates: vec![
             Rect {
                 x: 1000.0,

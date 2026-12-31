@@ -26,13 +26,14 @@ use gpui_kit::{
     base::{Disableable, Selectable},
     component::{
         ActiveTheme, Sizable,
-        button::{Button, ButtonVariants},
+        button::{Button, ButtonCustomVariant, ButtonVariants},
         input::{Input, InputEvent, InputState},
+        spinner::Spinner,
         switch::Switch,
     },
     div,
     prelude::*,
-    uniform_list,
+    px, uniform_list,
 };
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -588,9 +589,37 @@ pub(super) enum FilesPlacement {
 /// Nested tree folders below this depth stay collapsed.
 const MAX_TREE_DEPTH: usize = 32;
 
+/// Legacy `VirtualFileRows`: a row of 28 points with 2 around it.
+const TREE_PITCH: f32 = 32.0;
+
 fn indent(depth: usize) -> gpui_kit::Rems {
     // Legacy rows indent 16 px per level.
-    design::ui_px(depth as f32 * 16.0 + 4.0)
+    design::ui_px(depth as f32 * 16.0 + 8.0)
+}
+
+/// A row of the tree: the 6% hover, and 7% of the text colour when picked.
+fn tree_row_variant(cx: &App) -> ButtonCustomVariant {
+    let theme = &cx.cate().app;
+    ButtonCustomVariant::new(cx)
+        .foreground(theme.text_primary)
+        .hover(theme.hover)
+        .active(theme.text_primary.opacity(0.07))
+}
+
+/// Legacy `getFileIcon`: the glyph and colour of a file by its extension.
+fn file_glyph(name: &str) -> (Glyph, u32) {
+    let extension = name.rsplit_once('.').map_or("", |(_, end)| end);
+    match extension.to_ascii_lowercase().as_str() {
+        "swift" => (Glyph::Code, 0xf97316),
+        "js" | "jsx" | "ts" | "tsx" => (Glyph::FileCode, 0xeab308),
+        "py" => (Glyph::FileCode, 0x3b82f6),
+        "json" => (Glyph::Braces, 0xa78bfa),
+        "md" | "markdown" => (Glyph::FileText, 0x9ca3af),
+        "html" | "htm" => (Glyph::Globe, 0x3b82f6),
+        "css" | "scss" => (Glyph::Paintbrush, 0xa855f7),
+        "png" | "jpg" | "jpeg" | "gif" | "svg" => (Glyph::Image, 0x14b8a6),
+        _ => (Glyph::File, 0x9ca3af),
+    }
 }
 
 /// A Delete waiting for confirmation, like legacy's
@@ -834,7 +863,7 @@ impl Render for FilesDragPreview {
             .px_2()
             .py_1()
             .rounded_md()
-            .border_1()
+            .border(crate::native_ui::design::HAIRLINE)
             .border_color(theme.border)
             .bg(theme.popover)
             .text_xs()
@@ -1335,7 +1364,7 @@ impl FilesPane {
             .flex_none()
             .px_4()
             .py_2()
-            .border_b_1()
+            .border_b(crate::native_ui::design::HAIRLINE)
             .border_color(cx.theme().border)
             .when_some(source, |form, source| {
                 form.child(
@@ -1472,22 +1501,37 @@ impl FilesPane {
 
     fn status(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let theme = cx.theme();
-        let note =
-            |text: String, color| div().px_4().py_2().text_sm().text_color(color).child(text);
+        let note = |text: &'static str, color| {
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_2()
+                .p_4()
+                .text_size(design::ui_px(12.0))
+                .text_color(color)
+                .child(text)
+        };
         Some(match self.status_kind()? {
-            FilesStatus::Error(error) => note(error.clone(), theme.danger)
+            FilesStatus::Error(error) => div()
+                .px_3()
+                .py_3()
+                .text_size(design::ui_px(12.0))
+                .text_color(theme.danger)
+                .child(error.clone())
                 .id("workspace-files-error")
                 .role(gpui_kit::Role::Alert)
                 .into_any_element(),
             FilesStatus::LoadFailed(error) => div()
                 .id("workspace-files-load-error")
                 .role(gpui_kit::Role::Alert)
-                .px_4()
-                .py_2()
-                .text_sm()
+                .px_3()
+                .py_3()
+                .text_size(design::ui_px(12.0))
                 .text_color(theme.muted_foreground)
                 .child(
                     div()
+                        .font_weight(gpui_kit::FontWeight::MEDIUM)
                         .text_color(theme.foreground)
                         .child("Could not load files"),
                 )
@@ -1501,12 +1545,10 @@ impl FilesPane {
                         })),
                 )
                 .into_any_element(),
-            FilesStatus::Loading => {
-                note("Loading files".into(), theme.muted_foreground).into_any_element()
-            }
-            FilesStatus::Empty => {
-                note("No files found".into(), theme.muted_foreground).into_any_element()
-            }
+            FilesStatus::Loading => note("Loading files", theme.muted_foreground)
+                .child(Spinner::new().small().color(theme.muted_foreground))
+                .into_any_element(),
+            FilesStatus::Empty => note("No files found", theme.muted_foreground).into_any_element(),
         })
     }
 
@@ -1578,6 +1620,7 @@ impl FilesPane {
                     view.open_root_menu(event.position, window, cx);
                 }),
             )
+            .group("files-tree")
             .flex_1()
             .min_h_0()
             .py_1()
@@ -1597,8 +1640,8 @@ impl FilesPane {
         let create = [CreateKind::File, CreateKind::Directory].map(|kind| {
             let (label, noun) = kind.labels();
             let glyph = match kind {
-                CreateKind::File => Glyph::Plus,
-                CreateKind::Directory => Glyph::Folder,
+                CreateKind::File => Glyph::FilePlus,
+                CreateKind::Directory => Glyph::FolderPlus,
             };
             let parent = directory.clone();
             let page = live_page.clone();
@@ -1627,13 +1670,22 @@ impl FilesPane {
             .flex()
             .items_center()
             .gap_1()
-            .child(div().flex_1())
+            .relative()
+            // Legacy: the rows fade out under the bar.
             .child(
-                design::icon_button("workspace-files-refresh", Glyph::RotateCw, "Refresh")
-                    .on_click(cx.listener(|view, _, _, _| {
-                        (view.on_action)(FilesAction::Refresh);
-                    })),
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .top(design::ui_px(-16.0))
+                    .h(design::ui_px(16.0))
+                    .bg(gpui_kit::linear_gradient(
+                        180.0,
+                        gpui_kit::linear_color_stop(cx.theme().background.opacity(0.0), 0.0),
+                        gpui_kit::linear_color_stop(cx.theme().background, 1.0),
+                    )),
             )
+            .child(div().flex_1())
             .children(create);
         div()
             .flex_1()
@@ -1752,11 +1804,29 @@ impl FilesPane {
                 .child(text.clone())
                 .into_any_element(),
         };
+        let depth = match row {
+            TreeRenderRow::Entry { depth, .. } | TreeRenderRow::Note { depth, .. } => *depth,
+        };
+        let guide = cx.cate().app.surface[5];
         div()
+            .relative()
             .w_full()
-            .h(design::ui_px(ROW_HEIGHT))
+            .h(design::ui_px(TREE_PITCH))
+            .px(design::ui_px(6.0))
             .flex()
             .items_center()
+            // Legacy `.explorer-indent-guide`: shown while the tree is hovered.
+            .children((0..depth).map(|level| {
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(design::ui_px(level as f32 * 16.0 + 19.0))
+                    .w(px(1.0))
+                    .invisible()
+                    .group_hover("files-tree", move |line| line.visible())
+                    .bg(guide)
+            }))
             .child(div().w_full().min_w_0().child(contents))
     }
 
@@ -1792,6 +1862,7 @@ impl FilesPane {
             ChangeKind::Untracked => ("U", theme.git_untracked),
             ChangeKind::Conflicted => ("!", theme.git_deleted),
         };
+        let mono = cx.theme().mono_font_family.clone();
         let badge = div()
             .id("workspace-entry-git")
             .role(Role::Label)
@@ -1799,7 +1870,8 @@ impl FilesPane {
             .flex_none()
             .w(design::ui_px(16.0))
             .text_center()
-            .text_xs()
+            .font_family(mono)
+            .text_size(design::ui_px(11.0))
             .text_color(color)
             .child(letter);
         (Some(color), Some(badge))
@@ -1819,15 +1891,35 @@ impl FilesPane {
         let expanded = path
             .as_ref()
             .is_some_and(|path| self.snapshot.expanded.get(path) == Some(parent));
-        // Legacy file tree rows: folders show a caret, files a kind glyph.
-        let lead = match entry.kind {
-            FileEntryKind::Directory => design::icon(if expanded {
-                Glyph::ChevronDown
-            } else {
-                Glyph::ChevronRight
-            }),
-            _ => design::icon(Glyph::FileText),
-        };
+        // Legacy file tree rows: folders show a caret, files a coloured kind
+        // glyph behind the caret's place.
+        let slot = || div().flex_none().w(design::ui_px(12.0));
+        let mut lead: Vec<AnyElement> = Vec::new();
+        if entry.kind == FileEntryKind::Directory {
+            lead.push(
+                slot()
+                    .child(
+                        design::icon(if expanded {
+                            Glyph::ChevronDown
+                        } else {
+                            Glyph::ChevronRight
+                        })
+                        .size(design::ui_px(12.0))
+                        .text_color(muted),
+                    )
+                    .into_any_element(),
+            );
+        } else {
+            let (glyph, color) = file_glyph(&label);
+            lead.push(slot().into_any_element());
+            lead.push(
+                design::icon(glyph)
+                    .size(design::ui_px(14.0))
+                    .flex_none()
+                    .text_color(gpui_kit::rgb(color))
+                    .into_any_element(),
+            );
+        }
         let suffix = match entry.kind {
             FileEntryKind::Symlink => "Symbolic link",
             FileEntryKind::Other => "Special file",
@@ -1841,7 +1933,7 @@ impl FilesPane {
             .flex()
             .items_center()
             .gap_1p5()
-            .child(lead.small().flex_none().text_color(muted))
+            .children(lead)
             .child(
                 div()
                     .flex_1()
@@ -1909,8 +2001,11 @@ impl FilesPane {
             .as_ref()
             .map_or_else(|| parent.clone(), |(parent, _)| parent.clone());
         let mut button = Button::new(format!("workspace-entry-{:?}", path))
-            .ghost()
+            .custom(tree_row_variant(cx))
             .small()
+            .rounded(px(8.0))
+            .px_0()
+            .pr(design::ui_px(8.0))
             .w_full()
             .h(design::ui_px(ROW_HEIGHT))
             .selected(highlighted)
@@ -2605,7 +2700,7 @@ impl FilesPane {
             .gap_2()
             .px_4()
             .py_2()
-            .border_b_1()
+            .border_b(crate::native_ui::design::HAIRLINE)
             .border_color(cx.theme().border)
             .child(
                 div()
@@ -2907,6 +3002,9 @@ impl FilesPane {
         );
         let preview = SharedString::from(label.clone());
         let mut button = Button::new(format!("workspace-match-{id:?}-{index}"))
+            .custom(tree_row_variant(cx))
+            .rounded(px(8.0))
+            .text_size(design::ui_px(12.0))
             .disabled(external && self.snapshot.export_pending)
             .accessibility_label(if external {
                 format!("Open a copy of {label} in the default app")
@@ -2918,7 +3016,6 @@ impl FilesPane {
                     Some(content) => row
                         .items_center()
                         .gap_1p5()
-                        .text_sm()
                         .child(
                             div()
                                 .flex_none()
@@ -2991,7 +3088,6 @@ impl FilesPane {
         group: &search_groups::SearchGroup,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let muted = cx.theme().muted_foreground;
         let path = self.result_label(&group.path);
         let hovered = self.hovered_group.as_ref() == Some(&group.path);
         let (name, folder) = match path.rsplit_once('/') {
@@ -3001,8 +3097,12 @@ impl FilesPane {
         let toggled = group.path.clone();
         let drag = self.result_drag(&group.path, None, cx.entity_id());
         let preview = SharedString::from(path.clone());
+        let pill = cx.cate().app.surface[6];
+        let secondary = cx.cate().app.text_secondary;
         let mut header = Button::new(format!("workspace-match-group-{id:?}-{:?}", group.path))
-            .ghost()
+            .custom(tree_row_variant(cx))
+            .rounded(px(8.0))
+            .text_size(design::ui_px(12.0))
             .flex_1()
             .min_w_0()
             .accessibility_label(if group.collapsed {
@@ -3028,8 +3128,8 @@ impl FilesPane {
                             div()
                                 .min_w_0()
                                 .truncate()
-                                .text_xs()
-                                .text_color(muted)
+                                .text_size(design::ui_px(10.0))
+                                .text_color(secondary)
                                 .child(folder),
                         )
                     })
@@ -3038,8 +3138,12 @@ impl FilesPane {
                             div()
                                 .ml_auto()
                                 .flex_none()
-                                .text_xs()
-                                .text_color(muted)
+                                .px(design::ui_px(6.0))
+                                .rounded_full()
+                                .bg(pill)
+                                .text_size(design::ui_px(10.0))
+                                .line_height(design::ui_px(16.0))
+                                .text_color(secondary)
                                 .child(group.count.to_string()),
                         )
                     }),
@@ -3291,9 +3395,9 @@ impl FilesPane {
                         .id("workspace-search-status")
                         .role(gpui_kit::Role::Label)
                         .aria_value(status.to_owned())
-                        .px_4()
-                        .py_2()
-                        .text_sm()
+                        .px_3()
+                        .py_1()
+                        .text_size(design::ui_px(11.0))
                         .text_color(muted)
                         .child(status.to_owned()),
                 )
@@ -3306,7 +3410,8 @@ impl FilesPane {
                     .when(search.mode == SearchMode::Path, |rows| {
                         rows.overflow_y_scroll().gap_1()
                     })
-                    .p_3()
+                    .px(design::ui_px(6.0))
+                    .py_1()
                     .flex()
                     .flex_col()
                     .children(rows),
@@ -3365,9 +3470,14 @@ impl Render for FilesPane {
         if std::mem::take(&mut self.focus_search) {
             query.update(cx, |input, cx| input.focus(window, cx));
         }
+        let focused = query.read(cx).focus_handle(cx).contains_focused(window, cx);
         let input = Input::new(query)
             .id("workspace-search-query")
             .aria_label(label)
+            .appearance(false)
+            .small()
+            .px_0()
+            .text_size(design::ui_px(13.0))
             .readonly(mode == SearchMode::Content && !self.snapshot.content_search_allowed);
         let theme = cx.theme();
         let (background, foreground, border, danger) = (
@@ -3383,54 +3493,30 @@ impl Render for FilesPane {
             .text_color(foreground)
             .flex()
             .flex_col()
-            .child(
-                // The query keeps the full width; its controls wrap below it
-                // so a narrow Files panel never clips the field.
-                div()
-                    .flex_none()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_2()
-                    .px_4()
-                    .py_2()
-                    .border_b_1()
-                    .border_color(border)
-                    .child(div().w_full().min_w_0().child(input))
-                    .when(mode == SearchMode::Content, |bar| {
-                        bar.children(SearchOption::ALL.map(|option| {
-                            Button::new(option.id())
-                                .label(option.label())
-                                .accessibility_label(option.name())
-                                .tip(option.name())
-                                .selected(self.options.get(option))
-                                .disabled(!self.snapshot.content_search_allowed)
-                                .on_click(cx.listener(move |view, _, _, cx| {
-                                    view.options.toggle(option);
-                                    // Like legacy, a shown search reruns with the change.
-                                    if view.snapshot.search.is_some() {
-                                        view.search(cx);
-                                    }
-                                    cx.notify();
-                                }))
-                        }))
-                    })
-                    .when(mode == SearchMode::Content, |bar| {
-                        bar.child(
-                            design::icon_button(
-                                "workspace-search-details",
-                                Glyph::Settings2,
-                                "Toggle search details",
-                            )
-                            .selected(self.options_shown)
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                view.options_shown = !view.options_shown;
-                                cx.notify();
-                            })),
-                        )
-                    })
-                    .when(self.snapshot.search.is_some(), |bar| {
-                        bar.child(
+            .child({
+                let muted = cx.cate().app.text_muted;
+                let accent = cx.cate().app.accent;
+                let secondary = cx.cate().app.text_secondary;
+                let idle = ButtonCustomVariant::new(cx)
+                    .foreground(secondary)
+                    .hover(cx.cate().app.hover)
+                    .active(cx.cate().app.hover_strong);
+                let on = ButtonCustomVariant::new(cx)
+                    .color(accent)
+                    .foreground(gpui_kit::white())
+                    .hover(accent)
+                    .active(accent);
+                let content = mode == SearchMode::Content;
+                let field = design::search_field(focused, cx)
+                    .child(
+                        design::icon(Glyph::Search)
+                            .size(design::ui_px(14.0))
+                            .flex_none()
+                            .text_color(muted),
+                    )
+                    .child(div().flex_1().min_w_0().child(input))
+                    .when(self.snapshot.search.is_some(), |field| {
+                        field.child(
                             design::Tone::Muted
                                 .of(
                                     design::icon_button(
@@ -3452,8 +3538,75 @@ impl Render for FilesPane {
                                 })),
                         )
                     })
-                    .children(details),
-            )
+                    .when(content, |field| {
+                        field.child(div().flex_none().flex().gap(design::ui_px(2.0)).children(
+                            SearchOption::ALL.map(|option| {
+                                let chosen = self.options.get(option);
+                                Button::new(option.id())
+                                    .custom(if chosen { on } else { idle })
+                                    .size(design::ui_px(20.0))
+                                    .rounded(px(4.0))
+                                    .p_0()
+                                    .text_size(design::ui_px(11.0))
+                                    .label(option.label())
+                                    .accessibility_label(option.name())
+                                    .tip(option.name())
+                                    .selected(chosen)
+                                    .disabled(!self.snapshot.content_search_allowed)
+                                    .on_click(cx.listener(move |view, _, _, cx| {
+                                        view.options.toggle(option);
+                                        // Like legacy, a shown search reruns with the change.
+                                        if view.snapshot.search.is_some() {
+                                            view.search(cx);
+                                        }
+                                        cx.notify();
+                                    }))
+                            }),
+                        ))
+                    });
+                let row = div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(div().flex_1().min_w_0().child(field))
+                    .when(content, |bar| {
+                        bar.child(
+                            design::icon_button(
+                                "workspace-search-details",
+                                Glyph::SlidersHorizontal,
+                                "Toggle search details",
+                            )
+                            .selected(self.options_shown)
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.options_shown = !view.options_shown;
+                                cx.notify();
+                            })),
+                        )
+                    })
+                    .when(!content, |bar| {
+                        bar.child(
+                            design::icon_button(
+                                "workspace-files-refresh",
+                                Glyph::RotateCw,
+                                "Refresh",
+                            )
+                            .on_click(cx.listener(|view, _, _, _| {
+                                (view.on_action)(FilesAction::Refresh);
+                            })),
+                        )
+                    });
+                div()
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .gap(design::ui_px(6.0))
+                    .px_2()
+                    .py(design::ui_px(6.0))
+                    .border_b(crate::native_ui::design::HAIRLINE)
+                    .border_color(border)
+                    .child(row)
+                    .children(details)
+            })
             .when(
                 mode == SearchMode::Content && !self.snapshot.content_search_allowed,
                 |view| {

@@ -1,6 +1,7 @@
 use super::*;
 use crate::native_ui::agent_settings::{
-    download_url, setup_action, setup_line, setup_progress, shown_setup, status,
+    download_url, identity_line, setup_action, setup_progress, shown_setup, state_label, status,
+    version_line,
 };
 use cate_desktop::LocalDocumentSession;
 use cate_foundation::paths::{DataPaths, WorkspacePaths};
@@ -598,10 +599,7 @@ async fn enabling_hooks_for_an_installed_provider_is_applied_to_the_next_workspa
         let screen = workspace.owner.screen();
         // On is the default: nothing is kept for it.
         assert_eq!(screen.hooks, Some(serde_json::json!({})));
-        assert_eq!(
-            status(Some(true), screen.hook_mode(provider)),
-            "On for new terminals"
-        );
+        assert_eq!(status(screen.hook_mode(provider)), "On for new terminals");
         assert!(!settings.exists());
         let panel = workspace.start(provider, None);
         workspace.wait_until_running(&panel).await;
@@ -630,7 +628,7 @@ async fn unknown_account_is_explained_while_a_missing_provider_can_still_install
             Some((AgentSetupAction::Install, "Install"))
         );
         assert!(download_url(AgentProvider::Codex).starts_with("https://"));
-        let line = setup_line(unknown).unwrap();
+        let line = identity_line(unknown).unwrap();
         assert!(!line.contains("Signed out"));
         assert!(
             line.contains("Account unavailable"),
@@ -658,8 +656,8 @@ async fn the_setup_row_names_the_account_and_plan_and_debug_output_hides_the_acc
         );
         let codex = workspace.setup(AgentProvider::Codex);
         assert_eq!(
-            setup_line(codex).as_deref(),
-            Some("9.52.0 · private-account@example.invalid · Pro")
+            identity_line(codex).as_deref(),
+            Some("private-account@example.invalid · Pro")
         );
         let logged = format!("{codex:?}");
         assert!(!logged.contains("example.invalid") && !logged.contains("Private fixture account"));
@@ -679,7 +677,7 @@ async fn a_selected_but_unattached_workspace_shows_pending_providers_until_its_r
         assert!(waiting.setup_watched);
         assert!(waiting.agents.is_none() && waiting.setups.is_none());
         assert_eq!(
-            status(None, waiting.hook_mode(AgentProvider::Codex)),
+            state_label(None, waiting.hook_mode(AgentProvider::Codex), None).0,
             "Checking…"
         );
         assert!(workspace.launches(AgentProvider::Codex).is_empty());
@@ -750,8 +748,14 @@ async fn one_runtime_roster_change_removes_the_launch_choice_and_labels_the_prov
             .as_ref()
             .map(|agents| agents.contains(&provider));
         assert_eq!(installed, Some(false));
-        assert!(
-            status(installed, screen.hook_mode(provider)).contains("Not found on this computer")
+        assert_eq!(
+            state_label(
+                installed,
+                screen.hook_mode(provider),
+                Some(workspace.setup(provider))
+            )
+            .0,
+            "Not installed"
         );
         assert_eq!(
             setup_action(installed, Some(workspace.setup(provider))),
@@ -841,10 +845,7 @@ async fn a_failed_native_version_probe_has_a_distinct_provider_settings_diagnost
         workspace.wait_for_inspection().await;
         let result = workspace.setup(provider);
         assert_eq!(result.installation, AgentInstallation::Failed);
-        assert_eq!(
-            setup_line(result).as_deref(),
-            Some("The CLI version check failed")
-        );
+        assert_eq!(version_line(Some(result)), "The CLI version check failed");
         assert_eq!(
             setup_action(Some(true), Some(result)),
             Some((AgentSetupAction::Install, "Install"))
@@ -916,7 +917,7 @@ async fn hooks_that_are_on_report_an_unconfigured_workspace_when_codex_has_no_co
     assert!(workspace.launches(provider).is_empty());
 
     assert_eq!(
-        status(installed, mode),
+        status(mode),
         "Not configured in this workspace",
         "the native Providers row should reflect the absent config in Auto"
     );

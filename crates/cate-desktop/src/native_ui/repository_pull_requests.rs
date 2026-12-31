@@ -134,7 +134,7 @@ impl RepositoryPane {
             .min_h_0()
             .flex()
             .flex_col()
-            .px_4()
+            .pt_3()
             .child(self.pull_request_toolbar(&screen, &search, cx))
             .children(self.sign_in_progress(&screen, cx))
             .child(match &screen.result {
@@ -180,18 +180,21 @@ impl RepositoryPane {
             .gap_2()
             .pb_3()
             .child(
-                div().flex_1().min_w(ui_px(180.0)).child(
-                    Input::new(search)
-                        .id("repository-pull-request-search")
-                        .small()
-                        .prefix(design::icon(Glyph::Search))
-                        .aria_label("Search pull requests"),
-                ),
+                div()
+                    .flex_1()
+                    .min_w(ui_px(180.0))
+                    .child(super::chrome::field(
+                        Input::new(search)
+                            .id("repository-pull-request-search")
+                            .aria_label("Search pull requests"),
+                        cx,
+                    )),
             )
             .child(
                 MenuButton::new(
                     design::button("repository-pull-request-sort", "Sort")
-                        .icon(design::icon(Glyph::ChevronsUpDown))
+                        .h(ui_px(32.0))
+                        .icon(design::icon(Glyph::ArrowUpDown))
                         .accessibility_label("Sort pull requests"),
                     "repository-pull-request-sort-menu",
                     "Sort pull requests",
@@ -209,7 +212,8 @@ impl RepositoryPane {
             .child(
                 MenuButton::new(
                     design::button("repository-pull-request-filters", "Filters")
-                        .icon(design::icon(Glyph::Settings2))
+                        .h(ui_px(32.0))
+                        .icon(design::icon(Glyph::ListFilter))
                         .selected(active)
                         .accessibility_label(if active { "Filters, active" } else { "Filters" }),
                     "repository-pull-request-filter-menu",

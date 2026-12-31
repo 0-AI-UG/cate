@@ -96,7 +96,7 @@ impl Render for WorkspaceDrag {
             .py_1()
             .rounded(design::ui_px(6.0))
             .bg(theme.surface[2])
-            .border_1()
+            .border(crate::native_ui::design::HAIRLINE)
             .border_color(theme.border_subtle)
             .text_size(design::ui_px(design::metrics::TEXT_MD))
             .text_color(theme.text_primary)

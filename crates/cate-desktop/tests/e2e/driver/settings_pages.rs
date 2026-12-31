@@ -169,7 +169,7 @@ fn settings_lists_both_sections_in_one_column_and_finds_shortcuts() {
     app.wait_text_shown("How agents, tools and sharing work in every workspace on this computer.");
     app.wait_text_shown("How Cate looks and responds to you.");
     app.show_settings_page("Appearance");
-    app.wait_element("AXButton", "Interface size");
+    app.wait_element("AXButton", "UI scale");
     app.wait_element("AXButton", "Canvas grid");
     app.show_settings_page("Input");
     app.wait_element("AXButton", "Open links");

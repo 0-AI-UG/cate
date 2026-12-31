@@ -120,8 +120,9 @@ fn decode(mut decoder: impl ImageDecoder) -> Option<Arc<RenderImage>> {
 }
 
 /// The wallpaper layer of a canvas scene.
-pub(super) fn layer(image: &Arc<RenderImage>) -> AnyElement {
+pub(super) fn layer(image: &Arc<RenderImage>, percent: u8) -> AnyElement {
     img(Arc::clone(image))
+        .opacity(f32::from(percent) / 100.0)
         .absolute()
         .inset_0()
         .size_full()
@@ -266,7 +267,7 @@ impl WorkspacesView {
                 )
             }))
             .child(bind_button_action(
-                swatch("own", own_name, own).label(own_name),
+                swatch("own", own_name, own).px_1().label(own_name),
                 cx,
                 |view, _: &mut Window, cx| view.choose_wallpaper(cx),
             ));

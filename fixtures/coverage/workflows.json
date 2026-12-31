@@ -29228,7 +29228,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/agent_settings.rs",
-          "test": "setup_line_reports_version_and_account_without_identity"
+          "test": "a_closed_row_says_how_the_agent_stands_and_who_is_signed_in"
         },
         {
           "source": {
@@ -44779,10 +44779,6 @@
         },
         {
           "path": "crates/cate-desktop/src/native_ui/canvas/placement_picker.rs",
-          "test": "picker_spots_below_the_panel_minimum_are_dropped"
-        },
-        {
-          "path": "crates/cate-desktop/src/native_ui/canvas/placement_picker.rs",
           "test": "spots_outside_the_view_are_framed"
         },
         {
@@ -53029,7 +53025,7 @@
             "column": 3
           },
           "path": "crates/cate-desktop/src/native_ui/agent_settings.rs",
-          "test": "setup_line_reports_version_and_account_without_identity"
+          "test": "a_closed_row_says_how_the_agent_stands_and_who_is_signed_in"
         },
         {
           "source": {
@@ -53215,7 +53211,7 @@
       "foundation_tests": [
         {
           "path": "crates/cate-desktop/src/native_ui/agent_settings.rs",
-          "test": "setup_line_reports_version_and_account_without_identity"
+          "test": "a_closed_row_says_how_the_agent_stands_and_who_is_signed_in"
         },
         {
           "path": "crates/cate-desktop/src/native_ui/agent_settings.rs",

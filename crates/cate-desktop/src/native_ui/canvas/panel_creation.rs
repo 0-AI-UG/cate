@@ -8,6 +8,7 @@ use cate_model::{
     PanelKind, PlacementTarget, Point, Rect, WindowPlace, WorktreeId, WorktreeStatus,
     canvas::{PlacementPlan, RegionGrowth},
 };
+use cate_model::{PlacementSubject, canvas::nudge_to_free};
 use gpui_kit::{Context, Window};
 use std::{borrow::Cow, collections::BTreeMap};
 
@@ -107,6 +108,10 @@ impl WorkspaceCanvas {
             Some(picked) => StartsIn::Picked(picked),
             None => StartsIn::Inherited(self.inherited_worktree()),
         };
+        let beside = std::mem::take(&mut self.dock_state.place_beside)
+            .then(|| self.focused_panel())
+            .flatten()
+            .and_then(|panel| self.plan_beside(definition, &panel.into(), window));
         // A new-panel button dragged onto the canvas places the panel there.
         let spot = match (
             self.dock_state.dropped_at.take(),
@@ -115,6 +120,7 @@ impl WorkspaceCanvas {
             (Some(DroppedAt::Canvas(rect)), _) => Some(Spot::Placed(rect.into())),
             (Some(DroppedAt::Dock), _) => None,
             (None, Some(center)) => Some(Spot::Dropped(center)),
+            (None, None) if beside.is_some() => beside.map(Spot::Placed),
             (None, None) => match self.plan_new_node(definition, window) {
                 None => None,
                 Some(PlacementPlan::Place(spot)) => Some(Spot::Placed(spot)),
@@ -163,15 +169,25 @@ impl WorkspaceCanvas {
             let node = ids.node;
             let size = definition.default_size;
             let (rect, centered) = match spot {
-                Spot::Dropped(center) => (
-                    Rect {
+                Spot::Dropped(center) => {
+                    let corner = Point {
                         x: center.x - size.width / 2.0,
                         y: center.y - size.height / 2.0,
-                        width: size.width,
-                        height: size.height,
-                    },
-                    false,
-                ),
+                    };
+                    let origins = self.origins(None);
+                    let subject = PlacementSubject::Panel(definition.kind);
+                    let space = self.document.placing(&canvas_id, subject, &origins).space;
+                    let corner = nudge_to_free(&space, size, corner);
+                    (
+                        Rect {
+                            x: corner.x,
+                            y: corner.y,
+                            width: size.width,
+                            height: size.height,
+                        },
+                        true,
+                    )
+                }
                 Spot::Placed(spot) => {
                     grows = spot.grows;
                     (spot.rect, true)

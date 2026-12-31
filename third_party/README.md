@@ -75,6 +75,8 @@ the Markdown view.
 highlights the selected palette row with a background and an inset ring
 (drawn over the row, so it takes no layout space) instead of the theme
 accent, keeping the row's text color.
+`gpui-command-framed-search.patch` adds `Command::framed_search`, a boxed
+search field over denser rows and headings, as the palette has them.
 `gpui-find-options.patch` adds whole words and regular expressions to the
 editor's Find, with their captures in Replace, and names the switches for
 accessibility. A regular expression stays on its line, as in Monaco.

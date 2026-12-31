@@ -159,6 +159,10 @@ impl WorkspacesView {
         cx: &mut Context<Self>,
     ) {
         cx.stop_propagation();
+        self.sidebar_menu_for = match &target {
+            MenuTarget::Workspace(workspace) => Some(workspace.clone()),
+            _ => None,
+        };
         let target = match (target, self.bulk_selection()) {
             (MenuTarget::Workspace(workspace), Some(selected)) if selected.contains(&workspace) => {
                 MenuTarget::Selection(selected.len())
@@ -365,7 +369,7 @@ impl WorkspacesView {
     ) {
         // The name is edited in the sidebar.
         if command == WorkspaceCommand::Rename {
-            self.sidebar_hidden = false;
+            self.set_sidebar_hidden(false, cx);
         }
         let target = MenuTarget::Workspace(folder.clone());
         self.run_sidebar_item(&target, command.item(), window, cx);

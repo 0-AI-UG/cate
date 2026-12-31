@@ -18,6 +18,8 @@ pub(in crate::native_ui) enum CanvasCommand {
     NewFilesPanel,
     NewTerminal,
     NewBrowser,
+    NewReview,
+    NewCanvas,
     /// An action on the focused panel.
     Panel(PanelAction),
     /// Rename Panel picked from the menu bar or the palette. Its key is
@@ -70,6 +72,8 @@ impl CanvasCommand {
             Self::NewFilesPanel => "New Files Panel",
             Self::NewTerminal => "New Terminal",
             Self::NewBrowser => "New Browser",
+            Self::NewReview => "New Review",
+            Self::NewCanvas => "New Canvas",
             Self::Panel(action) => action.title(),
             Self::PickRename => PanelAction::Rename.title(),
             Self::Claimed(claim) => claim_title(claim),
@@ -95,9 +99,11 @@ impl WorkspaceCanvas {
         cx: &mut Context<Self>,
     ) {
         match command {
-            CanvasCommand::NewFilesPanel => self.spawn(SpawnKind::Files, window, cx),
-            CanvasCommand::NewTerminal => self.spawn(SpawnKind::Terminal, window, cx),
-            CanvasCommand::NewBrowser => self.spawn(SpawnKind::Browser, window, cx),
+            CanvasCommand::NewFilesPanel => self.spawn_beside(SpawnKind::Files, window, cx),
+            CanvasCommand::NewTerminal => self.spawn_beside(SpawnKind::Terminal, window, cx),
+            CanvasCommand::NewBrowser => self.spawn_beside(SpawnKind::Browser, window, cx),
+            CanvasCommand::NewReview => self.spawn_beside(SpawnKind::Review, window, cx),
+            CanvasCommand::NewCanvas => self.new_canvas(cx),
             CanvasCommand::Panel(PanelAction::Close) => {
                 if let Some(panel) = self.keyboard_panel(window, cx) {
                     self.close(&[panel], window, cx);
@@ -133,6 +139,12 @@ impl WorkspaceCanvas {
                 }
             }
         }
+    }
+
+    fn spawn_beside(&mut self, kind: SpawnKind, window: &mut Window, cx: &mut Context<Self>) {
+        self.dock_state.place_beside = true;
+        self.spawn(kind, window, cx);
+        self.dock_state.place_beside = false;
     }
 
     fn run_on_focused(&mut self, action: PanelAction, window: &mut Window, cx: &mut Context<Self>) {

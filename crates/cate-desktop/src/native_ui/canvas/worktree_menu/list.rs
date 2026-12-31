@@ -105,7 +105,7 @@ impl WorkspaceCanvas {
             .max_h(height)
             .flex()
             .flex_col()
-            .text_xs();
+            .text_size(ui_px(13.0));
         if let Some(form) = self.render_worktree_create(height, cx) {
             return card.child(form);
         }
@@ -148,9 +148,10 @@ impl WorkspaceCanvas {
         let line = || {
             div()
                 .flex_none()
+                .mx_2()
                 .my_1()
                 .h(ui_px(1.0))
-                .bg(theme.border_subtle)
+                .bg(theme.text_primary.opacity(0.07))
         };
         let rows = shown.lines.iter().enumerate();
         let rows: Vec<_> = rows

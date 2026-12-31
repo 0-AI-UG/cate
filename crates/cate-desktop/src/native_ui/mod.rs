@@ -79,6 +79,7 @@ mod terminal_paths;
 mod terminal_pointer;
 mod terminal_session;
 mod terminal_settings;
+mod text_smoothing;
 mod unresponsive;
 mod whats_new;
 mod window_geometry;
@@ -302,9 +303,13 @@ pub(super) fn run(started: impl FnOnce(&mut gpui_kit::App) + 'static) -> io::Res
         let _ = opened_urls.send(urls);
     });
     application.run(move |cx| {
+        text_smoothing::disable();
         started(cx);
         cx.set_app_identity(cate_foundation::APP_IDENTIFIER, cate_foundation::APP_NAME);
         gpui_kit::init(cx);
+        if let Err(error) = cx.text_system().add_fonts(design::fonts()) {
+            eprintln!("cate-desktop: interface font: {error}");
+        }
         design::install(Default::default(), None, cx);
         terminal_palette.send_replace(terminal::launch_palette(cx));
         cx.observe_global::<design::CateTheme>(move |cx| {
@@ -559,6 +564,8 @@ struct WorkspacesView {
     notification_timer: Option<(Duration, Task<()>)>,
     settings_page: Option<shell::SettingsPage>,
     settings_search: Option<Entity<InputState>>,
+    /// Settings › Appearance: the grid's and the wallpaper's opacity.
+    opacity_sliders: Option<settings_pages::OpacitySliders>,
     /// The column of the settings window, and whether the person moved it
     /// since a page was asked for.
     settings_scroll: gpui_kit::ScrollHandle,
@@ -569,6 +576,19 @@ struct WorkspacesView {
     /// The computer picked in the settings window.
     settings_computer: Option<String>,
     sidebar_hidden: bool,
+    /// The sidebar on its way in or out.
+    sidebar_slide: Option<sidebar::Slide>,
+    /// The workspace whose menu was last opened, and the one it lights now.
+    sidebar_menu_for: Option<DesktopWorkspace>,
+    sidebar_lit: Option<DesktopWorkspace>,
+    sidebar_edge_hovered: bool,
+    /// The window is full screen, as of the last frame.
+    fullscreen: bool,
+    /// The sidebar's search has the keyboard, as of the last frame.
+    search_focused: bool,
+    settings_search_focused: bool,
+    /// The window's width, as of the last frame.
+    window_width: f32,
     sidebar_width: f32,
     panel_rename: Option<sidebar_menu::PanelRename>,
     /// The agent card whose menu was opened last.
@@ -651,6 +671,8 @@ struct WorkspacesView {
     opening_wait: Option<workspace_opening::OpeningWait>,
     /// The imported theme whose Remove theme was pressed once (Appearance).
     theme_removal: Option<String>,
+    /// The agent whose row in Settings is open.
+    agent_expanded: Option<cate_model::AgentProvider>,
     wallpaper: canvas_wallpaper::Wallpaper,
     trust_question: Option<workspace_opening::TrustQuestion>,
     errors: errors::Errors,
@@ -911,6 +933,14 @@ impl WorkspacesView {
             settings_observed: None,
             settings_computer: None,
             sidebar_hidden: false,
+            sidebar_slide: None,
+            sidebar_menu_for: None,
+            sidebar_lit: None,
+            sidebar_edge_hovered: false,
+            fullscreen: false,
+            search_focused: false,
+            settings_search_focused: false,
+            window_width: 0.0,
             panel_rename: None,
             card_menu: None,
             sidebar_width,
@@ -930,6 +960,7 @@ impl WorkspacesView {
             sidebar_search: None,
             workspace_settings_inputs: Default::default(),
             browser_settings_input: None,
+            opacity_sliders: None,
             shortcuts_expanded: false,
             recording_shortcut: None,
             shortcut_conflict: None,
@@ -965,6 +996,7 @@ impl WorkspacesView {
             cover: connection_blocker::Cover::new(cx),
             opening_wait: None,
             theme_removal: None,
+            agent_expanded: None,
             wallpaper: Default::default(),
             trust_question: None,
             errors: Default::default(),
@@ -1057,7 +1089,7 @@ impl WorkspacesView {
         // Its workspaces are listed now, in the sidebar.
         if snapshot.pairing.done != self.snapshot.pairing.done {
             self.connect = None;
-            self.sidebar_hidden = false;
+            self.set_sidebar_hidden(false, cx);
             // The shown workspace may be one it refused until now.
             if let Some(folder) = snapshot.screen.folder()
                 && matches!(folder, DesktopWorkspace::Direct { .. })
@@ -1355,6 +1387,7 @@ impl WorkspacesView {
     fn sync_canvas(&mut self, cx: &mut Context<Self>) {
         let snapping = self.snapshot.canvas_snapping;
         let grid_style = self.snapshot.canvas_grid_style;
+        let opacity = self.snapshot.canvas_opacity;
         let wallpaper = self.wallpaper(cx);
         let agents = Arc::clone(&self.snapshot.agents);
         let agent_activity = self.snapshot.agent_activity.clone();
@@ -1395,6 +1428,7 @@ impl WorkspacesView {
                     );
                     canvas.update_snapping(snapping, cx);
                     canvas.update_grid_style(grid_style, cx);
+                    canvas.update_opacity(opacity, cx);
                     canvas.update_wallpaper(wallpaper.as_ref(), cx);
                     canvas.set_drop_document(
                         document
@@ -1441,6 +1475,7 @@ impl WorkspacesView {
                     }
                     canvas.update_snapping(snapping, cx);
                     canvas.update_grid_style(grid_style, cx);
+                    canvas.update_opacity(opacity, cx);
                     canvas.update_wallpaper(wallpaper.as_ref(), cx);
                     canvas.set_drop_document(
                         document
@@ -1614,6 +1649,14 @@ fn finish_folder_pick(
 
 impl Render for WorkspacesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.fullscreen = window.is_fullscreen();
+        self.search_focused = self.sidebar_search.as_ref().is_some_and(|search| {
+            gpui_kit::Focusable::focus_handle(search.read(cx), cx).is_focused(window)
+        });
+        self.settings_search_focused = self.settings_search.as_ref().is_some_and(|search| {
+            gpui_kit::Focusable::focus_handle(search.read(cx), cx).is_focused(window)
+        });
+        self.window_width = f32::from(window.viewport_size().width);
         if self.presence_activation.is_none() {
             self.presence_activation = Some(cx.observe_window_activation(window, |view, _, cx| {
                 if let Some((_, canvas)) = &view.canvas {
@@ -1715,23 +1758,42 @@ impl Render for WorkspacesView {
                 Some(share)
             } else if let Some((_, pane)) = &self.repository {
                 let folder = folder.clone();
-                Some(self.overlay(
-                    "repository-overlay",
-                    "Repository".into(),
-                    "Hide Repository",
-                    move |view, cx| {
-                        view.request(
-                            Request::Repository {
-                                folder: folder.clone(),
-                                intent: RepositoryIntent::Close,
-                            },
+                Some(
+                    self.overlay_with_actions(
+                        "repository-overlay",
+                        "Repository".into(),
+                        "Hide Repository",
+                        move |view, cx| {
+                            view.request(
+                                Request::Repository {
+                                    folder: folder.clone(),
+                                    intent: RepositoryIntent::Close,
+                                },
+                                cx,
+                            )
+                        },
+                        bind_button_action(
+                            design::icon_button(
+                                "repository-github-settings",
+                                design::Glyph::Settings2,
+                                "GitHub settings",
+                            ),
                             cx,
+                            |_, window, cx| {
+                                window.dispatch_action(
+                                    Box::new(settings_window::OpenSettingsPage(
+                                        settings_window::SettingsPage::SourceControl,
+                                    )),
+                                    cx,
+                                );
+                                cx.stop_propagation();
+                            },
                         )
-                    },
-                    None,
-                    pane.clone().into_any_element(),
-                    cx,
-                ))
+                        .into_any_element(),
+                        pane.clone().into_any_element(),
+                        cx,
+                    ),
+                )
             } else if usage.open {
                 let panel = workspace_usage::render(usage, folder, window, cx);
                 let folder = folder.clone();
@@ -1817,8 +1879,12 @@ impl Render for WorkspacesView {
         let tour = self
             .workspace_on_canvas()
             .and_then(|_| self.tour_overlay(window, cx));
+        if let Some((_, canvas)) = &self.canvas {
+            let inset = self.leading_inset();
+            canvas.update(cx, |canvas, cx| canvas.set_leading_inset(inset, cx));
+        }
         self.window_frame(cx)
-            .children(self.sidebar_shown().then(|| self.sidebar(cx)))
+            .children(self.sidebar_column(window, cx))
             .child(main.children(self.show_sidebar_button(cx)))
             .children(overlay)
             .children(open_dialog)
@@ -1928,7 +1994,7 @@ fn open_main_window(
         titlebar: Some(TitlebarOptions {
             title: Some("Cate".into()),
             appears_transparent: true,
-            traffic_light_position: Some(gpui_kit::point(px(14.0), px(12.0))),
+            traffic_light_position: Some(gpui_kit::point(px(10.0), px(11.0))),
         }),
         window_bounds: Some(WindowBounds::Windowed(
             bounds.unwrap_or_else(|| Bounds::centered(None, size(px(1100.0), px(720.0)), cx)),

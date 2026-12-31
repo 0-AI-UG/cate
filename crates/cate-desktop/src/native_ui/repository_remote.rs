@@ -90,8 +90,8 @@ impl RepositoryPane {
             .flex_wrap()
             .items_center()
             .gap_2()
-            .px_4()
-            .pb_2()
+            .mt_3()
+            .line_height(ui_px(16.0))
             .text_size(ui_px(12.0))
             .text_color(theme.text_secondary)
             .children(self.remote_select(shown, cx))
@@ -112,7 +112,6 @@ impl RepositoryPane {
                     )
                 })
             }))
-            .child(github_settings_button("repository-github-settings", cx))
             .into_any_element()
     }
 

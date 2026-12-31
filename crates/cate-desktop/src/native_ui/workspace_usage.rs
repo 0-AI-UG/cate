@@ -20,11 +20,11 @@ use cate_protocol::{
     },
 };
 use gpui_kit::{
-    AnyElement, App, Context, InteractiveElement, IntoElement, SharedString, Window,
+    AnyElement, App, BoxShadow, Context, InteractiveElement, IntoElement, SharedString, Window,
     base::{Disableable, Selectable},
     component::{
         Sizable,
-        button::{Button, ButtonVariants},
+        button::{Button, ButtonCustomVariant, ButtonVariants},
         spinner::Spinner,
     },
     div, img,
@@ -54,8 +54,9 @@ const SECONDS_PER_DAY: i64 = 86_400;
 pub(super) enum UsagePeriod {
     /// The 24 hours up to now, as one bucket.
     Day,
-    #[default]
     Week,
+    // Legacy opens on 30 days.
+    #[default]
     Month,
     Quarter,
 }
@@ -446,7 +447,7 @@ fn segmented<T: Copy + PartialEq + 'static>(
         .gap(px(1.0))
         .p(ui_px(2.0))
         .rounded(ui_px(8.0))
-        .border_1()
+        .border(crate::native_ui::design::HAIRLINE)
         .border_color(theme.text_primary.opacity(0.04))
         .bg(theme.canvas.blend(theme.text_primary.opacity(0.05)))
         .when(disabled, |group| group.opacity(0.5))
@@ -454,9 +455,34 @@ fn segmented<T: Copy + PartialEq + 'static>(
             let pick = Rc::clone(&pick);
             bind_button_action(
                 Button::new(SharedString::from(format!("{id}-{label}")))
-                    .ghost()
-                    .xsmall()
-                    .label(label)
+                    .custom(
+                        ButtonCustomVariant::new(cx)
+                            .foreground(match option == value {
+                                true => theme.text_primary,
+                                false => theme.text_muted,
+                            })
+                            .hover(theme.text_primary.opacity(0.05))
+                            .active(theme.canvas.blend(theme.text_primary.opacity(0.1))),
+                    )
+                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                    .text_size(ui_px(12.0))
+                    // Legacy `h-6 px-[9px] text-[12px]`.
+                    .h(ui_px(24.0))
+                    .px(ui_px(9.0))
+                    // A child keeps its size; a button's preset sets a label's.
+                    .accessibility_label(label)
+                    .child(div().text_size(ui_px(12.0)).child(label))
+                    .when(option == value, |button| {
+                        button
+                            .bg(theme.canvas.blend(theme.text_primary.opacity(0.1)))
+                            .shadow(vec![BoxShadow {
+                                color: gpui_kit::hsla(0.0, 0.0, 0.0, 0.09),
+                                offset: gpui_kit::point(px(0.0), px(1.0)),
+                                blur_radius: px(3.0),
+                                spread_radius: px(0.0),
+                                inset: false,
+                            }])
+                    })
                     .selected(option == value)
                     .disabled(disabled),
                 cx,
@@ -464,6 +490,18 @@ fn segmented<T: Copy + PartialEq + 'static>(
             )
         }))
         .into_any_element()
+}
+
+fn folder_name(folder: &DesktopWorkspace) -> String {
+    let path = match folder {
+        DesktopWorkspace::Local(path) => path.to_string_lossy().into_owned(),
+        DesktopWorkspace::Remote { folder, .. } => folder.to_string(),
+        DesktopWorkspace::Direct { .. } => "Direct workspace".into(),
+    };
+    match path.trim_end_matches('/').rsplit('/').next() {
+        Some(name) if !name.is_empty() => name.to_owned(),
+        _ => path,
+    }
 }
 
 fn request(folder: &DesktopWorkspace, intent: UsageIntent) -> Pick<()> {
@@ -530,6 +568,7 @@ pub(super) fn render(
             request(&folder, UsageIntent::Period(period))((), view, window, cx)
         })
     };
+    let wide = window.viewport_size().width >= gpui_kit::px(1536.0);
     let window_label = screen_days(screen).filter(|_| !limits_shown).map(|days| {
         if screen.period == UsagePeriod::Day {
             return "Past 24 hours".to_owned();
@@ -554,7 +593,14 @@ pub(super) fn render(
                     .child("Still scanning…"),
             )
         })
-        .when_some(window_label, |row, label| {
+        // Legacy: the workspace it counts, by its folder's name.
+        .child(
+            design::read_text("usage-workspace", folder_name(folder))
+                .min_w_0()
+                .truncate(),
+        )
+        // Legacy `2xl:block`: the window's dates only where there is room.
+        .when_some(window_label.filter(|_| wide), |row, label| {
             row.child(
                 div()
                     .text_size(ui_px(TEXT_XS))
@@ -735,7 +781,7 @@ fn table_row(
         .flex()
         .items_center()
         .py_2()
-        .border_b_1()
+        .border_b(crate::native_ui::design::HAIRLINE)
         .border_color(theme.border_subtle)
         .when(header, |row| {
             row.text_size(ui_px(TEXT_XS)).text_color(theme.text_muted)

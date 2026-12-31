@@ -66,6 +66,8 @@ impl Render for DetachedWindow {
         let root = div()
             .id("detached-window")
             .size_full()
+            .text_size(ui_px(design::metrics::TEXT_MD))
+            .line_height(gpui_kit::relative(1.5))
             .relative()
             .bg(background)
             .track_focus(&self.focus)
@@ -452,7 +454,7 @@ fn open_detached(
         titlebar: Some(TitlebarOptions {
             title: Some("Cate".into()),
             appears_transparent: false,
-            traffic_light_position: Some(point(px(14.0), px(12.0))),
+            traffic_light_position: Some(point(px(12.0), px(11.0))),
         }),
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         display_id,

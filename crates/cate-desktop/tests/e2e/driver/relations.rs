@@ -167,9 +167,25 @@ impl App {
         }
     }
 
+    /// Room for two panels side by side and what joins them.
+    pub(super) fn wide_window(&mut self) {
+        let window = self.window().unwrap().id;
+        self.driver
+            .send(&super::DriverRequest::Resize {
+                window,
+                width: 1900.0,
+                height: 1500.0,
+            })
+            .unwrap();
+    }
+
     /// Two panels side by side, the focused Browser at the left, connected.
     pub(super) fn start_connected(name: &'static str) -> Self {
         let mut app = Self::start_with_two_panels(name);
+        app.wide_window();
+        // Show both in the wider window.
+        app.settled("Browser");
+        app.key("cmd-1");
         for (tab, way) in [("Terminal 1", 200.0), ("Browser", -200.0)] {
             let tab = app.settled(tab);
             // The free part of the tab bar moves the panel.
@@ -458,6 +474,7 @@ fn a_connection_dragged_from_the_port_joins_the_facing_sides() {
 #[test]
 fn a_connection_dropped_on_empty_canvas_opens_a_connected_surface() {
     let mut app = App::start("relation-surface", &[], None);
+    app.wide_window();
     app.key("c");
     app.click("AXButton", "Add Terminal");
     let tab = app.settled("Terminal 1");

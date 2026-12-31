@@ -4,7 +4,11 @@
 //! the horizontal toolbar or to the left of the compact column. While on, a
 //! badge counts down the request's time, refreshed every 15 seconds.
 
-use super::{WorkspaceCanvas, flyouts::Flyout, toolbar::tool_size};
+use super::{
+    WorkspaceCanvas,
+    flyouts::Flyout,
+    toolbar::{tool_glyph, tool_size},
+};
 use crate::native_ui::{
     app_menu::RunCommand,
     bind_button_action,
@@ -15,6 +19,7 @@ use crate::native_ui::{
 };
 use cate_desktop::DesktopWorkspace;
 use cate_protocol::runtime_rpc::{KeepAwake, LidState};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::{
     AnyElement, Context, IntoElement, PromptLevel, Task, Window,
     base::{Disableable, Selectable},
@@ -90,7 +95,7 @@ impl WorkspaceCanvas {
 
     /// The status as this window shows it: the screen and lid of another
     /// computer are left out.
-    fn shown_keep_awake(&self) -> KeepAwakeStatus {
+    pub(super) fn shown_keep_awake(&self) -> KeepAwakeStatus {
         let mut status = self.dock_state.keep_awake.status.clone();
         if !self.on_this_computer() {
             (status.screen, status.lid) = (None, None);
@@ -177,16 +182,21 @@ impl WorkspaceCanvas {
             .action(Box::new(RunCommand(ShellCommand::ToggleKeepAwake)))
             .suppressed(open);
         let button = bind_button_action(
-            design::icon_button(
-                "canvas-keep-awake",
-                Glyph::Coffee,
-                if horizontal { tip.top() } else { tip.right() },
-            )
-            .map(tool_size)
-            .icon(design::icon(Glyph::Coffee).size(ui_px(16.0)))
-            .selected(on.is_some() || open)
-            .expanded(open)
-            .disabled(status.pending()),
+            Button::new("canvas-keep-awake")
+                .ghost()
+                .accessibility_label(workspace_power::keep_awake_label(&status, now))
+                .tip(if horizontal { tip.top() } else { tip.right() })
+                .map(|button| tool_size(button, cx))
+                .group("canvas-keep-awake")
+                .child(tool_glyph(
+                    "canvas-keep-awake",
+                    design::icon(Glyph::Coffee).size(ui_px(16.0)),
+                    on.is_some() || open,
+                    cx,
+                ))
+                .selected(on.is_some() || open)
+                .expanded(open)
+                .disabled(status.pending()),
             cx,
             |view, window, cx| {
                 view.close_flyout(window, cx);
@@ -204,7 +214,7 @@ impl WorkspaceCanvas {
                     .left(ui_px(-8.0))
                     .px_1()
                     .rounded_md()
-                    .border_1()
+                    .border(crate::native_ui::design::HAIRLINE)
                     .border_color(theme.border_subtle)
                     .bg(theme.surface[3])
                     .text_size(ui_px(9.0))

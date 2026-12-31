@@ -34,6 +34,7 @@ mod menus;
 mod outside;
 mod overlays;
 mod pages;
+mod panel_commands;
 mod pdfs;
 mod public;
 mod questions;

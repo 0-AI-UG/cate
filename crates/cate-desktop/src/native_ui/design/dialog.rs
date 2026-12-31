@@ -5,8 +5,11 @@
 use gpui_kit::{
     A11ySubtreeBuilder, App, Bounds, Context, Div, Element, ElementId, FocusHandle, Global,
     GlobalElementId, InspectorElementId, LayoutId, Pixels, Role, SharedString, Stateful,
-    WeakEntity, WeakFocusHandle, Window, WindowId, base::FocusTrapElement, prelude::*,
+    WeakEntity, WeakFocusHandle, Window, WindowId, base::FocusTrapElement, prelude::*, px,
 };
+use std::time::{Duration, Instant};
+
+const ENTRANCE: Duration = Duration::from_millis(160);
 
 #[derive(IntoElement)]
 pub(in crate::native_ui) struct Dialog {
@@ -35,6 +38,7 @@ impl RenderOnce for Dialog {
                 opened: false,
                 before: None,
                 inside: None,
+                since: Instant::now(),
             }
         });
         // After this frame, which is the first to know what the dialog holds.
@@ -42,7 +46,15 @@ impl RenderOnce for Dialog {
         window.defer(cx, move |window, cx| {
             let _ = drawn.update(cx, |held, cx| held.drawn(window, cx));
         });
-        modal(self.card.focus_trap(self.id, &held.read(cx).focus))
+        // Legacy `modal-card-in`: it fades in and rises 8px over 160ms.
+        let mut card = self.card;
+        let passed = held.read(cx).since.elapsed().as_secs_f32() / ENTRANCE.as_secs_f32();
+        if passed < 1.0 && !cx.reduce_motion() {
+            window.request_animation_frame();
+            let shown = 1.0 - (1.0 - passed).powi(3);
+            card = card.opacity(shown).mt(px(8.0 * (1.0 - shown)));
+        }
+        modal(card.focus_trap(self.id, &held.read(cx).focus))
     }
 }
 
@@ -170,6 +182,7 @@ struct Held {
     /// What has it in the dialog, as last drawn. `None` while something
     /// outside has it.
     inside: Option<FocusHandle>,
+    since: Instant,
 }
 
 impl Held {

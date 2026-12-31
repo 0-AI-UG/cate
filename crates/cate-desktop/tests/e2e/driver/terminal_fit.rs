@@ -81,7 +81,7 @@ fn a_terminal_in_the_window_takes_the_size_of_its_panel() {
     app.key("cmd-b");
     let narrow = settled(&mut app, closed.len() + 1);
     app.open_settings("Appearance");
-    app.click("AXButton", "Interface size");
+    app.click("AXButton", "UI scale");
     app.wait_active("AXMenuItem", "100%");
     for _ in 0..3 {
         app.key("down");
@@ -96,6 +96,8 @@ fn a_terminal_in_the_window_takes_the_size_of_its_panel() {
 #[test]
 fn a_terminal_on_the_canvas_follows_its_panel_but_not_the_zoom() {
     let mut app = App::start("terminal-fit-canvas", &[], Some(SIZES));
+    // Room for the border drag beside a terminal of its default width.
+    app.tall_window();
     app.key("c");
     app.click("AXButton", "Add Terminal");
     app.wait_element("AXButton", "Focus terminal");
@@ -116,7 +118,8 @@ fn a_terminal_on_the_canvas_follows_its_panel_but_not_the_zoom() {
 
     // While the border is dragged the program sees nothing; then one resize.
     let body = app.wait_element("AXButton", "Focus terminal");
-    let edge = (body.x + body.width - 1.0, body.y + body.height / 2.0);
+    // The resize band lies just outside the panel.
+    let edge = (body.x + body.width + 4.0, body.y + body.height / 2.0);
     app.mouse(MousePhase::Down, MouseButton::Left, edge, 1);
     for step in 1..=10 {
         let at = (edge.0 + 12.0 * f64::from(step), edge.1);

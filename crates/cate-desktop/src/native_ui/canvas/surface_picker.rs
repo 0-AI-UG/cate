@@ -19,8 +19,8 @@ use cate_model::{
     canvas::can_split_stack,
 };
 use gpui_kit::{
-    AnyElement, Context, KeyDownEvent, MouseButton, Role, SharedString, Window, base::Button,
-    component::Icon, div, prelude::*, px,
+    AnyElement, Context, KeyDownEvent, MouseButton, Role, SharedString, Window, base::Button, div,
+    prelude::*, px,
 };
 use std::sync::OnceLock;
 
@@ -215,6 +215,32 @@ impl WorkspaceCanvas {
         cx.notify();
     }
 
+    /// Legacy File > New Canvas: a canvas cannot live on a canvas, so it is
+    /// a tab of its own beside the focused panel.
+    pub(super) fn new_canvas(&mut self, cx: &mut Context<Self>) {
+        let Some(epoch) = self.editable_epoch().cloned() else {
+            return;
+        };
+        let Some(nonce) = nonce() else {
+            return;
+        };
+        let ids = NewPanelIds::new(&CANVAS_DEFINITION, nonce);
+        let panel = self
+            .document
+            .new_panel(&CANVAS_DEFINITION, None, ids.canvas);
+        let id = ids.panel;
+        let target = self.document.window_target(self.focused_panel().as_ref());
+        let operation = Operation::CreatePanel {
+            id: id.clone(),
+            panel,
+            target,
+        };
+        if self.send_dock_edit(epoch, operation) {
+            self.focus_when_opened(PanelKind::Canvas, &id);
+        }
+        cx.notify();
+    }
+
     fn send_dock_edit(&mut self, epoch: cate_model::EpochId, operation: Operation) -> bool {
         let sent = self
             .requests
@@ -348,7 +374,16 @@ impl WorkspaceCanvas {
                     .flex_col()
                     .items_center()
                     .gap(px(20.0))
-                    .child(design::logo(32.0, muted).opacity(0.6))
+                    // Legacy `CateLogo size={61}` takes a square.
+                    .child(
+                        div()
+                            .size(px(61.0))
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .justify_center()
+                            .child(design::logo(32.0, muted).opacity(0.6)),
+                    )
                     .child(list),
             )
             .into_any_element()
@@ -434,7 +469,7 @@ impl WorkspaceCanvas {
                     pick(view, definition, window, cx);
                 }))
                 .child(
-                    design::icon(kind_glyph(definition.kind))
+                    design::icon(design::panel_glyph(definition.kind))
                         .size(px(14.0))
                         .text_color(muted),
                 )
@@ -485,7 +520,7 @@ impl WorkspaceCanvas {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(super::node_dock::NODE_RADIUS - 3.0))
+                .rounded(px(if compact { 6.5 } else { 6.0 }))
                 .bg(rest)
                 .text_color(muted)
                 .cursor_pointer()
@@ -495,11 +530,7 @@ impl WorkspaceCanvas {
                     cx.stop_propagation();
                     view.add_surface_tab(&target, cx);
                 }))
-                .child(
-                    design::icon(Glyph::Plus)
-                        .size(ui_px(if compact { 12.0 } else { 13.0 }))
-                        .text_color(muted),
-                )
+                .child(design::icon(Glyph::Plus).size(ui_px(if compact { 12.0 } else { 13.0 })))
                 .into_any_element(),
         )
     }
@@ -517,7 +548,7 @@ impl WorkspaceCanvas {
         let allowed = self.stack_can_split(stack, Axis::Horizontal);
         let theme = &cx.cate().app;
         let (muted, text, hover) = (theme.text_muted, theme.text_primary, theme.hover);
-        let side = if compact { 20.0 } else { 24.0 };
+        let side = if compact { 22.0 } else { 24.0 };
         let target = stack.clone();
         Some(
             div()
@@ -534,7 +565,7 @@ impl WorkspaceCanvas {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(super::node_dock::NODE_RADIUS - 3.0))
+                .rounded(px(if compact { 6.5 } else { 6.0 }))
                 .text_color(muted)
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .when(!allowed, |button| button.opacity(0.4))
@@ -548,12 +579,7 @@ impl WorkspaceCanvas {
                             cx.notify();
                         }))
                 })
-                .child(
-                    Icon::default()
-                        .path("icons/panel-right.svg")
-                        .size(ui_px(if compact { 12.0 } else { 14.0 }))
-                        .text_color(muted),
-                )
+                .child(design::icon(Glyph::Columns2).size(ui_px(if compact { 12.0 } else { 14.0 })))
                 .into_any_element(),
         )
     }
@@ -597,17 +623,6 @@ pub(super) fn nonce() -> Option<u128> {
     Some(u128::from_le_bytes(bytes))
 }
 
-pub(super) fn kind_glyph(kind: PanelKind) -> Glyph {
-    match kind {
-        PanelKind::Terminal => Glyph::Terminal,
-        PanelKind::Editor => Glyph::Files,
-        PanelKind::Browser => Glyph::Globe,
-        PanelKind::Review => Glyph::GitCompare,
-        PanelKind::Canvas => Glyph::LayoutDashboard,
-        PanelKind::Surface => Glyph::Plus,
-    }
-}
-
 /// One key per label: the first of its letters or digits no earlier row has
 /// taken (legacy `choiceKeys`).
 pub(super) fn choice_keys<'a>(labels: impl IntoIterator<Item = &'a str>) -> Vec<Option<char>> {
@@ -637,7 +652,10 @@ mod tests {
 
     #[test]
     fn review_uses_the_git_compare_glyph() {
-        assert!(matches!(kind_glyph(PanelKind::Review), Glyph::GitCompare));
+        assert!(matches!(
+            design::panel_glyph(PanelKind::Review),
+            Glyph::GitCompare
+        ));
     }
 
     #[test]
@@ -656,10 +674,10 @@ mod tests {
     #[test]
     fn dock_panel_fixtures_use_the_native_choices_and_shared_chrome_metadata() {
         let fixtures = [
-            (&EDITOR_DEFINITION, Glyph::Files),
+            (&EDITOR_DEFINITION, Glyph::Folders),
             (&TERMINAL_DEFINITION, Glyph::Terminal),
             (&BROWSER_DEFINITION, Glyph::Globe),
-            (&CANVAS_DEFINITION, Glyph::LayoutDashboard),
+            (&CANVAS_DEFINITION, Glyph::Grid2x2),
             (&REVIEW_DEFINITION, Glyph::GitCompare),
             (&SURFACE_DEFINITION, Glyph::Plus),
         ];
@@ -671,7 +689,7 @@ mod tests {
             .zip(fixtures)
         {
             assert!(std::ptr::eq(choice, definition), "{}", definition.label);
-            assert_eq!(kind_glyph(choice.kind), glyph);
+            assert_eq!(design::panel_glyph(choice.kind), glyph);
             let record = new_panel(choice, None);
             assert!(record.title.starts_with(definition.default_title));
             let mut stored = serde_json::to_value(&record).unwrap();

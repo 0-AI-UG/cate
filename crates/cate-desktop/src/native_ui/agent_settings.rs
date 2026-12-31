@@ -19,56 +19,127 @@ use cate_model::{AgentHookMode, AgentProvider, PanelId, with_agent_hook_mode};
 use cate_protocol::runtime_rpc::{AgentSetupRun, AgentSetupStatus};
 use cate_protocol::terminal_rpc::{AgentInstallation, AgentSetup, AgentSetupAction, AgentSignIn};
 use gpui_kit::{
-    AnyElement, Context, IntoElement, SharedString, Window, base::Disableable,
-    component::switch::Switch, div, img, prelude::*,
+    AnyElement, Context, IntoElement, SharedString, Window,
+    base::Disableable,
+    component::{
+        Sizable,
+        button::{Button as StyledButton, ButtonVariants},
+        switch::Switch,
+    },
+    div, img,
+    prelude::*,
 };
 
-/// The hook line of one agent row (legacy `agentHookStatus`, reduced to
-/// what the runtime reports).
-pub(super) fn status(installed: Option<bool>, mode: Option<AgentHookMode>) -> &'static str {
-    match (installed, mode) {
-        (None, _) | (_, None) => "Checking…",
-        (Some(false), _) => "Not found on this computer's terminal PATH",
-        (Some(true), Some(AgentHookMode::Off)) => "Off for new terminals",
-        (Some(true), Some(AgentHookMode::On)) => "On for new terminals",
+/// The Cate integration line of an expanded row (legacy `agentHookStatus`,
+/// reduced to what the runtime reports).
+pub(super) fn status(mode: Option<AgentHookMode>) -> &'static str {
+    match mode {
+        None => "Checking Cate integration",
+        Some(AgentHookMode::Off) => "Off for new terminals",
+        Some(AgentHookMode::On) => "On for new terminals",
     }
 }
 
-/// The installation and account line of one agent row (legacy Agents
-/// settings' Version and Account rows), once the runtime probed the CLI.
-pub(super) fn setup_line(setup: &AgentSetup) -> Option<String> {
-    let version = match &setup.installation {
-        AgentInstallation::Missing => return None,
-        AgentInstallation::Failed => return Some("The CLI version check failed".into()),
-        AgentInstallation::Outdated { version, minimum } => {
-            return Some(format!(
-                "{version} · Update to {minimum} or newer for Cate support"
-            ));
-        }
-        AgentInstallation::Installed { version } => version,
+/// How one agent stands, as its closed row says it (legacy row `status`):
+/// the words, and whether its dot is green.
+pub(super) fn state_label(
+    installed: Option<bool>,
+    mode: Option<AgentHookMode>,
+    setup: Option<&AgentSetup>,
+) -> (&'static str, bool) {
+    let Some(installed) = installed else {
+        return ("Checking…", false);
     };
-    let account = match &setup.sign_in {
-        // Electron names the account by its email or name, then the plan.
+    match setup.map(|setup| &setup.installation) {
+        _ if !installed => ("Not installed", false),
+        Some(AgentInstallation::Missing) => ("Not installed", false),
+        Some(AgentInstallation::Failed | AgentInstallation::Outdated { .. }) => {
+            ("Unavailable", false)
+        }
+        _ if mode == Some(AgentHookMode::Off) => ("Cate integration off", false),
+        _ => match setup.map(|setup| &setup.sign_in) {
+            Some(AgentSignIn::SignedOut) => ("Sign in", false),
+            _ => ("Ready", true),
+        },
+    }
+}
+
+/// The account of an installed CLI (legacy `authenticationLabel` and plan).
+pub(super) fn identity_line(setup: &AgentSetup) -> Option<String> {
+    if matches!(setup.installation, AgentInstallation::Missing) {
+        return None;
+    }
+    Some(match &setup.sign_in {
         AgentSignIn::SignedIn {
             plan,
-            account: Some(account),
-            ..
-        } => match plan {
-            Some(plan) => format!("{} · {plan}", account.as_str()),
-            None => account.as_str().to_owned(),
-        },
-        AgentSignIn::SignedIn { plan, method, .. } => {
-            let detail = plan.as_deref().or(method.as_deref());
-            detail.map_or_else(
-                || "Signed in".to_owned(),
-                |detail| format!("Signed in ({detail})"),
-            )
+            account,
+            method,
+        } => {
+            let who = match (account, method) {
+                (Some(account), _) => account.as_str().to_owned(),
+                (None, Some(method)) => format!("Signed in · {}", method.as_str()),
+                (None, None) => "Signed in".to_owned(),
+            };
+            match plan {
+                Some(plan) => format!("{who} · {plan}"),
+                None => who,
+            }
         }
-        AgentSignIn::SignedOut => "Signed out · sign in from its terminal".to_owned(),
-        // Legacy `accountLine`.
+        AgentSignIn::SignedOut => "Not signed in".to_owned(),
         AgentSignIn::Unknown => "Account unavailable".to_owned(),
-    };
-    Some(format!("{version} · {account}"))
+    })
+}
+
+/// The Version or Install value of an expanded row.
+pub(super) fn version_line(setup: Option<&AgentSetup>) -> String {
+    match setup.map(|setup| &setup.installation) {
+        Some(AgentInstallation::Installed { version }) => version.clone(),
+        Some(AgentInstallation::Outdated { version, minimum }) => {
+            format!("{version} · Update to {minimum} or newer for Cate support")
+        }
+        Some(AgentInstallation::Failed) => "The CLI version check failed".into(),
+        Some(AgentInstallation::Missing) | None => "Not installed".into(),
+    }
+}
+
+/// One row of an expanded agent: a label over its value, with its action at
+/// the end (legacy `AgentSetupRow`).
+fn option_row(
+    id: SharedString,
+    label: &'static str,
+    value: impl Into<SharedString>,
+    actions: Vec<AnyElement>,
+    cx: &Context<WorkspacesView>,
+) -> gpui_kit::Div {
+    let theme = &cx.cate().app;
+    div()
+        .min_h(ui_px(48.0))
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_4()
+        .py_2()
+        .border_t(crate::native_ui::design::HAIRLINE)
+        .border_color(theme.border_subtle)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .min_w_0()
+                .child(
+                    div()
+                        .text_size(ui_px(metrics::TEXT_MD))
+                        .text_color(theme.text_primary)
+                        .child(label),
+                )
+                .child(
+                    design::read_text(id, value)
+                        .mt_0p5()
+                        .text_size(ui_px(metrics::TEXT_XS))
+                        .text_color(theme.text_muted),
+                ),
+        )
+        .child(div().flex().flex_none().gap_1p5().children(actions))
 }
 
 /// The setup a row offers (legacy Install, Sign in and Switch account): an
@@ -206,6 +277,7 @@ pub(super) fn render(
     computer: &str,
     setups: &[AgentSetupRun],
     folder: Option<&DesktopWorkspace>,
+    expanded: Option<AgentProvider>,
     cx: &mut Context<WorkspacesView>,
 ) -> AnyElement {
     let theme = cx.cate().app.clone();
@@ -220,19 +292,11 @@ pub(super) fn render(
             .setups
             .as_ref()
             .and_then(|setups| setups.iter().find(|setup| setup.provider == provider));
-        let attention = setup.is_some_and(|setup| {
-            matches!(setup.sign_in, AgentSignIn::SignedOut)
-                || matches!(
-                    setup.installation,
-                    AgentInstallation::Outdated { .. } | AgentInstallation::Failed
-                )
-        });
         let shown = shown_setup(setups, provider);
         let running = shown
             .as_ref()
             .map(|(run, _)| *run)
             .filter(|run| run.status == AgentSetupStatus::Running);
-        let failed = shown.is_some() && running.is_none();
         let target = shown.as_ref().and_then(|(run, _)| {
             Some((
                 computer.to_owned(),
@@ -240,60 +304,82 @@ pub(super) fn render(
                 run.panel.clone()?,
             ))
         });
-        let setup_line = match shown {
-            Some((_, line)) => Some(line),
-            None => setup.and_then(setup_line),
-        };
-        let mut actions = Vec::new();
+        let progress = shown.map(|(_, line)| line);
+        let (state, ready) = state_label(installed, mode, setup);
+        let identity = setup
+            .filter(|_| installed != Some(false))
+            .and_then(identity_line);
+        let is_open = expanded == Some(provider);
+        let mut actions: Vec<AnyElement> = Vec::new();
+        let mut account_actions: Vec<AnyElement> = Vec::new();
+        let mut version_actions: Vec<AnyElement> = Vec::new();
         if let Some((computer, workspace, panel)) = target {
-            actions.push(bind_button_action(
-                design::button(
-                    SharedString::from(format!("agent-setup-open-{}", provider.as_str())),
-                    "Open setup terminal",
-                ),
-                cx,
-                move |view, window, cx| {
-                    view.open_setup_terminal(&computer, &workspace, &panel, window, cx)
-                },
-            ));
+            actions.push(
+                bind_button_action(
+                    design::button(
+                        SharedString::from(format!("agent-setup-open-{}", provider.as_str())),
+                        "Open setup terminal",
+                    ),
+                    cx,
+                    move |view, window, cx| {
+                        view.open_setup_terminal(&computer, &workspace, &panel, window, cx)
+                    },
+                )
+                .into_any_element(),
+            );
         }
         if let Some(run) = running {
             let id = run.id;
-            actions.push(bind_button_action(
-                design::button(
-                    SharedString::from(format!("agent-setup-cancel-{}", provider.as_str())),
-                    "Cancel",
-                ),
-                cx,
-                move |view, _, cx| {
-                    view.request(Request::Computer(ComputerIntent::CancelAgentSetup(id)), cx)
-                },
-            ));
+            actions.push(
+                bind_button_action(
+                    design::button(
+                        SharedString::from(format!("agent-setup-cancel-{}", provider.as_str())),
+                        "Cancel",
+                    ),
+                    cx,
+                    move |view, _, cx| {
+                        view.request(Request::Computer(ComputerIntent::CancelAgentSetup(id)), cx)
+                    },
+                )
+                .into_any_element(),
+            );
         } else if let Some((action, label)) = setup_action(installed, setup) {
             let folder = folder.cloned();
-            actions.push(bind_button_action(
-                design::button(
-                    SharedString::from(format!("agent-setup-{}", provider.as_str())),
-                    label,
+            let row = match action {
+                AgentSetupAction::Install => &mut version_actions,
+                AgentSetupAction::SignIn => &mut account_actions,
+            };
+            row.push(
+                bind_button_action(
+                    design::button(
+                        SharedString::from(format!("agent-setup-{}", provider.as_str())),
+                        label,
+                    )
+                    .disabled(
+                        folder.is_none() || screen.setup_opening || screen.starting.is_some(),
+                    ),
+                    cx,
+                    move |view, window, cx| {
+                        if let Some(folder) = &folder {
+                            view.start_agent_setup(folder, provider, action, window, cx)
+                        }
+                    },
                 )
-                .disabled(folder.is_none() || screen.setup_opening || screen.starting.is_some()),
-                cx,
-                move |view, window, cx| {
-                    if let Some(folder) = &folder {
-                        view.start_agent_setup(folder, provider, action, window, cx)
-                    }
-                },
-            ));
+                .into_any_element(),
+            );
         }
-        actions.push(bind_button_action(
-            design::button(
-                SharedString::from(format!("agent-download-{}", provider.as_str())),
-                "Download",
+        version_actions.push(
+            bind_button_action(
+                design::button(
+                    SharedString::from(format!("agent-download-{}", provider.as_str())),
+                    "Download",
+                )
+                .tip(format!("Official {name} download")),
+                cx,
+                move |_, _, cx| cx.open_url(download_url(provider)),
             )
-            .tip(format!("Official {name} download")),
-            cx,
-            move |_, _, cx| cx.open_url(download_url(provider)),
-        ));
+            .into_any_element(),
+        );
         let integration = {
             let folder = folder.cloned();
             let hooks = screen.hooks.clone();
@@ -329,93 +415,161 @@ pub(super) fn render(
                 let _ = entity.update(cx, |view, cx| view.request(request, cx));
             })
         };
-        div()
+        let dot = |green: bool| {
+            div()
+                .size(ui_px(6.0))
+                .flex_none()
+                .rounded_full()
+                .bg(match green {
+                    true => theme.git_added,
+                    false => theme.text_muted.opacity(0.4),
+                })
+        };
+        let header = bind_button_action(
+            StyledButton::new(SharedString::from(format!(
+                "agent-row-{}",
+                provider.as_str()
+            )))
+            .ghost()
+            .w_full()
+            .h_auto()
             .min_h(ui_px(56.0))
-            .flex()
-            .items_center()
-            .gap_3()
+            .px_0()
             .py_2()
-            .when(provider != AgentProvider::ALL[0], |row| {
-                row.border_t_1().border_color(theme.border_subtle)
-            })
-            .child(img(agent_logo(provider)).size(ui_px(20.0)).flex_none())
+            .accessibility_label(format!("{name} settings"))
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        design::read_text(format!("agent-name-{}", provider.as_str()), name)
-                            .text_size(ui_px(metrics::TEXT_MD))
-                            .text_color(theme.text_primary),
-                    )
-                    .child(
-                        design::read_text(
-                            format!("agent-status-{}", provider.as_str()),
-                            status(installed, mode),
-                        )
-                        .mt_0p5()
-                        .text_size(ui_px(metrics::TEXT_XS))
-                        .text_color(if installed == Some(false) {
-                            theme.text_muted
-                        } else {
-                            theme.text_secondary
-                        }),
-                    )
-                    .when_some(setup_line, |column, line| {
-                        column.child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_1()
-                                .children(running.is_some().then(|| {
-                                    use gpui_kit::component::Sizable;
-                                    gpui_kit::component::spinner::Spinner::new()
-                                        .with_size(gpui_kit::px(12.0))
-                                }))
-                                .text_size(ui_px(metrics::TEXT_XS))
-                                .text_color(if (attention || failed) && running.is_none() {
-                                    theme.activity_orange
-                                } else {
-                                    theme.text_muted
-                                })
-                                .child(line),
-                        )
-                    }),
-            )
-            .children(actions)
-            .child(
-                div()
+                    .w_full()
                     .flex()
                     .items_center()
-                    .gap_2()
-                    .text_size(ui_px(metrics::TEXT_XS))
-                    .text_color(theme.text_muted)
-                    .child("Cate integration")
-                    .child(integration),
-            )
+                    .gap_3()
+                    .child(img(agent_logo(provider)).size(ui_px(22.0)).flex_none())
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .items_start()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        design::read_text(
+                                            format!("agent-name-{}", provider.as_str()),
+                                            name,
+                                        )
+                                        .text_size(ui_px(metrics::TEXT_MD))
+                                        .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                        .text_color(theme.text_primary),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_1()
+                                            .child(dot(ready))
+                                            .child(
+                                                design::read_text(
+                                                    format!("agent-state-{}", provider.as_str()),
+                                                    state,
+                                                )
+                                                .text_size(ui_px(10.0))
+                                                .text_color(theme.text_muted),
+                                            ),
+                                    ),
+                            )
+                            .children(identity.clone().map(|identity| {
+                                design::read_text(
+                                    format!("agent-identity-{}", provider.as_str()),
+                                    identity,
+                                )
+                                .mt_0p5()
+                                .text_size(ui_px(11.0))
+                                .text_color(theme.text_muted)
+                            })),
+                    )
+                    .child(
+                        design::icon(if is_open {
+                            design::Glyph::ChevronUp
+                        } else {
+                            design::Glyph::ChevronDown
+                        })
+                        .small()
+                        .text_color(theme.text_muted),
+                    ),
+            ),
+            cx,
+            move |view, _, cx| {
+                view.agent_expanded = (!is_open).then_some(provider);
+                cx.notify();
+            },
+        );
+        let options = is_open.then(|| {
+            let mut rows = Vec::new();
+            if let Some(identity) = identity {
+                rows.push(option_row(
+                    format!("agent-account-{}", provider.as_str()).into(),
+                    "Account",
+                    identity,
+                    account_actions,
+                    cx,
+                ));
+            }
+            rows.push(option_row(
+                format!("agent-status-{}", provider.as_str()).into(),
+                "Cate integration",
+                status(mode),
+                vec![integration.into_any_element()],
+                cx,
+            ));
+            let installed_now = installed != Some(false);
+            rows.push(option_row(
+                format!("agent-version-{}", provider.as_str()).into(),
+                if installed_now { "Version" } else { "Install" },
+                version_line(setup),
+                version_actions,
+                cx,
+            ));
+            div().flex().flex_col().pb_1().children(rows)
+        });
+        div()
+            .flex()
+            .flex_col()
+            // The line under an agent runs to the card's edges.
+            .mx(ui_px(-12.0))
+            .px_3()
+            .border_b(crate::native_ui::design::HAIRLINE)
+            .border_color(theme.border_subtle)
+            .child(header)
+            .children(options)
+            .when_some(progress, |row, line| {
+                row.child(
+                    div()
+                        .pb_2()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .text_size(ui_px(metrics::TEXT_XS))
+                        .text_color(theme.text_secondary)
+                        .children(running.is_some().then(|| {
+                            gpui_kit::component::spinner::Spinner::new()
+                                .with_size(gpui_kit::px(12.0))
+                        }))
+                        .child(design::read_text(
+                            format!("agent-progress-{}", provider.as_str()),
+                            line,
+                        ))
+                        .children(actions),
+                )
+            })
     });
     div()
         .flex()
         .flex_col()
-        .child(
-            div()
-                .py_2()
-                .text_size(ui_px(metrics::TEXT_XS))
-                .text_color(theme.text_muted)
-                .child("Cate integration lets an agent report its status, changes and prompts."),
-        )
-        .when(screen.agents.as_ref().is_some_and(Vec::is_empty), |page| {
-            page.child(
-                design::inline_notice(
-                    "agent-settings-none",
-                    "No agent CLI was found on this computer's terminal PATH.",
-                    cx,
-                )
-                .mx_0(),
-            )
-        })
         .children(rows)
         .when(folder.is_none() && screen.agents.is_some(), |page| {
             page.child(
@@ -436,51 +590,40 @@ mod tests {
     use super::*;
 
     #[test]
-    fn setup_line_reports_version_and_account_without_identity() {
+    fn a_closed_row_says_how_the_agent_stands_and_who_is_signed_in() {
         let setup = |installation, sign_in| AgentSetup {
             provider: AgentProvider::ClaudeCode,
             installation,
             sign_in,
         };
         let installed = || AgentInstallation::Installed {
-            version: "2.1.3 (Claude Code)".into(),
+            version: "2.1.3".into(),
         };
+        let on = Some(AgentHookMode::On);
+        let signed_out = setup(installed(), AgentSignIn::SignedOut);
+        assert_eq!(state_label(None, on, None), ("Checking…", false));
+        assert_eq!(state_label(Some(false), on, None), ("Not installed", false));
+        assert_eq!(state_label(Some(true), on, None), ("Ready", true));
         assert_eq!(
-            setup_line(&setup(AgentInstallation::Missing, AgentSignIn::Unknown)),
-            None
-        );
-        assert_eq!(
-            setup_line(&setup(
-                installed(),
-                AgentSignIn::SignedIn {
-                    plan: Some("max".into()),
-                    method: None,
-                    account: None
-                }
-            ))
-            .unwrap(),
-            "2.1.3 (Claude Code) · Signed in (max)"
+            state_label(Some(true), Some(AgentHookMode::Off), None),
+            ("Cate integration off", false)
         );
         assert_eq!(
-            setup_line(&setup(installed(), AgentSignIn::Unknown)).unwrap(),
-            "2.1.3 (Claude Code) · Account unavailable"
+            state_label(Some(true), on, Some(&signed_out)),
+            ("Sign in", false)
         );
-        assert!(
-            setup_line(&setup(installed(), AgentSignIn::SignedOut))
-                .unwrap()
-                .contains("Signed out")
+        assert_eq!(identity_line(&signed_out).unwrap(), "Not signed in");
+        let plan = setup(
+            installed(),
+            AgentSignIn::SignedIn {
+                plan: Some("max".into()),
+                method: None,
+                account: None,
+            },
         );
-        assert!(
-            setup_line(&setup(
-                AgentInstallation::Outdated {
-                    version: "1.3.9".into(),
-                    minimum: "1.4.0".into()
-                },
-                AgentSignIn::Unknown
-            ))
-            .unwrap()
-            .contains("Update to 1.4.0")
-        );
+        assert_eq!(identity_line(&plan).unwrap(), "Signed in · max");
+        assert_eq!(version_line(Some(&plan)), "2.1.3");
+        assert_eq!(version_line(None), "Not installed");
     }
 
     #[test]
@@ -546,13 +689,9 @@ mod tests {
 
     #[test]
     fn status_explains_installation_and_hook_mode() {
-        assert_eq!(status(None, Some(AgentHookMode::On)), "Checking…");
-        assert!(status(Some(false), Some(AgentHookMode::On)).contains("Not found"));
-        assert_eq!(
-            status(Some(true), Some(AgentHookMode::On)),
-            "On for new terminals"
-        );
-        assert!(status(Some(true), Some(AgentHookMode::Off)).contains("Off"));
+        assert_eq!(status(None), "Checking Cate integration");
+        assert_eq!(status(Some(AgentHookMode::On)), "On for new terminals");
+        assert!(status(Some(AgentHookMode::Off)).contains("Off"));
         let screen = AgentSpawnScreen {
             hooks: Some(serde_json::json!({"pi": "off"})),
             ..AgentSpawnScreen::default()

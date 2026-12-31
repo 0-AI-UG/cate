@@ -1,7 +1,7 @@
 use super::WorkspaceCanvas;
 use crate::native_ui::{
     bind_button_action,
-    design::{Glyph, Tip, Tipped, icon},
+    design::{self, ActiveCateTheme, Glyph, Tip, Tipped, icon, ui_px},
     terminal_session::{TerminalFind, TerminalFindState, TerminalPane, TerminalSearchAction},
     worker::Request,
 };
@@ -11,7 +11,7 @@ use gpui_kit::{
     AnyElement, App, Context, Entity, Focusable, IntoElement, KeyDownEvent, MouseButton, Window,
     base::Disableable,
     component::{
-        ActiveTheme, Sizable,
+        Sizable,
         button::{Button, ButtonVariants},
         input::{Input, InputEvent, InputState},
     },
@@ -196,7 +196,7 @@ impl WorkspaceCanvas {
                 .accessibility_label(label)
                 .tip(tip)
                 .ghost()
-                .xsmall()
+                .size(ui_px(24.0))
         };
         let navigation = |id, glyph_text, label, tip, direction| {
             bind_button_action(
@@ -208,7 +208,12 @@ impl WorkspaceCanvas {
                 },
             )
         };
-        let theme = cx.theme();
+        // The bar takes the keyboard as it opens.
+        let focused = true;
+        let (bar, border, muted) = {
+            let theme = &cx.cate().app;
+            (theme.surface[3], theme.border_subtle, theme.text_muted)
+        };
         Some(
             div()
                 .id("terminal-find-controls")
@@ -218,18 +223,32 @@ impl WorkspaceCanvas {
                 .gap_1()
                 .px_2()
                 .py_1()
-                .bg(theme.secondary)
-                .border_b_1()
-                .border_color(theme.border)
+                .bg(bar)
+                .border_b(crate::native_ui::design::HAIRLINE)
+                .border_color(border)
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(|_, _, cx| cx.stop_propagation())
                 .child(
                     div().flex_1().min_w_0().child(
-                        Input::new(&open.query)
-                            .id("terminal-find-query")
-                            .aria_label("Terminal search text")
-                            .xsmall()
-                            .readonly(search_pending(pane) || pane.scrolling),
+                        design::search_field(focused, cx)
+                            .child(
+                                icon(Glyph::Search)
+                                    .size(ui_px(14.0))
+                                    .flex_none()
+                                    .text_color(muted),
+                            )
+                            .child(
+                                div().flex_1().min_w_0().child(
+                                    Input::new(&open.query)
+                                        .id("terminal-find-query")
+                                        .aria_label("Terminal search text")
+                                        .appearance(false)
+                                        .small()
+                                        .px_0()
+                                        .text_size(ui_px(13.0))
+                                        .readonly(search_pending(pane) || pane.scrolling),
+                                ),
+                            ),
                     ),
                 )
                 .child(navigation(

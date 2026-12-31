@@ -3,17 +3,18 @@
 
 use super::{
     RepositoryAction, RepositoryPane, RepositorySources, bind_button_action,
+    branch_cleanup_candidates, chrome,
     design::{self, Glyph},
-    file_path_label,
+    file_path_label, valid_branch_name,
 };
 use crate::native_ui::design::{ActiveCateTheme, ui_px};
 use cate_protocol::repository_rpc::{Branch, BranchInventory, MAX_BRANCHES};
 use gpui_kit::{
-    AnyElement, Context, Entity, IntoElement, Role, Window,
+    AnyElement, Context, Div, Entity, IntoElement, Role, Window,
     base::Disableable,
     component::{
         Sizable,
-        button::{Button, ButtonVariants},
+        button::Button,
         input::{Input, InputEvent, InputState},
     },
     div,
@@ -22,7 +23,7 @@ use gpui_kit::{
 };
 use std::{ops::Range, sync::Arc};
 
-const ROW_HEIGHT: f32 = 30.0;
+const ROW_HEIGHT: f32 = 44.0;
 const SHOWN_ROWS: usize = 9;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -123,8 +124,7 @@ impl RepositoryPane {
         div()
             .flex()
             .flex_col()
-            .gap_1()
-            .children(filter.map(filter_field))
+            .children(self.branch_search(cx))
             .children(unborn)
             .child(list)
             .when(nothing, |list| {
@@ -172,27 +172,31 @@ impl RepositoryPane {
             })
         };
         let check_out = act(
-            Button::new(format!("repository-branch-{id}"))
-                .ghost()
-                .small()
-                .w_full()
-                .accessibility_label(name.clone())
-                .disabled(!idle)
-                .child(
-                    div()
-                        .flex()
-                        .w_full()
-                        .min_w_0()
-                        .items_center()
-                        .gap_2()
-                        .text_color(if current {
-                            theme.text_primary
-                        } else {
-                            theme.text_secondary
-                        })
-                        .child(design::icon(Glyph::GitBranch).size(ui_px(11.0)))
-                        .child(div().min_w_0().truncate().child(name.clone())),
-                ),
+            chrome::row(
+                format!("repository-branch-{id}"),
+                gpui_kit::transparent_black(),
+                cx,
+            )
+            .p_0()
+            .w_full()
+            .accessibility_label(name.clone())
+            .disabled(!idle)
+            .child(
+                div()
+                    .flex()
+                    .w_full()
+                    .min_w_0()
+                    .items_center()
+                    .gap_2()
+                    .text_size(ui_px(13.0))
+                    .text_color(if current {
+                        theme.text_primary
+                    } else {
+                        theme.text_secondary
+                    })
+                    .child(design::icon(Glyph::GitBranch).size(ui_px(11.0)))
+                    .child(div().min_w_0().truncate().child(name.clone())),
+            ),
             |checkout, inventory, target| RepositoryAction::SwitchBranch {
                 checkout,
                 inventory,
@@ -224,7 +228,7 @@ impl RepositoryPane {
             act(
                 design::icon_button(
                     format!("repository-delete-branch-{id}"),
-                    Glyph::Close,
+                    Glyph::Trash2,
                     "Delete branch",
                 )
                 .xsmall()
@@ -241,13 +245,24 @@ impl RepositoryPane {
         div()
             .id(group.clone())
             .group(group.clone())
+            .w_full()
             .h(ui_px(ROW_HEIGHT))
             .flex()
             .items_center()
             .gap_1()
+            .px_4()
+            .border_b(crate::native_ui::design::HAIRLINE)
+            .border_color(theme.border_subtle)
+            .hover(|row| row.bg(theme.hover))
             .child(div().flex_1().min_w_0().child(check_out))
             .when(current, |row| {
-                row.child(div().flex_none().text_xs().child("current"))
+                row.child(
+                    div()
+                        .flex_none()
+                        .text_size(ui_px(9.0))
+                        .text_color(theme.activity_green)
+                        .child("current"),
+                )
             })
             .child(
                 div()
@@ -272,9 +287,97 @@ type Checkout = Option<cate_protocol::repository_rpc::WorktreeRepositorySelectio
 fn filter_field(filter: &Entity<InputState>) -> Input {
     Input::new(filter)
         .id("repository-branch-filter")
-        .small()
-        .prefix(design::icon(Glyph::Search))
         .aria_label("Filter branches")
+}
+
+impl RepositoryPane {
+    /// The filter with what makes and cleans up branches, or the field for a
+    /// new branch's name.
+    fn branch_search(&self, cx: &Context<Self>) -> Option<Div> {
+        let filter = self.branch_filter.as_ref()?;
+        let theme = &cx.cate().app;
+        let form = self.branch_input.as_ref();
+        let naming = form.filter(|_| self.naming_branch);
+        let row = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_1()
+            .p_3()
+            .border_b(crate::native_ui::design::HAIRLINE)
+            .border_color(theme.border_subtle)
+            .bg(theme.surface[1].opacity(0.5));
+        let toggle = |id: &'static str, glyph, label: &'static str| {
+            bind_button_action(
+                design::icon_button(id, glyph, label).size(ui_px(32.0)),
+                cx,
+                |view, _, cx| {
+                    view.naming_branch = !view.naming_branch;
+                    cx.notify();
+                    cx.stop_propagation();
+                },
+            )
+        };
+        if let Some(form) = naming {
+            let input = form.input.clone();
+            let disabled = self.snapshot.branch_mutating
+                || self.snapshot.refresh_error.is_some()
+                || !valid_branch_name(input.read(cx).value().trim());
+            let label = if self.snapshot.branch_mutating {
+                "Updating branches…"
+            } else {
+                "Create and Switch"
+            };
+            let create = design::icon_button("repository-create-branch", Glyph::Check, label)
+                .size(ui_px(24.0))
+                .disabled(disabled);
+            let name = Input::new(&input)
+                .id("repository-branch-name")
+                .small()
+                .aria_label("Branch name");
+            return Some(
+                row.child(div().flex_1().min_w_0().child(name))
+                    .child(bind_button_action(create, cx, move |view, _, cx| {
+                        view.submit_branch(&input, cx);
+                        cx.stop_propagation();
+                    }))
+                    .child(toggle("repository-cancel-branch", Glyph::Close, "Cancel")),
+            );
+        }
+        let cleanup = form.and_then(|form| {
+            branch_cleanup_candidates(&form.inventory).next()?;
+            let checkout = form.checkout.clone();
+            let inventory = Arc::clone(&form.inventory);
+            let button = design::icon_button(
+                "repository-branch-cleanup",
+                Glyph::Trash2,
+                "Clean Up Merged Branches",
+            )
+            .size(ui_px(32.0))
+            .disabled(
+                self.snapshot.branch_mutating
+                    || self.snapshot.branch_cleanup.is_some()
+                    || self.snapshot.refresh_error.is_some(),
+            );
+            Some(bind_button_action(button, cx, move |view, _, cx| {
+                (view.on_action)(RepositoryAction::PrepareBranchCleanup {
+                    checkout: checkout.clone(),
+                    inventory: Arc::clone(&inventory),
+                });
+                cx.stop_propagation();
+            }))
+        });
+        Some(
+            row.child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(chrome::field(filter_field(filter), cx)),
+            )
+            .children(form.map(|_| toggle("repository-new-branch", Glyph::Plus, "New branch")))
+            .children(cleanup),
+        )
+    }
 }
 
 fn remote_heading(cx: &Context<RepositoryPane>) -> AnyElement {

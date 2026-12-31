@@ -53,6 +53,15 @@ impl SharedBorderResize {
         &self.members
     }
 
+    /// The resize without the neighbors `left_out` names; `None` when the
+    /// dragged node is all that is left.
+    pub fn without(mut self, left_out: impl Fn(&NodeId) -> bool) -> Option<Self> {
+        let primary = self.members[0].node.clone();
+        self.members
+            .retain(|member| member.node == primary || !left_out(&member.node));
+        (self.members.len() > 1).then_some(self)
+    }
+
     pub fn side(&self) -> Side {
         self.side
     }

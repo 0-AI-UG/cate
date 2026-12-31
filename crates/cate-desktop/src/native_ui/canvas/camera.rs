@@ -37,6 +37,11 @@ const SAMPLE_WINDOW: Duration = Duration::from_millis(100);
 /// Legacy keeps 5 moves and averages the newest 3.
 const KEPT_SAMPLES: usize = 5;
 const AVERAGED_SAMPLES: usize = 3;
+/// A wheel zoom closes this share of the rest per 60 Hz frame (legacy
+/// `zoomEaseForElapsed`)...
+const ZOOM_EASE: f64 = 0.15;
+/// ...and lands within this of its target.
+const ZOOM_SETTLED: f64 = 0.001;
 /// A step never covers more than this: after a stall a move goes on instead
 /// of jumping to its end.
 const MAX_STEP_MS: f64 = 34.0;
@@ -107,6 +112,9 @@ enum Motion {
         /// The canvas was not on screen: it lands as the canvas shows.
         hidden: bool,
     },
+    /// A wheel or pinch zoom easing towards `target`, holding the canvas
+    /// point under `anchor` (scene points).
+    Zoom { target: f64, anchor: Point },
     /// Coasts at `velocity` screen points per 60 Hz frame, decaying.
     Inertia { velocity: Point, started: Instant },
 }
@@ -157,6 +165,21 @@ impl CameraMotion {
                 } else {
                     (next.camera(size), true)
                 }
+            }
+            Motion::Zoom { target, anchor } => {
+                let ease = 1.0 - (1.0 - ZOOM_EASE).powf(elapsed / FRAME_MS);
+                let rest = *target - camera.zoom;
+                let landed = rest.abs() < ZOOM_SETTLED;
+                let zoom = if landed {
+                    *target
+                } else {
+                    camera.zoom + rest * ease
+                };
+                let origin = Point {
+                    x: camera.origin.x + anchor.x / camera.zoom - anchor.x / zoom,
+                    y: camera.origin.y + anchor.y / camera.zoom - anchor.y / zoom,
+                };
+                (Camera { origin, zoom }, !landed)
             }
             Motion::Inertia { velocity, started } => {
                 let frames = elapsed / FRAME_MS;
@@ -396,6 +419,30 @@ impl WorkspaceCanvas {
         self.fitted = true;
     }
 
+    /// The zoom a running wheel zoom is heading for, else the zoom now, so
+    /// quick notches add up.
+    pub(super) fn zoom_heading(&self) -> f64 {
+        match self.dock_state.camera.map(|motion| motion.motion) {
+            Some(Motion::Zoom { target, .. }) => target,
+            _ => self.zoom,
+        }
+    }
+
+    /// Eases the zoom to `target` around `anchor`, as a wheel or pinch does.
+    pub(super) fn zoom_smoothly(&mut self, target: f64, anchor: Point) {
+        let now = Instant::now();
+        let mut next = CameraMotion::new(Motion::Zoom { target, anchor }, now);
+        if let Some(CameraMotion {
+            motion: Motion::Zoom { .. },
+            last,
+        }) = self.dock_state.camera
+        {
+            next.last = last;
+        }
+        self.dock_state.camera = Some(next);
+        self.fitted = true;
+    }
+
     /// Goes back to `place` in one move.
     pub(super) fn go_back(&mut self, place: Place) {
         match place {
@@ -456,7 +503,7 @@ impl WorkspaceCanvas {
                 hidden: true,
                 ..
             } => (target.camera(size), !on_screen),
-            Motion::Inertia { .. } if !on_screen => return,
+            Motion::Inertia { .. } | Motion::Zoom { .. } if !on_screen => return,
             _ => motion.step(self.camera(), size, Instant::now()),
         };
         if CanvasViewport::new(next.origin, next.zoom, size.0, size.1).is_none() {
@@ -645,6 +692,32 @@ mod tests {
     fn at(x: f64, zoom: f64) -> Camera {
         let center = Point { x, y: 0.0 };
         Shot { center, zoom }.camera(SIZE)
+    }
+
+    #[test]
+    fn a_wheel_zoom_eases_to_its_target_around_the_pointer() {
+        let start = Instant::now();
+        let anchor = Point { x: 300.0, y: 200.0 };
+        let mut motion = CameraMotion::new(
+            Motion::Zoom {
+                target: 2.0,
+                anchor,
+            },
+            start,
+        );
+        let camera = at(0.0, 1.0);
+        let held = camera.origin.x + anchor.x;
+        let (first, running) = motion.step(
+            camera,
+            (800.0, 600.0),
+            start + Duration::from_secs_f64(FRAME_MS / 1000.0),
+        );
+        assert!(running);
+        assert!((first.zoom - 1.15).abs() < 1e-4);
+        assert!((first.origin.x + anchor.x / first.zoom - held).abs() < 1e-9);
+        let (end, _) = run(motion, first, start + Duration::from_millis(20));
+        assert_eq!(end.zoom, 2.0);
+        assert!((end.origin.x + anchor.x / 2.0 - held).abs() < 1e-9);
     }
 
     #[test]

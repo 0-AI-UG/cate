@@ -23,7 +23,8 @@ use std::{cell::Cell as LocalCell, ops::Range, rc::Rc, sync::Arc};
 const FOREGROUND: u16 = 256;
 const BACKGROUND: usize = 257;
 const CURSOR: usize = 258;
-const PADDING: f32 = 6.0;
+/// Legacy draws the grid against the edges of its box.
+const PADDING: f32 = 0.0;
 
 /// Render a frame from the client's validated terminal screen projection.
 #[expect(

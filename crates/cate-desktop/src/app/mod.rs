@@ -4,7 +4,7 @@ mod ui_state;
 pub use ui_state::{CanvasCameras, DesktopUiState};
 mod canvas_preferences;
 mod canvas_wallpaper;
-pub use canvas_preferences::{CanvasGridStyle, CanvasWallpaper};
+pub use canvas_preferences::{CanvasGridStyle, CanvasOpacity, CanvasWallpaper};
 mod general_preferences;
 mod shortcut_preferences;
 pub use shortcut_preferences::{ShortcutPreferences, StoredShortcut};

@@ -147,9 +147,9 @@ pub(in crate::native_ui) fn attached(
         .relative()
         .w_full()
         .rounded_t(ui_px(8.0))
-        .border_t_1()
-        .border_l_1()
-        .border_r_1()
+        .border_t(crate::native_ui::design::HAIRLINE)
+        .border_l(crate::native_ui::design::HAIRLINE)
+        .border_r(crate::native_ui::design::HAIRLINE)
         .border_color(theme.border_subtle.opacity(0.6))
         .bg(theme.surface[1])
         .child(content)
@@ -315,7 +315,7 @@ mod tests {
 
     #[test]
     fn a_popup_is_at_most_520_points_high() {
-        let room = |bottom: Option<f32>, window| room(bottom.map(px), px(window), px(13.0));
+        let room = |bottom: Option<f32>, window| room(bottom.map(px), px(window), px(16.0));
         assert_eq!(room(None, 1400.0), px(520.0));
         assert_eq!(room(None, 500.0), px(300.0));
         assert_eq!(room(Some(900.0), 1400.0), px(520.0));

@@ -1,5 +1,6 @@
 use super::{RepositoryScreen, RepositorySession, access_withdrawn};
 use crate::native_ui::repository::{RepositoryCommit, RepositorySnapshot};
+use cate_client::DocumentConnectionIssue;
 use cate_desktop::{DocumentTransportError, LocalReconnectSession};
 use cate_protocol::{
     file_rpc::FilePath,
@@ -189,7 +190,15 @@ impl RepositorySession {
                 client.refresh_trust();
             }
             Err(error) => {
-                commit.preparation_error = Some(format!("Could not review staged changes. {error}"))
+                // The computer's own words, not the transport's wrapping.
+                let reason = match &error {
+                    DocumentTransportError::Controller(DocumentConnectionIssue::Remote(remote)) => {
+                        remote.message.clone()
+                    }
+                    other => other.to_string(),
+                };
+                commit.preparation_error =
+                    Some(format!("Could not review staged changes. {reason}"))
             }
         }
     }
