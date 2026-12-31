@@ -51,6 +51,7 @@ import type { PanelRuntime } from '@panels/runtime'
 import { agentClisCapability } from '@services/agents/contract'
 import { createMachineAgents, withoutInheritedHookIdentity } from '@services/agents/runtime'
 import { applyLoginEnv } from '@services/terminal/runtime'
+import { notificationSubject } from '@workspace/notifications/contract'
 import { githubCapability } from '@workspace/repository/contract'
 import { createGithubAccount, githubCapabilityImpl } from '@workspace/repository/runtime'
 import { installDirFromExecPath, RUNTIME_BUILD, RUNTIME_VERSION, runtimeCapability } from './contract'
@@ -221,7 +222,7 @@ export async function serveMachine(options: ServeOptions = {}): Promise<ServeRes
         github,
         log,
         notifyAway: (event) => {
-          push.notify({ id: entry.id, name: listed().name }, event)
+          push.notify({ id: entry.id, name: listed().name }, { ...event, subject: notificationSubject(event).name })
             .catch((err: Error) => log.warn('push failed: %s', err.message))
         },
         countPerf: (name) => perf.count(name),

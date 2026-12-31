@@ -159,6 +159,14 @@ describe.skipIf(process.platform === 'win32')('cate connect', { timeout: 30_000 
     await expect.poll(() => service.pushes.length).toBe(1)
     expect(service.pushes[0]).toMatchObject({ runtimeId: daemon.machineId, push: { target: `apns:sandbox:${'ab'.repeat(32)}` } })
     expect(openPushMessage(key, service.pushes[0].push.sealed)).toMatchObject({ machineId: daemon.machineId, workspace: { id, name: 'w' }, title: 'Build done', body: 'All green' })
+
+    // What an event is about names it on the device: a panel's replaces the
+    // one before, a sent message has its own.
+    const notifications = daemon.workspace(id)!.notifications
+    notifications.publish({ kind: 'agent.needsInput', panelId: 'p1', title: 't', body: 'b' })
+    notifications.publish({ kind: 'message.sent', id: 'abc', panelId: 'p1', title: 't', body: 'b' })
+    await expect.poll(() => service.pushes.length).toBe(3)
+    expect(service.pushes.slice(1).map((sent) => sent.push.collapseId).sort()).toEqual([`${daemon.machineId}.${id}.msg.abc`.slice(0, 64), `${daemon.machineId}.${id}.p1`].sort())
   }, 30_000)
 
   it('a runtime whose key changed registers again and is reachable', async () => {

@@ -40,19 +40,27 @@ describe('push', () => {
     service.register('phone', { target: `apns:production:${'cd'.repeat(32)}`, key: encodeBase64(key) })
     expect(file().targets).toHaveLength(1)
 
-    await service.notify(workspace, { kind: 'agent.needsInput', panelId: 'claude', title: 'Claude Code needs input', body: 'Claude Code is waiting for your response.' })
+    await service.notify(workspace, { kind: 'agent.needsInput', panelId: 'claude', subject: 'claude', title: 'Claude Code needs input', body: 'Claude Code is waiting for your response.' })
     await service.notify(workspace, { kind: 'runtime.warning', title: 'Build done', body: 'All green' })
     expect(sent.map((push) => [push.target, push.collapseId])).toEqual([
       [`apns:production:${'cd'.repeat(32)}`, 'aaaaaaaaaaaaaaaa.wwwwwwwwwwwwwwww.claude'],
       [`apns:production:${'cd'.repeat(32)}`, 'aaaaaaaaaaaaaaaa.wwwwwwwwwwwwwwww.notice.5'],
     ])
     // A copied document has the same panel ids in another workspace.
-    await service.notify({ id: 'vvvvvvvvvvvvvvvv', name: 'copy' }, { kind: 'agent.needsInput', panelId: 'claude', title: 't', body: 'b' })
+    await service.notify({ id: 'vvvvvvvvvvvvvvvv', name: 'copy' }, { kind: 'agent.needsInput', panelId: 'claude', subject: 'claude', title: 't', body: 'b' })
     expect(sent[2].collapseId).toBe('aaaaaaaaaaaaaaaa.vvvvvvvvvvvvvvvv.claude')
     expect(openPushMessage(key, sent[0].sealed)).toEqual({
       machineId: 'aaaaaaaaaaaaaaaa', workspace, kind: 'agent.needsInput', panelId: 'claude',
       title: 'Claude Code needs input', body: 'Claude Code is waiting for your response.',
     })
+  })
+
+  it('files an event under what it is about, not under the panel it names', async () => {
+    const { service, sent } = setup()
+    service.register('phone', { target, key: encodeBase64(key) })
+    await service.notify(workspace, { kind: 'message.sent', panelId: 'claude', subject: 'msg.0011223344556677', title: 't', body: 'b' })
+    expect(sent[0].collapseId).toBe('aaaaaaaaaaaaaaaa.wwwwwwwwwwwwwwww.msg.0011223344556677')
+    expect(openPushMessage(key, sent[0].sealed)).toEqual({ machineId: 'aaaaaaaaaaaaaaaa', workspace, kind: 'message.sent', panelId: 'claude', title: 't', body: 'b' })
   })
 
   it('drops a target the service no longer delivers to, and a device that was unpaired', async () => {

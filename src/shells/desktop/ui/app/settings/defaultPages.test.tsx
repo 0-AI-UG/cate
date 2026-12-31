@@ -147,3 +147,14 @@ it('opens the share dialog of the picked computer, which holds the choices', asy
   expect(useUIStore.getState().shareComputer).toBe('paired:m')
   useUIStore.getState().openShareComputer(null)
 })
+
+it('offers agents sending notifications, off unless the person turns it on', async () => {
+  await show('agents', 'paired:m', 'paired:m/w')
+  const label = [...host.querySelectorAll('*')].find((node) => node.textContent === 'Agents can send notifications' && !node.children.length)!
+  let row: Element = label
+  while (!row.querySelector('[role="switch"]')) row = row.parentElement!
+  const toggle = row.querySelector<HTMLElement>('[role="switch"]')!
+  expect(toggle.getAttribute('aria-checked')).toBe('false')
+  await act(async () => toggle.click())
+  expect(set.studio).toHaveBeenCalledWith({ key: 'cliNotifyEnabled', value: true })
+})

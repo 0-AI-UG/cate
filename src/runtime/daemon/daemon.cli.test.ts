@@ -16,6 +16,7 @@ import { generateKeyPair } from '@runtime/security/contract'
 import { dialSameNetwork } from '@runtime/transports/client'
 import { nodeWebSocketFactory } from '@runtime/transports/node'
 import { presenceCapability } from '@workspace/document/contract'
+import { notificationsCapability, type NotificationEvent } from '@workspace/notifications/contract'
 import { buildCliInstall, runCate, startCliDaemon, until, type CliDaemon, type CliResult } from '../../test/cliDaemon'
 import { connectSocket } from '../../cli/socketPort'
 import { envOutsideCate } from '../../test/outsideCate'
@@ -99,6 +100,28 @@ describe.skipIf(process.platform === 'win32')('cate CLI', () => {
     installLogSink(null)
     // Async rm retries ENOTEMPTY (a late write); rmSync ignores maxRetries on Node 22.
     await fs.promises.rm(tmp, { recursive: true, force: true, maxRetries: 10 })
+  })
+
+  describe('cate notify', () => {
+    it('reaches a connected client, from the calling panel, only while the person allows it', async () => {
+      const heard: NotificationEvent[] = []
+      createCapabilityProxy(workspace.client, notificationsCapability).events().onEvent((event) => { heard.push(event) })
+
+      expect(await cate('notify', 'Too early')).toEqual(failed('notify-disabled: turn on “Agents can send notifications” in Cate Settings → Agents'))
+
+      await setSetting('cliNotifyEnabled', true)
+      await ok('panel', 'title', 'Release')
+      await ok('notify', 'The build', 'failed')
+      await ok('notify', '--title', 'Again', 'The build failed')
+      await until(() => heard.length === 2, 'both messages')
+      const caller = (await panels()).find((panel) => panel.title === 'Release')!.panelId
+      expect(heard).toEqual([
+        { kind: 'message.sent', id: expect.any(String), panelId: caller, title: 'Release', body: 'The build failed' },
+        { kind: 'message.sent', id: expect.any(String), panelId: caller, title: 'Again', body: 'The build failed' },
+      ])
+      expect(new Set(heard.map((event) => event.kind === 'message.sent' && event.id)).size).toBe(2)
+      expect((await cate('notify')).code).toBe(2)
+    }, 60_000)
   })
 
   describe('choosing a panel', () => {

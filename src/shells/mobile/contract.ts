@@ -60,7 +60,7 @@ export interface MobileBridgeMethods {
   'app.openUrl': { params: { url: string }; result: null }
   /** A notification event from a connected workspace.
    *  The app decides how to show it; `id` is the one a push about the same
-   *  panel carries (`pushCollapseId`), so one replaces the other. */
+   *  subject carries (`pushCollapseId`), so one replaces the other. */
   'notification.show': { params: MobileNotification; result: null }
   /** The agent went back to work: what it asked for is answered. */
   'notification.withdraw': { params: { id: string }; result: null }
@@ -71,7 +71,7 @@ export interface MobileNotification {
   workspaceId: string
   panelId: string | null
   /** The event's kind: `agent.needsInput`, `agent.needsPermission`,
-   *  `agent.question`, `runtime.warning` */
+   *  `agent.question`, `runtime.warning`, `message.sent` */
   kind: string
   title: string
   body: string
