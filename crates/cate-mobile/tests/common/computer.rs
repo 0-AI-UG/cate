@@ -89,8 +89,10 @@ impl Computer {
         Self::prepared(service, "127.0.0.1", |root| {
             use std::os::unix::fs::PermissionsExt;
             let executable = root.join("opencode");
-            let report =
-                r#"report() { CATE_HOOK_PROVIDER=opencode "$CATE_FIXTURE_CLI" agent-hook; }"#;
+            let report = format!(
+                "{}report() {{ cate_hook opencode; }}",
+                cate_test_support::HOOK_FUNCTION
+            );
             fs::write(
                 &executable,
                 format!("#!/bin/sh\nset -eu\n{report}\n{script}\n"),
@@ -100,10 +102,7 @@ impl Computer {
             let profiles = json!({ "opencode": {
                 "executable": executable,
                 // Where OpenCode's conversations are read from.
-                "environment": {
-                    "CATE_FIXTURE_CLI": program("CATE_TEST_CLI"),
-                    "HOME": root.join("shell-home"),
-                }
+                "environment": { "HOME": root.join("shell-home") }
             } });
             fs::write(root.join("agents.json"), profiles.to_string()).unwrap();
         })
