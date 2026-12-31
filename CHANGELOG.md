@@ -53,6 +53,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - **Split panels on a canvas** show their terminals on two computers at once, like every other canvas panel.
 - **Keep awake** is one state per computer: the button no longer resets for a moment when you switch between its workspaces. Its shortcut also works while no workspace is open.
 - **Installing an agent or signing in** happens once at a time per computer. Settings shows it whichever workspace runs it, with its terminal and Cancel, also while no workspace is open.
+- On Linux, an agent no longer shows as finished for a moment while it starts.
 
 ## [iOS 0.1.9 (37)] - 2026-12-29
 

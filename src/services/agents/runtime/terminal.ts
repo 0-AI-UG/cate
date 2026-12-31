@@ -199,6 +199,9 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
    *  last shown of that. */
   const silent = new Map<string, { agentId: AgentId; since: number; shown?: AgentHooksIssue | null }>()
 
+  /** The process an agent was recognised by before it reported. */
+  const launched = new Map<string, { agentId: AgentId; pid: number }>()
+
   const panelOf = (terminalId: string): string | null => terminals.get(terminalId)?.panelId ?? null
   /** Panels with prompts on their way (prompts.ts). */
   const promptsPending = new Set<string>()
@@ -342,6 +345,7 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
     hookAgent.delete(terminalId)
     forgetDeclared(terminalId)
     silent.delete(terminalId)
+    launched.delete(terminalId)
     terminals.delete(terminalId)
     if (info?.panelId && panelTerminal.get(info.panelId) === terminalId) {
       // The panel keeps its stamp for restore; only the live link goes.
@@ -423,6 +427,21 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
     if (panelId) for (const listener of exitListeners) listener(panelId, exitCode)
   }))
 
+  /** The terminal's program: the PTY's own, or what its shell runs. */
+  const programPid = ({ pid, activity, tree }: ActivityScan): number | undefined => activity.type !== 'running' ? undefined
+    : [pid, ...tree.childrenByPid.get(pid) ?? []].find((at) => tree.nameByPid.get(at) === activity.processName)
+  /** On Linux a launcher script has its CLI's name, then for a moment that of
+   *  what it becomes (an npm install's node) until the CLI runs under it. */
+  const stillLaunching = (scan: ActivityScan) => {
+    const was = launched.get(scan.terminalId)
+    return was && programPid(scan) === was.pid ? AGENT_DEFS[was.agentId] : null
+  }
+  const noteLaunched = (scan: ActivityScan, agentId: AgentId | null): void => {
+    const pid = programPid(scan)
+    if (agentId && pid !== undefined) launched.set(scan.terminalId, { agentId, pid })
+    else launched.delete(scan.terminalId)
+  }
+
   offs.push(terminal.onActivity((scan) => {
     const info = terminals.get(scan.terminalId)
     const hook = presence.presenceFor(scan.terminalId, scan.tree)
@@ -435,7 +454,8 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
     }
     // One rule for every agent CLI: open from launch, not from its first
     // prompt's hook.
-    const opened = openTerminalAgent(scan.activity, hook.agentId, hook.agentPresent)
+    const opened = openTerminalAgent(scan.activity, hook.agentId, hook.agentPresent) ?? stillLaunching(scan)
+    noteLaunched(scan, hook.agentPresent ? null : opened?.id ?? null)
     const agentId = opened?.id ?? hook.agentId
     const wasPresent = status.present(scan.terminalId)
     status.notePresence(scan.terminalId, hook.agentPresent || opened !== null, !hook.agentPresent, agentId,

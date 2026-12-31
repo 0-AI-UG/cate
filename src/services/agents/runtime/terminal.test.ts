@@ -411,6 +411,28 @@ describe('terminal agents', () => {
     await vi.waitFor(() => expect(notifications).toMatchObject([{ kind: 'agent.needsInput' }]), { timeout: 5_000 })
   })
 
+  it.each([['in place of the shell', 1], ['from the shell', 4242]])('an agent started %s stays open while its launcher becomes the CLI, and ends with it', async (_from, pid) => {
+    const statuses: unknown[] = []
+    agents.panels.subscribe((change) => statuses.push(change.term?.status))
+    await terminal.spawn({ terminalId: 'pty-1', panelId: 'term', cwd: root })
+    procTree.nameByPid.set(1, 'zsh')
+    procTree.childrenByPid.set(1, [4242])
+    // The launcher script, then the npm install's node.
+    for (const name of ['codex', 'node']) {
+      procTree.nameByPid.set(pid, name)
+      terminal.scan('pty-1', 'term', name)
+      expect(agents.panels.state('term')).toMatchObject({ agentId: 'codex', present: true })
+    }
+    expect(statuses).not.toContain('finished')
+
+    // Another program is not the agent, also under the same name.
+    procTree.nameByPid.delete(pid)
+    procTree.nameByPid.set(4300, 'node')
+    procTree.childrenByPid.set(1, [4300])
+    terminal.scan('pty-1', 'term', 'node')
+    expect(agents.panels.state('term')).toMatchObject({ present: false, status: 'finished' })
+  })
+
   it('a hook post that registers the agent pid makes it present before any scan', async () => {
     // A started agent's fast first turn: every hook lands before the first
     // activity scan. The bridge (4243) posts; its parent is the agent.
