@@ -2446,13 +2446,15 @@ fn standalone_terminals_start_in_the_computers_login_environment_captured_once()
         };
         let lines: Vec<_> = seen.lines().collect();
         assert_eq!(lines[0], "standalone-private-value");
-        // The terminal's own `cate` comes before the computer's PATH.
-        assert!(
-            lines[1]
-                .strip_suffix(":/login/bin")
-                .is_some_and(|cli| cli.contains("/cli/") && !cli.contains(':')),
-            "{seen}"
-        );
+        // The terminal's own `cate` and the launchers of the agent CLIs come
+        // before the computer's PATH.
+        let folders: Vec<_> = lines[1].split(':').collect();
+        let [cli, codex, pi, "/login/bin"] = folders[..] else {
+            panic!("{seen}");
+        };
+        assert!(cli.contains("/cli/"), "{seen}");
+        assert!(codex.ends_with("/agents/hooks/cate-hook-codex"), "{seen}");
+        assert!(pi.ends_with("/agents/hooks/cate-hook-pi"), "{seen}");
         assert_eq!(
             lifecycle_call::<terminal::Shell>(&mut read, &mut write, &mut wire, &request).await,
             launched
