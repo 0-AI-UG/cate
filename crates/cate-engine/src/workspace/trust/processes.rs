@@ -1275,19 +1275,28 @@ impl Processes {
         }
         (more, reap)
     }
-    fn reap(&mut self, root: &std::path::Path) -> io::Result<()> {
+    /// The whole look. Returns those with more output waiting than one turn
+    /// takes: the poller does not report them again.
+    fn reap(&mut self, root: &std::path::Path) -> io::Result<BTreeSet<TrustedProcessId>> {
+        let mut more = BTreeSet::new();
         self.keep_closed_agents();
-        for entry in self.entries.values_mut() {
+        for (id, entry) in &mut self.entries {
             let requested_stop = entry.stop.load(Ordering::Acquire);
             let previously_finished = entry.finished;
             if requested_stop {
                 entry.stop()?;
             } else {
-                if entry.pump().is_err() {
-                    if let Some(screen) = &mut entry.screen {
-                        screen.block();
+                match entry.pump() {
+                    Ok(true) => {
+                        more.insert(*id);
                     }
-                    entry.stop()?;
+                    Ok(false) => {}
+                    Err(_) => {
+                        if let Some(screen) = &mut entry.screen {
+                            screen.block();
+                        }
+                        entry.stop()?;
+                    }
                 }
                 if let Some(child) = &mut entry.child
                     && let Some(status) = child.try_wait()?
@@ -1311,7 +1320,7 @@ impl Processes {
             }
         }
         self.retire_closed();
-        Ok(())
+        Ok(more)
     }
 }
 impl Inner {
@@ -1713,7 +1722,7 @@ fn verify_processes(inner: &Inner, state: &mut State) -> Result<(), TrustedProce
     inner.verify_process_root(state)?;
     let reaped = state.processes.reap(inner._endpoint.paths().directory());
     inner.process_activity_changed(state);
-    reaped.map_err(|_| {
+    reaped.map(drop).map_err(|_| {
         inner.block();
         TrustedProcessError::Trust(TrustError::Work)
     })
@@ -3488,9 +3497,12 @@ impl TrustHandle {
         .await?
     }
     pub async fn reap_processes(&self) -> Result<(), TrustError> {
-        self.reap_watching(None).await
+        self.reap_watching(None).await.map(drop)
     }
-    async fn reap_watching(&self, registry: Option<Arc<mio::Registry>>) -> Result<(), TrustError> {
+    async fn reap_watching(
+        &self,
+        registry: Option<Arc<mio::Registry>>,
+    ) -> Result<BTreeSet<TrustedProcessId>, TrustError> {
         let handle = self.clone();
         self.process_work(move |inner, state| {
             // Acquire prior lease drops before scanning; later drops stay flagged.
@@ -3502,7 +3514,7 @@ impl TrustHandle {
             let result = if allowed {
                 state.processes.reap(inner._endpoint.paths().directory())
             } else {
-                state.processes.stop_all()
+                state.processes.stop_all().map(|()| BTreeSet::new())
             };
             inner.observe_typed_agents(state);
             let now = Instant::now();
@@ -3616,7 +3628,7 @@ impl TrustHandle {
             if reap {
                 match self.reap_watching(Some(registry.clone())).await {
                     Err(TrustError::Capacity) => {}
-                    result => result?,
+                    result => ready.extend(result?),
                 }
                 // A long prompt goes in a kilobyte at a time.
                 let typing = self.inner.typing_long_prompt.load(Ordering::Acquire);
