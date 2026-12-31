@@ -20,6 +20,12 @@ exec 3<&0
 next=1
 while :; do
     if [ -e "$next.json" ]; then
+        # A prompt goes to Claude with its connected context.
+        if /usr/bin/grep -q '"TurnStart"' "$next.json"; then
+            session=$(/usr/bin/sed -E 's/.*"session_id":"([^"]*)".*/\1/' "$next.json")
+            printf '{"agentId":"claude-code","terminalId":"%s","sessionId":"%s"}' "$CATE_TERMINAL_ID" "$session" |
+                /usr/bin/curl -sS --fail --noproxy '*' -H "authorization: Bearer $CATE_HOOK_TOKEN" --data-binary @- "$CATE_HOOK_ENDPOINT/prompt-context" >> context 2>> log
+        fi
         cate_hook claude-code < "$next.json" >> log 2>&1
         # It takes prompts once Cate knows of its session.
         if [ "$next" = 1 ]; then cate_commands claude-code asked 2>> log & fi
@@ -37,15 +43,20 @@ pub(super) struct Agent {
     project: PathBuf,
     session: String,
     reports: usize,
+    turns: usize,
 }
 
 impl Agent {
     pub(super) fn report(&mut self, app: &mut App, event: &str, fields: Value) {
         self.reports += 1;
+        self.turns += usize::from(event == "TurnStart");
         let mut report = json!({
             "hook_event_name": event, "session_id": self.session, "cwd": self.project,
         });
         let known = report.as_object_mut().unwrap();
+        if self.turns > 0 {
+            known.insert("turn_id".into(), format!("turn-{}", self.turns).into());
+        }
         known.extend(fields.as_object().unwrap().clone());
         let name = self.folder.join(self.reports.to_string());
         fs::write(name.with_extension("part"), report.to_string()).unwrap();
@@ -92,6 +103,7 @@ impl App {
             project: self.project(),
             session: format!("341e6a85-2dd3-4f97-a0d8-84{number:010}"),
             reports: 0,
+            turns: 0,
         };
         agent.report(self, "SessionStart", json!({}));
         agent
@@ -120,7 +132,7 @@ impl App {
         }
         let mut agent = self.opened_agent(number);
         let prompt = json!({"prompt": "Change the files."});
-        agent.report(self, "UserPromptSubmit", prompt);
+        agent.report(self, "TurnStart", prompt);
         self.wait_for("the name of the agent's terminal", |app| {
             let mut rows = app.elements();
             rows.retain(|row| row.label == "Reveal Claude Code");

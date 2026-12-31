@@ -345,7 +345,7 @@ fn an_agents_footer_shows_what_flows_in_what_was_sent_and_where_it_goes() {
     app.picture("context-footer.png");
 
     // It goes with the next prompt, and the footer says so for a while.
-    agent.report(&mut app, "UserPromptSubmit", json!({"prompt": "Go on."}));
+    agent.report(&mut app, "TurnStart", json!({"prompt": "Go on."}));
     app.wait_element("AXButton", "Connected context: Sent");
     app.wait_element("AXButton", "Connected context: Auto");
 

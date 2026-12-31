@@ -64,10 +64,11 @@ fn an_agent_continues_by_itself_after_the_engine_restarts() {
         "message": {"role": "user", "content": "Keep the first prompt."}
     });
     fs::write(&transcript, format!("{user}\n")).unwrap();
-    for kind in ["SessionStart", "UserPromptSubmit"] {
+    for kind in ["SessionStart", "TurnStart"] {
         let hook = serde_json::json!({
             "hook_event_name": kind, "session_id": session,
-            "cwd": project, "transcript_path": transcript
+            "cwd": project, "transcript_path": transcript,
+            "turn_id": "turn-1", "prompt": "Keep the first prompt."
         });
         fs::write(home.join(kind), hook.to_string()).unwrap();
     }
@@ -77,7 +78,7 @@ fn an_agent_continues_by_itself_after_the_engine_restarts() {
         cate_test_support::hook_script(
             "#!/bin/sh\nif [ \"${1-}\" = --version ]; then exit 0; fi\n\
              echo \"$*\" >> \"$HOME/starts\"\nif [ $# = 0 ]; then\n\
-             for hook in SessionStart UserPromptSubmit; do\n\
+             for hook in SessionStart TurnStart; do\n\
              cate_hook claude-code < \"$HOME/$hook\"\ndone\nfi\n\
              : > \"$HOME/ready-$#\"\nwhile IFS= read -r line; do echo \"$line\" >> \"$HOME/typed\"; done\n",
         ),

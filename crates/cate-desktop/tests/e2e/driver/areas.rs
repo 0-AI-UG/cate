@@ -498,7 +498,7 @@ fn an_area_shows_its_agents_reviews_their_changes_and_its_notes_reach_them() {
     }
     app.zoom_to(100);
     app.key("cmd-1");
-    first.report(&mut app, "Stop", json!({}));
+    first.report(&mut app, "TurnEnd", json!({}));
     app.wait_text_shown("1 waiting");
 
     app.wait_element("AXGroup", "Note");
