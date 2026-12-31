@@ -27,6 +27,7 @@ pub(crate) struct CallerAdmission {
     notifications: crate::workspace_notifications::WorkspaceNotifications,
 }
 impl CallerAdmission {
+    #[expect(clippy::too_many_arguments)]
     pub fn new(
         trust: TrustHandle,
         document: DocumentHandle,

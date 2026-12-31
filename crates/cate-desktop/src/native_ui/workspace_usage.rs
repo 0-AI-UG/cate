@@ -1394,7 +1394,7 @@ mod tests {
 
         let mut usage = WorkspaceUsage::default();
         reading(&mut usage);
-        usage.act(None, UsageIntent::Period(UsagePeriod::Month));
+        usage.act(None, UsageIntent::Period(UsagePeriod::Week));
         assert_eq!(
             usage.complete(Ok(HistoricalUsageReply::Complete {
                 buckets: vec![bucket(19_999, "gpt")],
@@ -1403,7 +1403,7 @@ mod tests {
             None
         );
         assert!(usage.screen().state == State::Connecting);
-        assert_eq!(usage.screen().period, UsagePeriod::Month);
+        assert_eq!(usage.screen().period, UsagePeriod::Week);
         usage.act(None, UsageIntent::Toggle);
         assert!(usage.screen().data().is_none());
     }

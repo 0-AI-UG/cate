@@ -29,7 +29,6 @@ fn tab_bars_and_minimap_follow_the_interface_size() {
         assert!(tab.y >= bar.y && tab.y + tab.height <= body.y);
 
         app.click("AXButton", "Show minimap");
-        let map = app.wait_element("AXGroup", "Minimap");
         // The card grows into the map; then within a pixel, as its line is
         // half a point wide.
         let map = app.wait_for("the map at its full size", |app| {

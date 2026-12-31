@@ -330,7 +330,7 @@ fn a_question_is_told_as_one_also_while_the_agent_works_on() {
     );
     fixture.observe(snapshot(&session, 1, AgentStatus::Running), 0);
     fixture.observe(asking(2, AgentStatus::AwaitingApproval, false), 50);
-    assert_eq!(fixture.due(1850), [question.clone()]);
+    assert_eq!(fixture.due(1850), std::slice::from_ref(&question));
 
     fixture.observe(snapshot(&session, 3, AgentStatus::Running), 2000);
     fixture.observe(asking(4, AgentStatus::Running, true), 2050);

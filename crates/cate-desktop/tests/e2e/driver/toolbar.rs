@@ -139,7 +139,7 @@ fn dragging_a_panel_out_of_a_popup_closes_it_and_selecting_text_does_not() {
     app.wait_element("AXMenu", "Worktrees");
     app.standing_still("AXMenu", "Worktrees");
     app.click("AXMenuItem", NEW);
-    let field = app.wait_element("AXTextField", NAME);
+    app.wait_element("AXTextField", NAME);
     app.text("some words");
     // The typed name adds a row, which lifts the field.
     app.wait_element("AXMenuItem", "Create some-words");
