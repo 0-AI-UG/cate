@@ -33,6 +33,7 @@ export interface PushEvent {
   panelId?: string
   title: string
   body: string
+  askId?: string
 }
 
 export interface PushDeps {
@@ -59,12 +60,16 @@ const BODY_MAX = 1_000
 
 export function createPushService(deps: PushDeps): PushService {
   const now = deps.now ?? Date.now
+  /** The targets whose last push did not get through. */
+  const failing = new Set<string>()
 
   const status = (device: string): PushStatus => {
     const sender = deps.sender()
+    const registration = deps.store.get().targets.find((target) => target.device === device)
     return {
-      registered: deps.store.get().targets.some((target) => target.device === device),
+      registered: !!registration,
       blocked: !sender ? 'cateConnectOff' : sender.pushAvailable() ? null : 'serviceUnavailable',
+      ...(registration && failing.has(registration.target) ? { failing: true } : {}),
     }
   }
 
@@ -109,6 +114,7 @@ export function createPushService(deps: PushDeps): PushService {
         panelId: event.panelId ?? null,
         title: event.title.slice(0, TITLE_MAX),
         body: event.body.slice(0, BODY_MAX),
+        ...(event.askId ? { askId: event.askId } : {}),
       }
       const collapseId = pushCollapseId(`${deps.machineId}.${workspace.id}`, event.panelId, now())
       await Promise.all(targets.map(async (entry) => {
@@ -118,7 +124,10 @@ export function createPushService(deps: PushDeps): PushService {
           collapseId,
         })
         if (result === 'bad-target') drop(entry.device, entry.target)
-        else if (result !== 'sent') deps.log?.info('push to %s: %s', entry.device, result)
+        else if (result !== 'sent') {
+          failing.add(entry.target)
+          deps.log?.info('push to %s: %s', entry.device, result)
+        } else if (failing.delete(entry.target)) deps.log?.info('push to %s: sent again', entry.device)
       }))
     },
   }

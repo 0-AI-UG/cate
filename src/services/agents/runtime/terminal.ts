@@ -241,10 +241,12 @@ export function createTerminalAgents(agents: AgentsBase, terminal: AgentTerminal
         turnOver.delete(terminalId)
       }
       const agentId = status.agentId(terminalId)
+      const asked = permission ?? status.offer(terminalId) ?? status.standing(terminalId) ?? undefined
       notifications.publish(agentAttentionNotification({
         panelId,
         agentName: agentId ? AGENT_DEFS[agentId].displayName : null,
-        permission: permission ?? status.offer(terminalId) ?? status.standing(terminalId) ?? undefined,
+        permission: asked,
+        question: asked === undefined ? undefined : status.question(terminalId, asked) ?? undefined,
       }))
     }, AGENT_WAIT_SETTLE_MS)
     pendingAttention.set(terminalId, timer)

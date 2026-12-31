@@ -25,14 +25,14 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     var route: AgentRoute?
     /// An action from a notification that did not go through.
     var failure: String?
+    /// iOS has notifications off for Cate.
+    private(set) var refused = false
 
     /// The agent session on screen: its notifications stay quiet.
     @ObservationIgnored var viewing: AgentRoute?
     @ObservationIgnored private weak var core: CoreHost?
     @ObservationIgnored private var token: String?
-    /// Banners this app showed, by identifier, so a push about the same
-    /// thing does not show twice while the app runs.
-    @ObservationIgnored private var shown: [String: Date] = [:]
+    @ObservationIgnored private var banners = ShownBanners()
 
     func attach(_ core: CoreHost) {
         self.core = core
@@ -47,13 +47,16 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             ], intentIdentifiers: []),
             UNNotificationCategory(identifier: NotificationCategory.notice, actions: [], intentIdentifiers: []),
         ])
-        // Already allowed: get the push token now. Asking waits until there
-        // is a computer whose agents could notify (`askIfNeeded`).
-        Task {
-            if await center.notificationSettings().authorizationStatus == .authorized {
-                UIApplication.shared.registerForRemoteNotifications()
-            }
-        }
+        Task { await refreshPermission() }
+    }
+
+    /// Reads whether iOS lets Cate notify, also after the person changed it
+    /// in Settings. Already allowed: gets the push token. Asking waits until
+    /// there is a computer whose agents could notify (`askIfNeeded`).
+    func refreshPermission() async {
+        let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+        refused = status == .denied
+        if status == .authorized, token == nil { UIApplication.shared.registerForRemoteNotifications() }
     }
 
     /// Asks once to notify, when a computer is connected.
@@ -64,6 +67,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             if (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) == true {
                 UIApplication.shared.registerForRemoteNotifications()
             }
+            await refreshPermission()
         }
     }
 
@@ -97,13 +101,14 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         content.subtitle = core?.workspace(notification.workspaceId)?.name ?? ""
         content.body = notification.body
         content.sound = .default
-        content.categoryIdentifier = NotificationCategory.of(kind: notification.kind, panelId: notification.panelId)
+        content.categoryIdentifier = NotificationCategory.of(kind: notification.kind, panelId: notification.panelId, askId: notification.askId)
         content.threadIdentifier = notification.workspaceId
         var info: [String: Any] = ["workspaceId": notification.workspaceId, "kind": notification.kind]
         if let panelId = notification.panelId { info["panelId"] = panelId }
+        if let askId = notification.askId { info["askId"] = askId }
         content.userInfo = info
-        shown[notification.id] = Date()
-        shown = shown.filter { $0.value > Date().addingTimeInterval(-120) }
+        // Its push came first.
+        guard banners.show(identifier: notification.id, panelId: notification.panelId, title: notification.title, body: notification.body, pushed: false) else { return }
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: notification.id, content: content, trigger: nil))
     }
 
@@ -116,25 +121,31 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         let machineId: String?
         let pushedWorkspace: String?
         let panelId: String?
+        /// The question a reply answers.
+        let askId: String?
 
         init(_ info: [AnyHashable: Any]) {
             workspaceId = info["workspaceId"] as? String
             machineId = info["machineId"] as? String
             pushedWorkspace = info["workspace"] as? String
             panelId = info["panelId"] as? String
+            askId = info["askId"] as? String
         }
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
         let identifier = notification.request.identifier
         let pushed = notification.request.trigger is UNPushNotificationTrigger
+        let title = notification.request.content.title
+        let body = notification.request.content.body
         let subject = Subject(notification.request.content.userInfo)
-        return await present(subject, identifier: identifier, pushed: pushed)
+        return await present(subject, identifier: identifier, title: title, body: body, pushed: pushed)
     }
 
-    private func present(_ subject: Subject, identifier: String, pushed: Bool) async -> UNNotificationPresentationOptions {
-        if pushed, shown[identifier].map({ $0 > Date().addingTimeInterval(-120) }) == true { return [] }
+    private func present(_ subject: Subject, identifier: String, title: String, body: String, pushed: Bool) async -> UNNotificationPresentationOptions {
         if let viewing, viewing.panelId == subject.panelId, let core, await resolve(subject, core: core) == viewing { return [] }
+        // A banner of this app's was noted as it was added (`show`).
+        if pushed, !banners.show(identifier: identifier, panelId: subject.panelId, title: title, body: body, pushed: true) { return [] }
         return [.banner, .list, .sound]
     }
 
@@ -153,7 +164,12 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             failure = "Could not reach the workspace to send the reply."
             return
         }
-        let result = await core.action("agents.send", ["workspaceId": target.workspaceId, "panelId": target.panelId, "prompt": text])
+        // A question is answered by its id; anything else takes a prompt.
+        let result = if let askId = subject.askId {
+            await core.action("agents.answer", ["workspaceId": target.workspaceId, "panelId": target.panelId, "askId": askId, "answer": ["kind": "answers", "answers": [[text]]]])
+        } else {
+            await core.action("agents.send", ["workspaceId": target.workspaceId, "panelId": target.panelId, "prompt": text])
+        }
         if !result.ok { failure = result.message ?? "The agent did not take the reply." }
     }
 

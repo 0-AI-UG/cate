@@ -30,6 +30,8 @@ class Computer extends FakeMachine {
   readonly pushes: string[] = []
   readonly set: Record<string, unknown> = {}
   readonly awake: KeepAwakeDuration[] = []
+  /** The last push to this phone did not get through. */
+  failing = false
 
   constructor(machineId: string, name: string, refuse?: () => RpcError | null) {
     super({ refuse, info: { machineId, machineName: name } })
@@ -38,7 +40,7 @@ class Computer extends FakeMachine {
     this.workspaces.set('b', fakeWorkspace('/srv/site'))
     const registered = { registered: true, blocked: null }
     this.server.register(pushCapability, {
-      register: ({ target }) => { this.pushes.push(target); return registered },
+      register: ({ target }) => { this.pushes.push(target); return this.failing ? { ...registered, failing: true as const } : registered },
       unregister: () => { this.pushes.push('unregistered'); return { registered: false, blocked: null } },
       status: () => registered,
     })
@@ -336,4 +338,13 @@ it('adds a folder of a computer as a workspace there', async () => {
   const phone = await connected(STUDIO)
   const added = await phone.api['machines.addFolder']({ machine: phone.computer('studio').id, root: '/srv/docs' })
   expect(added).toEqual({ ok: true, workspaceId: phone.idOf('studio', 'docs') })
+})
+
+it('reads again whether alerts from a computer reach this phone', async () => {
+  const phone = await connected(STUDIO)
+  await phone.api['push.device']({ target: 'apns:sandbox:ab', key: 'k' })
+  await vi.waitFor(() => expect(phone.computer('studio').push).toEqual({ registered: true, blocked: null }))
+  studio.failing = true
+  await phone.api['push.refresh']({ machine: phone.computer('studio').id })
+  await vi.waitFor(() => expect(phone.computer('studio').push).toMatchObject({ failing: true }))
 })

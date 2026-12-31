@@ -30,6 +30,9 @@ describe('agentAttentionNotification', () => {
     expect(agentAttentionNotification({ panelId: 'p', agentName: 'Codex', permission: 'rm -rf build' })).toEqual({
       kind: 'agent.needsPermission', panelId: 'p', title: 'Codex needs permission', body: 'rm -rf build',
     })
+    expect(agentAttentionNotification({ panelId: 'p', agentName: 'Codex', permission: 'Which color?', question: { askId: 'q1' } })).toEqual({
+      kind: 'agent.question', panelId: 'p', title: 'Codex has a question', body: 'Which color?', askId: 'q1',
+    })
     expect(agentAttentionNotification({ panelId: 'p', agentName: null })).toEqual({
       kind: 'agent.needsInput', panelId: 'p', title: 'Agent needs input', body: 'Agent is waiting for your response.',
     })

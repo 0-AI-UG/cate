@@ -14,7 +14,27 @@ enum PushMessageTests {
         precondition(message.machineId == "aaaaaaaaaaaaaaaa")
         precondition(message.workspace.id == "w1" && message.workspace.name == "app")
         precondition(message.panelId == "p1" && message.title == "Claude Code needs input" && message.body == "Which branch?")
-        precondition(NotificationCategory.of(kind: message.kind, panelId: message.panelId) == NotificationCategory.input)
+        precondition(message.askId == nil)
+        precondition(NotificationCategory.of(kind: message.kind, panelId: message.panelId, askId: message.askId) == NotificationCategory.input)
+        // A question offers Reply only with the id a reply answers it by.
+        precondition(NotificationCategory.of(kind: "agent.question", panelId: "p1", askId: "q1") == NotificationCategory.input)
+        precondition(NotificationCategory.of(kind: "agent.question", panelId: "p1", askId: nil) == NotificationCategory.notice)
+        precondition(NotificationCategory.of(kind: "agent.needsPermission", panelId: "p1", askId: nil) == NotificationCategory.notice)
+
+        // One event shows once, whether the app or the push is first.
+        var banners = ShownBanners()
+        let now = Date()
+        func shows(_ body: String, pushed: Bool, after: TimeInterval = 0) -> Bool {
+            banners.show(identifier: "m.w.p1", panelId: "p1", title: "T", body: body, pushed: pushed, now: now.addingTimeInterval(after))
+        }
+        precondition(shows("a", pushed: false))
+        precondition(!shows("a", pushed: true))
+        precondition(shows("b", pushed: true))
+        precondition(!shows("b", pushed: false))
+        // The same words later are another event, and so are other words.
+        precondition(shows("b", pushed: false))
+        precondition(shows("c", pushed: true))
+        precondition(shows("b", pushed: true, after: 200))
         precondition(PushKey.open(sealed, with: SymmetricKey(size: .bits256)) == nil)
         print("Push message tests passed")
     }

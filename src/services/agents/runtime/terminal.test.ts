@@ -324,6 +324,26 @@ describe('terminal agents', () => {
     expect(notifications).toEqual([{ kind: 'agent.needsPermission', panelId: 'term', title: 'Claude Code needs permission', body: 'rm -rf build' }])
   })
 
+  it('a question is told as one, with the id a typed reply answers it by when one field is enough', async () => {
+    const env = await terminal.spawn({ terminalId: 'pty-1', panelId: 'term', cwd: root })
+    terminal.scan('pty-1', 'term', 'claude')
+    await post(env, 'claude-code', { hook_event_name: 'TurnStart', prompt: 'go', session_id: 'sess-1', cwd: root })
+    const ask = (id: string, questions: object[]) => ({ hook_event_name: 'Ask', ask_id: id, tool_use_id: id, tool_name: 'AskUserQuestion', tool_input: { questions }, session_id: 'sess-1', cwd: root })
+    const which = { question: 'Which branch?', options: [{ label: 'main' }] }
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await post(env, 'claude-code', ask('a', [which]))
+      await vi.advanceTimersByTimeAsync(AGENT_WAIT_SETTLE_MS)
+      await post(env, 'claude-code', { hook_event_name: 'AskEnd', ask_id: 'a', session_id: 'sess-1', cwd: root })
+      await post(env, 'claude-code', ask('b', [which, { question: 'And when?' }]))
+      await vi.advanceTimersByTimeAsync(AGENT_WAIT_SETTLE_MS)
+    } finally {
+      vi.useRealTimers()
+    }
+    const told = { kind: 'agent.question', panelId: 'term', title: 'Claude Code has a question', body: 'Which branch?' }
+    expect(notifications).toEqual([{ ...told, askId: 'a' }, told])
+  })
+
   it('an agent that exits within the settle time sends no notification', async () => {
     const env = await terminal.spawn({ terminalId: 'pty-1', panelId: 'term', cwd: root })
     terminal.scan('pty-1', 'term', 'claude')

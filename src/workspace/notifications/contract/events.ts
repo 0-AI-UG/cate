@@ -12,6 +12,14 @@ export type NotificationEvent =
       body: string
     }
   | {
+      kind: 'agent.question'
+      panelId: string
+      title: string
+      body: string
+      /** The question's id, when a typed reply answers it (`agents.answer`). */
+      askId?: string
+    }
+  | {
       kind: 'runtime.warning'
       panelId?: string
       title: string

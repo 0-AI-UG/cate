@@ -85,6 +85,11 @@ export function answersAsk(ask: AgentAskContent, answer: AgentAnswer): boolean {
   }
 }
 
+/** Whether words typed in one field answer `ask`: one question that takes the
+ *  person's own. */
+export const takesReply = (ask: AgentAskContent): boolean =>
+  ask.kind === 'questions' && ask.questions.length === 1 && ask.questions[0].own === true
+
 /** What a tool call asks to be allowed. */
 export function permissionAsk(name: string | null, input: unknown, always?: string): AgentPermissionAsk | undefined {
   const request = toolRequest(name, input)

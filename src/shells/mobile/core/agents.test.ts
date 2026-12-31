@@ -111,15 +111,23 @@ describe('mobile agents', () => {
     })
   })
 
-  it('shows no banner while the app is in front, as notifyOnlyWhenUnfocused asks', async () => {
+  it('hands a notification to the app also while it is in front: the app knows which agent is on screen', async () => {
     const t = setup({ active: true })
     cleanup = t.stopResolver
     t.panels.emit({ kind: 'snapshot', rev: 0, snapshot: { p1: state({ status: 'waitingForInput', canReceivePrompt: true }) } })
     t.notifications.emit({ kind: 'agent.needsInput', panelId: 'p1', title: 'Claude Code needs input', body: 'Waiting.' })
-    await new Promise((resolve) => setTimeout(resolve, 500))
-    expect(t.shown).toEqual([])
+    await vi.waitFor(() => expect(t.shown).toHaveLength(1))
     // Done, not asking: it says no more than that it waits.
     expect(t.agents.agents('ws')[0].attention).toBeNull()
+  })
+
+  it('hands a question to the app with the id a typed reply answers it by', async () => {
+    const t = setup()
+    cleanup = t.stopResolver
+    t.panels.emit({ kind: 'snapshot', rev: 0, snapshot: { p1: state({ status: 'waitingForInput' }) } })
+    t.notifications.emit({ kind: 'agent.question', panelId: 'p1', title: 'Claude Code has a question', body: 'Which branch?', askId: 'q1' })
+    expect(t.agents.agents('ws')[0]).toMatchObject({ phase: 'blocked', attention: 'Which branch?' })
+    await vi.waitFor(() => expect(t.shown).toMatchObject([{ kind: 'agent.question', askId: 'q1' }]))
   })
 
   it('says what every agent that asks waits for, also one that asked before the phone was there', () => {

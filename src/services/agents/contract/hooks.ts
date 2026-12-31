@@ -80,6 +80,8 @@ export interface AgentHookEvent {
   /** The same for a client that lets the person answer there; absent when only
    *  the terminal can. */
   ask?: AgentAskContent
+  /** What is asked is a question, also one only the terminal can answer. */
+  question?: true
   /** The CLI's id of what is asked, and with `turn-resume` of what was
    *  answered; without one, an answer is to all it asks. */
   askId?: string
@@ -274,9 +276,9 @@ function requested(name: string | null, input: unknown, always?: string): Pick<A
 }
 
 /** What a question tool asks. */
-function questioned(input: unknown): Pick<AgentHookEvent, 'permission' | 'ask'> {
+function questioned(input: unknown): Pick<AgentHookEvent, 'permission' | 'ask' | 'question'> {
   const ask = questionsAsk(input)
-  return { permission: question(input), ...(ask ? { ask } : {}) }
+  return { permission: question(input), question: true, ...(ask ? { ask } : {}) }
 }
 
 /** A plan that waits for the person's word. */
@@ -342,7 +344,7 @@ function snakeCaseToolUse(p: Record<string, unknown>, phase: AgentToolUse['phase
 
 /** What a payload of Cate's code in the CLI asks (claude, codex): the call's
  *  id, and what a client can answer. */
-const asked = (p: Record<string, unknown>, always?: string): Pick<AgentHookEvent, 'permission' | 'ask' | 'askId' | 'askCall'> => ({
+const asked = (p: Record<string, unknown>, always?: string): Pick<AgentHookEvent, 'permission' | 'ask' | 'question' | 'askId' | 'askCall'> => ({
   ...(toolName(str(p.tool_name) ?? '') === 'Question' ? questioned(p.tool_input)
     : p.tool_name === 'ExitPlanMode' ? planned(obj(p.tool_input).plan, always)
     : requested(str(p.tool_name), p.tool_input, always)),
@@ -869,7 +871,7 @@ const opencodeSpec: AgentHookSpec = {
     const id = str(p.requestID) ? { askId: str(p.requestID)! } : {}
     const asked = { ...id, ...(str(p.callID) ? { askCall: str(p.callID)! } : {}) }
     /** What an agent it started asks is answered in the terminal. */
-    const own = ({ ask, ...said }: Pick<AgentHookEvent, 'permission' | 'ask'>) => ({ ...said, ...(ask && p.fromSubagent !== true ? { ask } : {}) })
+    const own = ({ ask, ...said }: Pick<AgentHookEvent, 'permission' | 'ask' | 'question'>) => ({ ...said, ...(ask && p.fromSubagent !== true ? { ask } : {}) })
     switch (p.type) {
       case 'session.created': return { kind: 'session-start', ...base }
       case 'session.status':
@@ -1167,10 +1169,10 @@ function piSubagentUses(callId: string, details: unknown, ended: boolean): Agent
 const promptId = (p: Record<string, unknown>): Pick<AgentHookEvent, 'askId'> => str(obj(p.prompt).id) ? { askId: str(obj(p.prompt).id)! } : {}
 
 /** What a Pi prompt asks, about the call that started last. */
-function piAsk(p: Record<string, unknown>): Pick<AgentHookEvent, 'permission' | 'ask' | 'askId' | 'askCall'> {
+function piAsk(p: Record<string, unknown>): Pick<AgentHookEvent, 'permission' | 'ask' | 'question' | 'askId' | 'askCall'> {
   const call = Array.isArray(p.calls) && p.calls.length ? obj(p.calls.at(-1)) : null
   const ask = promptAsk(p.prompt, call)
-  return { ...promptId(p), permission: (ask?.kind === 'permission' ? ask.request : ask?.kind === 'questions' ? ask.questions[0].question : str(p.title)) ?? 'The agent asks you a question.', ...(ask ? { ask } : {}), ...(str(call?.id) ? { askCall: str(call?.id)! } : {}) }
+  return { ...promptId(p), permission: (ask?.kind === 'permission' ? ask.request : ask?.kind === 'questions' ? ask.questions[0].question : str(p.title)) ?? 'The agent asks you a question.', ...(ask ? { ask } : {}), ...(ask?.kind !== 'permission' && obj(p.prompt).kind !== 'confirm' ? { question: true as const } : {}), ...(str(call?.id) ? { askCall: str(call?.id)! } : {}) }
 }
 
 const piSpec: AgentHookSpec = {

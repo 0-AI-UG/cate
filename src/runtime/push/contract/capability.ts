@@ -18,6 +18,8 @@ export interface PushStatus {
    *  Connect, or the service does not send pushes (not reached yet, or
    *  without an APNs key). Null when they can. */
   blocked: 'cateConnectOff' | 'serviceUnavailable' | null
+  /** The last push to the calling device did not get through. */
+  failing?: true
 }
 
 export const pushCapability = defineCapability('push', {

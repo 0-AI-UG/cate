@@ -14,7 +14,7 @@ final class NotificationService: UNNotificationServiceExtension {
             content.title = message.title
             content.subtitle = message.workspace.name
             content.body = message.body
-            content.categoryIdentifier = NotificationCategory.of(kind: message.kind, panelId: message.panelId)
+            content.categoryIdentifier = NotificationCategory.of(kind: message.kind, panelId: message.panelId, askId: message.askId)
             content.threadIdentifier = "\(message.machineId)/\(message.workspace.id)"
             var info = content.userInfo
             info.removeValue(forKey: "s")
@@ -22,6 +22,7 @@ final class NotificationService: UNNotificationServiceExtension {
             info["workspace"] = message.workspace.id
             info["kind"] = message.kind
             if let panelId = message.panelId { info["panelId"] = panelId }
+            if let askId = message.askId { info["askId"] = askId }
             content.userInfo = info
         }
         contentHandler(content)

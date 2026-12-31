@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ConnectPush, ConnectPushResult } from '@runtime/connect/contract'
 import { encodeBase64, sealPushMessage, type PushMessage } from './contract'
+import type { Logger } from '@kernel/log/contract'
 import { openPushMessage } from '../../test/push'
 import { createPushService, type PushFile, type PushSender } from './runtime'
 
@@ -64,6 +65,29 @@ describe('push', () => {
     service.register('phone', { target, key: encodeBase64(key) })
     service.forgetDevice('phone')
     expect(file().targets).toEqual([])
+  })
+
+  it('says that pushes to a device do not get through until one does, and logs both', async () => {
+    let result: ConnectPushResult = 'failed'
+    const logged: unknown[][] = []
+    let file: PushFile = { targets: [] }
+    const service = createPushService({
+      machineId: 'aaaaaaaaaaaaaaaa',
+      store: { get: () => file, update: (fn) => { file = fn(file) } },
+      sender: () => ({ pushAvailable: () => true, push: async () => result }),
+      log: { info: (...args: unknown[]) => { logged.push(args) } } as unknown as Logger,
+    })
+    const notify = () => service.notify(workspace, { kind: 'runtime.warning', title: 't', body: 'b' })
+    service.register('phone', { target, key: encodeBase64(key) })
+    await notify()
+    expect(service.status('phone')).toEqual({ registered: true, blocked: null, failing: true })
+    // Registering again, as the phone does on every connection, keeps it.
+    expect(service.register('phone', { target, key: encodeBase64(key) })).toMatchObject({ failing: true })
+    result = 'sent'
+    await notify()
+    expect(service.status('phone')).toEqual({ registered: true, blocked: null })
+    await notify()
+    expect(logged).toEqual([['push to %s: %s', 'phone', 'failed'], ['push to %s: sent again', 'phone']])
   })
 
   it('says why pushes cannot go out, and refuses a malformed registration', () => {
