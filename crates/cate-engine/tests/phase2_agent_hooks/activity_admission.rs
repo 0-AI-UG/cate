@@ -100,37 +100,29 @@ async fn post_session_and_turn_start_for_activity_admission() {
         if admitted {
             wait_for_file(Path::new("allow-owned-hooks")).await;
         }
-        let (mut read, mut write) = hook_peer().await;
-        for (index, event) in ["SessionStart", "UserPromptSubmit"].into_iter().enumerate() {
+        // A command that is no agent gets no way to report.
+        if !admitted {
+            assert!(std::env::var_os("CATE_HOOK_ENDPOINT").is_none());
+            assert!(std::env::var_os("CATE_HOOK_TOKEN").is_none());
+        }
+        for event in ["SessionStart", "TurnStart"]
+            .into_iter()
+            .filter(|_| admitted)
+        {
             let payload = serde_json::json!({
                 "hook_event_name": event,
                 "session_id": "11111111-2222-4333-8444-555555555555",
                 "turn_id": "fixture-turn",
+                "prompt": "Check the fixture",
                 "cwd": std::env::current_dir().unwrap(),
             });
-            let reply = rpc_reply::<api::ReportAgentHook>(
-                &mut read,
-                &mut write,
-                index as u64 + 1,
-                &api::AgentHookReport {
-                    provider: None,
-                    payload: payload.as_object().unwrap().clone(),
-                },
-            )
-            .await;
-            if admitted {
-                assert!(matches!(reply, Reply::Ok(_)), "{reply:?}");
-            } else {
-                assert!(
-                    matches!(reply, Reply::Error(error) if error.code == RpcErrorCode::Unauthorized)
-                );
-            }
+            report("claude-code", &payload).await;
         }
         fs::write(
             if admitted {
                 "owned-hooks-accepted"
             } else {
-                "early-hooks-refused"
+                "early-command-unreached"
             },
             b"",
         )
@@ -176,7 +168,6 @@ async fn session_and_turn_hooks_publish_running_only_for_an_admitted_native_agen
                         ),
                         ("CATE_FIXTURE_AGENT_ADMITTED".into(), "1".into()),
                     ]),
-                    hook_bridge: None,
                 },
             )]))
             .unwrap();
@@ -232,7 +223,7 @@ async fn session_and_turn_hooks_publish_running_only_for_an_admitted_native_agen
         assert!(matches!(ordinary.outcome, LaunchOutcome::Started { .. }));
         let empty = peer.request::<agent::Activity>(&()).await;
         assert!(empty.entries.is_empty());
-        wait_for_file(&workspace.join("early-hooks-refused")).await;
+        wait_for_file(&workspace.join("early-command-unreached")).await;
         assert_eq!(peer.request::<agent::Activity>(&()).await, empty);
 
         let target = launch_terminal(

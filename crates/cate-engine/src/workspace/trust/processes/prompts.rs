@@ -74,6 +74,8 @@ pub(super) struct Queue {
     retry: Option<Instant>,
     /// The context of the head's files was given with its turn.
     files_given: bool,
+    /// The same, not asked for before the turn started.
+    unasked: Option<String>,
 }
 
 enum Delivery {
@@ -443,8 +445,14 @@ impl Queue {
             self.delivery,
             Some(Delivery::Submitted { .. } | Delivery::Failed)
         ) {
+            let taken = matches!(self.delivery, Some(Delivery::Submitted { .. }));
             let head = self.items.remove(0);
-            self.sent = self.files.remove(&head.id).map(|files| (head.text, files));
+            let files = self.files.remove(&head.id);
+            // Pi and OpenCode ask for the context once the turn has started.
+            if taken && !self.files_given {
+                self.unasked = files.as_deref().map(file_context);
+            }
+            self.sent = files.map(|files| (head.text, files));
             self.delivery = None;
             self.files_given = false;
             self.publish_revision(self.revision + 1);
@@ -454,6 +462,9 @@ impl Queue {
     /// The files of the prompt on its way, as context for the turn it starts.
     /// Once: they do not go with a later prompt.
     pub(super) fn take_file_context(&mut self) -> Option<String> {
+        if let Some(context) = self.unasked.take() {
+            return Some(context);
+        }
         if !matches!(self.delivery, Some(Delivery::Submitted { .. })) || self.files_given {
             return None;
         }
@@ -629,6 +640,7 @@ impl Queue {
 
     fn submitted(&mut self, now: Instant) {
         self.files_given = false;
+        self.unasked = None;
         self.delivery = Some(Delivery::Submitted {
             deadline: now + CONFIRMED,
         });
@@ -1341,6 +1353,23 @@ mod tests {
         queue.started_turn();
         assert_eq!(queue.take_sent().unwrap().1, [path]);
         assert!(queue.items.is_empty() && queue.files.is_empty());
+    }
+
+    #[test]
+    fn files_still_go_to_an_agent_that_asks_after_its_turn_started() {
+        let run = cate_test_support::TestRun::new().unwrap();
+        let checkout = run.root().canonicalize().unwrap();
+        fs::write(checkout.join("note.txt"), "text").unwrap();
+        let mut queue = Queue::new(watch::channel(()).0, Some(&checkout));
+        attach(&mut queue, "Read it", &["note.txt"]).unwrap();
+        queue.delivery = submitted();
+        queue.started_turn();
+        let path = checkout.join("note.txt");
+        assert_eq!(
+            queue.take_file_context().unwrap(),
+            format!("Files attached to this prompt:\n- {}", path.display())
+        );
+        assert!(queue.take_file_context().is_none(), "once");
     }
 
     #[test]

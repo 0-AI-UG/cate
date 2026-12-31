@@ -226,7 +226,6 @@ async fn launch_profile(
     }
     AgentLaunchProfile {
         executable,
-        hook_bridge: Some(bridge),
         environment,
     }
 }

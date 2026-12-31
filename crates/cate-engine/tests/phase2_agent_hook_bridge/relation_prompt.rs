@@ -1,6 +1,7 @@
 use super::*;
 use crate::choose_before_start;
 use cate_model::{Relation, RelationId};
+use std::io::BufRead;
 
 #[tokio::test]
 #[ignore = "spawned only inside a disposable Codex relation PTY"]
@@ -9,17 +10,17 @@ async fn report_prompts_with_a_related_panel() {
         return;
     }
     timeout(Duration::from_secs(8), async {
-        let settings: Value = serde_json::from_slice(&fs::read(".codex/hooks.json").unwrap()).unwrap();
         for (index, turn) in [(1, "first-relation-turn"), (2, "second-relation-turn")] {
             let cwd = std::env::current_dir().unwrap();
             let payload = json!({
                 "session_id": SESSION, "turn_id": turn, "cwd": cwd,
-                "hook_event_name": "UserPromptSubmit", "prompt": "Inspect this workspace",
+                "hook_event_name": "TurnStart", "prompt": "Inspect this workspace",
             });
-            let output = invoke_generated_hook(&settings, "UserPromptSubmit", &payload);
-            fs::write(format!("relation-{index}-reply"), output).unwrap();
-            let stop = json!({"session_id": SESSION, "turn_id": turn, "cwd": cwd, "hook_event_name": "Stop"});
-            generated_hook(&settings, "Stop", &stop);
+            let context = prompt_context("codex", SESSION).await;
+            report("codex", &payload).await;
+            fs::write(format!("relation-{index}-reply"), context).unwrap();
+            let stop = json!({"session_id": SESSION, "turn_id": turn, "cwd": cwd, "hook_event_name": "TurnEnd"});
+            report("codex", &stop).await;
             fs::write(format!("relation-{index}-finished"), b"").unwrap();
         }
         wait_for_file(Path::new("retire-relation-provider")).await;
@@ -27,13 +28,13 @@ async fn report_prompts_with_a_related_panel() {
 }
 
 #[tokio::test]
-async fn generated_native_prompt_delivers_the_related_panel_once() {
+async fn a_native_prompt_delivers_the_related_panel_once() {
     let (first, second, mode) = codex_relation_replies(CodexRoute::Once).await;
     assert!(
         first
             .as_deref()
             .is_some_and(|text| text.contains("Checkout investigation Browser")),
-        "the generated prompt hook omitted the related Browser from its first reply: {first:?}"
+        "the prompt context omitted the related Browser from its first reply: {first:?}"
     );
     assert!(
         !second
@@ -45,7 +46,7 @@ async fn generated_native_prompt_delivers_the_related_panel_once() {
 }
 
 #[tokio::test]
-async fn generated_native_prompt_renders_the_exact_connected_panel_reference() {
+async fn a_native_prompt_renders_the_exact_connected_panel_reference() {
     let (first, _, _) = codex_relation_replies(CodexRoute::Reference).await;
     assert_eq!(
         first.as_deref(),
@@ -61,25 +62,25 @@ async fn generated_native_prompt_renders_the_exact_connected_panel_reference() {
 }
 
 #[tokio::test]
-async fn generated_native_prompt_sends_what_flows_in_up_to_the_next_panel() {
+async fn a_native_prompt_sends_what_flows_in_up_to_the_next_panel() {
     // Frontend Source -> Frontend Agent -> backend <- App Browser: a panel's
     // own context stays with it.
     let (first, _, _) = codex_relation_replies(CodexRoute::DirectOnly).await;
-    let text = first.expect("generated hook omitted the connected Browser");
+    let text = first.expect("the prompt context omitted the connected Browser");
     assert!(text.contains("From \"App Browser\""));
     assert!(text.contains("From \"Frontend Agent\""));
     assert!(!text.contains("App.tsx"));
 }
 
 #[tokio::test]
-async fn generated_native_prompt_leaves_the_receiver_off_for_both_turns() {
+async fn a_native_prompt_leaves_the_receiver_off_for_both_turns() {
     let (first, second, mode) = codex_relation_replies(CodexRoute::ContextMode("off")).await;
     assert_eq!(mode.as_deref(), Some("off"));
     assert_eq!((first, second), (None, None));
 }
 
 #[tokio::test]
-async fn generated_native_prompt_preserves_always_on_context_through_two_turns() {
+async fn a_native_prompt_preserves_always_on_context_through_two_turns() {
     let (first, second, mode) = codex_relation_replies(CodexRoute::ContextMode("always")).await;
     assert_eq!(mode.as_deref(), Some("always"));
     for (index, reply) in [first, second].into_iter().enumerate() {
@@ -134,7 +135,7 @@ fn with_own_skills(root: &Path, config: EngineConfig) -> EngineConfig {
 
 #[tokio::test]
 #[ignore = "gap: native-prompt-codex-execution-guidance-missing"]
-async fn generated_native_prompt_returns_execution_guidance_only_for_codex() {
+async fn a_native_prompt_returns_execution_guidance_only_for_codex() {
     let claude =
         connected_prompt_context(AgentProvider::ClaudeCode, AgentHookMode::On, false).await;
     assert!(
@@ -176,7 +177,6 @@ async fn codex_relation_replies(
             b"#!/bin/sh\nCATE_TEST_PTY_CHILD=1 exec \"$CATE_AGENT_FIXTURE\" --ignored --exact relation_prompt::report_prompts_with_a_related_panel --nocapture\n",
         ).unwrap();
         fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
-        let cli = PathBuf::from(std::env::var_os("CATE_TEST_CLI").expect("inject the Cargo-built cate CLI"));
         let mut config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
         if matches!(route, CodexRoute::Introduced) {
             config = with_own_skills(fixture.root(), config);
@@ -186,12 +186,12 @@ async fn codex_relation_replies(
             fallbacks: vec![], home, terminal_type: "xterm-256color".into(),
             environment: BTreeMap::from([("PATH".into(), "/usr/bin:/bin".into())]),
         }).await.unwrap();
+        runtime.use_cli("/usr/bin/true".into());
         runtime.configure_agent_launches(BTreeMap::from([(
             AgentProvider::Codex,
             AgentLaunchProfile {
                 executable,
                 environment: BTreeMap::from([("CATE_AGENT_FIXTURE".into(), std::env::current_exe().unwrap().to_str().unwrap().into())]),
-                hook_bridge: Some(cli),
             },
         )])).unwrap();
         let trust = runtime.trust();
@@ -280,11 +280,7 @@ async fn codex_relation_replies(
         shutdown.send(()).unwrap();
         serving.await.unwrap().unwrap();
         let context = |bytes: &[u8]| {
-            if bytes.is_empty() {
-                return None;
-            }
-            let value: Value = serde_json::from_slice(bytes).expect("native Codex prompt reply JSON");
-            value["hookSpecificOutput"]["additionalContext"].as_str().map(str::to_owned)
+            (!bytes.is_empty()).then(|| String::from_utf8(bytes.to_vec()).unwrap())
         };
         for (id, edge) in &edges {
             assert_eq!(&after.document.relations[id], edge);
@@ -302,10 +298,12 @@ async fn report_typed_or_sent_claude_prompts() {
     }
     timeout(Duration::from_secs(12), async {
         let cwd = std::env::current_dir().unwrap();
-        let hook_settings = Path::new(".claude/settings.local.json");
-        let settings: Option<Value> = hook_settings
-            .is_file()
-            .then(|| serde_json::from_slice(&fs::read(hook_settings).unwrap()).unwrap());
+        // Cate's code is in the CLI only when its environment names it.
+        let (named_by, code) = match std::env::var("CATE_FIXTURE_PROVIDER").as_deref() {
+            Ok("codex") => ("PATH", "cate-hook-codex"),
+            _ => ("CLAUDE_CODE_PLUGIN_DIRS", "cate-hook-claude"),
+        };
+        let hooks = std::env::var(named_by).is_ok_and(|value| value.contains(code));
         let transcript = std::env::var_os("CATE_FIXTURE_TRANSCRIPT").map_or_else(
             || cwd.join("relation-claude-transcript.jsonl"),
             PathBuf::from,
@@ -327,7 +325,7 @@ async fn report_typed_or_sent_claude_prompts() {
         ];
         let said = said.map(|line| format!("{line}\n")).concat();
         fs::write(&transcript, said).unwrap();
-        let report = |event: &str, prompt: Option<&str>| {
+        let event = |event: &str, prompt: Option<&str>| {
             json!({
                 "hook_event_name": event,
                 "session_id": SESSION,
@@ -336,29 +334,24 @@ async fn report_typed_or_sent_claude_prompts() {
                 "prompt": prompt,
             })
         };
-        if let Some(settings) = &settings {
-            generated_hook(settings, "SessionStart", &report("SessionStart", None));
+        if hooks {
+            report("claude-code", &event("SessionStart", None)).await;
         }
         fs::write("claude-relation-ready", b"").unwrap();
         let mut lines = std::io::stdin().lock().lines();
         for index in 1..=2 {
             let prompt = lines.next().expect("native Claude input").unwrap();
-            let reply = settings.as_ref().and_then(|settings| {
-                let output = invoke_generated_hook(
-                    settings,
-                    "UserPromptSubmit",
-                    &report("UserPromptSubmit", Some(&prompt)),
-                );
-                generated_hook(settings, "Stop", &report("Stop", None));
-                if output.is_empty() {
-                    return None;
-                }
-                Some(serde_json::from_slice::<Value>(&output).unwrap())
-            });
+            let mut context = None;
+            if hooks {
+                context = Some(prompt_context("claude-code", SESSION).await)
+                    .filter(|context| !context.is_empty());
+                report("claude-code", &event("TurnStart", Some(&prompt))).await;
+                report("claude-code", &event("TurnEnd", None)).await;
+            }
             let recorded = json!({
                 "prompt": prompt,
-                "hasHooks": settings.is_some(),
-                "reply": reply,
+                "hasHooks": hooks,
+                "context": context,
                 "editorDisk": fs::read_to_string("editor-sync-good.txt").ok(),
                 "otherEditorDisk": fs::read_to_string("editor-sync-conflict.txt").ok(),
             });
@@ -485,7 +478,6 @@ async fn connected_prompt_context(
         let transcripts = claude.join("projects").join(slug);
         fs::create_dir_all(&transcripts).unwrap();
         let transcript = transcripts.join(format!("{SESSION}.jsonl"));
-        let cli = PathBuf::from(std::env::var_os("CATE_TEST_CLI").expect("inject Cargo-built cate CLI"));
         let executable = fixture.root().join(provider.definition().executable);
         fs::write(&executable,
             b"#!/bin/sh\nCATE_TEST_PTY_CHILD=1 exec \"$CATE_AGENT_FIXTURE\" --ignored --exact relation_prompt::report_typed_or_sent_claude_prompts --nocapture\n"
@@ -500,9 +492,13 @@ async fn connected_prompt_context(
             terminal_type: "xterm-256color".into(),
             environment: BTreeMap::from([
                 ("PATH".into(), "/usr/bin:/bin".into()),
-                ("CATE_FIXTURE_CLI".into(), cli.to_str().unwrap().into()),
+                (
+                    "CATE_FIXTURE_CLI".into(),
+                    std::env::var("CATE_TEST_CLI").expect("inject Cargo-built cate CLI"),
+                ),
             ]),
         }).await.unwrap();
+        runtime.use_cli("/usr/bin/true".into());
         runtime.configure_agent_launches(BTreeMap::from([(
             provider,
             AgentLaunchProfile {
@@ -512,10 +508,10 @@ async fn connected_prompt_context(
                         "CATE_AGENT_FIXTURE".into(),
                         std::env::current_exe().unwrap().to_str().unwrap().into(),
                     ),
+                    ("CATE_FIXTURE_PROVIDER".into(), provider.as_str().into()),
                     ("CLAUDE_CONFIG_DIR".into(), claude.to_str().unwrap().into()),
                     ("CATE_FIXTURE_TRANSCRIPT".into(), transcript.to_str().unwrap().into()),
                 ]),
-                hook_bridge: Some(cli),
             },
         )])).unwrap();
         let trust = runtime.trust();
@@ -620,9 +616,9 @@ async fn connected_prompt_context(
         drop(peer);
         shutdown.send(()).unwrap();
         serving.await.unwrap().unwrap();
-        assert!(captured[1]["reply"]["hookSpecificOutput"]["additionalContext"].is_null(),
+        assert!(captured[1]["context"].is_null(),
             "the second Claude prompt must have no relation context");
-        let first_context = &captured[0]["reply"]["hookSpecificOutput"]["additionalContext"];
+        let first_context = &captured[0]["context"];
         if !hooks_enabled {
             assert!(first_context.is_null(), "disabled hooks unexpectedly sent Browser context");
         }
@@ -686,7 +682,6 @@ async fn a_sent_prompt_waits_for_connected_editors_and_a_conflict_does_not_stop_
         )
         .unwrap();
         fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
-        let cli = PathBuf::from(std::env::var_os("CATE_TEST_CLI").expect("inject Cargo-built cate CLI"));
         let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
         let mut runtime = config.start_local_terminals_with_shell(TerminalShellProfile {
             preferred: Some(ShellCandidate { program: "/bin/sh".into(), args: vec![] }),
@@ -703,7 +698,6 @@ async fn a_sent_prompt_waits_for_connected_editors_and_a_conflict_does_not_stop_
                     "CATE_AGENT_FIXTURE".into(),
                     std::env::current_exe().unwrap().to_str().unwrap().into(),
                 )]),
-                hook_bridge: Some(cli),
             },
         )])).unwrap();
         let trust = runtime.trust();

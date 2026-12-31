@@ -18,31 +18,36 @@ use tokio::time::{sleep, timeout};
 #[path = "agent_start/places.rs"]
 mod places;
 
-/// Codex before its first prompt: it reports nothing, and says through its app
-/// server that it trusts Cate's hooks. Its first line is its first prompt.
-pub(super) const CODEX_OPENS: &str = r#"
-if [ "${1-}" = app-server ]; then
-    IFS= read -r _
-    printf '%s\n' '{"id":1,"result":{}}'
-    IFS= read -r _
-    IFS= read -r request
-    cwd=$(printf '%s\n' "$request" | /usr/bin/sed 's/.*"cwds":\["\([^"]*\)".*/\1/')
-    printf '{"id":2,"result":{"data":[{"cwd":"%s","errors":[],"hooks":[{"sourcePath":"%s/.codex/hooks.json","handlerType":"command","command":"CATE_HOOK_PROVIDER=codex fixture agent-hook","enabled":true,"trustStatus":"trusted"}]}]}}\n' "$cwd" "$cwd"
-    exit 0
-fi
-# Its TUI takes pastes, as Codex's does at its input.
-printf '\033[?2004h'
-pasted() { printf '%s' "$1" | /usr/bin/sed "s/$(printf '\033')\\[20[01]~//g"; }
+/// How Codex is in its terminal: at its prompt as it opens, which it reports,
+/// and then what Cate hands it.
+const CODEX_OPENS: &str = r#"
+at_prompt() {
+    printf '{"hook_event_name":"SessionStart","session_id":"%s"}' "$1" | cate_hook codex
+}
+# The text of the next prompt handed over.
+handed() {
+    while :; do
+        command=$(printf '{"agentId":"codex","terminalId":"%s","pid":%s}' "$CATE_TERMINAL_ID" "$$" |
+            /usr/bin/curl -sS --fail --noproxy '*' -H "authorization: Bearer $CATE_HOOK_TOKEN" --data-binary @- "$CATE_HOOK_ENDPOINT/commands") || return 1
+        case $command in *'"kind":"prompt"'*) break ;; esac
+    done
+    printf '%b' "$(printf '%s' "$command" | /usr/bin/sed -E -e 's/.*"text":"(([^"\\]|\\.)*)".*/\1/' -e 's/\\"/"/g')"
+}
 "#;
+
+/// The start of a stand-in for Codex.
+pub(super) fn codex_opens() -> String {
+    format!("{}{CODEX_OPENS}", cate_test_support::HOOK_FUNCTION)
+}
 const CODEX_FIRST_TURN: &str = r#"
-IFS= read -r first
-first=$(pasted "$first")
 report() {
     printf '{"hook_event_name":"%s","session_id":"6925f46a-a0ff-464b-a96e-5193d5116da5","prompt":"%s"}' "$1" "$first" |
-        CATE_HOOK_PROVIDER=codex "$CATE_START_TEST_CLI" agent-hook > /dev/null
+        cate_hook codex
 }
-report UserPromptSubmit
-report Stop
+at_prompt 6925f46a-a0ff-464b-a96e-5193d5116da5
+first=$(handed)
+report TurnStart
+report TurnEnd
 printf '%s\n' "$first" > agent-first-prompt
 "#;
 
@@ -51,7 +56,7 @@ fn fake_codex(bin: &Path, log: &Path, report_title: bool, terminal_input: &str) 
     let title_hook = if report_title {
         r#"
 while [ ! -f report-test-title ]; do /bin/sleep 0.02; done
-CATE_HOOK_PROVIDER=codex "$CATE_START_TEST_CLI" agent-hook < test-session-start.json
+cate_hook codex < test-session-start.json
 /usr/bin/touch test-title-hook-acknowledged
 "#
     } else {
@@ -60,8 +65,9 @@ CATE_HOOK_PROVIDER=codex "$CATE_START_TEST_CLI" agent-hook < test-session-start.
     fs::write(
         &script,
         format!(
-            "#!/bin/sh\nset -eu\n{CODEX_OPENS}\nprintf '%s\\n%s\\n' \"$PWD\" \"$*\" >> '{}'\n{title_hook}\n{CODEX_FIRST_TURN}\n{terminal_input}",
-            log.display()
+            "#!/bin/sh\nset -eu\n{opens}\nprintf '%s\\n%s\\n' \"$PWD\" \"$*\" >> '{}'\n{title_hook}\n{CODEX_FIRST_TURN}\n{terminal_input}",
+            log.display(),
+            opens = codex_opens(),
         ),
     )
     .unwrap();
@@ -151,7 +157,6 @@ fn verify_agent_start_lifecycle(
             r#"
 printf '%s\n' "$$" > agent-started
 while IFS= read -r line; do
-    line=$(pasted "$line")
     case "$line" in
         finish-e2e) exit 0 ;;
         *) printf '%s %s\n' "$$" "$line" > agent-follow-up ;;
@@ -202,19 +207,14 @@ done
             environment: BTreeMap::from([
                 ("PATH".into(), format!("{}:/usr/bin:/bin", bin.display())),
                 ("CODEX_HOME".into(), codex_home.to_str().unwrap().into()),
-                (
-                    "CATE_START_TEST_CLI".into(),
-                    std::env::var("CATE_TEST_CLI").unwrap(),
-                ),
             ]),
         };
         let mut runtime = config
             .start_local_terminals_with_shell(profile())
             .await
             .unwrap();
-        runtime
-            .enable_agent_discovery(Some(std::env::var_os("CATE_TEST_CLI").unwrap().into()))
-            .unwrap();
+        runtime.use_cli("/usr/bin/true".into());
+        runtime.enable_agent_discovery().unwrap();
         grant(&runtime.trust()).await;
         let epoch = runtime.endpoint().epoch().clone();
         let (shutdown, stopped) = tokio::sync::oneshot::channel();
@@ -456,7 +456,7 @@ done
             // It works from the start: its prompt is on its way.
             assert_eq!(run.state, AgentStatus::Running);
             assert!(!run.can_receive_prompt);
-            assert_eq!((run.blocked, run.prompts.queued), (None, 1));
+            assert_eq!((run.blocked.as_deref(), run.prompts.queued), (None, 1));
             fs::write(workspace.join("report-test-title"), b"").unwrap();
             timeout(Duration::from_secs(15), async {
                 loop {
@@ -726,9 +726,8 @@ done
             .start_local_terminals_with_shell(profile())
             .await
             .unwrap();
-        runtime
-            .enable_agent_discovery(Some(std::env::var_os("CATE_TEST_CLI").unwrap().into()))
-            .unwrap();
+        runtime.use_cli("/usr/bin/true".into());
+        runtime.enable_agent_discovery().unwrap();
         let (shutdown, stopped) = tokio::sync::oneshot::channel();
         let serving = tokio::spawn(runtime.serve(async {
             let _ = stopped.await;
@@ -780,19 +779,12 @@ fn an_oversized_agent_prompt_never_places_or_starts_a_review_terminal() {
                 fallbacks: vec![],
                 home,
                 terminal_type: "xterm-256color".into(),
-                environment: BTreeMap::from([
-                    ("PATH".into(), bin.display().to_string()),
-                    (
-                        "CATE_START_TEST_CLI".into(),
-                        std::env::var("CATE_TEST_CLI").unwrap(),
-                    ),
-                ]),
+                environment: BTreeMap::from([("PATH".into(), bin.display().to_string())]),
             })
             .await
             .unwrap();
-        runtime
-            .enable_agent_discovery(Some(std::env::var_os("CATE_TEST_CLI").unwrap().into()))
-            .unwrap();
+        runtime.use_cli("/usr/bin/true".into());
+        runtime.enable_agent_discovery().unwrap();
         grant(&runtime.trust()).await;
         let epoch = runtime.endpoint().epoch().clone();
         let (shutdown, stopped) = tokio::sync::oneshot::channel();

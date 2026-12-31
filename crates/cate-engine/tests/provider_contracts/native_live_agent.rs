@@ -13,9 +13,7 @@ fn paths() -> (PathBuf, PathBuf) {
 #[ignore = "fixture producer for the signed live-agent probes"]
 fn prepare_native_desktop_live_agent_fixture() {
     let (root, workspace) = paths();
-    let bridge = PathBuf::from(std::env::var_os("CATE_TEST_CLI").unwrap());
-    let mut profile =
-        super::resume::prepare_codex_fixture(&root.join("native-codex"), &workspace, &bridge);
+    let mut profile = super::resume::prepare_codex_fixture(&root.join("native-codex"), &workspace);
     if std::env::var("CATE_NATIVE_FIXTURE_NOTIFICATION_FOCUS").as_deref() == Ok("1") {
         let device = cate_foundation::paths::DataPaths::new(&root.join("d"))
             .unwrap()
@@ -47,7 +45,7 @@ fn prepare_native_desktop_live_agent_fixture() {
         for (name, event) in [
             (
                 "live-prompt.json",
-                serde_json::json!({"hook_event_name":"UserPromptSubmit","prompt":"Run the tests"}),
+                serde_json::json!({"hook_event_name":"TurnStart","prompt":"Run the tests"}),
             ),
             (
                 "live-tool.json",
@@ -56,7 +54,7 @@ fn prepare_native_desktop_live_agent_fixture() {
             ),
             (
                 "live-stop.json",
-                serde_json::json!({"hook_event_name":"Stop"}),
+                serde_json::json!({"hook_event_name":"TurnEnd"}),
             ),
         ] {
             let mut payload = serde_json::json!({
@@ -75,8 +73,7 @@ fn prepare_native_desktop_live_agent_fixture() {
     );
     let profile = serde_json::json!({ "codex": {
         "executable": profile.executable,
-        "environment": profile.environment,
-        "hook_bridge": profile.hook_bridge,
+        "environment": profile.environment
     }});
     fs::write(
         root.join("live-agent-profiles.json"),

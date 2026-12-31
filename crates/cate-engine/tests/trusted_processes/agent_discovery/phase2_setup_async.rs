@@ -45,7 +45,7 @@ esac
         .start_local_terminals_with_shell(profile)
         .await
         .unwrap();
-    runtime.enable_agent_discovery(None).unwrap();
+    runtime.enable_agent_discovery().unwrap();
     grant(&runtime.trust()).await;
     let (shutdown, stopped) = tokio::sync::oneshot::channel();
     let serving = tokio::spawn(runtime.serve(async {
@@ -115,7 +115,7 @@ exit 0
             .start_local_terminals_with_shell(profile)
             .await
             .unwrap();
-        runtime.enable_agent_discovery(None).unwrap();
+        runtime.enable_agent_discovery().unwrap();
         grant(&runtime.trust()).await;
         let epoch = runtime.endpoint().epoch().clone();
         let (shutdown, stopped) = tokio::sync::oneshot::channel();

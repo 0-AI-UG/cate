@@ -8,21 +8,17 @@ async fn panel_activity_hook_child() {
         return;
     }
     timeout(Duration::from_secs(10), async {
-        let (mut read, mut write) = hook_peer().await;
         fs::write("claude-panel-pid", std::process::id().to_string()).unwrap();
         let payload = serde_json::json!({
-            "hook_event_name": "UserPromptSubmit",
+            "hook_event_name": "TurnStart",
+            "prompt": "Check the fixture",
             "session_id": "11111111-2222-4333-8444-555555555555",
             "turn_id": "same-turn",
             "cwd": std::env::current_dir().unwrap(),
         });
-        let report = api::AgentHookReport {
-            provider: None,
-            payload: payload.as_object().unwrap().clone(),
-        };
         for index in 1..=2 {
             wait_for_file(Path::new(&format!("publish-turn-{index}"))).await;
-            call::<api::ReportAgentHook>(&mut read, &mut write, index, &report).await;
+            report("claude-code", &payload).await;
             fs::write(format!("turn-{index}-acknowledged"), b"").unwrap();
         }
         wait_for_file(Path::new("retire-claude-panel")).await;
@@ -69,7 +65,7 @@ async fn live_agent_panels_publish_only_changed_provider_state_and_remove_closed
             .configure_agent_launches(BTreeMap::from([
                 (
                     AgentProvider::Codex,
-                    AgentLaunchProfile { executable: codex, environment: BTreeMap::new(), hook_bridge: None },
+                    AgentLaunchProfile { executable: codex, environment: BTreeMap::new() },
                 ),
                 (
                     AgentProvider::ClaudeCode,
@@ -79,7 +75,6 @@ async fn live_agent_panels_publish_only_changed_provider_state_and_remove_closed
                             "CATE_AGENT_FIXTURE".into(),
                             std::env::current_exe().unwrap().to_str().unwrap().into(),
                         )]),
-                        hook_bridge: None,
                     },
                 ),
             ]))
@@ -224,24 +219,14 @@ async fn detached_presence_hook_child() {
         fs::write("hook-session.pending", session.as_raw_pid().to_string()).unwrap();
         fs::rename("hook-session.pending", "hook-session").unwrap();
         wait_for_file(Path::new("submit-detached-hook")).await;
-        let (mut read, mut write) = hook_peer().await;
         let payload = serde_json::json!({
-            "hook_event_name": "UserPromptSubmit",
+            "hook_event_name": "TurnStart",
+            "prompt": "Check the fixture",
             "session_id": "d4a3953d-1d40-4f4d-b092-e61879823f4c",
             "turn_id": "detached-hook-turn",
             "cwd": std::env::current_dir().unwrap(),
         });
-        let result = call::<api::ReportAgentHook>(
-            &mut read,
-            &mut write,
-            1,
-            &api::AgentHookReport {
-                provider: None,
-                payload: payload.as_object().unwrap().clone(),
-            },
-        )
-        .await;
-        assert_eq!(result.prompt_context, None);
+        report("claude-code", &payload).await;
     })
     .await
     .expect("detached test hook did not complete");
@@ -300,7 +285,6 @@ exec /bin/cat
                         "CATE_AGENT_FIXTURE".into(),
                         std::env::current_exe().unwrap().to_str().unwrap().into(),
                     )]),
-                    hook_bridge: None,
                 },
             )]))
             .unwrap();
@@ -386,48 +370,19 @@ async fn a_different_executable_at_the_verified_pid_retires_provider_presence() 
 
 #[tokio::test]
 #[ignore = "spawned only inside a disposable explicitly launched command"]
-async fn unregistered_presence_hook_child() {
+async fn unregistered_presence_child() {
     if !hook_fixture_child_requested() {
         return;
     }
     timeout(Duration::from_secs(8), async {
-        let (mut read, mut write) = hook_peer().await;
-        for (index, (provider, pid)) in [
-            ("claude-code", serde_json::json!(std::process::id())),
-            ("invented-provider", serde_json::json!(std::process::id())),
-            ("claude-code", serde_json::Value::Null),
-            ("claude-code", serde_json::json!(0)),
-            ("claude-code", serde_json::json!(-40)),
-            ("claude-code", serde_json::json!(40.5)),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let payload = serde_json::json!({
-                "hook_event_name": "UserPromptSubmit",
-                "session_id": "c0ef7122-5d5c-481e-9387-568fe3731bcc",
-                "cwd": std::env::current_dir().unwrap(),
-                "agentId": provider,
-                "ppid": pid,
-            });
-            assert!(matches!(
-                rpc_reply::<api::ReportAgentHook>(
-                    &mut read,
-                    &mut write,
-                    index as u64 + 1,
-                    &api::AgentHookReport { provider: None,
-                        payload: payload.as_object().unwrap().clone(),
-                    },
-                )
-                .await,
-                Reply::Error(error) if error.code == RpcErrorCode::Unauthorized
-            ));
-        }
-        fs::write("unregistered-hook-refused", b"").unwrap();
+        // A command that is no agent gets no way to report.
+        assert!(std::env::var_os("CATE_HOOK_ENDPOINT").is_none());
+        assert!(std::env::var_os("CATE_HOOK_TOKEN").is_none());
+        fs::write("unregistered-command-unreached", b"").unwrap();
         wait_for_file(Path::new("unregistered-command-can-exit")).await;
     })
     .await
-    .expect("unregistered command's private hook requests did not settle");
+    .expect("unregistered command's look did not settle");
 }
 
 #[tokio::test]
@@ -443,7 +398,7 @@ async fn a_command_with_provider_filename_cannot_register_agent_presence() {
         script(
             &claude,
             r#"
-CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact agent_panels::unregistered_presence_hook_child
+CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact agent_panels::unregistered_presence_child
 "#,
         );
         let config = EngineConfig::new(&workspace, &root.join("d")).unwrap();
@@ -457,7 +412,6 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact agent_panels:
                 AgentLaunchProfile {
                     executable: claude.clone(),
                     environment: BTreeMap::new(),
-                    hook_bridge: None,
                 },
             )]))
             .unwrap();
@@ -510,7 +464,7 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact agent_panels:
             panic!("private command did not start: {:?}", reply.outcome);
         };
         assert_eq!(reply.session, session);
-        wait_for_file(&workspace.join("unregistered-hook-refused")).await;
+        wait_for_file(&workspace.join("unregistered-command-unreached")).await;
         let live = peer
             .request::<terminal::Sessions>(&())
             .await
@@ -557,7 +511,6 @@ async fn repeated_native_hooks_stay_idempotent_when_the_same_provider_is_relaunc
                         "CATE_AGENT_FIXTURE".into(),
                         std::env::current_exe().unwrap().to_str().unwrap().into(),
                     )]),
-                    hook_bridge: None,
                 },
             )]))
             .unwrap();

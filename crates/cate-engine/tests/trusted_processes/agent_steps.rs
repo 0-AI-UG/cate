@@ -1,7 +1,7 @@
 //! Tool calls an agent's hooks report become the chat's steps.
 use super::{
     CODEX_TITLE_SESSION, ScreenPeer, caller_terminal, config, create_caller_panels, grant, ready,
-    receive_conversation_update, run, session_catalog, terminal_options, transcript_fixture_peer,
+    receive_conversation_update, run, session_catalog, terminal_options,
 };
 use cate_engine::AgentLaunchProfile;
 use cate_model::AgentProvider;
@@ -10,39 +10,28 @@ use serde_json::json;
 use std::{collections::BTreeMap, fs, os::unix::fs::PermissionsExt, path::Path, time::Duration};
 use tokio::time::timeout;
 
-async fn report(peer: &mut ScreenPeer, payload: serde_json::Value) {
-    assert!(matches!(
-        caller_terminal::<api::ReportAgentHook>(
-            peer,
-            &api::AgentHookReport {
-                provider: None,
-                payload: payload.as_object().unwrap().clone(),
-            }
-        )
-        .await,
-        Reply::Ok(_)
-    ));
+async fn report(provider: &str, payload: serde_json::Value) {
+    cate_test_support::report(provider, &payload).await;
 }
 
 #[test]
 #[ignore = "spawned inside the owned private Codex step PTY"]
 fn codex_step_fixture() {
     run(async {
-        let mut peer = transcript_fixture_peer().await;
         ready(Path::new("steps-open")).await;
         let session = CODEX_TITLE_SESSION;
         report(
-            &mut peer,
+            "codex",
             json!({"hook_event_name":"SessionStart","session_id":session}),
         )
         .await;
         report(
-            &mut peer,
-            json!({"hook_event_name":"UserPromptSubmit","session_id":session,"prompt":"Run tests"}),
+            "codex",
+            json!({"hook_event_name":"TurnStart","session_id":session,"prompt":"Run tests"}),
         )
         .await;
         report(
-            &mut peer,
+            "codex",
             json!({"hook_event_name":"PostToolUse","session_id":session,"tool_name":"shell",
                    "tool_use_id":"call-1","tool_input":{"command":["cargo","test"]}}),
         )
@@ -92,7 +81,6 @@ fn steps_of_fake_cli(
                             std::env::current_exe().unwrap().to_str().unwrap().into(),
                         ),
                     ]),
-                    hook_bridge: None,
                 },
             )]))
             .unwrap();
@@ -184,22 +172,21 @@ fn codex_tool_hooks_become_conversation_steps() {
 #[ignore = "spawned inside the owned private OpenCode step PTY"]
 fn opencode_step_fixture() {
     run(async {
-        let mut peer = transcript_fixture_peer().await;
         ready(Path::new("steps-open")).await;
         let session = "ses_steps1";
         report(
-            &mut peer,
+            "opencode",
             json!({"type":"session.created","sessionID":session}),
         )
         .await;
         report(
-            &mut peer,
+            "opencode",
             json!({"type":"session.status","sessionID":session,"status":{"type":"busy"}}),
         )
         .await;
         // The plugin forwards a completed tool part with its input cut down.
         report(
-            &mut peer,
+            "opencode",
             json!({"type":"message.part.updated","sessionID":session,"part":{
                 "type":"tool","tool":"grep","callID":"call-1","sessionID":session,
                 "state":{"status":"completed","input":{"pattern":"fn main"}}}}),
@@ -207,7 +194,7 @@ fn opencode_step_fixture() {
         .await;
         // Another session's tool part is not this agent's step.
         report(
-            &mut peer,
+            "opencode",
             json!({"type":"message.part.updated","sessionID":"ses_other","part":{
                 "type":"tool","tool":"bash","callID":"call-2","sessionID":"ses_other",
                 "state":{"status":"completed","input":{"command":"ls"}}}}),
@@ -235,21 +222,16 @@ fn opencode_tool_parts_become_conversation_steps() {
 #[ignore = "spawned inside the owned private Pi step PTY"]
 fn pi_step_fixture() {
     run(async {
-        let mut peer = transcript_fixture_peer().await;
         ready(Path::new("steps-open")).await;
         let session = "pi-steps-session";
+        report("pi", json!({"type":"session_start","sessionId":session})).await;
         report(
-            &mut peer,
-            json!({"type":"session_start","sessionId":session}),
-        )
-        .await;
-        report(
-            &mut peer,
+            "pi",
             json!({"type":"before_agent_start","sessionId":session,"turnId":"turn-1"}),
         )
         .await;
         report(
-            &mut peer,
+            "pi",
             json!({"type":"tool_execution_end","sessionId":session,"turnId":"turn-1",
                    "toolName":"read","input":{"path":"Cargo.toml"},"isError":false}),
         )

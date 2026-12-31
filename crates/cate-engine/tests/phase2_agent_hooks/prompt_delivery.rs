@@ -1,20 +1,30 @@
 use super::*;
 use cate_model::{AgentStatus, Relation, RelationId};
+use cate_test_support::prompt_context;
 use std::io::{Read, Write};
 
 const ATTACHMENTS_ONLY_PROMPT: &str = "See the attached files.";
 
-fn report(event: &str, prompt: Option<&str>) -> api::AgentHookReport {
-    let payload = serde_json::json!({
+const SESSION: &str = "11111111-2222-4333-8444-555555555555";
+
+fn said(event: &str, prompt: Option<&str>) -> serde_json::Value {
+    serde_json::json!({
         "hook_event_name": event,
-        "session_id": "11111111-2222-4333-8444-555555555555",
+        "session_id": SESSION,
         "cwd": std::env::current_dir().unwrap(),
         "prompt": prompt,
-    });
-    api::AgentHookReport {
-        provider: None,
-        payload: payload.as_object().unwrap().clone(),
-    }
+    })
+}
+
+async fn post(event: &str, prompt: Option<&str>) {
+    report("claude-code", &said(event, prompt)).await;
+}
+
+/// As Claude Code submits: what Cate adds is asked for, then the turn starts.
+async fn submit(prompt: Option<&str>) -> Option<String> {
+    let context = prompt_context("claude-code", SESSION).await;
+    post("TurnStart", prompt).await;
+    Some(context).filter(|context| !context.is_empty())
 }
 
 // stty min 0 time 2 makes each empty read return in 200 ms, including when
@@ -36,8 +46,7 @@ async fn claude_prompt_delivery_child() {
         return;
     }
     timeout(Duration::from_secs(30), async {
-        let (mut read, mut write) = hook_peer().await;
-        call::<api::ReportAgentHook>(&mut read, &mut write, 1, &report("SessionStart", None)).await;
+        post("SessionStart", None).await;
         println!("\x1b[?2004hReady");
         std::io::stdout().flush().unwrap();
         fs::write("delivery-ready", b"").unwrap();
@@ -58,13 +67,7 @@ async fn claude_prompt_delivery_child() {
         read_bytes(b"\r").await;
         fs::write("first-enter", b"").unwrap();
         if first == ATTACHMENTS_ONLY_PROMPT {
-            let first = call::<api::ReportAgentHook>(
-                &mut read,
-                &mut write,
-                2,
-                &report("UserPromptSubmit", Some(&first)),
-            )
-            .await;
+            let first = submit(Some(&first)).await;
             fs::write(
                 "attachment-only-reply.json",
                 serde_json::to_vec(&first).unwrap(),
@@ -72,14 +75,8 @@ async fn claude_prompt_delivery_child() {
             .unwrap();
             fs::write("attachment-only-replied", b"").unwrap();
             wait_for_file(Path::new("check-attachment-retirement")).await;
-            call::<api::ReportAgentHook>(&mut read, &mut write, 3, &report("Stop", None)).await;
-            let next = call::<api::ReportAgentHook>(
-                &mut read,
-                &mut write,
-                4,
-                &report("UserPromptSubmit", Some("next prompt")),
-            )
-            .await;
+            post("TurnEnd", None).await;
+            let next = submit(Some("next prompt")).await;
             fs::write("next-prompt-reply.json", serde_json::to_vec(&next).unwrap()).unwrap();
             fs::write("next-prompt-replied", b"").unwrap();
             wait_for_file(Path::new("retire-delivery-child")).await;
@@ -88,13 +85,7 @@ async fn claude_prompt_delivery_child() {
         if first == "/compact" {
             if Path::new("prompt-attachment.txt").is_file() {
                 wait_for_file(Path::new("verify-late-hook")).await;
-                let reply = call::<api::ReportAgentHook>(
-                    &mut read,
-                    &mut write,
-                    2,
-                    &report("UserPromptSubmit", None),
-                )
-                .await;
+                let reply = submit(None).await;
                 fs::write("late-hook-reply.json", serde_json::to_vec(&reply).unwrap()).unwrap();
                 fs::write("late-hook-replied", b"").unwrap();
             }
@@ -111,28 +102,16 @@ async fn claude_prompt_delivery_child() {
             fs::write("failed-head-untouched", b"").unwrap();
         }
         read_bytes(b"\r").await;
-        call::<api::ReportAgentHook>(
-            &mut read,
-            &mut write,
-            2,
-            &report("UserPromptSubmit", Some("[CLI rendered input]")),
-        )
-        .await;
+        submit(Some("[CLI rendered input]")).await;
         fs::write("late-turn-started", b"").unwrap();
         wait_for_file(Path::new("end-late-turn")).await;
-        call::<api::ReportAgentHook>(&mut read, &mut write, 3, &report("Stop", None)).await;
+        post("TurnEnd", None).await;
 
         read_bytes(b"\x1b[200~next\x1b[201~").await;
         print!("next");
         std::io::stdout().flush().unwrap();
         read_bytes(b"\r").await;
-        call::<api::ReportAgentHook>(
-            &mut read,
-            &mut write,
-            4,
-            &report("UserPromptSubmit", Some("next")),
-        )
-        .await;
+        submit(Some("next")).await;
         fs::write("second-turn-started", b"").unwrap();
         wait_for_file(Path::new("retire-delivery-child")).await;
     })
@@ -218,10 +197,9 @@ async fn check_delivery(case: DeliveryCase) {
         let home = fixture.root().join("home");
         fs::create_dir(&workspace).unwrap();
         fs::create_dir(&home).unwrap();
-        let hook_bridge = attached.then(|| {
+        if attached {
             fs::write(workspace.join("prompt-attachment.txt"), b"Only for the submitted command").unwrap();
-            std::path::PathBuf::from(std::env::var_os("CATE_TEST_CLI").expect("inject Cargo-built cate CLI"))
-        });
+        }
         let executable = fixture.root().join("claude");
         script(&executable, r#"
 stty -icanon -isig -echo -icrnl -inlcr min 0 time 2 || exit 1
@@ -230,7 +208,7 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact prompt_delive
         let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
         let mut runtime = config.start_local_terminals_with_shell(shell(home)).await.unwrap();
         runtime.configure_agent_launches(BTreeMap::from([(AgentProvider::ClaudeCode, AgentLaunchProfile {
-            executable, hook_bridge,
+            executable,
             environment: BTreeMap::from([
                 ("CATE_AGENT_FIXTURE".into(), std::env::current_exe().unwrap().to_str().unwrap().into()),
                 ("CATE_FIXTURE_FIRST_PROMPT".into(), prompts[0].into()),
@@ -316,18 +294,18 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact prompt_delive
         marker(&workspace, "first-enter").await;
         if attachments_only {
             marker(&workspace, "attachment-only-replied").await;
-            let first: api::AgentHookReply = serde_json::from_slice(
+            let first: Option<String> = serde_json::from_slice(
                 &fs::read(workspace.join("attachment-only-reply.json")).unwrap()
             ).unwrap();
-            let context = first.prompt_context.expect("native Claude returned no file attachment context");
+            let context = first.expect("native Claude returned no file attachment context");
             assert!(context.contains(&format!("- {}", workspace.canonicalize().unwrap().join("prompt-attachment.txt").display())));
             assert!(peer.request::<agent::TerminalPrompts>(&target).await.prompts.is_empty());
             fs::write(workspace.join("check-attachment-retirement"), b"").unwrap();
             marker(&workspace, "next-prompt-replied").await;
-            let next: api::AgentHookReply = serde_json::from_slice(
+            let next: Option<String> = serde_json::from_slice(
                 &fs::read(workspace.join("next-prompt-reply.json")).unwrap()
             ).unwrap();
-            assert!(!next.prompt_context.is_some_and(|text| text.contains("prompt-attachment.txt")));
+            assert!(!next.is_some_and(|text| text.contains("prompt-attachment.txt")));
             let browser_in_context = context.contains("Attachment browser");
             fs::write(workspace.join("retire-delivery-child"), b"").unwrap();
             drop(peer);
@@ -351,10 +329,10 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact prompt_delive
                 assert_eq!(outcome, Some(agent::PromptState::Failed));
                 fs::write(workspace.join("verify-late-hook"), b"").unwrap();
                 marker(&workspace, "late-hook-replied").await;
-                let reply: api::AgentHookReply = serde_json::from_slice(
+                let reply: Option<String> = serde_json::from_slice(
                     &fs::read(workspace.join("late-hook-reply.json")).unwrap()
                 ).unwrap();
-                assert_eq!(reply.prompt_context, None, "a later unmatched hook must not receive the failed prompt's attachment");
+                assert_eq!(reply, None, "a later unmatched hook must not receive the failed prompt's attachment");
                 assert_eq!(peer.request::<agent::Activity>(&()).await.entries[0].status, AgentStatus::Running);
             }
             fs::write(workspace.join("retire-delivery-child"), b"").unwrap();
@@ -425,17 +403,10 @@ async fn busy_claude_multiline_prompt_child() {
         return;
     }
     timeout(Duration::from_secs(10), async {
-        let (mut read, mut write) = hook_peer().await;
-        call::<api::ReportAgentHook>(&mut read, &mut write, 1, &report("SessionStart", None)).await;
+        post("SessionStart", None).await;
         print!("\x1b[?2004h");
         std::io::stdout().flush().unwrap();
-        call::<api::ReportAgentHook>(
-            &mut read,
-            &mut write,
-            2,
-            &report("UserPromptSubmit", Some("prior turn")),
-        )
-        .await;
+        submit(Some("prior turn")).await;
         fs::write("busy-turn-started", b"").unwrap();
         wait_for_file(Path::new("probe-busy-input")).await;
         let mut key = [0];
@@ -444,7 +415,7 @@ async fn busy_claude_multiline_prompt_child() {
             0,
             "queued prompt wrote during the old turn"
         );
-        call::<api::ReportAgentHook>(&mut read, &mut write, 3, &report("Stop", None)).await;
+        post("TurnEnd", None).await;
         read_bytes(b"\x1b[200~line one\rline two\x1b[201~").await;
         assert_eq!(
             std::io::stdin().read(&mut key).unwrap(),
@@ -454,13 +425,7 @@ async fn busy_claude_multiline_prompt_child() {
         print!("line one\r\nline two");
         std::io::stdout().flush().unwrap();
         read_bytes(b"\r").await;
-        call::<api::ReportAgentHook>(
-            &mut read,
-            &mut write,
-            4,
-            &report("UserPromptSubmit", Some("line one\nline two")),
-        )
-        .await;
+        submit(Some("line one\nline two")).await;
         fs::write("multiline-turn-acknowledged", b"").unwrap();
         wait_for_file(Path::new("retire-busy-multiline-child")).await;
     })
@@ -495,7 +460,6 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact prompt_delive
                         "CATE_AGENT_FIXTURE".into(),
                         std::env::current_exe().unwrap().to_str().unwrap().into(),
                     )]),
-                    hook_bridge: None,
                 },
             )]))
             .unwrap();
@@ -547,14 +511,7 @@ async fn claude_first_launch_prompt_child() {
     timeout(Duration::from_secs(8), async {
         let prompt = fs::read_to_string("observed-launch-prompt").unwrap();
         assert!(prompt.ends_with(ATTACHMENTS_ONLY_PROMPT));
-        let (mut read, mut write) = hook_peer().await;
-        let reply = call::<api::ReportAgentHook>(
-            &mut read,
-            &mut write,
-            1,
-            &report("UserPromptSubmit", Some(&prompt)),
-        )
-        .await;
+        let reply = submit(Some(&prompt)).await;
         fs::write(
             "launch-first-hook.json",
             serde_json::to_vec(&reply).unwrap(),
@@ -597,7 +554,6 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact prompt_delive
                         "CATE_AGENT_FIXTURE".into(),
                         std::env::current_exe().unwrap().to_str().unwrap().into(),
                     )]),
-                    hook_bridge: None,
                 },
             )]))
             .unwrap();
@@ -653,7 +609,7 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact prompt_delive
         };
         assert_eq!(launch.session, session);
         marker(&workspace, "launch-first-hook-ready").await;
-        let first: api::AgentHookReply =
+        let first: Option<String> =
             serde_json::from_slice(&fs::read(workspace.join("launch-first-hook.json")).unwrap()).unwrap();
         let live = peer.request::<agent::Activity>(&()).await;
         assert!(live.entries.iter().any(|entry| {
@@ -669,9 +625,9 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact prompt_delive
         serving.await.unwrap().unwrap();
 
         assert!(
-            accepted && first.prompt_context.as_ref().is_some_and(|text| text.contains("intro.txt")),
+            accepted && first.as_ref().is_some_and(|text| text.contains("intro.txt")),
             "attachment-only launch was admitted={accepted}, first hook context={:?}",
-            first.prompt_context,
+            first,
         );
     })
     .await

@@ -3,6 +3,7 @@
 use super::*;
 use cate_engine::EngineConfig;
 use cate_protocol::DocumentSnapshot;
+use std::os::unix::fs::PermissionsExt;
 
 fn git(root: &Path, home: &Path, args: &[&str]) -> String {
     let output = std::process::Command::new("/usr/bin/git")
@@ -71,17 +72,12 @@ impl Places {
                 environment: BTreeMap::from([
                     ("PATH".into(), format!("{}:/usr/bin:/bin", bin.display())),
                     ("GIT_CONFIG_NOSYSTEM".into(), "1".into()),
-                    (
-                        "CATE_START_TEST_CLI".into(),
-                        std::env::var("CATE_TEST_CLI").unwrap(),
-                    ),
                 ]),
             })
             .await
             .unwrap();
-        runtime
-            .enable_agent_discovery(Some(std::env::var_os("CATE_TEST_CLI").unwrap().into()))
-            .unwrap();
+        runtime.use_cli("/usr/bin/true".into());
+        runtime.enable_agent_discovery().unwrap();
         grant(&runtime.trust()).await;
         let epoch = runtime.endpoint().epoch().clone();
         let (stop, stopped) = tokio::sync::oneshot::channel();
@@ -129,6 +125,14 @@ impl Places {
                     .outcome,
                 terminal_rpc::LaunchOutcome::Started { .. }
             ));
+        }
+        if broken_agent {
+            // Codex starts through Cate's launcher: that cannot run either.
+            let launcher = config
+                .runtime
+                .directory()
+                .join("agents/hooks/cate-hook-codex/codex");
+            fs::set_permissions(launcher, fs::Permissions::from_mode(0o600)).unwrap();
         }
         Self {
             fixture,

@@ -50,13 +50,13 @@ async fn native_pi_leaf_is_live_only_and_omitted_from_the_resume_stamp() {
             .unwrap();
         }
         let executable = private.join("pi");
-        script(
+        script_with_hook(
             &executable,
             r#"
 set -eu
 test -t 0 && test -t 1 && test -t 2
 for event in start turn end; do
-  CATE_HOOK_PROVIDER=pi "$CATE_FIXTURE_CLI" agent-hook < "$event.json"
+  cate_hook pi < "$event.json"
 done
 touch tree-settled
 while [ ! -f retire-pi ]; do /bin/sleep 0.01; done
@@ -72,17 +72,10 @@ while [ ! -f retire-pi ]; do /bin/sleep 0.01; done
                 AgentProvider::Pi,
                 AgentLaunchProfile {
                     executable,
-                    hook_bridge: None,
-                    environment: BTreeMap::from([
-                        (
-                            "PI_CODING_AGENT_DIR".into(),
-                            pi_home.to_str().unwrap().into(),
-                        ),
-                        (
-                            "CATE_FIXTURE_CLI".into(),
-                            std::env::var("CATE_TEST_CLI").expect("pinned CLI fixture"),
-                        ),
-                    ]),
+                    environment: BTreeMap::from([(
+                        "PI_CODING_AGENT_DIR".into(),
+                        pi_home.to_str().unwrap().into(),
+                    )]),
                 },
             )]))
             .unwrap();

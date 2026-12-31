@@ -7,6 +7,8 @@ pub use daemon::{FixtureDaemon, ListedRuntime, add_to_daemon, daemon_with_folder
 mod git;
 #[cfg(unix)]
 pub use git::commit_all;
+mod agent_code;
+pub use agent_code::{AgentCode, HOOK_FUNCTION, hook_script, prompt_context, report, say_hello};
 mod process;
 pub use process::FixtureProcess;
 #[cfg(unix)]

@@ -44,8 +44,9 @@ async fn start_with_placement(case: PlacementRequest) {
         fs::create_dir(directory).unwrap();
     }
     let executable = bin.join("codex");
-    let opens = crate::agent_start::CODEX_OPENS;
-    let reads = r#"while IFS= read -r line; do line=$(pasted "$line"); printf '%s\n%s\n' "$#" "$line" >> "$PLACEMENT_LOG"; done"#;
+    let opens = crate::agent_start::codex_opens();
+    let reads = r#"at_prompt "placement-$$"
+while line=$(handed); do printf '%s\n%s\n' "$#" "$line" >> "$PLACEMENT_LOG"; done"#;
     fs::write(
         &executable,
         format!("#!/bin/sh\nset -eu\n{opens}\n{reads}\n"),
@@ -71,9 +72,8 @@ async fn start_with_placement(case: PlacementRequest) {
         })
         .await
         .unwrap();
-    runtime
-        .enable_agent_discovery(Some(std::env::var_os("CATE_TEST_CLI").unwrap().into()))
-        .unwrap();
+    runtime.use_cli("/usr/bin/true".into());
+    runtime.enable_agent_discovery().unwrap();
     grant(&runtime.trust()).await;
     let epoch = runtime.endpoint().epoch().clone();
     let (shutdown, stopped) = tokio::sync::oneshot::channel();

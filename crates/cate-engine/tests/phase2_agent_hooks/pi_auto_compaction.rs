@@ -16,8 +16,6 @@ async fn report_private_pi_automatic_compaction() {
     timeout(Duration::from_secs(12), async {
         let transcript = std::path::PathBuf::from(std::env::var_os("PI_FIXTURE_TRANSCRIPT").unwrap());
         let mut file = fs::OpenOptions::new().append(true).open(&transcript).unwrap();
-        let (read, write) = hook_peer().await;
-        let mut caller = ActivityPeer { read, write, next_request: 1 };
         let mut phases = vec![("session", "session_start", "")];
         if std::env::var("PI_FIXTURE_SEED").unwrap() == "1" {
             phases.extend([("seed-start", "before_agent_start", "seed-turn"), ("seed-stop", "agent_settled", "seed-turn")]);
@@ -60,10 +58,7 @@ async fn report_private_pi_automatic_compaction() {
                 })).unwrap();
                 payload["leafId"] = json!("recovered");
             }
-            let reply = caller.request::<api::ReportAgentHook>(&api::AgentHookReport { provider: None,
-                payload: payload.as_object().unwrap().clone(),
-            }).await;
-            assert!(reply.prompt_context.is_none());
+    report("pi", &payload).await;
             fs::write(format!("pi-compact-{marker}-ack"), b"").unwrap();
         }
         wait_for_file(Path::new("retire-pi-compaction")).await;
@@ -112,7 +107,7 @@ async fn probe_automatic_compaction(seed_completed_turn: bool) -> (u64, u64) {
         let config = EngineConfig::new(&workspace, &root.join("d")).unwrap();
         let mut runtime = config.start_local_terminals_with_shell(shell(home)).await.unwrap();
         runtime.configure_agent_launches(BTreeMap::from([(provider, AgentLaunchProfile {
-            executable, hook_bridge: None,
+            executable,
             environment: BTreeMap::from([
                 ("CATE_AGENT_FIXTURE".into(), std::env::current_exe().unwrap().to_str().unwrap().into()),
                 ("PI_CODING_AGENT_DIR".into(), pi_home.to_str().unwrap().into()),

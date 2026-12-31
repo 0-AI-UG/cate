@@ -2,7 +2,7 @@
 
 use super::*;
 use serde_json::json;
-use std::{io::Write as _, os::unix::fs::symlink};
+use std::os::unix::fs::symlink;
 
 /// Keeps everything typed into the terminal and posts the hooks it is given.
 /// `%NAME%` becomes a shell named as the CLI, so the runtime takes this
@@ -12,12 +12,13 @@ set -eu
 fixture=$CATE_PROVIDER_FIXTURE
 /bin/stty raw -echo
 exec 3<&0
+cate_commands "$CATE_PROVIDER_NAME" "$fixture/commands" >/dev/null 2>&1 &
 /bin/cat <&3 > "$fixture/input" &
 : > "$fixture/ready"
 index=0
 while [ ! -f "$fixture/exit" ]; do
     if [ -f "$fixture/send-$index" ]; then
-        /bin/sh "$fixture/send-$index"
+        /bin/sh "$fixture/send-$index" 2>> "$fixture/errors"
         : > "$fixture/accepted-$index"
         index=$((index + 1))
     else
@@ -35,7 +36,7 @@ fn payload(provider: AgentProvider, session: &str, turn: &str, at: usize) -> Val
     use AgentProvider::*;
     match (provider, at) {
         (ClaudeCode | Codex, _) => {
-            let name = ["SessionStart", "UserPromptSubmit", "Stop"][at];
+            let name = ["SessionStart", "TurnStart", "TurnEnd"][at];
             json!({"hook_event_name": name, "session_id": session, "turn_id": turn,
                 "prompt": PROMPT})
         }
@@ -53,8 +54,6 @@ fn payload(provider: AgentProvider, session: &str, turn: &str, at: usize) -> Val
 struct Cli {
     provider: AgentProvider,
     root: PathBuf,
-    /// The command its hook settings name, if it has any.
-    command: Option<String>,
     /// Sends the runtime has run.
     sent: usize,
     transcript: Option<PathBuf>,
@@ -63,17 +62,7 @@ struct Cli {
 impl Cli {
     /// The shell command that posts `payloads`, one after another.
     fn posts(&self, payloads: &[Value]) -> String {
-        let hook = match &self.command {
-            Some(command) => {
-                let path = self.root.join("command");
-                fs::write(&path, command).unwrap();
-                format!("/bin/sh '{}'", path.display())
-            }
-            None => {
-                "CATE_HOOK_PROVIDER=\"$CATE_AGENT_PROVIDER\" \"$CATE_PROVIDER_BRIDGE\" agent-hook"
-                    .into()
-            }
-        };
+        let hook = format!("cate_hook {}", self.provider.as_str());
         payloads
             .iter()
             .enumerate()
@@ -87,7 +76,9 @@ impl Cli {
                 fs::write(&path, payload.to_string()).unwrap();
                 format!("{hook} < '{}'\n", path.display())
             })
-            .collect()
+            .fold(cate_test_support::HOOK_FUNCTION.to_owned(), |all, line| {
+                all + &line
+            })
     }
 
     /// Has the agent's process run `script`.
@@ -121,11 +112,8 @@ impl Cli {
         fs::read(self.root.join("input")).unwrap_or_default()
     }
 
-    /// Appends to the transcript its CLI writes.
-    fn record(&self, record: Value) {
-        let path = self.transcript.as_ref().expect("a CLI with a transcript");
-        let mut file = fs::OpenOptions::new().append(true).open(path).unwrap();
-        writeln!(file, "{record}").unwrap();
+    fn commands(&self) -> String {
+        fs::read_to_string(self.root.join("commands")).unwrap_or_default()
     }
 }
 
@@ -174,23 +162,24 @@ async fn a_queued_prompt_waits_for_its_own_agents_turn_and_a_new_turn_is_not_int
         let root = fixture.root().canonicalize().unwrap();
         let workspace = root.join("p");
         fs::create_dir(&workspace).unwrap();
-        let bridge = PathBuf::from(std::env::var_os("CATE_TEST_CLI").expect("pinned CLI fixture"));
         let contracts = contracts();
         let profiles = contracts
             .iter()
             .map(|contract| {
-                let profile = profile(&root, &bridge, contract);
+                let profile = profile(&root, contract);
                 let shells = root.join(contract.provider.as_str()).join("shell");
                 fs::create_dir(&shells).unwrap();
                 let shell = shells.join(&contract.executable);
                 symlink("/bin/dash", &shell).unwrap();
                 let script = AGENT.replace("%NAME%", shell.to_str().unwrap());
+                let script = cate_test_support::hook_script(&script);
                 fs::write(&profile.executable, script).unwrap();
                 (contract.provider, profile)
             })
             .collect();
         let config = EngineConfig::new(&workspace, &root.join("d")).unwrap();
         let mut runtime = config.start_local_terminals().await.unwrap();
+        runtime.use_cli("/usr/bin/true".into());
         runtime.configure_agent_launches(profiles).unwrap();
         let trust = runtime.trust();
         trust
@@ -228,16 +217,6 @@ async fn a_queued_prompt_waits_for_its_own_agents_turn_and_a_new_turn_is_not_int
             let target = TerminalResource { session, terminal };
             wait_file(&provider_root.join("ready")).await;
 
-            let command = contract.events[1].command.as_ref().map(|pointer| {
-                let settings = fs::read(workspace.join(&contract.hook_path)).unwrap();
-                let settings: Value = serde_json::from_slice(&settings).unwrap();
-                settings
-                    .pointer(pointer)
-                    .unwrap()
-                    .as_str()
-                    .unwrap()
-                    .to_owned()
-            });
             let transcript = match provider {
                 AgentProvider::ClaudeCode => {
                     let folder = provider_root.join("home/.claude/projects/p");
@@ -264,7 +243,6 @@ async fn a_queued_prompt_waits_for_its_own_agents_turn_and_a_new_turn_is_not_int
             let mut cli = Cli {
                 provider,
                 root: provider_root.clone(),
-                command,
                 sent: 0,
                 transcript,
             };
@@ -288,36 +266,18 @@ async fn a_queued_prompt_waits_for_its_own_agents_turn_and_a_new_turn_is_not_int
                 "{provider:?}"
             );
 
-            // Claude Code's and Codex's Stop is lost: their records end the
-            // turn, and only the records of this turn. The others post from
-            // inside the agent.
-            match provider {
-                AgentProvider::ClaudeCode => {
-                    let done = |at: &str| {
-                        json!({"type": "system", "subtype": "turn_duration",
-                            "sessionId": SESSION, "timestamp": at})
-                    };
-                    cli.record(done("2000-01-01T00:00:00Z"));
-                    sleep(Duration::from_millis(700)).await;
-                    assert_eq!(status(&mut peer, &target).await, AgentStatus::Running);
-                    cli.record(done(&jiff::Timestamp::now().to_string()));
-                }
-                AgentProvider::Codex => {
-                    let done = |turn: &str| {
-                        json!({"type": "event_msg",
-                            "payload": {"type": "task_complete", "turn_id": turn}})
-                    };
-                    cli.record(done("another"));
-                    sleep(Duration::from_millis(700)).await;
-                    assert_eq!(status(&mut peer, &target).await, AgentStatus::Running);
-                    cli.record(done("first"));
-                }
-                AgentProvider::OpenCode | AgentProvider::Pi => cli.post(hook("first", 2)).await,
-            }
+            cli.post(hook("first", 2)).await;
+            // Claude Code's prompt is typed; the others submit it themselves.
+            let claude = provider == AgentProvider::ClaudeCode;
             let line = format!("{PROMPT}\r");
-            until(&format!("{provider:?} to get the prompt"), || {
-                String::from_utf8_lossy(&cli.typed()).contains(&line)
-            })
+            let handed = format!(r#""text":"{PROMPT}""#);
+            until(
+                &format!("{provider:?} to get the prompt"),
+                || match claude {
+                    true => String::from_utf8_lossy(&cli.typed()).contains(&line),
+                    false => cli.commands().contains(&handed),
+                },
+            )
             .await;
 
             // A turn Claude Code begins by itself is not the queued prompt's.
@@ -335,7 +295,7 @@ async fn a_queued_prompt_waits_for_its_own_agents_turn_and_a_new_turn_is_not_int
             let before = cli.typed().len();
             enqueue(&mut peer, &target, true).await;
             until(&format!("{provider:?} to be interrupted"), || {
-                cli.typed().len() > before
+                cli.typed().len() > before || cli.commands().contains(r#""kind":"interrupt""#)
             })
             .await;
             assert!(

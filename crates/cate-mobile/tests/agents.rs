@@ -409,9 +409,18 @@ fn a_file_for_a_prompt_needs_trust_and_one_sent_again_is_stored_once() {
     assert_eq!(copies, 1);
 }
 
-/// Asks to run a command, and once it reads an answer at its prompt, which of
-/// two to take.
+/// Asks to run a command, then which of two to take, and writes down what
+/// Cate answers to each.
 const ASKING_AGENT: &str = r#"
+answered() {
+    while :; do
+        command=$(printf '{"agentId":"opencode","terminalId":"%s","pid":%s,"askId":"%s"}' "$CATE_TERMINAL_ID" "$$" "$1" |
+            /usr/bin/curl -sS --fail --noproxy '*' -H "authorization: Bearer $CATE_HOOK_TOKEN" --data-binary @- "$CATE_HOOK_ENDPOINT/commands")
+        [ -z "$command" ] || break
+    done
+    printf '%s' "$command" > "$2.part"
+    /bin/mv "$2.part" "$2"
+}
 report <<'JSON'
 {"type":"session.created","sessionID":"ses_phone"}
 JSON
@@ -421,13 +430,16 @@ JSON
 report <<'JSON'
 {"type":"permission.asked","sessionID":"ses_phone","requestID":"per_1","permission":"bash","metadata":{"command":"npm test"}}
 JSON
-read -r key
-printf '%s' "$key" > allowed
+answered per_1 allowed
 report <<'JSON'
 {"type":"permission.replied","sessionID":"ses_phone","requestID":"per_1","reply":"once"}
 JSON
 report <<'JSON'
 {"type":"question.asked","sessionID":"ses_phone","requestID":"que_1","questions":[{"question":"Which one?","options":[{"label":"Red"},{"label":"Blue"}]}]}
+JSON
+answered que_1 picked
+report <<'JSON'
+{"type":"question.replied","sessionID":"ses_phone","requestID":"que_1"}
 JSON
 while [ ! -f retire ]; do /bin/sleep 0.02; done
 "#;
@@ -473,23 +485,40 @@ fn what_an_agent_asks_is_answered_from_its_chat() {
             .unwrap()
     };
 
+    let answered = |phone: &mut Phone, name: &str| {
+        let file = folder.join(name);
+        phone.until("the agent's answer", |_| file.exists());
+        serde_json::from_str::<Value>(&fs::read_to_string(file).unwrap()).unwrap()
+    };
+
     phone.until("the permission", |phone| {
         ask(phone)["request"] == "npm test"
     });
     let permission = ask(&phone);
     assert_eq!(
-        answer(&mut phone, &permission, json!("allow")),
+        answer(&mut phone, &permission, json!({ "kind": "allow" })),
         json!({ "ok": true })
     );
-    assert_eq!(fs::read_to_string(folder.join("allowed")).unwrap(), "");
+    assert_eq!(
+        answered(&mut phone, "allowed"),
+        json!({ "kind": "answer", "answer": { "kind": "allow" } })
+    );
 
-    // Which of two is picked in the terminal, and an answer never goes to a
-    // later question.
-    phone.until("the question", |phone| {
-        phone.views.iter().rev().any(|(view, chat)| {
-            view == "chat" && chat["now"]["text"] == "Which one?" && chat["ask"].is_null()
-        })
-    });
-    assert_eq!(answer(&mut phone, &permission, json!("allow"))["ok"], false);
+    // An answer never goes to a later question.
+    phone.until("the question", |phone| ask(phone)["kind"] == "questions");
+    let question = ask(&phone);
+    assert_eq!(
+        answer(&mut phone, &permission, json!({ "kind": "allow" }))["ok"],
+        false
+    );
+    let picked = json!({ "kind": "answers", "answers": [["Blue"]] });
+    assert_eq!(
+        answer(&mut phone, &question, picked.clone()),
+        json!({ "ok": true })
+    );
+    assert_eq!(
+        answered(&mut phone, "picked"),
+        json!({ "kind": "answer", "answer": picked })
+    );
     step(&folder, "retire");
 }

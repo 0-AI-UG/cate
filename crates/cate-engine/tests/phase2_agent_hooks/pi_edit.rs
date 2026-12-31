@@ -31,7 +31,6 @@ async fn pi_edit_step_child() {
     }
     timeout(Duration::from_secs(12), async {
         let home = std::path::PathBuf::from(std::env::var_os("PI_CODING_AGENT_DIR").unwrap());
-        let (mut read, mut write) = hook_peer().await;
         let start = json!({
             "type": "before_agent_start",
             "sessionId": SESSION,
@@ -45,16 +44,7 @@ async fn pi_edit_step_child() {
                 wait_for_file(Path::new("run-successful-pi-edit")).await;
                 fs::write("a.txt", b"new\n").unwrap();
             }
-            call::<api::ReportAgentHook>(
-                &mut read,
-                &mut write,
-                index as u64 + 1,
-                &api::AgentHookReport {
-                    provider: None,
-                    payload: payload.as_object().unwrap().clone(),
-                },
-            )
-            .await;
+            report("pi", &payload).await;
             if index > 0 {
                 fs::write(format!("pi-tool-{index}-replied"), b"").unwrap();
             }
@@ -106,7 +96,6 @@ async fn a_failed_pi_edit_is_a_failed_step_but_never_enters_persistent_history()
                             std::env::current_exe().unwrap().to_str().unwrap().into(),
                         ),
                     ]),
-                    hook_bridge: None,
                 },
             )]))
             .unwrap();

@@ -1,15 +1,14 @@
 use super::{
-    ScreenPeer, TrustChange, caller_peer, caller_terminal, change_cli, cli_policy, config,
-    create_caller_panels, fs, grant, panel_change, ready, run, session_catalog, terminal_options,
+    ScreenPeer, TrustChange, caller_terminal, change_cli, cli_policy, config, create_caller_panels,
+    fs, grant, panel_change, ready, run, session_catalog, terminal_options,
 };
 use cate_engine::{AgentLaunchProfile, EngineConfig};
 use cate_model::{AgentProvider, Batch, Operation};
 use cate_protocol::{
-    CallerToken, DocumentRpcResult, Reply, RpcErrorCode, RpcMethod,
+    DocumentRpcResult, Reply, RpcErrorCode, RpcMethod,
     agent_rpc::{
         self as agent, EditCoverage, EditDiffRequest, EditHistoryPoll, EditHistoryRequest,
     },
-    external_api as api,
     file_rpc::FilePath,
     repository_rpc::{self as repository, ChangeKind, DiffSide},
     terminal_rpc as terminal,
@@ -34,8 +33,8 @@ fn path(value: &str) -> FilePath {
     FilePath::Utf8(value.into())
 }
 
-fn report(cwd: &Path, tool: &str, event: &str) -> api::AgentHookReport {
-    let payload = json!({
+fn report(cwd: &Path, tool: &str, event: &str) -> Value {
+    json!({
         "hook_event_name": event,
         "session_id": "recorded-conversation",
         "turn_id": "recorded-turn",
@@ -43,38 +42,48 @@ fn report(cwd: &Path, tool: &str, event: &str) -> api::AgentHookReport {
         "tool_name": "apply_patch",
         "tool_use_id": tool,
         "tool_input": { "command": "*** Begin Patch\n*** End Patch\n" },
-    });
-    api::AgentHookReport {
-        provider: None,
-        payload: payload.as_object().unwrap().clone(),
-    }
+    })
 }
 
-fn claude_report(cwd: &Path, tool: &str, event: &str) -> api::AgentHookReport {
-    let payload = json!({
+fn claude_report(cwd: &Path, tool: &str, event: &str) -> Value {
+    json!({
         "hook_event_name": event,
         "session_id": "claude-conversation",
         "cwd": cwd,
         "tool_name": "Edit",
         "tool_use_id": tool,
         "tool_input": { "file_path": "named-by-the-tool.txt" },
-    });
-    api::AgentHookReport {
-        provider: None,
-        payload: payload.as_object().unwrap().clone(),
-    }
+    })
 }
 
-async fn deliver(peer: &mut ScreenPeer, report: &api::AgentHookReport) {
-    let reply = caller_terminal::<api::ReportAgentHook>(peer, report).await;
-    assert!(matches!(reply, Reply::Ok(_)), "{reply:?}");
+/// A caller's token is not one a report is taken with.
+async fn assert_report_refused(data: &Value, agent: &str, payload: Value) {
+    let said = |key: &str| data[key].as_str().unwrap().to_owned();
+    let stranger = cate_test_support::AgentCode {
+        endpoint: said("endpoint"),
+        token: said("token"),
+        terminal: said("terminal"),
+        pid: std::process::id(),
+    };
+    let body = json!({"agentId": agent, "terminalId": stranger.terminal,
+        "pid": stranger.pid, "payload": payload});
+    assert_eq!(stranger.post("/hook", &body).await.0, 401);
+}
+
+/// What Codex in this terminal reports.
+async fn deliver(report: &Value) {
+    cate_test_support::report("codex", report).await;
+}
+
+async fn deliver_claude(report: &Value) {
+    cate_test_support::report("claude-code", report).await;
 }
 
 /// One tool call, in which `write` changes files.
-async fn edit(peer: &mut ScreenPeer, cwd: &Path, tool: &str, write: impl FnOnce()) {
-    deliver(peer, &report(cwd, tool, "PreToolUse")).await;
+async fn edit(cwd: &Path, tool: &str, write: impl FnOnce()) {
+    deliver(&report(cwd, tool, "PreToolUse")).await;
     write();
-    deliver(peer, &report(cwd, tool, "PostToolUse")).await;
+    deliver(&report(cwd, tool, "PostToolUse")).await;
 }
 
 /// A repository that does not see the files this fixture talks with.
@@ -91,23 +100,22 @@ fn edit_profiles(root: &Path) -> BTreeMap<AgentProvider, AgentLaunchProfile> {
     let executable = root.join("codex");
     fs::write(
         &executable,
-        format!("#!/bin/sh\n{}{}", super::agent_start::CODEX_OPENS, r#"
-printf '\033[?2004h'
-IFS= read -r input
+        format!("#!/bin/sh\n{}{}", super::agent_start::codex_opens(), r#"
+# A review is handed to it as a prompt, what names a source is typed.
+if [ -f review-next ]; then
+    at_prompt recorded-conversation
+    input=$(handed)
+else
+    printf '\033[?2004h'
+    IFS= read -r input
+fi
 case "$input" in
     *'Review only the recorded agent edits below'*)
-        {
-            printf '%s\n' "$input"
-            while IFS= read -r line; do
-                printf '%s\n' "$line"
-                case "$line" in *'Report actionable findings in your response'*) break;; esac
-            done
-        } > existing-review-prompt.pending
+        printf '%s\n' "$input" > existing-review-prompt.pending
         /bin/mv existing-review-prompt.pending existing-review-prompt.received
         exec /bin/cat;;
-    *'Review one.txt')
-        IFS= read -r rest
-        printf '%s\n%s\n%s\n%s' "$#" "$PWD" "$input" "$rest" > review-prompt.pending
+    *'Review one.txt'*)
+        printf '%s\n%s\n%s' "$#" "$PWD" "$input" > review-prompt.pending
         /bin/mv review-prompt.pending review-prompt.received
         exec /bin/cat;;
     *one) CATE_TEST_EDIT_SOURCE=one;;
@@ -136,7 +144,6 @@ exec "$CATE_TEST_BINARY" --ignored --exact agent_edit_history::reports_agent_edi
                 "CATE_TEST_BINARY".into(),
                 std::env::current_exe().unwrap().to_str().unwrap().into(),
             )]),
-            hook_bridge: None,
         },
     )])
 }
@@ -209,7 +216,13 @@ fn mark_source_ready(cwd: &Path, source: &str, token: &str) {
         .mode(0o600)
         .open(cwd.join(format!("ready-{source}")))
         .unwrap();
-    writeln!(marker, "{}", json!({ "token": token })).unwrap();
+    let code = cate_test_support::AgentCode::from_env();
+    writeln!(
+        marker,
+        "{}",
+        json!({ "token": token, "endpoint": code.endpoint, "terminal": code.terminal })
+    )
+    .unwrap();
 }
 
 #[test]
@@ -219,27 +232,6 @@ fn reports_agent_edit_fixture() {
         let cwd = std::env::current_dir().unwrap();
         let source = std::env::var("CATE_TEST_EDIT_SOURCE").unwrap();
         let token = std::env::var("CATE_TOKEN").unwrap();
-        let socket = std::env::var_os("CATE_SOCKET").unwrap();
-        let stream = cate_transport::connect_local(Path::new(&socket))
-            .await
-            .unwrap();
-        let connection = cate_transport::NegotiatedConnection::connect_caller(
-            stream,
-            cate_protocol::VersionInfo::default(),
-            CallerToken::parse(token.clone()).unwrap(),
-            tokio::time::Instant::now() + Duration::from_secs(3),
-        )
-        .await
-        .unwrap();
-        let (read, write) = connection.into_parts();
-        let mut peer = ScreenPeer {
-            read,
-            write,
-            next: 0,
-            controls: 0,
-            inbox: BTreeMap::new(),
-        };
-
         if let Some(index) = source.strip_prefix("parallel-edit-") {
             let file = format!("source-{index}.ts");
             fs::write(
@@ -256,38 +248,37 @@ fn reports_agent_edit_fixture() {
             .expect("all independent edit reporters must be admitted");
             let delivery = |event: &str| {
                 let mut delivery = report(&cwd, "edit", event);
-                delivery
-                    .payload
-                    .insert("session_id".into(), json!(format!("chat-{index}")));
+                delivery["session_id"] = json!(format!("chat-{index}"));
                 delivery
             };
-            deliver(&mut peer, &delivery("PreToolUse")).await;
+            deliver(&delivery("PreToolUse")).await;
             fs::write(cwd.join(&file), "b\n").unwrap();
-            deliver(&mut peer, &delivery("PostToolUse")).await;
+            deliver(&delivery("PostToolUse")).await;
             fs::write(cwd.join(format!("reported-{source}")), "true").unwrap();
             return;
         }
 
         if matches!(source.as_str(), "patch-history" | "patch-add") {
-            phase2_patch_history::record_patch(&mut peer, &cwd, &source, &token).await;
+            phase2_patch_history::record_patch(&cwd, &source, &token).await;
             return;
         }
 
         if source == "reuse-turn" {
             for (turn, new) in [("turn-one", "first"), ("turn-two", "second")] {
                 // Codex opens each turn before its tools report.
-                let in_turn = |mut report: api::AgentHookReport| {
-                    report.payload.insert("turn_id".into(), json!(turn));
+                let in_turn = |mut report: Value| {
+                    report["turn_id"] = json!(turn);
+                    report["prompt"] = json!("Change a file");
                     report
                 };
                 let call = |event: &str| in_turn(report(&cwd, "reused-tool", event));
-                deliver(&mut peer, &call("UserPromptSubmit")).await;
-                deliver(&mut peer, &call("PreToolUse")).await;
+                deliver(&call("TurnStart")).await;
+                deliver(&call("PreToolUse")).await;
                 fs::write(cwd.join(new), "successive\n").unwrap();
                 for _ in 0..2 {
-                    deliver(&mut peer, &call("PostToolUse")).await;
+                    deliver(&call("PostToolUse")).await;
                 }
-                deliver(&mut peer, &call("Stop")).await;
+                deliver(&call("TurnEnd")).await;
             }
             mark_source_ready(&cwd, &source, &token);
             return;
@@ -297,22 +288,22 @@ fn reports_agent_edit_fixture() {
             let target = cwd.join("café.txt");
             assert_eq!(fs::read_to_string(&target).unwrap(), "first\n\nlast\n");
             let call = |tool: &str, event: &str| claude_report(&cwd, tool, event);
-            deliver(&mut peer, &call("replace", "PreToolUse")).await;
+            deliver_claude(&call("replace", "PreToolUse")).await;
             fs::write(&target, "").unwrap();
             fs::write(cwd.join("alias.txt"), "written through a link\n").unwrap();
             for _ in 0..2 {
-                deliver(&mut peer, &call("replace", "PostToolUse")).await;
+                deliver_claude(&call("replace", "PostToolUse")).await;
             }
             for event in ["PreToolUse", "PostToolUse"] {
                 let mut sessionless = call("sessionless", event);
-                sessionless.payload.insert("session_id".into(), json!(""));
+                sessionless["session_id"] = json!("");
                 if event == "PostToolUse" {
                     fs::write(cwd.join("sessionless.txt"), "nobody's\n").unwrap();
                 }
-                deliver(&mut peer, &sessionless).await;
+                deliver_claude(&sessionless).await;
             }
             for event in ["PreToolUse", "PostToolUseFailure"] {
-                deliver(&mut peer, &call("failed", event)).await;
+                deliver_claude(&call("failed", event)).await;
             }
             mark_source_ready(&cwd, &source, &token);
             ready(&cwd.join("finish-edits")).await;
@@ -335,7 +326,7 @@ fn reports_agent_edit_fixture() {
                 } else {
                     cwd.join(checkout).join(file)
                 };
-                edit(&mut peer, &cwd.join("pr-valid"), file, || {
+                edit(&cwd.join("pr-valid"), file, || {
                     fs::write(&target, "captured pull request evidence\n").unwrap();
                 })
                 .await;
@@ -372,7 +363,7 @@ fn reports_agent_edit_fixture() {
                 } else {
                     format!("{content}\n")
                 };
-                edit(&mut peer, &cwd, marker, || {
+                edit(&cwd, marker, || {
                     fs::write(cwd.join(file), &contents).unwrap();
                 })
                 .await;
@@ -404,7 +395,7 @@ fn reports_agent_edit_fixture() {
                 ("pr-sample.txt", "captured linked sample"),
                 ("pr-sibling.txt", "captured linked sibling"),
             ] {
-                edit(&mut peer, &checkout, file, || {
+                edit(&checkout, file, || {
                     fs::write(checkout.join(file), format!("{content}\n")).unwrap();
                 })
                 .await;
@@ -419,7 +410,7 @@ fn reports_agent_edit_fixture() {
 
         if source == "matching" {
             for file in ["first.txt", "second.txt", "third.txt", "different.txt"] {
-                edit(&mut peer, &cwd, file, || {
+                edit(&cwd, file, || {
                     fs::write(cwd.join(file), "captured content\n").unwrap();
                 })
                 .await;
@@ -432,16 +423,11 @@ fn reports_agent_edit_fixture() {
         // turn and tool IDs. Also exercise retry and failed tool reports.
         let private = |event: &str| {
             let mut report = report(&cwd, "same-tool", event);
-            report
-                .payload
-                .insert("prompt".into(), json!(PRIVATE_REVIEW_PROMPT));
-            report.payload.insert(
-                "privateMetadata".into(),
-                json!({"providerFixture": PRIVATE_REVIEW_METADATA}),
-            );
+            report["prompt"] = json!(PRIVATE_REVIEW_PROMPT);
+            report["privateMetadata"] = json!({"providerFixture": PRIVATE_REVIEW_METADATA});
             report
         };
-        deliver(&mut peer, &private("PreToolUse")).await;
+        deliver(&private("PreToolUse")).await;
         match source.as_str() {
             "one" => fs::write(cwd.join("one.txt"), "recorded one\n").unwrap(),
             "two" => {
@@ -452,12 +438,12 @@ fn reports_agent_edit_fixture() {
         }
         fs::write(cwd.join("linked/aliased.txt"), "outside the workspace").unwrap();
         for _ in 0..2 {
-            deliver(&mut peer, &private("PostToolUse")).await;
+            deliver(&private("PostToolUse")).await;
         }
         // When a file went is known only up to the next snapshot, so a second
         // call right after it could be the one that removed `old.txt`.
         if source == "one" {
-            edit(&mut peer, &cwd, "failed-tool", || {}).await;
+            edit(&cwd, "failed-tool", || {}).await;
         }
         mark_source_ready(&cwd, &source, &token);
         while !cwd.join("finish-edits").exists() {
@@ -482,10 +468,9 @@ fn selected_recorded_edit_reaches_a_new_native_review_terminal_as_one_prompt() {
         let mut runtime = config.start_local_terminals().await.unwrap();
         let epoch = runtime.endpoint().epoch().clone();
         grant(&runtime.trust()).await;
-        let mut profiles = edit_profiles(fixture.root());
-        // Only an agent with Cate's hooks can be given a prompt.
-        profiles.get_mut(&AgentProvider::Codex).unwrap().hook_bridge =
-            Some(std::env::var_os("CATE_TEST_CLI").unwrap().into());
+        let profiles = edit_profiles(fixture.root());
+        // Only an agent connected to Cate can be given a prompt.
+        runtime.use_cli("/usr/bin/true".into());
         runtime.configure_agent_launches(profiles).unwrap();
         let (shutdown, stop) = tokio::sync::oneshot::channel();
         let serving = tokio::spawn(runtime.serve(async {
@@ -540,6 +525,7 @@ fn selected_recorded_edit_reaches_a_new_native_review_terminal_as_one_prompt() {
             .iter()
             .find(|row| row.id.panel.as_str() == "review-terminal")
             .unwrap();
+        fs::write(cwd.join("review-next"), b"").unwrap();
         let launch = read::<terminal::LaunchAgent>(
             &mut peer,
             &terminal::AgentLaunchRequest {
@@ -575,7 +561,7 @@ fn selected_recorded_edit_reaches_a_new_native_review_terminal_as_one_prompt() {
         .expect("the native reviewer did not receive its selected edit");
         assert_eq!(
             fs::read_to_string(receipt).unwrap(),
-            format!("0\n{}\n\x1b[200~{prompt}\x1b[201~", cwd.display())
+            format!("0\n{}\n{prompt}", cwd.display())
         );
         assert_eq!(
             read::<agent::EditHistory>(&mut peer, &request)
@@ -1226,7 +1212,6 @@ fn seed_native_desktop_review_history() {
             serde_json::to_vec(&json!({ "codex": {
                 "executable": native_profile.executable,
                 "environment": native_profile.environment,
-                "hook_bridge": native_profile.hook_bridge,
             }}))
             .unwrap(),
         )
@@ -1302,6 +1287,7 @@ fn seed_native_desktop_review_history() {
         )
         .unwrap();
         fs::write(cwd.join("new.txt"), b"independent fixture write\n").unwrap();
+        fs::write(cwd.join("review-next"), b"").unwrap();
         let removed: Vec<_> = [PanelId::new("one").unwrap(), PanelId::new("two").unwrap()].into();
         let remove = Batch {
             operations: removed
@@ -1378,7 +1364,6 @@ fn authenticated_claude_replacement_is_confined_and_survives_runtime_restart() {
                                 .to_owned(),
                         ),
                     ]),
-                    hook_bridge: None,
                 },
             )]))
             .unwrap();
@@ -1432,14 +1417,12 @@ fn authenticated_claude_replacement_is_confined_and_survives_runtime_restart() {
             change_cli(&mut peer, &enabled).await,
             Reply::Ok(_)
         ));
-        let token = CallerToken::parse(data["token"].as_str().unwrap().into()).unwrap();
-        let mut outsider = caller_peer(&config, token, false).await;
-        let forged = claude_report(cwd, "forged", "PreToolUse");
-        assert!(matches!(
-            caller_terminal::<api::ReportAgentHook>(&mut outsider, &forged).await,
-            Reply::Error(error) if error.code == RpcErrorCode::Unauthorized
-        ));
-        drop(outsider);
+        assert_report_refused(
+            &data,
+            "claude-code",
+            claude_report(cwd, "forged", "PreToolUse"),
+        )
+        .await;
 
         let history = EditHistoryRequest {
             checkout: None,
@@ -1547,7 +1530,7 @@ fn authenticated_agent_edit_history_survives_terminal_close_and_restart() {
             empty
         );
         let mut current = empty;
-        let mut token = None;
+        let mut last = Value::Null;
         for name in ["one", "two"] {
             let from = EditHistoryPoll {
                 page: current_request.clone(),
@@ -1571,7 +1554,7 @@ fn authenticated_agent_edit_history_survives_terminal_close_and_restart() {
                 .find(|session| session.id.panel.as_str() == name)
                 .unwrap();
             let data = launch_fixture_source(&mut peer, cwd, &found.id).await;
-            token = Some(CallerToken::parse(data["token"].as_str().unwrap().into()).unwrap());
+            last = data;
             let (first, second) = timeout(Duration::from_secs(3), async {
                 tokio::join!(observer.receive(pending), parallel.receive(same_cursor))
             })
@@ -1600,13 +1583,7 @@ fn authenticated_agent_edit_history_survives_terminal_close_and_restart() {
             change_cli(&mut peer, &caller_admission).await,
             Reply::Ok(_)
         ));
-        let mut outsider = caller_peer(&config, token.unwrap(), false).await;
-        let forged = report(cwd, "forged", "PreToolUse");
-        assert!(
-            matches!(caller_terminal::<api::ReportAgentHook>(&mut outsider, &forged).await,
-            Reply::Error(error) if error.code == RpcErrorCode::Unauthorized)
-        );
-        drop(outsider);
+        assert_report_refused(&last, "codex", report(cwd, "forged", "PreToolUse")).await;
 
         let newest = read::<agent::EditHistory>(&mut peer, &request).await;
         let two = &newest.records[0];

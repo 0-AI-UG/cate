@@ -320,9 +320,7 @@ fn an_agent_cli_is_set_up_once_at_a_time_on_the_computer() {
             let profile = profile.clone();
             Box::pin(async move {
                 let mut runtime = config.start_local_terminals_with_shell(profile).await?;
-                runtime
-                    .enable_agent_discovery(None)
-                    .map_err(io::Error::other)?;
+                runtime.enable_agent_discovery().map_err(io::Error::other)?;
                 let trust = runtime.trust();
                 trust
                     .change(TrustChange {

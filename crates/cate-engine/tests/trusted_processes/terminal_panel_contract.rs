@@ -609,7 +609,6 @@ fn failed_native_agent_placement_can_be_compensated_by_removing_the_worktree() {
                 cate_engine::AgentLaunchProfile {
                     executable,
                     environment: BTreeMap::new(),
-                    hook_bridge: None,
                 },
             )]))
             .unwrap();

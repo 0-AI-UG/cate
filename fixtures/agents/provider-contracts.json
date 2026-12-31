@@ -3,29 +3,26 @@
     "provider": "claude-code",
     "executable": "claude",
     "resume_prefix": ["--resume"],
-    "hook_path": ".claude/settings.local.json",
     "events": [
-      {"command": "/hooks/SessionStart/0/hooks/0/command", "payload": {"hook_event_name": "SessionStart", "session_id": "fixture-session"}},
-      {"command": "/hooks/UserPromptSubmit/0/hooks/0/command", "payload": {"hook_event_name": "UserPromptSubmit", "session_id": "fixture-session", "turn_id": "fixture-turn"}},
-      {"command": "/hooks/Stop/0/hooks/0/command", "payload": {"hook_event_name": "Stop", "session_id": "fixture-session", "turn_id": "fixture-turn"}}
+      {"payload": {"hook_event_name": "SessionStart", "session_id": "fixture-session"}},
+      {"payload": {"hook_event_name": "TurnStart", "session_id": "fixture-session", "turn_id": "fixture-turn", "prompt": "fixture prompt"}},
+      {"payload": {"hook_event_name": "TurnEnd", "session_id": "fixture-session", "turn_id": "fixture-turn"}}
     ]
   },
   {
     "provider": "codex",
     "executable": "codex",
     "resume_prefix": ["resume"],
-    "hook_path": ".codex/hooks.json",
     "events": [
-      {"command": "/hooks/SessionStart/0/hooks/0/command", "payload": {"hook_event_name": "SessionStart", "session_id": "fixture-session"}},
-      {"command": "/hooks/UserPromptSubmit/0/hooks/0/command", "payload": {"hook_event_name": "UserPromptSubmit", "session_id": "fixture-session", "turn_id": "fixture-turn"}},
-      {"command": "/hooks/Stop/0/hooks/0/command", "payload": {"hook_event_name": "Stop", "session_id": "fixture-session", "turn_id": "fixture-turn"}}
+      {"payload": {"hook_event_name": "SessionStart", "session_id": "fixture-session"}},
+      {"payload": {"hook_event_name": "TurnStart", "session_id": "fixture-session", "turn_id": "fixture-turn", "prompt": "fixture prompt"}},
+      {"payload": {"hook_event_name": "TurnEnd", "session_id": "fixture-session", "turn_id": "fixture-turn"}}
     ]
   },
   {
     "provider": "opencode",
     "executable": "opencode",
     "resume_prefix": ["--session"],
-    "hook_path": ".opencode/plugin/cate-hook.js",
     "events": [
       {"payload": {"type": "session.created", "sessionID": "fixture-session"}},
       {"payload": {"type": "session.status", "sessionID": "fixture-session", "status": {"type": "busy"}}},
@@ -36,7 +33,6 @@
     "provider": "pi",
     "executable": "pi",
     "resume_prefix": ["--session"],
-    "hook_path": ".pi/extensions/cate-hook.ts",
     "events": [
       {"payload": {"type": "session_tree", "sessionId": "fixture-session"}},
       {"payload": {"type": "before_agent_start", "sessionId": "fixture-session", "turnId": "fixture-turn"}},

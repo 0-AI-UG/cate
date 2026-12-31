@@ -11479,7 +11479,7 @@
             "column": 3
           },
           "path": "crates/cate-protocol/tests/phase2_kernel_api.rs",
-          "test": "only_a_declared_opaque_payload_accepts_unregistered_argument_keys"
+          "test": "an_unregistered_argument_key_is_refused"
         },
         {
           "source": {
@@ -16360,7 +16360,7 @@
             "column": 1
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
-          "test": "codex_hooks_set_to_on_are_available_for_the_first_terminal_in_a_linked_worktree"
+          "test": "the_first_codex_terminal_of_a_linked_worktree_has_cates_code"
         }
       ],
       "targets": [
@@ -17960,7 +17960,7 @@
         },
         {
           "path": "crates/cate-engine/tests/phase2_agent_hooks/typed_agents.rs",
-          "test": "a_shell_starts_with_the_hooks_of_the_agents_in_use_and_shows_the_one_typed_into_it"
+          "test": "a_shell_starts_with_cates_code_and_shows_the_agent_typed_into_it"
         }
       ]
     },
@@ -22384,24 +22384,22 @@
             "line": 31,
             "column": 3
           },
-          "path": "crates/cate-engine/src/services/agent_hooks/legacy_contract_tests.rs",
-          "test": "shared_provider_hook_files_register_the_exact_native_events_and_commands"
+          "exclusion": "Cate no longer writes hook entries into projects, watches transcripts, reads Codex approval settings or types answers: it connects to the code each CLI runs. The replaced behaviour has no counterpart."
         },
         {
           "source": {
             "line": 47,
             "column": 3
           },
-          "path": "crates/cate-engine/src/services/agent_hooks.rs",
-          "test": "shared_hooks_can_be_relocated_and_removed_without_overwriting_user_entries"
+          "path": "crates/cate-engine/src/services/agent_hooks/leftover.rs",
+          "test": "only_what_cate_wrote_goes_from_a_checkout"
         },
         {
           "source": {
             "line": 71,
             "column": 3
           },
-          "path": "crates/cate-engine/src/services/agent_hooks/legacy_contract_tests.rs",
-          "test": "shared_provider_hook_files_register_the_exact_native_events_and_commands"
+          "exclusion": "Cate no longer writes hook entries into projects, watches transcripts, reads Codex approval settings or types answers: it connects to the code each CLI runs. The replaced behaviour has no counterpart."
         },
         {
           "source": {
@@ -22424,14 +22422,6 @@
             "line": 115,
             "column": 3
           },
-          "path": "crates/cate-engine/src/services/agent_hooks/legacy_contract_tests.rs",
-          "test": "shared_provider_hook_files_register_the_exact_native_events_and_commands"
-        },
-        {
-          "source": {
-            "line": 115,
-            "column": 3
-          },
           "path": "crates/cate-model/tests/legacy_agent_contracts.rs",
           "test": "claude_and_codex_track_tool_resume_and_drop_subagent_stop_reports"
         },
@@ -22440,32 +22430,29 @@
             "line": 139,
             "column": 3
           },
-          "path": "crates/cate-engine/src/services/agent_hooks/legacy_contract_tests.rs",
-          "test": "shared_provider_hook_files_register_the_exact_native_events_and_commands"
+          "exclusion": "Cate no longer writes hook entries into projects, watches transcripts, reads Codex approval settings or types answers: it connects to the code each CLI runs. The replaced behaviour has no counterpart."
         },
         {
           "source": {
             "line": 155,
             "column": 3
           },
-          "path": "crates/cate-engine/src/services/agent_hooks/legacy_contract_tests.rs",
-          "test": "codex_replaces_only_its_own_stale_commands_in_shared_hook_settings"
+          "path": "crates/cate-engine/src/services/agent_hooks/leftover.rs",
+          "test": "only_what_cate_wrote_goes_from_a_checkout"
         },
         {
           "source": {
             "line": 189,
             "column": 3
           },
-          "path": "crates/cate-engine/src/services/agent_hooks/legacy_contract_tests.rs",
-          "test": "shared_provider_hook_files_register_the_exact_native_events_and_commands"
+          "exclusion": "Cate no longer writes hook entries into projects, watches transcripts, reads Codex approval settings or types answers: it connects to the code each CLI runs. The replaced behaviour has no counterpart."
         },
         {
           "source": {
             "line": 456,
             "column": 3
           },
-          "path": "crates/cate-engine/src/services/agent_hooks/legacy_contract_tests.rs",
-          "test": "opencode_writes_an_owned_plugin_that_filters_subsessions_and_relays_replies"
+          "exclusion": "Cate no longer writes hook entries into projects, watches transcripts, reads Codex approval settings or types answers: it connects to the code each CLI runs. The replaced behaviour has no counterpart."
         },
         {
           "source": {
@@ -22480,8 +22467,7 @@
             "line": 179,
             "column": 3
           },
-          "path": "crates/cate-engine/src/services/agent_hooks/legacy_contract_tests.rs",
-          "test": "empty_hook_arrays_are_replaced_with_native_event_maps"
+          "exclusion": "Cate no longer writes hook entries into projects, watches transcripts, reads Codex approval settings or types answers: it connects to the code each CLI runs. The replaced behaviour has no counterpart."
         },
         {
           "source": {
@@ -22497,7 +22483,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hook_bridge.rs",
-          "test": "generated_native_permission_bridge_reports_manual_approval_without_stdout"
+          "test": "a_codex_permission_ask_awaits_the_person_until_it_is_answered"
         },
         {
           "source": {
@@ -22509,19 +22495,11 @@
         },
         {
           "source": {
-            "line": 472,
-            "column": 3
-          },
-          "path": "crates/cate-engine/src/services/agent_hooks/legacy_contract_tests.rs",
-          "test": "opencode_writes_an_owned_plugin_that_filters_subsessions_and_relays_replies"
-        },
-        {
-          "source": {
             "line": 548,
             "column": 3
           },
           "path": "crates/cate-protocol/tests/phase2_hook_contract.rs",
-          "test": "native_hook_report_preserves_unknown_payload_fields_without_accepting_caller_identity"
+          "test": "a_report_names_a_known_cli_and_words_that_are_not_read_are_left"
         },
         {
           "source": {
@@ -22529,7 +22507,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hook_bridge.rs",
-          "test": "generated_native_hooks_reject_the_other_providers_compatibility_scan"
+          "test": "a_report_for_the_other_provider_changes_nothing"
         },
         {
           "source": {
@@ -22537,7 +22515,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/provider_contracts/resume.rs",
-          "test": "codex_permissions_forward_command_and_tool_name_to_notification_body"
+          "test": "a_codex_ask_awaits_the_person_alerts_once_and_the_turn_goes_on"
         },
         {
           "source": {
@@ -22576,16 +22554,8 @@
             "line": 574,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/phase2_agent_hooks/claude_interrupt.rs",
-          "test": "claude_interrupts_only_on_new_matching_transcript_markers_during_a_turn"
-        },
-        {
-          "source": {
-            "line": 574,
-            "column": 3
-          },
           "path": "crates/cate-engine/tests/trusted_processes.rs",
-          "test": "agent_interrupt_uses_provider_keys_and_waits_for_authenticated_settlement"
+          "test": "agent_interrupt_is_handed_to_opencode_and_waits_for_its_settlement"
         },
         {
           "source": {
@@ -23070,7 +23040,7 @@
         },
         {
           "path": "crates/cate-engine/tests/trusted_processes.rs",
-          "test": "agent_interrupt_uses_provider_keys_and_waits_for_authenticated_settlement"
+          "test": "agent_interrupt_is_handed_to_opencode_and_waits_for_its_settlement"
         }
       ]
     },
@@ -24397,7 +24367,7 @@
             "column": 1
           },
           "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/opencode_child.rs",
-          "test": "generated_opencode_plugin_links_a_completed_child_edit_to_the_parent_panel"
+          "test": "the_opencode_plugin_links_a_completed_child_edit_to_the_parent_panel"
         },
         {
           "source": {
@@ -25428,16 +25398,8 @@
             "line": 736,
             "column": 3
           },
-          "path": "crates/cate-engine/src/services/agent_hooks.rs",
-          "test": "shared_hooks_can_be_relocated_and_removed_without_overwriting_user_entries"
-        },
-        {
-          "source": {
-            "line": 736,
-            "column": 3
-          },
-          "path": "crates/cate-engine/src/services/agent_hooks/legacy_contract_tests.rs",
-          "test": "shared_provider_hook_files_register_the_exact_native_events_and_commands"
+          "path": "crates/cate-engine/src/services/agent_hooks/leftover.rs",
+          "test": "only_what_cate_wrote_goes_from_a_checkout"
         },
         {
           "source": {
@@ -25452,58 +25414,29 @@
             "line": 871,
             "column": 3
           },
-          "path": "crates/cate-engine/src/services/agent_hooks/legacy_contract_tests.rs",
-          "test": "configuring_hooks_in_a_non_repository_creates_no_git_metadata"
+          "exclusion": "Cate no longer writes hook entries into projects, watches transcripts, reads Codex approval settings or types answers: it connects to the code each CLI runs. The replaced behaviour has no counterpart."
         },
         {
           "source": {
             "line": 568,
             "column": 3
           },
-          "path": "crates/cate-engine/src/services/agent_hooks/phase2_agent_hooks_contract.rs",
-          "test": "published_workspace_hook_files_are_excluded_from_git_exactly_once"
+          "exclusion": "Cate no longer writes hook entries into projects, watches transcripts, reads Codex approval settings or types answers: it connects to the code each CLI runs. The replaced behaviour has no counterpart."
         },
         {
           "source": {
             "line": 684,
             "column": 3
           },
-          "path": "crates/cate-engine/src/services/agent_hooks/phase2_agent_hooks_contract.rs",
-          "test": "malformed_workspace_hook_settings_are_preserved_byte_for_byte"
-        },
-        {
-          "source": {
-            "line": 736,
-            "column": 3
-          },
-          "path": "crates/cate-engine/src/services/agent_hooks/phase2_agent_hooks_contract.rs",
-          "test": "disabling_workspace_hooks_preserves_the_users_hooks_and_permissions"
-        },
-        {
-          "source": {
-            "line": 871,
-            "column": 3
-          },
-          "path": "crates/cate-engine/src/services/agent_hooks/phase2_agent_hooks_contract.rs",
-          "test": "writing_hooks_without_a_repository_does_not_create_git_metadata"
-        },
-        {
-          "source": {
-            "line": 684,
-            "column": 3
-          },
-          "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
-          "test": "an_agent_that_is_on_skips_hooks_when_its_config_folder_is_absent",
-          "gap": "legacy-auto-hooks-without-folder"
+          "path": "crates/cate-engine/src/services/agent_hooks/leftover.rs",
+          "test": "settings_that_do_not_parse_or_lie_elsewhere_stay_as_they_are"
         },
         {
           "source": {
             "line": 704,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
-          "test": "an_agent_that_is_on_skips_hooks_when_its_config_folder_is_absent",
-          "gap": "legacy-auto-hooks-without-folder"
+          "exclusion": "Cate no longer writes hook entries into projects, watches transcripts, reads Codex approval settings or types answers: it connects to the code each CLI runs. The replaced behaviour has no counterpart."
         },
         {
           "source": {
@@ -25511,7 +25444,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
-          "test": "an_agent_that_is_on_installs_hooks_before_launch_in_a_fresh_workspace"
+          "test": "an_agent_that_is_on_is_launched_with_cates_code_and_its_project_is_left_alone"
         },
         {
           "source": {
@@ -25542,18 +25475,14 @@
             "line": 660,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
-          "test": "forcing_codex_hooks_leaves_the_injected_terminal_home_untouched",
-          "gap": "legacy-native-hooks-write-at-terminal-home-root"
+          "exclusion": "Cate no longer writes hook entries into projects, watches transcripts, reads Codex approval settings or types answers: it connects to the code each CLI runs. The replaced behaviour has no counterpart."
         },
         {
           "source": {
             "line": 768,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
-          "test": "opencode_only_installs_the_plugin_for_a_used_workspace",
-          "gap": "legacy-auto-hooks-without-folder"
+          "exclusion": "Cate no longer writes hook entries into projects, watches transcripts, reads Codex approval settings or types answers: it connects to the code each CLI runs. The replaced behaviour has no counterpart."
         },
         {
           "source": {
@@ -25568,33 +25497,28 @@
             "line": 719,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
-          "test": "linked_claude_needs_a_provider_folder_in_at_least_one_checkout",
-          "gap": "legacy-auto-hooks-without-folder"
+          "exclusion": "Cate no longer writes hook entries into projects, watches transcripts, reads Codex approval settings or types answers: it connects to the code each CLI runs. The replaced behaviour has no counterpart."
         },
         {
           "source": {
             "line": 898,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/phase2_agent_hooks/claude_interrupt.rs",
-          "test": "claude_interrupts_only_on_new_matching_transcript_markers_during_a_turn"
+          "exclusion": "Cate no longer writes hook entries into projects, watches transcripts, reads Codex approval settings or types answers: it connects to the code each CLI runs. The replaced behaviour has no counterpart."
         },
         {
           "source": {
             "line": 928,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/phase2_agent_hooks/claude_interrupt.rs",
-          "test": "claude_interrupts_only_on_new_matching_transcript_markers_during_a_turn"
+          "exclusion": "Cate no longer writes hook entries into projects, watches transcripts, reads Codex approval settings or types answers: it connects to the code each CLI runs. The replaced behaviour has no counterpart."
         },
         {
           "source": {
             "line": 955,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/phase2_agent_hooks/claude_interrupt.rs",
-          "test": "claude_interrupts_only_on_new_matching_transcript_markers_during_a_turn"
+          "exclusion": "Cate no longer writes hook entries into projects, watches transcripts, reads Codex approval settings or types answers: it connects to the code each CLI runs. The replaced behaviour has no counterpart."
         },
         {
           "source": {
@@ -25609,9 +25533,7 @@
             "line": 80,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge.rs",
-          "test": "return_during_permission_config_read_settles_the_wait_for_that_turn",
-          "gap": "legacy-native-permission-input-outruns-config"
+          "exclusion": "Cate no longer writes hook entries into projects, watches transcripts, reads Codex approval settings or types answers: it connects to the code each CLI runs. The replaced behaviour has no counterpart."
         },
         {
           "source": {
@@ -25619,7 +25541,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hook_bridge.rs",
-          "test": "generated_native_permission_bridge_reports_manual_approval_without_stdout"
+          "test": "a_codex_permission_ask_awaits_the_person_until_it_is_answered"
         },
         {
           "source": {
@@ -25627,16 +25549,14 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hook_bridge.rs",
-          "test": "generated_native_prompt_bridge_returns_attachment_context_only_for_the_admitted_submit"
+          "test": "a_queued_prompt_is_handed_to_codex_with_its_files_and_starts_the_turn"
         },
         {
           "source": {
             "line": 501,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge.rs",
-          "test": "a_disappeared_generated_hook_launcher_exits_silently",
-          "gap": "legacy-native-missing-hook-launcher-noise"
+          "exclusion": "Cate no longer writes hook entries into projects, watches transcripts, reads Codex approval settings or types answers: it connects to the code each CLI runs. The replaced behaviour has no counterpart."
         },
         {
           "source": {
@@ -25644,15 +25564,14 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hook_bridge.rs",
-          "test": "generated_native_hooks_reject_the_other_providers_compatibility_scan"
+          "test": "a_report_for_the_other_provider_changes_nothing"
         },
         {
           "source": {
             "line": 305,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
-          "test": "restarting_a_native_runtime_keeps_the_same_published_hook_command"
+          "exclusion": "Cate no longer writes hook entries into projects, watches transcripts, reads Codex approval settings or types answers: it connects to the code each CLI runs. The replaced behaviour has no counterpart."
         },
         {
           "source": {
@@ -25675,16 +25594,14 @@
             "line": 286,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
-          "test": "a_failed_native_hook_setup_leaves_a_plain_shell_and_allows_a_retry_in_the_same_workspace"
+          "exclusion": "Cate no longer writes hook entries into projects, watches transcripts, reads Codex approval settings or types answers: it connects to the code each CLI runs. The replaced behaviour has no counterpart."
         },
         {
           "source": {
             "line": 855,
             "column": 3
           },
-          "path": "crates/cate-engine/src/services/agent_hooks/legacy_contract_tests.rs",
-          "test": "linked_worktree_hooks_append_to_the_common_git_exclude_once"
+          "exclusion": "Cate no longer writes hook entries into projects, watches transcripts, reads Codex approval settings or types answers: it connects to the code each CLI runs. The replaced behaviour has no counterpart."
         },
         {
           "source": {
@@ -25732,23 +25649,21 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/hook_subscription.rs",
-          "test": "cancelling_hook_activity_stops_delivery_and_shutdown_keeps_the_installed_bridge"
+          "test": "cancelling_hook_activity_stops_delivery"
         },
         {
           "source": {
             "line": 143,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/claude_bash.rs",
-          "test": "generated_claude_hook_quotes_the_native_bridge_and_reads_bash_stdin"
+          "exclusion": "Cate no longer writes hook entries into projects, watches transcripts, reads Codex approval settings or types answers: it connects to the code each CLI runs. The replaced behaviour has no counterpart."
         },
         {
           "source": {
             "line": 152,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/claude_bash.rs",
-          "test": "generated_claude_hook_quotes_the_native_bridge_and_reads_bash_stdin"
+          "exclusion": "Cate no longer writes hook entries into projects, watches transcripts, reads Codex approval settings or types answers: it connects to the code each CLI runs. The replaced behaviour has no counterpart."
         },
         {
           "source": {
@@ -25789,22 +25704,6 @@
           "test": "configured_provider_fixtures_launch_in_real_ptys_and_report_scoped_activity"
         },
         {
-          "path": "crates/cate-engine/src/services/agent_hooks/legacy_contract_tests.rs",
-          "test": "shared_provider_hook_files_register_the_exact_native_events_and_commands"
-        },
-        {
-          "path": "crates/cate-engine/src/services/agent_hooks/legacy_contract_tests.rs",
-          "test": "opencode_writes_an_owned_plugin_that_filters_subsessions_and_relays_replies"
-        },
-        {
-          "path": "crates/cate-engine/src/services/agent_hooks.rs",
-          "test": "malformed_settings_and_aliases_are_left_intact"
-        },
-        {
-          "path": "crates/cate-engine/src/services/agent_hooks.rs",
-          "test": "hooks_refuse_a_replaced_checkout_even_when_the_path_is_canonical"
-        },
-        {
           "path": "crates/cate-engine/tests/trusted_processes.rs",
           "test": "owned_agent_hook_checks_peer_identity_and_retains_only_a_running_turn"
         },
@@ -25814,7 +25713,7 @@
         },
         {
           "path": "crates/cate-engine/tests/trusted_processes.rs",
-          "test": "agent_interrupt_uses_provider_keys_and_waits_for_authenticated_settlement"
+          "test": "agent_interrupt_is_handed_to_opencode_and_waits_for_its_settlement"
         },
         {
           "path": "crates/cate-protocol/tests/legacy_kernel_settings.rs",
@@ -26282,40 +26181,35 @@
             "line": 11,
             "column": 3
           },
-          "path": "crates/cate-engine/src/terminal_sessions/agent_approval.rs",
-          "test": "reviewer_and_policy_decide_the_mode"
+          "exclusion": "Cate no longer writes hook entries into projects, watches transcripts, reads Codex approval settings or types answers: it connects to the code each CLI runs. The replaced behaviour has no counterpart."
         },
         {
           "source": {
             "line": 22,
             "column": 3
           },
-          "path": "crates/cate-engine/src/terminal_sessions/agent_approval.rs",
-          "test": "detail_names_the_winning_file_profile_and_field_only"
+          "exclusion": "Cate no longer writes hook entries into projects, watches transcripts, reads Codex approval settings or types answers: it connects to the code each CLI runs. The replaced behaviour has no counterpart."
         },
         {
           "source": {
             "line": 40,
             "column": 3
           },
-          "path": "crates/cate-engine/src/terminal_sessions/agent_approval.rs",
-          "test": "reads_config_through_app_server_and_caches_the_mode"
+          "exclusion": "Cate no longer writes hook entries into projects, watches transcripts, reads Codex approval settings or types answers: it connects to the code each CLI runs. The replaced behaviour has no counterpart."
         },
         {
           "source": {
             "line": 53,
             "column": 3
           },
-          "path": "crates/cate-engine/src/terminal_sessions/agent_approval.rs",
-          "test": "a_silent_codex_approval_read_times_out_and_reaps_the_cli"
+          "exclusion": "Cate no longer writes hook entries into projects, watches transcripts, reads Codex approval settings or types answers: it connects to the code each CLI runs. The replaced behaviour has no counterpart."
         },
         {
           "source": {
             "line": 62,
             "column": 3
           },
-          "path": "crates/cate-engine/src/terminal_sessions/agent_approval.rs",
-          "test": "a_failing_or_missing_cli_stays_unknown"
+          "exclusion": "Cate no longer writes hook entries into projects, watches transcripts, reads Codex approval settings or types answers: it connects to the code each CLI runs. The replaced behaviour has no counterpart."
         }
       ],
       "targets": [
@@ -26433,9 +26327,7 @@
             "line": 16,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
-          "test": "an_agent_that_is_on_skips_hooks_when_its_config_folder_is_absent",
-          "gap": "legacy-auto-hooks-without-folder"
+          "exclusion": "Cate no longer writes hook entries into projects, watches transcripts, reads Codex approval settings or types answers: it connects to the code each CLI runs. The replaced behaviour has no counterpart."
         },
         {
           "source": {
@@ -26443,7 +26335,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
-          "test": "an_agent_that_is_on_installs_hooks_before_launch_in_a_fresh_workspace"
+          "test": "an_agent_that_is_on_is_launched_with_cates_code_and_its_project_is_left_alone"
         },
         {
           "source": {
@@ -26451,23 +26343,21 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
-          "test": "codex_hooks_set_to_on_are_available_for_the_first_terminal_in_a_linked_worktree"
+          "test": "the_first_codex_terminal_of_a_linked_worktree_has_cates_code"
         },
         {
           "source": {
             "line": 32,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
-          "test": "choosing_codex_without_its_required_hooks_never_falls_back_to_claude"
+          "exclusion": "Cate no longer writes hook entries into projects, watches transcripts, reads Codex approval settings or types answers: it connects to the code each CLI runs. The replaced behaviour has no counterpart."
         },
         {
           "source": {
             "line": 49,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
-          "test": "choosing_codex_without_its_required_hooks_never_falls_back_to_claude"
+          "exclusion": "Cate no longer writes hook entries into projects, watches transcripts, reads Codex approval settings or types answers: it connects to the code each CLI runs. The replaced behaviour has no counterpart."
         },
         {
           "source": {
@@ -26483,16 +26373,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
-          "test": "a_base_provider_folder_supplies_hooks_to_the_first_linked_claude_terminal"
-        },
-        {
-          "source": {
-            "line": 75,
-            "column": 3
-          },
-          "path": "crates/cate-engine/tests/phase2_agent_hooks.rs",
-          "test": "linked_claude_needs_a_provider_folder_in_at_least_one_checkout",
-          "gap": "legacy-auto-hooks-without-folder"
+          "test": "the_first_claude_terminal_of_a_linked_worktree_has_cates_code"
         }
       ],
       "targets": [
@@ -26574,16 +26455,7 @@
             "line": 12,
             "column": 3
           },
-          "path": "crates/cate-engine/src/terminal_sessions/agent_approval.rs",
-          "test": "reads_config_through_app_server_and_caches_the_mode"
-        },
-        {
-          "source": {
-            "line": 12,
-            "column": 3
-          },
-          "path": "crates/cate-engine/tests/provider_contracts/installed_codex/approval.rs",
-          "test": "installed_codex_resolves_its_approval_configuration"
+          "exclusion": "Cate no longer writes hook entries into projects, watches transcripts, reads Codex approval settings or types answers: it connects to the code each CLI runs. The replaced behaviour has no counterpart."
         }
       ],
       "targets": [
@@ -26654,16 +26526,14 @@
             "line": 5,
             "column": 1
           },
-          "path": "crates/cate-engine/src/services/agent_hooks/phase2_hook_lifecycle_matrix.rs",
-          "test": "every_generated_json_hook_has_a_native_lifecycle_expectation"
+          "exclusion": "Cate no longer writes hook entries into projects, watches transcripts, reads Codex approval settings or types answers: it connects to the code each CLI runs. The replaced behaviour has no counterpart."
         },
         {
           "source": {
             "line": 32,
             "column": 1
           },
-          "path": "crates/cate-engine/src/services/agent_hooks/phase2_hook_lifecycle_matrix.rs",
-          "test": "each_provider_retires_activity_from_the_conversation_it_leaves"
+          "exclusion": "Cate no longer writes hook entries into projects, watches transcripts, reads Codex approval settings or types answers: it connects to the code each CLI runs. The replaced behaviour has no counterpart."
         }
       ],
       "targets": [],
@@ -27364,8 +27234,7 @@
             "line": 133,
             "column": 3
           },
-          "path": "crates/cate-engine/src/workspace/trust/hook_peer.rs",
-          "test": "a_bounded_native_ancestry_walk_refuses_an_overlong_detached_chain"
+          "exclusion": "Cate no longer writes hook entries into projects, watches transcripts, reads Codex approval settings or types answers: it connects to the code each CLI runs. The replaced behaviour has no counterpart."
         }
       ],
       "targets": [
@@ -27502,7 +27371,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
-          "test": "generated_native_prompt_preserves_always_on_context_through_two_turns"
+          "test": "a_native_prompt_preserves_always_on_context_through_two_turns"
         },
         {
           "source": {
@@ -27510,7 +27379,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
-          "test": "generated_native_prompt_leaves_the_receiver_off_for_both_turns"
+          "test": "a_native_prompt_leaves_the_receiver_off_for_both_turns"
         },
         {
           "source": {
@@ -27656,7 +27525,7 @@
       "foundation_tests": [
         {
           "path": "crates/cate-engine/tests/phase2_agent_hook_bridge/relation_prompt.rs",
-          "test": "generated_native_prompt_renders_the_exact_connected_panel_reference"
+          "test": "a_native_prompt_renders_the_exact_connected_panel_reference"
         }
       ]
     },
@@ -27745,7 +27614,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/src/workspace/trust/processes/prompts/phase2_native_pty_queue.rs",
-          "test": "a_failed_native_prompt_blocks_the_successor_until_a_matching_late_turn"
+          "test": "a_failed_native_prompt_blocks_the_successor_until_a_late_turn"
         },
         {
           "source": {
@@ -28139,16 +28008,14 @@
             "line": 178,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/provider_contracts/codex_rollout_binding.rs",
-          "test": "root_rollout_binds_when_owned_codex_holds_duplicate_root_and_child_descriptors"
+          "exclusion": "Cate no longer writes hook entries into projects, watches transcripts, reads Codex approval settings or types answers: it connects to the code each CLI runs. The replaced behaviour has no counterpart."
         },
         {
           "source": {
             "line": 184,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/provider_contracts/codex_rollout_binding.rs",
-          "test": "codex_conversation_does_not_publish_ambiguous_missing_partial_or_foreign_rollouts"
+          "exclusion": "Cate no longer writes hook entries into projects, watches transcripts, reads Codex approval settings or types answers: it connects to the code each CLI runs. The replaced behaviour has no counterpart."
         }
       ],
       "targets": [
@@ -30213,8 +30080,7 @@
             "line": 164,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/phase2_agent_hooks/status_integration.rs",
-          "test": "ambiguous_bash_permission_checks_stay_silent_until_the_turn_boundary"
+          "exclusion": "Cate no longer writes hook entries into projects, watches transcripts, reads Codex approval settings or types answers: it connects to the code each CLI runs. The replaced behaviour has no counterpart."
         },
         {
           "source": {
@@ -30222,7 +30088,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hooks/status_integration.rs",
-          "test": "claude_only_notifies_once_a_permission_check_escalates_to_a_human"
+          "test": "claude_notifies_once_for_a_repeated_ask"
         },
         {
           "source": {
@@ -30471,7 +30337,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/provider_contracts/resume.rs",
-          "test": "codex_permission_check_waits_only_for_a_manual_reviewer"
+          "test": "a_codex_ask_awaits_the_person_alerts_once_and_the_turn_goes_on"
         },
         {
           "source": {
@@ -30479,7 +30345,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/provider_contracts/resume.rs",
-          "test": "codex_permission_check_waits_only_for_a_manual_reviewer"
+          "test": "a_codex_ask_awaits_the_person_alerts_once_and_the_turn_goes_on"
         },
         {
           "source": {
@@ -30519,7 +30385,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/phase2_agent_hook_bridge.rs",
-          "test": "generated_native_permission_bridge_reports_manual_approval_without_stdout"
+          "test": "a_codex_permission_ask_awaits_the_person_until_it_is_answered"
         },
         {
           "source": {
@@ -30527,7 +30393,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/provider_contracts/resume.rs",
-          "test": "codex_permission_check_waits_only_for_a_manual_reviewer"
+          "test": "a_codex_ask_awaits_the_person_alerts_once_and_the_turn_goes_on"
         },
         {
           "source": {
@@ -30584,7 +30450,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/provider_contracts/resume.rs",
-          "test": "codex_permissions_forward_command_and_tool_name_to_notification_body"
+          "test": "a_codex_ask_awaits_the_person_alerts_once_and_the_turn_goes_on"
         },
         {
           "source": {
@@ -30607,8 +30473,7 @@
             "line": 127,
             "column": 3
           },
-          "path": "crates/cate-model/tests/phase2_agent_status.rs",
-          "test": "an_explicit_manual_reviewer_only_parks_the_codex_permission_check"
+          "exclusion": "Cate no longer writes hook entries into projects, watches transcripts, reads Codex approval settings or types answers: it connects to the code each CLI runs. The replaced behaviour has no counterpart."
         },
         {
           "source": {
@@ -31027,7 +30892,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/trusted_processes.rs",
-          "test": "agent_interrupt_uses_provider_keys_and_waits_for_authenticated_settlement"
+          "test": "agent_interrupt_is_handed_to_opencode_and_waits_for_its_settlement"
         },
         {
           "source": {
@@ -31051,7 +30916,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/provider_contracts/resume.rs",
-          "test": "codex_permission_check_waits_only_for_a_manual_reviewer"
+          "test": "a_codex_ask_awaits_the_person_alerts_once_and_the_turn_goes_on"
         },
         {
           "source": {
@@ -31059,7 +30924,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/provider_contracts/resume.rs",
-          "test": "codex_permission_check_waits_only_for_a_manual_reviewer"
+          "test": "a_codex_ask_awaits_the_person_alerts_once_and_the_turn_goes_on"
         },
         {
           "source": {
@@ -31162,8 +31027,7 @@
             "line": 261,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/provider_contracts/pre_hook_identity.rs",
-          "test": "owned_codex_session_is_visible_before_its_first_authenticated_hook"
+          "exclusion": "Cate no longer writes hook entries into projects, watches transcripts, reads Codex approval settings or types answers: it connects to the code each CLI runs. The replaced behaviour has no counterpart."
         },
         {
           "source": {
@@ -31227,8 +31091,7 @@
             "line": 958,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/phase2_agent_hooks/terminal_steps.rs",
-          "test": "terminal_return_answers_only_for_a_cli_that_does_not_report_its_answers"
+          "exclusion": "Cate no longer writes hook entries into projects, watches transcripts, reads Codex approval settings or types answers: it connects to the code each CLI runs. The replaced behaviour has no counterpart."
         },
         {
           "source": {
@@ -31268,8 +31131,7 @@
             "line": 303,
             "column": 3
           },
-          "path": "crates/cate-engine/tests/provider_contracts/pre_hook_identity.rs",
-          "test": "a_late_open_codex_transcript_cannot_replace_the_authenticated_session"
+          "exclusion": "Cate no longer writes hook entries into projects, watches transcripts, reads Codex approval settings or types answers: it connects to the code each CLI runs. The replaced behaviour has no counterpart."
         },
         {
           "source": {
@@ -31277,7 +31139,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/provider_contracts/pre_hook_identity.rs",
-          "test": "a_codex_terminal_that_exits_before_authentication_stops_publishing_its_transcript"
+          "test": "a_codex_terminal_that_exits_stops_publishing_its_conversation"
         },
         {
           "source": {
@@ -31308,7 +31170,7 @@
       "foundation_tests": [
         {
           "path": "crates/cate-engine/tests/trusted_processes.rs",
-          "test": "agent_interrupt_uses_provider_keys_and_waits_for_authenticated_settlement"
+          "test": "agent_interrupt_is_handed_to_opencode_and_waits_for_its_settlement"
         },
         {
           "path": "crates/cate-engine/tests/provider_contracts/installed_opencode.rs",

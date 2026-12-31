@@ -115,13 +115,11 @@ printf '%s\n' '{limits}'"#,
         json!({
             "claude-code": {
                 "executable": claude_cli,
-                "environment": {"CLAUDE_CONFIG_DIR": claude},
-                "hook_bridge": null,
+                "environment": {"CLAUDE_CONFIG_DIR": claude}
             },
             "codex": {
                 "executable": codex_cli,
-                "environment": {"CODEX_HOME": codex},
-                "hook_bridge": null,
+                "environment": {"CODEX_HOME": codex}
             },
         })
         .to_string(),

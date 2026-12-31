@@ -16,11 +16,7 @@ mod undo;
 
 const TRANSCRIPT: &str = "sessions/rollout-cate-fixture-session.jsonl";
 
-pub(super) fn prepare_codex_fixture(
-    root: &Path,
-    workspace: &Path,
-    bridge: &Path,
-) -> AgentLaunchProfile {
+pub(super) fn prepare_codex_fixture(root: &Path, workspace: &Path) -> AgentLaunchProfile {
     let sessions = root.join("home/sessions");
     fs::create_dir_all(sessions).unwrap();
     let root = root.canonicalize().unwrap();
@@ -47,7 +43,6 @@ pub(super) fn prepare_codex_fixture(
     .unwrap();
     let environment = [
         ("CATE_PROVIDER_FIXTURE", root.as_path()),
-        ("CATE_PROVIDER_BRIDGE", bridge),
         ("CATE_PROVIDER_TRANSCRIPT", transcript.as_path()),
         ("CODEX_HOME", home.as_path()),
         ("HOME", home.as_path()),
@@ -58,7 +53,6 @@ pub(super) fn prepare_codex_fixture(
     AgentLaunchProfile {
         executable,
         environment,
-        hook_bridge: Some(bridge.to_owned()),
     }
 }
 
@@ -89,89 +83,25 @@ fn codex_resume_uses_the_verified_exited_terminal_and_a_shared_receipt() {
 }
 
 #[test]
-fn codex_hook_trust_reads_hooks_list_for_the_agent_checkout() {
+fn a_codex_ask_awaits_the_person_alerts_once_and_the_turn_goes_on() {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .unwrap()
         .block_on(async {
-            timeout(Duration::from_secs(30), check_hook_trust())
+            timeout(Duration::from_secs(30), check_permission())
                 .await
-                .expect("Codex hook trust fixture deadline");
+                .expect("Codex permission fixture deadline");
         });
 }
 
-#[test]
-fn codex_permission_check_waits_only_for_a_manual_reviewer() {
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap()
-        .block_on(async {
-            timeout(Duration::from_secs(30), async {
-                let _ = check_permission(None, AgentStatus::AwaitingApproval, Some("printf ready"))
-                    .await;
-                let _ = check_permission(
-                    Some("user"),
-                    AgentStatus::AwaitingApproval,
-                    Some("printf ready"),
-                )
-                .await;
-                let _ = check_permission(
-                    Some("auto_review"),
-                    AgentStatus::Running,
-                    Some("printf ready"),
-                )
-                .await;
-                let _ = check_permission(
-                    Some("new-reviewer"),
-                    AgentStatus::Running,
-                    Some("printf ready"),
-                )
-                .await;
-            })
-            .await
-            .expect("Codex approval fixture deadline");
-        });
-}
-
-#[tokio::test]
-async fn codex_permissions_forward_command_and_tool_name_to_notification_body() {
-    timeout(Duration::from_secs(30), async {
-        let command = check_permission(
-            Some("user"),
-            AgentStatus::AwaitingApproval,
-            Some(" printf ready "),
-        )
-        .await;
-        let tool = check_permission(Some("user"), AgentStatus::AwaitingApproval, None).await;
-        assert_eq!(
-            [command.as_deref(), tool.as_deref()],
-            [Some("printf ready"), Some("Bash")],
-            "native Codex approval notices did not forward command and tool detail"
-        );
-    })
-    .await
-    .expect("isolated Codex permission detail fixture deadline");
-}
-
-/// The Codex process reports a turn and a `PermissionRequest`; Cate reads
-/// its approval config and waits for a person only for the user reviewer.
-async fn check_permission(
-    reviewer: Option<&str>,
-    expected: AgentStatus,
-    command: Option<&str>,
-) -> Option<String> {
+async fn check_permission() {
     let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
     let workspace = fixture.root().join("p");
     fs::create_dir(&workspace).unwrap();
     let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
-    let bridge = PathBuf::from(std::env::var_os("CATE_TEST_CLI").expect("injected CLI artifact"));
     let provider_root = fixture.root().join("codex-fixture");
-    let profile = prepare_codex_fixture(&provider_root, config.runtime.workspace(), &bridge);
-    if let Some(reviewer) = reviewer {
-        fs::write(provider_root.join("home/approvals-reviewer"), reviewer).unwrap();
-    }
+    let profile = prepare_codex_fixture(&provider_root, config.runtime.workspace());
     let mut runtime = config
         .start_local_terminals_with_shell(cate_engine::TerminalShellProfile {
             preferred: Some(cate_engine::ShellCandidate {
@@ -185,6 +115,7 @@ async fn check_permission(
         })
         .await
         .unwrap();
+    runtime.use_cli("/usr/bin/true".into());
     runtime
         .configure_agent_launches(BTreeMap::from([(AgentProvider::Codex, profile)]))
         .unwrap();
@@ -258,7 +189,7 @@ async fn check_permission(
         fs::rename(&pending, provider_root.join("hook.json")).unwrap();
     };
     hook(serde_json::json!({
-        "hook_event_name": "UserPromptSubmit", "session_id": "fixture-session",
+        "hook_event_name": "TurnStart", "session_id": "fixture-session",
         "turn_id": "fixture-turn", "prompt": "Run the fixture command.",
     }));
     expect_activity(
@@ -281,16 +212,17 @@ async fn check_permission(
         Duration::ZERO,
     );
     hook(serde_json::json!({
-        "hook_event_name": "PermissionRequest", "session_id": "fixture-session",
+        "hook_event_name": "Ask", "session_id": "fixture-session", "ask_id": "first",
         "turn_id": "fixture-turn", "tool_name": "Bash",
-        "tool_input": command.map(|command| serde_json::json!({"command": command})),
+        "tool_input": {"command": " printf ready "},
     }));
     wait_file(&provider_root.join("hook-sent.json")).await;
-    // The hook reply waits for the config read, so the status is settled.
     let pending = peer.call::<agent::Activity>(&()).await;
     assert!(
-        pending.entries.contains(&entry(expected)),
-        "reviewer {reviewer:?}: {:?}",
+        pending
+            .entries
+            .contains(&entry(AgentStatus::AwaitingApproval)),
+        "{:?}",
         pending.entries
     );
     observer.observe(
@@ -305,19 +237,14 @@ async fn check_permission(
         cate_client::NotificationSettings::default(),
         false,
     );
-    let body = if expected == AgentStatus::AwaitingApproval {
-        let [(_, cate_client::NotificationEvent::AgentNeedsPermission { panel, title, body })] =
-            alerts.as_slice()
-        else {
-            panic!("expected one real native Codex permission alert: {alerts:?}");
-        };
-        assert_eq!(panel, &session.panel);
-        assert_eq!(title, "Codex needs permission");
-        Some(body.clone())
-    } else {
-        assert!(alerts.is_empty());
-        None
+    let [(_, cate_client::NotificationEvent::AgentNeedsPermission { panel, title, body })] =
+        alerts.as_slice()
+    else {
+        panic!("expected one real native Codex permission alert: {alerts:?}");
     };
+    assert_eq!(panel, &session.panel);
+    assert_eq!(title, "Codex needs permission");
+    assert_eq!(body, "printf ready");
     for (sequence, bytes) in [(2, b"some text".as_slice()), (3, b"\x1b[B".as_slice())] {
         assert_eq!(
             peer.call::<rpc::Control>(&input(sequence, bytes))
@@ -343,17 +270,6 @@ async fn check_permission(
         AgentStatus::Running,
     )
     .await;
-    if reviewer == Some("user") {
-        sleep(Duration::from_millis(1100)).await;
-        expect_activity(
-            &mut peer,
-            &session,
-            terminal,
-            AgentProvider::Codex,
-            AgentStatus::Running,
-        )
-        .await;
-    }
     // One without an end would run on beside the prompt.
     fs::remove_file(provider_root.join("hook-sent.json")).unwrap();
     hook(serde_json::json!({
@@ -364,7 +280,7 @@ async fn check_permission(
     wait_file(&provider_root.join("hook-sent.json")).await;
     fs::remove_file(provider_root.join("hook-sent.json")).unwrap();
     hook(serde_json::json!({
-        "hook_event_name": "Stop", "session_id": "fixture-session", "turn_id": "fixture-turn",
+        "hook_event_name": "TurnEnd", "session_id": "fixture-session", "turn_id": "fixture-turn",
     }));
     wait_file(&provider_root.join("hook-sent.json")).await;
     expect_activity(
@@ -386,7 +302,7 @@ async fn check_permission(
     };
     fs::remove_file(provider_root.join("hook-sent.json")).unwrap();
     hook(serde_json::json!({
-        "hook_event_name": "PermissionRequest", "session_id": "fixture-session",
+        "hook_event_name": "Ask", "session_id": "fixture-session", "ask_id": "late",
         "turn_id": "fixture-turn", "tool_name": "Bash", "tool_input": {"command": "printf late"},
     }));
     wait_file(&provider_root.join("hook-sent.json")).await;
@@ -395,7 +311,7 @@ async fn check_permission(
     for (event, status) in [
         ("PreToolUse", AgentStatus::Running),
         ("PostToolUse", AgentStatus::Running),
-        ("Stop", AgentStatus::Idle),
+        ("TurnEnd", AgentStatus::Idle),
     ] {
         fs::remove_file(provider_root.join("hook-sent.json")).unwrap();
         hook(serde_json::json!({
@@ -406,162 +322,36 @@ async fn check_permission(
         expect_activity(&mut peer, &session, terminal, AgentProvider::Codex, status).await;
     }
 
-    fs::write(provider_root.join("exit"), []).unwrap();
-    wait_session(&mut peer, rpc::SessionState::Exited).await;
-    drop(peer);
-    stop.send(()).unwrap();
-    serving.await.unwrap().unwrap();
-    body
-}
-
-/// Settings › Providers reads Codex's approval mode for the workspace
-/// checkout without an agent terminal, and each read sees a changed config.
-#[test]
-fn codex_workspace_approval_is_read_fresh_without_an_agent_terminal() {
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap()
-        .block_on(async {
-            timeout(Duration::from_secs(30), async {
-                let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
-                let workspace = fixture.root().join("p");
-                fs::create_dir(&workspace).unwrap();
-                let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
-                let bridge = PathBuf::from(
-                    std::env::var_os("CATE_TEST_CLI").expect("injected CLI artifact"),
-                );
-                let provider_root = fixture.root().join("codex-fixture");
-                let profile =
-                    prepare_codex_fixture(&provider_root, config.runtime.workspace(), &bridge);
-                let mut runtime = config
-                    .start_local_terminals_with_shell(cate_engine::TerminalShellProfile {
-                        preferred: Some(cate_engine::ShellCandidate {
-                            program: "/bin/sh".into(),
-                            args: Vec::new(),
-                        }),
-                        fallbacks: Vec::new(),
-                        home: provider_root.join("home"),
-                        terminal_type: "xterm-256color".into(),
-                        environment: BTreeMap::new(),
-                    })
-                    .await
-                    .unwrap();
-                runtime
-                    .configure_agent_launches(BTreeMap::from([(AgentProvider::Codex, profile)]))
-                    .unwrap();
-                let trust = runtime.trust();
-                let (stop, stopped) = oneshot::channel();
-                let serving = tokio::spawn(runtime.serve(async {
-                    let _ = stopped.await;
-                }));
-                let mut peer = Peer::open(&config).await;
-                // Reading runs the CLI, so an untrusted workspace refuses.
-                reject::<rpc::AgentApprovals>(&mut peer, &(), RpcErrorCode::Unauthorized).await;
-                trust
-                    .change(TrustChange {
-                        expected: trust.current().cursor,
-                        trusted: true,
-                    })
-                    .await
-                    .unwrap();
-                assert_eq!(
-                    peer.call::<rpc::AgentApprovals>(&()).await,
-                    rpc::AgentApproval {
-                        mode: cate_model::AgentApprovalMode::Manual,
-                        detail: "Codex default: approvals_reviewer = user".into(),
-                    }
-                );
-                fs::write(provider_root.join("home/approvals-reviewer"), "auto_review").unwrap();
-                let read = peer.call::<rpc::AgentApprovals>(&()).await;
-                assert_eq!(read.mode, cate_model::AgentApprovalMode::Automatic);
-                assert!(read.detail.ends_with("approvals_reviewer = auto_review"));
-                drop(peer);
-                stop.send(()).unwrap();
-                serving.await.unwrap().unwrap();
-            })
-            .await
-            .expect("Codex workspace approval fixture deadline");
-        });
-}
-
-async fn check_hook_trust() {
-    let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
-    let workspace = fixture.root().join("p");
-    fs::create_dir(&workspace).unwrap();
-    let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
-    let bridge = PathBuf::from(std::env::var_os("CATE_TEST_CLI").expect("injected CLI artifact"));
-    let provider_root = fixture.root().join("codex-fixture");
-    let profile = prepare_codex_fixture(&provider_root, config.runtime.workspace(), &bridge);
-    // It reports no hook.
-    fs::write(provider_root.join("unverified"), []).unwrap();
-    let mut runtime = config
-        .start_local_terminals_with_shell(cate_engine::TerminalShellProfile {
-            preferred: Some(cate_engine::ShellCandidate {
-                program: "/bin/sh".into(),
-                args: Vec::new(),
-            }),
-            fallbacks: Vec::new(),
-            home: provider_root.join("home"),
-            terminal_type: "xterm-256color".into(),
-            environment: BTreeMap::new(),
-        })
-        .await
-        .unwrap();
-    runtime
-        .configure_agent_launches(BTreeMap::from([(AgentProvider::Codex, profile)]))
-        .unwrap();
-    let trust = runtime.trust();
-    trust
-        .change(TrustChange {
-            expected: trust.current().cursor,
-            trusted: true,
-        })
-        .await
-        .unwrap();
-    let epoch = runtime.endpoint().epoch().clone();
-    let (stop, stopped) = oneshot::channel();
-    let serving = tokio::spawn(runtime.serve(async {
-        let _ = stopped.await;
-    }));
-    let mut peer = Peer::open(&config).await;
-    let contract = contracts()
-        .into_iter()
-        .find(|c| c.provider == AgentProvider::Codex)
-        .unwrap();
-    create_panels(&mut peer, epoch, &[contract]).await;
-    let session = peer.call::<rpc::Sessions>(&()).await.sessions.remove(0).id;
-    let mut request = launch(AgentProvider::Codex, session.clone());
-    request.prompt = Some("Wait for approval".into());
-    let started = peer.call::<rpc::LaunchAgent>(&request).await;
-    let rpc::LaunchOutcome::Started { terminal } = started.outcome else {
-        panic!("Codex launch: {started:?}");
-    };
-    wait_file(&provider_root.join("ready")).await;
-    // The launch wrote Cate's hooks into the checkout Codex is asked about.
-    assert!(
-        fs::read_to_string(config.runtime.workspace().join(".codex/hooks.json"))
-            .unwrap()
-            .contains("CATE_HOOK_PROVIDER=codex ")
+    // Without a command the notice names the tool.
+    for (event, at, status) in [
+        ("TurnStart", 10, AgentStatus::Running),
+        ("Ask", 20, AgentStatus::AwaitingApproval),
+    ] {
+        fs::remove_file(provider_root.join("hook-sent.json")).unwrap();
+        hook(serde_json::json!({
+            "hook_event_name": event, "session_id": "fixture-session", "turn_id": "named",
+            "ask_id": "named", "tool_name": "Bash",
+        }));
+        wait_file(&provider_root.join("hook-sent.json")).await;
+        expect_activity(&mut peer, &session, terminal, AgentProvider::Codex, status).await;
+        observer.observe(
+            &peer.call::<agent::Activity>(&()).await,
+            &peer.call::<rpc::Sessions>(&()).await,
+            &mut gate,
+            &(),
+            Duration::from_secs(at),
+        );
+    }
+    let alerts = gate.take_due(
+        Duration::from_secs(30),
+        cate_client::NotificationSettings::default(),
+        false,
     );
-    let target = TerminalResource { session, terminal };
-    // The runtime asks Codex itself, again while the prompt waits.
-    let issues = async |peer: &mut Peer, expected: &[agent::AgentHooksNotice]| {
-        timeout(WAIT, async {
-            while peer.call::<agent::Activity>(&()).await.hooks_issues != expected {
-                sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await
-        .expect("Codex hook trust did not reach the activity")
-    };
-    let notice = agent::AgentHooksNotice {
-        terminal: target,
-        issue: agent::AgentHooksIssue::NeedsApproval,
-    };
-    issues(&mut peer, &[notice]).await;
-    fs::write(provider_root.join("home/hooks-trusted"), []).unwrap();
-    issues(&mut peer, &[]).await;
+    assert!(
+        alerts.iter().any(|(_, alert)| matches!(alert,
+            cate_client::NotificationEvent::AgentNeedsPermission { body, .. } if body == "Bash")),
+        "{alerts:?}"
+    );
 
     fs::write(provider_root.join("exit"), []).unwrap();
     wait_session(&mut peer, rpc::SessionState::Exited).await;
@@ -633,11 +423,8 @@ async fn check_resume(case: CodexResumeCase) {
     let workspace = fixture.root().join("p");
     fs::create_dir(&workspace).unwrap();
     let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
-    let bridge = PathBuf::from(std::env::var_os("CATE_TEST_CLI").expect("injected CLI artifact"));
     let provider_root = fixture.root().join("codex-fixture");
-    let profile = prepare_codex_fixture(&provider_root, config.runtime.workspace(), &bridge);
-    // The resumed Codex takes a prompt, however early its hooks are asked for.
-    fs::write(provider_root.join("home/hooks-trusted"), []).unwrap();
+    let profile = prepare_codex_fixture(&provider_root, config.runtime.workspace());
     if !matches!(case, CodexResumeCase::Resume | CodexResumeCase::Shell) {
         fs::write(provider_root.join("unverified"), []).unwrap();
     }
@@ -664,6 +451,7 @@ async fn check_resume(case: CodexResumeCase) {
         })
         .await
         .unwrap();
+    runtime.use_cli("/usr/bin/true".into());
     runtime
         .configure_agent_launches(BTreeMap::from([(AgentProvider::Codex, profile)]))
         .unwrap();
@@ -695,9 +483,10 @@ async fn check_resume(case: CodexResumeCase) {
     };
     wait_file(&provider_root.join("ready")).await;
     if report_turn {
-        for event in ["UserPromptSubmit", "Stop"] {
+        for event in ["TurnStart", "TurnEnd"] {
             let mut payload = serde_json::json!({
                 "hook_event_name": event,
+                "prompt": "Run the fixture command.",
                 "session_id": can_resume.then_some("fixture-session"),
                 "transcript_path": transcript.canonicalize().unwrap(),
             });
@@ -1117,10 +906,10 @@ async fn check_undone_close(changed: Option<&str>, use_worktree: bool) {
         fixture_git(workspace, &["add", "tracked.txt"]);
         fixture_git(workspace, &["commit", "-q", "-m", "Fixture"]);
     }
-    let bridge = PathBuf::from(std::env::var_os("CATE_TEST_CLI").expect("injected CLI artifact"));
     let provider_root = fixture.root().join("codex-fixture");
-    let profile = prepare_codex_fixture(&provider_root, workspace, &bridge);
+    let profile = prepare_codex_fixture(&provider_root, workspace);
     let mut runtime = config.start_local_terminals().await.unwrap();
+    runtime.use_cli("/usr/bin/true".into());
     runtime
         .configure_agent_launches(BTreeMap::from([(AgentProvider::Codex, profile)]))
         .unwrap();
@@ -1259,10 +1048,10 @@ async fn check_restarted_resume(changed: Option<&str>, use_worktree: bool) {
         fixture_git(workspace, &["add", "tracked.txt"]);
         fixture_git(workspace, &["commit", "-q", "-m", "Fixture"]);
     }
-    let bridge = PathBuf::from(std::env::var_os("CATE_TEST_CLI").expect("injected CLI artifact"));
     let provider_root = fixture.root().join("codex-fixture");
-    let profile = prepare_codex_fixture(&provider_root, config.runtime.workspace(), &bridge);
+    let profile = prepare_codex_fixture(&provider_root, config.runtime.workspace());
     let mut runtime = config.start_local_terminals().await.unwrap();
+    runtime.use_cli("/usr/bin/true".into());
     runtime
         .configure_agent_launches(BTreeMap::from([(AgentProvider::Codex, profile.clone())]))
         .unwrap();
@@ -1378,8 +1167,8 @@ async fn check_restarted_resume(changed: Option<&str>, use_worktree: bool) {
         fs::rename(&transcript, &original).unwrap();
         fs::copy(original, transcript).unwrap();
     }
-    let executable = profile.executable.clone();
     let mut runtime = config.start_local_terminals().await.unwrap();
+    runtime.use_cli("/usr/bin/true".into());
     runtime
         .configure_agent_launches(BTreeMap::from([(AgentProvider::Codex, profile)]))
         .unwrap();
@@ -1429,20 +1218,19 @@ async fn check_restarted_resume(changed: Option<&str>, use_worktree: bool) {
             operation: 1,
         };
         if changed == Some("resume-spawn") {
-            let original = fs::read(&executable).unwrap();
-            fs::write(
-                &executable,
-                format!(
-                    "#!{}\n",
-                    provider_root.join("missing-interpreter").display()
-                ),
-            )
-            .unwrap();
+            // Codex starts through Cate's launcher, which then cannot run: a
+            // folder in its place is neither rewritten nor started.
+            let launcher = config
+                .runtime
+                .directory()
+                .join("agents/hooks/cate-hook-codex/codex");
+            fs::remove_file(&launcher).unwrap();
+            fs::create_dir(&launcher).unwrap();
             let failed = retry_capacity::<rpc::ResumeAgent>(&mut peer, &request).await;
             assert_eq!(
                 failed.outcome,
                 rpc::LaunchOutcome::Rejected {
-                    reason: rpc::LaunchRejection::Internal
+                    reason: rpc::LaunchRejection::Gone
                 }
             );
             let catalog = peer.call::<rpc::Sessions>(&()).await;
@@ -1458,7 +1246,7 @@ async fn check_restarted_resume(changed: Option<&str>, use_worktree: bool) {
                 retry_capacity::<rpc::ResumeAgent>(&mut peer, &request).await,
                 failed
             );
-            fs::write(&executable, original).unwrap();
+            fs::remove_dir(&launcher).unwrap();
             request.operation += 1;
             request.source = cursor(&mut peer, request.source.terminal).await;
         }

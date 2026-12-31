@@ -16,12 +16,6 @@ async fn claude_status_child() {
         return;
     }
     timeout(Duration::from_secs(30), async {
-        let (read, write) = hook_peer().await;
-        let mut peer = ActivityPeer {
-            read,
-            write,
-            next_request: 1,
-        };
         for id in 1.. {
             let path = format!("status-hook-{id}.json");
             while !Path::new(&path).is_file() {
@@ -31,11 +25,7 @@ async fn claude_status_child() {
                 sleep(Duration::from_millis(10)).await;
             }
             let payload: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
-            peer.request::<api::ReportAgentHook>(&api::AgentHookReport {
-                provider: None,
-                payload: payload.as_object().unwrap().clone(),
-            })
-            .await;
+            report("claude-code", &payload).await;
             fs::write(format!("status-hook-{id}.received"), b"").unwrap();
         }
     })
@@ -63,6 +53,10 @@ impl Watcher {
             "notification_type": "permission_prompt",
             "message": PERMISSION_MESSAGE,
             "reason": (event == "SessionEnd").then_some("clear"),
+            "prompt": (event == "TurnStart").then_some("Fixture prompt"),
+            "ask_id": "ask",
+            "tool_name": "Bash",
+            "tool_input": {"command": PERMISSION_MESSAGE},
         });
         let pending = workspace.join("status-hook.pending");
         fs::write(&pending, serde_json::to_vec(&payload).unwrap()).unwrap();
@@ -144,7 +138,7 @@ async fn check_status_notifications(case: StatusCase) {
         let config = EngineConfig::new(&workspace, &fixture.root().join("d")).unwrap();
         let mut runtime = config.start_local_terminals_with_shell(shell(home)).await.unwrap();
         runtime.configure_agent_launches(BTreeMap::from([(AgentProvider::ClaudeCode, AgentLaunchProfile {
-            executable, hook_bridge: None,
+            executable,
             environment: BTreeMap::from([("CATE_AGENT_FIXTURE".into(), std::env::current_exe().unwrap().to_str().unwrap().into())]),
         })])).unwrap();
         let trust = runtime.trust();
@@ -177,18 +171,16 @@ async fn check_status_notifications(case: StatusCase) {
         sleep(Duration::from_millis(1100)).await;
         assert!(watch.check(&target, Idle).await.is_empty());
 
-        watch.hook(&workspace, "UserPromptSubmit", SESSION, Some("first")).await;
+        watch.hook(&workspace, "TurnStart", SESSION, Some("first")).await;
         assert!(watch.check(&target, Running).await.is_empty());
-        watch.hook(&workspace, "Stop", SESSION, Some("first")).await;
+        watch.hook(&workspace, "TurnEnd", SESSION, Some("first")).await;
         assert_eq!(watch.check(&target, Idle).await, [NotificationEvent::AgentNeedsInput {
             panel: panel_id.clone(), title: "Claude Code needs input".into(),
             body: "Claude Code is waiting for your response.".into(),
         }]);
-        watch.hook(&workspace, "UserPromptSubmit", SESSION, Some("second")).await;
+        watch.hook(&workspace, "TurnStart", SESSION, Some("second")).await;
         assert!(watch.check(&target, Running).await.is_empty());
-        watch.hook(&workspace, "PermissionRequest", SESSION, Some("second")).await;
-        assert!(watch.check(&target, Running).await.is_empty());
-        watch.hook(&workspace, "Notification", SESSION, Some("second")).await;
+        watch.hook(&workspace, "Ask", SESSION, Some("second")).await;
         let permission = watch.check(&target, AwaitingApproval).await;
         let [NotificationEvent::AgentNeedsPermission { panel, title, body }] = permission.as_slice() else {
             panic!("one attention alert was expected for Claude’s request: {permission:?}");
@@ -197,16 +189,16 @@ async fn check_status_notifications(case: StatusCase) {
         assert_eq!(title, "Claude Code needs permission");
         let body = body.clone();
 
-        watch.hook(&workspace, "Notification", SESSION, Some("second")).await;
+        watch.hook(&workspace, "Ask", SESSION, Some("second")).await;
         assert!(watch.check(&target, AwaitingApproval).await.is_empty());
         sleep(Duration::from_millis(1100)).await;
         assert!(watch.check(&target, AwaitingApproval).await.is_empty());
         watch.hook(&workspace, "PreToolUse", SESSION, Some("second")).await;
         assert!(watch.check(&target, Running).await.is_empty());
-        watch.hook(&workspace, "Notification", SESSION, Some("second")).await;
+        watch.hook(&workspace, "Ask", SESSION, Some("second")).await;
         assert_eq!(watch.check(&target, AwaitingApproval).await, permission);
         let notice_after_denial = if case == StatusCase::DeniedStop {
-            watch.hook(&workspace, "Stop", SESSION, Some("second")).await;
+            watch.hook(&workspace, "TurnEnd", SESSION, Some("second")).await;
             watch.check(&target, Idle).await
         } else {
             watch.hook(&workspace, "PreToolUse", SESSION, Some("second")).await;
@@ -215,7 +207,7 @@ async fn check_status_notifications(case: StatusCase) {
         };
         watch.hook(&workspace, "SessionStart", NEW_SESSION, None).await;
         assert!(watch.check(&target, Idle).await.is_empty());
-        watch.hook(&workspace, "UserPromptSubmit", NEW_SESSION, Some("third")).await;
+        watch.hook(&workspace, "TurnStart", NEW_SESSION, Some("third")).await;
         assert!(watch.check(&target, Running).await.is_empty());
         let prompt_after_session_end = if case == StatusCase::SessionEnd {
             watch.hook(&workspace, "SessionEnd", NEW_SESSION, None).await;
@@ -243,7 +235,7 @@ async fn check_status_notifications(case: StatusCase) {
         serving.await.unwrap().unwrap();
         match case {
             StatusCase::PermissionBody => assert_eq!(body, PERMISSION_MESSAGE,
-                "the attention notification lost the Claude hook’s message"),
+                "the attention notification lost what Claude asks"),
             StatusCase::DeniedStop => assert!(notice_after_denial.is_empty(),
                 "ending the denied turn displayed a second alert: {notice_after_denial:?}"),
             StatusCase::SessionEnd => assert!(matches!(prompt_after_session_end,

@@ -23,7 +23,8 @@ async fn lifecycle_report_child() {
         return;
     }
     timeout(Duration::from_secs(20), async {
-        let (read, write) = hook_peer().await;
+        let provider = std::env::var("CATE_FIXTURE_PROVIDER").unwrap();
+        let (read, write) = caller_peer().await;
         let mut peer = ActivityPeer {
             read,
             write,
@@ -39,11 +40,7 @@ async fn lifecycle_report_child() {
             }
             match serde_json::from_slice::<Input>(&fs::read(path).unwrap()).unwrap() {
                 Input::Hook(payload) => {
-                    let report = api::AgentHookReport {
-                        provider: None,
-                        payload: payload.as_object().unwrap().clone(),
-                    };
-                    peer.request::<api::ReportAgentHook>(&report).await;
+                    report(&provider, &payload).await;
                 }
                 Input::Return => {
                     let mut byte = [0];
@@ -120,11 +117,13 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_AGENT_FIXTURE" --ignored --exact status_integr
             provider,
             AgentLaunchProfile {
                 executable,
-                environment: BTreeMap::from([(
-                    "CATE_AGENT_FIXTURE".into(),
-                    std::env::current_exe().unwrap().to_str().unwrap().into(),
-                )]),
-                hook_bridge: None,
+                environment: BTreeMap::from([
+                    (
+                        "CATE_AGENT_FIXTURE".into(),
+                        std::env::current_exe().unwrap().to_str().unwrap().into(),
+                    ),
+                    ("CATE_FIXTURE_PROVIDER".into(), provider.as_str().into()),
+                ]),
             },
         )]))
         .unwrap();
@@ -248,8 +247,8 @@ fn lifecycle(provider: AgentProvider, session: &str) -> [Value; 3] {
     match provider {
         AgentProvider::ClaudeCode | AgentProvider::Codex => [
             json!({"hook_event_name":"SessionStart","session_id":session}),
-            json!({"hook_event_name":"UserPromptSubmit","session_id":session}),
-            json!({"hook_event_name":"Stop","session_id":session}),
+            json!({"hook_event_name":"TurnStart","session_id":session,"prompt":"Go"}),
+            json!({"hook_event_name":"TurnEnd","session_id":session}),
         ],
         AgentProvider::Pi => [
             json!({"type":"session_start","sessionId":session}),
@@ -265,7 +264,8 @@ fn lifecycle(provider: AgentProvider, session: &str) -> [Value; 3] {
 }
 
 fn bash(event: &str) -> Value {
-    json!({"hook_event_name":event, "session_id":SESSION, "turn_id":"turn-1", "tool_name":"Bash"})
+    json!({"hook_event_name":event, "session_id":SESSION, "turn_id":"turn-1", "tool_name":"Bash",
+        "ask_id":"ask", "tool_use_id":"call", "prompt":"Run it"})
 }
 
 #[tokio::test]
@@ -304,8 +304,8 @@ async fn check_bash_approval(provider: AgentProvider) {
     check(
         provider,
         [
-            step(bash("UserPromptSubmit"), Running),
-            step(bash("PermissionRequest"), Running),
+            step(bash("TurnStart"), Running),
+            attention(bash("Ask"), AwaitingApproval, Attention::Permission),
             step(bash("PreToolUse"), Running),
         ],
     )
@@ -323,32 +323,13 @@ async fn claude_approved_bash_remains_running_after_pre_tool_use() {
 }
 
 #[tokio::test]
-async fn ambiguous_bash_permission_checks_stay_silent_until_the_turn_boundary() {
-    for provider in [AgentProvider::Codex, AgentProvider::ClaudeCode] {
-        check(
-            provider,
-            [
-                step(bash("UserPromptSubmit"), Running),
-                step(bash("PermissionRequest"), Running),
-                step(bash("PermissionRequest"), Running),
-                step(bash("PermissionRequest"), Running),
-                attention(bash("Stop"), Idle, Attention::Input),
-            ],
-        )
-        .await;
-    }
-}
-
-#[tokio::test]
-async fn claude_only_notifies_once_a_permission_check_escalates_to_a_human() {
-    let notice = json!({"hook_event_name":"Notification", "notification_type":"permission_prompt",
-        "session_id":SESSION, "turn_id":"turn-1"});
+async fn claude_notifies_once_for_a_repeated_ask() {
     check(
         AgentProvider::ClaudeCode,
         [
-            step(bash("UserPromptSubmit"), Running),
-            step(bash("PermissionRequest"), Running),
-            attention(notice, AwaitingApproval, Attention::Permission),
+            step(bash("TurnStart"), Running),
+            attention(bash("Ask"), AwaitingApproval, Attention::Permission),
+            step(bash("Ask"), AwaitingApproval),
         ],
     )
     .await;
@@ -360,7 +341,8 @@ async fn claude_denied_permission_and_failed_tool_reports_resume_silently() {
         check(
             AgentProvider::ClaudeCode,
             [
-                step(bash("PermissionRequest"), Running),
+                step(bash("TurnStart"), Running),
+                attention(bash("Ask"), AwaitingApproval, Attention::Permission),
                 step(bash(event), Running),
             ],
         )
@@ -371,8 +353,8 @@ async fn claude_denied_permission_and_failed_tool_reports_resume_silently() {
 #[tokio::test]
 async fn codex_and_claude_subagent_hooks_cannot_change_parent_readiness() {
     for provider in [AgentProvider::Codex, AgentProvider::ClaudeCode] {
-        let mut steps = vec![step(bash("UserPromptSubmit"), Running)];
-        for event in ["SessionStart", "PermissionRequest", "Stop", "SessionEnd"] {
+        let mut steps = vec![step(bash("TurnStart"), Running)];
+        for event in ["SessionStart", "Ask", "TurnEnd", "SessionEnd"] {
             steps.push(step(
                 json!({
                     "hook_event_name":event, "session_id":"child-session", "agent_id":"child-agent",
@@ -406,45 +388,36 @@ async fn ordinary_provider_tool_checks_do_not_publish_a_human_wait() {
 
 #[tokio::test]
 async fn a_terminal_permission_answer_resumes_the_active_turn_as_soon_as_the_cli_can_say_so() {
-    for (provider, permission, before_return) in [
-        (
-            AgentProvider::ClaudeCode,
-            bash("PermissionRequest"),
-            Running,
-        ),
-        (AgentProvider::Codex, bash("PermissionRequest"), Running),
+    for (provider, permission, replied) in [
+        (AgentProvider::ClaudeCode, bash("Ask"), bash("AskEnd")),
+        (AgentProvider::Codex, bash("Ask"), bash("AskEnd")),
         (
             AgentProvider::OpenCode,
-            json!({
-                "type":"permission.asked", "sessionID":SESSION,
-            }),
-            AwaitingApproval,
+            json!({"type":"permission.asked", "sessionID":SESSION}),
+            json!({"type":"permission.replied", "sessionID":SESSION}),
+        ),
+        (
+            AgentProvider::Pi,
+            json!({"type":"ui_prompt_start", "sessionId":SESSION, "title":"Allow command?"}),
+            json!({"type":"ui_prompt_end", "sessionId":SESSION}),
         ),
     ] {
         let start = match provider {
-            AgentProvider::Codex | AgentProvider::ClaudeCode => bash("UserPromptSubmit"),
+            AgentProvider::Codex | AgentProvider::ClaudeCode => bash("TurnStart"),
             _ => lifecycle(provider, SESSION)[1].clone(),
         };
-        let alert = if before_return == AwaitingApproval {
-            Attention::Permission
-        } else {
-            Attention::None
-        };
-        // OpenCode says itself when it got the answer: Return may only have
+        // The CLI says itself when it got the answer: Return may only have
         // picked one of its choices.
-        let mut steps = vec![
+        let steps = vec![
             step(start, Running),
-            attention(permission, before_return, alert),
+            attention(permission, AwaitingApproval, Attention::Permission),
             Step {
                 input: Input::Return,
-                status: before_return,
+                status: AwaitingApproval,
                 attention: Attention::None,
             },
+            step(replied, Running),
         ];
-        if before_return == AwaitingApproval {
-            let replied = json!({"type":"permission.replied", "sessionID":SESSION});
-            steps.push(step(replied, Running));
-        }
         check(provider, steps).await;
     }
 }

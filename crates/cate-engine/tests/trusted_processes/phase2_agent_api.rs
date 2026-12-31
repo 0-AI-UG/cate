@@ -25,28 +25,17 @@ fn agent_api_child() {
             .unwrap()
             .write_all(token.as_bytes())
             .unwrap();
-        let mut caller = transcript_fixture_peer().await;
         for (marker, event) in [
             ("api-admit-session", "SessionStart"),
-            ("api-begin-turn", "UserPromptSubmit"),
+            ("api-begin-turn", "TurnStart"),
         ] {
             ready(Path::new(marker)).await;
             let codex_home = PathBuf::from(std::env::var_os("CODEX_HOME").unwrap());
             let payload = serde_json::json!({
-                "session_id":"api-fixture-session", "hook_event_name":event,
+                "session_id":"api-fixture-session", "hook_event_name":event, "prompt":"Wait",
                 "transcript_path":codex_home.join("sessions/rollout-fixture-api-fixture-session.jsonl"),
             });
-            assert!(matches!(
-                caller_terminal::<api::ReportAgentHook>(
-                    &mut caller,
-                    &api::AgentHookReport {
-                        provider: None,
-                        payload: payload.as_object().unwrap().clone()
-                    },
-                )
-                .await,
-                Reply::Ok(_)
-            ));
+            cate_test_support::report("codex", &payload).await;
             fs::write(format!("{marker}-acknowledged"), b"true").unwrap();
         }
         ready(Path::new("api-retire-agent")).await;
@@ -104,7 +93,6 @@ fn actual_agent_api_lists_only_agents_and_distinguishes_idle_shell_from_missing_
                         ),
                         ("CODEX_HOME".into(), codex_home.to_str().unwrap().into()),
                     ]),
-                    hook_bridge: Some(std::env::var_os("CATE_TEST_CLI").unwrap().into()),
                 },
             )]))
             .unwrap();

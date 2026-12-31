@@ -472,7 +472,6 @@ async fn prepare_profile(
     fs::set_permissions(&executable, fs::Permissions::from_mode(0o500)).unwrap();
     AgentLaunchProfile {
         executable,
-        hook_bridge: Some(bridge),
         environment,
     }
 }

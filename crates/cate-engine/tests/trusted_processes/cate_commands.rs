@@ -14,7 +14,6 @@ use std::{collections::BTreeMap, fs, path::PathBuf, process::Output, time::Durat
 use tokio::time::{Instant, sleep};
 
 struct Workspace {
-    files: PathBuf,
     config: cate_engine::EngineConfig,
     token: CallerToken,
     owner: tokio::sync::Mutex<ScreenPeer>,
@@ -131,7 +130,6 @@ fn in_workspace<F: Future<Output = ()>>(test: impl FnOnce(Workspace) -> F) {
             terminal::LaunchOutcome::Started { .. }
         ));
         test(Workspace {
-            files: fixture.root().into(),
             config,
             token,
             owner: owner.into(),
@@ -140,61 +138,6 @@ fn in_workspace<F: Future<Output = ()>>(test: impl FnOnce(Workspace) -> F) {
         .await;
         shutdown.send(()).unwrap();
         serving.await.unwrap().unwrap();
-    });
-}
-
-#[test]
-fn an_agent_run_outside_the_checkout_is_told_apart_and_gets_no_prompt() {
-    in_workspace(|workspace| async move {
-        let elsewhere = workspace.files.join("elsewhere");
-        fs::create_dir(&elsewhere).unwrap();
-        fs::create_dir(workspace.root.join("inside")).unwrap();
-        let list = ["agent", "list"];
-        for provider in AgentProvider::ALL {
-            let command = provider.definition().executable;
-            // Silent, as an agent without Cate's hooks is; it shows its input.
-            std::os::unix::fs::symlink("/bin/cat", workspace.files.join("bin").join(command))
-                .unwrap();
-            let start = format!("cd '{}' && {command}", elsewhere.display());
-            workspace.enter(&start).await;
-            let listed = workspace
-                .until(&list, |list| list.contains("agent-outside-workspace"))
-                .await;
-            assert!(listed.contains("shell\t"), "{listed}");
-            assert!(
-                listed.contains(provider.definition().display_name),
-                "{listed}"
-            );
-            let refused = workspace
-                .fails(&["agent", "send", "shell", "draw the scene"], 1)
-                .await;
-            assert!(
-                refused.starts_with("cate: cate.agent.send: agent-outside-workspace: it runs outside the workspace, where Cate installs no hooks; start it inside the workspace, or type into it with cate terminal type"),
-                "{refused}"
-            );
-            // Only a person can go on here, so a wait ends at once.
-            let started = Instant::now();
-            workspace.ok(&["agent", "wait", "shell"]).await;
-            assert!(started.elapsed() < Duration::from_secs(4));
-            let screen = workspace
-                .ok(&["terminal", "read", "--panel", "shell"])
-                .await;
-            assert!(!screen.contains("draw the scene"), "{screen}");
-
-            workspace
-                .ok(&["terminal", "press", "--panel", "shell", "ctrl-c"])
-                .await;
-            workspace
-                .until(&list, |list| list.starts_with("(no agent runs)"))
-                .await;
-        }
-        // In a folder of the checkout it is not outside.
-        let inside = format!("cd '{}/inside' && codex", workspace.root.display());
-        workspace.enter(&inside).await;
-        // One scan later at the latest.
-        sleep(Duration::from_secs(6)).await;
-        let listed = workspace.ok(&list).await;
-        assert!(!listed.contains("agent-outside-workspace"), "{listed}");
     });
 }
 

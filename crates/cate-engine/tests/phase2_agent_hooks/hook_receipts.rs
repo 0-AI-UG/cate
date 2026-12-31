@@ -13,34 +13,27 @@ async fn owned_hook_receipt_fixture() {
         return;
     }
     timeout(Duration::from_secs(10), async {
-        let token = std::env::var("CATE_TOKEN").unwrap();
+        let code = AgentCode::from_env();
+        let reach = json!([code.endpoint, code.token, code.terminal]);
         fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .mode(0o600)
-            .open("private-hook-caller")
+            .open("private-hook-reach")
             .unwrap()
-            .write_all(token.as_bytes())
+            .write_all(reach.to_string().as_bytes())
             .unwrap();
         let pid = std::process::id();
         fs::write("hook-receipt-pid.tmp", pid.to_string()).unwrap();
         fs::rename("hook-receipt-pid.tmp", "hook-receipt-pid").unwrap();
-        let (read, write) = hook_peer().await;
-        let mut connection = ActivityPeer {
-            read,
-            write,
-            next_request: 1,
-        };
-        for (marker, event, reported_pid) in [
-            ("start", "SessionStart", json!(pid)),
-            ("unknown", "TeammateIdle", json!(pid)),
-            ("submit", "UserPromptSubmit", json!("nope")),
-            ("stop", "Stop", json!(pid)),
+        for (marker, event) in [
+            ("start", "SessionStart"),
+            ("unknown", "TeammateIdle"),
+            ("submit", "TurnStart"),
+            ("stop", "TurnEnd"),
         ] {
             wait_for_file(Path::new(&format!("hook-{marker}-go"))).await;
-            let request = report(event, reported_pid);
-            let reply = connection.request::<api::ReportAgentHook>(&request).await;
-            assert!(reply.prompt_context.is_none());
+            report("claude-code", &said(event)).await;
             fs::write(format!("hook-{marker}-ack"), b"").unwrap();
         }
         wait_for_file(Path::new("retire-hook-receipt-child")).await;
@@ -65,7 +58,6 @@ async fn authenticated_hook_receipts_preserve_provider_authority_and_committed_a
         runtime.configure_agent_launches(BTreeMap::from([(provider, AgentLaunchProfile {
             executable,
             environment: BTreeMap::from([("CATE_AGENT_FIXTURE".into(), std::env::current_exe().unwrap().to_str().unwrap().into())]),
-            hook_bridge: None,
         })])).unwrap();
         let trust = runtime.trust();
         trust.change(TrustChange { expected: trust.current().cursor, trusted: true }).await.unwrap();
@@ -81,9 +73,10 @@ async fn authenticated_hook_receipts_preserve_provider_authority_and_committed_a
         wait_for_file(&pid_path).await;
         let owned_pid: u32 = fs::read_to_string(pid_path).unwrap().parse().unwrap();
         assert_ne!(owned_pid, std::process::id());
-        let private_token = workspace.join("private-hook-caller");
-        let token = CallerToken::parse(fs::read_to_string(&private_token).unwrap()).unwrap();
-        fs::remove_file(private_token).unwrap();
+        let reach = workspace.join("private-hook-reach");
+        let (endpoint, token, terminal): (String, String, String) =
+            serde_json::from_slice(&fs::read(&reach).unwrap()).unwrap();
+        fs::remove_file(reach).unwrap();
         let idle = observed_after_ack(&workspace, &mut observer, "start").await;
         assert_eq!(activity(&idle, &target).status, AgentStatus::Idle);
 
@@ -96,11 +89,32 @@ async fn authenticated_hook_receipts_preserve_provider_authority_and_committed_a
         assert_eq!(activity(&running, &target).status, AgentStatus::Running);
         assert!(running.turn_completions.is_empty());
 
-        let unrelated = NegotiatedConnection::connect_caller(
-            connect_local(&config.runtime.socket()).await.unwrap(),
-            VersionInfo::default(), token, Instant::now() + Duration::from_secs(3),
-        ).await.unwrap();
-        assert_hook_is_refused(unrelated, &report("Stop", json!(owned_pid))).await;
+        // Neither a made-up token nor this terminal's token for another one.
+        let number: u64 = terminal.parse().unwrap();
+        for (token, terminal) in [
+            ("0".repeat(64), terminal.clone()),
+            (token.clone(), (number + 1).to_string()),
+        ] {
+            let stranger = AgentCode {
+                endpoint: endpoint.clone(),
+                token,
+                terminal: terminal.clone(),
+                pid: owned_pid,
+            };
+            let body = json!({"agentId": "claude-code", "terminalId": terminal,
+                "pid": owned_pid, "payload": said("TurnEnd")});
+            assert_eq!(stranger.post("/hook", &body).await.0, 401);
+        }
+        // Nor the terminal's own for a CLI Cate does not know.
+        let own = AgentCode {
+            endpoint: endpoint.clone(),
+            token: token.clone(),
+            terminal: terminal.clone(),
+            pid: owned_pid,
+        };
+        let body = json!({"agentId": "invented-provider", "terminalId": terminal,
+            "pid": owned_pid, "payload": said("TurnEnd")});
+        assert_eq!(own.post("/hook", &body).await.0, 400);
         let after_refusal = observer.request::<agent::Activity>(&()).await;
         assert_eq!(after_refusal.cursor, running.cursor);
         assert_eq!(after_refusal.entries, running.entries);
@@ -117,18 +131,13 @@ async fn authenticated_hook_receipts_preserve_provider_authority_and_committed_a
     }).await.expect("private authenticated hook receipt fixture deadline");
 }
 
-fn report(event: &str, pid: Value) -> api::AgentHookReport {
-    let payload = json!({
+fn said(event: &str) -> Value {
+    json!({
         "hook_event_name": event,
         "session_id": SESSION,
         "turn_id": TURN,
         "prompt": "Check the fixture",
-        "pid": pid,
-    });
-    api::AgentHookReport {
-        provider: None,
-        payload: payload.as_object().unwrap().clone(),
-    }
+    })
 }
 
 async fn observed_after_ack(

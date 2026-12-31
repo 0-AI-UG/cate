@@ -106,7 +106,7 @@ async fn exercise(case: EditStoreCase) {
         fs::write(workspace.join("baseline.txt"), b"baseline\n").unwrap();
         git(&workspace, &["add", "--", "baseline.txt"]);
         git(&workspace, &["commit", "-m", "Baseline", "--", "baseline.txt"]);
-        let start = json!({"hook_event_name":"UserPromptSubmit", "session_id":"fixture-edit",
+        let start = json!({"hook_event_name":"TurnStart", "prompt":"Edit", "session_id":"fixture-edit",
             "turn_id":"fixture-turn", "cwd":workspace});
         let call = |event: &str| json!({"hook_event_name":event, "session_id":"fixture-edit",
             "turn_id":"fixture-turn", "cwd":workspace, "tool_name":"apply_patch", "tool_use_id":"fixture-patch"});
@@ -114,16 +114,16 @@ async fn exercise(case: EditStoreCase) {
         fs::write(root.join("call.json"), serde_json::to_vec(&call("PreToolUse")).unwrap()).unwrap();
         fs::write(root.join("edit.json"), serde_json::to_vec(&call("PostToolUse")).unwrap()).unwrap();
         let executable = root.join("codex");
-        script(&executable, r#"
+        script_with_hook(&executable, r#"
 set -eu
 test -t 0 && test -t 1 && test -t 2
 while [ ! -f "$CATE_FIXTURE_ROOT/start-edit" ]; do /bin/sleep 0.01; done
-CATE_HOOK_PROVIDER=codex "$CATE_FIXTURE_CLI" agent-hook < "$CATE_FIXTURE_ROOT/start.json"
-CATE_HOOK_PROVIDER=codex "$CATE_FIXTURE_CLI" agent-hook < "$CATE_FIXTURE_ROOT/call.json"
+cate_hook codex < "$CATE_FIXTURE_ROOT/start.json"
+cate_hook codex < "$CATE_FIXTURE_ROOT/call.json"
 printf 'first addition\n' > 'one file.txt'
 printf 'second addition\n' > two.txt
 for attempt in 1 2; do
-  CATE_HOOK_PROVIDER=codex "$CATE_FIXTURE_CLI" agent-hook < "$CATE_FIXTURE_ROOT/edit.json"
+  cate_hook codex < "$CATE_FIXTURE_ROOT/edit.json"
 done
 touch "$CATE_FIXTURE_ROOT/edit-reported"
 while [ ! -f "$CATE_FIXTURE_ROOT/retire-editor" ]; do /bin/sleep 0.01; done
@@ -132,11 +132,11 @@ while [ ! -f "$CATE_FIXTURE_ROOT/retire-editor" ]; do /bin/sleep 0.01; done
         let config = EngineConfig::new(&alias, &data).unwrap();
         assert_eq!(config.runtime.workspace(), workspace);
         let mut runtime = config.start_local_terminals_with_shell(shell(home.clone())).await.unwrap();
+        runtime.use_cli("/usr/bin/true".into());
         runtime.configure_agent_launches(BTreeMap::from([(AgentProvider::Codex, AgentLaunchProfile {
-            executable, hook_bridge: None,
+            executable,
             environment: BTreeMap::from([
                 ("CATE_FIXTURE_ROOT".into(), root.to_str().unwrap().into()),
-                ("CATE_FIXTURE_CLI".into(), std::env::var("CATE_TEST_CLI").expect("pinned CLI fixture")),
             ]),
         })])).unwrap();
         let trust = runtime.trust();

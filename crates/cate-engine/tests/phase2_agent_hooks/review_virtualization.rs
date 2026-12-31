@@ -24,7 +24,10 @@ async fn review_record_child() {
     timeout(Duration::from_secs(12), async {
         let provider = std::env::var("CATE_REVIEW_PROVIDER").unwrap();
         let cwd = std::env::current_dir().unwrap();
-        let (mut read, mut write) = hook_peer().await;
+        let agent = match provider.as_str() {
+            "claude" => "claude-code",
+            other => other,
+        };
         let (session, path, text, tool) = match provider.as_str() {
             "codex" => {
                 let lines = std::env::var("CATE_REVIEW_LINES").unwrap().parse().unwrap();
@@ -33,18 +36,17 @@ async fn review_record_child() {
             "claude" => ("11111111-2222-4333-8444-555555555555", "other.ts", "another provider\n".to_owned(), "Write"),
             _ => panic!("the Review fixture rejected provider {provider:?}"),
         };
-        for (request, event) in (1..).zip(["UserPromptSubmit", "PreToolUse", "PostToolUse"]) {
-            let mut payload = json!({"hook_event_name": event, "session_id": session, "cwd": cwd, "turn_id": "review-turn"});
-            if event != "UserPromptSubmit" {
+        for event in ["TurnStart", "PreToolUse", "PostToolUse"] {
+            let mut payload = json!({"hook_event_name": event, "session_id": session, "cwd": cwd, "turn_id": "review-turn", "prompt": "Change it"});
+            if event != "TurnStart" {
                 payload["tool_name"] = tool.into();
                 payload["tool_use_id"] = "review-change".into();
             }
             if event == "PostToolUse" {
                 fs::write(path, &text).unwrap();
             }
-            call::<api::ReportAgentHook>(&mut read, &mut write, request, &api::AgentHookReport { provider: None, payload: payload.as_object().unwrap().clone() }).await;
+            report(agent, &payload).await;
         }
-        drop((read, write));
         fs::write(format!("{provider}-review-ready"), b"").unwrap();
         // Keep the provider alive until the runtime removes the panel or shuts
         // down. A voluntary exit must not race the panel-removal assertion.
@@ -85,7 +87,6 @@ CATE_TEST_PTY_CHILD=1 exec "$CATE_REVIEW_CHILD" --ignored --exact review_virtual
                         ("CATE_REVIEW_PROVIDER".into(), label.into()),
                         ("CATE_REVIEW_LINES".into(), lines.to_string()),
                     ]),
-                    hook_bridge: None,
                 })
             }).collect();
         let config = EngineConfig::new(&workspace, &root.join("d")).unwrap();

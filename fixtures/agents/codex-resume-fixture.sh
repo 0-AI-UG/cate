@@ -3,32 +3,13 @@ set -eu
 
 # The runtime's subscription limits read (agent.limits) speaks
 # `codex app-server` over pipes, outside any terminal.
+# Cate's bridge would have a server of its own; this one has none.
+[ "${1-}:${2-}" != app-server:--listen ] || exit 1
 if [ "${1-}" = app-server ]; then
     IFS= read -r _
     printf '%s\n' '{"id":1,"result":{}}'
     IFS= read -r _
     IFS= read -r request
-    # The hook trust read (agent.hookTrust): Cate's hook in the requested
-    # checkout, untrusted until the fixture home holds `hooks-trusted`.
-    case $request in
-    *'"hooks/list"'*)
-        cwd=$(printf '%s\n' "$request" | /usr/bin/sed 's/.*"cwds":\["\([^"]*\)".*/\1/')
-        trust=untrusted
-        if [ -f "${CODEX_HOME-}/hooks-trusted" ]; then trust=trusted; fi
-        printf '{"id":2,"result":{"data":[{"cwd":"%s","errors":[],"hooks":[{"sourcePath":"%s/.codex/hooks.json","handlerType":"command","command":"CATE_HOOK_PROVIDER=codex fixture agent-hook","enabled":true,"trustStatus":"%s"}]}]}}\n' "$cwd" "$cwd" "$trust"
-        exit 0
-        ;;
-    # The approval config read: the reviewer the fixture home names, or
-    # Codex's default (the user) when it names none.
-    *'"config/read"'*)
-        config='{}'
-        if [ -f "${CODEX_HOME-}/approvals-reviewer" ]; then
-            config="{\"approvals_reviewer\":\"$(/bin/cat "$CODEX_HOME/approvals-reviewer")\"}"
-        fi
-        printf '{"id":2,"result":{"config":%s,"origins":{}}}\n' "$config"
-        exit 0
-        ;;
-    esac
     IFS= read -r _
     printf '%s\n' \
         '{"id":2,"result":{"account":{"type":"chatgpt","planType":"plus"}}}' \
@@ -37,15 +18,20 @@ if [ "${1-}" = app-server ]; then
 fi
 
 : "${CATE_PROVIDER_FIXTURE:?private fixture directory}"
-: "${CATE_PROVIDER_BRIDGE:?native hook bridge}"
+: "${CATE_HOOK_ENDPOINT:?where Cate listens}"
+: "${CATE_HOOK_TOKEN:?terminal report token}"
 : "${CATE_PROVIDER_TRANSCRIPT:?private transcript path}"
 : "${CODEX_HOME:?private Codex home}"
 : "${HOME:?private fixture home}"
 : "${CATE_SOCKET:?runtime socket}"
 : "${CATE_TOKEN:?terminal caller credential}"
 
+cate_hook() {
+    { printf '{"agentId":"%s","terminalId":"%s","pid":%s,"payload":' "$1" "$CATE_TERMINAL_ID" "$$"; /bin/cat; printf '}'; } |
+        /usr/bin/curl -sS --fail --noproxy '*' -o /dev/null -H "authorization: Bearer $CATE_HOOK_TOKEN" --data-binary @- "$CATE_HOOK_ENDPOINT/hook"
+}
+
 test -t 0 && test -t 1 && test -t 2 || exit 70
-test "$CATE_AGENT_PROVIDER" = codex
 fixture=$CATE_PROVIDER_FIXTURE
 
 if [ "${1-}" = resume ]; then
@@ -68,18 +54,18 @@ else
 fi
 if [ ! -f "$fixture/unverified" ]; then
     /bin/cat "$fixture/header" > "$CATE_PROVIDER_TRANSCRIPT"
-    CATE_HOOK_PROVIDER=codex "$CATE_PROVIDER_BRIDGE" agent-hook < "$fixture/payload"
+    cate_hook codex < "$fixture/payload"
 fi
 if [ -n "${CATE_PROVIDER_LIVE_SIGNALS-}" ] && [ -f "$fixture/live-prompt.json" ]; then
-    CATE_HOOK_PROVIDER=codex "$CATE_PROVIDER_BRIDGE" agent-hook < "$fixture/live-prompt.json"
-    CATE_HOOK_PROVIDER=codex "$CATE_PROVIDER_BRIDGE" agent-hook < "$fixture/live-tool.json"
+    cate_hook codex < "$fixture/live-prompt.json"
+    cate_hook codex < "$fixture/live-tool.json"
 fi
 : > "$fixture/ready"
 if [ -n "${CATE_PROVIDER_LIVE_SIGNALS-}" ] && [ -f "$fixture/live-stop.json" ]; then
     while [ ! -f "$CATE_PROVIDER_LIVE_SIGNALS/codex-turn-observed" ] && [ ! -f "$fixture/exit" ]; do
         /bin/sleep 0.01
     done
-    CATE_HOOK_PROVIDER=codex "$CATE_PROVIDER_BRIDGE" agent-hook < "$fixture/live-stop.json"
+    cate_hook codex < "$fixture/live-stop.json"
 fi
 if [ -n "${CATE_PROVIDER_EXPECT_LIVE_INPUT-}" ]; then
     IFS= read -r input
@@ -90,7 +76,7 @@ fi
 while [ ! -f "$fixture/exit" ]; do
     # A hook the test asks this provider process to report.
     if [ -f "$fixture/hook.json" ]; then
-        CATE_HOOK_PROVIDER=codex "$CATE_PROVIDER_BRIDGE" agent-hook < "$fixture/hook.json" > /dev/null
+        cate_hook codex < "$fixture/hook.json" > /dev/null
         /bin/mv "$fixture/hook.json" "$fixture/hook-sent.json"
     fi
     /bin/sleep 0.01

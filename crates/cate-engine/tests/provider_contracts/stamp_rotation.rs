@@ -17,6 +17,7 @@ async fn report(
         "transcript_path": transcript,
         "source": cause.filter(|_| event == "SessionStart"),
         "reason": cause.filter(|_| event == "SessionEnd"),
+        "prompt": (event == "TurnStart").then_some("Retain the original project prompt."),
     });
     let pending = root.join("hook.pending");
     fs::write(&pending, serde_json::to_vec(&payload).unwrap()).unwrap();
@@ -50,6 +51,7 @@ async fn check_rotation(ends_old_session: bool, proves_new_session: bool) {
     let (profile, transcript) = profile(&root, &workspace, None);
     let rotated = transcript.with_file_name(format!("{ROTATED}.jsonl"));
     let mut runtime = config.start_local_terminals().await.unwrap();
+    runtime.use_cli("/usr/bin/true".into());
     runtime
         .configure_agent_launches(BTreeMap::from([(provider, profile.clone())]))
         .unwrap();
@@ -80,15 +82,7 @@ async fn check_rotation(ends_old_session: bool, proves_new_session: bool) {
         panic!("original Claude process launch failed: {launched:?}");
     };
     wait_file(&root.join("ready")).await;
-    report(
-        &root,
-        &workspace,
-        &transcript,
-        SESSION,
-        "UserPromptSubmit",
-        None,
-    )
-    .await;
+    report(&root, &workspace, &transcript, SESSION, "TurnStart", None).await;
     let target = TerminalResource {
         session: session.clone(),
         terminal,
@@ -131,7 +125,7 @@ async fn check_rotation(ends_old_session: bool, proves_new_session: bool) {
         Some(if ends_old_session { "clear" } else { "startup" }),
     )
     .await;
-    for event in ["Stop", "PostToolUse", "SessionEnd"] {
+    for event in ["TurnEnd", "PostToolUse", "SessionEnd"] {
         report(&root, &workspace, &transcript, SESSION, event, None).await;
     }
     let cleared = peer.call::<agent::PollConversation>(&watch.request()).await;
@@ -144,15 +138,7 @@ async fn check_rotation(ends_old_session: bool, proves_new_session: bool) {
             .replace(SESSION, ROTATED)
             .replace("Retain", "Rotated");
         fs::write(&rotated, fresh).unwrap();
-        report(
-            &root,
-            &workspace,
-            &rotated,
-            ROTATED,
-            "UserPromptSubmit",
-            None,
-        )
-        .await;
+        report(&root, &workspace, &rotated, ROTATED, "TurnStart", None).await;
         let current = peer
             .call::<agent::Conversation>(&agent::ConversationRequest {
                 terminal: target.clone(),
@@ -184,6 +170,7 @@ async fn check_rotation(ends_old_session: bool, proves_new_session: bool) {
     serving.await.unwrap().unwrap();
 
     let mut runtime = config.start_local_terminals().await.unwrap();
+    runtime.use_cli("/usr/bin/true".into());
     runtime
         .configure_agent_launches(BTreeMap::from([(provider, profile)]))
         .unwrap();

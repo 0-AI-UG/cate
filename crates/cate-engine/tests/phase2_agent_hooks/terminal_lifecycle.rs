@@ -195,7 +195,6 @@ exec /bin/cat
                 AgentLaunchProfile {
                     executable,
                     environment: BTreeMap::new(),
-                    hook_bridge: None,
                 },
             )]))
             .unwrap();

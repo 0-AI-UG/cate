@@ -7,15 +7,14 @@ async fn reused_edit_id_child() {
         return;
     }
     timeout(Duration::from_secs(10), async {
-        let (mut read, mut write) = hook_peer().await;
-        let mut request = 1;
         for (index, before, after) in [(1, "old", "first"), (2, "first", "second")] {
             wait_for_file(Path::new(&format!("run-edit-{index}"))).await;
-            for event in ["UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop"] {
+            for event in ["TurnStart", "PreToolUse", "PostToolUse", "TurnEnd"] {
                 let mut payload = serde_json::json!({
                     "hook_event_name": event,
                     "session_id": "11111111-2222-4333-8444-555555555555",
                     "cwd": std::env::current_dir().unwrap(),
+                    "prompt": "Change it",
                 });
                 if event == "PostToolUse" {
                     fs::write("same.txt", after).unwrap();
@@ -29,17 +28,7 @@ async fn reused_edit_id_child() {
                         "new_string": after,
                     });
                 }
-                call::<api::ReportAgentHook>(
-                    &mut read,
-                    &mut write,
-                    request,
-                    &api::AgentHookReport {
-                        provider: None,
-                        payload: payload.as_object().unwrap().clone(),
-                    },
-                )
-                .await;
-                request += 1;
+                report("claude-code", &payload).await;
             }
             fs::write(format!("edit-{index}-settled"), b"").unwrap();
         }
@@ -76,7 +65,6 @@ async fn claude_edits_without_explicit_turn_ids_keep_reused_call_ids_in_separate
                         "CATE_AGENT_FIXTURE".into(),
                         std::env::current_exe().unwrap().to_str().unwrap().into(),
                     )]),
-                    hook_bridge: None,
                 },
             )]))
             .unwrap();

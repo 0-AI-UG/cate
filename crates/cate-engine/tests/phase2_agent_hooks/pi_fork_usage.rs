@@ -16,12 +16,6 @@ async fn report_private_pi_branch_and_fork() {
         let original = PathBuf::from(std::env::var_os("PI_FIXTURE_ORIGINAL").unwrap());
         let fork = PathBuf::from(std::env::var_os("PI_FIXTURE_FORK").unwrap());
         let workspace = std::env::current_dir().unwrap();
-        let (read, write) = hook_peer().await;
-        let mut peer = ActivityPeer {
-            read,
-            write,
-            next_request: 1,
-        };
         let mut transcript = fs::File::create(&original).unwrap();
         append(
             &mut transcript,
@@ -32,7 +26,6 @@ async fn report_private_pi_branch_and_fork() {
             append(&mut transcript, entry);
         }
         post(
-            &mut peer,
             "session_start",
             ORIGINAL,
             &original,
@@ -44,7 +37,6 @@ async fn report_private_pi_branch_and_fork() {
 
         gate("ordinary").await;
         post(
-            &mut peer,
             "before_agent_start",
             ORIGINAL,
             &original,
@@ -56,7 +48,6 @@ async fn report_private_pi_branch_and_fork() {
             append(&mut transcript, &entry);
         }
         post(
-            &mut peer,
             "agent_settled",
             ORIGINAL,
             &original,
@@ -68,7 +59,6 @@ async fn report_private_pi_branch_and_fork() {
 
         gate("branch").await;
         post(
-            &mut peer,
             "session_tree",
             ORIGINAL,
             &original,
@@ -80,7 +70,6 @@ async fn report_private_pi_branch_and_fork() {
 
         gate("active").await;
         post(
-            &mut peer,
             "before_agent_start",
             ORIGINAL,
             &original,
@@ -93,7 +82,6 @@ async fn report_private_pi_branch_and_fork() {
             append(&mut transcript, entry);
         }
         post(
-            &mut peer,
             "agent_settled",
             ORIGINAL,
             &original,
@@ -108,7 +96,6 @@ async fn report_private_pi_branch_and_fork() {
             json!({"type":"session_info", "id":"title", "parentId":"active-reply", "name":TITLE});
         append(&mut transcript, &title);
         post(
-            &mut peer,
             "session_info_changed",
             ORIGINAL,
             &original,
@@ -130,15 +117,7 @@ async fn report_private_pi_branch_and_fork() {
         for entry in root.iter().chain(&active).chain([&title]) {
             append(&mut forked, entry);
         }
-        post(
-            &mut peer,
-            "session_start",
-            FORK,
-            &fork,
-            Some("active-reply"),
-            None,
-        )
-        .await;
+        post("session_start", FORK, &fork, Some("active-reply"), None).await;
         ack("fork");
 
         gate("fresh-fork-usage").await;
@@ -177,7 +156,7 @@ async fn authenticated_pi_branch_and_fork_preserve_the_selected_chat_and_dedupli
         let config = EngineConfig::new(&workspace, &root.join("d")).unwrap();
         let mut runtime = config.start_local_terminals_with_shell(shell(home)).await.unwrap();
         runtime.configure_agent_launches(BTreeMap::from([(provider, AgentLaunchProfile {
-            executable, hook_bridge: None,
+            executable,
             environment: BTreeMap::from([
                 ("CATE_AGENT_FIXTURE".into(), std::env::current_exe().unwrap().to_str().unwrap().into()),
                 ("PI_CODING_AGENT_DIR".into(), pi_home.to_str().unwrap().into()),
@@ -261,14 +240,7 @@ fn append(file: &mut fs::File, value: &Value) {
     writeln!(file, "{value}").unwrap();
 }
 
-async fn post(
-    peer: &mut ActivityPeer,
-    event: &str,
-    session: &str,
-    path: &Path,
-    leaf: Option<&str>,
-    turn: Option<&str>,
-) {
+async fn post(event: &str, session: &str, path: &Path, leaf: Option<&str>, turn: Option<&str>) {
     let mut payload = json!({"type":event, "sessionId":session, "transcriptPath":path});
     if let Some(leaf) = leaf {
         payload["leafId"] = json!(leaf);
@@ -276,13 +248,7 @@ async fn post(
     if let Some(turn) = turn {
         payload["turnId"] = json!(turn);
     }
-    let reply = peer
-        .request::<api::ReportAgentHook>(&api::AgentHookReport {
-            provider: None,
-            payload: payload.as_object().unwrap().clone(),
-        })
-        .await;
-    assert!(reply.prompt_context.is_none());
+    report("pi", &payload).await;
 }
 
 async fn gate(stage: &str) {

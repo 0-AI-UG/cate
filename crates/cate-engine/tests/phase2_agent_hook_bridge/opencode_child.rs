@@ -2,7 +2,7 @@ use super::*;
 use cate_protocol::file_rpc::FilePath;
 
 #[tokio::test]
-async fn generated_opencode_plugin_links_a_completed_child_edit_to_the_parent_panel() {
+async fn the_opencode_plugin_links_a_completed_child_edit_to_the_parent_panel() {
     timeout(Duration::from_secs(20), async {
         let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
         let root = fixture.root().canonicalize().unwrap();
@@ -13,8 +13,7 @@ async fn generated_opencode_plugin_links_a_completed_child_edit_to_the_parent_pa
         fs::write(workspace.join("parent.txt"), b"old").unwrap();
         fs::write(workspace.join("child.txt"), b"before").unwrap();
         fs::write(workspace.join("patched.txt"), b"before\n").unwrap();
-        commit_all(&workspace, &["opencode-*", ".opencode/"]);
-        let cli = PathBuf::from(std::env::var_os("CATE_TEST_CLI").expect("inject the Cargo-built cate CLI"));
+        commit_all(&workspace, &["opencode-*"]);
         let node = PathBuf::from(std::env::var_os("CATE_TEST_NODE").expect("inject the Node executable"));
         assert!(node.is_absolute() && node.is_file());
         let database = root.join("opencode.db");
@@ -62,7 +61,6 @@ async fn generated_opencode_plugin_links_a_completed_child_edit_to_the_parent_pa
                         ("CATE_TEST_NODE".into(), node.to_str().unwrap().into()),
                         ("CATE_TEST_SCRIPT".into(), fixture_source.to_str().unwrap().into()),
                     ]),
-                    hook_bridge: Some(cli),
                 },
             )]))
             .unwrap();
@@ -95,8 +93,10 @@ async fn generated_opencode_plugin_links_a_completed_child_edit_to_the_parent_pa
             }
         })
         .await
-        .unwrap_or_else(|_| panic!("generated plugin fixture did not finish: {}", fs::read_to_string(workspace.join("opencode-fixture-output")).unwrap_or_default()));
+        .unwrap_or_else(|_| panic!("plugin fixture did not finish: {}", fs::read_to_string(workspace.join("opencode-fixture-output")).unwrap_or_default()));
         assert_eq!(fs::read(workspace.join("child.txt")).unwrap(), b"after");
+        // The turn's end arrives after everything posted before it.
+        peer.done(1).await;
         let history = peer
             .call::<agent::EditHistory>(&request)
             .await;

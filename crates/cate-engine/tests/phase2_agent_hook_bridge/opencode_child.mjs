@@ -1,12 +1,27 @@
 import { existsSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 
-const source = await readFile(".opencode/plugin/cate-hook.js");
-const { CateHookBridge } = await import(`data:text/javascript;base64,${source.toString("base64")}`);
+// As OpenCode does: the plugin its environment names.
+// The plugin posts behind the events it is told of; a file written here must
+// not reach the disk before Cate knows the turn.
+const posts = [];
+const fetched = globalThis.fetch;
+globalThis.fetch = (url, options) => {
+  const response = fetched(url, options);
+  if (url.endsWith("/hook")) posts.push(response);
+  return response;
+};
+const [source] = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT).plugin;
+const { CateHookBridge } = await import(source);
 const plugin = await CateHookBridge({ directory: process.cwd() });
 const parent = "ses_parent123";
 const child = "ses_child123";
-const send = (type, properties) => plugin.event({ event: { type, properties } });
+const send = async (type, properties) => {
+  await plugin.event({ event: { type, properties } });
+  // Its post starts a moment later, if it makes one.
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await posts.at(-1);
+};
 const tool = (sessionID, name, callID, state) =>
   send("message.part.updated", { part: { type: "tool", tool: name, sessionID, callID, state } });
 
@@ -40,5 +55,4 @@ for (const [name, path, text] of [
   await tool(parent, name, `parent-${name}`, { status: "completed", input: { filePath: path } });
 }
 await send("session.status", { sessionID: parent, status: { type: "idle" } });
-await plugin.dispose();
 await writeFile("opencode-plugin-finished", "");
