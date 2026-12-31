@@ -14,7 +14,6 @@ use std::{collections::BTreeMap, fs, path::PathBuf, process::Output, time::Durat
 use tokio::time::{Instant, sleep};
 
 struct Workspace {
-    files: PathBuf,
     config: cate_engine::EngineConfig,
     token: CallerToken,
     owner: tokio::sync::Mutex<ScreenPeer>,
@@ -131,7 +130,6 @@ fn in_workspace<F: Future<Output = ()>>(test: impl FnOnce(Workspace) -> F) {
             terminal::LaunchOutcome::Started { .. }
         ));
         test(Workspace {
-            files: fixture.root().into(),
             config,
             token,
             owner: owner.into(),
