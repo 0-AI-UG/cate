@@ -297,7 +297,7 @@ impl Fixture {
         build.arg("build");
         let cli = building::binaries(build, None, &["cate-cli"], &["cate"])?
             .remove("cate")
-            .ok_or("Cargo did not report the live agent hook bridge")?;
+            .ok_or("Cargo did not report the Cate CLI")?;
         crate::run(
             std::process::Command::new(&harness)
                 .args([

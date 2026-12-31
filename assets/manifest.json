@@ -1243,7 +1243,7 @@
     },
     {
       "path": "assets/skills/cate-cli/references/agents.md",
-      "sha256": "dfa7112bcc857487151bcf2599dc28e7eb0390ed9438ed591f1a03063d2726f9",
+      "sha256": "2827ee462c12e5b2d2546a74492177ae4998d86924cc61399c23c5c7a4dd62df",
       "source": "https://raw.githubusercontent.com/0-AI-UG/cate/2240c49aa8d0a1532a4e0a12f1422bea24866a1e/skills/cate-cli/references/agents.md",
       "license": "MIT",
       "license_file": "assets/licenses/cate-cli-MIT.txt",

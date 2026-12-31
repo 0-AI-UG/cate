@@ -197,9 +197,6 @@ fn collect_test_declarations(
                             "crates/cate-engine/tests/provider_contracts/installed_codex/edits.rs",
                             "installed_codex_records_its_native_edit"
                         ) | (
-                            "crates/cate-engine/tests/provider_contracts/installed_codex/approval.rs",
-                            "installed_codex_resolves_its_approval_configuration"
-                        ) | (
                             "crates/cate-engine/tests/provider_contracts/installed_codex/bootstrap.rs",
                             "installed_codex_remote_bootstrap_failure_returns_to_the_manual_shell"
                         ) | (
@@ -246,7 +243,7 @@ fn collect_test_declarations(
                             "installed_pi_keeps_manual_compaction_busy_and_recovers_after_success_and_failure"
                         ) | (
                             "crates/cate-engine/tests/provider_contracts/installed_pi/opt_out.rs",
-                            "installed_pi_runs_without_the_bridge_outside_cate_with_hooks_off_and_before_project_approval"
+                            "installed_pi_runs_without_cates_code_outside_cate_and_turned_off"
                         ) | (
                             "crates/cate-engine/tests/provider_contracts/installed_pi/retry.rs",
                             "installed_pi_keeps_one_busy_turn_across_recovered_and_exhausted_retries"
@@ -743,7 +740,7 @@ mod tests {
             ),
             (
                 "crates/cate-engine/tests/provider_contracts/installed_pi/opt_out.rs",
-                "installed_pi_runs_without_the_bridge_outside_cate_with_hooks_off_and_before_project_approval",
+                "installed_pi_runs_without_cates_code_outside_cate_and_turned_off",
             ),
         ];
         let additional_installed_source = additional_installed_tests

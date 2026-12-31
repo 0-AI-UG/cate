@@ -157,7 +157,7 @@ pub(crate) fn installed_agents(args: &[String]) -> Result {
     build_cli.arg("build");
     let cli = binaries(build_cli, None, &["cate-cli"], &["cate"])?
         .remove("cate")
-        .ok_or("Cargo did not report the Cate hook bridge executable")?;
+        .ok_or("Cargo did not report the Cate CLI")?;
     let mut build = cargo();
     build.args([
         "test",

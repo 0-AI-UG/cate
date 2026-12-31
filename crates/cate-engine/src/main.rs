@@ -53,7 +53,7 @@ struct ServeOptions {
     /// Admit bounded login capture before serving; shell requests wait for completion.
     #[arg(long, requires = "shell")]
     login_environment_program: Option<PathBuf>,
-    /// JSON catalog binding provider IDs to executables and optional hook bridges.
+    /// JSON catalog binding provider IDs to executables.
     #[arg(long)]
     agent_profiles: Option<PathBuf>,
     /// Explicit installed skill catalog directory outside the workspace.
