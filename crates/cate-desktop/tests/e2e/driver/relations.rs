@@ -542,12 +542,12 @@ fn a_line_lights_up_with_its_panels_under_the_pointer_and_for_either_selected_en
     app.click_canvas();
     let idle = app.wait_line(false);
     assert_ne!(lit, idle);
-    // It leaves the lower edge of the left panel straight down.
+    // It leaves the right edge of the left panel straight to the right.
     let line = app.curves("").remove(0);
-    let on_line = (line.x + 1.0, line.y + 16.0 * zoom);
+    let on_line = (line.x + 16.0 * zoom, line.y + 1.0);
     app.move_to(on_line);
     assert_eq!(app.wait_line(true), lit);
-    app.move_to((on_line.0 - 20.0 * zoom, on_line.1));
+    app.move_to((on_line.0, on_line.1 - 20.0 * zoom));
     assert_eq!(app.wait_line(false), idle);
     // What flows into a panel lights up as well.
     app.click("AXRadioButton", "Terminal 1");
@@ -555,7 +555,7 @@ fn a_line_lights_up_with_its_panels_under_the_pointer_and_for_either_selected_en
     assert_eq!(app.wait_line(true), lit);
     // On a panel that lies over it, the pointer is not on the line.
     app.click_canvas();
-    app.move_to((line.x + 1.0, line.y - 4.0 * zoom));
+    app.move_to((line.x - 4.0 * zoom, line.y + 1.0));
     std::thread::sleep(WHILE);
     app.wait_line(false);
 }

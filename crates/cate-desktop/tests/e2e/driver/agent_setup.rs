@@ -39,7 +39,7 @@ fn sign_in_waits_behind_settings_until_its_terminal_is_opened() {
     let mut app = App::start_prepared("agent-sign-in", None, |root, _| {
         let claude = root.join("bin/claude");
         let script = "#!/bin/sh\ncase \"$*\" in\n\
-             --version) echo '2.1.311 (Claude Code)' ;;\n\
+             --version) echo '2.1.333 (Claude Code)' ;;\n\
              'auth status --json') echo '{\"loggedIn\":false}' ;;\n\
              'auth login') touch \"$HOME/asked\"; read -r answer; echo \"$answer\" > \"$HOME/answer\"; exec sleep 300 ;;\n\
              *) exit 21 ;;\nesac\n";
