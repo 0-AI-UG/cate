@@ -21,8 +21,9 @@ Read the one for your task before its first command:
 ## Permissions
 
 Settings → Agents has the switch "Agents can control Cate", which every call
-needs, and "Agents can use saved passwords", off by default, which
-`cate browser login` and `signup` need on top. A denied
+needs, and two more that are off by default: "Agents can use saved passwords",
+which `cate browser login` and `signup` need on top, and "Agents can send
+notifications", which `cate notify` needs on top. A denied
 call fails with an error naming the setting: tell the person which one to
 turn on instead of working around it.
 
@@ -33,6 +34,17 @@ Check the CLI's own help before guessing a flag: `cate --help`,
 result or need full ids. Errors say what to do next.
 
 Exit codes: 0 ok, 1 the call failed, 2 usage error, 3 not connected to Cate.
+
+## Telling the person
+
+```bash
+cate notify "The staging server is down, so the last tests wait"
+cate notify --title "Build" "The release build failed"
+```
+
+Use it for something the person should know now while your work goes on. Not at
+the end of a turn: Cate tells them that by itself. It shows when their
+notification settings and focus allow, and takes no reply.
 
 ## Panels and targets
 

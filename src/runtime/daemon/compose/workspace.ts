@@ -54,7 +54,7 @@ import { browserDataCapabilityImpl, createBrowserDataRuntime } from '@services/b
 import { agentsCapability } from '@services/agents/contract'
 import { agentApi } from '@services/agents/contract/api'
 import { notificationsCapability, type NotificationEvent } from '@workspace/notifications/contract'
-import { createNotifications, notificationsCapabilityImpl } from '@workspace/notifications/runtime'
+import { createNotifications, notificationsCapabilityImpl, registerNotificationApi } from '@workspace/notifications/runtime'
 import { CATE_API } from '@panels/api'
 import {
   type MachineAgents,
@@ -89,7 +89,7 @@ export interface WorkspaceDeps {
   /** The machine's GitHub account, which skills are read with. */
   github: Pick<GithubAccount, 'token'>
   log: Logger
-  /** An agent wants attention, for devices that are away. */
+  /** A notification event, for devices that are away. */
   notifyAway: (event: NotificationEvent) => void
   /** Panel types; default `PANEL_RUNTIMES`. */
   panels?: readonly PanelRuntime[]
@@ -375,6 +375,7 @@ function composeWorkspace(deps: WorkspaceDeps, listed: () => ListedWorkspace, pa
     store: async ({ name, data }, { caller }) => ({ path: await readableFor({ name, bytes: Buffer.from(data, 'base64') }, caller.panelId) }),
   }))
   offs.push(router.registerService(agentApi, agentsRuntime.apiHandlers()))
+  offs.push(registerNotificationApi(router, { notifications, panelTitle }))
 
   // ---- Panels -----------------------------------------------------------------
 

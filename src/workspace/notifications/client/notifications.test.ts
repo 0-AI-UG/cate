@@ -61,3 +61,17 @@ it('shows only what the client\'s settings and focus allow, after a moment, unle
   expect(show).toHaveBeenCalledTimes(1)
   gate.dispose()
 })
+
+it('shows every sent message beside what its panel asks for, and a cancel leaves messages alone', () => {
+  const show = vi.fn()
+  const gate = createNotificationGate({ settings: reader(() => ({ notificationsEnabled: true, notifyOnlyWhenUnfocused: false })), isFocused: () => false, show })
+  const message = (id: string): NotificationEvent => ({ kind: 'message.sent', id, panelId: 'p1', title: 't', body: 'same words' })
+
+  gate.show('ws', message('1'))
+  gate.show('ws', message('2'))
+  gate.show('ws', event)
+  gate.cancel('ws', 'p1')
+  vi.advanceTimersByTime(1_000)
+  expect(show.mock.calls).toEqual([['ws', message('1')], ['ws', message('2')]])
+  gate.dispose()
+})

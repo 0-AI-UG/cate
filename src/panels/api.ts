@@ -9,6 +9,7 @@ import { terminalApi } from './terminal/contract/api'
 import { fileApi } from '@workspace/files/contract/api'
 import { browserApi } from '@services/browser/contract/api'
 import { editorApi } from './editor/contract/api'
+import { notificationApi } from '@workspace/notifications/contract/api'
 
 export const CATE_API: readonly CateApiNamespace<any>[] = [
   versionApi,
@@ -19,4 +20,5 @@ export const CATE_API: readonly CateApiNamespace<any>[] = [
   editorApi,
   agentApi,
   fileApi,
+  notificationApi,
 ]

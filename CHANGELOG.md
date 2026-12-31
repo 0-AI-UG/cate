@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- **`cate notify "<text>"`** lets an agent send you a notification while it works on. It shows like Cate's other notifications, on the computer and the phone, and opening it shows the panel it came from. It is off until you turn on "Agents can send notifications" in Settings.
 - **A question from an agent** is told as one, not as a request for permission. When one typed answer is enough, the phone notification has Reply, and it answers that very question. It works the same for Claude Code, Codex, OpenCode and Pi.
 - **The phone says when alerts are not arriving** from a computer, and when iOS notifications are off for Cate, with a button to iOS Settings.
 - **Answer an agent in the phone chat**: allow or deny a command, shown whole. It works the same for Claude Code, Codex, OpenCode and Pi, and denying always stops the turn.

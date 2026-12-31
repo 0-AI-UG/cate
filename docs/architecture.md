@@ -249,7 +249,7 @@ client cannot show stays in the document and keeps running.
 | `repository` | Git, worktrees, pull requests, and where a checkout's work stands |
 | `skills` | The skills installed in a workspace, and their catalog |
 | `relations` | Who may give context to whom, and what flows where |
-| `notifications` | Notification events, and when a client shows one |
+| `notifications` | Notification events, what each is about, and when a client shows one |
 
 **Services** are used by more than one panel or caller.
 
