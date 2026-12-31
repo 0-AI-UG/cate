@@ -48,7 +48,8 @@ Connection compatibility version is still 6; Cate Mobile 0.1.10 (38) matches it.
 - **Keep awake** is one state per computer: the button no longer resets for a moment when you switch between its workspaces. Its shortcut also works while no workspace is open.
 - **Installing an agent or signing in** happens once at a time per computer. Settings shows it whichever workspace runs it, with its terminal and Cancel, also while no workspace is open.
 - On Linux, an agent no longer shows as finished for a moment while it starts.
-- **A very short Codex turn** no longer shows a command as started after the turn was over.
+- **A very short Codex turn** no longer shows a command as started after the turn was over, and its prompt no longer shows as not taken.
+- **A prompt sent while Codex opens its session**, such as just after moving it to another worktree, waits for it instead of getting lost.
 
 ## [iOS 0.1.10 (38)] - 2026-12-31
 
