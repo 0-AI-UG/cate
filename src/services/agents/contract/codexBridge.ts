@@ -223,8 +223,11 @@ function from(threadId) {
 }
 function show(thread) {
   if (thread.ephemeral || isChild(thread) || shown === thread.id) return
+  const first = !shown
   shown = thread.id
   post({ hook_event_name: "SessionStart", ...about(thread) })
+  // Not before: Codex refuses a prompt for a session it has not opened yet.
+  if (first) void obey().catch(() => {})
 }
 
 const turns = new Set()
@@ -433,16 +436,22 @@ function call(method, params, answered) {
   })
 }
 /** Follows a session. One without a prompt yet has nothing to join: it is
- *  joined as it goes to work, and brings what happened until then. */
-function join(threadId) {
+ *  joined as it goes to work, and brings what happened until then, also a
+ *  whole turn. opens: its last turn is from before. */
+function join(threadId, opens) {
   if (joined.has(threadId)) return joined.get(threadId)
   const joining = call("thread/resume", { threadId }, ({ thread }) => {
     threads.set(threadId, { ...threads.get(threadId), ...thread, turns: undefined })
     const turn = thread.turns?.at(-1)
-    if (turn?.status !== "inProgress") return
-    threads.get(threadId).turnId = turn.id
-    turnStarts(threadId, turn)
-    for (const value of turn.items) if (value.status === "inProgress") item(threadId, value, turn.id, false)
+    if (!turn) return
+    const over = turn.status !== "inProgress", told = turns.has(turn.id) && threads.get(threadId).turnId !== turn.id
+    if (over && (opens || told)) return void turns.add(turn.id)
+    heard({ method: "turn/started", params: { threadId, turn } })
+    for (const value of turn.items) {
+      if (value.status === "inProgress" || (value.status && !opens)) item(threadId, value, turn.id, false)
+      if (value.status !== "inProgress" && !opens) heard({ method: "item/completed", params: { threadId, turnId: turn.id, item: value } })
+    }
+    if (over) heard({ method: "turn/completed", params: { threadId, turn } })
   }).catch(() => { joined.delete(threadId) })
   joined.set(threadId, joining)
   return joining
@@ -483,7 +492,7 @@ function heard({ id, method, params }) {
 async function opened(thread) {
   threads.set(thread.id, { ...threads.get(thread.id), ...thread, turns: undefined })
   if (thread.ephemeral) return
-  await join(thread.id)
+  await join(thread.id, true)
   show(thread)
 }
 async function connect() {
@@ -517,7 +526,7 @@ async function restart(own) {
   if (!await serve(own)) return end()
   watch(own)
   await connect()
-  if (shown) await join(shown)
+  if (shown) await join(shown, true)
 }
 function watch(own) {
   server.once("exit", () => { if (!over) void restart(own).catch(end) })
@@ -533,7 +542,6 @@ await new Promise((resolve) => door.listen(0, "127.0.0.1", resolve))
 writeFileSync(path.join(run, "ready.part"), "ws://127.0.0.1:" + door.address().port + "\n" + token + "\n", { mode: 0o600 })
 renameSync(path.join(run, "ready.part"), path.join(run, "ready"))
 setInterval(() => { if (!alive(Number(tui)) && !over) end() }, 250)
-void obey().catch(() => {})
 `
 
 const LAUNCHER_JS = String.raw`import { mkdtempSync, readFileSync, rmSync } from "node:fs"

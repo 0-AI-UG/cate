@@ -49,9 +49,11 @@ beforeEach(async () => {
       } else if (request.url === '/prompt-context') { reply(200, context); context = '' }
       else if (body.hello) reply(204)
       else {
+        // This test's: one that waits on from the last takes none of the next.
+        const queue = commands
         const look = setInterval(() => {
           const answer = body.askId ? [...answers].find(([asked]) => heard.includes(asked)) : undefined
-          const command = body.askId ? answer && { kind: 'answer', answer: answer[1] } : commands.shift()
+          const command = body.askId ? answer && { kind: 'answer', answer: answer[1] } : queue.shift()
           if (command) { clearInterval(look); reply(200, JSON.stringify(command)) }
         }, 10)
         response.on('close', () => { clearInterval(look) })
@@ -163,7 +165,7 @@ describe.skipIf(process.platform === 'win32')('the bridge', () => {
         return said
       },
       item,
-      quick: (command: string) => socket.send(JSON.stringify({ method: 'fake/quick', params: item(command) })),
+      quick: (command: string, over = false) => socket.send(JSON.stringify({ method: 'fake/quick', params: { ...item(command), over } })),
       ends: (status = 'completed', error?: object) => tell('turn/completed', { turn: { id: turn, status, items: [], error } }),
     }
   }
@@ -181,17 +183,29 @@ describe.skipIf(process.platform === 'win32')('the bridge', () => {
     await hears('SessionStart', 'TurnStart', 'PreToolUse echo "it\'s"', 'PostToolUse ls', 'TurnEnd no credit')
   })
 
-  it('says a turn in its order that is over as Cate joins it', async () => {
+  it.each([['as', false], ['before', true]] as const)('says a turn in its order that is over %s Cate joins it', async (_when, over) => {
     const codex = await start()
     await hears('SessionStart')
-    codex.quick('ls')
+    codex.quick('ls', over)
     await codex.prompt('go')
     await hears('SessionStart', 'TurnStart', 'PreToolUse ls', 'PostToolUse ls', 'TurnEnd')
   })
 
-  it('says a resumed session as it opens, before any prompt', async () => {
-    await start('thread/resume')
+  it('says a resumed session as it opens, before any prompt, and none of its turns from before', async () => {
+    const codex = await start('thread/resume')
     await hears('SessionStart')
+    await codex.prompt('go')
+    codex.ends()
+    await hears('SessionStart', 'TurnStart', 'TurnEnd')
+  })
+
+  it('takes a prompt only once the terminal has opened its session', async () => {
+    commands.push({ kind: 'prompt', text: 'go on', sessionId: 'th' })
+    const { connect } = await open('thread/resume')
+    // Its server is up, and knows no session yet.
+    expect(heard).toEqual([])
+    const codex = await connect()
+    await vi.waitFor(() => expect(codex.got).toContainEqual(expect.objectContaining({ method: 'fake/take', params: expect.objectContaining({ text: 'go on' }) })), soon)
   })
 
   it('puts the panels\' context into the session before a prompt, typed or Cate\'s, once', async () => {

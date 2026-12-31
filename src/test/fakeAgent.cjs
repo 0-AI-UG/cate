@@ -49,7 +49,7 @@ function codexServer() {
   const { createHash } = require('node:crypto')
   const expected = args[args.indexOf('--ws-token-sha256') + 1]
   const clients = new Set()
-  let tui, thread, turn, quick, saved = false, context = null, lastId = 0
+  let tui, thread, turn, quick, before, saved = false, context = null, lastId = 0
   const send = (client, message) => {
     const body = Buffer.from(JSON.stringify(message))
     const head = body.length < 126 ? Buffer.from([0x81, body.length]) : Buffer.from([0x81, 126, body.length >> 8, body.length & 255])
@@ -62,13 +62,13 @@ function codexServer() {
     switch (method) {
       case 'thread/start': tui = client; thread = params.fake; reply({ thread }); tell('thread/started', { thread }); return
       case 'thread/resume':
-        if (params.fake) { tui = client; thread = params.fake; saved = true }
+        if (params.fake) { tui = client; thread = params.fake; saved = true; before = { id: 'before', status: 'completed', items: [] } }
         // One without a prompt yet cannot be joined.
         if (!saved) send(client, { id, error: { message: 'no rollout found' } })
         else {
           // What follows the answer comes with it, in one piece.
           client.cork()
-          reply({ thread: { ...thread, turns: turn ? [{ id: turn, status: 'inProgress', items: quick ? [quick] : [] }] : [] } })
+          reply({ thread: { ...thread, turns: turn ? [{ id: turn, status: 'inProgress', items: quick ? [quick] : [] }] : before ? [before] : [] } })
           if (turn && quick) {
             tell('item/completed', { threadId: thread.id, turnId: turn, item: { ...quick, status: 'completed' } })
             tell('turn/completed', { threadId: thread.id, turn: { id: turn, status: 'completed', items: [] } })
@@ -77,16 +77,18 @@ function codexServer() {
           client.uncork()
         }
         return
-      // The next turn is over as soon as Cate's client joins it.
-      case 'fake/quick': quick = params.item; return
+      // The next turn is over as soon as Cate's client joins it, or before.
+      case 'fake/quick': quick = params.over ? params : params.item; return
       case 'thread/inject_items': context = params.items[0].content[0].text; reply({}); return
       case 'turn/start':
         if (client !== tui) { send(tui, { method: 'fake/take', params: { text: params.input[0].text, collaborationMode: params.collaborationMode } }); reply({}); return }
         turn = randomUUID(); saved = true
         reply({ turn, context })
         context = null
+        // Over before Cate's client asks to join.
+        if (quick?.over) { before = { id: turn, status: 'completed', items: [{ ...quick.item, status: 'completed' }] }; turn = quick = undefined }
         tell('thread/status/changed', { threadId: thread.id, status: { type: 'active' } })
-        tell('turn/started', { threadId: thread.id, turn: { id: turn, status: 'inProgress', items: [] } })
+        if (turn) tell('turn/started', { threadId: thread.id, turn: { id: turn, status: 'inProgress', items: [] } })
         return
       case 'turn/steer': send(tui, { method: 'fake/steer', params: { text: params.input[0].text, turn: params.expectedTurnId } }); reply({}); return
       case 'turn/interrupt': send(tui, { method: 'fake/stop' }); reply({}); return
