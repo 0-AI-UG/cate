@@ -34,6 +34,8 @@ export interface PushEvent {
   title: string
   body: string
   askId?: string
+  /** What it is about, for the id a device files it under (`pushCollapseId`). */
+  subject?: string
 }
 
 export interface PushDeps {
@@ -116,7 +118,7 @@ export function createPushService(deps: PushDeps): PushService {
         body: event.body.slice(0, BODY_MAX),
         ...(event.askId ? { askId: event.askId } : {}),
       }
-      const collapseId = pushCollapseId(`${deps.machineId}.${workspace.id}`, event.panelId, now())
+      const collapseId = pushCollapseId(`${deps.machineId}.${workspace.id}`, event.subject, now())
       await Promise.all(targets.map(async (entry) => {
         const result = await sender.push({
           target: entry.target,

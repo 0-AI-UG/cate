@@ -9,5 +9,7 @@ export const cateApiSettings = defineSettings({
     cliEnabled: setting(true),
     /** Agents using and saving browser passwords (`cate browser login / signup`) is a separate opt-in. */
     cliBrowserPasswordsEnabled: setting(false),
+    /** So is agents sending the person notifications (`cate notify`). */
+    cliNotifyEnabled: setting(false),
   },
 })

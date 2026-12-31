@@ -74,7 +74,10 @@ struct RootView: View {
             guard let route else { return }
             notifier.route = nil
             var next = NavigationPath()
-            next.append(route)
+            switch route {
+            case .chat(let chat): next.append(chat)
+            case .panel(let panel): next.append(panel)
+            }
             path = next
         }
         .modifier(CorePrompts())
