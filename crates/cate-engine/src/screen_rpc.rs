@@ -28,13 +28,26 @@ const TURN_WAIT: Duration = Duration::from_secs(3);
 const TURN_POLL: Duration = Duration::from_millis(10);
 /// The least time between two frames of one viewer while nobody types.
 const FRAME_INTERVAL: Duration = Duration::from_millis(16);
+/// The same for a viewer that does not show the screen. Its client asks anew
+/// once it does, which is answered as a visible one.
+const HIDDEN_INTERVAL: Duration = Duration::from_secs(1);
 /// When a viewer got its last frame, and how much had been typed by then.
 type Sent = Option<(tokio::time::Instant, u64)>;
-/// Holds the next frame until it is due. What a person types shows at once.
-async fn pace(sent: Sent, changes: &mut watch::Receiver<crate::terminal_screen::ScreenRevision>) {
+/// Holds the next frame until it is due. What a person types shows at once
+/// where the screen is seen.
+async fn pace(
+    sent: Sent,
+    hidden: bool,
+    changes: &mut watch::Receiver<crate::terminal_screen::ScreenRevision>,
+) {
     let Some((at, inputs)) = sent else { return };
-    let due = at + FRAME_INTERVAL;
-    while changes.borrow_and_update().inputs == inputs {
+    let due = at
+        + if hidden {
+            HIDDEN_INTERVAL
+        } else {
+            FRAME_INTERVAL
+        };
+    while changes.borrow_and_update().inputs == inputs || hidden {
         tokio::select! {
             () = tokio::time::sleep_until(due) => return,
             changed = changes.changed() => if changed.is_err() { return },
@@ -554,7 +567,7 @@ impl ScreenService {
                 }
             }
         }
-        pace(sent, &mut changes).await;
+        pace(sent, request.hidden, &mut changes).await;
         let shown = (tokio::time::Instant::now(), changes.borrow().inputs);
         let capture = publisher.capture().map_err(Failure::from)?;
         let scratch = self
@@ -698,7 +711,8 @@ impl ScreenService {
                 }
             }
             // The first chunk and a change of holder go at once.
-            pace(sent.filter(|_| acked.is_some()), &mut changes).await;
+            let paced = sent.filter(|_| acked.is_some());
+            pace(paced, request.hidden, &mut changes).await;
             let (seen, inputs) = {
                 let now = changes.borrow_and_update();
                 (now.revision, now.inputs)
@@ -854,20 +868,32 @@ mod tests {
         };
         let (screen, mut changes) = watch::channel(revision(1, 0));
         let start = tokio::time::Instant::now();
-        pace(None, &mut changes).await;
+        pace(None, false, &mut changes).await;
         assert_eq!(start.elapsed(), Duration::ZERO);
 
         // Output alone does not hurry the next frame.
         screen.send_replace(revision(2, 0));
-        pace(Some((start, 0)), &mut changes).await;
+        pace(Some((start, 0)), false, &mut changes).await;
         assert!(start.elapsed() >= FRAME_INTERVAL);
 
         let sent = tokio::time::Instant::now();
         let echo = async {
             screen.send_replace(revision(3, 1));
         };
-        tokio::join!(pace(Some((sent, 0)), &mut changes), echo);
+        tokio::join!(pace(Some((sent, 0)), false, &mut changes), echo);
         assert_eq!(sent.elapsed(), Duration::ZERO);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_screen_nobody_sees_gets_a_frame_a_second_also_while_typed_at() {
+        let (_screen, mut changes) = watch::channel(crate::terminal_screen::ScreenRevision {
+            revision: 2,
+            exhausted: false,
+            inputs: 1,
+        });
+        let sent = tokio::time::Instant::now();
+        pace(Some((sent, 0)), true, &mut changes).await;
+        assert!(sent.elapsed() >= HIDDEN_INTERVAL);
     }
     #[test]
     fn retained_accounting_rejects_growth_transactionally_and_lives_until_actual_owner_drop() {

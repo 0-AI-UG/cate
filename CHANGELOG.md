@@ -431,7 +431,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Changed
 
-- Terminals in the Rust version show output as it arrives: long output no longer crawls and typing shows at once.
+- Terminals in the Rust version show output as it arrives: long output no longer crawls and typing shows at once. Terminals you do not see cost much less.
 - Images in a phone chat of the Rust version open large over the chat, to zoom into and drag away. Open on canvas there opens the file in a panel. The computer sends large PNG and JPEG files as small previews, and the whole image only when you open it.
 - Switching workspaces in the Rust desktop shows the canvas with all its panels and terminals in the first frame, and loading panels keep their own bar with a spinner only where the content goes.
 - Terminals of the Rust version fade in once they have their size, on the desktop and the phone, instead of flashing.
