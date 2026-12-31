@@ -425,7 +425,7 @@ describe('terminal agents', () => {
     // Longer than its files are looked at again.
     await new Promise((resolve) => setTimeout(resolve, 1_300))
     expect(new Set(phases)).toEqual(new Set(['running']))
-    const told = [{ kind: 'agent.needsInput', body: expect.stringContaining('has replied. 1 agent is still running.') }]
+    const told = [{ kind: 'agent.needsInput', title: expect.stringContaining('has replied'), body: '1 agent is still running.' }]
     await vi.waitFor(() => expect(notifications).toMatchObject(told), { timeout: 5_000 })
     await say({ hook_event_name: 'SubagentStop', agent_id: 'sub-1' })
     await vi.waitFor(() => expect(agentPhase(agents.panels.state('term') ?? undefined)).toBe('attention'), { timeout: 5_000 })

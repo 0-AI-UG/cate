@@ -95,7 +95,7 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('an agent chat against
         await vi.waitFor(() => expect(own()).toMatchObject({ status: 'running', now: { kind: 'tool', since: expect.any(String) } }), { timeout: 5000 })
         expect(chat.phase()).toBe('running')
         // Pi runs the agents it starts inside its turn.
-        const told = agentId === 'pi' ? [] : [{ kind: 'agent.needsInput', body: expect.stringContaining('has replied. 1 agent is still running.') }]
+        const told = agentId === 'pi' ? [] : [{ kind: 'agent.needsInput', title: expect.stringContaining('has replied'), body: '1 agent is still running.' }]
         await vi.waitFor(() => expect(chat.notifications).toMatchObject(told), { timeout: 10_000 })
         await rows({ finished: true })
         await vi.waitFor(() => expect(own()).toMatchObject({ status: 'finished', now: null }), { timeout: 10_000 })
@@ -116,7 +116,7 @@ describe.skipIf(process.env.CATE_LIVE_AGENT_CLIS !== '1')('an agent chat against
       },
       async ({ chat, shows }) => {
         await shows({ turn: null, canReceivePrompt: true, now: { kind: 'background', text: expect.stringContaining('Agent working') } })
-        await vi.waitFor(() => expect(chat.notifications).toMatchObject([{ kind: 'agent.needsInput', body: expect.stringContaining('has replied. 1 agent is still running.') }]), { timeout: 10_000 })
+        await vi.waitFor(() => expect(chat.notifications).toMatchObject([{ kind: 'agent.needsInput', title: expect.stringContaining('has replied'), body: '1 agent is still running.' }]), { timeout: 10_000 })
         expect(chat.phase()).toBe('running')
         await shows({ turn: null, now: null, canReceivePrompt: true })
         expect(chat.phase()).toBe('attention')

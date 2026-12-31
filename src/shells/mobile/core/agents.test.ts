@@ -122,7 +122,7 @@ describe('mobile agents', () => {
     cleanup = t.stopResolver
     const background = [{ id: 'b', kind: 'command' as const, title: 'Build', startedAt: new Date(0).toISOString() }]
     t.panels.emit({ kind: 'snapshot', rev: 0, snapshot: { p1: state() } })
-    t.notifications.emit({ kind: 'agent.needsInput', panelId: 'p1', title: 'Claude Code needs input', body: 'Claude Code has replied. 1 command is still running.' })
+    t.notifications.emit({ kind: 'agent.needsInput', panelId: 'p1', title: 'Claude Code has replied', body: '1 command is still running.' })
     t.panels.emit({ kind: 'change', rev: 1, change: { p1: state({ status: 'waitingForInput', canReceivePrompt: true, background }) } })
     await vi.waitFor(() => expect(t.shown).toHaveLength(1))
     expect(t.agents.agents('ws')[0]).toMatchObject({ phase: 'running', attention: null })

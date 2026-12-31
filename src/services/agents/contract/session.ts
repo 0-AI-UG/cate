@@ -154,18 +154,18 @@ export function agentAttentionNotification(options: {
     const { askId } = options.question
     return { kind: 'agent.question', panelId: options.panelId, title: `${name} has a question`, body: options.permission, ...(askId ? { askId } : {}) }
   }
-  return options.permission
-    ? { kind: 'agent.needsPermission', panelId: options.panelId, title: `${name} needs permission`, body: options.permission }
-    : { kind: 'agent.needsInput', panelId: options.panelId, title: `${name} needs input`, body: repliedBody(name, options.running ?? []) }
+  if (options.permission) return { kind: 'agent.needsPermission', panelId: options.panelId, title: `${name} needs permission`, body: options.permission }
+  return options.running?.length
+    ? { kind: 'agent.needsInput', panelId: options.panelId, title: `${name} has replied`, body: stillRunning(options.running) }
+    : { kind: 'agent.needsInput', panelId: options.panelId, title: `${name} needs input`, body: `${name} is waiting for your response.` }
 }
 
-function repliedBody(name: string, running: readonly AgentBackgroundWork[]): string {
-  if (!running.length) return `${name} is waiting for your response.`
+function stillRunning(running: readonly AgentBackgroundWork[]): string {
   const counts = (['command', 'agent'] as const).flatMap((kind) => {
     const count = running.filter((work) => work.kind === kind).length
     return count ? [`${count} ${kind}${count === 1 ? '' : 's'}`] : []
   })
-  return `${name} has replied. ${counts.join(' and ')} ${running.length === 1 ? 'is' : 'are'} still running.`
+  return `${counts.join(' and ')} ${running.length === 1 ? 'is' : 'are'} still running.`
 }
 
 /** Foreground process of a terminal, as its activity scan reports it. */

@@ -184,7 +184,7 @@ describe.each(AGENTS.map(({ id }) => id))('a chat with %s', (agentId) => {
 /** Longer than a wait must last to reach the person. */
 const waitTime = () => new Promise((resolve) => setTimeout(resolve, AGENT_WAIT_SETTLE_MS + 700))
 const NEEDS_INPUT = [{ kind: 'agent.needsInput' }]
-const replied = (running: string) => ({ kind: 'agent.needsInput', body: expect.stringContaining(`has replied. ${running}`) })
+const replied = (running: string) => ({ kind: 'agent.needsInput', title: expect.stringContaining('has replied'), body: expect.stringContaining(running) })
 
 describe.each(AGENTS.map(({ id }) => id))('when %s needs attention', (agentId) => {
   it.concurrent('does so once its turn is over and nothing runs', story(agentId, async ({ cli, harness, say, finishes }) => {
