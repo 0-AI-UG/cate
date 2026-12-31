@@ -6,6 +6,7 @@ fn the_one_switch_and_the_opt_in_each_refuse_with_their_own_message() {
     let mut policy = CliPolicy {
         enabled: false,
         passwords: true,
+        notify: true,
     };
     for opt_in in [None, passwords] {
         assert_eq!(policy.denial(opt_in), Some(CLI_DISABLED_MESSAGE));
@@ -31,7 +32,7 @@ fn a_fresh_workspace_allows_the_cli_but_not_passwords() {
     // Missing or invalid keys follow the catalog; the policy round-trips
     // through its catalog keys.
     let mut values = policy.to_settings();
-    assert_eq!(values.len(), 2);
+    assert_eq!(values.len(), 3);
     assert!(values.keys().all(|key| SettingsTable::machine().has(key)));
     assert_eq!(CliPolicy::from_settings(&values), policy);
     values.remove("cliEnabled");

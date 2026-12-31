@@ -33,6 +33,9 @@ pub struct PushMessage {
     pub panel_id: Option<String>,
     pub title: String,
     pub body: String,
+    /// On a question a typed reply answers: its id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask_id: Option<String>,
 }
 
 /// The workspace a notification came from.
@@ -60,6 +63,7 @@ impl PushMessage {
             panel_id,
             title: title.chars().take(MAX_PUSH_TITLE_CHARS).collect(),
             body: body.chars().take(MAX_PUSH_BODY_CHARS).collect(),
+            ask_id: None,
         }
     }
 }
@@ -80,6 +84,9 @@ pub enum PushBlocked {
 pub struct PushStatus {
     pub registered: bool,
     pub blocked: Option<PushBlocked>,
+    /// The last push to this device did not get through.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub failing: bool,
 }
 
 /// The calling device asks to receive pushes: where its platform push
@@ -190,12 +197,12 @@ pub fn decode_sealed_push(sealed: &str) -> Option<Vec<u8>> {
         .filter(|bytes| bytes.len() >= PUSH_NONCE_BYTES + PUSH_TAG_BYTES)
 }
 
-/// The identifier a device files the notification under. A newer event about
-/// the same panel replaces the older; a panel-less notice stays distinct by
-/// its sequence.
-pub fn push_collapse_id(runtime_id: &str, panel_id: Option<&str>, notice: u64) -> String {
-    let id = match panel_id {
-        Some(panel) => format!("{runtime_id}.{panel}"),
+/// The identifier a device files the notification under. A newer event of the
+/// same subject replaces the older; a notice without one stays distinct by its
+/// sequence.
+pub fn push_collapse_id(runtime_id: &str, subject: Option<&str>, notice: u64) -> String {
+    let id = match subject {
+        Some(subject) => format!("{runtime_id}.{subject}"),
         None => format!("{runtime_id}.notice.{notice}"),
     };
     let mut end = id.len().min(MAX_PUSH_COLLAPSE_BYTES);

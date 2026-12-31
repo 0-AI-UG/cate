@@ -10,7 +10,7 @@ mod tool_calls;
 mod tool_uses;
 
 pub use activity::{
-    AgentActivity, AgentStatus, AgentWork, Interruptible, MAX_FAILURE_CHARS,
+    AgentActivity, AgentStatus, AgentTold, AgentWork, Interruptible, MAX_FAILURE_CHARS,
     PERMISSION_DETAIL_CHARS,
 };
 pub use ask::{

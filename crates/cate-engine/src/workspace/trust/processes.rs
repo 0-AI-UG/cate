@@ -1400,12 +1400,12 @@ impl Inner {
                 let mut status = agent.status();
                 let mut completion = agent.completion();
                 let mut background = agent.works_beside();
-                let mut permission = agent.activity.permission();
+                let mut told = agent.activity.told();
                 if at_work.contains(&id.number()) {
                     status = AgentStatus::Running;
                     background = false;
                     completion = None;
-                    permission = None;
+                    told = None;
                 }
                 Some((
                     &agent.session,
@@ -1413,7 +1413,7 @@ impl Inner {
                     provider,
                     (status, background),
                     completion,
-                    permission,
+                    told,
                     agent.hooks_issue(),
                     (agent.context.pending, agent.context.sent_at),
                 ))
@@ -1425,9 +1425,20 @@ impl Inner {
             })
         };
         let permissions = || {
-            entries().filter_map(|(session, terminal, _, _, _, permission, ..)| {
-                permission.map(|detail| (session, terminal, detail))
-            })
+            entries()
+                .filter_map(|(session, terminal, _, _, _, told, ..)| {
+                    told.map(|told| AgentPermission {
+                        terminal: TerminalResource {
+                            session: session.clone(),
+                            terminal,
+                        },
+                        detail: told.detail,
+                        question: told.question,
+                        ask_id: told.ask_id,
+                        standing: told.standing,
+                    })
+                })
+                .collect::<Vec<_>>()
         };
         let hooks_issues = || {
             entries()
@@ -1468,16 +1479,7 @@ impl Inner {
                             && completion.sequence == sequence
                     })
             }) && observed_completions.next().is_none();
-            let mut observed_permissions = permissions();
-            let permissions_unchanged = current.permissions.iter().all(|permission| {
-                observed_permissions
-                    .next()
-                    .is_some_and(|(session, terminal, detail)| {
-                        &permission.terminal.session == session
-                            && permission.terminal.terminal == terminal
-                            && permission.detail == detail
-                    })
-            }) && observed_permissions.next().is_none();
+            let permissions_unchanged = current.permissions == permissions();
             let hooks_issues = hooks_issues();
             if unchanged
                 && completions_unchanged
@@ -1511,15 +1513,7 @@ impl Inner {
                     })
                     .collect();
                 current.hooks_issues = hooks_issues;
-                current.permissions = permissions()
-                    .map(|(session, terminal, detail)| AgentPermission {
-                        terminal: TerminalResource {
-                            session: session.clone(),
-                            terminal,
-                        },
-                        detail: detail.to_owned(),
-                    })
-                    .collect();
+                current.permissions = permissions();
             } else {
                 *publication = None;
             }

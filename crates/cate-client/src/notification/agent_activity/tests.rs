@@ -240,6 +240,9 @@ fn permission_alert_names_the_request_and_a_denied_turn_end_stays_silent() {
                 terminal: session.terminal.unwrap(),
             },
             detail: "printf ready".into(),
+            question: false,
+            ask_id: None,
+            standing: false,
         });
     fixture.observe(asking, 50);
     assert_eq!(
@@ -260,4 +263,76 @@ fn permission_alert_names_the_request_and_a_denied_turn_end_stays_silent() {
     fixture.observe(snapshot(&session, 4, AgentStatus::Running), 5500);
     fixture.observe(completed(&session, 5, 2), 6000);
     assert_eq!(fixture.due(8000).len(), 1);
+}
+
+#[test]
+fn a_plan_offered_at_the_prompt_asks_for_permission_once_the_turn_is_over() {
+    let session = running_session("epoch", 1, 9);
+    let mut fixture = Fixture::new(session.clone());
+    fixture.observe(snapshot(&session, 1, AgentStatus::Running), 0);
+    let mut offering = completed(&session, 2, 1);
+    offering
+        .permissions
+        .push(cate_protocol::agent_rpc::AgentPermission {
+            terminal: TerminalResource {
+                session: session.id.clone(),
+                terminal: session.terminal.unwrap(),
+            },
+            detail: "Start on this plan?".into(),
+            question: false,
+            ask_id: None,
+            standing: true,
+        });
+    assert!(offering.valid());
+    // Not while an agent it started still works.
+    let mut early = offering.clone();
+    early.turn_completions.clear();
+    fixture.observe(early, 50);
+    assert_eq!(fixture.gate.next_deadline(), None);
+    offering.cursor.revision = 3;
+    fixture.observe(offering, 100);
+    let due = fixture.due(1900);
+    assert!(matches!(
+        &due[..],
+        [(_, NotificationEvent::AgentNeedsPermission { body, .. })] if body == "Start on this plan?"
+    ));
+}
+
+#[test]
+fn a_question_is_told_as_one_also_while_the_agent_works_on() {
+    let session = running_session("epoch", 1, 9);
+    let mut fixture = Fixture::new(session.clone());
+    let asking = |revision, status, standing| {
+        let mut asking = snapshot(&session, revision, status);
+        asking
+            .permissions
+            .push(cate_protocol::agent_rpc::AgentPermission {
+                terminal: TerminalResource {
+                    session: session.id.clone(),
+                    terminal: session.terminal.unwrap(),
+                },
+                detail: "Which branch?".into(),
+                question: true,
+                ask_id: Some("q1".into()),
+                standing,
+            });
+        assert!(asking.valid());
+        asking
+    };
+    let question = (
+        "workspace",
+        NotificationEvent::AgentQuestion {
+            panel: session.id.panel.clone(),
+            title: "Codex has a question".into(),
+            body: "Which branch?".into(),
+            ask_id: Some("q1".into()),
+        },
+    );
+    fixture.observe(snapshot(&session, 1, AgentStatus::Running), 0);
+    fixture.observe(asking(2, AgentStatus::AwaitingApproval, false), 50);
+    assert_eq!(fixture.due(1850), [question.clone()]);
+
+    fixture.observe(snapshot(&session, 3, AgentStatus::Running), 2000);
+    fixture.observe(asking(4, AgentStatus::Running, true), 2050);
+    assert_eq!(fixture.due(3850), [question]);
 }

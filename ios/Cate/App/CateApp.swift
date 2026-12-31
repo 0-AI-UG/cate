@@ -70,14 +70,17 @@ struct RootView: View {
             guard let route else { return }
             notifier.route = nil
             var next = NavigationPath()
-            next.append(route)
+            switch route {
+            case .chat(let chat): next.append(chat)
+            case .panel(let panel): next.append(panel)
+            }
             path = next
         }
         .modifier(CorePrompts())
-        // The core's notification gate shows no banner while the app is in
-        // front and `notifyOnlyWhenUnfocused` is on.
         .onChange(of: scenePhase, initial: true) { _, phase in
             Task { await core.call("app.setActive", ["active": phase == .active]) }
+            // The person may come back from Settings.
+            if phase == .active { Task { await notifier.refreshPermission() } }
         }
         .onOpenURL { url in
             guard QRScanner.isPairingLink(url.absoluteString) else { return }

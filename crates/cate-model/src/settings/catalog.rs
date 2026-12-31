@@ -124,6 +124,7 @@ pub static CATALOG: &[SettingDef] = &[
     // Cate API permissions (machine).
     def!("cliEnabled", Machine, true),
     def!("cliBrowserPasswordsEnabled", Machine, false),
+    def!("cliNotifyEnabled", Machine, false),
     // Runtime (machine).
     def!("runtimeNetwork", Machine, "off", |v| one_of(
         v,

@@ -170,6 +170,7 @@ fn every_machine_setting_is_one_table_and_network_access_has_its_own_owner() {
         "browserSearchEngine",
         "cliEnabled",
         "cliBrowserPasswordsEnabled",
+        "cliNotifyEnabled",
         "defaultShellPath",
         "keepScreenOn",
         "runtimeNetwork",

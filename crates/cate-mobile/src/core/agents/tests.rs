@@ -61,6 +61,9 @@ fn contents(revision: u64, status: AgentStatus, issue: Option<AgentHooksIssue>) 
                         .then(|| AgentPermission {
                             terminal: terminal.clone(),
                             detail: "npm test".into(),
+                            question: false,
+                            ask_id: None,
+                            standing: false,
                         })
                         .into_iter()
                         .collect(),
@@ -133,17 +136,17 @@ fn an_agent_carries_changed_lines_and_why_its_status_does_not_arrive() {
 }
 
 #[test]
-fn no_banner_shows_while_the_app_is_in_front_and_what_was_asked_is_kept() {
+fn the_app_is_handed_a_notification_also_in_front_and_what_was_asked_is_kept() {
     let (mut agents, asked) = agents();
     let running = contents(1, AgentStatus::Running, None);
     let blocked = contents(2, AgentStatus::AwaitingApproval, None);
     agents.observe([(WORKSPACE, &running)].into_iter());
     agents.observe([(WORKSPACE, &blocked)].into_iter());
     let since = one(&agents, &blocked)["since"].clone();
-    // Past the gate's wait, with the app in front.
+    // Past the gate's wait. The app decides what shows while it is in front.
     agents.started -= Duration::from_secs(10);
     agents.notify();
-    assert!(asked.lock().unwrap().is_empty());
+    assert_eq!(*asked.lock().unwrap(), ["notification.show"]);
 
     // Away from the workspace, then back: the request still shows.
     agents.observe(std::iter::empty());
@@ -151,4 +154,36 @@ fn no_banner_shows_while_the_app_is_in_front_and_what_was_asked_is_kept() {
     let row = one(&agents, &blocked);
     assert_eq!(row["attention"], "npm test");
     assert_eq!(row["since"], since);
+}
+
+#[test]
+fn a_message_sent_while_connected_is_handed_to_the_app_once() {
+    use cate_protocol::notification_rpc::{NotificationCursor, NotificationSnapshot, SentMessage};
+    let (mut agents, asked) = agents();
+    let told = |revision, ids: &[&str]| {
+        let mut contents = contents(revision, AgentStatus::Running, None);
+        contents.warnings = Some(Arc::new(NotificationSnapshot {
+            cursor: NotificationCursor {
+                epoch: EpochId::new("epoch").unwrap(),
+                revision,
+            },
+            warnings: Vec::new(),
+            reset: Vec::new(),
+            messages: (ids.iter())
+                .map(|id| SentMessage {
+                    id: (*id).into(),
+                    panel: PanelId::new("p1").unwrap(),
+                    title: "Done".into(),
+                    body: "The build passed.".into(),
+                })
+                .collect(),
+        }));
+        contents
+    };
+    for contents in [told(1, &["a"]), told(2, &["a", "b"]), told(3, &["a", "b"])] {
+        agents.observe([(WORKSPACE, &contents)].into_iter());
+    }
+    agents.started -= Duration::from_secs(10);
+    agents.notify();
+    assert_eq!(*asked.lock().unwrap(), ["notification.show"]);
 }

@@ -29,9 +29,9 @@ struct Row {
     disabled: bool,
 }
 
-/// The page's switches under `policy`. `passwords` says whether a command
-/// asks for the browser password opt-in.
-fn rows(policy: &CliPolicy, passwords: bool) -> Vec<Row> {
+/// The page's switches under `policy`. `asked` are the opt-ins that commands
+/// declare.
+fn rows(policy: &CliPolicy, asked: &[ApiOptIn]) -> Vec<Row> {
     let mut rows = vec![Row {
         key: "cliEnabled",
         label: "Agents can control Cate",
@@ -39,12 +39,21 @@ fn rows(policy: &CliPolicy, passwords: bool) -> Vec<Row> {
         checked: policy.enabled,
         disabled: false,
     }];
-    if passwords {
+    if asked.contains(&ApiOptIn::BrowserPasswords) {
         rows.push(Row {
             key: "cliBrowserPasswordsEnabled",
             label: "Agents can use saved passwords",
             detail: "Agents can sign in and sign up on websites with the passwords saved in the browser. They never see a password.",
             checked: policy.passwords,
+            disabled: !policy.enabled,
+        });
+    }
+    if asked.contains(&ApiOptIn::Notify) {
+        rows.push(Row {
+            key: "cliNotifyEnabled",
+            label: "Agents can send notifications",
+            detail: "Agents can send you a message with `cate notify`. It shows like Cate's other notifications.",
+            checked: policy.notify,
             disabled: !policy.enabled,
         });
     }
@@ -58,14 +67,15 @@ pub(super) fn render(screen: &WorkspaceSettingsScreen, cx: &Context<WorkspacesVi
             .child(screen.error().unwrap_or("Loading…"))
             .into_any_element();
     };
-    let passwords = COMMANDS
+    let asked: Vec<_> = COMMANDS
         .iter()
-        .any(|command| command.opt_in == Some(ApiOptIn::BrowserPasswords));
+        .filter_map(|command| command.opt_in)
+        .collect();
     div()
         .flex()
         .flex_col()
         .children(
-            rows(&CliPolicy::from_settings(values), passwords)
+            rows(&CliPolicy::from_settings(values), &asked)
                 .into_iter()
                 .map(|row| {
                     let entity = cx.entity().downgrade();
@@ -98,9 +108,9 @@ mod tests {
     use cate_model::settings::SettingsTable;
 
     #[test]
-    fn saved_passwords_need_the_switch_above_them() {
+    fn each_opt_in_needs_the_switch_above_it() {
         let state = |policy: &CliPolicy| -> Vec<_> {
-            rows(policy, true)
+            rows(policy, &[ApiOptIn::BrowserPasswords, ApiOptIn::Notify])
                 .into_iter()
                 .map(|row| (row.label, row.checked, row.disabled))
                 .collect()
@@ -111,12 +121,13 @@ mod tests {
             [
                 ("Agents can control Cate", true, false),
                 ("Agents can use saved passwords", false, false),
+                ("Agents can send notifications", false, false),
             ]
         );
         policy.enabled = false;
         assert!(state(&policy)[1].2);
-        assert_eq!(rows(&policy, false).len(), 1, "no command uses the opt-in");
-        for row in rows(&policy, true) {
+        assert_eq!(rows(&policy, &[]).len(), 1, "no command uses an opt-in");
+        for row in rows(&policy, &[ApiOptIn::BrowserPasswords, ApiOptIn::Notify]) {
             assert!(SettingsTable::machine().has(row.key), "{}", row.key);
         }
     }

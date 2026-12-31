@@ -801,6 +801,7 @@ dependencies = [
  "cate-test-support",
  "cate-transport",
  "clap",
+ "getrandom 0.4.3",
  "gix",
  "gix-discover",
  "http-body-util",

@@ -206,6 +206,7 @@ impl Workspace {
             Some(self.browser_data.page_operations()),
             self.files.text_buffers(),
             self.skills.clone(),
+            self.document.notifications.clone(),
         )
     }
 

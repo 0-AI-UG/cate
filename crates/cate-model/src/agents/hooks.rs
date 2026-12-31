@@ -48,6 +48,8 @@ pub struct AgentHookEvent<'a> {
     /// The same for a client that lets the person answer there; none when only
     /// the terminal can.
     pub ask: Option<AgentAskContent>,
+    /// What is asked is a question, also one only the terminal can answer.
+    pub question: bool,
     /// The CLI's id of what is asked, and with a turn that goes on of what was
     /// answered; without one, an answer is to all it asks.
     pub ask_id: Option<&'a str>,
@@ -119,6 +121,7 @@ impl<'a> AgentHookEvent<'a> {
             interrupted: false,
             permission: None,
             ask: None,
+            question: false,
             ask_id: None,
             ask_call: None,
             tool: None,
@@ -146,6 +149,7 @@ impl<'a> AgentHookEvent<'a> {
         let first = words(&input["questions"][0]["question"]);
         let said = first.unwrap_or("The agent asks you a question.").to_owned();
         self.asks(Some(said), questions_ask(input, standing));
+        self.question = true;
     }
 
     fn planned(&mut self, plan: &Value, always: Option<String>) {
@@ -612,6 +616,8 @@ fn pi_event<'a>(event: &mut AgentHookEvent<'a>, payload: &'a Value) -> Option<()
                 }
                 _ => words(&payload["title"]).map(str::to_owned),
             };
+            event.question = !matches!(ask, Some(AgentAskContent::Permission { .. }))
+                && payload["prompt"]["kind"] != "confirm";
             event.asks(
                 said.or_else(|| Some("The agent asks you a question.".into())),
                 ask,

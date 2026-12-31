@@ -72,6 +72,8 @@ async fn serve_mobile_push_fixture() {
             panel_id: Some("fixture-agent".into()),
             title: "Claude Code needs input".into(),
             body: "Claude Code is waiting for your response.".into(),
+            ask_id: None,
+            subject: Some("fixture-agent".into()),
         },
         Some(&sender),
     )
@@ -84,6 +86,8 @@ async fn serve_mobile_push_fixture() {
             panel_id: None,
             title: "Build done".into(),
             body: "All green".into(),
+            ask_id: None,
+            subject: None,
         },
         Some(&sender),
     )

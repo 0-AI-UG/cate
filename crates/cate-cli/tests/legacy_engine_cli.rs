@@ -51,11 +51,19 @@ fn native_help_and_version_are_available_without_a_runtime() {
     assert!(stderr(&unknown).contains("definitely-unknown"));
 }
 
+/// The words a command is typed with; `notify` is one.
+fn shown_words(spec: &cate_protocol::external_api::ApiCommand) -> [&'static str; 2] {
+    match spec.words == cate_protocol::external_api::NOTIFY.words {
+        true => ["notify", ""],
+        false => spec.words,
+    }
+}
+
 #[test]
 fn each_declared_command_renders_its_native_synopsis_and_summary() {
     for spec in cate_protocol::external_api::COMMANDS {
-        let [group, action] = spec.words;
-        let words: Vec<_> = action.split(' ').collect();
+        let [group, action] = shown_words(spec);
+        let words: Vec<_> = action.split_whitespace().collect();
         let output = cate(&[&[group], words.as_slice(), &["--help"]].concat());
         assert!(
             output.status.success(),
@@ -63,7 +71,7 @@ fn each_declared_command_renders_its_native_synopsis_and_summary() {
             stderr(&output)
         );
         let help = stdout(&output);
-        assert!(help.contains(&format!("Usage: cate {group} {action}")));
+        assert!(help.contains(format!("Usage: cate {group} {action}").trim_end()));
         // Clap wraps a long summary.
         let unwrapped = help.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(unwrapped.contains(spec.help), "{group} {action}: {help}");
@@ -131,8 +139,8 @@ fn native_browser_exposes_snapshot_output_in_command_help() {
 #[test]
 fn native_each_visible_json_option_explains_its_output() {
     for spec in cate_protocol::external_api::COMMANDS {
-        let [group, action] = spec.words;
-        let words: Vec<_> = action.split(' ').collect();
+        let [group, action] = shown_words(spec);
+        let words: Vec<_> = action.split_whitespace().collect();
         let output = cate(&[&[group], words.as_slice(), &["--help"]].concat());
         assert!(output.status.success());
         let help = stdout(&output);

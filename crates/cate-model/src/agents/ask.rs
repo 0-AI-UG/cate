@@ -123,6 +123,13 @@ impl AgentAskContent {
         matches!(self, Self::Questions { standing: true, .. })
     }
 
+    /// Whether words typed in one field answer it: one question that takes the
+    /// person's own.
+    pub fn takes_reply(&self) -> bool {
+        matches!(self, Self::Questions { questions, .. }
+            if questions.len() == 1 && questions[0].own)
+    }
+
     pub fn valid(&self) -> bool {
         let size = |text: &Option<String>| text.as_ref().map_or(0, String::len);
         let (said, bytes) = match self {

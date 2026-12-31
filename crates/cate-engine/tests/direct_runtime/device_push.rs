@@ -82,6 +82,7 @@ async fn devices_register_for_pushes_and_revocation_removes_the_registration() {
         let unregistered = PushStatus {
             registered: false,
             blocked: Some(PushBlocked::CateConnectOff),
+            failing: false,
         };
         let registered = PushStatus {
             registered: true,

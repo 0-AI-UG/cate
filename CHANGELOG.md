@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Added
 
+- `cate notify` in the Rust version: with "Agents can send notifications" turned on in Settings (off by default), an agent can send you a message that shows like Cate's other notifications, on the computer and on a paired phone.
+- A question of an agent in the Rust version is told as a question, for Claude Code, Codex, OpenCode and Pi alike. Where one typed answer is enough, the phone can reply from the notification.
+- The phone of the Rust version says when alerts from a computer do not arrive or are turned off in iOS Settings. A sent or asked alert shows once, and the app shows notifications for agents that are not on screen while it is open.
 - Answer everything an agent asks in the phone chat of the Rust version, for Claude Code, Codex, OpenCode and Pi alike: allow or deny a command, shown whole, or always allow it, with what that covers beside it. Questions are answered with their options or in your own words, also those Codex asks while it works on. The plans of Claude Code and Codex are started or sent back with what to change.
 - Every tool call of an agent has its own row in the phone chat of the Rust version, in the order it happened, with the agents it started between them. The agent's own housekeeping is left out.
 - The Rust version is connected directly to Claude Code, Codex, OpenCode and Pi while they run in its terminals. Codex no longer asks to approve hooks, and nothing of Cate's is written into your projects any more. What earlier versions left there is taken out. Claude Code has to be 2.1.333 or later, and Cate says so when yours is older. `codex exec` and a Codex started by its full path run as without Cate, so their status is not shown.

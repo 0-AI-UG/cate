@@ -21,17 +21,55 @@ struct PushMessage: Codable {
     let panelId: String?
     let title: String
     let body: String
+    /// On a question a typed reply answers: its id.
+    let askId: String?
+}
+
+/// The event kinds this app treats apart from the rest.
+enum NotificationKind {
+    /// A message somebody sent with `cate notify`.
+    static let message = "message.sent"
 }
 
 /// How this app shows a notification event: its category's actions.
 enum NotificationCategory {
-    /// An agent waits for the person's next prompt: Reply.
+    /// An agent waits for the person's next prompt, or asks a question a
+    /// typed reply answers: Reply.
     static let input = "agent.input"
     /// Anything else: opening it shows the agent.
     static let notice = "cate.notice"
 
-    static func of(kind: String, panelId: String?) -> String {
-        kind == "agent.needsInput" && panelId != nil ? input : notice
+    static func of(kind: String, panelId: String?, askId: String?) -> String {
+        let replies = kind == "agent.needsInput" || (kind == "agent.question" && askId != nil)
+        return replies && panelId != nil ? input : notice
+    }
+}
+
+/// The banners just shown, so an event that comes both from the running app
+/// and as a push shows once, whichever is first.
+struct ShownBanners {
+    private var local: [String: Date] = [:]
+    private var pushed: [String: Date] = [:]
+    /// How long after one the other counts as the same event.
+    private static let window: TimeInterval = 120
+
+    /// Whether this one is to show; if so it is noted. `identifier` names what
+    /// the event is about, the same for both; only a warning about no panel
+    /// has two, and then the words alone tell.
+    mutating func show(identifier: String, kind: String, panelId: String?, title: String, body: String, pushed isPush: Bool, now: Date = Date()) -> Bool {
+        let named = panelId != nil || kind == NotificationKind.message
+        let key = [named ? identifier : "", title, body].joined(separator: "\u{0}")
+        let since = now.addingTimeInterval(-Self.window)
+        local = local.filter { $0.value > since }
+        pushed = pushed.filter { $0.value > since }
+        if isPush {
+            if local.removeValue(forKey: key) != nil { return false }
+            pushed[key] = now
+        } else {
+            if pushed.removeValue(forKey: key) != nil { return false }
+            local[key] = now
+        }
+        return true
     }
 }
 
