@@ -53,27 +53,27 @@ impl TrustHandle {
     }
 }
 
-/// The current directory of process `pid`.
+/// The current directory of process `pid`, asked of the system without
+/// starting a program.
 pub(crate) fn working_directory(pid: u32) -> Option<PathBuf> {
     #[cfg(target_os = "linux")]
     {
         std::fs::read_link(format!("/proc/{pid}/cwd")).ok()
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
     {
-        use std::os::unix::ffi::OsStrExt;
-        let output = std::process::Command::new("/usr/sbin/lsof")
-            .args(["-a", "-d", "cwd", "-p", &pid.to_string(), "-Fn"])
-            .stdin(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .output()
-            .ok()?;
-        output
-            .stdout
-            .split(|byte| *byte == b'\n')
-            .find_map(|line| line.strip_prefix(b"n"))
-            .map(|path| PathBuf::from(std::ffi::OsStr::from_bytes(path)))
-            .filter(|path| path.is_absolute())
+        use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+        let pid = Pid::from_u32(pid);
+        let mut system = System::new();
+        let kind = ProcessRefreshKind::new().with_cwd(UpdateKind::Always);
+        system.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), kind);
+        let path = system.process(pid)?.cwd()?.to_path_buf();
+        path.is_absolute().then_some(path)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = pid;
+        None
     }
 }
 
