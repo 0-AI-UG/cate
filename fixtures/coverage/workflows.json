@@ -26724,7 +26724,7 @@
             "column": 3
           },
           "path": "crates/cate-engine/tests/provider_contracts/installed_pi/opt_out.rs",
-          "test": "installed_pi_runs_without_the_bridge_outside_cate_with_hooks_off_and_before_project_approval"
+          "test": "installed_pi_runs_without_cates_code_outside_cate_and_turned_off"
         },
         {
           "source": {
