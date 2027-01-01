@@ -45,11 +45,7 @@ impl TrustHandle {
         &self,
         id: TrustedProcessId,
     ) -> Result<Option<MovingAgent>, TrustError> {
-        let mut state = self
-            .inner
-            .state
-            .try_lock()
-            .map_err(|_| TrustError::Capacity)?;
+        let mut state = self.glance()?;
         let Processes { entries, .. } = &mut state.processes;
         let Some(entry) = entries.get_mut(&id).filter(|entry| !entry.finished) else {
             return Ok(None);

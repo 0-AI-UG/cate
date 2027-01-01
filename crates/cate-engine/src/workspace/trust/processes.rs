@@ -485,6 +485,8 @@ const MAX_PI_PROGRESS: usize = 16;
 
 /// What one terminal prints before the others have their turn.
 const PUMP_BUDGET: usize = 64 * 1024;
+/// How long a look at the state waits for the work under way.
+const GLANCE_WAIT: std::time::Duration = std::time::Duration::from_millis(50);
 
 /// The runtime's clock as conversation timestamps are written.
 fn step_time() -> String {
@@ -2308,13 +2310,26 @@ impl TrustHandle {
         .await
         .map_err(TrustedProcessError::Trust)
     }
+    /// The state for a short look that must not wait for long: its caller may
+    /// hold a lock which the work under way needs. Output is taken many times
+    /// a second, so a look waits for that to pass before it is refused.
+    fn glance(&self) -> Result<std::sync::MutexGuard<'_, State>, TrustError> {
+        let deadline = Instant::now() + GLANCE_WAIT;
+        loop {
+            match self.inner.state.try_lock() {
+                Ok(state) => return Ok(state),
+                Err(std::sync::TryLockError::WouldBlock) if Instant::now() < deadline => {
+                    std::thread::sleep(std::time::Duration::from_micros(200));
+                }
+                Err(_) => return Err(TrustError::Capacity),
+            }
+        }
+    }
     pub(crate) fn cached_terminal_finished(
         &self,
         id: TrustedProcessId,
     ) -> Result<Option<bool>, TrustError> {
-        self.inner
-            .state
-            .try_lock()
+        self.glance()
             .map(|state| state.processes.entries.get(&id).map(|entry| entry.finished))
             .map_err(|_| TrustError::Capacity)
     }
@@ -2344,11 +2359,7 @@ impl TrustHandle {
     /// The work closing the terminal would end: a live process other than a
     /// shell at its prompt. Reads the PTY's foreground now.
     pub(crate) fn terminal_work(&self, id: TrustedProcessId) -> Result<TerminalWork, TrustError> {
-        let mut state = self
-            .inner
-            .state
-            .try_lock()
-            .map_err(|_| TrustError::Capacity)?;
+        let mut state = self.glance()?;
         let Processes {
             entries, programs, ..
         } = &mut state.processes;
@@ -2372,11 +2383,7 @@ impl TrustHandle {
         &self,
         id: TrustedProcessId,
     ) -> Result<Option<AgentProvider>, TrustError> {
-        let state = self
-            .inner
-            .state
-            .try_lock()
-            .map_err(|_| TrustError::Capacity)?;
+        let state = self.glance()?;
         Ok(state.processes.entries.get(&id).and_then(|entry| {
             let agent = entry.agent.as_ref()?;
             let provider = agent.activity.provider();
@@ -2469,9 +2476,7 @@ impl TrustHandle {
         .unwrap_or_default()
     }
     pub fn tracked_processes(&self) -> Result<usize, TrustError> {
-        self.inner
-            .state
-            .try_lock()
+        self.glance()
             .map(|state| state.processes.entries.len())
             .map_err(|_| TrustError::Capacity)
     }
@@ -2481,9 +2486,7 @@ impl TrustHandle {
         &self,
         id: TrustedProcessId,
     ) -> Result<Option<TrustedProcessStatus>, TrustError> {
-        self.inner
-            .state
-            .try_lock()
+        self.glance()
             .map(|state| state.processes.entries.get(&id).map(|entry| entry.status))
             .map_err(|_| TrustError::Capacity)
     }
