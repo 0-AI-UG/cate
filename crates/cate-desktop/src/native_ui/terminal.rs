@@ -14,11 +14,17 @@ use cate_protocol::terminal_screen::{
     modes::SHOW_CURSOR,
 };
 use gpui_kit::{
-    App, Bounds, ContentMask, FocusHandle, Font, FontStyle, FontWeight, Hsla, IntoElement, Pixels,
-    Point, StrikethroughStyle, Styled, TextAlign, TextRun, UnderlineStyle, Window, canvas, fill,
-    font, point, px, rgb, size,
+    App, Bounds, ContentMask, FocusHandle, Font, FontStyle, FontWeight, Global, Hsla, IntoElement,
+    LineLayout, Pixels, Point, StrikethroughStyle, Styled, TextRun, UnderlineStyle, Window, canvas,
+    fill, font, point, px, rgb, size, underline_y_offset,
 };
-use std::{cell::Cell as LocalCell, ops::Range, rc::Rc, sync::Arc};
+use std::{
+    cell::{Cell as LocalCell, RefCell},
+    collections::HashMap,
+    ops::Range,
+    rc::Rc,
+    sync::Arc,
+};
 
 const FOREGROUND: u16 = 256;
 const BACKGROUND: usize = 257;
@@ -289,6 +295,7 @@ fn paint(
         cols,
     );
 
+    let shapes = Rc::clone(&cx.default_global::<CellShapes>().0);
     let palette = &frame.metadata.palette;
     let background = palette[BACKGROUND];
     let caret = frame.metadata.caret;
@@ -352,70 +359,174 @@ fn paint(
             } else {
                 None
             };
-            for column in columns.start.saturating_sub(1)..columns.end {
-                let cell = &cells[column];
-                let span = cell_span(cells, column);
-                if column + span <= columns.start || !has_glyph(cell) {
-                    continue;
-                }
-                let (foreground, cell_background) = cell_colors(cell, palette);
-                let foreground = color(
-                    if caret_shape == Shape::Block && caret_column == Some(column) {
-                        cell_background
+            // The glyphs of a row share one layer; each is still clipped to
+            // its own cell.
+            let row_bounds = Bounds::new(at(0), size(advance * cols as f32, px(row_height)));
+            window.paint_layer(row_bounds, |window| {
+                // Neighbours mostly share their colors, and contrast is costly.
+                let mut contrasted: Option<(([u8; 3], [u8; 3]), Hsla)> = None;
+                for column in columns.start.saturating_sub(1)..columns.end {
+                    let cell = &cells[column];
+                    let span = cell_span(cells, column);
+                    if column + span <= columns.start || !has_glyph(cell) {
+                        continue;
+                    }
+                    let colors = cell_colors(cell, palette);
+                    let foreground = if caret_shape == Shape::Block && caret_column == Some(column)
+                    {
+                        color(colors.1)
                     } else if matched
                         .as_ref()
                         .is_some_and(|range| range.contains(&column))
                     {
-                        [24, 17, 0]
+                        color([24, 17, 0])
+                    } else if let Some((_, known)) = contrasted.filter(|(pair, _)| *pair == colors)
+                    {
+                        known
                     } else {
-                        terminal_settings::contrasted(foreground, cell_background, contrast)
-                    },
-                );
-                let mut font = font.clone();
-                if cell.flags & BOLD != 0 {
-                    font.weight = FontWeight::BOLD;
-                }
-                if cell.flags & ITALIC != 0 {
-                    font.style = FontStyle::Italic;
-                }
-                let hovered =
-                    link_hover.is_some_and(|cells| cells.contains(&(row * cols + column)));
-                let underline = (hovered || cell.flags & (UNDERLINE | UNDERCURL) != 0).then(|| {
-                    UnderlineStyle {
+                        let value =
+                            color(terminal_settings::contrasted(colors.0, colors.1, contrast));
+                        contrasted = Some((colors, value));
+                        value
+                    };
+                    let hovered =
+                        link_hover.is_some_and(|cells| cells.contains(&(row * cols + column)));
+                    let underline =
+                        (hovered || cell.flags & (UNDERLINE | UNDERCURL) != 0).then(|| {
+                            UnderlineStyle {
+                                thickness: px(1.0),
+                                color: Some(
+                                    cell.underline
+                                        .filter(|_| !hovered)
+                                        .map_or(foreground, |value| color(resolve(value, palette))),
+                                ),
+                                wavy: !hovered && cell.flags & UNDERCURL != 0,
+                            }
+                        });
+                    let strikethrough = (cell.flags & STRIKEOUT != 0).then(|| StrikethroughStyle {
                         thickness: px(1.0),
-                        color: cell
-                            .underline
-                            .filter(|_| !hovered)
-                            .map(|value| color(resolve(value, palette))),
-                        wavy: !hovered && cell.flags & UNDERCURL != 0,
-                    }
-                });
-                let strikethrough = (cell.flags & STRIKEOUT != 0).then(|| StrikethroughStyle {
-                    thickness: px(1.0),
-                    color: None,
-                });
-                let line = window.text_system().shape_line(
-                    cell.text.clone().into(),
-                    px(font_size),
-                    &[TextRun {
-                        len: cell.text.len(),
-                        font,
-                        color: foreground,
-                        background_color: None,
-                        underline,
-                        strikethrough,
-                    }],
-                    None,
-                );
-                let origin = at(column);
-                let bounds = Bounds::new(origin, size(advance * span as f32, px(row_height)));
-                window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                    let _ = line.paint(origin, px(row_height), TextAlign::Left, None, window, cx);
-                });
-            }
+                        color: Some(foreground),
+                    });
+                    let style = usize::from(cell.flags & BOLD != 0)
+                        | usize::from(cell.flags & ITALIC != 0) << 1;
+                    let line = shapes.borrow_mut().get(&cell.text, font_size, style, || {
+                        let mut font = font.clone();
+                        if style & 1 != 0 {
+                            font.weight = FontWeight::BOLD;
+                        }
+                        if style & 2 != 0 {
+                            font.style = FontStyle::Italic;
+                        }
+                        window.text_system().layout_line(
+                            &cell.text,
+                            px(font_size),
+                            &[TextRun {
+                                len: cell.text.len(),
+                                font,
+                                ..Default::default()
+                            }],
+                            None,
+                        )
+                    });
+                    let origin = at(column);
+                    let bounds = Bounds::new(origin, size(advance * span as f32, px(row_height)));
+                    window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                        paint_cell(
+                            &line,
+                            origin,
+                            px(row_height),
+                            foreground,
+                            underline,
+                            strikethrough,
+                            window,
+                        );
+                    });
+                }
+            });
         }
     });
 }
+
+/// What one cell's glyphs and lines look like, placed as a shaped line of
+/// its own paints them.
+fn paint_cell(
+    line: &LineLayout,
+    origin: Point<Pixels>,
+    row_height: Pixels,
+    color: Hsla,
+    underline: Option<UnderlineStyle>,
+    strikethrough: Option<StrikethroughStyle>,
+    window: &mut Window,
+) {
+    let baseline = (row_height - line.ascent - line.descent) / 2. + line.ascent;
+    let mut first = None;
+    for run in &line.runs {
+        for glyph in &run.glyphs {
+            let x = origin.x + glyph.position.x;
+            first.get_or_insert(x);
+            let at = point(x, origin.y + baseline + glyph.position.y);
+            let _ = if glyph.is_emoji {
+                window.paint_emoji(at, run.font_id, glyph.id, line.font_size)
+            } else {
+                window.paint_glyph(at, run.font_id, glyph.id, line.font_size, color)
+            };
+        }
+    }
+    let Some(x) = first else {
+        return;
+    };
+    if let Some(style) = underline {
+        let y = origin.y + underline_y_offset(row_height, line.ascent, line.descent);
+        window.paint_underline(point(x, y), line.width, &style);
+    }
+    if let Some(style) = strikethrough {
+        let y = origin.y + (line.ascent * 0.5 + baseline) * 0.5;
+        window.paint_strikethrough(point(x, y), line.width, &style);
+    }
+}
+
+/// The most shaped cells kept before starting over.
+const MAX_SHAPES: usize = 8192;
+
+/// Each text a cell has shown, shaped once for its size, weight and slant.
+/// Terminals repeat few of them, so a new frame shapes next to nothing.
+struct Shapes<T> {
+    sizes: HashMap<u32, [HashMap<String, T>; 4]>,
+    count: usize,
+}
+
+impl<T> Default for Shapes<T> {
+    fn default() -> Self {
+        Self {
+            sizes: HashMap::new(),
+            count: 0,
+        }
+    }
+}
+
+impl<T: Clone> Shapes<T> {
+    fn get(&mut self, text: &str, font_size: f32, style: usize, shape: impl FnOnce() -> T) -> T {
+        if let Some(shaped) = self
+            .sizes
+            .get(&font_size.to_bits())
+            .and_then(|styles| styles[style].get(text))
+        {
+            return shaped.clone();
+        }
+        if self.count >= MAX_SHAPES {
+            *self = Self::default();
+        }
+        self.count += 1;
+        let shaped = shape();
+        self.sizes.entry(font_size.to_bits()).or_default()[style]
+            .insert(text.into(), shaped.clone());
+        shaped
+    }
+}
+
+#[derive(Default)]
+struct CellShapes(Rc<RefCell<Shapes<Arc<LineLayout>>>>);
+impl Global for CellShapes {}
 
 fn match_columns(selection: &TerminalSelection, row: usize, frame: &Frame) -> Option<Range<usize>> {
     let line = row as i32 - i32::from(frame.cursor.viewport);
@@ -658,6 +769,32 @@ mod tests {
         assert_eq!(intersecting_cells(6.0, 11.0, 5.0, 4), 1..3);
         assert_eq!(intersecting_cells(15.0, 50.0, 5.0, 4), 3..4);
         assert_eq!(intersecting_cells(25.0, 50.0, 5.0, 4), 4..4);
+    }
+
+    #[test]
+    fn a_cell_text_is_shaped_once_for_its_size_weight_and_slant() {
+        let mut shapes = Shapes::default();
+        let shaped = LocalCell::new(0);
+        let mut show = |text: &str, size: f32, style: usize| {
+            shapes.get(text, size, style, || {
+                shaped.set(shaped.get() + 1);
+                format!("{text} {size} {style}")
+            })
+        };
+        for _frame in 0..3 {
+            for _cell in 0..200 {
+                assert_eq!(show("a", 12.0, 0), "a 12 0");
+            }
+        }
+        assert_eq!(shaped.get(), 1);
+        assert_eq!(show("a", 12.0, 1), "a 12 1");
+        assert_eq!(show("a", 9.0, 0), "a 9 0");
+        assert_eq!(show("e\u{301}", 12.0, 0), "e\u{301} 12 0");
+        assert_eq!(shaped.get(), 4);
+        for index in 0..MAX_SHAPES {
+            show(&index.to_string(), 12.0, 0);
+        }
+        assert!(shapes.count <= MAX_SHAPES);
     }
 
     #[test]
