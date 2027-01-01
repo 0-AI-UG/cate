@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+## [2.2.1] - 2027-01-01
+
+Connection compatibility version is still 6; Cate Mobile 0.1.8 or later matches it.
+
+### Changed
+
+- **Titles of busy agents** shimmer about every 2.5 seconds instead of every 8, drawn in steps so it costs about as much CPU as before.
+
+## [iOS 0.1.12 (40)] - 2027-01-01
+
+### Fixed
+
+- **Opening a chat from a notification** no longer leaves it without its top bar, back button and swipe back, and no longer crashes the app when it was closed. Should the bar ever go missing all the same, it comes back by itself.
+
 ## [2.2.0] - 2027-01-01
 
 Cate 2.2 redesigns the app, adds areas, notes and skills to the canvas, runs one Cate per computer for all its workspaces, and talks to agents directly. Connection compatibility version is 6; Cate Mobile 0.1.8 or later matches it. Compared with 2.2.0-beta.15, nothing changed in the desktop app.
