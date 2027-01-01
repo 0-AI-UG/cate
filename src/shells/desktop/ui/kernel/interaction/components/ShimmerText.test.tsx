@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createRoot, type Root } from 'react-dom/client'
 import { act, type ReactNode } from 'react'
-import { ShimmerText, SWEEP_PERIOD_MS } from './ShimmerText'
+import { ShimmerText, SWEEP_PERIOD_MS, SWEEP_STEP_MS } from './ShimmerText'
 
 ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -48,24 +48,26 @@ describe('ShimmerText', () => {
     expect(band.querySelector('.cate-shimmer-copy')?.textContent).toBe('claude')
   })
 
-  it('sweeps once per period on a shared root class, skips sweeps while unfocused, and stops when idle', () => {
+  it('sweeps every title in a few steps per period, skips sweeps while unfocused, and stops when idle', () => {
     vi.useFakeTimers()
     const focused = vi.spyOn(document, 'hasFocus').mockReturnValue(true)
-    const root = document.documentElement
-    const phase = () => ['cate-sweep-a', 'cate-sweep-b'].filter((c) => root.classList.contains(c))
+    const advance = (ms: number) => act(() => { vi.advanceTimersByTime(ms) })
     try {
-      render(<div><ShimmerText active>one</ShimmerText><ShimmerText active>two</ShimmerText></div>)
-      const first = phase()
-      expect(first).toHaveLength(1)
-      act(() => { vi.advanceTimersByTime(SWEEP_PERIOD_MS) })
-      const second = phase()
-      expect(second).toHaveLength(1)
-      expect(second).not.toEqual(first)
+      const host = render(<div><ShimmerText active>one</ShimmerText><ShimmerText active>two</ShimmerText></div>)
+      const positions = () => Array.from(host.querySelectorAll<HTMLElement>('.cate-shimmer-band'), (b) => Number(b.style.getPropertyValue('--sweep')))
+      advance(SWEEP_STEP_MS * 8)
+      expect(positions()).toEqual([0.5, 0.5])
+      // At rest after the sweep: only the period clock still runs.
+      advance(SWEEP_STEP_MS * 8)
+      expect(positions()).toEqual([1, 1])
+      expect(vi.getTimerCount()).toBe(1)
+      advance(SWEEP_PERIOD_MS - SWEEP_STEP_MS * 16 + SWEEP_STEP_MS * 8)
+      expect(positions()).toEqual([0.5, 0.5])
       focused.mockReturnValue(false)
-      act(() => { vi.advanceTimersByTime(SWEEP_PERIOD_MS) })
-      expect(phase()).toEqual(second)
+      advance(SWEEP_PERIOD_MS)
+      expect(positions()).toEqual([1, 1])
       act(() => root_unmount())
-      expect(phase()).toEqual([])
+      expect(vi.getTimerCount()).toBe(0)
     } finally {
       focused.mockRestore()
       vi.useRealTimers()
