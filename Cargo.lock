@@ -763,6 +763,7 @@ dependencies = [
  "gpui-pre-apple",
  "image",
  "jiff",
+ "notify",
  "objc2",
  "objc2-app-kit",
  "objc2-core-foundation",

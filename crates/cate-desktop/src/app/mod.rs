@@ -13,7 +13,9 @@ pub use browser_preferences::BrowserPreferences;
 mod terminal_preferences;
 pub use terminal_preferences::{LinkOpenTarget, TerminalPreferences};
 mod notification_preferences;
+mod preference_changes;
 pub use notification_preferences::NotificationPreferenceChange;
+pub use preference_changes::PreferenceChanges;
 mod device;
 #[cfg(target_os = "macos")]
 pub use device::DesktopBonjourConfig;
