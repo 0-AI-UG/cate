@@ -253,9 +253,12 @@ export function WorkspaceRow({
               onClick={(e) => { e.stopPropagation(); void revealPanel(workspaceId, record.id) }}
               className={`flex h-5 w-5 items-center justify-center rounded-md transition-colors hover:bg-hover hover:text-primary focus:outline-none focus-visible:ring-1 focus-visible:ring-strong ${
                 titles.decorations[record.id]?.logo ? '' : 'opacity-80 hover:opacity-100'
-              } ${titles.decorations[record.id]?.busy ? 'cate-sweep-pulse' : ''}`}
+              }`}
             >
-              <PanelIcon type={record.type} size={11} logo={titles.decorations[record.id]?.logo} logoAlt={titles.decorations[record.id]?.logoAlt} />
+              {/* Its own element: the pulse multiplies with the button's opacity. */}
+              <span className={`inline-flex ${titles.decorations[record.id]?.busy ? 'cate-sweep-pulse' : ''}`}>
+                <PanelIcon type={record.type} size={11} logo={titles.decorations[record.id]?.logo} logoAlt={titles.decorations[record.id]?.logoAlt} />
+              </span>
             </button>
             </Tooltip>
           ))}
