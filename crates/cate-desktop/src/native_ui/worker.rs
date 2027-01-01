@@ -1258,6 +1258,8 @@ struct DriveState<'a> {
 
 /// Publishes outside edits of the device settings the worker shows, once per
 /// change. A failed read keeps the shown value; startup reports read errors.
+/// Sleeps until a file is written; looks again every second only while one
+/// cannot be read or the files cannot be watched.
 async fn observe_device_settings(
     workspaces: &DesktopWorkspaces,
     updates: watch::Sender<Snapshot>,
@@ -1266,7 +1268,8 @@ async fn observe_device_settings(
         updates: &watch::Sender<Snapshot>,
         read: io::Result<T>,
         field: impl FnOnce(&mut Snapshot) -> &mut T,
-    ) {
+    ) -> bool {
+        let readable = read.is_ok();
         if let Ok(value) = read {
             updates.send_if_modified(|snapshot| {
                 let shown = field(snapshot);
@@ -1277,39 +1280,46 @@ async fn observe_device_settings(
                 changed
             });
         }
+        readable
     }
+    // Watching starts before the first look, so no edit falls between.
+    let mut changes = workspaces.preference_changes().ok();
     loop {
-        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-        publish(&updates, workspaces.canvas_snapping().await, |s| {
+        let mut readable = true;
+        readable &= publish(&updates, workspaces.canvas_snapping().await, |s| {
             &mut s.canvas_snapping
         });
-        publish(&updates, workspaces.canvas_grid_style().await, |s| {
+        readable &= publish(&updates, workspaces.canvas_grid_style().await, |s| {
             &mut s.canvas_grid_style
         });
-        publish(&updates, workspaces.canvas_opacity().await, |s| {
+        readable &= publish(&updates, workspaces.canvas_opacity().await, |s| {
             &mut s.canvas_opacity
         });
-        publish(&updates, workspaces.canvas_wallpaper().await, |s| {
+        readable &= publish(&updates, workspaces.canvas_wallpaper().await, |s| {
             &mut s.canvas_wallpaper
         });
-        publish(&updates, workspaces.warn_before_quit().await, |s| {
+        readable &= publish(&updates, workspaces.warn_before_quit().await, |s| {
             &mut s.warn_before_quit
         });
-        publish(
+        readable &= publish(
             &updates,
             workspaces.notification_settings().await.map(Some),
             |s| &mut s.notification_settings,
         );
-        publish(
+        readable &= publish(
             &updates,
             workspaces.appearance_preferences().await.map(Some),
             |s| &mut s.appearance,
         );
-        publish(
+        readable &= publish(
             &updates,
             workspaces.shortcut_preferences().await.map(Some),
             |s| &mut s.shortcuts,
         );
+        match &mut changes {
+            Some(changes) if readable => changes.changed().await,
+            _ => tokio::time::sleep(std::time::Duration::from_secs(1)).await,
+        }
     }
 }
 

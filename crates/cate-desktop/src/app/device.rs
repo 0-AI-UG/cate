@@ -537,6 +537,11 @@ impl BrowserProfileScope<'_> {
 }
 
 impl DesktopWorkspaces {
+    /// Says when one of this device's settings files may have changed.
+    pub fn preference_changes(&self) -> io::Result<super::PreferenceChanges> {
+        super::PreferenceChanges::watch(&self.data.device).map_err(io::Error::other)
+    }
+
     pub async fn notification_settings(&self) -> io::Result<cate_client::NotificationSettings> {
         let directory = self.data.device.clone();
         tokio::task::spawn_blocking(move || super::notification_preferences::load(&directory))
