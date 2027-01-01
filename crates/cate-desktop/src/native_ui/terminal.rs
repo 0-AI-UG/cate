@@ -384,7 +384,7 @@ fn paint(
             let row_bounds = Bounds::new(at(0), size(advance * cols as f32, px(row_height)));
             window.paint_layer(row_bounds, |window| {
                 // Neighbours mostly share their colors, and contrast is costly.
-                let mut contrasted: Option<(([u8; 3], [u8; 3]), Hsla)> = None;
+                let mut contrasted: Option<(CellColors, Hsla)> = None;
                 for column in columns.start.saturating_sub(1)..columns.end {
                     let cell = &cells[column];
                     let span = cell_span(cells, column);
@@ -504,6 +504,9 @@ fn paint_cell(
         window.paint_strikethrough(point(x, y), line.width, &style);
     }
 }
+
+/// A cell's text and background color.
+type CellColors = ([u8; 3], [u8; 3]);
 
 /// The most shaped cells kept before starting over.
 const MAX_SHAPES: usize = 8192;

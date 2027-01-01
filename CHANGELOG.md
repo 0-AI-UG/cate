@@ -598,6 +598,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 - Cursor, Grok and Kiro are no longer detected as agents. They still run as ordinary programs in a terminal, without status, threads, chat, context or prompts from Cate. A terminal with a saved session of one of them comes back as a plain shell. Edits they recorded stay in Review under the agent's id.
 
+## [0.0.1-beta.3] - 2027-01-01
+
+Much faster terminals, a redesigned desktop, and agents that are connected to Cate directly.
+
+- **Faster**: what you type shows at once, long output no longer crawls, and a busy terminal no longer redraws the others. Terminals you do not see and an idle app cost far less.
+- **New look**: the desktop was redesigned, with new sizes for terminal and review panels.
+- **Agents**: Claude Code, Codex, OpenCode and Pi are connected to Cate while they run, without hooks. Codex no longer asks to approve any, and nothing of Cate's is written into your projects any more. Claude Code has to be 2.1.333 or later.
+- **Status and notifications**: working, waiting and done are right also after interrupts, with subagents and with commands in the background. A question is told as a question. With `cate notify` an agent can send you a message, if you allow it in Settings.
+- **Prompts**: one sent while Codex opens its session waits for it instead of getting lost.
+
 ## [0.0.1-beta.2] - 2026-12-29
 
 A small beta that shows the new updates at work. Nothing else in the app changes.

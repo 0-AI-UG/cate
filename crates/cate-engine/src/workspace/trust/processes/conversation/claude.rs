@@ -35,9 +35,11 @@ struct Searched {
     newest: (u64, [u8; 32]),
     title: Option<String>,
 }
+/// A transcript's file and the session in it.
+type SearchKey = ((u64, u64), String);
 /// By transcript and session: a long turn has a title read many times, and
 /// only what was appended since can change it.
-static SEARCHED: Mutex<BTreeMap<((u64, u64), String), Searched>> = Mutex::new(BTreeMap::new());
+static SEARCHED: Mutex<BTreeMap<SearchKey, Searched>> = Mutex::new(BTreeMap::new());
 const MAX_SEARCHED: usize = 256;
 
 pub(super) fn title(
