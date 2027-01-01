@@ -480,6 +480,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Fixed
 
+- The phone app of the Rust version keeps its back button and the swipe back on every screen, shows a new agent's first prompt once, and has the pictures of a chat at once after a restart.
 - An agent in the Rust version shows as working while a background command or an agent it started still runs, and you are told once when all of it ended. It works the same for Claude Code, Codex, OpenCode and Pi, and it takes prompts meanwhile.
 - A question from a subagent after its agent's turn ended sends a notification in the Rust version.
 - An agent in the Rust version that asks several questions, or for several commands at once, keeps showing that it asks until the last one is answered.

@@ -217,13 +217,14 @@ final class CoreHost {
         try? await call("machines.forgetWarning", ["machine": computer], as: WorkspaceWarning.self)
     }
     /// Removes the computer and all its workspaces from this phone, with what
-    /// their web pages stored here.
+    /// their web pages and chats stored here.
     func forget(computer: String) async {
         struct Forgotten: Decodable { let workspaceIds: [String] }
         guard let forgotten = try? await call("machines.forget", ["machine": computer], as: Forgotten.self) else { return }
         for id in forgotten.workspaceIds {
             await webDataStore(id).removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
             dataStores[id] = nil
+            ChatFileStore.shared.remove(workspaceId: id)
         }
     }
     func retry(computer: String) async { await call("machines.retry", ["machine": computer]) }

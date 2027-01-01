@@ -54,8 +54,12 @@ struct Held {
 /// arrive at their own pace.
 #[derive(Default)]
 pub(super) struct Timeline {
-    /// A new agent's first prompt, on its way with the agent.
+    /// A new agent's first prompt, on its way with the agent. It shows as being
+    /// sent also while the runtime still queues it; not taken or taken back,
+    /// it is no message any more.
     first: Option<String>,
+    /// The runtime's id for `first`, once it has it.
+    first_id: Option<u64>,
     /// The prompts being sent or taken that the conversation does not show
     /// yet, oldest first: a quick turn may be over before its CLI's store has
     /// the prompt.
@@ -405,6 +409,24 @@ impl Timeline {
         if conversation.earlier || messages.iter().any(user) {
             self.first = None;
         }
+        if let Some(first) = &self.first {
+            let listed = || {
+                prompts
+                    .iter()
+                    .find(|prompt| prompt.text.trim() == first.trim())
+            };
+            self.first_id = self.first_id.or_else(|| listed().map(|prompt| prompt.id));
+            let own = prompts
+                .iter()
+                .find(|prompt| Some(prompt.id) == self.first_id);
+            // Once it was sent, `held` has it until the conversation does,
+            // which takes the conversation to be read.
+            if own.map_or(self.first_id.is_some() && conversation.read, |own| {
+                own.state == PromptState::Failed
+            }) {
+                self.first = None;
+            }
+        }
         let sending = prompts.iter().find(|prompt| {
             matches!(
                 prompt.state,
@@ -513,7 +535,9 @@ impl Timeline {
         let turn = (!outgoing.is_empty() || sending.is_some() || running).then_some(state);
         let listed =
             |wanted: PromptState| prompts.iter().filter(move |prompt| prompt.state == wanted);
+        let first_id = self.first_id.filter(|_| self.first.is_some());
         let queued: Vec<Value> = listed(PromptState::Queued)
+            .filter(|prompt| Some(prompt.id) != first_id)
             .map(|prompt| {
                 json!({ "id": prompt.id.to_string(), "text": prompt.text, "now": prompt.now })
             })
@@ -577,6 +601,62 @@ mod tests {
         let chat = timeline.update(&conversation, 0);
         assert_eq!(chat.head["failed"][0]["text"], "go");
         assert_eq!(shown(chat), 0);
+    }
+
+    #[test]
+    fn a_new_agents_first_prompt_shows_once_from_waiting_for_the_agent_to_its_turn() {
+        use AgentStatus::{Exited, Idle, Running};
+        let prompt = |id, state| QueuedPrompt {
+            id,
+            text: "go".into(),
+            state,
+            files: 0,
+            paths: Vec::new(),
+            now: false,
+        };
+        let chat = |status, prompts: Vec<QueuedPrompt>| Conversation {
+            status: Some(status),
+            read: true,
+            prompts,
+            ..Conversation::default()
+        };
+        let waiting = json!([{ "kind": "prompt", "id": "m0", "text": "go", "sent": false }]);
+        let mut timeline = Timeline::new(Some("go".into()));
+        let mut shows = |conversation: &Conversation, queued: &[&str]| {
+            let shown = timeline.update(conversation, 0);
+            assert_eq!(json!(shown.items), waiting);
+            let ids = shown.head["queued"].as_array().unwrap().iter();
+            assert_eq!(ids.map(|row| &row["id"]).collect::<Vec<_>>(), queued);
+        };
+        // The runtime holds it until the CLI is up; a second one waits behind.
+        shows(&chat(Exited, vec![]), &[]);
+        shows(&chat(Exited, vec![prompt(1, PromptState::Queued)]), &[]);
+        let both = vec![
+            prompt(1, PromptState::Queued),
+            prompt(2, PromptState::Queued),
+        ];
+        shows(&chat(Exited, both), &["2"]);
+        shows(&chat(Idle, vec![prompt(1, PromptState::Sending)]), &[]);
+        // Refused untyped, it waits again.
+        shows(&chat(Idle, vec![prompt(1, PromptState::Queued)]), &[]);
+        shows(&chat(Idle, vec![prompt(1, PromptState::Sending)]), &[]);
+        shows(&chat(Running, vec![]), &[]);
+
+        // Not taken it shows only as failed, and taken back not at all.
+        let gone = chat(Idle, vec![]);
+        let failed = chat(Idle, vec![prompt(1, PromptState::Failed)]);
+        for (before, after, failures) in [
+            (PromptState::Sending, failed, 1),
+            (PromptState::Queued, gone, 0),
+        ] {
+            let mut timeline = Timeline::new(Some("go".into()));
+            timeline.update(&chat(Idle, vec![prompt(1, before)]), 0);
+            let shown = timeline.update(&after, 0);
+            assert_eq!(json!(shown.items), json!([]));
+            assert_eq!(shown.head["turn"], Value::Null);
+            assert_eq!(shown.head["queued"], json!([]));
+            assert_eq!(shown.head["failed"].as_array().unwrap().len(), failures);
+        }
     }
 
     #[test]

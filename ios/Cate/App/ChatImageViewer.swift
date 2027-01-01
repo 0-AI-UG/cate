@@ -1,6 +1,6 @@
 // A chat's image, large over the chat: pinch or double tap to zoom, drag down
-// or close to get back to where the chat was. It is read again in full, with
-// the row's preview shown meanwhile. "Open on canvas" opens its file in a
+// or close to get back to where the chat was. It is shown in full, with the
+// row's preview until that is there. "Open on canvas" opens its file in a
 // panel, as a tap on any other file of a chat does.
 
 import SwiftUI
@@ -63,10 +63,7 @@ struct ChatImageViewer: View {
         .environment(\.colorScheme, .dark)
         .chatFileRefusal($refusal)
         .task {
-            let full = await ChatFileCache.fullImage(shown.id, shown.source, core)
-            if Task.isCancelled { return }
-            image = full
-            failed = full == nil
+            failed = await !ChatFileCache.showFull(shown.id, shown.source, core) { image = $0 }
         }
     }
 
