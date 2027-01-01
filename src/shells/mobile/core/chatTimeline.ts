@@ -20,7 +20,8 @@
 //   started still works, or how the last one ended. A prompt on its way hides
 //   the last one's ending.
 // A new agent's first prompt (passed at launch) shows as being sent until
-// the conversation has a prompt of the person's.
+// the conversation has a prompt of the person's, also while the runtime still
+// queues it; not taken or taken back, it is no message any more.
 
 import { ATTACHMENTS_ONLY_PROMPT, agentStepGroups, stepShown, type AgentAsk, type AgentConversation, type AgentConversationMessage, type AgentPrompt, type AgentStep, type AgentSubagent } from '@services/agents/contract'
 import { PROMPT_NOT_TAKEN } from '@services/agents/contract'
@@ -94,6 +95,8 @@ function subagentsByPlace(messages: readonly AgentConversationMessage[], offset:
 
 /** `first`: a new agent's first prompt, on its way with the agent. */
 export function createChatTimeline(first: string | null = null): ChatTimeline {
+  /** The runtime's id for `first`, once it has it. */
+  let firstId: string | null = null
   /** The prompts being sent or taken that the conversation does not show yet,
    *  oldest first: a quick turn may be over before the store has its prompt. */
   let held: Array<{ id: string; text: string }> = []
@@ -122,6 +125,13 @@ export function createChatTimeline(first: string | null = null): ChatTimeline {
       const running = status === 'running'
 
       if (first !== null && (offset > 0 || messages.some((message) => message.role === 'user'))) first = null
+      if (first !== null) {
+        const text = first.trim()
+        firstId ??= prompts.find((prompt) => promptText(prompt).trim() === text)?.id ?? null
+        const own = prompts.find(({ id }) => id === firstId)
+        // Once it was sent, `held` has it until the conversation does.
+        if (firstId !== null && (!own || own.state === 'failed')) first = null
+      }
       // Shown in the conversation: in its own words with those before it, which
       // were never recorded; in other words, all of them. Or dropped from it.
       if (count < seen || offset > seen) held = []
@@ -192,7 +202,7 @@ export function createChatTimeline(first: string | null = null): ChatTimeline {
         loaded: conversation !== null,
         status,
         canReceivePrompt: conversation?.canReceivePrompt ?? false,
-        queued: prompts.filter((prompt) => prompt.state === 'queued').map((prompt) => ({ id: prompt.id, text: promptText(prompt), ...(prompt.now ? { now: true as const } : {}) })),
+        queued: prompts.filter((prompt) => prompt.state === 'queued' && (first === null || prompt.id !== firstId)).map((prompt) => ({ id: prompt.id, text: promptText(prompt), ...(prompt.now ? { now: true as const } : {}) })),
         failed: prompts.filter((prompt) => prompt.state === 'failed')
           .map((prompt) => ({ id: prompt.id, text: promptText(prompt), message: PROMPT_NOT_TAKEN })),
         turn: open ? { state } : null,
