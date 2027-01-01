@@ -80,6 +80,30 @@ describe('chat timeline', () => {
     expect(timeline.update(chat('running', [user('[Image #1] go', 1)])).items).toEqual([{ kind: 'prompt', id: 'm0', text: '[Image #1] go', sent: true }])
   })
 
+  it('shows a new agent\'s first prompt once, from waiting for the agent to its turn', () => {
+    const timeline = createChatTimeline('go')
+    const waiting = { items: [{ kind: 'prompt', id: 'm0', text: 'go', sent: false }], queued: [], failed: [] }
+    // The runtime holds it until the CLI is up; a second one waits behind it.
+    expect(timeline.update(chat('notRunning', [], { prompts: [prompt('a', 'go', 'queued')] }))).toMatchObject({ ...waiting, turn: { state: 'starting' } })
+    expect(timeline.update(chat('notRunning', [], { prompts: [prompt('a', 'go', 'queued'), prompt('b', 'go', 'queued')] })))
+      .toMatchObject({ ...waiting, queued: [{ id: 'b', text: 'go' }] })
+    expect(timeline.update(chat('waitingForInput', [], { prompts: [prompt('a', 'go', 'sending')] }))).toMatchObject(waiting)
+    // Refused untyped, it waits again.
+    expect(timeline.update(chat('waitingForInput', [], { prompts: [prompt('a', 'go', 'queued')] }))).toMatchObject(waiting)
+    timeline.update(chat('waitingForInput', [], { prompts: [prompt('a', 'go', 'sending')] }))
+    expect(timeline.update(chat('running', []))).toMatchObject(waiting)
+    expect(timeline.update(chat('running', [user('go', 1)])).items).toEqual([{ kind: 'prompt', id: 'm0', text: 'go', sent: true }])
+  })
+
+  it('shows a new agent\'s first prompt only as failed when it was not taken, and not at all once taken back', () => {
+    const failed = createChatTimeline('go')
+    failed.update(chat('waitingForInput', [], { prompts: [prompt('a', 'go', 'sending')] }))
+    expect(failed.update(chat('waitingForInput', [], { prompts: [prompt('a', 'go', 'failed')] }))).toMatchObject({ items: [], turn: null, failed: [{ id: 'a' }] })
+    const withdrawn = createChatTimeline('go')
+    withdrawn.update(chat('notRunning', [], { prompts: [prompt('a', 'go', 'queued')] }))
+    expect(withdrawn.update(chat('waitingForInput', []))).toMatchObject({ items: [], turn: null, queued: [] })
+  })
+
   it('keeps a prompt being sent under one id and its turn open from sending to the reply', () => {
     const timeline = createChatTimeline()
     const history = [user('hi', 1), reply('Hello.', 2)]

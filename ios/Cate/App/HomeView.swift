@@ -30,19 +30,19 @@ struct HomeView: View {
         .onChange(of: query) { _, query in core.setSearch(query) }
         .workspaceChange($managing)
         // The header is the app's own: search grows in it as one piece of
-        // glass, which the system's bar can only swap items for.
-        .toolbarVisibility(.hidden, for: .navigationBar)
+        // glass, which the system's bar can only swap items for, and a field
+        // in that bar cannot be given the keyboard. It lies over that bar,
+        // which is empty here but never hidden: every screen shares it, and
+        // one it stays hidden on has no back button and no swipe back.
+        .toolbar(removing: .title)
+        .headerFade(palette.background)
+        // Over the fade.
         .overlay {
             GeometryReader { proxy in
-                HeaderFade(color: palette.background, height: proxy.safeAreaInsets.top)
-                    .frame(maxHeight: .infinity, alignment: .top)
-                    .ignoresSafeArea()
+                HomeHeader(query: $query, searching: $searching, ready: core.ready, connect: connect)
+                    .frame(height: HomeHeader.bar)
+                    .offset(y: -HomeHeader.bar)
             }
-            .allowsHitTesting(false)
-        }
-        // Over the fade.
-        .safeAreaInset(edge: .top, spacing: 0) {
-            HomeHeader(query: $query, searching: $searching, ready: core.ready, connect: connect)
         }
         .safeAreaInset(edge: .bottom, alignment: .trailing) {
             if !core.workspaces.isEmpty, !searching { newAgentButton }
@@ -164,7 +164,8 @@ struct HomeView: View {
 /// search button is the field: it widens over the header, and everything in
 /// it is there from the start, so opening it only moves and fades.
 private struct HomeHeader: View {
-    static let height: CGFloat = 52
+    /// The system's bar it lies over.
+    static let bar: CGFloat = 54
     private static let button: CGFloat = 44
     private static let gap: CGFloat = 10
 
@@ -212,7 +213,6 @@ private struct HomeHeader: View {
         .buttonStyle(.plain)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .padding(.horizontal, 16)
-        .frame(height: Self.height, alignment: .top)
     }
 
     private var field: some View {
