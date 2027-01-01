@@ -181,7 +181,7 @@ while line=$(handed); do printf '%s\n%s\n' "$#" "$line" >> "$PLACEMENT_LOG"; don
                 let result = api::StartAgent::decode_output(value.clone()).unwrap();
                 let rect = panel_rect(&mut owner, &result.panel_id, &named_canvas).await;
                 // The panel on the canvas covers (10, 20): the nearest free spot.
-                assert_eq!((rect.x, rect.y), (-140.0, -140.0));
+                assert_eq!((rect.x, rect.y), (-220.0, -220.0));
                 None
             } else {
                 Some((

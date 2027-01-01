@@ -47,7 +47,7 @@ fn computer(root: &Path) -> cate_engine::ComputerConfig {
     script(
         &bin.join("claude"),
         &format!(
-            "{noted}\nif [ \"$1\" = --version ]; then echo 2.0.0; else echo '{{\"loggedIn\":true,\"subscriptionType\":\"max\",\"email\":\"a@b.invalid\"}}'; fi"
+            "{noted}\nif [ \"$1\" = --version ]; then echo 2.1.333; else echo '{{\"loggedIn\":true,\"subscriptionType\":\"max\",\"email\":\"a@b.invalid\"}}'; fi"
         ),
     );
     script(

@@ -396,7 +396,8 @@ async fn a_terminal_permission_answer_resumes_the_active_turn_as_soon_as_the_cli
         ),
         (
             AgentProvider::Pi,
-            json!({"type":"ui_prompt_start", "sessionId":SESSION, "title":"Allow command?"}),
+            json!({"type":"ui_prompt_start", "sessionId":SESSION, "title":"Allow command?",
+                "prompt":{"kind":"confirm", "id":"ask", "title":"Allow command?"}}),
             json!({"type":"ui_prompt_end", "sessionId":SESSION}),
         ),
     ] {
