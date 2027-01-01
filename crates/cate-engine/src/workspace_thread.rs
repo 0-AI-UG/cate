@@ -96,8 +96,9 @@ mod tests {
             opened
                 .send((runtime.document_handle().clone(), process.pid()))
                 .unwrap();
-            drop(process);
             then(runtime).await;
+            // Dropping it earlier asks for its end.
+            drop(process);
         })
         .unwrap();
         let (document, pid) = open.recv_timeout(Duration::from_secs(30)).unwrap();
