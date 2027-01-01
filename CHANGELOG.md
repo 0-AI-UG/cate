@@ -432,7 +432,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Changed
 
-- The Rust desktop draws terminals much faster, so a full or busy terminal costs far less time and battery.
+- The Rust desktop draws terminals much faster, and output in one terminal no longer redraws the others, so busy terminals cost far less time and battery.
 - Terminals in the Rust version show output as it arrives: long output no longer crawls and typing shows at once. Terminals you do not see cost much less.
 - The Rust version uses less processor time and disk while it sits idle, also with Git and Review panels open.
 - Images in a phone chat of the Rust version open large over the chat, to zoom into and drag away. Open on canvas there opens the file in a panel. The computer sends large PNG and JPEG files as small previews, and the whole image only when you open it.
