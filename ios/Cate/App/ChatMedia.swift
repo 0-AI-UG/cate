@@ -1,9 +1,9 @@
 // What a chat shows besides words: files (sent with a prompt, shown or linked
 // by a reply, made or looked at in a step) as small previews, and the agents
 // its agent started. A preview is fetched when its row shows
-// (`agents.preview`), scaled down once and kept in memory; a tap shows an
-// image large over the chat (`ChatImageViewer`) and opens any other file in a
-// file panel.
+// (`agents.preview`), scaled down once and kept in memory, and on disk for the
+// next launch (`ChatFileStore`); a tap shows an image large over the chat
+// (`ChatImageViewer`) and opens any other file in a file panel.
 
 import ImageIO
 import SwiftUI
@@ -28,7 +28,7 @@ extension EnvironmentValues {
 }
 
 /// What a file's preview draws.
-enum ChatFilePreview {
+enum ChatFilePreview: Sendable {
     case image(UIImage)
     case markdown(String)
 }
@@ -37,8 +37,9 @@ enum ChatFilePreview {
 enum ChatFileCache {
     private final class Entry {
         let preview: ChatFilePreview
-        let at = Date()
-        init(_ preview: ChatFilePreview) { self.preview = preview }
+        /// When the computer sent it.
+        let at: Date
+        init(_ preview: ChatFilePreview, at: Date) { (self.preview, self.at) = (preview, at) }
     }
     private static let previews: NSCache<NSString, Entry> = {
         let cache = NSCache<NSString, Entry>()
@@ -50,7 +51,8 @@ enum ChatFileCache {
     /// The same for an image shown large: enough to zoom in, and bounded.
     nonisolated private static let maxFullPixels = 4096
     /// A file may change under its path: a preview older than this is read
-    /// again when its row shows, while the old one stays on screen.
+    /// again when its row shows, while the old one stays on screen. What a
+    /// CLI's store holds under its own id never changes.
     private static let fresh: TimeInterval = 10
 
     private static func key(_ id: String, _ source: ChatSource) -> NSString {
@@ -63,52 +65,97 @@ enum ChatFileCache {
         if case .image(let image) = cached(id, source) { image } else { nil }
     }
 
-    /// An image in full, for as long as it is shown.
-    static func fullImage(_ id: String, _ source: ChatSource, _ core: CoreHost) async -> UIImage? {
-        if case .image(let image) = await read(id, source, core, maxPixels: maxFullPixels) { image } else { nil }
+    /// What was on screen last, also before this launch; `load` makes sure it
+    /// is still so.
+    static func kept(_ id: String, _ source: ChatSource) async -> ChatFilePreview? {
+        if let preview = cached(id, source) { return preview }
+        let key = key(id, source)
+        guard let (preview, at) = await fromDisk(key as String, source.workspaceId, maxPixels: maxPixels) else { return nil }
+        // The computer may have answered meanwhile.
+        if previews.object(forKey: key) == nil { remember(Entry(preview, at: at), key) }
+        return cached(id, source) ?? preview
     }
 
     static func load(_ id: String, _ source: ChatSource, _ core: CoreHost) async -> ChatFilePreview? {
-        if let entry = previews.object(forKey: key(id, source)), !id.hasPrefix("/") || entry.at.timeIntervalSinceNow > -fresh { return entry.preview }
-        guard let preview = await read(id, source, core) else { return nil }
-        let cost = if case .image(let image) = preview { Int(image.size.width * image.size.height * 4) } else { 16 * 1024 }
-        previews.setObject(Entry(preview), forKey: key(id, source), cost: cost)
+        let key = key(id, source)
+        let entry = previews.object(forKey: key)
+        if let entry, isCurrent(id, entry.at) { return entry.preview }
+        guard let preview = await read(id, source, core, key: key as String, maxPixels: maxPixels) else { return entry?.preview }
+        remember(Entry(preview, at: .now), key)
         return preview
     }
 
-    private static func read(_ id: String, _ source: ChatSource, _ core: CoreHost, maxPixels: Int = maxPixels) async -> ChatFilePreview? {
+    /// Shows an image in full: the one on disk, then the computer's if that
+    /// may be another by now. Not kept in memory, for its size. False when
+    /// there is none.
+    static func showFull(_ id: String, _ source: ChatSource, _ core: CoreHost, show: (UIImage) -> Void) async -> Bool {
+        let key = key(id, source) as String + "\u{0}full"
+        let kept = await fromDisk(key, source.workspaceId, maxPixels: maxFullPixels)
+        if let kept, case .image(let image) = kept.preview {
+            show(image)
+            if isCurrent(id, kept.at) { return true }
+        }
+        guard case .image(let image) = await read(id, source, core, key: key, maxPixels: maxFullPixels) else { return kept != nil }
+        show(image)
+        return true
+    }
+
+    private static func isCurrent(_ id: String, _ at: Date) -> Bool { !id.hasPrefix("/") || at.timeIntervalSinceNow > -fresh }
+
+    private static func remember(_ entry: Entry, _ key: NSString) {
+        let cost = if case .image(let image) = entry.preview { Int(image.size.width * image.size.height * 4) } else { 16 * 1024 }
+        previews.setObject(entry, forKey: key, cost: cost)
+    }
+
+    /// What the computer has, kept on disk under `key`.
+    private static func read(_ id: String, _ source: ChatSource, _ core: CoreHost, key: String, maxPixels: Int) async -> ChatFilePreview? {
         #if DEBUG
         if id.hasPrefix("fixture:") { return await fixture(String(id.dropFirst(8))) }
         #endif
         if TextPreview.kind(id) == .html {
-            return await ChatPageSnapshot.take { try await core.filePage(source.workspaceId, path: id, configure: $0) }.map { .image($0) }
+            guard let image = await ChatPageSnapshot.take({ try await core.filePage(source.workspaceId, path: id, configure: $0) }) else { return nil }
+            if let data = image.pngData() { await toDisk(key, source.workspaceId, type: "image/png", data: data) }
+            return .image(image)
         }
         var params: [String: Any] = ["workspaceId": source.workspaceId, "panelId": source.panelId, "id": id]
         if let subagentId = source.subagentId { params["subagentId"] = subagentId }
         // The computer sends a small one, unless it is shown large.
         if maxPixels == Self.maxPixels { params["maxPixels"] = maxPixels }
-        guard let answer = try? await core.call("agents.preview", params, as: ChatFileData?.self) else { return nil }
-        if answer.type == "text/markdown" {
-            return Data(base64Encoded: answer.data).map { .markdown(start(of: String(decoding: $0, as: UTF8.self))) }
-        }
-        return await decode(answer.data, maxPixels: maxPixels).map { .image($0) }
+        guard let answer = try? await core.call("agents.preview", params, as: ChatFileData?.self),
+              let data = Data(base64Encoded: answer.data),
+              let preview = await decode(answer.type, data, maxPixels: maxPixels) else { return nil }
+        await toDisk(key, source.workspaceId, type: answer.type, data: data)
+        return preview
+    }
+
+    @concurrent
+    nonisolated private static func fromDisk(_ key: String, _ workspaceId: String, maxPixels: Int) async -> (preview: ChatFilePreview, at: Date)? {
+        guard let kept = ChatFileStore.shared.load(key, workspaceId: workspaceId),
+              let preview = await decode(kept.type, kept.data, maxPixels: maxPixels) else { return nil }
+        return (preview, kept.at)
+    }
+
+    @concurrent
+    nonisolated private static func toDisk(_ key: String, _ workspaceId: String, type: String, data: Data) async {
+        ChatFileStore.shared.save(key, workspaceId: workspaceId, type: type, data: data)
     }
 
     /// As much of a text as a preview has room for.
-    private static func start(of text: String) -> String {
+    nonisolated private static func start(of text: String) -> String {
         text.split(separator: "\n", omittingEmptySubsequences: false).prefix(18).joined(separator: "\n").prefix(900).description
     }
 
     @concurrent
-    nonisolated private static func decode(_ base64: String, maxPixels: Int) async -> UIImage? {
-        guard let data = Data(base64Encoded: base64), let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+    nonisolated private static func decode(_ type: String, _ data: Data, maxPixels: Int) async -> ChatFilePreview? {
+        if type == "text/markdown" { return .markdown(start(of: String(decoding: data, as: UTF8.self))) }
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceShouldCacheImmediately: true,
             kCGImageSourceThumbnailMaxPixelSize: maxPixels,
         ]
-        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary).map { UIImage(cgImage: $0) }
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary).map { .image(UIImage(cgImage: $0)) }
     }
 
     #if DEBUG
@@ -259,6 +306,7 @@ private struct ChatFile: View {
         .chatFileRefusal($refusal)
         .task(id: id) {
             guard let source else { return }
+            if let kept = await ChatFileCache.kept(id, source), !Task.isCancelled { preview = kept }
             let loaded = await ChatFileCache.load(id, source, core)
             if Task.isCancelled { return }
             if let loaded { preview = loaded }
