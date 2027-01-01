@@ -1263,10 +1263,12 @@ impl EditorPane {
             let editor = input.state.downgrade();
             let replaces_file = self.replaces_file;
             window.on_next_frame(move |window, cx| {
+                // A menu opened since keeps the keyboard, which closes it else.
+                let menu = super::design::menu_open(window, cx);
                 let _ = editor.update(cx, |state, cx| {
                     if let Some(position) = position {
                         state.set_cursor_position(position, window, cx);
-                    } else if opened && (!replaces_file || window.focused(cx).is_none()) {
+                    } else if opened && !menu && (!replaces_file || window.focused(cx).is_none()) {
                         state.focus(window, cx);
                     }
                 });

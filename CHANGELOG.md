@@ -432,7 +432,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Changed
 
-- The Rust desktop draws terminals much faster, and output in one terminal no longer redraws the others, so busy terminals cost far less time and battery. An idle app also no longer reads its settings files every second.
+- The Rust desktop draws terminals much faster, so busy terminals cost far less time and battery. An idle app also no longer reads its settings files every second.
 - Terminals in the Rust version show output as it arrives: long output no longer crawls and typing shows at once. Terminals you do not see cost much less.
 - The Rust version uses less processor time and disk while it sits idle, also with Git and Review panels open.
 - Images in a phone chat of the Rust version open large over the chat, to zoom into and drag away. Open on canvas there opens the file in a panel. The computer sends large PNG and JPEG files as small previews, and the whole image only when you open it.
@@ -480,6 +480,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Fixed
 
+- A file that finishes loading in the Rust desktop no longer closes the menu you opened meanwhile.
 - The phone app of the Rust version keeps its back button and the swipe back on every screen, shows a new agent's first prompt once, and has the pictures of a chat at once after a restart.
 - An agent in the Rust version shows as working while a background command or an agent it started still runs, and you are told once when all of it ended. It works the same for Claude Code, Codex, OpenCode and Pi, and it takes prompts meanwhile.
 - A question from a subagent after its agent's turn ended sends a notification in the Rust version.
@@ -602,7 +603,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 Much faster terminals, a redesigned desktop, and agents that are connected to Cate directly.
 
-- **Faster**: what you type shows at once, long output no longer crawls, and a busy terminal no longer redraws the others. Terminals you do not see and an idle app cost far less.
+- **Faster**: what you type shows at once, long output no longer crawls, and terminals are drawn many times faster. Terminals you do not see and an idle app cost far less.
 - **New look**: the desktop was redesigned, with new sizes for terminal and review panels.
 - **Agents**: Claude Code, Codex, OpenCode and Pi are connected to Cate while they run, without hooks. Codex no longer asks to approve any, and nothing of Cate's is written into your projects any more. Claude Code has to be 2.1.333 or later.
 - **Status and notifications**: working, waiting and done are right also after interrupts, with subagents and with commands in the background. A question is told as a question. With `cate notify` an agent can send you a message, if you allow it in Settings.

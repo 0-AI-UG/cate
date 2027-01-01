@@ -14,9 +14,9 @@ use cate_protocol::terminal_screen::{
     modes::SHOW_CURSOR,
 };
 use gpui_kit::{
-    AnyElement, App, Bounds, ContentMask, Context, Empty, FocusHandle, Font, FontStyle, FontWeight,
-    Global, Hsla, IntoElement, LineLayout, Pixels, Point, Render, StrikethroughStyle, Styled,
-    TextRun, UnderlineStyle, Window, canvas, fill, font, point, px, rgb, size, underline_y_offset,
+    App, Bounds, ContentMask, FocusHandle, Font, FontStyle, FontWeight, Global, Hsla, IntoElement,
+    LineLayout, Pixels, Point, StrikethroughStyle, Styled, TextRun, UnderlineStyle, Window, canvas,
+    fill, font, point, px, rgb, size, underline_y_offset,
 };
 use std::{
     cell::{Cell as LocalCell, RefCell},
@@ -31,26 +31,6 @@ const BACKGROUND: usize = 257;
 const CURSOR: usize = 258;
 /// Legacy draws the grid against the edges of its box.
 const PADDING: f32 = 0.0;
-
-/// One terminal's screen, painted again only when it is notified: its canvas
-/// is painted again without it, and repeats what it painted last.
-#[derive(Default)]
-pub(super) struct ScreenView(Option<Box<dyn FnOnce() -> AnyElement>>);
-
-impl ScreenView {
-    /// What to paint should this view be painted in the frame being built.
-    pub(super) fn set(&mut self, draw: impl FnOnce() -> AnyElement + 'static) {
-        self.0 = Some(Box::new(draw));
-    }
-}
-
-impl Render for ScreenView {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        self.0
-            .take()
-            .map_or_else(|| Empty.into_any_element(), |draw| draw())
-    }
-}
 
 /// Render a frame from the client's validated terminal screen projection.
 #[expect(

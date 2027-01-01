@@ -21,8 +21,7 @@ use cate_protocol::{
 use gpui_kit::{
     AccessibleAction, Animation, AnimationExt, AnyElement, AnyView, App, ClickEvent, Context,
     Entity, FocusHandle, IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, RenderImage, Role, SharedString, StyleRefinement, Subscription,
-    Task, Window,
+    MouseMoveEvent, MouseUpEvent, RenderImage, Role, SharedString, Subscription, Task, Window,
     component::{
         ActiveTheme, Sizable,
         button::{Button, ButtonVariants},
@@ -167,8 +166,6 @@ pub(super) struct WorkspaceCanvas {
     agents: Arc<super::agent_spawn::AgentSpawnScreen>,
     agent_activity: Option<Arc<cate_desktop::AgentNotificationSnapshot>>,
     terminals: TerminalPanes,
-    /// The view each shown terminal's screen is painted in.
-    terminal_screens: RefCell<BTreeMap<PanelId, Entity<terminal::ScreenView>>>,
     review: Arc<ReviewScreens>,
     review_displays: super::review_session::ReviewDisplays,
     /// Review panels' open search fields (client-only, like legacy).
@@ -327,7 +324,6 @@ impl WorkspaceCanvas {
             agents: Arc::default(),
             agent_activity: None,
             terminals,
-            terminal_screens: RefCell::default(),
             review,
             review_displays: Default::default(),
             review_search: BTreeMap::new(),
@@ -381,13 +377,6 @@ impl WorkspaceCanvas {
         };
         view.reconcile_selection();
         view.reconcile_browser_selection();
-        // Whatever the canvas says has changed may show in any screen.
-        cx.observe_self(|view, cx| {
-            for screen in view.terminal_screens.get_mut().values() {
-                screen.update(cx, |_, cx| cx.notify());
-            }
-        })
-        .detach();
         view
     }
 
@@ -404,8 +393,6 @@ impl WorkspaceCanvas {
         let document = std::mem::replace(&mut self.document, Arc::clone(&held.document));
         let terminals = std::mem::replace(&mut self.terminals, Arc::clone(&held.terminals));
         let review = std::mem::replace(&mut self.review, Arc::clone(&held.review));
-        // A panel that moved on is drawn where it went as well.
-        let screens = std::mem::take(&mut self.terminal_screens);
         let views = std::mem::replace(&mut self.files_views, held.files_views.clone());
         let sidebars = std::mem::replace(&mut self.files_sidebars, held.files_sidebars.clone());
         let mut shown = Vec::new();
@@ -425,7 +412,6 @@ impl WorkspaceCanvas {
         let drawn = self.render_node_dock(&exit.id, &exit.node, exit.node.rect, &bodies, false, cx);
         self.document = document;
         self.terminals = terminals;
-        self.terminal_screens = screens;
         self.review = review;
         self.files_views = views;
         self.files_sidebars = sidebars;
@@ -465,14 +451,6 @@ impl WorkspaceCanvas {
         {
             return;
         }
-        let frames = (!document_changed
-            && !windows_changed
-            && self.layout == document.layout
-            && Arc::ptr_eq(&self.review, &review)
-            && !browser_focus_changed
-            && Arc::ptr_eq(&self.browser_traversal, &document.browser_traversal))
-        .then(|| changed_frames(&self.terminals, &terminals))
-        .flatten();
         // Keep the local draft during a temporary disconnect. A new epoch
         // cannot submit it and a new canvas retires it.
         if self.layout != document.layout {
@@ -572,18 +550,7 @@ impl WorkspaceCanvas {
             }));
         self.reconcile_selection();
         self.retire_terminal_ime_if_replaced();
-        let screens = self.terminal_screens.get_mut();
-        screens.retain(|panel, _| self.terminals.contains_key(panel));
-        match frames {
-            // Only these screens are painted again. The window this canvas
-            // is part of draws the rest of itself anyway.
-            Some(frames) => {
-                for screen in frames.iter().filter_map(|panel| screens.get(panel)) {
-                    screen.update(cx, |_, cx| cx.notify());
-                }
-            }
-            None => cx.notify(),
-        }
+        cx.notify();
     }
 
     fn reconcile_selection(&mut self) {
@@ -1315,54 +1282,42 @@ impl WorkspaceCanvas {
                 .borrow()
                 .get(id)
                 .is_some_and(|fit| !fit.settled.get());
-            let draw_frame = Arc::clone(frame);
-            let focused = (self.terminal_focus.as_ref() == Some(id)).then(|| self.focus.clone());
-            let draw_grid = Rc::clone(&surface.grid);
-            let fit = Rc::clone(&surface.fit);
-            let draw = move || {
-                terminal::screen(
-                    draw_frame,
-                    highlight,
-                    selection,
-                    link_hover,
-                    draw_grid,
-                    area,
+            let screen = body.child(terminal::screen(
+                Arc::clone(frame),
+                highlight,
+                selection,
+                link_hover,
+                Rc::clone(&surface.grid),
+                area,
+                {
+                    let fit = Rc::clone(&surface.fit);
                     move |size, cx: &mut App| {
                         fit.set(Some(size));
                         fitted(size, cx);
-                    },
-                    reveal,
-                    panel_grid,
-                    focused,
-                    move |caret, window, cx| {
-                        if let Some(scope) = ime_scope
-                            && focus.is_focused(window)
-                            && let Some(discard) = terminal_ime::capture_discard(window, cx)
-                        {
-                            window.handle_input(
-                                &focus,
-                                terminal_ime::Handler {
-                                    canvas,
-                                    scope,
-                                    displayed,
-                                    caret,
-                                    discard,
-                                },
-                                cx,
-                            );
-                        }
-                    },
-                )
-                .into_any_element()
-            };
-            let view = Entity::clone(
-                self.terminal_screens
-                    .borrow_mut()
-                    .entry(id.clone())
-                    .or_insert_with(|| cx.new(|_| terminal::ScreenView::default())),
-            );
-            view.update(cx, |view, _| view.set(draw));
-            let screen = body.child(view.cached(StyleRefinement::default().size_full()));
+                    }
+                },
+                reveal,
+                panel_grid,
+                (self.terminal_focus.as_ref() == Some(id)).then(|| self.focus.clone()),
+                move |caret, window, cx| {
+                    if let Some(scope) = ime_scope
+                        && focus.is_focused(window)
+                        && let Some(discard) = terminal_ime::capture_discard(window, cx)
+                    {
+                        window.handle_input(
+                            &focus,
+                            terminal_ime::Handler {
+                                canvas,
+                                scope,
+                                displayed,
+                                caret,
+                                discard,
+                            },
+                            cx,
+                        );
+                    }
+                },
+            ));
             let screen = screen.children(
                 pane.held
                     .as_ref()
@@ -2267,36 +2222,6 @@ fn panel_titles<'a>(
     }
 }
 
-/// The terminals showing another screen, when that is all that is new in
-/// `next` and nothing else in the window comes from those screens. A title
-/// does, so a new one is not among them.
-fn changed_frames(shown: &TerminalPanes, next: &TerminalPanes) -> Option<Vec<PanelId>> {
-    if shown.len() != next.len() {
-        return None;
-    }
-    let mut changed = Vec::new();
-    for ((panel, old), (next_panel, new)) in shown.iter().zip(next.iter()) {
-        let (Some(old_frame), Some(new_frame)) = (&old.frame, &new.frame) else {
-            if panel != next_panel || old != new {
-                return None;
-            }
-            continue;
-        };
-        let mut rest = new.clone();
-        rest.frame.clone_from(&old.frame);
-        if panel != next_panel
-            || rest != *old
-            || old_frame.metadata.title != new_frame.metadata.title
-        {
-            return None;
-        }
-        if !Arc::ptr_eq(old_frame, new_frame) {
-            changed.push(panel.clone());
-        }
-    }
-    Some(changed)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2391,45 +2316,6 @@ mod tests {
             scrolling: false,
             find: None,
         }
-    }
-
-    #[test]
-    fn an_update_of_one_screen_repaints_only_that_terminal() {
-        let panes = |panes: &[TerminalPane]| -> TerminalPanes {
-            Arc::new(
-                panes
-                    .iter()
-                    .map(|pane| (pane.session.id.panel.clone(), pane.clone()))
-                    .collect(),
-            )
-        };
-        let first = focus_report_pane("first-terminal", 0);
-        let second = focus_report_pane("second-terminal", 0);
-        let shown = panes(&[first.clone(), second.clone()]);
-        let mut printed = second.clone();
-        Arc::make_mut(printed.frame.as_mut().unwrap())
-            .cursor
-            .revision += 1;
-        assert_eq!(
-            changed_frames(&shown, &panes(&[first.clone(), printed.clone()])),
-            Some(vec![second.session.id.panel.clone()])
-        );
-        // Anything else that is new shows outside the screen too.
-        let mut renamed = printed.clone();
-        Arc::make_mut(renamed.frame.as_mut().unwrap())
-            .metadata
-            .title = "vim".into();
-        let mut closed = printed.clone();
-        closed.writable = false;
-        let mut blank = printed;
-        blank.frame = None;
-        for other in [renamed, closed, blank] {
-            assert_eq!(
-                changed_frames(&shown, &panes(&[first.clone(), other])),
-                None
-            );
-        }
-        assert_eq!(changed_frames(&shown, &panes(&[first])), None);
     }
 
     #[test]
