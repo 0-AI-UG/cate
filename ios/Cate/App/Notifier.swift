@@ -143,13 +143,19 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+    // Both answer iOS on the main thread, which the `async` forms do not: iOS
+    // updates the app's screen in the call, and off the main thread that
+    // crashes the app or costs the chat it opens its navigation bar.
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping @Sendable (UNNotificationPresentationOptions) -> Void) {
         let identifier = notification.request.identifier
         let pushed = notification.request.trigger is UNPushNotificationTrigger
         let title = notification.request.content.title
         let body = notification.request.content.body
         let subject = Subject(notification.request.content.userInfo)
-        return await present(subject, identifier: identifier, title: title, body: body, pushed: pushed)
+        Task { @MainActor in
+            completionHandler(await present(subject, identifier: identifier, title: title, body: body, pushed: pushed))
+        }
     }
 
     private func present(_ subject: Subject, identifier: String, title: String, body: String, pushed: Bool) async -> UNNotificationPresentationOptions {
@@ -159,11 +165,14 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         return [.banner, .list, .sound]
     }
 
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping @Sendable () -> Void) {
         let subject = Subject(response.notification.request.content.userInfo)
         let action = response.actionIdentifier
         let text = (response as? UNTextInputNotificationResponse)?.userText
-        await handle(subject, action: action, text: text)
+        Task { @MainActor in
+            await handle(subject, action: action, text: text)
+            completionHandler()
+        }
     }
 
     private func handle(_ subject: Subject, action: String, text: String?) async {
