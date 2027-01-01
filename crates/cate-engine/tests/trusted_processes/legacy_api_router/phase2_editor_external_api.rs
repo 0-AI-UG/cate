@@ -10,7 +10,7 @@ async fn reveal_document_value<T: serde::de::DeserializeOwned>(
     match result {
         DocumentRpcResult::Value(value) => value,
         DocumentRpcResult::Bulk(handle) => {
-            let bytes = screen_download(config, 93, handle.clone()).await.unwrap();
+            let bytes = bulk_download(config, 93, handle.clone()).await.unwrap();
             let reply = desktop
                 .call::<cate_protocol::document_rpc::ReleaseBulk>(&handle)
                 .await;

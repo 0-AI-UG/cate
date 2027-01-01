@@ -1,8 +1,8 @@
 //! Names of the programs shells run in the foreground of their PTYs, for
 //! terminal titles and close confirmation. The kernel reports the foreground
 //! process group cheaply; its leader's name is read once per group off the
-//! process worker (`/proc` on Linux, one `ps` elsewhere), so a catalog never
-//! waits on it and shows the program unnamed until the name arrives.
+//! process worker (`/proc` on Linux, the system in process on macOS), so a
+//! catalog never waits on it and shows the program unnamed until the name arrives.
 
 use super::TrustedProcessId;
 use cate_protocol::terminal_rpc::{ForegroundProgram, MAX_PROGRAM_NAME_BYTES};
@@ -101,19 +101,28 @@ pub(in crate::workspace::trust) fn program_name(pid: u32) -> Option<String> {
     #[cfg(target_os = "linux")]
     let raw = linux_name(pid)?;
     #[cfg(not(target_os = "linux"))]
-    let raw = {
-        let output = std::process::Command::new("/bin/ps")
-            .args(["-o", "comm=", "-p", &pid.to_string()])
-            .stdin(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .output()
-            .ok()?;
-        if !output.status.success() {
-            return None;
-        }
-        String::from_utf8_lossy(&output.stdout).into_owned()
-    };
+    let raw = macos_name(pid)?;
     clean_name(&raw)
+}
+
+/// What the program was started as, which is what `ps` shows. A process of
+/// another user keeps that to itself: only `ps`, which may read it, is asked.
+#[cfg(not(target_os = "linux"))]
+fn macos_name(pid: u32) -> Option<String> {
+    let found = inspect(pid, true);
+    if let Some(started_as) = (found.as_ref()).and_then(|(_, arguments)| arguments.first()) {
+        return Some(started_as.clone());
+    }
+    let output = std::process::Command::new("/bin/ps")
+        .args(["-o", "comm=", "-p", &pid.to_string()])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 /// Electron's `SHELLS`: a shell of one of these names at its prompt is no
@@ -274,6 +283,28 @@ mod tests {
     fn the_running_test_process_has_a_name() {
         let name = program_name(std::process::id()).unwrap();
         assert!(!name.is_empty() && !name.contains('/'), "{name}");
+    }
+
+    #[test]
+    fn a_program_is_named_and_placed_as_it_was_started() {
+        use std::os::unix::process::CommandExt;
+        let fixture = cate_test_support::TestRun::new().unwrap();
+        let folder = fixture.root().canonicalize().unwrap();
+        let mut child = std::process::Command::new("/bin/sleep")
+            .arg0("/somewhere/agent-title")
+            .arg("30")
+            .current_dir(&folder)
+            .spawn()
+            .unwrap();
+        let name = program_name(child.id());
+        let directory = super::super::links::working_directory(child.id());
+        let _ = child.kill();
+        let _ = child.wait();
+        #[cfg(target_os = "macos")]
+        assert_eq!(name.as_deref(), Some("agent-title"));
+        #[cfg(target_os = "linux")]
+        assert_eq!(name.as_deref(), Some("sleep"));
+        assert_eq!(directory, Some(folder));
     }
 
     #[test]

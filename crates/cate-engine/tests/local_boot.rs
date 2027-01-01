@@ -2114,7 +2114,12 @@ fn executable_launches_a_real_terminal_retries_once_controls_it_and_returns_join
             let screen::ScreenReply::Update { cursor, frame, .. } = response else {
                 panic!("screen update")
             };
-            let bytes = lifecycle_screen_bytes(&config, frame).await;
+            let bytes = match frame {
+                screen::ScreenContent::Inline(bytes) => bytes,
+                screen::ScreenContent::Bulk(handle) => {
+                    lifecycle_screen_bytes(&config, handle).await
+                }
+            };
             projection
                 .install(attached, Packet::decode_binary(&bytes).unwrap())
                 .unwrap();

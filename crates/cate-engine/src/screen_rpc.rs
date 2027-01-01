@@ -26,6 +26,34 @@ const PER_CONTROL: usize = rpc::MAX_VIEWS;
 /// How long a screen waits for the frames before it, and how often it asks.
 const TURN_WAIT: Duration = Duration::from_secs(3);
 const TURN_POLL: Duration = Duration::from_millis(10);
+/// The least time between two frames of one viewer while nobody types.
+const FRAME_INTERVAL: Duration = Duration::from_millis(16);
+/// The same for a viewer that does not show the screen. Its client asks anew
+/// once it does, which is answered as a visible one.
+const HIDDEN_INTERVAL: Duration = Duration::from_secs(1);
+/// When a viewer got its last frame, and how much had been typed by then.
+type Sent = Option<(tokio::time::Instant, u64)>;
+/// Holds the next frame until it is due. What a person types shows at once
+/// where the screen is seen.
+async fn pace(
+    sent: Sent,
+    hidden: bool,
+    changes: &mut watch::Receiver<crate::terminal_screen::ScreenRevision>,
+) {
+    let Some((at, inputs)) = sent else { return };
+    let due = at
+        + if hidden {
+            HIDDEN_INTERVAL
+        } else {
+            FRAME_INTERVAL
+        };
+    while changes.borrow_and_update().inputs == inputs || hidden {
+        tokio::select! {
+            () = tokio::time::sleep_until(due) => return,
+            changed = changes.changed() => if changed.is_err() { return },
+        }
+    }
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ScreenFeedUsage {
     pub viewers: usize,
@@ -150,6 +178,7 @@ struct State {
     screen_open: Option<watch::Receiver<bool>>,
     // Release accounting only after the actual owned state is dropped.
     charge: Charge,
+    sent: Sent,
 }
 fn screen_retired(open: Option<&watch::Receiver<bool>>) -> bool {
     open.is_some_and(|open| !*open.borrow())
@@ -192,7 +221,20 @@ struct Preparation {
     _scratch: OwnedSemaphorePermit,
     _busy: Busy,
 }
+/// Small bytes go in the reply; larger ones are published to be fetched.
+fn content(
+    publisher: &crate::BulkPublisher,
+    bytes: Vec<u8>,
+) -> Result<(rpc::ScreenContent, Option<BulkPublication>), Failure> {
+    if bytes.len() <= rpc::MAX_INLINE_BYTES {
+        return Ok((rpc::ScreenContent::Inline(bytes), None));
+    }
+    let publication = publisher.publish_owned(bytes).map_err(Failure::from)?;
+    let handle = publication.handle().clone();
+    Ok((rpc::ScreenContent::Bulk(handle), Some(publication)))
+}
 struct PreparedInput {
+    shown: (tokio::time::Instant, u64),
     frame: cate_protocol::terminal_screen::Frame,
     position: ScrollPosition,
     exit: Option<std::process::ExitStatus>,
@@ -210,15 +252,18 @@ impl PreparedInput {
         if screen_retired(state.screen_open.as_ref()) {
             return Err(Failure::Gone);
         }
-        let mut candidate = state.publisher.clone();
         let cursor = self.frame.cursor.clone();
         let position = self.position.shown(&self.frame);
-        candidate.prepare(self.frame).map_err(|_| Failure::Busy)?;
-        let bytes = candidate
-            .pending_bytes()
+        let mut proposal = (state.publisher.propose(self.frame))
             .map_err(|_| Failure::Busy)?
             .ok_or(Failure::Conflict)?;
-        let publication = self.publisher.publish_owned(bytes).map_err(Failure::from)?;
+        let bytes = std::mem::take(&mut proposal.bytes);
+        let inline = if bytes.len() <= rpc::MAX_INLINE_BYTES {
+            bytes.len()
+        } else {
+            0
+        };
+        let (content, publication) = content(&self.publisher, bytes)?;
         let exit = self.exit.map(|status| rpc::ScreenExit {
             code: status.code().and_then(|n| u32::try_from(n).ok()),
             signal: status.signal().and_then(|n| u16::try_from(n).ok()),
@@ -229,18 +274,21 @@ impl PreparedInput {
         let reply = rpc::ScreenReply::Update {
             view,
             cursor,
-            frame: publication.handle().clone(),
+            frame: content,
             exit,
             reset: None,
         };
         if !self.slot.open.load(Ordering::Acquire) || screen_retired(state.screen_open.as_ref()) {
             return Err(Failure::Gone);
         }
-        state.charge.resize(candidate.retained_bytes())?;
-        state.publisher = candidate;
+        // An inline reply is kept until it is acknowledged.
+        let retained = state.publisher.retained_with(&proposal) + inline;
+        state.charge.resize(retained)?;
+        state.publisher.install(proposal);
         state.position = position;
-        state.publication = Some(publication);
+        state.publication = publication;
         state.reply = Some(reply.clone());
+        state.sent = Some(self.shown);
         Ok(reply)
     }
 }
@@ -347,6 +395,7 @@ impl ScreenService {
                 reply: None,
                 changes: None,
                 screen_open: None,
+                sent: None,
                 charge: Charge {
                     budget: self.feeds.budget.clone(),
                     bytes: 0,
@@ -418,7 +467,7 @@ impl ScreenService {
         }
         let publisher = bulk.publisher();
         let mut closed = slot.closed.subscribe();
-        let (baseline, position, changes, screen_open) = {
+        let (baseline, position, changes, screen_open, sent) = {
             let mut state = slot.state.try_lock().map_err(|_| Failure::Busy)?;
             if screen_retired(state.screen_open.as_ref()) {
                 return Err(Failure::Gone);
@@ -437,8 +486,9 @@ impl ScreenService {
                     if request.after.as_ref() != state.publisher.acknowledged_cursor() {
                         return Err(Failure::Conflict);
                     }
-                    let publication = state.publication.as_ref().ok_or(Failure::Internal)?;
-                    if !publisher.available(publication.handle()) {
+                    if let Some(publication) = &state.publication
+                        && !publisher.available(publication.handle())
+                    {
                         return Err(Failure::Gone);
                     }
                     return state.reply.clone().ok_or(Failure::Internal);
@@ -452,6 +502,7 @@ impl ScreenService {
                 state.position,
                 state.changes.clone(),
                 state.screen_open.clone(),
+                state.sent,
             )
         };
         let id = TrustedProcessId::from_number(slot.terminal);
@@ -535,6 +586,8 @@ impl ScreenService {
                 }
             }
         }
+        pace(sent, request.hidden, &mut changes).await;
+        let shown = (tokio::time::Instant::now(), changes.borrow().inputs);
         let capture = publisher.capture().map_err(Failure::from)?;
         let scratch = self
             .feeds
@@ -573,6 +626,7 @@ impl ScreenService {
             }
         }
         let input = PreparedInput {
+            shown,
             frame,
             position,
             exit,
@@ -599,7 +653,7 @@ impl ScreenService {
     ) -> Result<rpc::ScreenReply, Failure> {
         let publisher = bulk.publisher();
         let scrollback = request.vt.unwrap_or_default();
-        let (acked, mut tap, exit_sent, changes, screen_open) = {
+        let (acked, mut tap, exit_sent, changes, screen_open, sent) = {
             let mut state = slot.state.try_lock().map_err(|_| Failure::Busy)?;
             if screen_retired(state.screen_open.as_ref()) {
                 return Err(Failure::Gone);
@@ -619,7 +673,12 @@ impl ScreenService {
                     state.vt.exit_sent |= exit.is_some();
                     state.vt.sent = None;
                     state.publication = None;
-                } else if request.after == state.vt.acked && publisher.available(frame) {
+                } else if request.after == state.vt.acked
+                    && match frame {
+                        rpc::ScreenContent::Inline(_) => true,
+                        rpc::ScreenContent::Bulk(handle) => publisher.available(handle),
+                    }
+                {
                     return Ok(sent);
                 } else {
                     return Err(Failure::Conflict);
@@ -634,6 +693,7 @@ impl ScreenService {
                 state.vt.exit_sent,
                 state.changes.clone(),
                 state.screen_open.clone(),
+                state.sent,
             )
         };
         let id = TrustedProcessId::from_number(slot.terminal);
@@ -674,7 +734,13 @@ impl ScreenService {
                     });
                 }
             }
-            let seen = changes.borrow_and_update().revision;
+            // The first chunk and a change of holder go at once.
+            let paced = sent.filter(|_| acked.is_some());
+            pace(paced, request.hidden, &mut changes).await;
+            let (seen, inputs) = {
+                let now = changes.borrow_and_update();
+                (now.revision, now.inputs)
+            };
             let (mut read, back) = self
                 .feeds
                 .trust
@@ -714,17 +780,18 @@ impl ScreenService {
                         .map_or(read.revision, |old| read.revision.max(old.revision + 1)),
                     viewport: 0,
                 };
-                let publication = publisher.publish_owned(bytes).map_err(Failure::from)?;
+                let (content, publication) = content(&publisher, bytes)?;
                 let reply = rpc::ScreenReply::Update {
                     view: request.view,
                     cursor,
-                    frame: publication.handle().clone(),
+                    frame: content,
                     exit,
                     reset,
                 };
                 let mut state = slot.state.try_lock().map_err(|_| Failure::Busy)?;
-                state.publication = Some(publication);
+                state.publication = publication;
                 state.vt.sent = Some(reply.clone());
+                state.sent = Some((tokio::time::Instant::now(), inputs));
                 read.kept();
                 return Ok(reply);
             }
@@ -814,6 +881,43 @@ mod tests {
             bytes: AtomicUsize::new(0),
             scratch: Arc::new(Semaphore::new(1)),
         })
+    }
+    #[tokio::test(start_paused = true)]
+    async fn a_next_frame_waits_for_its_time_but_what_was_typed_shows_at_once() {
+        use crate::terminal_screen::ScreenRevision;
+        let revision = |revision, inputs| ScreenRevision {
+            revision,
+            exhausted: false,
+            inputs,
+        };
+        let (screen, mut changes) = watch::channel(revision(1, 0));
+        let start = tokio::time::Instant::now();
+        pace(None, false, &mut changes).await;
+        assert_eq!(start.elapsed(), Duration::ZERO);
+
+        // Output alone does not hurry the next frame.
+        screen.send_replace(revision(2, 0));
+        pace(Some((start, 0)), false, &mut changes).await;
+        assert!(start.elapsed() >= FRAME_INTERVAL);
+
+        let sent = tokio::time::Instant::now();
+        let echo = async {
+            screen.send_replace(revision(3, 1));
+        };
+        tokio::join!(pace(Some((sent, 0)), false, &mut changes), echo);
+        assert_eq!(sent.elapsed(), Duration::ZERO);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_screen_nobody_sees_gets_a_frame_a_second_also_while_typed_at() {
+        let (_screen, mut changes) = watch::channel(crate::terminal_screen::ScreenRevision {
+            revision: 2,
+            exhausted: false,
+            inputs: 1,
+        });
+        let sent = tokio::time::Instant::now();
+        pace(Some((sent, 0)), true, &mut changes).await;
+        assert!(sent.elapsed() >= HIDDEN_INTERVAL);
     }
     #[test]
     fn retained_accounting_rejects_growth_transactionally_and_lives_until_actual_owner_drop() {

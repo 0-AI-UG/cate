@@ -514,6 +514,13 @@ pub(super) struct WorkingObservation {
     file_identity: Option<(u64, u64, u32, i64, i64)>,
 }
 
+impl WorkingObservation {
+    /// When the captured file or its metadata last changed, in Unix seconds.
+    pub(super) fn changed_at(&self) -> Option<i64> {
+        self.file_identity.map(|identity| identity.3)
+    }
+}
+
 pub(super) fn capture_working_observation(
     directory: &ConfinedDirectory,
     path: &Path,

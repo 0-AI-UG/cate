@@ -38,9 +38,10 @@ use std::{
     os::unix::{ffi::OsStrExt, fs::MetadataExt},
     path::Path,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 const MAX_WORKING_RENAME_BYTES: usize = 8 * 1024 * 1024;
@@ -613,11 +614,20 @@ fn content_stamp(
         let path = crate::workspace::native_path(path.clone()).map_err(|_| unverifiable())?;
         hash_bytes(&mut hash, path.as_os_str().as_bytes());
         let side = if position < MAX_STAMPED_FILES {
-            comparison::capture_working_side(directory, &path)?
+            stamped_side(directory, &path)?
         } else {
-            WorkingSide::TooLarge
+            StampedSide::Other(WorkingSide::TooLarge)
+        };
+        let side = match side {
+            StampedSide::Digest(digest) => {
+                hash.update([0]);
+                hash.update(digest);
+                continue;
+            }
+            StampedSide::Other(side) => side,
         };
         match side {
+            // Always a digest above.
             WorkingSide::Bytes(bytes) => {
                 hash.update([0]);
                 hash_bytes(&mut hash, &bytes);
@@ -634,6 +644,52 @@ fn content_stamp(
         }
     }
     Ok(hash.finalize().into())
+}
+
+enum StampedSide {
+    Digest([u8; 32]),
+    Other(comparison::WorkingSide),
+}
+
+/// Digests of changed files, by the metadata that tells one content of a file
+/// from another: device, inode, size and times.
+static DIGESTS: Mutex<BTreeMap<[u8; 32], [u8; 32]>> = Mutex::new(BTreeMap::new());
+const MAX_DIGESTS: usize = 4096;
+/// A file written this recently could be written again without its times
+/// moving on, so it is read anew.
+const SETTLED_SECONDS: i64 = 2;
+
+/// The content of a working file, read only when it may have changed.
+fn stamped_side(directory: &ConfinedDirectory, path: &Path) -> Result<StampedSide, RpcError> {
+    let version = directory.unaliased_read_version(path, u64::MAX).ok();
+    let known = |version: &[u8; 32]| {
+        let digests = DIGESTS.lock().unwrap_or_else(|p| p.into_inner());
+        digests.get(version).copied()
+    };
+    if let Some(digest) = version.as_ref().and_then(known) {
+        return Ok(StampedSide::Digest(digest));
+    }
+    let observed = comparison::capture_working_observation(directory, path)?;
+    let settled = observed.changed_at().is_some_and(|changed| {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .is_ok_and(|now| now.as_secs() as i64 - changed >= SETTLED_SECONDS)
+    });
+    let comparison::WorkingSide::Bytes(bytes) = observed.side else {
+        return Ok(StampedSide::Other(observed.side));
+    };
+    let digest: [u8; 32] = Sha256::digest(&bytes).into();
+    if settled
+        && let Some(version) = version
+        && directory.unaliased_read_version(path, u64::MAX).ok() == Some(version)
+    {
+        let mut digests = DIGESTS.lock().unwrap_or_else(|p| p.into_inner());
+        if digests.len() >= MAX_DIGESTS {
+            digests.clear();
+        }
+        digests.insert(version, digest);
+    }
+    Ok(StampedSide::Digest(digest))
 }
 
 fn hash_bytes(hash: &mut Sha256, bytes: &[u8]) {

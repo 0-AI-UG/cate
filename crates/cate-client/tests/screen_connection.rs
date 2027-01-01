@@ -77,7 +77,7 @@ fn offer(message: &Message, packet: Packet, exit: Option<rpc::ScreenExit>) -> (M
             &rpc::ScreenReply::Update {
                 view: request.view,
                 cursor,
-                frame: handle,
+                frame: rpc::ScreenContent::Bulk(handle),
                 exit,
                 reset: None,
             },
@@ -400,7 +400,7 @@ fn descriptor_scope_and_binary_validation_fail_atomically_before_any_ack() {
     }
 }
 #[test]
-fn all_views_share_one_fair_download_and_failures_do_not_ack_or_spin() {
+fn views_share_two_fair_downloads_and_failures_do_not_ack_or_spin() {
     let mut core = ScreenConnection::default();
     let attachment = core.attach().unwrap();
     let mut views = Vec::new();
@@ -417,20 +417,22 @@ fn all_views_share_one_fair_download_and_failures_do_not_ack_or_spin() {
     }
     let first = core.take_bulk_fetch().unwrap();
     assert_eq!(first.view, views[0]);
-    assert!(core.take_bulk_fetch().is_none());
-    core.fail_bulk_fetch(&first).unwrap();
     let second = core.take_bulk_fetch().unwrap();
     assert_eq!(second.view, views[1]);
+    assert!(core.take_bulk_fetch().is_none());
+    core.fail_bulk_fetch(&first).unwrap();
+    let third = core.take_bulk_fetch().unwrap();
+    assert_eq!(third.view, views[2]);
     core.fail_bulk_fetch(&second).unwrap();
     for retry in core.take_retries() {
         core.retry_ready(retry);
     }
-    let third = core.take_bulk_fetch().unwrap();
-    assert_eq!(third.view, views[2]);
-    core.close(third.view);
-    assert!(!core.is_bulk_fetch_current(&third));
     let fourth = core.take_bulk_fetch().unwrap();
     assert_eq!(fourth.view, views[3]);
+    core.close(third.view);
+    assert!(!core.is_bulk_fetch_current(&third));
+    let fifth = core.take_bulk_fetch().unwrap();
+    assert_eq!(fifth.view, views[4]);
 }
 
 #[test]
@@ -741,4 +743,60 @@ fn scrolled_back_views_keep_their_lines_while_output_arrives() {
         show(&mut c, &again, Packet::Snapshot(f.snapshot())),
         Err(Issue::MalformedReply)
     );
+}
+
+fn inline(message: &Message, frame: &Frame) -> Message {
+    let Message::Request { params, .. } = message else {
+        panic!("request")
+    };
+    let request = rpc::Next::decode_params(params.clone()).unwrap();
+    reply::<rpc::Next>(
+        rpc_id(message),
+        &rpc::ScreenReply::Update {
+            view: request.view,
+            cursor: frame.cursor.clone(),
+            frame: rpc::ScreenContent::Inline(
+                Packet::Snapshot(frame.snapshot()).encode_binary().unwrap(),
+            ),
+            exit: None,
+            reset: None,
+        },
+    )
+}
+#[test]
+fn an_update_in_the_reply_shows_without_a_transfer_and_two_views_transfer_at_once() {
+    let mut core = ScreenConnection::default();
+    let attachment = core.attach().unwrap();
+    let epoch = EpochId::new("epoch").unwrap();
+    let view = core.open(epoch.clone(), 7).unwrap();
+    for revision in 1..=100 {
+        let request = next(&mut core);
+        let shown = frame(revision);
+        core.receive(attachment, inline(&request, &shown)).unwrap();
+        assert_eq!(core.frame(view), Some(&shown));
+        assert!(core.take_bulk_fetch().is_none());
+    }
+    core.open(epoch.clone(), 7).unwrap();
+    core.open(epoch, 7).unwrap();
+    let requests = core.take_requests().unwrap();
+    assert_eq!(requests.len(), 3);
+    let mut offers = Vec::new();
+    for request in &requests {
+        let (response, bytes) = offer(
+            &request.message,
+            Packet::Snapshot(frame(200).snapshot()),
+            None,
+        );
+        core.receive(attachment, response).unwrap();
+        offers.push(bytes);
+    }
+    let first = core.take_bulk_fetch().unwrap();
+    let second = core.take_bulk_fetch().unwrap();
+    assert_ne!(first.view, second.view);
+    assert!(core.take_bulk_fetch().is_none());
+    assert!(
+        core.complete_bulk_fetch(&second, offers.pop().unwrap())
+            .unwrap()
+    );
+    assert!(core.take_bulk_fetch().is_some());
 }

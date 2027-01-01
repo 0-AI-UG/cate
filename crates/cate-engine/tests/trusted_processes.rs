@@ -2117,7 +2117,20 @@ impl ScreenPeer {
         }
     }
 }
+/// The bytes of an update, fetched when they did not come in the reply.
 async fn screen_download(
+    config: &EngineConfig,
+    key: u8,
+    content: cate_protocol::screen_rpc::ScreenContent,
+) -> std::io::Result<Vec<u8>> {
+    match content {
+        cate_protocol::screen_rpc::ScreenContent::Inline(bytes) => Ok(bytes),
+        cate_protocol::screen_rpc::ScreenContent::Bulk(handle) => {
+            bulk_download(config, key, handle).await
+        }
+    }
+}
+async fn bulk_download(
     config: &EngineConfig,
     key: u8,
     handle: cate_protocol::BulkHandle,
@@ -2148,7 +2161,7 @@ fn screen_offer(
     reply: cate_protocol::screen_rpc::ScreenReply,
 ) -> (
     cate_protocol::terminal_screen::Cursor,
-    cate_protocol::BulkHandle,
+    cate_protocol::screen_rpc::ScreenContent,
     Option<cate_protocol::screen_rpc::ScreenExit>,
 ) {
     let cate_protocol::screen_rpc::ScreenReply::Update {
@@ -2173,6 +2186,99 @@ async fn screen_counts(monitor: &cate_engine::ScreenFeedMonitor, views: usize) {
         }
         sleep(Duration::from_millis(5)).await;
     }
+}
+fn large_size() -> cate_foundation::NativePtySize {
+    cate_foundation::NativePtySize {
+        rows: 100,
+        cols: 500,
+        ..pty_size()
+    }
+}
+/// A terminal whose screen is too large to come in a reply: its cells differ
+/// from their neighbours.
+async fn large_screen(handle: &TrustHandle) -> cate_engine::TrustedProcess {
+    let process = handle
+        .start_terminal(
+            TrustedProcessSpec {
+                program: "/bin/sh".into(),
+                args: [
+                    "-c",
+                    "yes ab | tr -d '\\n' | head -c 40000; echo DONE; sleep 30",
+                ]
+                .map(OsString::from)
+                .into(),
+                environment: BTreeMap::from([("PATH".into(), "/usr/bin:/bin".into())]),
+            },
+            large_size(),
+            terminal_options(),
+        )
+        .await
+        .unwrap();
+    screen_with(handle, process.id(), "DONE").await;
+    process
+}
+#[test]
+fn a_large_screen_is_fetched_by_its_own_device_until_it_is_acknowledged() {
+    use cate_protocol::screen_rpc as rpc;
+    run(async {
+        let (_fixture, config) = config();
+        let runtime = config
+            .start_local(Arc::new(PanelDocumentGuard::stateless().unwrap()))
+            .await
+            .unwrap();
+        let handle = runtime.trust();
+        grant(&handle).await;
+        let process = large_screen(&handle).await;
+        let (stop, stopped) = tokio::sync::oneshot::channel();
+        let serving = tokio::spawn(runtime.serve(async {
+            let _ = stopped.await;
+        }));
+        let terminal = handle
+            .terminal_frame(process.id())
+            .await
+            .unwrap()
+            .cursor
+            .terminal;
+        let request = rpc::ScreenNext {
+            viewer: 1,
+            told: Default::default(),
+            history_offset: 0,
+            measured_at: None,
+            view: 1,
+            terminal,
+            after: None,
+            hidden: false,
+            vt: None,
+        };
+        let mut peer = ScreenPeer::open(&config, Some(31), false).await;
+        let (cursor, content, _) = screen_offer(peer.update(&request).await);
+        assert!(matches!(content, rpc::ScreenContent::Bulk(_)));
+        assert!(screen_download(&config, 32, content.clone()).await.is_err());
+        assert!(screen_download(&config, 31, content.clone()).await.is_ok());
+        // It does not outlive its viewer.
+        let mut gone = ScreenPeer::open(&config, Some(33), false).await;
+        let (_, of_gone, _) = screen_offer(gone.update(&request).await);
+        assert!(screen_download(&config, 33, of_gone.clone()).await.is_ok());
+        drop(gone);
+        timeout(Duration::from_secs(5), async {
+            while screen_download(&config, 33, of_gone.clone()).await.is_ok() {
+                sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        handle.resize_pty(process.id(), pty_size()).await.unwrap();
+        peer.update(&rpc::ScreenNext {
+            after: Some(cursor),
+            ..request
+        })
+        .await;
+        assert!(screen_download(&config, 31, content).await.is_err());
+        drop(peer);
+        drop(process);
+        stop.send(()).unwrap();
+        serving.await.unwrap().unwrap();
+    });
 }
 #[test]
 fn admitted_screen_feeds_retry_immutably_share_live_changes_and_revoke_on_disconnect() {
@@ -2235,7 +2341,6 @@ fn admitted_screen_feeds_retry_immutably_share_live_changes_and_revoke_on_discon
             )
             .unwrap();
         assert_eq!(client.cursor(), Some(&cursor));
-        assert!(screen_download(&config, 32, frame.clone()).await.is_err());
         let other = b.update(&request).await;
         let (other_cursor, other_frame, _) = screen_offer(other);
         assert_eq!(other_cursor, cursor);
@@ -2251,7 +2356,6 @@ fn admitted_screen_feeds_retry_immutably_share_live_changes_and_revoke_on_discon
             })
             .await,
         );
-        assert!(screen_download(&config, 31, frame).await.is_err());
         client
             .install(
                 attachment,
@@ -2298,7 +2402,6 @@ fn admitted_screen_feeds_retry_immutably_share_live_changes_and_revoke_on_discon
         );
         drop(a);
         screen_counts(&monitor, 0).await;
-        assert!(screen_download(&config, 31, next_frame).await.is_err());
         assert!(
             handle
                 .cached_process_status(process.id())
@@ -2446,7 +2549,7 @@ fn screen_close_fences_unknown_ids_wakes_waiters_and_delivers_final_joined_exit(
 fn screen_payloads_obey_shared_document_file_bulk_quotas_and_viewer_caps() {
     use cate_protocol::{Reply, RpcErrorCode, RpcMethod, file_rpc, screen_rpc as rpc};
     run(async {
-        let (fixture, config) = config();
+        let (_fixture, config) = config();
         fs::write(config.runtime.workspace().join("shared"), b"safe").unwrap();
         let runtime = config
             .start_local(Arc::new(PanelDocumentGuard::stateless().unwrap()))
@@ -2455,19 +2558,11 @@ fn screen_payloads_obey_shared_document_file_bulk_quotas_and_viewer_caps() {
         let handle = runtime.trust();
         grant(&handle).await;
         let monitor = runtime.screen_feed_monitor();
-        let process = handle
-            .start_terminal(
-                spec(&fixture.root().join("quota-child"), "managed-screen"),
-                pty_size(),
-                terminal_options(),
-            )
-            .await
-            .unwrap();
+        let process = large_screen(&handle).await;
         let (stop, stopped) = tokio::sync::oneshot::channel();
         let serving = tokio::spawn(runtime.serve(async {
             let _ = stopped.await;
         }));
-        screen_with(&handle, process.id(), "QUERY-OK").await;
         let terminal = loop {
             if let Ok(frame) = handle.terminal_frame(process.id()).await {
                 break frame.cursor.terminal;
@@ -13497,7 +13592,7 @@ fn native_copy_receipts_freeze_text_check_scope_and_read_joined_exit_without_res
             }
         };
         assert!(reply.matches(&request));
-        let bytes = screen_download(&config, 129, reply.content.clone())
+        let bytes = bulk_download(&config, 129, reply.content.clone())
             .await
             .unwrap();
         assert!(
@@ -13510,7 +13605,7 @@ fn native_copy_receipts_freeze_text_check_scope_and_read_joined_exit_without_res
             matches!(foreign.call::<rpc::ReleaseText>(&reply.content).await,Reply::Ok(value)if !rpc::ReleaseText::decode_output(value.clone()).unwrap())
         );
         assert!(
-            screen_download(&config, 130, reply.content.clone())
+            bulk_download(&config, 130, reply.content.clone())
                 .await
                 .is_err()
         );
@@ -13543,7 +13638,7 @@ fn native_copy_receipts_freeze_text_check_scope_and_read_joined_exit_without_res
         };
         assert_eq!(rpc::CopyText::decode_output(value).unwrap(), reply);
         assert_eq!(
-            screen_download(&config, 129, reply.content.clone())
+            bulk_download(&config, 129, reply.content.clone())
                 .await
                 .unwrap(),
             bytes
@@ -13578,7 +13673,7 @@ fn native_copy_receipts_freeze_text_check_scope_and_read_joined_exit_without_res
         };
         let after = rpc::CopyText::decode_output(value).unwrap();
         assert!(
-            String::from_utf8(screen_download(&config, 129, after.content).await.unwrap())
+            String::from_utf8(bulk_download(&config, 129, after.content).await.unwrap())
                 .unwrap()
                 .contains("new output")
         );
@@ -13677,9 +13772,7 @@ fn native_search_receipts_bind_history_revision_and_survive_joined_exit_without_
         };
         let captured = rpc::CopyText::decode_output(value).unwrap();
         assert_eq!(
-            screen_download(&config, 131, captured.content)
-                .await
-                .unwrap(),
+            bulk_download(&config, 131, captured.content).await.unwrap(),
             "selection-00 e\u{301} 界".as_bytes()
         );
         let mut changed = request.clone();

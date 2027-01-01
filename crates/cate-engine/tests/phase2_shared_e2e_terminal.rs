@@ -525,6 +525,8 @@ fn type_command(client: &mut LocalReconnectSession, view: ScreenViewId, command:
 }
 
 async fn raw_input(client: &mut LocalReconnectSession, terminal: u64, input: &[u8]) {
+    // A prompt can show before the catalog lists its terminal.
+    await_terminal(client, terminal, |entry| entry.exit.is_none()).await;
     let intent = client.terminal_input(terminal, input.to_vec()).unwrap();
     let result = timeout(WAIT, async {
         loop {
@@ -833,7 +835,23 @@ async fn either_peer_can_read_the_same_revision_bound_native_terminal_text() {
         (&mut fixture.a, fixture.a_screen),
         (&mut fixture.b, fixture.b_screen),
     ] {
-        let cursor = wait_screen(client, view, "api-read-42").await;
+        // The prompt comes after the output, and the read is bound to the
+        // screen that has both.
+        wait_screen(client, view, "api-read-42").await;
+        let cursor = timeout(WAIT, async {
+            loop {
+                if let Some(frame) = client.session().screens().frame(view)
+                    && frame_text(frame)
+                        .rsplit_once("api-read-42")
+                        .is_some_and(|(_, after)| after.contains(PROMPT.trim_end()))
+                {
+                    return frame.cursor.clone();
+                }
+                client.step().await.unwrap();
+            }
+        })
+        .await
+        .expect("expected the next prompt");
         let size = client.session().screens().frame(view).unwrap().size;
         let selection = terminal::TerminalSelection {
             start: terminal::TerminalTextPoint { line: 0, col: 0 },

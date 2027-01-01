@@ -809,6 +809,7 @@ dependencies = [
  "hyper-util",
  "image",
  "jiff",
+ "mio",
  "nix",
  "notify",
  "reqwest",

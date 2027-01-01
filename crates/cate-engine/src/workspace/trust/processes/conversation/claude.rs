@@ -5,7 +5,12 @@ use super::{
 };
 use rpc::{ConversationMessage, ConversationRole, ConversationTraversal};
 use serde::Deserialize;
-use std::{collections::HashMap, path::Path};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::Path,
+    sync::Mutex,
+};
 
 const MAX_FORWARD_ATTACHMENT_LINKS: usize = 64;
 
@@ -23,6 +28,17 @@ pub(super) fn resume_filename(relative: &Path, name: &str, session: &str) -> boo
 }
 
 pub(super) use crate::agent_usage::claude_resume_prefix as resume_prefix;
+
+/// What a search for a title found, up to the newest record it saw then.
+#[derive(Clone)]
+struct Searched {
+    newest: (u64, [u8; 32]),
+    title: Option<String>,
+}
+/// By transcript and session: a long turn has a title read many times, and
+/// only what was appended since can change it.
+static SEARCHED: Mutex<BTreeMap<((u64, u64), String), Searched>> = Mutex::new(BTreeMap::new());
+const MAX_SEARCHED: usize = 256;
 
 pub(super) fn title(
     directory: &ConfinedDirectory,
@@ -55,10 +71,26 @@ pub(super) fn title(
         #[serde(default)]
         is_sidechain: bool,
     }
+    let key = (initial.stamp.identity, session.clone());
+    let searched = SEARCHED
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .get(&key)
+        .cloned();
+    let mut newest = None;
+    let mut found = None;
     let mut records = ReverseRecords::new(directory, plan, initial);
     while let Some(record) = records.next()? {
         if record.skipped_bytes || record.line.len() > HEADER_BYTES {
             return Ok(None);
+        }
+        let here = (record.offset, <[u8; 32]>::from(Sha256::digest(record.line)));
+        newest.get_or_insert(here);
+        // From here back it was searched before, unless the file was written
+        // anew.
+        if let Some(searched) = searched.as_ref().filter(|seen| seen.newest == here) {
+            found = searched.title.clone();
+            break;
         }
         if let Ok(metadata) = serde_json::from_slice::<Metadata>(record.line)
             && metadata.kind == "ai-title"
@@ -66,16 +98,25 @@ pub(super) fn title(
             && !metadata.is_sidechain
             && let Some(title) = metadata.ai_title.as_deref().and_then(normalize_title)
         {
-            let still_bound = directory
-                .unaliased_directory_identity(parent)
-                .is_ok_and(|identity| identity == parent_identity)
-                && directory
-                    .append_stamp(relative)
-                    .is_ok_and(|stamp| stamp.identity == initial.stamp.identity);
-            return Ok(still_bound.then_some(title));
+            found = Some(title);
+            break;
         }
     }
-    Ok(None)
+    if let Some(newest) = newest {
+        let mut kept = SEARCHED.lock().unwrap_or_else(|p| p.into_inner());
+        if kept.len() >= MAX_SEARCHED {
+            kept.clear();
+        }
+        let title = found.clone();
+        kept.insert(key, Searched { newest, title });
+    }
+    let still_bound = directory
+        .unaliased_directory_identity(parent)
+        .is_ok_and(|identity| identity == parent_identity)
+        && directory
+            .append_stamp(relative)
+            .is_ok_and(|stamp| stamp.identity == initial.stamp.identity);
+    Ok(found.filter(|_| still_bound))
 }
 
 enum Branch {
@@ -526,6 +567,73 @@ mod tests {
         ] {
             assert!(queued(json!("x"), other).is_none());
         }
+    }
+
+    #[test]
+    fn a_title_is_searched_only_in_what_was_appended_since() {
+        use cate_model::{EpochId, PanelId};
+        use cate_protocol::terminal_rpc::SessionId;
+        use std::{io::Write, os::unix::fs::FileExt};
+        let session = "125a7d46-4cc0-4d64-a0d8-e341d229ac29";
+        let fixture = TestRun::new_in(Path::new("/tmp")).unwrap();
+        let root = fixture.root().canonicalize().unwrap();
+        let workspace = root.join("p");
+        fs::create_dir(&workspace).unwrap();
+        fs::create_dir_all(root.join("conversations/project")).unwrap();
+        let relative = format!("project/{session}.jsonl");
+        let path = root.join("conversations").join(&relative);
+        let user = json!({"type":"user", "sessionId":session, "cwd":workspace,
+            "uuid":"u", "parentUuid":null, "message":{"role":"user","content":"Fix it"}});
+        let titled = |title: &str| {
+            json!({"type":"ai-title", "sessionId":session, "aiTitle":title}).to_string()
+        };
+        let filler = json!({"type":"system", "sessionId":session}).to_string();
+        fs::write(&path, format!("{user}\n{}\n{filler}\n", titled("First"))).unwrap();
+        let directory = ConfinedDirectory::open(&root.join("conversations")).unwrap();
+        let plan = ReadPlan {
+            target: super::super::api::TerminalResource {
+                session: SessionId {
+                    epoch: EpochId::new("title-epoch").unwrap(),
+                    panel: PanelId::new("title-panel").unwrap(),
+                    generation: 1,
+                },
+                terminal: 1,
+            },
+            provider: super::super::AgentProvider::ClaudeCode,
+            root: root.join("conversations"),
+            checkout: workspace.clone(),
+            workspace,
+            parent: None,
+            generation: 1,
+            source: super::super::Source {
+                relative: relative.clone().into(),
+                session: session.into(),
+                pi_leaf: super::super::pi::Leaf::Latest,
+            },
+            cursor_key: [0; 32],
+            archive_proof: None,
+        };
+        let read = || {
+            let window = directory
+                .read_append_window(Path::new(&relative), HEADER_BYTES, 64 * 1024, None)
+                .unwrap();
+            title(&directory, &plan, &window).unwrap()
+        };
+        let append = |line: &str| {
+            let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+            writeln!(file, "{line}").unwrap();
+        };
+        assert_eq!(read().as_deref(), Some("First"));
+        // A change to what was searched, which no CLI makes, goes unseen.
+        let at = fs::read_to_string(&path).unwrap().find("First").unwrap();
+        let file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+        file.write_all_at(b"Other", at as u64).unwrap();
+        append(&filler);
+        assert_eq!(read().as_deref(), Some("First"));
+        append(&titled("Newer"));
+        assert_eq!(read().as_deref(), Some("Newer"));
+        append(&filler);
+        assert_eq!(read().as_deref(), Some("Newer"));
     }
 
     #[test]

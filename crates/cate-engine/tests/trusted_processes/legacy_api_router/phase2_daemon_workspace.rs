@@ -46,7 +46,7 @@ async fn subscribe(
     match value::<doc::Subscribe>(peer, sub).await {
         DocumentRpcResult::Value(subscribed) => subscribed,
         DocumentRpcResult::Bulk(handle) => {
-            let bytes = screen_download(config, client_key, handle).await.unwrap();
+            let bytes = bulk_download(config, client_key, handle).await.unwrap();
             serde_json::from_slice(&bytes).unwrap()
         }
         DocumentRpcResult::Rejected(error) => {

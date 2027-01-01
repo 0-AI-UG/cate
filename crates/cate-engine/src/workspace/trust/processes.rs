@@ -41,6 +41,7 @@ pub(crate) use links::working_directory as process_directory;
 mod moves;
 mod nested;
 pub(crate) use moves::MovingAgent;
+mod output;
 pub(super) mod programs;
 mod prompts;
 mod reports;
@@ -432,6 +433,8 @@ struct Entry {
     leased: Arc<AtomicBool>,
     /// Its closed panel's agent was kept, or had none to keep.
     kept: bool,
+    /// The driver wakes on its output.
+    watched: bool,
 }
 
 struct AgentEntry {
@@ -479,6 +482,11 @@ struct AgentEntry {
 
 /// Running Pi `subagent` calls whose progress is kept.
 const MAX_PI_PROGRESS: usize = 16;
+
+/// What one terminal prints before the others have their turn.
+const PUMP_BUDGET: usize = 64 * 1024;
+/// How long a look at the state waits for the work under way.
+const GLANCE_WAIT: std::time::Duration = std::time::Duration::from_millis(50);
 
 /// The runtime's clock as conversation timestamps are written.
 fn step_time() -> String {
@@ -844,7 +852,11 @@ impl Entry {
                 )));
             }
         }
-        pty.write(bytes).map_err(TrustedProcessError::Io)
+        let written = pty.write(bytes).map_err(TrustedProcessError::Io)?;
+        if let Some(screen) = &mut self.screen {
+            screen.typed();
+        }
+        Ok(written)
     }
     fn resize(&mut self, size: NativePtySize) -> Result<(), TrustedProcessError> {
         if let Some(screen) = &self.screen {
@@ -927,18 +939,37 @@ impl Entry {
             }
         }
     }
-    fn pump(&mut self) -> Result<(), TrustedProcessError> {
+    fn watch(&mut self, id: TrustedProcessId, registry: &mio::Registry) {
+        if self.watched {
+            return;
+        }
+        let pty = self.pty.as_ref().is_none_or(|pty| {
+            let both = mio::Interest::READABLE | mio::Interest::WRITABLE;
+            output::watch(registry, id, pty.as_raw_fd(), both)
+        });
+        let capture = (self.capture.as_ref())
+            .and_then(capture::Capture::descriptor)
+            .is_none_or(|descriptor| {
+                output::watch(registry, id, descriptor, mio::Interest::READABLE)
+            });
+        self.watched = pty && capture;
+    }
+    /// Takes what a terminal printed, at most about `PUMP_BUDGET` so that no
+    /// terminal holds up another or a request. `true` when more may wait.
+    fn pump(&mut self) -> Result<bool, TrustedProcessError> {
         if let Some(capture) = &mut self.capture {
             capture.pump().map_err(TrustedProcessError::Io)?;
         }
         let (Some(screen), Some(pty)) = (&mut self.screen, &mut self.pty) else {
-            return Ok(());
+            return Ok(false);
         };
         screen
             .flush_expired()
             .map_err(TrustedProcessError::Screen)?;
-        for _ in 0..4 {
-            if !screen.pending_reply().is_empty() {
+        let mut taken = 0;
+        let mut drained = false;
+        loop {
+            while !screen.pending_reply().is_empty() {
                 match pty.write(screen.pending_reply()) {
                     Ok(0) => {
                         return Err(TrustedProcessError::Io(io::Error::from(
@@ -953,38 +984,56 @@ impl Entry {
                     {
                         screen.consume_reply(screen.pending_reply().len());
                     }
+                    // The terminal wakes the driver when it takes more.
                     Err(error)
                         if matches!(
                             error.kind(),
                             io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
                         ) =>
                     {
-                        return Ok(());
+                        return Ok(false);
                     }
                     Err(error) => return Err(TrustedProcessError::Io(error)),
                 }
-                if !screen.pending_reply().is_empty() {
-                    return Ok(());
+            }
+            if drained {
+                return Ok(false);
+            }
+            if taken >= PUMP_BUDGET {
+                return Ok(true);
+            }
+            // A read gives about a kilobyte on macOS; the screen is fed once
+            // for many.
+            let mut bytes = [0; MAX_PTY_IO_BYTES];
+            let mut filled = 0;
+            let mut closed = false;
+            while filled < bytes.len() {
+                match pty.read(&mut bytes[filled..]) {
+                    Ok(0) => {
+                        closed = true;
+                        break;
+                    }
+                    Ok(count) => filled += count,
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                        drained = true;
+                        break;
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                    Err(error) => return Err(TrustedProcessError::Io(error)),
                 }
             }
-            let mut bytes = [0; MAX_PTY_IO_BYTES];
-            match pty.read(&mut bytes) {
-                Ok(0) => {
-                    screen.close_output().map_err(TrustedProcessError::Screen)?;
-                    self.pty = None;
-                    return Ok(());
-                }
-                Ok(count) => {
-                    screen
-                        .feed(&bytes[..count])
-                        .map_err(TrustedProcessError::Screen)?;
-                }
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock => return Ok(()),
-                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-                Err(error) => return Err(TrustedProcessError::Io(error)),
+            if filled > 0 {
+                screen
+                    .feed(&bytes[..filled])
+                    .map_err(TrustedProcessError::Screen)?;
+                taken += filled;
+            }
+            if closed {
+                screen.close_output().map_err(TrustedProcessError::Screen)?;
+                self.pty = None;
+                return Ok(false);
             }
         }
-        Ok(())
     }
     fn stop(&mut self) -> io::Result<()> {
         self.credential = None;
@@ -1198,19 +1247,62 @@ impl Processes {
             None => Ok(()),
         }
     }
-    fn reap(&mut self, root: &std::path::Path) -> io::Result<()> {
+    /// Takes the output of the ones reported ready. Returns those with more
+    /// waiting, and whether one needs the whole look of `reap` now.
+    fn pump_ready(
+        &mut self,
+        ids: BTreeSet<TrustedProcessId>,
+    ) -> (BTreeSet<TrustedProcessId>, bool) {
+        let mut more = BTreeSet::new();
+        let mut reap = false;
+        for id in ids {
+            let Some(entry) = self.entries.get_mut(&id) else {
+                continue;
+            };
+            if entry.stop.load(Ordering::Acquire) {
+                reap = true;
+                continue;
+            }
+            let open = |entry: &Entry| {
+                (
+                    entry.pty.is_some(),
+                    (entry.capture.as_ref()).is_some_and(|capture| !capture.closed()),
+                )
+            };
+            let before = open(entry);
+            match entry.pump() {
+                Ok(true) => {
+                    more.insert(id);
+                }
+                Ok(false) => reap |= open(entry) != before,
+                // `reap` meets the same failure and stops it.
+                Err(_) => reap = true,
+            }
+        }
+        (more, reap)
+    }
+    /// The whole look. Returns those with more output waiting than one turn
+    /// takes: the poller does not report them again.
+    fn reap(&mut self, root: &std::path::Path) -> io::Result<BTreeSet<TrustedProcessId>> {
+        let mut more = BTreeSet::new();
         self.keep_closed_agents();
-        for entry in self.entries.values_mut() {
+        for (id, entry) in &mut self.entries {
             let requested_stop = entry.stop.load(Ordering::Acquire);
             let previously_finished = entry.finished;
             if requested_stop {
                 entry.stop()?;
             } else {
-                if entry.pump().is_err() {
-                    if let Some(screen) = &mut entry.screen {
-                        screen.block();
+                match entry.pump() {
+                    Ok(true) => {
+                        more.insert(*id);
                     }
-                    entry.stop()?;
+                    Ok(false) => {}
+                    Err(_) => {
+                        if let Some(screen) = &mut entry.screen {
+                            screen.block();
+                        }
+                        entry.stop()?;
+                    }
                 }
                 if let Some(child) = &mut entry.child
                     && let Some(status) = child.try_wait()?
@@ -1234,7 +1326,7 @@ impl Processes {
             }
         }
         self.retire_closed();
-        Ok(())
+        Ok(more)
     }
 }
 impl Inner {
@@ -1296,6 +1388,7 @@ impl Inner {
                 stop: stop.clone(),
                 leased: leased.clone(),
                 kept: false,
+                watched: false,
             },
         );
         state.processes.next = next;
@@ -1635,7 +1728,7 @@ fn verify_processes(inner: &Inner, state: &mut State) -> Result<(), TrustedProce
     inner.verify_process_root(state)?;
     let reaped = state.processes.reap(inner._endpoint.paths().directory());
     inner.process_activity_changed(state);
-    reaped.map_err(|_| {
+    reaped.map(drop).map_err(|_| {
         inner.block();
         TrustedProcessError::Trust(TrustError::Work)
     })
@@ -2217,13 +2310,26 @@ impl TrustHandle {
         .await
         .map_err(TrustedProcessError::Trust)
     }
+    /// The state for a short look that must not wait for long: its caller may
+    /// hold a lock which the work under way needs. Output is taken many times
+    /// a second, so a look waits for that to pass before it is refused.
+    fn glance(&self) -> Result<std::sync::MutexGuard<'_, State>, TrustError> {
+        let deadline = Instant::now() + GLANCE_WAIT;
+        loop {
+            match self.inner.state.try_lock() {
+                Ok(state) => return Ok(state),
+                Err(std::sync::TryLockError::WouldBlock) if Instant::now() < deadline => {
+                    std::thread::sleep(std::time::Duration::from_micros(200));
+                }
+                Err(_) => return Err(TrustError::Capacity),
+            }
+        }
+    }
     pub(crate) fn cached_terminal_finished(
         &self,
         id: TrustedProcessId,
     ) -> Result<Option<bool>, TrustError> {
-        self.inner
-            .state
-            .try_lock()
+        self.glance()
             .map(|state| state.processes.entries.get(&id).map(|entry| entry.finished))
             .map_err(|_| TrustError::Capacity)
     }
@@ -2253,11 +2359,7 @@ impl TrustHandle {
     /// The work closing the terminal would end: a live process other than a
     /// shell at its prompt. Reads the PTY's foreground now.
     pub(crate) fn terminal_work(&self, id: TrustedProcessId) -> Result<TerminalWork, TrustError> {
-        let mut state = self
-            .inner
-            .state
-            .try_lock()
-            .map_err(|_| TrustError::Capacity)?;
+        let mut state = self.glance()?;
         let Processes {
             entries, programs, ..
         } = &mut state.processes;
@@ -2281,11 +2383,7 @@ impl TrustHandle {
         &self,
         id: TrustedProcessId,
     ) -> Result<Option<AgentProvider>, TrustError> {
-        let state = self
-            .inner
-            .state
-            .try_lock()
-            .map_err(|_| TrustError::Capacity)?;
+        let state = self.glance()?;
         Ok(state.processes.entries.get(&id).and_then(|entry| {
             let agent = entry.agent.as_ref()?;
             let provider = agent.activity.provider();
@@ -2378,9 +2476,7 @@ impl TrustHandle {
         .unwrap_or_default()
     }
     pub fn tracked_processes(&self) -> Result<usize, TrustError> {
-        self.inner
-            .state
-            .try_lock()
+        self.glance()
             .map(|state| state.processes.entries.len())
             .map_err(|_| TrustError::Capacity)
     }
@@ -2390,9 +2486,7 @@ impl TrustHandle {
         &self,
         id: TrustedProcessId,
     ) -> Result<Option<TrustedProcessStatus>, TrustError> {
-        self.inner
-            .state
-            .try_lock()
+        self.glance()
             .map(|state| state.processes.entries.get(&id).map(|entry| entry.status))
             .map_err(|_| TrustError::Capacity)
     }
@@ -3067,6 +3161,7 @@ impl TrustHandle {
                         stop: stop.clone(),
                         leased: leased.clone(),
                         kept: false,
+                        watched: false,
                     },
                 );
                 state.processes.next = id.0;
@@ -3409,6 +3504,12 @@ impl TrustHandle {
         .await?
     }
     pub async fn reap_processes(&self) -> Result<(), TrustError> {
+        self.reap_watching(None).await.map(drop)
+    }
+    async fn reap_watching(
+        &self,
+        registry: Option<Arc<mio::Registry>>,
+    ) -> Result<BTreeSet<TrustedProcessId>, TrustError> {
         let handle = self.clone();
         self.process_work(move |inner, state| {
             // Acquire prior lease drops before scanning; later drops stay flagged.
@@ -3420,7 +3521,7 @@ impl TrustHandle {
             let result = if allowed {
                 state.processes.reap(inner._endpoint.paths().directory())
             } else {
-                state.processes.stop_all()
+                state.processes.stop_all().map(|()| BTreeSet::new())
             };
             inner.observe_typed_agents(state);
             let now = Instant::now();
@@ -3490,6 +3591,11 @@ impl TrustHandle {
                 }
             }
             inner.process_activity_changed(state);
+            if let Some(registry) = registry {
+                for (id, entry) in &mut state.processes.entries {
+                    entry.watch(*id, &registry);
+                }
+            }
             result.map_err(|_| {
                 inner.block();
                 TrustError::Work
@@ -3497,26 +3603,62 @@ impl TrustHandle {
         })
         .await?
     }
+    /// Takes terminal output as it arrives, and looks over the processes on a
+    /// slow tick. Nothing wakes while there is no process.
     pub(crate) async fn drive_processes(&self) -> Result<(), TrustError> {
         let mut activity = self.process_activity();
         let needs_reap =
             |active| active != 0 || self.inner.cleanup_requested.load(Ordering::Acquire);
+        let mut readiness = output::Readiness::new().map_err(|_| TrustError::Work)?;
+        let registry = Arc::new(readiness.registry().map_err(|_| TrustError::Work)?);
+        let mut ready = BTreeSet::new();
+        let mut reap_at = tokio::time::Instant::now();
         loop {
-            let active = *activity.borrow_and_update();
-            if needs_reap(active) {
-                // A terminal takes about a kilobyte at once.
-                let typing = self.inner.typing_long_prompt.load(Ordering::Acquire);
-                let pause = if typing { 5 } else { 100 };
-                tokio::time::sleep(std::time::Duration::from_millis(pause)).await;
-            } else {
+            if !needs_reap(*activity.borrow_and_update()) {
                 activity.changed().await.map_err(|_| TrustError::Stopped)?;
-            }
-            if !needs_reap(*activity.borrow()) {
+                reap_at = tokio::time::Instant::now();
                 continue;
             }
-            match self.reap_processes().await {
-                Err(TrustError::Capacity) => {}
-                result => result?,
+            let reap = tokio::select! {
+                biased;
+                () = tokio::time::sleep_until(reap_at) => true,
+                changed = activity.changed() => {
+                    changed.map_err(|_| TrustError::Stopped)?;
+                    true
+                }
+                woken = readiness.ready(&mut ready) => {
+                    woken.map_err(|_| TrustError::Work)?;
+                    false
+                }
+                () = tokio::task::yield_now(), if !ready.is_empty() => false,
+            };
+            if reap {
+                match self.reap_watching(Some(registry.clone())).await {
+                    Err(TrustError::Capacity) => {}
+                    result => ready.extend(result?),
+                }
+                // A long prompt goes in a kilobyte at a time.
+                let typing = self.inner.typing_long_prompt.load(Ordering::Acquire);
+                let pause = if typing { 5 } else { 100 };
+                reap_at = tokio::time::Instant::now() + std::time::Duration::from_millis(pause);
+            } else if !ready.is_empty() {
+                let ids = std::mem::take(&mut ready);
+                let (more, ended) = self
+                    .driver_work(move |inner, state| {
+                        let current = inner.changed.borrow();
+                        let allowed = current.trusted && current.health == TrustHealth::Ready;
+                        drop(current);
+                        if allowed {
+                            state.processes.pump_ready(ids)
+                        } else {
+                            Default::default()
+                        }
+                    })
+                    .await?;
+                ready = more;
+                if ended {
+                    reap_at = tokio::time::Instant::now();
+                }
             }
         }
     }

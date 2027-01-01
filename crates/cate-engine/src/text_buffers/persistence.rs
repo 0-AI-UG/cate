@@ -71,6 +71,44 @@ fn is_false(value: &bool) -> bool {
     !value
 }
 
+/// One replica's checkpoint, sealed and in hex. Saving the whole history of
+/// every open file at each edit of one of them is what this avoids.
+#[derive(Clone, Default)]
+pub(super) struct Sealed(std::sync::Arc<std::sync::Mutex<Option<SealedText>>>);
+struct SealedText {
+    version: TextVersion,
+    actor: TextActorId,
+    public: Vec<u8>,
+    text: std::sync::Arc<str>,
+}
+impl Sealed {
+    /// The checkpoint of `replica`, which is at `version`.
+    fn of(
+        &self,
+        replica: &TextReplica,
+        version: &TextVersion,
+        key: &SigningKey,
+        context: [u8; 32],
+    ) -> Result<std::sync::Arc<str>> {
+        let mut kept = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(sealed) = kept.as_ref()
+            && sealed.version == *version
+            && sealed.actor == replica.actor()
+            && sealed.public == key.public_key()
+        {
+            return Ok(std::sync::Arc::clone(&sealed.text));
+        }
+        let text: std::sync::Arc<str> = encode(&replica.checkpoint()?.seal(key, context)?).into();
+        *kept = Some(SealedText {
+            version: version.clone(),
+            actor: replica.actor(),
+            public: key.public_key().to_vec(),
+            text: std::sync::Arc::clone(&text),
+        });
+        Ok(text)
+    }
+}
+
 pub(super) struct Persistence {
     state: JsonStore<Envelope>,
     keys: JsonStore<Key>,
@@ -266,6 +304,7 @@ fn stored_entry(
         save_counter: saved.save_counter,
         save: saved.save,
         last_save: saved.last_save,
+        sealed: Sealed::default(),
     };
     if !entry.valid_saves() || (format == 1 && entry.save_counter != 0) {
         return Err(Damaged);
@@ -456,8 +495,12 @@ impl Persistence {
             if entry.read_only {
                 stored.format = 5;
             }
-            let checkpoint = entry.replica.checkpoint()?.seal(key, self.context)?;
-            let draft = entry.replica.snapshot()?.text;
+            let snapshot = entry.replica.snapshot()?;
+            let checkpoint =
+                entry
+                    .sealed
+                    .of(&entry.replica, &snapshot.version, key, self.context)?;
+            let draft = snapshot.text;
             let baseline_text = entry.stored_baseline(&draft);
             let save_bytes =
                 serde_json::to_vec(&(entry.save_counter, &entry.save, &entry.last_save))
@@ -465,12 +508,7 @@ impl Persistence {
                     .len();
             // Bound retained encodings before building the full signed payload.
             reserved = reserved
-                .checked_add(
-                    checkpoint
-                        .len()
-                        .checked_mul(2)
-                        .ok_or(TextBufferError::Capacity)?,
-                )
+                .checked_add(checkpoint.len())
                 .and_then(|n| n.checked_add(entry.path.as_os_str().len() * 4))
                 .and_then(|n| n.checked_add(entry.external.as_ref().map_or(0, |s| s.len()) * 6))
                 .and_then(|n| n.checked_add(baseline_text.map_or(0, str::len) * 6))
@@ -488,7 +526,7 @@ impl Persistence {
                 read_only: entry.read_only,
                 baseline_text: baseline_text.map(str::to_owned),
                 external: entry.external.clone(),
-                checkpoint: encode(&checkpoint),
+                checkpoint: checkpoint.to_string(),
                 save_counter: entry.save_counter,
                 save: entry.save.clone(),
                 last_save: entry.last_save.clone(),
@@ -582,6 +620,36 @@ mod tests {
         let registry = directory.join("text-buffers.json");
         let key = directory.join("text-checkpoint-key.json");
         (fixture, registry, key)
+    }
+
+    #[test]
+    fn a_checkpoint_is_sealed_again_only_after_the_text_changed_or_for_another_key() {
+        let limits = TextBufferOptions::default().text;
+        let actor = TextActorId::new([2; 16]).unwrap();
+        let mut replica = TextSeed::new(TextBufferId::new([1; 16]).unwrap(), "abc", limits)
+            .and_then(|seed| seed.join(actor, limits))
+            .unwrap();
+        let (key, _) = SigningKey::generate().unwrap();
+        let sealed = Sealed::default();
+        let of = |replica: &TextReplica, key: &SigningKey| {
+            let version = replica.snapshot().unwrap().version;
+            sealed.of(replica, &version, key, [0; 32]).unwrap()
+        };
+        let first = of(&replica, &key);
+        assert!(Arc::ptr_eq(&first, &of(&replica, &key)));
+        replica
+            .edit(&TextEdit {
+                expected: replica.snapshot().unwrap().version,
+                start: 0,
+                delete_bytes: 0,
+                insert: "x".into(),
+            })
+            .unwrap();
+        let edited = of(&replica, &key);
+        assert_ne!(first, edited);
+        assert!(Arc::ptr_eq(&edited, &of(&replica, &key)));
+        let (other, _) = SigningKey::generate().unwrap();
+        assert!(!Arc::ptr_eq(&edited, &of(&replica, &other)));
     }
 
     #[tokio::test]

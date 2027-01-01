@@ -298,7 +298,7 @@ impl TerminalView {
         }
     }
 
-    fn update_frame(&mut self, state: Option<ScreenViewState>, frame: Option<&Frame>) -> bool {
+    fn update_frame(&mut self, state: Option<ScreenViewState>, frame: Option<&Arc<Frame>>) -> bool {
         let scrolling = state == Some(ScreenViewState::Scrolling)
             || (state == Some(ScreenViewState::Loading) && self.frame.is_some());
         match frame {
@@ -308,7 +308,7 @@ impl TerminalView {
                     .as_ref()
                     .is_none_or(|old| old.cursor != frame.cursor)
                 {
-                    self.frame = Some(Arc::new(frame.clone()));
+                    self.frame = Some(Arc::clone(frame));
                 }
             }
             // Only a viewport replacement on this view may display its old frame.
@@ -491,9 +491,9 @@ impl TerminalViews {
                 let screens = session.screens();
                 let state = screens.state(view.id);
                 pane.failed = state == Some(ScreenViewState::Failed);
-                let frame = screens.frame(view.id);
+                let frame = screens.shared_frame(view.id);
                 pane.held = screens.held_by(view.id).cloned();
-                pane.scrolling = view.update_frame(state, frame);
+                pane.scrolling = view.update_frame(state, frame.as_ref());
                 pane.frame.clone_from(&view.frame);
                 pane.find.clone_from(&view.find);
                 if let Some(frame) = frame.filter(|frame| !frame.metadata.blocked) {
@@ -1385,7 +1385,7 @@ mod scrollback_tests {
             },
             cells: vec![Cell::default()],
         };
-        assert!(!view.update_frame(Some(ScreenViewState::Live), Some(&frame)));
+        assert!(!view.update_frame(Some(ScreenViewState::Live), Some(&Arc::new(frame.clone()))));
         let retained = view.frame.clone().unwrap();
         assert!(view.update_frame(Some(ScreenViewState::Loading), None));
         assert!(Arc::ptr_eq(view.frame.as_ref().unwrap(), &retained));
@@ -1397,7 +1397,10 @@ mod scrollback_tests {
             assert_ne!(reopened, first);
             assert_eq!(screens.state(reopened), Some(ScreenViewState::Loading));
             let mut view = TerminalView::new(terminal, reopened);
-            assert!(!view.update_frame(screens.state(reopened), screens.frame(reopened)));
+            assert!(!view.update_frame(
+                screens.state(reopened),
+                screens.shared_frame(reopened).as_ref()
+            ));
             assert!(view.frame.is_none());
         }
     }

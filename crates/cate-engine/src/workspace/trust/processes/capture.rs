@@ -2,6 +2,7 @@ use super::TrustedProcessStatus;
 use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
 use std::{
     io::{self, PipeReader, Read},
+    os::fd::{AsRawFd, RawFd},
     process::Stdio,
     time::{Duration, Instant},
 };
@@ -60,6 +61,9 @@ impl Capture {
     }
     pub fn closed(&self) -> bool {
         self.stdout.is_none()
+    }
+    pub fn descriptor(&self) -> Option<RawFd> {
+        self.stdout.as_ref().map(AsRawFd::as_raw_fd)
     }
     fn fail(&mut self, failure: CaptureFailure) {
         self.failure.get_or_insert(failure);

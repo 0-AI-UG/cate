@@ -7,6 +7,8 @@ use cate_protocol::{
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, time::Duration};
 pub const MAX_CLIENT_SCREENS: usize = rpc::MAX_VIEWS;
+/// Transfers under way at once: what the runtime holds for one connection.
+const MAX_FETCHES: usize = 2;
 const CAPACITY_RETRY_SLOTS: usize = 8;
 const CAPACITY_RETRY_SPACING_MS: u64 = 20;
 
@@ -90,6 +92,12 @@ enum Closing {
     Ended,
     Failed,
 }
+/// What an update says about its bytes.
+struct Update {
+    cursor: Cursor,
+    exit: Option<rpc::ScreenExit>,
+    reset: Option<Size>,
+}
 /// The next bytes of a VT view. A `reset` means: clear the screen, take this
 /// grid, then these bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -171,7 +179,7 @@ pub struct ScreenConnection {
     pending: BTreeMap<u64, Pending>,
     cancellations: Vec<u64>,
     last_fetch: u64,
-    active_fetch: Option<ScreenBulkFetch>,
+    fetches: Vec<ScreenBulkFetch>,
 }
 impl ScreenConnection {
     pub fn attach(&mut self) -> Result<ScreenConnectionId, ScreenConnectionIssue> {
@@ -194,7 +202,7 @@ impl ScreenConnection {
             self.views.clear();
             self.pending.clear();
             self.cancellations.clear();
-            self.active_fetch = None;
+            self.fetches.clear();
         }
     }
     pub fn open(
@@ -303,6 +311,9 @@ impl ScreenConnection {
     }
     pub fn frame(&self, id: ScreenViewId) -> Option<&Frame> {
         self.views.get(&id)?.projection.frame()
+    }
+    pub fn shared_frame(&self, id: ScreenViewId) -> Option<std::sync::Arc<Frame>> {
+        self.views.get(&id)?.projection.shared_frame()
     }
     pub fn requested_history_offset(&self, id: ScreenViewId) -> Option<u16> {
         Some(self.views.get(&id)?.desired_offset)
@@ -774,9 +785,17 @@ impl ScreenConnection {
                             reset,
                             ..
                         } => {
-                            if frame.descriptor.length == 0
-                                || frame.descriptor.length > MAX_PACKET_BYTES as u64
-                                || frame.descriptor.id == 0
+                            let sized = match &frame {
+                                rpc::ScreenContent::Inline(bytes) => {
+                                    (1..=rpc::MAX_INLINE_BYTES).contains(&bytes.len())
+                                }
+                                rpc::ScreenContent::Bulk(handle) => {
+                                    (1..=MAX_PACKET_BYTES as u64)
+                                        .contains(&handle.descriptor.length)
+                                        && handle.descriptor.id != 0
+                                }
+                            };
+                            if !sized
                                 || exit.is_some_and(|e| !e.valid())
                                 || view
                                     .cursor()
@@ -787,18 +806,33 @@ impl ScreenConnection {
                             {
                                 return Err(ScreenConnectionIssue::MalformedReply);
                             }
-                            view.offer = Some((
-                                ScreenBulkFetch {
-                                    remote_view: view.remote,
-                                    connection,
-                                    view: view_id,
-                                    cursor,
-                                    handle: frame,
-                                    exit,
-                                    reset,
-                                },
-                                false,
-                            ));
+                            match frame {
+                                // A view on its way out takes no more.
+                                rpc::ScreenContent::Inline(bytes) => {
+                                    if view.closing.is_none() {
+                                        let update = Update {
+                                            cursor,
+                                            exit,
+                                            reset,
+                                        };
+                                        self.install(view_id, update, bytes)?;
+                                    }
+                                }
+                                rpc::ScreenContent::Bulk(handle) => {
+                                    view.offer = Some((
+                                        ScreenBulkFetch {
+                                            remote_view: view.remote,
+                                            connection,
+                                            view: view_id,
+                                            cursor,
+                                            handle,
+                                            exit,
+                                            reset,
+                                        },
+                                        false,
+                                    ));
+                                }
+                            }
                             Ok(())
                         }
                     }
@@ -853,15 +887,14 @@ impl ScreenConnection {
             }
         }
     }
+    /// The next transfer to start. A few views fetch at once, in turn.
     pub fn take_bulk_fetch(&mut self) -> Option<ScreenBulkFetch> {
-        if self
-            .active_fetch
-            .as_ref()
-            .is_some_and(|fetch| self.is_bulk_fetch_current(fetch))
-        {
+        let mut fetches = std::mem::take(&mut self.fetches);
+        fetches.retain(|fetch| self.is_bulk_fetch_current(fetch));
+        self.fetches = fetches;
+        if self.fetches.len() >= MAX_FETCHES {
             return None;
         }
-        self.active_fetch = None;
         let ready: Vec<_> = self
             .views
             .iter()
@@ -881,7 +914,7 @@ impl ScreenConnection {
         *taken = true;
         self.last_fetch = id.0;
         let fetch = fetch.clone();
-        self.active_fetch = Some(fetch.clone());
+        self.fetches.push(fetch.clone());
         Some(fetch)
     }
     pub fn is_bulk_fetch_current(&self, fetch: &ScreenBulkFetch) -> bool {
@@ -901,29 +934,43 @@ impl ScreenConnection {
         if !self.is_bulk_fetch_current(fetch) {
             return Ok(false);
         }
-        self.active_fetch = None;
+        self.fetches.retain(|under_way| under_way != fetch);
         if bytes.len() as u64 != fetch.handle.descriptor.length
             || <[u8; 32]>::from(Sha256::digest(&bytes)) != fetch.handle.descriptor.sha256
         {
             return Err(ScreenConnectionIssue::CorruptContent);
         }
-        let view = self.views.get_mut(&fetch.view).expect("fetch view");
+        let update = Update {
+            cursor: fetch.cursor.clone(),
+            exit: fetch.exit,
+            reset: fetch.reset,
+        };
+        self.install(fetch.view, update, bytes)?;
+        Ok(true)
+    }
+    fn install(
+        &mut self,
+        id: ScreenViewId,
+        update: Update,
+        bytes: Vec<u8>,
+    ) -> Result<(), ScreenConnectionIssue> {
+        let view = self.views.get_mut(&id).expect("updated view");
         if let Some(vt) = &mut view.vt {
             let before = vt.size.map(grid);
-            vt.cursor = Some(fetch.cursor.clone());
-            vt.size = fetch.reset.or(vt.size);
+            vt.cursor = Some(update.cursor.clone());
+            vt.size = update.reset.or(vt.size);
             vt.output = Some(VtOutput {
-                reset: fetch.reset,
+                reset: update.reset,
                 bytes,
             });
             view.settle |= before != vt.size.map(grid);
             view.offer = None;
             view.downloads = 0;
-            view.exit = fetch.exit;
+            view.exit = update.exit;
             if view.exit.is_some() {
                 view.closing = Some(Closing::Ended);
             }
-            return Ok(true);
+            return Ok(());
         }
         let packet =
             Packet::decode_binary(&bytes).map_err(|_| ScreenConnectionIssue::MalformedReply)?;
@@ -931,10 +978,9 @@ impl ScreenConnection {
             Packet::Snapshot(s) => &s.cursor,
             Packet::Delta(d) => &d.to,
         };
-        if cursor != &fetch.cursor {
+        if cursor != &update.cursor {
             return Err(ScreenConnectionIssue::MalformedReply);
         }
-        let view = self.views.get_mut(&fetch.view).expect("fetch view");
         let before = view.projection.frame().map(|frame| grid(frame.size));
         // The first frame shows the lines the offset named, or the oldest
         // ones left. Later frames keep them, also across a resize.
@@ -952,15 +998,15 @@ impl ScreenConnection {
         view.projection
             .install(view.projection_id, packet)
             .map_err(|_| ScreenConnectionIssue::MalformedReply)?;
-        view.desired_offset = fetch.cursor.viewport;
+        view.desired_offset = update.cursor.viewport;
         view.offer = None;
         view.downloads = 0;
-        view.exit = fetch.exit;
+        view.exit = update.exit;
         if view.exit.is_some() {
             view.closing = Some(Closing::Ended);
         }
         view.settle |= before != view.projection.frame().map(|frame| grid(frame.size));
-        Ok(true)
+        Ok(())
     }
     pub fn fail_bulk_fetch(
         &mut self,
@@ -969,7 +1015,7 @@ impl ScreenConnection {
         if !self.is_bulk_fetch_current(fetch) {
             return Ok(());
         }
-        self.active_fetch = None;
+        self.fetches.retain(|under_way| under_way != fetch);
         let view = self.views.get_mut(&fetch.view).expect("fetch view");
         view.downloads += 1;
         if view.downloads >= 3 {

@@ -27,7 +27,14 @@ async fn osc52_offers_follow_the_pty_when_one_desktop_retires_its_screen() {
     }
 
     retire_screen(&mut fixture.a, a_screen).await;
-    assert_eq!(fixture.screen_feeds.usage().viewers, 1);
+    // The runtime counts the viewer until a request still under way ends.
+    tokio::time::timeout(std::time::Duration::from_secs(8), async {
+        while fixture.screen_feeds.usage().viewers != 1 {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the retired screen feed was not released");
     raw_input(
         &mut fixture.b,
         terminal,

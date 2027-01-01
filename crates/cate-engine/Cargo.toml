@@ -33,6 +33,7 @@ hyper = { workspace = true, features = ["server", "http1"] }
 hyper-util = { workspace = true, features = ["tokio"] }
 image.workspace = true
 jiff.workspace = true
+mio = { workspace = true, features = ["os-poll", "os-ext"] }
 nix = { workspace = true, features = ["user"] }
 notify.workspace = true
 reqwest.workspace = true

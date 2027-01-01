@@ -185,6 +185,8 @@ struct Entry {
     save_counter: u64,
     save: Option<saves::Intent>,
     last_save: Option<saves::Receipt>,
+    /// The checkpoint as last written, kept while the text does not change.
+    sealed: persistence::Sealed,
 }
 impl Entry {
     fn draft_disk(&self, draft: &str) -> TextDiskVersion {
@@ -218,6 +220,7 @@ impl Entry {
             save_counter: self.save_counter,
             save: self.save.clone(),
             last_save: self.last_save.clone(),
+            sealed: self.sealed.clone(),
         }
     }
     fn snapshot(&self) -> Result<TextFileSnapshot> {
@@ -451,6 +454,7 @@ impl Registry {
                 save_counter: 0,
                 save: None,
                 last_save: None,
+                sealed: Default::default(),
             },
         ))
     }
