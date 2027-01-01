@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+## [2.2.0-beta.16] - 2027-01-01
+
+The desktop app is the same as in 2.2.0-beta.15. Connection compatibility version is still 6; Cate Mobile 0.1.11 (39) matches it. 0.1.8 to 0.1.10 still connect.
+
+## [iOS 0.1.11 (39)] - 2027-01-01
+
+### Changed
+
+- **Images in a phone chat** stay on the phone, up to 200 MB, and show at once the next time, also after the app was closed. Forgetting a computer removes its images.
+
+### Fixed
+
+- **The back button and the swipe back** in a phone chat no longer go missing. Home hid the bar that every screen shares.
+- **The first prompt of a new agent** shows once in the phone chat, not also as a queued message.
+
 ## [2.2.0-beta.15] - 2026-12-31
 
 Connection compatibility version is still 6; Cate Mobile 0.1.10 (38) matches it. 0.1.8 and 0.1.9 still connect.
