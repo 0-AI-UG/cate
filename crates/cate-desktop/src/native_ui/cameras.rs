@@ -24,14 +24,32 @@ impl WorkspacesView {
         places.extend(self.cameras.of(folder));
         canvas.update(cx, |canvas, _| canvas.restore_cameras(places));
         let folder = folder.clone();
-        self.camera_watch = Some(cx.observe(canvas, move |app, canvas, cx| {
-            if app.note_cameras(&folder, &canvas, cx) {
-                app.camera_save = Some(cx.spawn(async move |app, cx| {
-                    cx.background_executor().timer(SETTLE).await;
-                    let _ = app.update(cx, |app, cx| app.save_cameras(cx));
-                }));
-            }
-        }));
+        let (moved, moving) = (folder.clone(), canvas.downgrade());
+        let redraw = canvas.read(cx).redraw();
+        self.camera_watch = Some(gpui_kit::Subscription::join(
+            cx.observe(canvas, move |app, canvas, cx| {
+                app.camera_moved(&folder, &canvas, cx);
+            }),
+            cx.observe(&redraw, move |app, _, cx| {
+                if let Some(canvas) = moving.upgrade() {
+                    app.camera_moved(&moved, &canvas, cx);
+                }
+            }),
+        ));
+    }
+
+    fn camera_moved(
+        &mut self,
+        folder: &DesktopWorkspace,
+        canvas: &Entity<WorkspaceCanvas>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.note_cameras(folder, canvas, cx) {
+            self.camera_save = Some(cx.spawn(async move |app, cx| {
+                cx.background_executor().timer(SETTLE).await;
+                let _ = app.update(cx, |app, cx| app.save_cameras(cx));
+            }));
+        }
     }
 
     pub(super) fn note_cameras(

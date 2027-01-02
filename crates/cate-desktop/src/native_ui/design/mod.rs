@@ -11,6 +11,7 @@ pub(super) mod list_nav;
 mod menu;
 mod resize_line;
 mod search_field;
+mod sweep;
 mod theme;
 mod tip;
 
@@ -32,6 +33,7 @@ pub(super) use menu::{
 };
 pub(super) use resize_line::resize_line;
 pub(super) use search_field::search_field;
+pub(super) use sweep::{Pulsing, Shimmering};
 #[cfg(test)]
 pub(super) use theme::catalog;
 pub(super) use theme::{
@@ -54,14 +56,14 @@ pub(super) fn ui_px(pixels: f32) -> gpui_kit::Rems {
 
 /// A place in an element's own points, such as an event's position, in points
 /// of the window. The two differ inside the canvas world, which is drawn under
-/// one scale; whatever keeps a place for later or for elsewhere keeps this.
+/// the camera; whatever keeps a place for later or for elsewhere keeps this.
 pub(super) fn in_window(place: Point<Pixels>, window: &Window) -> Point<Pixels> {
-    place * window.element_scale()
+    window.element_transform().to_window(place)
 }
 
 /// The same for an area, such as where an element is drawn.
 pub(super) fn area_in_window(area: Bounds<Pixels>, window: &Window) -> Bounds<Pixels> {
-    area.map(|value| value * window.element_scale())
+    window.element_transform().area_to_window(area)
 }
 
 /// Layout metrics from the legacy desktop (Tailwind px values).

@@ -67,6 +67,7 @@ mod sidebar;
 mod sidebar_menu;
 mod sidebar_panels;
 mod sidebar_selection;
+mod sidebar_view;
 mod skills;
 mod ssh_prompt;
 mod status_card;
@@ -575,6 +576,7 @@ struct WorkspacesView {
     settings_observed: Option<String>,
     /// The computer picked in the settings window.
     settings_computer: Option<String>,
+    sidebar_view: sidebar_view::Sidebar,
     sidebar_hidden: bool,
     /// The sidebar on its way in or out.
     sidebar_slide: Option<sidebar::Slide>,
@@ -932,6 +934,7 @@ impl WorkspacesView {
             settings_scrolled: false,
             settings_observed: None,
             settings_computer: None,
+            sidebar_view: sidebar_view::Sidebar::new(cx),
             sidebar_hidden: false,
             sidebar_slide: None,
             sidebar_menu_for: None,

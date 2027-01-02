@@ -1,0 +1,1823 @@
+diff --git a/gpui-base-0.10.0/src/text_selection.rs b/gpui-base-0.10.0/src/text_selection.rs
+index 2f6a3067b..f6bf11a0f 100644
+--- a/gpui-base-0.10.0/src/text_selection.rs
++++ b/gpui-base-0.10.0/src/text_selection.rs
+@@ -2033,7 +2033,7 @@ impl WindowSelectionState {
+         // the bounds first: each hit test walks the frame's hitboxes
+         self.touch.covers(position)
+             || self.keep_regions.values().any(|hitbox| {
+-                hitbox.bounds.contains(&(position / hitbox.scale))
++                hitbox.bounds.contains(&hitbox.transform.from_window(position))
+                     && hitbox.is_hovered_at(position, window)
+             })
+     }
+@@ -2230,11 +2230,11 @@ impl WindowSelectionState {
+             .borrow()
+             .values()
+             .find(|text| text.registration.hitbox.is_hovered(window))
+-            .map(|text| text.registration.hitbox.scale);
+-        let scale = hovered
+-            .or_else(|| Some(self.anchor_registration()?.1.hitbox.scale))
+-            .unwrap_or(1.);
+-        position * window.element_scale() / scale
++            .map(|text| text.registration.hitbox.transform.clone());
++        let text = hovered
++            .or_else(|| Some(self.anchor_registration()?.1.hitbox.transform.clone()))
++            .unwrap_or_default();
++        text.from_window(window.element_transform().to_window(position))
+     }
+ 
+     fn begin_in_window(
+@@ -2715,7 +2715,8 @@ impl WindowSelectionState {
+                 visible_bounds.bottom() - HIT_TEST_INSET,
+             ),
+         );
+-        self.auto_scroll.last_drag_position = Some(event_position * registration.hitbox.scale);
++        self.auto_scroll.last_drag_position =
++            Some(registration.hitbox.transform.to_window(event_position));
+         self.auto_scroll_stall = (None, 0);
+         let window = window.window_handle();
+         self.auto_scroll.set(delta, cx, move |delta, state, cx| {
+@@ -3431,7 +3432,7 @@ fn schedule_selection_frame(
+ }
+ 
+ fn press_is_in_viewport(position: Point<Pixels>, window: &Window) -> bool {
+-    Bounds::new(Point::default(), window.viewport_size()).contains(&position)
++    window.viewport_bounds().contains(&position)
+ }
+ 
+ fn paint_text_selection(state: &Entity<WindowSelectionState>, window: &mut Window, cx: &mut App) {
+diff --git a/gpui-component-0.10.0/src/input/popovers/caret_anchored.rs b/gpui-component-0.10.0/src/input/popovers/caret_anchored.rs
+index 53c5769f3..3435c3c10 100644
+--- a/gpui-component-0.10.0/src/input/popovers/caret_anchored.rs
++++ b/gpui-component-0.10.0/src/input/popovers/caret_anchored.rs
+@@ -37,14 +37,14 @@ fn fit_popup_origin(
+     anchor: Point<Pixels>,
+     popup_height: Pixels,
+     geometry: PrepaintCaretGeometry,
+-    viewport_height: Pixels,
++    viewport: Bounds<Pixels>,
+ ) -> Point<Pixels> {
+-    let space_below = viewport_height - anchor.y;
+-    let space_above = caret_top(geometry) - CARET_GAP;
++    let space_below = viewport.bottom() - anchor.y;
++    let space_above = caret_top(geometry) - CARET_GAP - viewport.top();
+     if popup_height <= space_below || space_above <= space_below {
+         return anchor;
+     }
+-    Point::new(anchor.x, (space_above - popup_height).max(px(0.)))
++    Point::new(anchor.x, viewport.top() + (space_above - popup_height).max(px(0.)))
+ }
+ 
+ /// A popup positioned at the caret from the input's current-frame prepaint.
+@@ -113,16 +113,16 @@ impl Element for CaretAnchoredPopup {
+         };
+         let anchor = caret_popup_anchor(geometry);
+         let mut content = (self.build)(anchor, window, cx);
+-        let viewport = window.viewport_size();
++        let viewport = window.viewport_bounds();
+         let size = content.layout_as_root(
+             Size {
+-                width: AvailableSpace::Definite(viewport.width),
+-                height: AvailableSpace::Definite(viewport.height),
++                width: AvailableSpace::Definite(viewport.size.width),
++                height: AvailableSpace::Definite(viewport.size.height),
+             },
+             window,
+             cx,
+         );
+-        let origin = fit_popup_origin(anchor, size.height, geometry, viewport.height);
++        let origin = fit_popup_origin(anchor, size.height, geometry, viewport);
+         content.prepaint_at(origin, window, cx);
+         self.content = Some(content);
+     }
+diff --git a/gpui-component-0.10.0/src/spinner.rs b/gpui-component-0.10.0/src/spinner.rs
+index df59f72d4..e2b4ac234 100644
+--- a/gpui-component-0.10.0/src/spinner.rs
++++ b/gpui-component-0.10.0/src/spinner.rs
+@@ -5,6 +5,9 @@ use gpui::{
+ };
+ use web_time::Duration;
+ 
++/// How often a spinner turns on: each step draws the view it is in again.
++const MAX_FPS: f32 = 30.;
++
+ /// A cycling loading spinner.
+ #[derive(IntoElement)]
+ pub struct Spinner {
+@@ -66,7 +69,10 @@ impl RenderOnce for Spinner {
+                     .when_some(self.color, |this, color| this.text_color(color))
+                     .with_animation(
+                         "circle",
+-                        Animation::new(self.speed).repeat().with_easing(self.easing),
++                        Animation::new(self.speed)
++                            .repeat()
++                            .with_easing(self.easing)
++                            .with_max_fps(MAX_FPS),
+                         |this, delta| this.transform(Transformation::rotate(percentage(delta))),
+                     ),
+             )
+diff --git a/gpui-component-0.10.0/src/touch_selection/handle.rs b/gpui-component-0.10.0/src/touch_selection/handle.rs
+index ff2fe547c..01c07c567 100644
+--- a/gpui-component-0.10.0/src/touch_selection/handle.rs
++++ b/gpui-component-0.10.0/src/touch_selection/handle.rs
+@@ -65,7 +65,7 @@ impl SelectionHandles {
+         let Some(snapshot) = source(window, cx) else {
+             return Vec::new();
+         };
+-        let window_bounds = Bounds::new(Point::default(), window.viewport_size());
++        let window_bounds = window.viewport_bounds();
+         let mut handles = Vec::with_capacity(2);
+         if !snapshot.is_empty() {
+             for edge in [SelectionEdge::Start, SelectionEdge::End] {
+diff --git a/gpui-pre-0.3.12/src/element.rs b/gpui-pre-0.3.12/src/element.rs
+index 4b6b22059..b144e9cd1 100644
+--- a/gpui-pre-0.3.12/src/element.rs
++++ b/gpui-pre-0.3.12/src/element.rs
+@@ -430,7 +430,8 @@ impl<E: Element> Drawable<E> {
+                         if let Some(role) = self.element.a11y_role() {
+                             let node_id = global_id.accesskit_node_id();
+                             let mut node = accesskit::Node::new(role);
+-                            let scale = window.scale_factor();
++                            let scale = window.layout_scale_factor();
++                            let bounds = window.element_transform().area_to_window(bounds);
+                             node.set_bounds(accesskit::Rect {
+                                 x0: (bounds.origin.x.0 * scale) as f64,
+                                 y0: (bounds.origin.y.0 * scale) as f64,
+@@ -438,10 +439,7 @@ impl<E: Element> Drawable<E> {
+                                 y1: ((bounds.origin.y.0 + bounds.size.height.0) * scale) as f64,
+                             });
+                             self.element.write_a11y_info(&mut node);
+-                            window.a11y.node_bounds.insert(
+-                                node_id,
+-                                bounds.map(|value| value * window.element_scale()),
+-                            );
++                           window.a11y.node_bounds.insert(node_id, bounds);
+                             pushed_a11y_node = window.a11y.nodes.push(node_id, node);
+                             #[cfg(debug_assertions)]
+                             if pushed_a11y_node {
+diff --git a/gpui-pre-0.3.12/src/elements/anchored.rs b/gpui-pre-0.3.12/src/elements/anchored.rs
+index 12f3f086c..1eae2bca9 100644
+--- a/gpui-pre-0.3.12/src/elements/anchored.rs
++++ b/gpui-pre-0.3.12/src/elements/anchored.rs
+@@ -178,10 +178,7 @@ impl Element for Anchored {
+             self.offset,
+         );
+ 
+-        let limits = Bounds {
+-            origin: Point::default(),
+-            size: window.viewport_size(),
+-        };
++        let limits = window.viewport_bounds();
+ 
+         if let Placement::Attached { target, mut corner } = self.placement {
+             // Compare against the window edges, not the snap margin, so an element that
+diff --git a/gpui-pre-0.3.12/src/elements/div.rs b/gpui-pre-0.3.12/src/elements/div.rs
+index 5bd9305dc..bcb0b2e56 100644
+--- a/gpui-pre-0.3.12/src/elements/div.rs
++++ b/gpui-pre-0.3.12/src/elements/div.rs
+@@ -16,6 +16,7 @@
+ //! constructed by combining these two systems into an all-in-one element.
+ 
+ use crate::{
++    ElementTransform,
+     Action, AnyDrag, AnyElement, AnyTooltip, AnyView, App, BackGestureEvent, Bounds, ClickEvent,
+     DispatchPhase, Display, Element, ElementId, Entity, EntityId, ExternalDragPayload,
+     ExternalDragPayloadSource, FileDropEvent, FocusHandle, Global, GlobalElementId, Hitbox,
+@@ -2542,7 +2543,7 @@ impl Interactivity {
+             if let Some(mut scroll_handle_state) = tracked_scroll_handle {
+                 scroll_handle_state.max_offset = scroll_max;
+                 scroll_handle_state.bounds = bounds;
+-                scroll_handle_state.element_scale = window.element_scale();
++                scroll_handle_state.element_transform = window.element_transform().clone();
+             }
+ 
+             *scroll_offset
+@@ -2580,7 +2581,7 @@ impl Interactivity {
+ 
+                 #[cfg(any(test, all(debug_assertions, feature = "test-support")))]
+                 if let Some(debug_selector) = &self.debug_selector {
+-                    let bounds = bounds.map(|value| value * window.element_scale());
++                    let bounds = window.element_transform().area_to_window(bounds);
+                     window
+                         .next_frame
+                         .record_debug_bounds(debug_selector.clone(), bounds);
+@@ -3942,7 +3943,7 @@ fn handle_tooltip_mouse_move(
+             active_tooltip.borrow_mut().take();
+         }
+         Action::ScheduleShow => {
+-            let scale = window.element_scale();
++            let transform = window.element_transform().clone();
+             let delayed_show_task = window.spawn(cx, {
+                 let weak_active_tooltip = Rc::downgrade(active_tooltip);
+                 let build_tooltip = build_tooltip.clone();
+@@ -3953,7 +3954,7 @@ fn handle_tooltip_mouse_move(
+                         return;
+                     };
+                     cx.update(|window, cx| {
+-                        window.with_element_scale(scale, |window| {
++                        window.with_element_transform(transform, |window| {
+                             show_tooltip(
+                                 &active_tooltip,
+                                 &build_tooltip,
+@@ -4288,7 +4289,7 @@ struct ScrollHandleState {
+     offset: Rc<RefCell<Point<Pixels>>>,
+     ongoing_scroll: Rc<RefCell<OngoingScroll>>,
+     bounds: Bounds<Pixels>,
+-    element_scale: f32,
++    element_transform: ElementTransform,
+     max_offset: Point<Pixels>,
+     child_bounds: Vec<Bounds<Pixels>>,
+     scroll_to_bottom: bool,
+@@ -4383,7 +4384,7 @@ impl ScrollHandle {
+     /// The bounds in the window's own pixels, also inside [`crate::scaled`] content.
+     pub fn window_bounds(&self) -> Bounds<Pixels> {
+         let state = self.0.borrow();
+-        state.bounds.map(|value| value * state.element_scale)
++        state.element_transform.area_to_window(state.bounds)
+     }
+ 
+     /// Get the bounds for a specific child.
+diff --git a/gpui-pre-0.3.12/src/elements/mod.rs b/gpui-pre-0.3.12/src/elements/mod.rs
+index af3eef69c..2618c1b7f 100644
+--- a/gpui-pre-0.3.12/src/elements/mod.rs
++++ b/gpui-pre-0.3.12/src/elements/mod.rs
+@@ -8,6 +8,7 @@ mod image_cache;
+ mod img;
+ mod list;
+ mod scaled;
++pub(crate) mod scaled_transform;
+ mod surface;
+ mod svg;
+ mod text;
+@@ -23,6 +24,7 @@ pub use image_cache::*;
+ pub use img::*;
+ pub use list::*;
+ pub use scaled::*;
++pub use scaled_transform::ElementTransform;
+ pub use surface::*;
+ pub use svg::*;
+ pub use text::*;
+diff --git a/gpui-pre-0.3.12/src/elements/scaled.rs b/gpui-pre-0.3.12/src/elements/scaled.rs
+index ef3fc01c8..dd99ce716 100644
+--- a/gpui-pre-0.3.12/src/elements/scaled.rs
++++ b/gpui-pre-0.3.12/src/elements/scaled.rs
+@@ -1,8 +1,9 @@
+ use crate::{
+     AnyElement, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId,
+     InspectorElementId, IntoElement, LayoutId, Pixels, Point, Refineable as _, Style,
+-    StyleRefinement, Styled, Window,
++    StyleRefinement, Styled, Window, elements::scaled_transform::ElementOrigin,
+ };
++use std::rc::Rc;
+ 
+ /// Draws `child` as a whole larger or smaller, like a CSS `scale` transform.
+ ///
+@@ -10,11 +11,16 @@ use crate::{
+ /// the same at every scale, and its glyphs are drawn at their final size.
+ /// Everything below works in the child's own pixels: bounds, content masks,
+ /// event positions and [`Window::mouse_position`]. To place something outside
+-/// the scaled content, multiply by [`Window::element_scale`].
++/// the scaled content, use [`Window::element_transform`].
++///
++/// Its content starts at its own origin: views cached in it stay as they are
++/// while it only moves.
+ pub fn scaled(scale: f32, child: impl IntoElement) -> Scaled {
+     Scaled {
+         scale,
+         offset: Point::default(),
++        origin: None,
++        resizing: false,
+         child: child.into_any_element(),
+         style: StyleRefinement::default(),
+     }
+@@ -24,11 +30,20 @@ pub fn scaled(scale: f32, child: impl IntoElement) -> Scaled {
+ pub struct Scaled {
+     scale: f32,
+     offset: Point<Pixels>,
++    origin: Option<Rc<ElementOrigin>>,
++    resizing: bool,
+     child: AnyElement,
+     style: StyleRefinement,
+ }
+ 
+ impl Scaled {
++    /// Says that the scale is changing: until it rests, views cached in the
++    /// content show what they drew last, larger or smaller.
++    pub fn resizing(mut self, resizing: bool) -> Self {
++        self.resizing = resizing;
++        self
++    }
++
+     /// Moves the child by `offset`, in the child's own pixels.
+     pub fn offset(mut self, offset: Point<Pixels>) -> Self {
+         self.offset = offset;
+@@ -41,7 +56,7 @@ impl Element for Scaled {
+     type PrepaintState = ();
+ 
+     fn id(&self) -> Option<ElementId> {
+-        None
++        Some("scaled".into())
+     }
+ 
+     fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+@@ -62,18 +77,30 @@ impl Element for Scaled {
+ 
+     fn prepaint(
+         &mut self,
+-        _id: Option<&GlobalElementId>,
++        id: Option<&GlobalElementId>,
+         _inspector_id: Option<&InspectorElementId>,
+         bounds: Bounds<Pixels>,
+         _request_layout: &mut Self::RequestLayoutState,
+         window: &mut Window,
+         cx: &mut App,
+     ) {
+-        let bounds = bounds.map(|value| value / self.scale);
+-        window.draw_scaled(self.scale, |window| {
++        let around = window.element_transform().clone();
++        let origin = window.with_element_state(id.unwrap(), |kept, _| {
++            let origin = around.origin_in(kept);
++            (Rc::clone(&origin), origin)
++        });
++        origin.scale_to(self.scale);
++        origin.move_to(
++            bounds.origin + self.offset * self.scale,
++            window.layout_scale_factor(),
++        );
++        self.origin = Some(Rc::clone(&origin));
++        window.draw_scaled(origin, self.resizing, |window| {
+             self.child.prepaint_as_root(
+-                bounds.origin + self.offset,
+-                bounds.size.map(AvailableSpace::Definite),
++                Point::default(),
++                bounds
++                    .size
++                    .map(|value| AvailableSpace::Definite(value / self.scale)),
+                 window,
+                 cx,
+             );
+@@ -90,7 +117,10 @@ impl Element for Scaled {
+         window: &mut Window,
+         cx: &mut App,
+     ) {
+-        window.draw_scaled(self.scale, |window| self.child.paint(window, cx));
++        let origin = self.origin.clone().expect("prepainted");
++        window.draw_scaled(origin, self.resizing, |window| {
++            window.paint_in_element_transform(|window| self.child.paint(window, cx));
++        });
+     }
+ }
+ 
+diff --git a/gpui-pre-0.3.12/src/elements/scaled_transform.rs b/gpui-pre-0.3.12/src/elements/scaled_transform.rs
+new file mode 100644
+index 000000000..b1386da5c
+--- /dev/null
++++ b/gpui-pre-0.3.12/src/elements/scaled_transform.rs
+@@ -0,0 +1,171 @@
++use crate::{Bounds, Pixels, Point, ScaledPixels, point, px};
++use std::{cell::Cell, rc::Rc};
++
++/// How the content being drawn lies in the window, see [`crate::scaled`]: a
++/// place in it times the scale, plus an origin, is the place in the window.
++///
++/// The origin and the scale are shared with everything drawn with it, so that
++/// content which only moves or grows keeps its elements, listeners and hitboxes.
++#[derive(Clone, Debug)]
++pub struct ElementTransform {
++    origin: Option<Rc<ElementOrigin>>,
++    /// Whether the content ends where the element that scales it does.
++    clipped: bool,
++}
++
++/// Where scaled content starts in the content around it.
++#[derive(Debug)]
++pub(crate) struct ElementOrigin {
++    around: ElementTransform,
++    /// How much larger than the content around it this is drawn.
++    scale: Cell<f32>,
++    /// In the pixels of the content around it.
++    at: Cell<Point<Pixels>>,
++    /// The part of the window the content shows in.
++    clip: Cell<Bounds<Pixels>>,
++}
++
++impl Default for ElementTransform {
++    fn default() -> Self {
++        Self::WINDOW
++    }
++}
++
++impl ElementTransform {
++    /// Content drawn straight in the window.
++    pub const WINDOW: Self = Self {
++        origin: None,
++        clipped: false,
++    };
++
++    /// How much larger the content is drawn.
++    pub fn scale(&self) -> f32 {
++        self.origin
++            .as_ref()
++            .map_or(1., |origin| origin.around.scale() * origin.scale.get())
++    }
++
++    /// The window place of a place in the content.
++    pub fn to_window(&self, place: Point<Pixels>) -> Point<Pixels> {
++        place * self.scale() + self.window_origin()
++    }
++
++    /// The place in the content of a window place.
++    pub fn from_window(&self, place: Point<Pixels>) -> Point<Pixels> {
++        (place - self.window_origin()) / self.scale()
++    }
++
++    /// The window area of an area in the content.
++    pub fn area_to_window(&self, area: Bounds<Pixels>) -> Bounds<Pixels> {
++        Bounds {
++            origin: self.to_window(area.origin),
++            size: area.size.map(|value| value * self.scale()),
++        }
++    }
++
++    /// The area in the content of a window area.
++    pub fn area_from_window(&self, area: Bounds<Pixels>) -> Bounds<Pixels> {
++        Bounds {
++            origin: self.from_window(area.origin),
++            size: area.size.map(|value| value / self.scale()),
++        }
++    }
++
++    pub(crate) fn is_window(&self) -> bool {
++        self.origin.is_none()
++    }
++
++    /// The content that starts at `origin`.
++    pub(crate) fn within(origin: Rc<ElementOrigin>) -> Self {
++        Self {
++            origin: Some(origin),
++            clipped: true,
++        }
++    }
++
++    /// The same place for content that lies over everything, such as a popup.
++    pub(crate) fn unclipped(&self) -> Self {
++        Self {
++            clipped: false,
++            ..self.clone()
++        }
++    }
++
++    /// The part of the window the content shows in. It is no part of the
++    /// content's own masks, which stay as they are while the content moves.
++    pub(crate) fn clip(&self) -> Option<Bounds<Pixels>> {
++        let origin = self.origin.as_ref().filter(|_| self.clipped)?;
++        let clip = origin.clip.get();
++        Some(match origin.around.clip() {
++            Some(around) => clip.intersect(&around),
++            None => clip,
++        })
++    }
++
++    /// Whether the content shows at a window place at all.
++    pub(crate) fn shows(&self, place: Point<Pixels>) -> bool {
++        self.clip().is_none_or(|clip| clip.contains(&place))
++    }
++
++    pub(crate) fn origin_in(&self, kept: Option<Rc<ElementOrigin>>) -> Rc<ElementOrigin> {
++        kept.filter(|origin| origin.around.is_same(self))
++            .unwrap_or_else(|| {
++                Rc::new(ElementOrigin {
++                    around: self.clone(),
++                    scale: Cell::new(1.),
++                    at: Cell::default(),
++                    clip: Cell::default(),
++                })
++            })
++    }
++
++    fn is_same(&self, other: &Self) -> bool {
++        match (&self.origin, &other.origin) {
++            (None, None) => true,
++            (Some(one), Some(other)) => Rc::ptr_eq(one, other),
++            _ => false,
++        }
++    }
++
++    fn window_origin(&self) -> Point<Pixels> {
++        self.origin.as_ref().map_or_else(Point::default, |origin| {
++            origin.around.to_window(origin.at.get())
++        })
++    }
++
++    pub(crate) fn device_clip(&self, scale_factor: f32) -> Option<Bounds<ScaledPixels>> {
++        let clip = self.clip()?;
++        let snap = |value: Pixels| ScaledPixels((value.0 * scale_factor).round());
++        Some(Bounds::from_corners(
++            clip.origin.map(snap),
++            clip.bottom_right().map(snap),
++        ))
++    }
++
++    /// The origin on the device's pixels, which it always lies on.
++    pub(crate) fn device_origin(&self, scale_factor: f32) -> Point<ScaledPixels> {
++        self.window_origin()
++            .map(|value| ScaledPixels((value.0 * scale_factor).round()))
++    }
++}
++
++impl ElementOrigin {
++    pub(crate) fn scale_to(&self, scale: f32) {
++        self.scale.set(scale);
++    }
++
++    /// Shows the content in `clip`, a part of the window.
++    pub(crate) fn clip_to(&self, clip: Bounds<Pixels>) {
++        self.clip.set(clip);
++    }
++
++    /// Moves the content to `at`, on the nearest whole pixels of the device.
++    pub(crate) fn move_to(&self, at: Point<Pixels>, scale_factor: f32) {
++        let place = self.around.to_window(at);
++        let snapped = point(
++            px((place.x.0 * scale_factor).round() / scale_factor),
++            px((place.y.0 * scale_factor).round() / scale_factor),
++        );
++        self.at.set(self.around.from_window(snapped));
++    }
++}
+diff --git a/gpui-pre-0.3.12/src/gestures.rs b/gpui-pre-0.3.12/src/gestures.rs
+index 194ac2691..90a2db8c5 100644
+--- a/gpui-pre-0.3.12/src/gestures.rs
++++ b/gpui-pre-0.3.12/src/gestures.rs
+@@ -14,6 +14,7 @@ use scheduler::Instant;
+ use smallvec::SmallVec;
+ 
+ use crate::{
++    ElementTransform,
+     Axis, GestureEvent, InputEvent, IsZero, Modifiers, MouseButton, MouseDownEvent, MouseEvent,
+     MouseUpEvent, Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent, ScrollSource, TouchEvent,
+     TouchId, TouchPhase, point, px, seal::Sealed,
+@@ -396,10 +397,10 @@ impl InputEvent for TouchDragEvent {
+ }
+ impl GestureEvent for TouchDragEvent {}
+ impl MouseEvent for TouchDragEvent {
+-    fn in_element_scale(&self, scale: f32) -> Self {
++    fn in_element(&self, transform: &ElementTransform) -> Self {
+         Self {
+-            start_position: self.start_position / scale,
+-            position: self.position / scale,
++            start_position: transform.from_window(self.start_position),
++            position: transform.from_window(self.position),
+             ..self.clone()
+         }
+     }
+@@ -447,9 +448,9 @@ impl InputEvent for BackGestureEvent {
+ }
+ impl GestureEvent for BackGestureEvent {}
+ impl MouseEvent for BackGestureEvent {
+-    fn in_element_scale(&self, scale: f32) -> Self {
++    fn in_element(&self, transform: &ElementTransform) -> Self {
+         Self {
+-            start_position: self.start_position / scale,
++            start_position: transform.from_window(self.start_position),
+             ..self.clone()
+         }
+     }
+@@ -484,10 +485,10 @@ impl InputEvent for LongPressEvent {
+ }
+ impl GestureEvent for LongPressEvent {}
+ impl MouseEvent for LongPressEvent {
+-    fn in_element_scale(&self, scale: f32) -> Self {
++    fn in_element(&self, transform: &ElementTransform) -> Self {
+         Self {
+-            start_position: self.start_position / scale,
+-            position: self.position / scale,
++            start_position: transform.from_window(self.start_position),
++            position: transform.from_window(self.position),
+             ..self.clone()
+         }
+     }
+diff --git a/gpui-pre-0.3.12/src/interactive.rs b/gpui-pre-0.3.12/src/interactive.rs
+index 7b8e7b46e..223fec127 100644
+--- a/gpui-pre-0.3.12/src/interactive.rs
++++ b/gpui-pre-0.3.12/src/interactive.rs
+@@ -1,4 +1,5 @@
+ use crate::{
++    ElementTransform,
+     BackGestureEvent, Bounds, Capslock, Context, Empty, IntoElement, Keystroke, LongPressEvent,
+     Modifiers, Pixels, Point, Render, TouchDragEvent, Window, point, seal::Sealed,
+ };
+@@ -16,16 +17,16 @@ pub trait KeyEvent: InputEvent {}
+ 
+ /// A mouse event from the platform.
+ pub trait MouseEvent: InputEvent {
+-    /// This event as content drawn at `scale` sees it, see [`crate::scaled`].
+-    fn in_element_scale(&self, scale: f32) -> Self;
++    /// This event as content that lies as `transform` says sees it, see [`crate::scaled`].
++    fn in_element(&self, transform: &ElementTransform) -> Self;
+ }
+ 
+ macro_rules! mouse_event_with_position {
+     ($event:ty) => {
+         impl MouseEvent for $event {
+-            fn in_element_scale(&self, scale: f32) -> Self {
++            fn in_element(&self, transform: &ElementTransform) -> Self {
+                 Self {
+-                    position: self.position / scale,
++                    position: transform.from_window(self.position),
+                     ..self.clone()
+                 }
+             }
+@@ -577,9 +578,9 @@ impl InputEvent for ScrollEvent {
+     }
+ }
+ impl MouseEvent for ScrollEvent {
+-    fn in_element_scale(&self, scale: f32) -> Self {
++    fn in_element(&self, transform: &ElementTransform) -> Self {
+         Self {
+-            position: self.position / scale,
++            position: transform.from_window(self.position),
+             ..self.clone()
+         }
+     }
+@@ -809,7 +810,7 @@ impl InputEvent for FileDropEvent {
+     }
+ }
+ impl MouseEvent for FileDropEvent {
+-    fn in_element_scale(&self, _scale: f32) -> Self {
++    fn in_element(&self, _: &ElementTransform) -> Self {
+         // Only exits reach listeners, drops arrive as mouse events.
+         self.clone()
+     }
+diff --git a/gpui-pre-0.3.12/src/platform.rs b/gpui-pre-0.3.12/src/platform.rs
+index 609669152..4cf21ab88 100644
+--- a/gpui-pre-0.3.12/src/platform.rs
++++ b/gpui-pre-0.3.12/src/platform.rs
+@@ -37,6 +37,7 @@ pub(crate) type PlatformScreenCaptureFrame =
+     objc2_core_foundation::CFRetained<objc2_core_video::CVImageBuffer>;
+ 
+ use crate::{
++    ElementTransform,
+     Action, AnyWindowHandle, App, AsyncWindowContext, BackgroundExecutor, Bounds, Corners,
+     DEFAULT_WINDOW_SIZE, DevicePixels, DispatchEventResult, Edges, ExternalDragPayload, Font,
+     FontId, FontMetrics, FontRun, ForegroundExecutor, GlyphId, GpuSpecs, Hsla, ImageSource, Keymap,
+@@ -2042,7 +2043,7 @@ pub struct PlatformInputHandler {
+     cx: AsyncWindowContext,
+     handler: Box<dyn InputHandler>,
+     focus_id: Option<crate::FocusId>,
+-    element_scale: f32,
++    element_transform: ElementTransform,
+ }
+ 
+ #[expect(missing_docs)]
+@@ -2059,7 +2060,7 @@ impl PlatformInputHandler {
+             cx,
+             handler,
+             focus_id: None,
+-            element_scale: 1.,
++            element_transform: ElementTransform::WINDOW,
+         }
+     }
+ 
+@@ -2068,14 +2069,14 @@ impl PlatformInputHandler {
+         self
+     }
+ 
+-    /// Translates between the window and a field drawn at `scale`.
+-    pub(crate) fn with_element_scale(mut self, scale: f32) -> Self {
+-        self.element_scale = scale;
++    /// Translates between the window and a field that lies as `transform` says.
++    pub(crate) fn with_element_transform(mut self, transform: ElementTransform) -> Self {
++        self.element_transform = transform;
+         self
+     }
+ 
+     fn to_window(&self, bounds: Bounds<Pixels>) -> Bounds<Pixels> {
+-        bounds.map(|value| value * self.element_scale)
++        self.element_transform.area_to_window(bounds)
+     }
+ 
+     /// Identifies the input field registered through [`Window::handle_input`].
+@@ -2246,7 +2247,7 @@ impl PlatformInputHandler {
+ 
+     #[allow(unused)]
+     pub fn character_index_for_point(&mut self, point: Point<Pixels>) -> Option<usize> {
+-        let point = point / self.element_scale;
++        let point = self.element_transform.from_window(point);
+         self.cx
+             .update(|window, cx| self.handler.character_index_for_point(point, window, cx))
+             .ok()
+diff --git a/gpui-pre-0.3.12/src/scene.rs b/gpui-pre-0.3.12/src/scene.rs
+index a4116aa52..8b93816d4 100644
+--- a/gpui-pre-0.3.12/src/scene.rs
++++ b/gpui-pre-0.3.12/src/scene.rs
+@@ -5,7 +5,7 @@ use schemars::JsonSchema;
+ use serde::{Deserialize, Serialize};
+ 
+ use crate::{
+-    AtlasTextureId, AtlasTile, Background, Bounds, ContentMask, Corners, Edges, Hsla, Pixels,
++    ElementTransform, AtlasTextureId, AtlasTile, Background, Bounds, ContentMask, Corners, Edges, Hsla, Pixels,
+     Point, Radians, ScaledPixels, Size, bounds_tree::BoundsTree, point,
+ };
+ use std::{
+@@ -42,6 +42,8 @@ pub struct Scene {
+     pub(crate) paint_operations: Vec<PaintOperation>,
+     primitive_bounds: BoundsTree<ScaledPixels>,
+     layer_stack: Vec<DrawOrder>,
++    /// Where what is inserted now lies; the operations keep it as it was painted.
++    placements: Vec<Placement>,
+     pub shadows: Vec<Shadow>,
+     pub quads: Vec<Quad>,
+     pub paths: Vec<Path<ScaledPixels>>,
+@@ -58,6 +60,7 @@ impl Scene {
+         self.paint_operations.clear();
+         self.primitive_bounds.clear();
+         self.layer_stack.clear();
++        self.placements.clear();
+         self.paths.clear();
+         self.shadows.clear();
+         self.quads.clear();
+@@ -73,7 +76,8 @@ impl Scene {
+     }
+ 
+     pub fn push_layer(&mut self, bounds: Bounds<ScaledPixels>) {
+-        let order = self.primitive_bounds.insert(bounds);
++        let placed = self.placements.last().map_or(bounds, |placement| placement.area(bounds));
++        let order = self.primitive_bounds.insert(placed);
+         self.layer_stack.push(order);
+         self.paint_operations
+             .push(PaintOperation::StartLayer(bounds));
+@@ -84,8 +88,38 @@ impl Scene {
+         self.paint_operations.push(PaintOperation::EndLayer);
+     }
+ 
++    /// Moves what is inserted until `pop_transform` to where content that lies
++    /// as `transform` says is. Replayed, it goes to where that content is then.
++    pub(crate) fn push_transform(&mut self, transform: ElementTransform, scale_factor: f32) {
++        let painted = transform.scale();
++        self.push_painted(transform, scale_factor, painted);
++    }
++
++    /// As `push_transform`, for what was painted at the scale `painted`.
++    fn push_painted(&mut self, transform: ElementTransform, scale_factor: f32, painted: f32) {
++        self.placements.push(Placement {
++            offset: transform.device_origin(scale_factor),
++            clip: transform.device_clip(scale_factor),
++            growth: transform.scale() / painted,
++        });
++        self.paint_operations.push(PaintOperation::StartTransform(
++            transform,
++            scale_factor,
++            painted,
++        ));
++    }
++
++    pub(crate) fn pop_transform(&mut self) {
++        self.placements.pop();
++        self.paint_operations.push(PaintOperation::EndTransform);
++    }
++
+     pub fn insert_primitive(&mut self, primitive: impl Into<Primitive>) {
+-        let mut primitive = primitive.into();
++        let unmoved = primitive.into();
++        let mut primitive = unmoved.clone();
++        if let Some(placement) = self.placements.last() {
++            primitive.place(placement);
++        }
+         let clipped_bounds = primitive
+             .bounds()
+             .intersect(&primitive.content_mask().bounds);
+@@ -135,7 +169,7 @@ impl Scene {
+             }
+         }
+         self.paint_operations
+-            .push(PaintOperation::Primitive(primitive));
++            .push(PaintOperation::Primitive(unmoved));
+     }
+ 
+     pub fn replay(&mut self, range: Range<usize>, prev_scene: &Scene) {
+@@ -144,6 +178,10 @@ impl Scene {
+                 PaintOperation::Primitive(primitive) => self.insert_primitive(primitive.clone()),
+                 PaintOperation::StartLayer(bounds) => self.push_layer(*bounds),
+                 PaintOperation::EndLayer => self.pop_layer(),
++                PaintOperation::StartTransform(transform, scale_factor, painted) => {
++                    self.push_painted(transform.clone(), *scale_factor, *painted);
++                }
++                PaintOperation::EndTransform => self.pop_transform(),
+             }
+         }
+     }
+@@ -215,6 +253,35 @@ pub(crate) enum PaintOperation {
+     Primitive(Primitive),
+     StartLayer(Bounds<ScaledPixels>),
+     EndLayer,
++    /// What follows lies as the transform says, on a display of this scale factor.
++    /// It was painted at the last scale.
++    StartTransform(ElementTransform, f32, f32),
++    EndTransform,
++}
++
++/// Where painted content goes in the window.
++struct Placement {
++    offset: Point<ScaledPixels>,
++    clip: Option<Bounds<ScaledPixels>>,
++    /// How much larger it shows than it was painted.
++    growth: f32,
++}
++
++impl Placement {
++    fn length(&self, length: ScaledPixels) -> ScaledPixels {
++        ScaledPixels(length.0 * self.growth)
++    }
++
++    fn point(&self, point: Point<ScaledPixels>) -> Point<ScaledPixels> {
++        point.map(|value| self.length(value)) + self.offset
++    }
++
++    fn area(&self, area: Bounds<ScaledPixels>) -> Bounds<ScaledPixels> {
++        Bounds {
++            origin: self.point(area.origin),
++            size: area.size.map(|value| self.length(value)),
++        }
++    }
+ }
+ 
+ #[derive(Clone)]
+@@ -232,6 +299,73 @@ pub enum Primitive {
+ 
+ #[expect(missing_docs)]
+ impl Primitive {
++    fn place(&mut self, placement: &Placement) {
++        let shown = |mask: &mut ContentMask<ScaledPixels>| {
++            mask.bounds = placement.area(mask.bounds);
++            if let Some(clip) = &placement.clip {
++                mask.bounds = mask.bounds.intersect(clip);
++            }
++        };
++        let turned = |transformation: &mut TransformationMatrix| {
++            // It turns and scales around the sprite's own place.
++            if *transformation == TransformationMatrix::unit() {
++                return;
++            }
++            let [[a, b], [c, d]] = transformation.rotation_scale;
++            let (x, y) = (placement.offset.x.0, placement.offset.y.0);
++            let [right, down] = transformation.translation;
++            transformation.translation = [
++                right * placement.growth + x - (a * x + b * y),
++                down * placement.growth + y - (c * x + d * y),
++            ];
++        };
++        let corners = |corners: &mut Corners<ScaledPixels>| {
++            *corners = corners.map(|radius| placement.length(*radius));
++        };
++        let (bounds, content_mask) = match self {
++            Primitive::Shadow(shadow) => {
++                shadow.element_bounds = placement.area(shadow.element_bounds);
++                shadow.blur_radius = placement.length(shadow.blur_radius);
++                corners(&mut shadow.corner_radii);
++                corners(&mut shadow.element_corner_radii);
++                (&mut shadow.bounds, &mut shadow.content_mask)
++            }
++            Primitive::Quad(quad) => {
++                corners(&mut quad.corner_radii);
++                quad.border_widths = quad.border_widths.map(|width| placement.length(*width));
++                (&mut quad.bounds, &mut quad.content_mask)
++            }
++            Primitive::Path(path) => {
++                for vertex in &mut path.vertices {
++                    vertex.xy_position = placement.point(vertex.xy_position);
++                    shown(&mut vertex.content_mask);
++                }
++                path.start = placement.point(path.start);
++                path.current = placement.point(path.current);
++                (&mut path.bounds, &mut path.content_mask)
++            }
++            Primitive::Underline(underline) => {
++                underline.thickness = placement.length(underline.thickness);
++                (&mut underline.bounds, &mut underline.content_mask)
++            }
++            Primitive::MonochromeSprite(sprite) => {
++                turned(&mut sprite.transformation);
++                (&mut sprite.bounds, &mut sprite.content_mask)
++            }
++            Primitive::SubpixelSprite(sprite) => {
++                turned(&mut sprite.transformation);
++                (&mut sprite.bounds, &mut sprite.content_mask)
++            }
++            Primitive::PolychromeSprite(sprite) => {
++                corners(&mut sprite.corner_radii);
++                (&mut sprite.bounds, &mut sprite.content_mask)
++            }
++            Primitive::Surface(surface) => (&mut surface.bounds, &mut surface.content_mask),
++        };
++        *bounds = placement.area(*bounds);
++        shown(content_mask);
++    }
++
+     pub fn bounds(&self) -> &Bounds<ScaledPixels> {
+         match self {
+             Primitive::Shadow(shadow) => &shadow.bounds,
+diff --git a/gpui-pre-0.3.12/src/taffy.rs b/gpui-pre-0.3.12/src/taffy.rs
+index 1e6326caa..48eb58a40 100644
+--- a/gpui-pre-0.3.12/src/taffy.rs
++++ b/gpui-pre-0.3.12/src/taffy.rs
+@@ -33,6 +33,8 @@ pub struct TaffyLayoutEngine {
+     absolute_layout_bounds: FxHashMap<LayoutId, Bounds<Pixels>>,
+     /// Unrounded absolute border-box top-left per-node coordinate in device pixels.
+     absolute_outer_origins: FxHashMap<LayoutId, Point<f32>>,
++    /// Where roots start that do not start on a whole device pixel.
++    root_origins: FxHashMap<LayoutId, Point<f32>>,
+     computed_layouts: FxHashSet<LayoutId>,
+     layout_bounds_scratch_space: Vec<LayoutId>,
+ }
+@@ -47,6 +49,7 @@ impl TaffyLayoutEngine {
+             taffy,
+             absolute_layout_bounds: FxHashMap::default(),
+             absolute_outer_origins: FxHashMap::default(),
++            root_origins: FxHashMap::default(),
+             computed_layouts: FxHashSet::default(),
+             layout_bounds_scratch_space: Vec::new(),
+         }
+@@ -56,6 +59,7 @@ impl TaffyLayoutEngine {
+         self.taffy.clear();
+         self.absolute_layout_bounds.clear();
+         self.absolute_outer_origins.clear();
++        self.root_origins.clear();
+         self.computed_layouts.clear();
+     }
+ 
+@@ -353,6 +357,27 @@ impl TaffyLayoutEngine {
+     // snapped independently, but the raw content-box origin can carry a
+     // 1dp residual into descendants.
+ 
++    /// What rounding took from the place of a laid out node, in device pixels,
++    /// and its size before rounding.
++    pub fn exact_layout(
++        &mut self,
++        id: LayoutId,
++        scale_factor: f32,
++    ) -> (Point<f32>, Size<Pixels>) {
++        self.layout_bounds(id, scale_factor);
++        let origin = self.absolute_outer_origins[&id];
++        let layout = self.taffy.layout(id.into()).expect(EXPECT_MESSAGE);
++        (
++            origin - origin.map(round_half_toward_zero),
++            Size::from(layout.size).map(|value: f32| Pixels(value / scale_factor)),
++        )
++    }
++
++    /// Lays this root out from `origin`, a part of a device pixel.
++    pub fn start_root_at(&mut self, id: LayoutId, origin: Point<f32>) {
++        self.root_origins.insert(id, origin);
++    }
++
+     pub fn layout_bounds(&mut self, id: LayoutId, scale_factor: f32) -> Bounds<Pixels> {
+         if let Some(layout) = self.absolute_layout_bounds.get(&id).cloned() {
+             return layout;
+@@ -373,7 +398,10 @@ impl TaffyLayoutEngine {
+                     .expect("parent absolute outer origin should be cached");
+                 parent_origin + Point::from(layout_location)
+             }
+-            None => Point::from(layout_location),
++            None => {
++                let origin = self.root_origins.get(&id).copied();
++                origin.unwrap_or_default() + Point::from(layout_location)
++            }
+         };
+         self.absolute_outer_origins
+             .insert(id, absolute_outer_origin);
+diff --git a/gpui-pre-0.3.12/src/view.rs b/gpui-pre-0.3.12/src/view.rs
+index 65fda7db4..35a4fc12e 100644
+--- a/gpui-pre-0.3.12/src/view.rs
++++ b/gpui-pre-0.3.12/src/view.rs
+@@ -1,7 +1,7 @@
+ use crate::{
+     AnyElement, AnyEntity, AnyWeakEntity, App, AvailableSpace, Bounds, ContentMask, Context,
+     Element, ElementId, Entity, EntityId, GlobalElementId, InspectorElementId, IntoElement,
+-    LayoutId, PaintIndex, Pixels, PrepaintStateIndex, Render, RenderOnce, Size, Style,
++    LayoutId, PaintIndex, Pixels, Point, PrepaintStateIndex, Render, RenderOnce, Size, Style,
+     StyleRefinement, TextStyle, WeakEntity,
+ };
+ use crate::{Empty, Window};
+@@ -267,6 +267,7 @@ pub struct ViewElement<V: View> {
+     view: Option<V>,
+     entity_id: Option<EntityId>,
+     cached_style: Option<StyleRefinement>,
++    revision: u64,
+     #[cfg(feature = "profiler")]
+     view_type_name: &'static str,
+     #[cfg(debug_assertions)]
+@@ -289,6 +290,7 @@ impl<V: View> ViewElement<V> {
+         ViewElement {
+             entity_id,
+             cached_style: None,
++            revision: 0,
+             #[cfg(feature = "profiler")]
+             view_type_name,
+             view: Some(view),
+@@ -310,6 +312,13 @@ impl<V: View> ViewElement<V> {
+         self.cached_style = Some(style);
+         self
+     }
++
++    /// Draws a cached view again when `revision` is another than last time, for
++    /// what the view around it gives it and learns only as it draws itself.
++    pub fn revision(mut self, revision: u64) -> Self {
++        self.revision = revision;
++        self
++    }
+ }
+ 
+ impl<V: View> IntoElement for ViewElement<V> {
+@@ -331,10 +340,13 @@ struct ViewElementState {
+ 
+ struct ViewElementCacheKey {
+     bounds: Bounds<Pixels>,
++    /// What rounding took from where it starts, and its size before rounding.
++    exact: (Point<f32>, Size<Pixels>),
+     content_mask: ContentMask<Pixels>,
+     text_style: TextStyle,
+     opacity: f32,
+     scale: f32,
++    revision: u64,
+ }
+ 
+ #[cfg(not(gpui_hot_reload))]
+@@ -356,7 +368,7 @@ fn render_view<V: View>(view: V, window: &mut Window, cx: &mut App) -> AnyElemen
+ }
+ 
+ impl<V: View> Element for ViewElement<V> {
+-    type RequestLayoutState = Option<AnyElement>;
++    type RequestLayoutState = (LayoutId, Option<AnyElement>);
+     type PrepaintState = Option<AnyElement>;
+ 
+     fn id(&self) -> Option<ElementId> {
+@@ -383,7 +395,7 @@ impl<V: View> Element for ViewElement<V> {
+             #[cfg(feature = "profiler")]
+             let start = window.window_profiler.begin_view();
+             let view = &mut self.view;
+-            let layout = request_layout_view(
++            let (layout_id, element) = request_layout_view(
+                 entity_id,
+                 self.cached_style.as_ref(),
+                 window,
+@@ -396,12 +408,14 @@ impl<V: View> Element for ViewElement<V> {
+                 self.view_type_name,
+                 crate::profiler::ViewPhase::RequestLayout,
+             );
+-            layout
++            (layout_id, (layout_id, element))
+         } else {
+             // Stateless path: isolate subtree via type name (no entity identity).
+-            request_layout_component(type_name::<V>(), window, cx, &mut |window, cx| {
+-                render_view(self.view.take().unwrap(), window, cx)
+-            })
++            let (layout_id, element) =
++                request_layout_component(type_name::<V>(), window, cx, &mut |window, cx| {
++                    render_view(self.view.take().unwrap(), window, cx)
++                });
++            (layout_id, (layout_id, element))
+         }
+     }
+ 
+@@ -410,7 +424,7 @@ impl<V: View> Element for ViewElement<V> {
+         global_id: Option<&GlobalElementId>,
+         _inspector_id: Option<&InspectorElementId>,
+         bounds: Bounds<Pixels>,
+-        element: &mut Self::RequestLayoutState,
++        (layout_id, element): &mut Self::RequestLayoutState,
+         window: &mut Window,
+         cx: &mut App,
+     ) -> Option<AnyElement> {
+@@ -421,7 +435,9 @@ impl<V: View> Element for ViewElement<V> {
+             let prepainted = prepaint_view(
+                 entity_id,
+                 global_id,
++                *layout_id,
+                 bounds,
++                self.revision,
+                 element,
+                 window,
+                 cx,
+@@ -484,6 +500,12 @@ impl Render for EmptyView {
+     }
+ }
+ 
++/// Whether what was drawn at the scale `drawn` can show at `scale`. While that is
++/// `resizing` it can, until its letters would look too coarse.
++fn shows_at(drawn: f32, scale: f32, resizing: bool) -> bool {
++    drawn == scale || resizing && (0.6..=1.5).contains(&(scale / drawn))
++}
++
+ #[inline(never)]
+ fn request_layout_view(
+     entity_id: EntityId,
+@@ -528,7 +550,9 @@ fn request_layout_component(
+ fn prepaint_view(
+     entity_id: EntityId,
+     global_id: Option<&GlobalElementId>,
++    layout_id: LayoutId,
+     bounds: Bounds<Pixels>,
++    revision: u64,
+     element: &mut Option<AnyElement>,
+     window: &mut Window,
+     cx: &mut App,
+@@ -544,6 +568,10 @@ fn prepaint_view(
+         window.with_element_state::<ViewElementState, _>(
+             global_id.unwrap(),
+             |element_state, window| {
++                // Laid out from the rounded place, its content would be rounded twice.
++                let scale_factor = window.layout_scale_factor();
++                let layout = window.layout_engine.as_mut().unwrap();
++                let exact = layout.exact_layout(layout_id, scale_factor);
+                 let content_mask = window.content_mask();
+                 let text_style = window.text_style();
+                 let opacity = window.element_opacity();
+@@ -553,12 +581,16 @@ fn prepaint_view(
+                 // and the view keeps using its cache.
+                 if let Some(mut element_state) = element_state
+                     && element_state.cache_key.bounds == bounds
++                    && element_state.cache_key.exact == exact
+                     && element_state.cache_key.content_mask == content_mask
+                     && element_state.cache_key.text_style == text_style
+-                    && element_state.cache_key.scale == scale
++                    && shows_at(element_state.cache_key.scale, scale, window.element_resizing)
++                    && element_state.cache_key.revision == revision
+                     && element_state.cache_key.opacity.to_bits() == opacity.to_bits()
+                     && !window.dirty_views.contains(&entity_id)
+                     && !window.refreshing
++                    // The accessibility tree is built anew with every frame.
++                    && !window.a11y.is_active()
+                 {
+                     let prepaint_start = window.prepaint_index();
+                     window.reuse_prepaint(element_state.prepaint_range.clone());
+@@ -574,7 +606,10 @@ fn prepaint_view(
+                 let prepaint_start = window.prepaint_index();
+                 let (element, accessed_entities) = cx.detect_accessed_entities(|cx| {
+                     let mut element = render(window, cx);
+-                    element.layout_as_root(Size::<AvailableSpace>::from(bounds.size), window, cx);
++                    let root = element.request_layout(window, cx);
++                    let layout = window.layout_engine.as_mut().unwrap();
++                    layout.start_root_at(root, exact.0);
++                    element.layout_as_root(Size::<AvailableSpace>::from(exact.1), window, cx);
+                     element.prepaint_at(bounds.origin, window, cx);
+                     element
+                 });
+@@ -590,10 +625,12 @@ fn prepaint_view(
+                         paint_range: PaintIndex::default()..PaintIndex::default(),
+                         cache_key: ViewElementCacheKey {
+                             bounds,
++                            exact,
+                             content_mask,
+                             text_style,
+                             opacity,
+                             scale,
++                            revision,
+                         },
+                     },
+                 )
+@@ -642,8 +679,15 @@ fn paint_view(
+                     // redrawn on the next frame.
+                     if let Some(element) = element {
+                         let refreshing = mem::replace(&mut window.refreshing, true);
+-                        let ((), accessed_entities) =
+-                            cx.detect_accessed_entities(|cx| element.paint(window, cx));
++                        let ((), accessed_entities) = cx.detect_accessed_entities(|cx| {
++                            if window.element_transform().is_window() {
++                                element.paint(window, cx);
++                            } else {
++                                window.paint_in_element_transform(|window| {
++                                    element.paint(window, cx);
++                                });
++                            }
++                        });
+                         element_state.accessed_entities.extend(accessed_entities);
+                         window.refreshing = refreshing;
+                         element_state.cache_key.opacity = opacity;
+diff --git a/gpui-pre-0.3.12/src/window.rs b/gpui-pre-0.3.12/src/window.rs
+index 4c5e48654..ec9203df6 100644
+--- a/gpui-pre-0.3.12/src/window.rs
++++ b/gpui-pre-0.3.12/src/window.rs
+@@ -7,6 +7,7 @@ use crate::profiler;
+ use crate::subscription::SingleSubscriberSet;
+ use crate::taffy::TaffyLayoutEngine;
+ use crate::{
++    ElementTransform,
+     Action, AnyDrag, AnyElement, AnyImageCache, AnyTooltip, AnyView, App, AppContext, Arena, Asset,
+     AsyncWindowContext, AtlasTile, AvailableSpace, Background, BorderStyle, Bounds, BoxShadow,
+     Capslock, Context, Corners, CursorHideMode, CursorStyle, Decorations, DevicePixels,
+@@ -70,7 +71,7 @@ use uuid::Uuid;
+ pub(crate) mod a11y;
+ mod prompts;
+ 
+-pub use a11y::A11ySubtreeBuilder;
++pub use a11y::{A11ySubtreeBuilder, build_every_accessibility_tree};
+ 
+ use self::a11y::A11y;
+ #[cfg(not(target_family = "wasm"))]
+@@ -841,8 +842,8 @@ pub struct Hitbox {
+     pub content_mask: ContentMask<Pixels>,
+     /// Flags that specify hitbox behavior.
+     pub behavior: HitboxBehavior,
+-    /// The scale the bounds and content mask are drawn at, see [`crate::scaled`].
+-    pub scale: f32,
++    /// How the bounds and content mask lie in the window, see [`crate::scaled`].
++    pub transform: ElementTransform,
+ }
+ 
+ impl Hitbox {
+@@ -869,7 +870,9 @@ impl Hitbox {
+     /// Checks whether this hitbox would be hovered at `position`, regardless of the current input
+     /// modality or mouse position.
+     pub fn is_hovered_at(&self, position: Point<Pixels>, window: &Window) -> bool {
+-        let hit_test = window.rendered_frame.hit_test(position * window.element_scale);
++        let hit_test = window
++            .rendered_frame
++            .hit_test(window.element_transform.to_window(position));
+         hit_test
+             .ids
+             .iter()
+@@ -1031,7 +1034,7 @@ pub(crate) struct DeferredDraw {
+     text_style_stack: Vec<TextStyleRefinement>,
+     content_mask: Option<ContentMask<Pixels>>,
+     rem_size: Pixels,
+-    element_scale: f32,
++    element_transform: ElementTransform,
+     element: Option<AnyElement>,
+     absolute_offset: Point<Pixels>,
+     prepaint_range: Range<PrepaintStateIndex>,
+@@ -1174,7 +1177,9 @@ impl Frame {
+         let mut hit_test = HitTest::default();
+         for hitbox in self.hitboxes.iter().rev() {
+             let bounds = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
+-            if bounds.contains(&(position / hitbox.scale)) {
++            if hitbox.transform.shows(position)
++                && bounds.contains(&hitbox.transform.from_window(position))
++            {
+                 hit_test.ids.push(hitbox.id);
+                 if !set_hover_hitbox_count
+                     && hitbox.behavior == HitboxBehavior::BlockMouseExceptScroll
+@@ -1239,7 +1244,7 @@ pub struct Window {
+     /// a given rem size.
+     rem_size_override_stack: SmallVec<[Pixels; 8]>,
+     pub(crate) viewport_size: Size<Pixels>,
+-    layout_engine: Option<TaffyLayoutEngine>,
++    pub(crate) layout_engine: Option<TaffyLayoutEngine>,
+     pub(crate) root: Option<AnyView>,
+     pub(crate) element_id_stack: ElementIdStack,
+     pub(crate) text_style_stack: Vec<TextStyleRefinement>,
+@@ -1271,7 +1276,9 @@ pub struct Window {
+     capslock: Capslock,
+     scale_factor: f32,
+     /// How much larger than at a scale of 1 the current elements are drawn.
+-    element_scale: f32,
++    element_transform: ElementTransform,
++    /// Whether the scale of the current content is changing, see [`crate::Scaled::resizing`].
++    pub(crate) element_resizing: bool,
+     pub(crate) bounds_observers: SingleSubscriberSet<AnyObserver>,
+     appearance: WindowAppearance,
+     pub(crate) appearance_observers: SingleSubscriberSet<AnyObserver>,
+@@ -2395,7 +2402,8 @@ impl Window {
+             modifiers,
+             capslock,
+             scale_factor,
+-            element_scale: 1.,
++            element_transform: ElementTransform::WINDOW,
++            element_resizing: false,
+             bounds_observers: SingleSubscriberSet::new(),
+             appearance,
+             appearance_observers: SingleSubscriberSet::new(),
+@@ -3162,7 +3170,17 @@ impl Window {
+ 
+     /// Returns the size of the drawable area within the window.
+     pub fn viewport_size(&self) -> Size<Pixels> {
+-        self.viewport_size.map(|value| value / self.element_scale)
++        self.viewport_size
++            .map(|value| value / self.element_transform.scale())
++    }
++
++    /// The drawable area of the window as the current content sees it, see
++    /// [`crate::scaled`].
++    pub fn viewport_bounds(&self) -> Bounds<Pixels> {
++        self.element_transform.area_from_window(Bounds {
++            origin: Point::default(),
++            size: self.viewport_size,
++        })
+     }
+ 
+     /// Returns the platform's visible viewport in window-local logical pixels.
+@@ -3331,7 +3349,7 @@ impl Window {
+     /// be rendered as two pixels on screen. Inside [`crate::scaled`] content it includes the
+     /// scale of that content.
+     pub fn scale_factor(&self) -> f32 {
+-        self.scale_factor * self.element_scale
++        self.scale_factor * self.element_transform.scale()
+     }
+ 
+     /// The scale factor of the display alone. Layout rounds with it, so that it comes out the
+@@ -3340,27 +3358,60 @@ impl Window {
+         self.scale_factor
+     }
+ 
+-    /// How much larger the current content is drawn, see [`crate::scaled`]. A position in this
+-    /// content times the scale is the position in the window.
++    /// How much larger the current content is drawn, see [`crate::scaled`].
+     pub fn element_scale(&self) -> f32 {
+-        self.element_scale
++        self.element_transform.scale()
++    }
++
++    /// How the current content lies in the window, see [`crate::scaled`].
++    pub fn element_transform(&self) -> &ElementTransform {
++        &self.element_transform
+     }
+ 
+-    /// Calls `f` as part of content drawn at `scale`, as [`Self::element_scale`] gave it.
+-    pub fn with_element_scale<R>(&mut self, scale: f32, f: impl FnOnce(&mut Self) -> R) -> R {
+-        let outer = mem::replace(&mut self.element_scale, scale);
++    /// Calls `f` as part of content that lies as `transform` says, as
++    /// [`Self::element_transform`] gave it.
++    pub fn with_element_transform<R>(
++        &mut self,
++        transform: ElementTransform,
++        f: impl FnOnce(&mut Self) -> R,
++    ) -> R {
++        let outer = mem::replace(&mut self.element_transform, transform);
+         let result = f(self);
+-        self.element_scale = outer;
++        self.element_transform = outer;
+         result
+     }
+ 
+-    /// Draws content at `scale` within the current content.
+-    pub(crate) fn draw_scaled<R>(&mut self, scale: f32, f: impl FnOnce(&mut Self) -> R) -> R {
+-        let content_mask = ContentMask {
+-            bounds: self.content_mask().bounds.map(|value| value / scale),
+-        };
+-        self.content_mask_stack.push(content_mask);
+-        let result = self.with_element_scale(self.element_scale * scale, f);
++    /// Paints with the scene moved to where the current content lies.
++    /// Shown again at another scale, what is painted grows or shrinks to it.
++    pub(crate) fn paint_in_element_transform<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
++        let transform = self.element_transform.clone();
++        let scale_factor = self.scale_factor;
++        self.next_frame.scene.push_transform(transform, scale_factor);
++        let result = f(self);
++        self.next_frame.scene.pop_transform();
++        result
++    }
++
++    /// Draws content that starts at `origin` within the current content.
++    pub(crate) fn draw_scaled<R>(
++        &mut self,
++        origin: Rc<crate::elements::scaled_transform::ElementOrigin>,
++        resizing: bool,
++        f: impl FnOnce(&mut Self) -> R,
++    ) -> R {
++        origin.clip_to(
++            self.element_transform
++                .area_to_window(self.content_mask().bounds),
++        );
++        let transform = ElementTransform::within(origin);
++        // The content is clipped where it ends up, see `ElementTransform::clip`.
++        const FAR: f32 = 1e7;
++        self.content_mask_stack.push(ContentMask {
++            bounds: Bounds::from_corners(point(px(-FAR), px(-FAR)), point(px(FAR), px(FAR))),
++        });
++        let outer = mem::replace(&mut self.element_resizing, resizing);
++        let result = self.with_element_transform(transform, f);
++        self.element_resizing = outer;
+         self.content_mask_stack.pop();
+         result
+     }
+@@ -3639,7 +3690,7 @@ impl Window {
+ 
+     /// The position of the mouse relative to the window, in the pixels of the current content.
+     pub fn mouse_position(&self) -> Point<Pixels> {
+-        self.mouse_position / self.element_scale
++        self.element_transform.from_window(self.mouse_position)
+     }
+ 
+     /// Captures the pointer for the given hitbox. While captured, all mouse move and mouse up
+@@ -3949,6 +4000,13 @@ impl Window {
+         self.tooltip_bounds.take();
+ 
+         self.a11y.sync_active_flag();
++        if let Some(wait) = self.a11y.pace_tree(self.focus) {
++            let due = cx.background_executor().timer(wait);
++            self.a11y.follow_up_with(self.spawn(cx, async move |cx| {
++                due.await;
++                cx.update(|window, _| window.refresh()).ok();
++            }));
++        }
+         if self.a11y.is_active() {
+             self.a11y.begin_frame();
+         }
+@@ -4178,7 +4236,7 @@ impl Window {
+                     parent_node,
+                     current_view,
+                     rem_size,
+-                    element_scale,
++                    element_transform,
+                     absolute_offset,
+                     prepaint_range,
+                 ) = {
+@@ -4192,7 +4250,7 @@ impl Window {
+                         deferred_draw.parent_node,
+                         deferred_draw.current_view,
+                         deferred_draw.rem_size,
+-                        deferred_draw.element_scale,
++                        deferred_draw.element_transform.clone(),
+                         deferred_draw.absolute_offset,
+                         deferred_draw.prepaint_range.clone(),
+                     )
+@@ -4203,7 +4261,7 @@ impl Window {
+                 if let Some(mut element) = element {
+                     let ((), accessed_entities) = cx.detect_accessed_entities(|cx| {
+                         self.with_rendered_view(current_view, |window| {
+-                            window.with_element_scale(element_scale, |window| {
++                            window.with_element_transform(element_transform, |window| {
+                                 window.with_rem_size(Some(rem_size), |window| {
+                                     window.with_absolute_element_offset(
+                                         absolute_offset,
+@@ -4260,11 +4318,14 @@ impl Window {
+             if let Some(element) = deferred_draw.element.as_mut() {
+                 let ((), accessed_entities) = cx.detect_accessed_entities(|cx| {
+                     self.with_rendered_view(deferred_draw.current_view, |window| {
+-                        window.with_element_scale(deferred_draw.element_scale, |window| {
+-                            window.with_content_mask(content_mask, |window| {
+-                                window.with_rem_size(Some(deferred_draw.rem_size), |window| {
+-                                    element.paint(window, cx);
+-                                });
++                        let transform = deferred_draw.element_transform.clone();
++                        window.with_element_transform(transform, |window| {
++                            window.paint_in_element_transform(|window| {
++                                window.with_content_mask(content_mask, |window| {
++                                    window.with_rem_size(Some(deferred_draw.rem_size), |window| {
++                                        element.paint(window, cx);
++                                    });
++                                })
+                             })
+                         })
+                     })
+@@ -4340,7 +4401,7 @@ impl Window {
+                     text_style_stack: deferred_draw.text_style_stack.clone(),
+                     content_mask: deferred_draw.content_mask,
+                     rem_size: deferred_draw.rem_size,
+-                    element_scale: deferred_draw.element_scale,
++                    element_transform: deferred_draw.element_transform.clone(),
+                     priority: deferred_draw.priority,
+                     element: None,
+                     absolute_offset: deferred_draw.absolute_offset,
+@@ -4455,14 +4516,14 @@ impl Window {
+     /// during the paint phase of element drawing.
+     pub fn set_tooltip(&mut self, mut tooltip: AnyTooltip) -> TooltipId {
+         self.invalidator.debug_assert_prepaint();
+-        if self.element_scale != 1. {
++        if !self.element_transform.is_window() {
+             // A tooltip of scaled content is drawn in the window at its normal size.
+-            let scale = self.element_scale;
++            let transform = self.element_transform.clone();
+             let check = tooltip.check_visible_and_update;
+-            tooltip.mouse_position = tooltip.mouse_position * scale;
++            tooltip.mouse_position = transform.to_window(tooltip.mouse_position);
+             tooltip.check_visible_and_update = Rc::new(move |bounds, window, cx| {
+-                window.with_element_scale(scale, |window| {
+-                    check(bounds.map(|value| value / scale), window, cx)
++                window.with_element_transform(transform.clone(), |window| {
++                    check(transform.area_from_window(bounds), window, cx)
+                 })
+             });
+         }
+@@ -4632,10 +4693,7 @@ impl Window {
+             .last()
+             .cloned()
+             .unwrap_or_else(|| ContentMask {
+-                bounds: Bounds {
+-                    origin: Point::default(),
+-                    size: self.viewport_size(),
+-                },
++                bounds: self.viewport_bounds(),
+             })
+     }
+ 
+@@ -4835,7 +4893,7 @@ impl Window {
+             text_style_stack: self.text_style_stack.clone(),
+             content_mask,
+             rem_size: self.rem_size(),
+-            element_scale: self.element_scale,
++            element_transform: self.element_transform.unclipped(),
+             priority,
+             element: Some(element),
+             absolute_offset,
+@@ -5602,8 +5660,8 @@ impl Window {
+             .unwrap()
+             .layout_bounds(layout_id, scale_factor)
+             .map(Into::into);
+-        let snapped_offset = self.pixel_snap_point(self.element_offset());
+-        bounds.origin += snapped_offset;
++        // On the pixels that layout rounds to, so that it is the same at every scale.
++        bounds.origin += self.element_offset().map(|value| self.layout_snap(value));
+         bounds
+     }
+ 
+@@ -5623,7 +5681,7 @@ impl Window {
+             bounds,
+             content_mask,
+             behavior,
+-            scale: self.element_scale,
++            transform: self.element_transform.clone(),
+         };
+         self.next_frame.hitboxes.push(hitbox.clone());
+         hitbox
+@@ -5722,7 +5780,7 @@ impl Window {
+             self.next_frame.input_handlers.push(Some(
+                 PlatformInputHandler::new(cx, Box::new(input_handler))
+                     .with_focus(focus_handle.id)
+-                    .with_element_scale(self.element_scale),
++                    .with_element_transform(self.element_transform.clone()),
+             ));
+         }
+     }
+@@ -5780,15 +5838,15 @@ impl Window {
+     ) {
+         self.invalidator.debug_assert_paint();
+ 
+-        let scale = self.element_scale;
++        let transform = self.element_transform.clone();
+         self.next_frame.mouse_listeners.push(Some(Box::new(
+             move |event: &dyn Any, phase: DispatchPhase, window: &mut Window, cx: &mut App| {
+                 if let Some(event) = event.downcast_ref::<Event>() {
+-                    if scale == 1. {
++                    if transform.is_window() {
+                         listener(event, phase, window, cx)
+                     } else {
+-                        let event = event.in_element_scale(scale);
+-                        window.with_element_scale(scale, |window| {
++                        let event = event.in_element(&transform);
++                        window.with_element_transform(transform.clone(), |window| {
+                             listener(&event, phase, window, cx)
+                         })
+                     }
+@@ -5811,11 +5869,11 @@ impl Window {
+     ) {
+         self.invalidator.debug_assert_paint();
+ 
+-        let scale = self.element_scale;
++        let transform = self.element_transform.clone();
+         self.next_frame.dispatch_tree.on_key_event(Rc::new(
+             move |event: &dyn Any, phase, window: &mut Window, cx: &mut App| {
+                 if let Some(event) = event.downcast_ref::<Event>() {
+-                    window.with_element_scale(scale, |window| listener(event, phase, window, cx))
++                    window.with_element_transform(transform.clone(), |window| listener(event, phase, window, cx))
+                 }
+             },
+         ));
+@@ -5833,10 +5891,10 @@ impl Window {
+     ) {
+         self.invalidator.debug_assert_paint();
+ 
+-        let scale = self.element_scale;
++        let transform = self.element_transform.clone();
+         self.next_frame.dispatch_tree.on_modifiers_changed(Rc::new(
+             move |event: &ModifiersChangedEvent, window: &mut Window, cx: &mut App| {
+-                window.with_element_scale(scale, |window| listener(event, window, cx))
++                window.with_element_transform(transform.clone(), |window| listener(event, window, cx))
+             },
+         ));
+     }
+@@ -7293,11 +7351,11 @@ impl Window {
+         self.invalidator.debug_assert_paint();
+ 
+         if condition {
+-            let scale = self.element_scale;
++            let transform = self.element_transform.clone();
+             self.next_frame.dispatch_tree.on_action(
+                 action_type,
+                 Rc::new(move |action, phase, window: &mut Window, cx: &mut App| {
+-                    window.with_element_scale(scale, |window| listener(action, phase, window, cx))
++                    window.with_element_transform(transform.clone(), |window| listener(action, phase, window, cx))
+                 }),
+             );
+         }
+@@ -7405,11 +7463,15 @@ impl Window {
+         action: accesskit::Action,
+         mut listener: impl FnMut(Option<&accesskit::ActionData>, &mut Window, &mut App) + 'static,
+     ) {
+-        let scale = self.element_scale;
++        // The listeners of the last tree stay until the next one.
++        if !self.a11y.is_active() {
++            return;
++        }
++        let transform = self.element_transform.clone();
+         self.a11y.action_listeners.entry(node_id).or_default().push((
+             action,
+             Box::new(move |data, window: &mut Window, cx: &mut App| {
+-                window.with_element_scale(scale, |window| listener(data, window, cx))
++                window.with_element_transform(transform.clone(), |window| listener(data, window, cx))
+             }),
+         ));
+     }
+diff --git a/gpui-pre-0.3.12/src/window/a11y.rs b/gpui-pre-0.3.12/src/window/a11y.rs
+index 5b6382123..c2bf860eb 100644
+--- a/gpui-pre-0.3.12/src/window/a11y.rs
++++ b/gpui-pre-0.3.12/src/window/a11y.rs
+@@ -102,19 +102,32 @@ use crate::*;
+ 
+ pub(crate) mod debug;
+ 
+-use crate::{App, Bounds, FocusId, Pixels, SharedString, Window};
++use crate::{App, Bounds, FocusId, Pixels, SharedString, Task, Window};
+ use accesskit::{Action, NodeId, TreeUpdate};
+ use collections::{FxHashMap, FxHashSet};
++use scheduler::Instant;
+ use smallvec::SmallVec;
+ use std::hash::{Hash, Hasher};
+ use std::sync::{
+     Arc,
+     atomic::{AtomicBool, Ordering},
+ };
++use std::time::Duration;
+ 
+ /// The fixed AccessKit node ID used for the root of every window's a11y tree.
+ pub(crate) const ROOT_NODE_ID: NodeId = NodeId(0);
+ 
++/// The shortest time between two trees while the focus stays.
++const TREE_INTERVAL: Duration = Duration::from_millis(200);
++
++static EVERY_TREE: AtomicBool = AtomicBool::new(false);
++
++/// Builds the tree with every frame from now on, for a test driver that acts
++/// on what it reads at once.
++pub fn build_every_accessibility_tree() {
++    EVERY_TREE.store(true, Ordering::Relaxed);
++}
++
+ /// A listener for an accessibility action on a specific node.
+ pub(crate) type A11yActionListener =
+     Box<dyn FnMut(Option<&accesskit::ActionData>, &mut Window, &mut App) + 'static>;
+@@ -145,6 +158,10 @@ pub(crate) struct A11y {
+     /// At the end of the frame, we re-call [`Self::sync_active_flag`] to
+     /// determine whether we should actually send the finished [`TreeUpdate`].
+     active_this_frame: bool,
++    /// When the last tree was built, and what had the focus.
++    last_tree: Option<(Instant, Option<FocusId>)>,
++    /// Draws the frame that builds the tree the frames before it left out.
++    follow_up: Option<Task<()>>,
+     pub(crate) nodes: A11yNodeBuilder,
+     pub(crate) focus_ids: FxHashMap<NodeId, FocusId>,
+     pub(crate) node_bounds: FxHashMap<NodeId, Bounds<Pixels>>,
+@@ -173,6 +190,8 @@ impl A11y {
+             force_disabled,
+             active_flag,
+             active_this_frame: false,
++            last_tree: None,
++            follow_up: None,
+             nodes: A11yNodeBuilder::new(),
+             focus_ids: FxHashMap::default(),
+             node_bounds: FxHashMap::default(),
+@@ -213,6 +232,32 @@ impl A11y {
+         self.active_this_frame = self.is_enabled() && self.active_flag.load(Ordering::SeqCst);
+     }
+ 
++    /// Leaves the tree out of this frame when one was just built: it is built
++    /// of every element, so the frames of a motion would draw all of them.
++    /// Returns when the next one is due, unless a frame for it is on its way.
++    /// A tree that says where the focus went never waits.
++    pub(crate) fn pace_tree(&mut self, focus: Option<FocusId>) -> Option<Duration> {
++        if !self.active_this_frame || EVERY_TREE.load(Ordering::Relaxed) {
++            return None;
++        }
++        let now = Instant::now();
++        if let Some((built, focused)) = self.last_tree
++            && focused == focus
++            && let Some(wait) = TREE_INTERVAL.checked_sub(now.duration_since(built))
++            && !wait.is_zero()
++        {
++            self.active_this_frame = false;
++            return self.follow_up.is_none().then_some(wait);
++        }
++        self.last_tree = Some((now, focus));
++        self.follow_up = None;
++        None
++    }
++
++    pub(crate) fn follow_up_with(&mut self, frame: Task<()>) {
++        self.follow_up = Some(frame);
++    }
++
+     pub(crate) fn is_enabled(&self) -> bool {
+         !self.force_disabled
+     }
+@@ -635,6 +680,20 @@ impl A11yNodeBuilder {
+ 
+ #[cfg(test)]
+ mod tests {
++    #[test]
++    fn a_tree_waits_for_the_one_before_unless_the_focus_moved() {
++        let mut a11y = A11y::new(Arc::new(AtomicBool::new(true)), false, None);
++        let mut frame = |focus| {
++            a11y.sync_active_flag();
++            let due = a11y.pace_tree(focus);
++            (a11y.is_active(), due.is_some())
++        };
++        assert_eq!(frame(None), (true, false));
++        assert_eq!(frame(None), (false, true));
++        assert_eq!(frame(Some(FocusId::default())), (true, false));
++        assert_eq!(frame(Some(FocusId::default())), (false, true));
++    }
++
+     // Import specific items rather than glob-importing `super`, which would pull
+     // in gpui's own `test` attribute macro and shadow the standard one.
+     use super::{A11y, A11yNodeBuilder, ROOT_NODE_ID};
+diff --git a/gpui-pre-apple-0.3.12/src/metal_renderer.rs b/gpui-pre-apple-0.3.12/src/metal_renderer.rs
+index 0a91df0e7..83cbd11b5 100644
+--- a/gpui-pre-apple-0.3.12/src/metal_renderer.rs
++++ b/gpui-pre-apple-0.3.12/src/metal_renderer.rs
+@@ -522,9 +522,9 @@ impl MetalRenderer {
+         if let Some(layer) = &self.layer {
+             layer.setDrawableSize(CGSize::new(size.width.0 as f64, size.height.0 as f64));
+         }
+-        if let Err(error) = self.update_path_intermediate_textures(size) {
+-            log::error!("failed to resize path textures: {error:#}");
+-        }
++        // As large as the window, so they are made only for a frame with paths.
++        self.path_intermediate_texture = None;
++        self.path_intermediate_msaa_texture = None;
+     }
+ 
+     fn update_path_intermediate_textures(&mut self, size: Size<DevicePixels>) -> Result<()> {
+@@ -665,7 +665,7 @@ impl MetalRenderer {
+         texture: &ProtocolObject<dyn MTLTexture>,
+         viewport_size: Size<DevicePixels>,
+     ) -> Result<Retained<ProtocolObject<dyn MTLCommandBuffer>>> {
+-        if self.path_intermediate_texture.is_none() {
++        if !scene.paths.is_empty() {
+             self.update_path_intermediate_textures(viewport_size)?;
+         }
+         let mut writer = InstanceBufferWriter::new(
+diff --git a/gpui-pre-apple-0.3.12/src/shaders.metal b/gpui-pre-apple-0.3.12/src/shaders.metal
+index 661b5d219..0d9116a96 100644
+--- a/gpui-pre-apple-0.3.12/src/shaders.metal
++++ b/gpui-pre-apple-0.3.12/src/shaders.metal
+@@ -618,11 +618,21 @@ fragment float4 underline_fragment(UnderlineFragmentInput input [[stage_in]],
+   }
+ }
+ 
++// Keeps a sprite shown at another size than its tile from sampling the tile
++// beside it.
++static float2 within_tile(float2 position, AtlasTile tile, texture2d<float> atlas) {
++  float2 size = float2(atlas.get_width(), atlas.get_height());
++  float2 first = float2(tile.bounds.origin.x, tile.bounds.origin.y) + 0.5;
++  float2 last = first + float2(tile.bounds.size.width, tile.bounds.size.height) - 1.0;
++  return clamp(position, first / size, last / size);
++}
++
+ struct MonochromeSpriteVertexOutput {
+   float4 position [[position]];
+   float2 tile_position;
+   float4 color [[flat]];
+   float4 clip_distance;
++  uint sprite_id [[flat]];
+ };
+ 
+ struct MonochromeSpriteFragmentInput {
+@@ -630,6 +640,7 @@ struct MonochromeSpriteFragmentInput {
+   float2 tile_position;
+   float4 color [[flat]];
+   float4 clip_distance;
++  uint sprite_id [[flat]];
+ };
+ 
+ vertex MonochromeSpriteVertexOutput monochrome_sprite_vertex(
+@@ -652,7 +663,8 @@ vertex MonochromeSpriteVertexOutput monochrome_sprite_vertex(
+       device_position,
+       tile_position,
+       color,
+-      {clip_distance.x, clip_distance.y, clip_distance.z, clip_distance.w}};
++      {clip_distance.x, clip_distance.y, clip_distance.z, clip_distance.w},
++      sprite_id};
+ }
+ 
+ fragment float4 monochrome_sprite_fragment(
+@@ -666,7 +678,8 @@ fragment float4 monochrome_sprite_fragment(
+   constexpr sampler atlas_texture_sampler(mag_filter::linear,
+                                           min_filter::linear);
+   float4 sample =
+-      atlas_texture.sample(atlas_texture_sampler, input.tile_position);
++      atlas_texture.sample(atlas_texture_sampler,
++                           within_tile(input.tile_position, sprites[input.sprite_id].tile, atlas_texture));
+   float4 color = input.color;
+   color.a *= sample.a;
+   return color;
+@@ -716,7 +729,8 @@ fragment float4 polychrome_sprite_fragment(
+   constexpr sampler atlas_texture_sampler(mag_filter::linear,
+                                           min_filter::linear);
+   float4 sample =
+-      atlas_texture.sample(atlas_texture_sampler, input.tile_position);
++      atlas_texture.sample(atlas_texture_sampler,
++                           within_tile(input.tile_position, sprites[input.sprite_id].tile, atlas_texture));
+   float distance =
+       quad_sdf(input.position.xy, sprite.bounds, sprite.corner_radii);
+ 

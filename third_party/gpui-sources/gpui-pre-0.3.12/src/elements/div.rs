@@ -16,6 +16,7 @@
 //! constructed by combining these two systems into an all-in-one element.
 
 use crate::{
+    ElementTransform,
     Action, AnyDrag, AnyElement, AnyTooltip, AnyView, App, BackGestureEvent, Bounds, ClickEvent,
     DispatchPhase, Display, Element, ElementId, Entity, EntityId, ExternalDragPayload,
     ExternalDragPayloadSource, FileDropEvent, FocusHandle, Global, GlobalElementId, Hitbox,
@@ -2542,7 +2543,7 @@ impl Interactivity {
             if let Some(mut scroll_handle_state) = tracked_scroll_handle {
                 scroll_handle_state.max_offset = scroll_max;
                 scroll_handle_state.bounds = bounds;
-                scroll_handle_state.element_scale = window.element_scale();
+                scroll_handle_state.element_transform = window.element_transform().clone();
             }
 
             *scroll_offset
@@ -2580,7 +2581,7 @@ impl Interactivity {
 
                 #[cfg(any(test, all(debug_assertions, feature = "test-support")))]
                 if let Some(debug_selector) = &self.debug_selector {
-                    let bounds = bounds.map(|value| value * window.element_scale());
+                    let bounds = window.element_transform().area_to_window(bounds);
                     window
                         .next_frame
                         .record_debug_bounds(debug_selector.clone(), bounds);
@@ -3942,7 +3943,7 @@ fn handle_tooltip_mouse_move(
             active_tooltip.borrow_mut().take();
         }
         Action::ScheduleShow => {
-            let scale = window.element_scale();
+            let transform = window.element_transform().clone();
             let delayed_show_task = window.spawn(cx, {
                 let weak_active_tooltip = Rc::downgrade(active_tooltip);
                 let build_tooltip = build_tooltip.clone();
@@ -3953,7 +3954,7 @@ fn handle_tooltip_mouse_move(
                         return;
                     };
                     cx.update(|window, cx| {
-                        window.with_element_scale(scale, |window| {
+                        window.with_element_transform(transform, |window| {
                             show_tooltip(
                                 &active_tooltip,
                                 &build_tooltip,
@@ -4288,7 +4289,7 @@ struct ScrollHandleState {
     offset: Rc<RefCell<Point<Pixels>>>,
     ongoing_scroll: Rc<RefCell<OngoingScroll>>,
     bounds: Bounds<Pixels>,
-    element_scale: f32,
+    element_transform: ElementTransform,
     max_offset: Point<Pixels>,
     child_bounds: Vec<Bounds<Pixels>>,
     scroll_to_bottom: bool,
@@ -4383,7 +4384,7 @@ impl ScrollHandle {
     /// The bounds in the window's own pixels, also inside [`crate::scaled`] content.
     pub fn window_bounds(&self) -> Bounds<Pixels> {
         let state = self.0.borrow();
-        state.bounds.map(|value| value * state.element_scale)
+        state.element_transform.area_to_window(state.bounds)
     }
 
     /// Get the bounds for a specific child.

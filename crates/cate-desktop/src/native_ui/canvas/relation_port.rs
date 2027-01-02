@@ -11,8 +11,8 @@ use cate_desktop::{nearest_port, port};
 use cate_model::{AreaPort, NodeId, Point, Rect, RelationEnd, Side, canvas::largest_first};
 use gpui_kit::{
     Animation, AnimationExt as _, AnyElement, Bounds, BoxShadow, ClickEvent, Context, CursorStyle,
-    DispatchPhase, FocusHandle, MouseButton, MouseMoveEvent, Pixels, SharedString, StyleRefinement,
-    Window, base::Button, canvas, div, point, prelude::*, px, size,
+    DispatchPhase, ElementTransform, FocusHandle, MouseButton, MouseMoveEvent, Pixels,
+    SharedString, StyleRefinement, Window, base::Button, canvas, div, point, prelude::*, px, size,
 };
 use std::time::Duration;
 
@@ -203,7 +203,7 @@ impl WorkspaceCanvas {
                     {
                         cx.stop_propagation();
                         // The place is one in the window.
-                        window.with_element_scale(1.0, |window| {
+                        window.with_element_transform(ElementTransform::WINDOW, |window| {
                             view.list_connection_targets(&panel, port, window, cx);
                         });
                     }
@@ -314,7 +314,7 @@ impl WorkspaceCanvas {
                         && let Some(port) = view.button_bounds(place, window)
                     {
                         // The place is one in the window.
-                        window.with_element_scale(1.0, |window| {
+                        window.with_element_transform(ElementTransform::WINDOW, |window| {
                             view.list_connection_targets(&end, port, window, cx);
                         });
                     }

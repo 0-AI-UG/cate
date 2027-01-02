@@ -2033,7 +2033,7 @@ impl WindowSelectionState {
         // the bounds first: each hit test walks the frame's hitboxes
         self.touch.covers(position)
             || self.keep_regions.values().any(|hitbox| {
-                hitbox.bounds.contains(&(position / hitbox.scale))
+                hitbox.bounds.contains(&hitbox.transform.from_window(position))
                     && hitbox.is_hovered_at(position, window)
             })
     }
@@ -2230,11 +2230,11 @@ impl WindowSelectionState {
             .borrow()
             .values()
             .find(|text| text.registration.hitbox.is_hovered(window))
-            .map(|text| text.registration.hitbox.scale);
-        let scale = hovered
-            .or_else(|| Some(self.anchor_registration()?.1.hitbox.scale))
-            .unwrap_or(1.);
-        position * window.element_scale() / scale
+            .map(|text| text.registration.hitbox.transform.clone());
+        let text = hovered
+            .or_else(|| Some(self.anchor_registration()?.1.hitbox.transform.clone()))
+            .unwrap_or_default();
+        text.from_window(window.element_transform().to_window(position))
     }
 
     fn begin_in_window(
@@ -2715,7 +2715,8 @@ impl WindowSelectionState {
                 visible_bounds.bottom() - HIT_TEST_INSET,
             ),
         );
-        self.auto_scroll.last_drag_position = Some(event_position * registration.hitbox.scale);
+        self.auto_scroll.last_drag_position =
+            Some(registration.hitbox.transform.to_window(event_position));
         self.auto_scroll_stall = (None, 0);
         let window = window.window_handle();
         self.auto_scroll.set(delta, cx, move |delta, state, cx| {
@@ -3431,7 +3432,7 @@ fn schedule_selection_frame(
 }
 
 fn press_is_in_viewport(position: Point<Pixels>, window: &Window) -> bool {
-    Bounds::new(Point::default(), window.viewport_size()).contains(&position)
+    window.viewport_bounds().contains(&position)
 }
 
 fn paint_text_selection(state: &Entity<WindowSelectionState>, window: &mut Window, cx: &mut App) {

@@ -178,10 +178,7 @@ impl Element for Anchored {
             self.offset,
         );
 
-        let limits = Bounds {
-            origin: Point::default(),
-            size: window.viewport_size(),
-        };
+        let limits = window.viewport_bounds();
 
         if let Placement::Attached { target, mut corner } = self.placement {
             // Compare against the window edges, not the snap margin, so an element that

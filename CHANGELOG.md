@@ -599,6 +599,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 - Cursor, Grok and Kiro are no longer detected as agents. They still run as ordinary programs in a terminal, without status, threads, chat, context or prompts from Cate. A terminal with a saved session of one of them comes back as a plain shell. Edits they recorded stay in Review under the agent's id.
 
+## [0.0.1-beta.4] - 2027-01-02
+
+A faster and quieter Cate Beta.
+
+- **Canvas**: moving and zooming the canvas take less work, because the sidebar, the window frame and panels that did not change are no longer drawn again for every step.
+- **Open files**: a workspace with many open files no longer keeps the processor busy while nothing happens.
+- **Busy terminals**: several terminals with a lot of output need less of the processor.
+- **Working agents**: the highlight that runs over the title of a busy panel comes every two and a half seconds and costs far less.
+- **Phone**: this version needs the newest Cate Rust from TestFlight. There, opening or answering a notification no longer crashes the app or loses the back button.
+
 ## [0.0.1-beta.3] - 2027-01-01
 
 Much faster terminals, a redesigned desktop, and agents that are connected to Cate directly.

@@ -339,6 +339,8 @@ impl WorkspaceCanvas {
                     y: origin.y - f64::from(delta.y.as_f32()) / self.zoom,
                 };
                 self.set_camera(origin, self.zoom);
+                self.notify_camera(cx);
+                return;
             }
             Some(BackgroundDrag::Corner { press, moved }) => {
                 if !*moved && distance(event.position, *press) < SPAWN_THRESHOLD {

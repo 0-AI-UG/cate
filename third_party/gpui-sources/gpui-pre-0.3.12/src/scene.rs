@@ -5,7 +5,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AtlasTextureId, AtlasTile, Background, Bounds, ContentMask, Corners, Edges, Hsla, Pixels,
+    ElementTransform, AtlasTextureId, AtlasTile, Background, Bounds, ContentMask, Corners, Edges, Hsla, Pixels,
     Point, Radians, ScaledPixels, Size, bounds_tree::BoundsTree, point,
 };
 use std::{
@@ -42,6 +42,8 @@ pub struct Scene {
     pub(crate) paint_operations: Vec<PaintOperation>,
     primitive_bounds: BoundsTree<ScaledPixels>,
     layer_stack: Vec<DrawOrder>,
+    /// Where what is inserted now lies; the operations keep it as it was painted.
+    placements: Vec<Placement>,
     pub shadows: Vec<Shadow>,
     pub quads: Vec<Quad>,
     pub paths: Vec<Path<ScaledPixels>>,
@@ -58,6 +60,7 @@ impl Scene {
         self.paint_operations.clear();
         self.primitive_bounds.clear();
         self.layer_stack.clear();
+        self.placements.clear();
         self.paths.clear();
         self.shadows.clear();
         self.quads.clear();
@@ -73,7 +76,8 @@ impl Scene {
     }
 
     pub fn push_layer(&mut self, bounds: Bounds<ScaledPixels>) {
-        let order = self.primitive_bounds.insert(bounds);
+        let placed = self.placements.last().map_or(bounds, |placement| placement.area(bounds));
+        let order = self.primitive_bounds.insert(placed);
         self.layer_stack.push(order);
         self.paint_operations
             .push(PaintOperation::StartLayer(bounds));
@@ -84,8 +88,38 @@ impl Scene {
         self.paint_operations.push(PaintOperation::EndLayer);
     }
 
+    /// Moves what is inserted until `pop_transform` to where content that lies
+    /// as `transform` says is. Replayed, it goes to where that content is then.
+    pub(crate) fn push_transform(&mut self, transform: ElementTransform, scale_factor: f32) {
+        let painted = transform.scale();
+        self.push_painted(transform, scale_factor, painted);
+    }
+
+    /// As `push_transform`, for what was painted at the scale `painted`.
+    fn push_painted(&mut self, transform: ElementTransform, scale_factor: f32, painted: f32) {
+        self.placements.push(Placement {
+            offset: transform.device_origin(scale_factor),
+            clip: transform.device_clip(scale_factor),
+            growth: transform.scale() / painted,
+        });
+        self.paint_operations.push(PaintOperation::StartTransform(
+            transform,
+            scale_factor,
+            painted,
+        ));
+    }
+
+    pub(crate) fn pop_transform(&mut self) {
+        self.placements.pop();
+        self.paint_operations.push(PaintOperation::EndTransform);
+    }
+
     pub fn insert_primitive(&mut self, primitive: impl Into<Primitive>) {
-        let mut primitive = primitive.into();
+        let unmoved = primitive.into();
+        let mut primitive = unmoved.clone();
+        if let Some(placement) = self.placements.last() {
+            primitive.place(placement);
+        }
         let clipped_bounds = primitive
             .bounds()
             .intersect(&primitive.content_mask().bounds);
@@ -135,7 +169,7 @@ impl Scene {
             }
         }
         self.paint_operations
-            .push(PaintOperation::Primitive(primitive));
+            .push(PaintOperation::Primitive(unmoved));
     }
 
     pub fn replay(&mut self, range: Range<usize>, prev_scene: &Scene) {
@@ -144,6 +178,10 @@ impl Scene {
                 PaintOperation::Primitive(primitive) => self.insert_primitive(primitive.clone()),
                 PaintOperation::StartLayer(bounds) => self.push_layer(*bounds),
                 PaintOperation::EndLayer => self.pop_layer(),
+                PaintOperation::StartTransform(transform, scale_factor, painted) => {
+                    self.push_painted(transform.clone(), *scale_factor, *painted);
+                }
+                PaintOperation::EndTransform => self.pop_transform(),
             }
         }
     }
@@ -215,6 +253,35 @@ pub(crate) enum PaintOperation {
     Primitive(Primitive),
     StartLayer(Bounds<ScaledPixels>),
     EndLayer,
+    /// What follows lies as the transform says, on a display of this scale factor.
+    /// It was painted at the last scale.
+    StartTransform(ElementTransform, f32, f32),
+    EndTransform,
+}
+
+/// Where painted content goes in the window.
+struct Placement {
+    offset: Point<ScaledPixels>,
+    clip: Option<Bounds<ScaledPixels>>,
+    /// How much larger it shows than it was painted.
+    growth: f32,
+}
+
+impl Placement {
+    fn length(&self, length: ScaledPixels) -> ScaledPixels {
+        ScaledPixels(length.0 * self.growth)
+    }
+
+    fn point(&self, point: Point<ScaledPixels>) -> Point<ScaledPixels> {
+        point.map(|value| self.length(value)) + self.offset
+    }
+
+    fn area(&self, area: Bounds<ScaledPixels>) -> Bounds<ScaledPixels> {
+        Bounds {
+            origin: self.point(area.origin),
+            size: area.size.map(|value| self.length(value)),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -232,6 +299,73 @@ pub enum Primitive {
 
 #[expect(missing_docs)]
 impl Primitive {
+    fn place(&mut self, placement: &Placement) {
+        let shown = |mask: &mut ContentMask<ScaledPixels>| {
+            mask.bounds = placement.area(mask.bounds);
+            if let Some(clip) = &placement.clip {
+                mask.bounds = mask.bounds.intersect(clip);
+            }
+        };
+        let turned = |transformation: &mut TransformationMatrix| {
+            // It turns and scales around the sprite's own place.
+            if *transformation == TransformationMatrix::unit() {
+                return;
+            }
+            let [[a, b], [c, d]] = transformation.rotation_scale;
+            let (x, y) = (placement.offset.x.0, placement.offset.y.0);
+            let [right, down] = transformation.translation;
+            transformation.translation = [
+                right * placement.growth + x - (a * x + b * y),
+                down * placement.growth + y - (c * x + d * y),
+            ];
+        };
+        let corners = |corners: &mut Corners<ScaledPixels>| {
+            *corners = corners.map(|radius| placement.length(*radius));
+        };
+        let (bounds, content_mask) = match self {
+            Primitive::Shadow(shadow) => {
+                shadow.element_bounds = placement.area(shadow.element_bounds);
+                shadow.blur_radius = placement.length(shadow.blur_radius);
+                corners(&mut shadow.corner_radii);
+                corners(&mut shadow.element_corner_radii);
+                (&mut shadow.bounds, &mut shadow.content_mask)
+            }
+            Primitive::Quad(quad) => {
+                corners(&mut quad.corner_radii);
+                quad.border_widths = quad.border_widths.map(|width| placement.length(*width));
+                (&mut quad.bounds, &mut quad.content_mask)
+            }
+            Primitive::Path(path) => {
+                for vertex in &mut path.vertices {
+                    vertex.xy_position = placement.point(vertex.xy_position);
+                    shown(&mut vertex.content_mask);
+                }
+                path.start = placement.point(path.start);
+                path.current = placement.point(path.current);
+                (&mut path.bounds, &mut path.content_mask)
+            }
+            Primitive::Underline(underline) => {
+                underline.thickness = placement.length(underline.thickness);
+                (&mut underline.bounds, &mut underline.content_mask)
+            }
+            Primitive::MonochromeSprite(sprite) => {
+                turned(&mut sprite.transformation);
+                (&mut sprite.bounds, &mut sprite.content_mask)
+            }
+            Primitive::SubpixelSprite(sprite) => {
+                turned(&mut sprite.transformation);
+                (&mut sprite.bounds, &mut sprite.content_mask)
+            }
+            Primitive::PolychromeSprite(sprite) => {
+                corners(&mut sprite.corner_radii);
+                (&mut sprite.bounds, &mut sprite.content_mask)
+            }
+            Primitive::Surface(surface) => (&mut surface.bounds, &mut surface.content_mask),
+        };
+        *bounds = placement.area(*bounds);
+        shown(content_mask);
+    }
+
     pub fn bounds(&self) -> &Bounds<ScaledPixels> {
         match self {
             Primitive::Shadow(shadow) => &shadow.bounds,

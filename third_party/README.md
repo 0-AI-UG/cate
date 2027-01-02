@@ -98,6 +98,20 @@ hands to the GPU (`Window::rendered_scene`) without the benchmark feature.
 hit-tests its child as a whole at another scale, like a CSS transform. The
 child is laid out as at 100%, its glyphs are drawn at their final size, and its
 listeners get positions in its own pixels. The canvas world is drawn with it.
+`gpui-cached-moving-content.patch` keeps views cached in scaled content while it
+only moves: the content starts at its own origin, and the frame's primitives,
+hitboxes and listeners are placed and clipped through a shared transform. A cached
+view takes a revision, is drawn anew while assistive technology reads the window,
+and spinners turn at 30 frames a second instead of at every one.
+While the scale changes (`Scaled::resizing`), cached views show what they drew last
+at the new size, letters included, and are drawn anew once it rests or has gone too
+far from theirs; the sprite shaders keep within a sprite's own tile for that.
+Its content starts at the view's exact place, so that it is rounded only once.
+While the focus stays, the accessibility tree is built at most every 200 ms,
+because the frame that builds it draws every view anew; a last frame always
+builds the tree of what is shown. A test driver can have every tree
+(`build_every_accessibility_tree`). The Metal renderer makes its window-sized
+texture for paths only once a frame has paths.
 `gpui-macos-should-quit.patch` adds `App::on_should_quit` and a defaulted
 `Platform::on_should_quit` hook. The macOS delegate answers
 `applicationShouldTerminate:` with it, so `App::quit`, Dock Quit and Apple

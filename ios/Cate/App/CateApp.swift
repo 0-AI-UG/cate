@@ -45,16 +45,17 @@ struct RootView: View {
     var body: some View {
         NavigationStack(path: $path) {
             HomeView(connect: connect)
+                .keepsNavigationBar()
                 .navigationDestination(for: String.self) { WorkspaceView(workspaceId: $0) }
                 .navigationDestination(for: DeviceSettingsRoute.self) { _ in DeviceSettingsView() }
                 .navigationDestination(for: ComputerRoute.self) { ComputerView(id: $0.id) }
                 .navigationDestination(for: SettingsRoute.self) { SettingsView(workspaceId: $0.workspaceId) }
-                .navigationDestination(for: PanelRoute.self) { PanelView(route: $0) }
+                .navigationDestination(for: PanelRoute.self) { PanelView(route: $0).keepsNavigationBar() }
                 .navigationDestination(for: CanvasPanelRoute.self) { route in
                     PanelView(route: route.panel)
                         .navigationTransition(.zoom(sourceID: route.panel.panelId, in: route.zoom))
                 }
-                .navigationDestination(for: AgentRoute.self) { AgentChatView(workspaceId: $0.workspaceId, panelId: $0.panelId) }
+                .navigationDestination(for: AgentRoute.self) { AgentChatView(workspaceId: $0.workspaceId, panelId: $0.panelId).keepsNavigationBar() }
                 .navigationDestination(for: NewAgentRoute.self) { AgentChatView(workspaceId: $0.workspaceId, panelId: nil, placement: $0.placement) }
         }
         .environment(\.navigate) { path.append($0) }
@@ -77,6 +78,9 @@ struct RootView: View {
             path = next
         }
         .modifier(CorePrompts())
+        #if DEBUG
+        .overlay { if ProcessInfo.processInfo.arguments.contains("--navigation-bar-fixture") { NavigationBarFixture() } }
+        #endif
         .onChange(of: scenePhase, initial: true) { _, phase in
             Task { await core.call("app.setActive", ["active": phase == .active]) }
             // The person may come back from Settings.

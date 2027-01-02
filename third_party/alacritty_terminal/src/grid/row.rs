@@ -151,6 +151,12 @@ impl<T> Row<T> {
         Row { inner: vec, occ }
     }
 
+    /// The cells up to the last one written. Those after it are blank.
+    #[inline]
+    pub fn occupied(&self) -> &[T] {
+        &self.inner[..self.occ]
+    }
+
     #[inline]
     pub fn len(&self) -> usize {
         self.inner.len()

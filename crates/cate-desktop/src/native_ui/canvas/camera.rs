@@ -514,7 +514,8 @@ impl WorkspaceCanvas {
         if running {
             self.dock_state.camera = Some(motion);
             if self.scene_painted() {
-                window.request_animation_frame();
+                let redraw = self.node_views.redraw();
+                window.on_next_frame(move |_, cx| redraw.update(cx, |_, cx| cx.notify()));
             }
         }
     }

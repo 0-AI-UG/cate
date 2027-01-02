@@ -14,6 +14,7 @@ use scheduler::Instant;
 use smallvec::SmallVec;
 
 use crate::{
+    ElementTransform,
     Axis, GestureEvent, InputEvent, IsZero, Modifiers, MouseButton, MouseDownEvent, MouseEvent,
     MouseUpEvent, Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent, ScrollSource, TouchEvent,
     TouchId, TouchPhase, point, px, seal::Sealed,
@@ -396,10 +397,10 @@ impl InputEvent for TouchDragEvent {
 }
 impl GestureEvent for TouchDragEvent {}
 impl MouseEvent for TouchDragEvent {
-    fn in_element_scale(&self, scale: f32) -> Self {
+    fn in_element(&self, transform: &ElementTransform) -> Self {
         Self {
-            start_position: self.start_position / scale,
-            position: self.position / scale,
+            start_position: transform.from_window(self.start_position),
+            position: transform.from_window(self.position),
             ..self.clone()
         }
     }
@@ -447,9 +448,9 @@ impl InputEvent for BackGestureEvent {
 }
 impl GestureEvent for BackGestureEvent {}
 impl MouseEvent for BackGestureEvent {
-    fn in_element_scale(&self, scale: f32) -> Self {
+    fn in_element(&self, transform: &ElementTransform) -> Self {
         Self {
-            start_position: self.start_position / scale,
+            start_position: transform.from_window(self.start_position),
             ..self.clone()
         }
     }
@@ -484,10 +485,10 @@ impl InputEvent for LongPressEvent {
 }
 impl GestureEvent for LongPressEvent {}
 impl MouseEvent for LongPressEvent {
-    fn in_element_scale(&self, scale: f32) -> Self {
+    fn in_element(&self, transform: &ElementTransform) -> Self {
         Self {
-            start_position: self.start_position / scale,
-            position: self.position / scale,
+            start_position: transform.from_window(self.start_position),
+            position: transform.from_window(self.position),
             ..self.clone()
         }
     }

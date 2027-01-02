@@ -7,6 +7,7 @@ use crate::native_ui::{
 };
 use cate_desktop::DesktopWorkspace;
 use cate_model::{NodeId, PanelClaim, PanelId};
+use cate_protocol::file_rpc::MAX_FILE_VIEWS;
 use gpui_kit::{
     AnyElement, AnyView, App, ClickEvent, ClipboardItem, Context, DragMoveEvent, Entity,
     IntoElement, MouseButton, MouseDownEvent, Render, Role, ScrollEvent, Window,
@@ -478,6 +479,8 @@ impl WorkspaceCanvas {
                 .panels
                 .get(panel)
                 .is_some_and(|record| record.editor_file_path().is_some());
+        // No more files open than one connection carries.
+        let full = self.files_views.len() >= MAX_FILE_VIEWS;
         let accent = cx.cate().app.accent;
         let in_node = node.is_some();
         let wheel_node = node.clone();
@@ -532,16 +535,21 @@ impl WorkspaceCanvas {
                             div()
                                 .id(format!("editor-waiting-{}", panel.as_str()))
                                 .role(Role::Status)
-                                .aria_label("Loading file")
+                                .aria_label(if full {
+                                    "Too many open files"
+                                } else {
+                                    "Loading file"
+                                })
                                 .flex_1()
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .child(
-                                    Spinner::new()
-                                        .with_size(px(18.0))
-                                        .color(cx.theme().muted_foreground),
-                                ),
+                                .text_color(cx.theme().muted_foreground)
+                                .child(if full {
+                                    "Close another file to open this one".into_any_element()
+                                } else {
+                                    Spinner::new().with_size(px(18.0)).into_any_element()
+                                }),
                         )
                     })
                     .when_some(body, |row, body| {

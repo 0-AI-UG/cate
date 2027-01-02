@@ -5,6 +5,9 @@ use mio::{Events, Interest, Poll, Registry, Token, unix::SourceFd};
 use std::{collections::BTreeSet, io, os::fd::RawFd, time::Duration};
 use tokio::io::unix::AsyncFd;
 
+/// How many events one look at the poller takes.
+const BATCH: usize = 64;
+
 /// One system poller over every descriptor. Closing a descriptor takes it out,
 /// so nothing here keeps a terminal's master open.
 pub(super) struct Readiness {
@@ -19,7 +22,7 @@ impl Readiness {
     pub fn new() -> io::Result<Self> {
         Ok(Self {
             poll: AsyncFd::with_interest(Poll::new()?, tokio::io::Interest::READABLE)?,
-            events: Events::with_capacity(64),
+            events: Events::with_capacity(BATCH),
         })
     }
 
@@ -38,10 +41,15 @@ impl Readiness {
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
                 Err(error) => return Err(error),
             }
-            if self.events.is_empty() {
+            let before = ids.len();
+            ids.extend((self.events.iter()).map(|event| TrustedProcessId(event.token().0 as u64)));
+            // Programs that keep printing would keep this going: it ends once
+            // it hears only of those it knows. Their output is read next, and
+            // the poller's own descriptor reports whatever it still holds.
+            // A full batch may have left others behind, so it looks again.
+            if ids.len() == before && self.events.iter().count() < BATCH {
                 return Ok(());
             }
-            ids.extend((self.events.iter()).map(|event| TrustedProcessId(event.token().0 as u64)));
         }
     }
 }
@@ -55,5 +63,17 @@ pub(super) fn watch(
 ) -> bool {
     registry
         .register(&mut SourceFd(&descriptor), Token(id.0 as usize), interest)
+        .is_ok()
+}
+
+/// Changes what `watch` reports of `descriptor`.
+pub(super) fn rewatch(
+    registry: &Registry,
+    id: TrustedProcessId,
+    descriptor: RawFd,
+    interest: Interest,
+) -> bool {
+    registry
+        .reregister(&mut SourceFd(&descriptor), Token(id.0 as usize), interest)
         .is_ok()
 }

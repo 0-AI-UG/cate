@@ -618,11 +618,21 @@ fragment float4 underline_fragment(UnderlineFragmentInput input [[stage_in]],
   }
 }
 
+// Keeps a sprite shown at another size than its tile from sampling the tile
+// beside it.
+static float2 within_tile(float2 position, AtlasTile tile, texture2d<float> atlas) {
+  float2 size = float2(atlas.get_width(), atlas.get_height());
+  float2 first = float2(tile.bounds.origin.x, tile.bounds.origin.y) + 0.5;
+  float2 last = first + float2(tile.bounds.size.width, tile.bounds.size.height) - 1.0;
+  return clamp(position, first / size, last / size);
+}
+
 struct MonochromeSpriteVertexOutput {
   float4 position [[position]];
   float2 tile_position;
   float4 color [[flat]];
   float4 clip_distance;
+  uint sprite_id [[flat]];
 };
 
 struct MonochromeSpriteFragmentInput {
@@ -630,6 +640,7 @@ struct MonochromeSpriteFragmentInput {
   float2 tile_position;
   float4 color [[flat]];
   float4 clip_distance;
+  uint sprite_id [[flat]];
 };
 
 vertex MonochromeSpriteVertexOutput monochrome_sprite_vertex(
@@ -652,7 +663,8 @@ vertex MonochromeSpriteVertexOutput monochrome_sprite_vertex(
       device_position,
       tile_position,
       color,
-      {clip_distance.x, clip_distance.y, clip_distance.z, clip_distance.w}};
+      {clip_distance.x, clip_distance.y, clip_distance.z, clip_distance.w},
+      sprite_id};
 }
 
 fragment float4 monochrome_sprite_fragment(
@@ -666,7 +678,8 @@ fragment float4 monochrome_sprite_fragment(
   constexpr sampler atlas_texture_sampler(mag_filter::linear,
                                           min_filter::linear);
   float4 sample =
-      atlas_texture.sample(atlas_texture_sampler, input.tile_position);
+      atlas_texture.sample(atlas_texture_sampler,
+                           within_tile(input.tile_position, sprites[input.sprite_id].tile, atlas_texture));
   float4 color = input.color;
   color.a *= sample.a;
   return color;
@@ -716,7 +729,8 @@ fragment float4 polychrome_sprite_fragment(
   constexpr sampler atlas_texture_sampler(mag_filter::linear,
                                           min_filter::linear);
   float4 sample =
-      atlas_texture.sample(atlas_texture_sampler, input.tile_position);
+      atlas_texture.sample(atlas_texture_sampler,
+                           within_tile(input.tile_position, sprites[input.sprite_id].tile, atlas_texture));
   float distance =
       quad_sdf(input.position.xy, sprite.bounds, sprite.corner_radii);
 

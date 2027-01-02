@@ -102,18 +102,31 @@ use crate::*;
 
 pub(crate) mod debug;
 
-use crate::{App, Bounds, FocusId, Pixels, SharedString, Window};
+use crate::{App, Bounds, FocusId, Pixels, SharedString, Task, Window};
 use accesskit::{Action, NodeId, TreeUpdate};
 use collections::{FxHashMap, FxHashSet};
+use scheduler::Instant;
 use smallvec::SmallVec;
 use std::hash::{Hash, Hasher};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
+use std::time::Duration;
 
 /// The fixed AccessKit node ID used for the root of every window's a11y tree.
 pub(crate) const ROOT_NODE_ID: NodeId = NodeId(0);
+
+/// The shortest time between two trees while the focus stays.
+const TREE_INTERVAL: Duration = Duration::from_millis(200);
+
+static EVERY_TREE: AtomicBool = AtomicBool::new(false);
+
+/// Builds the tree with every frame from now on, for a test driver that acts
+/// on what it reads at once.
+pub fn build_every_accessibility_tree() {
+    EVERY_TREE.store(true, Ordering::Relaxed);
+}
 
 /// A listener for an accessibility action on a specific node.
 pub(crate) type A11yActionListener =
@@ -145,6 +158,10 @@ pub(crate) struct A11y {
     /// At the end of the frame, we re-call [`Self::sync_active_flag`] to
     /// determine whether we should actually send the finished [`TreeUpdate`].
     active_this_frame: bool,
+    /// When the last tree was built, and what had the focus.
+    last_tree: Option<(Instant, Option<FocusId>)>,
+    /// Draws the frame that builds the tree the frames before it left out.
+    follow_up: Option<Task<()>>,
     pub(crate) nodes: A11yNodeBuilder,
     pub(crate) focus_ids: FxHashMap<NodeId, FocusId>,
     pub(crate) node_bounds: FxHashMap<NodeId, Bounds<Pixels>>,
@@ -173,6 +190,8 @@ impl A11y {
             force_disabled,
             active_flag,
             active_this_frame: false,
+            last_tree: None,
+            follow_up: None,
             nodes: A11yNodeBuilder::new(),
             focus_ids: FxHashMap::default(),
             node_bounds: FxHashMap::default(),
@@ -211,6 +230,32 @@ impl A11y {
     /// for more commentary.
     pub(crate) fn sync_active_flag(&mut self) {
         self.active_this_frame = self.is_enabled() && self.active_flag.load(Ordering::SeqCst);
+    }
+
+    /// Leaves the tree out of this frame when one was just built: it is built
+    /// of every element, so the frames of a motion would draw all of them.
+    /// Returns when the next one is due, unless a frame for it is on its way.
+    /// A tree that says where the focus went never waits.
+    pub(crate) fn pace_tree(&mut self, focus: Option<FocusId>) -> Option<Duration> {
+        if !self.active_this_frame || EVERY_TREE.load(Ordering::Relaxed) {
+            return None;
+        }
+        let now = Instant::now();
+        if let Some((built, focused)) = self.last_tree
+            && focused == focus
+            && let Some(wait) = TREE_INTERVAL.checked_sub(now.duration_since(built))
+            && !wait.is_zero()
+        {
+            self.active_this_frame = false;
+            return self.follow_up.is_none().then_some(wait);
+        }
+        self.last_tree = Some((now, focus));
+        self.follow_up = None;
+        None
+    }
+
+    pub(crate) fn follow_up_with(&mut self, frame: Task<()>) {
+        self.follow_up = Some(frame);
     }
 
     pub(crate) fn is_enabled(&self) -> bool {
@@ -635,6 +680,20 @@ impl A11yNodeBuilder {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_tree_waits_for_the_one_before_unless_the_focus_moved() {
+        let mut a11y = A11y::new(Arc::new(AtomicBool::new(true)), false, None);
+        let mut frame = |focus| {
+            a11y.sync_active_flag();
+            let due = a11y.pace_tree(focus);
+            (a11y.is_active(), due.is_some())
+        };
+        assert_eq!(frame(None), (true, false));
+        assert_eq!(frame(None), (false, true));
+        assert_eq!(frame(Some(FocusId::default())), (true, false));
+        assert_eq!(frame(Some(FocusId::default())), (false, true));
+    }
+
     // Import specific items rather than glob-importing `super`, which would pull
     // in gpui's own `test` attribute macro and shadow the standard one.
     use super::{A11y, A11yNodeBuilder, ROOT_NODE_ID};

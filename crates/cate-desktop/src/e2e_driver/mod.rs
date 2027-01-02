@@ -291,6 +291,7 @@ fn describe(window: &NSWindow) -> DriverWindow {
         width,
         height,
         focused_element: accessibility::focused(window),
+        tree_read: accessibility::was_read(),
         key: window.isKeyWindow(),
         app_really_active: active,
     }

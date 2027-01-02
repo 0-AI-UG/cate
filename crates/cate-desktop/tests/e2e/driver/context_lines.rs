@@ -49,7 +49,7 @@ fn line(id: &str, from: RelationEnd, to: RelationEnd) -> Operation {
 }
 
 impl App {
-    fn put_terminal(&mut self, id: &str, rect: Rect) {
+    pub(super) fn put_terminal(&mut self, id: &str, rect: Rect) {
         let canvas = self.only_canvas();
         self.edit_document(vec![Operation::CreatePanel {
             id: PanelId::new(id).unwrap(),

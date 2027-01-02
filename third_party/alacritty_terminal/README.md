@@ -120,3 +120,4 @@ tracking modes. It also exposes a monotonic count of rows scrolled above
 the viewport, a selection generation that changes when the grid can
 no longer resolve those row coordinates, and a history generation that
 changes when the retained history changed other than by scrolling.
+`Row::occupied` gives the cells of a row up to its last written one.
