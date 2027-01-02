@@ -65,7 +65,7 @@ impl SelectionHandles {
         let Some(snapshot) = source(window, cx) else {
             return Vec::new();
         };
-        let window_bounds = Bounds::new(Point::default(), window.viewport_size());
+        let window_bounds = window.viewport_bounds();
         let mut handles = Vec::with_capacity(2);
         if !snapshot.is_empty() {
             for edge in [SelectionEdge::Start, SelectionEdge::End] {

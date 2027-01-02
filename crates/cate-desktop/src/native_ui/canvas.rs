@@ -19,9 +19,9 @@ use cate_protocol::{
     terminal_screen::{Frame, Size, modes},
 };
 use gpui_kit::{
-    AccessibleAction, Animation, AnimationExt, AnyElement, AnyView, App, ClickEvent, Context,
-    Entity, FocusHandle, IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, RenderImage, Role, SharedString, Subscription, Task, Window,
+    AccessibleAction, AnyElement, AnyView, App, ClickEvent, Context, Entity, FocusHandle,
+    IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, RenderImage, Role, Subscription, Task, Window,
     component::{
         ActiveTheme, Sizable,
         button::{Button, ButtonVariants},
@@ -64,6 +64,7 @@ mod node_dock;
 mod node_drag;
 mod node_menu;
 mod node_motion;
+mod node_view;
 mod panel_creation;
 mod panel_drag;
 pub(super) mod peek;
@@ -166,6 +167,7 @@ pub(super) struct WorkspaceCanvas {
     agents: Arc<super::agent_spawn::AgentSpawnScreen>,
     agent_activity: Option<Arc<cate_desktop::AgentNotificationSnapshot>>,
     terminals: TerminalPanes,
+    node_views: node_view::NodeViews,
     review: Arc<ReviewScreens>,
     review_displays: super::review_session::ReviewDisplays,
     /// Review panels' open search fields (client-only, like legacy).
@@ -324,6 +326,7 @@ impl WorkspaceCanvas {
             agents: Arc::default(),
             agent_activity: None,
             terminals,
+            node_views: node_view::NodeViews::new(cx),
             review,
             review_displays: Default::default(),
             review_search: BTreeMap::new(),
@@ -451,6 +454,14 @@ impl WorkspaceCanvas {
         {
             return;
         }
+        let frames = (!document_changed
+            && !windows_changed
+            && self.layout == document.layout
+            && Arc::ptr_eq(&self.review, &review)
+            && !browser_focus_changed
+            && Arc::ptr_eq(&self.browser_traversal, &document.browser_traversal))
+        .then(|| changed_frames(&self.terminals, &terminals))
+        .flatten();
         // Keep the local draft during a temporary disconnect. A new epoch
         // cannot submit it and a new canvas retires it.
         if self.layout != document.layout {
@@ -550,7 +561,27 @@ impl WorkspaceCanvas {
             }));
         self.reconcile_selection();
         self.retire_terminal_ime_if_replaced();
-        cx.notify();
+        match frames {
+            // Only what shows these screens is drawn again. One out of sight
+            // has nothing to draw.
+            Some(frames) => {
+                for panel in &frames {
+                    if !self.notify_node_of(panel, cx) && self.in_a_window(panel) {
+                        cx.notify();
+                    }
+                }
+            }
+            None => cx.notify(),
+        }
+    }
+
+    /// Whether `panel` shows in a window's dock and not in a canvas node.
+    fn in_a_window(&self, panel: &PanelId) -> bool {
+        self.windows.values().any(|dock| {
+            let mut shown = Vec::new();
+            self.active_panels(dock, &mut shown);
+            shown.contains(&panel)
+        })
     }
 
     fn reconcile_selection(&mut self) {
@@ -739,7 +770,7 @@ impl WorkspaceCanvas {
     }
 
     /// Redraws once the camera settles, so nodes lingering after a pan or
-    /// zoom unmount then.
+    /// zoom unmount and the others are drawn for the new zoom.
     fn schedule_mount_settle(
         &mut self,
         now: std::time::Instant,
@@ -759,7 +790,8 @@ impl WorkspaceCanvas {
             timer.await;
             let _ = view.update(cx, |view, cx| {
                 view.dock_state.mount_settle = None;
-                cx.notify();
+                // Nodes drawn at this zoom stay as they are.
+                view.notify_camera(cx);
             });
         }));
     }
@@ -780,6 +812,8 @@ impl WorkspaceCanvas {
             div().relative().size_full().children(children),
         )
         .offset(-camera)
+        // Sharp again once the camera settles.
+        .resizing(self.dock_state.mount_linger.settles_at().is_some())
         .absolute()
         .inset_0()
         .into_any_element()
@@ -1669,10 +1703,6 @@ impl WorkspaceCanvas {
         let dock = std::mem::take(&mut self.dock_state.demand);
         let background = cx.theme().background;
         let border = cx.theme().border;
-        let primary = cx.theme().primary;
-        let node_background = cx.cate().app.node_active;
-        let node_dim = cx.cate().app.node_dim;
-        let canvas_background = cx.cate().app.canvas;
         let document = Arc::clone(&self.document);
         let Some(canvas) = self
             .canvas
@@ -1705,6 +1735,7 @@ impl WorkspaceCanvas {
             .overflow_hidden()
             .bg(cx.cate().app.canvas)
             .child(self.measure_scene())
+            .child(self.node_views.redraw())
             .children(
                 self.wallpaper
                     .as_ref()
@@ -1867,6 +1898,7 @@ impl WorkspaceCanvas {
             }
             self.prepare_browser_surfaces(demanded_browsers.iter(), &visible_browsers, window, cx);
             let lens = self.active_lens();
+            let mut on_screen = BTreeSet::new();
             world.extend(
                 projected
                     .into_iter()
@@ -1896,7 +1928,6 @@ impl WorkspaceCanvas {
                         let mut titles = Vec::new();
                         let rows = ((shown.height.min(height) / 25.0) as usize).max(1);
                         panel_titles(&self.document, &node.dock, rows, &mut titles);
-                        let node_id = id.clone();
                         let mut shown = Vec::new();
                         self.active_panels(&node.dock, &mut shown);
                         let (outline, recedes) = self.lens_on(&lens, shown.first().copied(), cx);
@@ -1952,81 +1983,36 @@ impl WorkspaceCanvas {
                                 self.node_resize_handles(id, rect, cx)
                             })
                             .into_any_element();
-                        let bodies = node_dock::NodeBodies {
-                            terminals: &terminals,
-                            browsers: &demanded_browsers,
-                            window,
+                        let browsers = (self.shown_panels_of_kind(&node.dock, PanelKind::Browser))
+                            .into_iter()
+                            .filter(|panel| demanded_browsers.contains(*panel))
+                            .cloned()
+                            .collect();
+                        on_screen.insert(id.clone());
+                        let draw = node_view::NodeDraw {
+                            size: (frame.width, frame.height),
+                            rect,
+                            emphasis,
+                            dimmed,
+                            recedes,
+                            opacity,
+                            terminals,
+                            browsers,
                         };
                         let node_element = div()
-                            .id(format!("canvas-node-{}", id.as_str()))
                             .absolute()
                             .left(px(frame.x as f32))
                             .top(px(frame.y as f32))
                             .w(px(frame.width as f32))
                             .h(px(frame.height as f32))
-                            .overflow_hidden()
-                            .rounded(px(node_dock::NODE_RADIUS))
-                            .border(crate::native_ui::design::HAIRLINE)
-                            .border_color(border)
-                            .shadow(emphasis.shadows(primary))
-                            .bg(node_background)
-                            .when(opacity < 1.0, |frame| frame.opacity(opacity))
-                            // A right press inside a node is the panel's own.
-                            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-                            .on_click(cx.listener(move |view, event: &ClickEvent, window, cx| {
-                                view.click_node(&node_id, None, event, window, cx);
-                            }))
-                            // Keep terminal grids and browser viewport dimensions stable
-                            // while the outer frame grows around the mounted dock.
-                            .child(
-                                div()
-                                    .absolute()
-                                    .left(px(((frame.width - rect.width) / 2.0) as f32))
-                                    .top(px(((frame.height - rect.height) / 2.0) as f32))
-                                    .w(px(rect.width as f32))
-                                    .h(px(rect.height as f32))
-                                    .children(
-                                        self.render_node_dock(id, node, rect, &bodies, !dimmed, cx),
-                                    )
-                                    .when(dimmed, |dock| {
-                                        // Legacy: it fades over 150ms.
-                                        dock.child(
-                                            div()
-                                                .absolute()
-                                                .inset_0()
-                                                .child(node_dock::dim_overlay(
-                                                    matches!(node.dock, Dock::Split { .. }),
-                                                    node_dim,
-                                                ))
-                                                .with_animation(
-                                                    SharedString::from(format!(
-                                                        "node-dim-{}",
-                                                        id.as_str()
-                                                    )),
-                                                    Animation::new(
-                                                        std::time::Duration::from_millis(150),
-                                                    ),
-                                                    |dim, done| dim.opacity(done),
-                                                ),
-                                        )
-                                    }),
-                            )
-                            // Over all of it, so that the canvas does not show
-                            // through its content. It takes no presses.
-                            .when(recedes, |frame| {
-                                frame.child(
-                                    div()
-                                        .absolute()
-                                        .inset_0()
-                                        .bg(canvas_background.opacity(0.5)),
-                                )
-                            })
+                            .child(self.node_view(id, draw, cx))
                             .into_any_element();
                         Some([Some(node_element), Some(handles), lifted])
                     })
                     .flatten()
                     .flatten(),
             );
+            self.retain_node_views(&on_screen);
             // Closed nodes, leaving with what they showed.
             for exit in self.dock_state.node_motion.exits(now) {
                 if scene_rect(viewport, exit.rect, width, height).is_none() {
@@ -2222,6 +2208,36 @@ fn panel_titles<'a>(
     }
 }
 
+/// The terminals showing another screen, when that is all that is new in
+/// `next` and nothing outside the terminal comes from those screens. A title
+/// does, so a new one is not among them.
+fn changed_frames(shown: &TerminalPanes, next: &TerminalPanes) -> Option<Vec<PanelId>> {
+    if shown.len() != next.len() {
+        return None;
+    }
+    let mut changed = Vec::new();
+    for ((panel, old), (next_panel, new)) in shown.iter().zip(next.iter()) {
+        let (Some(old_frame), Some(new_frame)) = (&old.frame, &new.frame) else {
+            if panel != next_panel || old != new {
+                return None;
+            }
+            continue;
+        };
+        let mut rest = new.clone();
+        rest.frame.clone_from(&old.frame);
+        if panel != next_panel
+            || rest != *old
+            || old_frame.metadata.title != new_frame.metadata.title
+        {
+            return None;
+        }
+        if !Arc::ptr_eq(old_frame, new_frame) {
+            changed.push(panel.clone());
+        }
+    }
+    Some(changed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2316,6 +2332,45 @@ mod tests {
             scrolling: false,
             find: None,
         }
+    }
+
+    #[test]
+    fn an_update_of_one_screen_draws_only_that_terminal_again() {
+        let panes = |panes: &[TerminalPane]| -> TerminalPanes {
+            Arc::new(
+                panes
+                    .iter()
+                    .map(|pane| (pane.session.id.panel.clone(), pane.clone()))
+                    .collect(),
+            )
+        };
+        let first = focus_report_pane("first-terminal", 0);
+        let second = focus_report_pane("second-terminal", 0);
+        let shown = panes(&[first.clone(), second.clone()]);
+        let mut printed = second.clone();
+        Arc::make_mut(printed.frame.as_mut().unwrap())
+            .cursor
+            .revision += 1;
+        assert_eq!(
+            changed_frames(&shown, &panes(&[first.clone(), printed.clone()])),
+            Some(vec![second.session.id.panel.clone()])
+        );
+        // Anything else that is new shows outside the screen too.
+        let mut renamed = printed.clone();
+        Arc::make_mut(renamed.frame.as_mut().unwrap())
+            .metadata
+            .title = "vim".into();
+        let mut closed = printed.clone();
+        closed.writable = false;
+        let mut blank = printed;
+        blank.frame = None;
+        for other in [renamed, closed, blank] {
+            assert_eq!(
+                changed_frames(&shown, &panes(&[first.clone(), other])),
+                None
+            );
+        }
+        assert_eq!(changed_frames(&shown, &panes(&[first])), None);
     }
 
     #[test]

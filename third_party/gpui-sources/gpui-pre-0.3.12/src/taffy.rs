@@ -33,6 +33,8 @@ pub struct TaffyLayoutEngine {
     absolute_layout_bounds: FxHashMap<LayoutId, Bounds<Pixels>>,
     /// Unrounded absolute border-box top-left per-node coordinate in device pixels.
     absolute_outer_origins: FxHashMap<LayoutId, Point<f32>>,
+    /// Where roots start that do not start on a whole device pixel.
+    root_origins: FxHashMap<LayoutId, Point<f32>>,
     computed_layouts: FxHashSet<LayoutId>,
     layout_bounds_scratch_space: Vec<LayoutId>,
 }
@@ -47,6 +49,7 @@ impl TaffyLayoutEngine {
             taffy,
             absolute_layout_bounds: FxHashMap::default(),
             absolute_outer_origins: FxHashMap::default(),
+            root_origins: FxHashMap::default(),
             computed_layouts: FxHashSet::default(),
             layout_bounds_scratch_space: Vec::new(),
         }
@@ -56,6 +59,7 @@ impl TaffyLayoutEngine {
         self.taffy.clear();
         self.absolute_layout_bounds.clear();
         self.absolute_outer_origins.clear();
+        self.root_origins.clear();
         self.computed_layouts.clear();
     }
 
@@ -353,6 +357,27 @@ impl TaffyLayoutEngine {
     // snapped independently, but the raw content-box origin can carry a
     // 1dp residual into descendants.
 
+    /// What rounding took from the place of a laid out node, in device pixels,
+    /// and its size before rounding.
+    pub fn exact_layout(
+        &mut self,
+        id: LayoutId,
+        scale_factor: f32,
+    ) -> (Point<f32>, Size<Pixels>) {
+        self.layout_bounds(id, scale_factor);
+        let origin = self.absolute_outer_origins[&id];
+        let layout = self.taffy.layout(id.into()).expect(EXPECT_MESSAGE);
+        (
+            origin - origin.map(round_half_toward_zero),
+            Size::from(layout.size).map(|value: f32| Pixels(value / scale_factor)),
+        )
+    }
+
+    /// Lays this root out from `origin`, a part of a device pixel.
+    pub fn start_root_at(&mut self, id: LayoutId, origin: Point<f32>) {
+        self.root_origins.insert(id, origin);
+    }
+
     pub fn layout_bounds(&mut self, id: LayoutId, scale_factor: f32) -> Bounds<Pixels> {
         if let Some(layout) = self.absolute_layout_bounds.get(&id).cloned() {
             return layout;
@@ -373,7 +398,10 @@ impl TaffyLayoutEngine {
                     .expect("parent absolute outer origin should be cached");
                 parent_origin + Point::from(layout_location)
             }
-            None => Point::from(layout_location),
+            None => {
+                let origin = self.root_origins.get(&id).copied();
+                origin.unwrap_or_default() + Point::from(layout_location)
+            }
         };
         self.absolute_outer_origins
             .insert(id, absolute_outer_origin);

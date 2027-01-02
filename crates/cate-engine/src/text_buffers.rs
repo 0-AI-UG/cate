@@ -22,6 +22,7 @@ use std::{
         Arc, Mutex, Weak,
         atomic::{AtomicBool, Ordering},
     },
+    time::{Duration, Instant},
 };
 use tokio::sync::{Semaphore, watch};
 
@@ -129,6 +130,8 @@ pub struct TextFileSnapshot {
     pub pending_save: Option<TextSaveInfo>,
     pub last_save: Option<TextSaveInfo>,
 }
+/// How long work on the text buffers waits for other work on them.
+const WORKER_PATIENCE: Duration = Duration::from_secs(1);
 pub enum TextConflictResolution {
     Reload,
     Keep,
@@ -867,11 +870,14 @@ impl TextBuffers {
 
     // Used by blocking operations that already hold the repository trust worker.
     fn with_owner<T>(&self, work: impl FnOnce(&Inner, &mut Registry) -> Result<T>) -> Result<T> {
-        let _permit = self
-            .0
-            .worker
-            .try_acquire()
-            .map_err(|_| TextBufferError::Busy)?;
+        let patience = Instant::now() + WORKER_PATIENCE;
+        let _permit = loop {
+            match self.0.worker.try_acquire() {
+                Ok(permit) => break permit,
+                Err(_) if Instant::now() >= patience => return Err(TextBufferError::Busy),
+                Err(_) => std::thread::sleep(Duration::from_millis(1)),
+            }
+        };
         let _endpoint = self.0.endpoint.upgrade().ok_or(TextBufferError::Closed)?;
         let mut state = self
             .0
@@ -891,12 +897,15 @@ impl TextBuffers {
         if self.0.closed.load(Ordering::Acquire) || self.0.paused.load(Ordering::Acquire) {
             return Err(TextBufferError::Closed);
         }
-        let permit = self
-            .0
-            .worker
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| TextBufferError::Busy)?;
+        // Nearly all work is short, so a request that meets other work waits.
+        let worker = self.0.worker.clone().acquire_owned();
+        let permit = tokio::time::timeout(WORKER_PATIENCE, worker)
+            .await
+            .map_err(|_| TextBufferError::Busy)?
+            .map_err(|_| TextBufferError::Closed)?;
+        if self.0.closed.load(Ordering::Acquire) || self.0.paused.load(Ordering::Acquire) {
+            return Err(TextBufferError::Closed);
+        }
         let endpoint = self.0.endpoint.upgrade().ok_or(TextBufferError::Closed)?;
         let inner = self.0.clone();
         tokio::task::spawn_blocking(move || {
@@ -1524,10 +1533,7 @@ impl TextBuffers {
     }
 
     async fn poll_disk(&self) {
-        use std::{
-            ops::Bound::{Excluded, Unbounded},
-            time::Duration,
-        };
+        use std::ops::Bound::{Excluded, Unbounded};
         let mut after = None;
         let mut heads = self.heads();
         loop {
@@ -1804,6 +1810,15 @@ mod tests {
                     Err(TextBufferError::Closed)
                 ));
                 handle.resume();
+                // Requests that meet wait for each other.
+                let short = || {
+                    handle.work(|_, _| {
+                        std::thread::sleep(Duration::from_millis(50));
+                        Ok(())
+                    })
+                };
+                let (one, other) = tokio::join!(short(), short());
+                assert!(one.is_ok() && other.is_ok());
                 let (started, ready) = tokio::sync::oneshot::channel();
                 let (release, blocked) = std::sync::mpsc::channel();
                 let worker = handle.clone();

@@ -1,8 +1,9 @@
 use crate::{
     AnyElement, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId,
     InspectorElementId, IntoElement, LayoutId, Pixels, Point, Refineable as _, Style,
-    StyleRefinement, Styled, Window,
+    StyleRefinement, Styled, Window, elements::scaled_transform::ElementOrigin,
 };
+use std::rc::Rc;
 
 /// Draws `child` as a whole larger or smaller, like a CSS `scale` transform.
 ///
@@ -10,11 +11,16 @@ use crate::{
 /// the same at every scale, and its glyphs are drawn at their final size.
 /// Everything below works in the child's own pixels: bounds, content masks,
 /// event positions and [`Window::mouse_position`]. To place something outside
-/// the scaled content, multiply by [`Window::element_scale`].
+/// the scaled content, use [`Window::element_transform`].
+///
+/// Its content starts at its own origin: views cached in it stay as they are
+/// while it only moves.
 pub fn scaled(scale: f32, child: impl IntoElement) -> Scaled {
     Scaled {
         scale,
         offset: Point::default(),
+        origin: None,
+        resizing: false,
         child: child.into_any_element(),
         style: StyleRefinement::default(),
     }
@@ -24,11 +30,20 @@ pub fn scaled(scale: f32, child: impl IntoElement) -> Scaled {
 pub struct Scaled {
     scale: f32,
     offset: Point<Pixels>,
+    origin: Option<Rc<ElementOrigin>>,
+    resizing: bool,
     child: AnyElement,
     style: StyleRefinement,
 }
 
 impl Scaled {
+    /// Says that the scale is changing: until it rests, views cached in the
+    /// content show what they drew last, larger or smaller.
+    pub fn resizing(mut self, resizing: bool) -> Self {
+        self.resizing = resizing;
+        self
+    }
+
     /// Moves the child by `offset`, in the child's own pixels.
     pub fn offset(mut self, offset: Point<Pixels>) -> Self {
         self.offset = offset;
@@ -41,7 +56,7 @@ impl Element for Scaled {
     type PrepaintState = ();
 
     fn id(&self) -> Option<ElementId> {
-        None
+        Some("scaled".into())
     }
 
     fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
@@ -62,18 +77,30 @@ impl Element for Scaled {
 
     fn prepaint(
         &mut self,
-        _id: Option<&GlobalElementId>,
+        id: Option<&GlobalElementId>,
         _inspector_id: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         _request_layout: &mut Self::RequestLayoutState,
         window: &mut Window,
         cx: &mut App,
     ) {
-        let bounds = bounds.map(|value| value / self.scale);
-        window.draw_scaled(self.scale, |window| {
+        let around = window.element_transform().clone();
+        let origin = window.with_element_state(id.unwrap(), |kept, _| {
+            let origin = around.origin_in(kept);
+            (Rc::clone(&origin), origin)
+        });
+        origin.scale_to(self.scale);
+        origin.move_to(
+            bounds.origin + self.offset * self.scale,
+            window.layout_scale_factor(),
+        );
+        self.origin = Some(Rc::clone(&origin));
+        window.draw_scaled(origin, self.resizing, |window| {
             self.child.prepaint_as_root(
-                bounds.origin + self.offset,
-                bounds.size.map(AvailableSpace::Definite),
+                Point::default(),
+                bounds
+                    .size
+                    .map(|value| AvailableSpace::Definite(value / self.scale)),
                 window,
                 cx,
             );
@@ -90,7 +117,10 @@ impl Element for Scaled {
         window: &mut Window,
         cx: &mut App,
     ) {
-        window.draw_scaled(self.scale, |window| self.child.paint(window, cx));
+        let origin = self.origin.clone().expect("prepainted");
+        window.draw_scaled(origin, self.resizing, |window| {
+            window.paint_in_element_transform(|window| self.child.paint(window, cx));
+        });
     }
 }
 

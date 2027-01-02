@@ -843,6 +843,12 @@ impl WorkspaceCanvas {
         let moves_node = owner.moves_node();
         let (press_stack, press_panel) = (stack.clone(), panel.clone());
         let close = panel.clone();
+        let state = self.agent_title_state(panel);
+        let shimmering = |text: String| design::Shimmering {
+            key: format!("agent-working-{}", panel.as_str()).into(),
+            busy: state.1,
+            text: text.into(),
+        };
         let bounds = std::rc::Rc::clone(&self.dock_state.tabs);
         let (bounds_stack, bounds_panel) = (stack.clone(), panel.clone());
         div()
@@ -951,23 +957,23 @@ impl WorkspaceCanvas {
                             .min_w_0()
                             .overflow_hidden()
                             .truncate()
-                            .child(if title.is_empty() {
+                            .child(shimmering(if title.is_empty() {
                                 panel.as_str().to_owned()
                             } else {
                                 title.into_owned()
-                            })
+                            }))
                             .into_any_element(),
                         (None, None) => div()
                             .flex_1()
                             .min_w_0()
                             .overflow_hidden()
                             .truncate()
-                            .child(title.into_owned())
+                            .child(shimmering(title.into_owned()))
                             .into_any_element(),
                     },
                 ),
                 panel,
-                self.agent_title_state(panel),
+                state,
                 cx,
             ))
             // Legacy keeps a slot for tab accessories, which adds one gap.

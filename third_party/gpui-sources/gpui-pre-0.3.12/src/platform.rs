@@ -37,6 +37,7 @@ pub(crate) type PlatformScreenCaptureFrame =
     objc2_core_foundation::CFRetained<objc2_core_video::CVImageBuffer>;
 
 use crate::{
+    ElementTransform,
     Action, AnyWindowHandle, App, AsyncWindowContext, BackgroundExecutor, Bounds, Corners,
     DEFAULT_WINDOW_SIZE, DevicePixels, DispatchEventResult, Edges, ExternalDragPayload, Font,
     FontId, FontMetrics, FontRun, ForegroundExecutor, GlyphId, GpuSpecs, Hsla, ImageSource, Keymap,
@@ -2042,7 +2043,7 @@ pub struct PlatformInputHandler {
     cx: AsyncWindowContext,
     handler: Box<dyn InputHandler>,
     focus_id: Option<crate::FocusId>,
-    element_scale: f32,
+    element_transform: ElementTransform,
 }
 
 #[expect(missing_docs)]
@@ -2059,7 +2060,7 @@ impl PlatformInputHandler {
             cx,
             handler,
             focus_id: None,
-            element_scale: 1.,
+            element_transform: ElementTransform::WINDOW,
         }
     }
 
@@ -2068,14 +2069,14 @@ impl PlatformInputHandler {
         self
     }
 
-    /// Translates between the window and a field drawn at `scale`.
-    pub(crate) fn with_element_scale(mut self, scale: f32) -> Self {
-        self.element_scale = scale;
+    /// Translates between the window and a field that lies as `transform` says.
+    pub(crate) fn with_element_transform(mut self, transform: ElementTransform) -> Self {
+        self.element_transform = transform;
         self
     }
 
     fn to_window(&self, bounds: Bounds<Pixels>) -> Bounds<Pixels> {
-        bounds.map(|value| value * self.element_scale)
+        self.element_transform.area_to_window(bounds)
     }
 
     /// Identifies the input field registered through [`Window::handle_input`].
@@ -2246,7 +2247,7 @@ impl PlatformInputHandler {
 
     #[allow(unused)]
     pub fn character_index_for_point(&mut self, point: Point<Pixels>) -> Option<usize> {
-        let point = point / self.element_scale;
+        let point = self.element_transform.from_window(point);
         self.cx
             .update(|window, cx| self.handler.character_index_for_point(point, window, cx))
             .ok()

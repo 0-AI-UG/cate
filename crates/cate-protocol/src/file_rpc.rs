@@ -20,7 +20,7 @@ pub const MAX_DIRECTORY_PAGES: u64 = 80;
 /// Each Files view holds its own directory listing, workspace search and
 /// text, listing and path watches. A connection can also keep one directory
 /// cursor for refreshing cached rows.
-pub const MAX_FILE_VIEWS: usize = 8;
+pub const MAX_FILE_VIEWS: usize = 32;
 
 crate::rpc::methods! {
     include [];

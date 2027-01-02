@@ -12,6 +12,7 @@ use super::{
 };
 use crate::native_ui::design::ui_px;
 use gpui_kit::{AnyElement, App, Context, IntoElement, ParentElement, Styled, div, prelude::*};
+use std::sync::LazyLock;
 
 const CHANGELOG: &str = include_str!("../../../../CHANGELOG.md");
 
@@ -22,6 +23,9 @@ pub(super) struct Release<'a> {
     pub title: &'a str,
     pub sections: Vec<(&'a str, Vec<&'a str>)>,
 }
+
+/// The shipped notes, read once: the sidebar asks with every frame.
+static RELEASES: LazyLock<Vec<Release<'static>>> = LazyLock::new(|| releases(CHANGELOG));
 
 /// The released (not `Unreleased`) entries of a Keep a Changelog file,
 /// newest first.
@@ -131,7 +135,7 @@ impl WorkspacesView {
                     VERSION,
                     &state.whats_new_seen_version,
                     state.onboarding_completed,
-                    position(&releases(CHANGELOG), VERSION).is_some(),
+                    position(&RELEASES, VERSION).is_some(),
                 )
             })
     }
@@ -170,8 +174,8 @@ impl WorkspacesView {
 
     /// The overlay's title: "since" a version when several releases show.
     pub(super) fn whats_new_title(&self) -> String {
-        let all = releases(CHANGELOG);
-        if since(&all, VERSION, &self.whats_new_since).len() > 1 {
+        let all = &*RELEASES;
+        if since(all, VERSION, &self.whats_new_since).len() > 1 {
             format!("What's New since {}", self.whats_new_since)
         } else {
             "What's New".into()
@@ -182,8 +186,8 @@ impl WorkspacesView {
 /// The notes of the releases since `seen`, newest first.
 pub(super) fn render(seen: &str, cx: &App) -> AnyElement {
     let theme = cx.cate().app.clone();
-    let all = releases(CHANGELOG);
-    let shown = since(&all, VERSION, seen);
+    let all = &*RELEASES;
+    let shown = since(all, VERSION, seen);
     if shown.is_empty() {
         return div()
             .text_color(theme.text_muted)

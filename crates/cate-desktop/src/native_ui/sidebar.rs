@@ -584,7 +584,11 @@ impl WorkspacesView {
                                 },
                             ))
                         })
-                        .child(row.title);
+                        .child(design::Shimmering {
+                            key: format!("sidebar-working-{}", row.panel.as_str()).into(),
+                            busy: mark.busy,
+                            text: row.title.into(),
+                        });
                     super::canvas::agent_title(
                         div().flex().flex_1().min_w_0().child(title),
                         &row.panel,
@@ -856,7 +860,7 @@ impl WorkspacesView {
             .then(|| self.sidebar_menu_for.clone())
             .flatten();
         let Some(slide) = self.sidebar_slide else {
-            return self.sidebar_shown().then(|| self.sidebar(cx));
+            return self.sidebar_shown().then(|| self.sidebar_view(cx));
         };
         if matches!(self.snapshot.screen, super::Screen::Unavailable) {
             return None;
@@ -870,7 +874,7 @@ impl WorkspacesView {
                 .flex()
                 .overflow_hidden()
                 .w(px(self.sidebar_width * shown))
-                .child(self.sidebar(cx))
+                .child(self.sidebar_view(cx))
                 .into_any_element(),
         )
     }
@@ -1311,7 +1315,11 @@ impl WorkspacesView {
                     let reveal = ThreadAction::Reveal(folder.clone(), panel.clone());
                     view.thread_action(reveal, window, cx)
                 }))
-                .child(panel_icon(row.kind, &mark));
+                .child(design::Pulsing {
+                    key: format!("sidebar-working-{}", row.panel.as_str()).into(),
+                    busy: mark.busy,
+                    icon: panel_icon(row.kind, &mark),
+                });
             super::canvas::agent_title(
                 div().flex_none().child(button),
                 &row.panel,

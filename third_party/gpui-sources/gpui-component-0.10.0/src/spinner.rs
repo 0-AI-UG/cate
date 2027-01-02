@@ -5,6 +5,9 @@ use gpui::{
 };
 use web_time::Duration;
 
+/// How often a spinner turns on: each step draws the view it is in again.
+const MAX_FPS: f32 = 30.;
+
 /// A cycling loading spinner.
 #[derive(IntoElement)]
 pub struct Spinner {
@@ -66,7 +69,10 @@ impl RenderOnce for Spinner {
                     .when_some(self.color, |this, color| this.text_color(color))
                     .with_animation(
                         "circle",
-                        Animation::new(self.speed).repeat().with_easing(self.easing),
+                        Animation::new(self.speed)
+                            .repeat()
+                            .with_easing(self.easing)
+                            .with_max_fps(MAX_FPS),
                         |this, delta| this.transform(Transformation::rotate(percentage(delta))),
                     ),
             )

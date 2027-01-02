@@ -989,7 +989,7 @@ impl TerminalScreen {
         let row = &self.term.grid()[alacritty_terminal::index::Line(line)];
         let mut bytes = 0;
         let mut previous = None;
-        for cell in row {
+        for cell in row.occupied() {
             if cell.extra.is_none() {
                 previous = None;
                 continue;

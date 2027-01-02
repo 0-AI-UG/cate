@@ -435,6 +435,8 @@ struct Entry {
     kept: bool,
     /// The driver wakes on its output.
     watched: bool,
+    /// Whether the poller also reports that its terminal takes more.
+    write_watched: bool,
 }
 
 struct AgentEntry {
@@ -485,6 +487,12 @@ const MAX_PI_PROGRESS: usize = 16;
 
 /// What one terminal prints before the others have their turn.
 const PUMP_BUDGET: usize = 64 * 1024;
+/// A round that took less than this met programs writing a little at a time:
+/// reading again at once would cost a wake for every few bytes.
+const SMALL_ROUND: usize = 1000;
+/// How long output gathers after a small round. Longer, and a program fills
+/// its terminal's buffer and waits.
+const GATHER: std::time::Duration = std::time::Duration::from_micros(250);
 /// How long a look at the state waits for the work under way.
 const GLANCE_WAIT: std::time::Duration = std::time::Duration::from_millis(50);
 
@@ -941,11 +949,11 @@ impl Entry {
     }
     fn watch(&mut self, id: TrustedProcessId, registry: &mio::Registry) {
         if self.watched {
+            self.watch_writes(id, registry);
             return;
         }
         let pty = self.pty.as_ref().is_none_or(|pty| {
-            let both = mio::Interest::READABLE | mio::Interest::WRITABLE;
-            output::watch(registry, id, pty.as_raw_fd(), both)
+            output::watch(registry, id, pty.as_raw_fd(), mio::Interest::READABLE)
         });
         let capture = (self.capture.as_ref())
             .and_then(capture::Capture::descriptor)
@@ -953,10 +961,30 @@ impl Entry {
                 output::watch(registry, id, descriptor, mio::Interest::READABLE)
             });
         self.watched = pty && capture;
+        self.watch_writes(id, registry);
+    }
+    /// Asks to hear when the terminal takes more only while a reply waits for
+    /// it: each read makes it take more, so it would wake for every one.
+    fn watch_writes(&mut self, id: TrustedProcessId, registry: &mio::Registry) {
+        let (Some(screen), Some(pty)) = (&self.screen, &self.pty) else {
+            return;
+        };
+        let waits = !screen.pending_reply().is_empty();
+        if self.watched && waits != self.write_watched {
+            let interest = if waits {
+                mio::Interest::READABLE | mio::Interest::WRITABLE
+            } else {
+                mio::Interest::READABLE
+            };
+            if output::rewatch(registry, id, pty.as_raw_fd(), interest) {
+                self.write_watched = waits;
+            }
+        }
     }
     /// Takes what a terminal printed, at most about `PUMP_BUDGET` so that no
     /// terminal holds up another or a request. `true` when more may wait.
-    fn pump(&mut self) -> Result<bool, TrustedProcessError> {
+    /// `total` grows by what it took.
+    fn pump(&mut self, total: &mut usize) -> Result<bool, TrustedProcessError> {
         if let Some(capture) = &mut self.capture {
             capture.pump().map_err(TrustedProcessError::Io)?;
         }
@@ -1027,6 +1055,7 @@ impl Entry {
                     .feed(&bytes[..filled])
                     .map_err(TrustedProcessError::Screen)?;
                 taken += filled;
+                *total += filled;
             }
             if closed {
                 screen.close_output().map_err(TrustedProcessError::Screen)?;
@@ -1248,13 +1277,16 @@ impl Processes {
         }
     }
     /// Takes the output of the ones reported ready. Returns those with more
-    /// waiting, and whether one needs the whole look of `reap` now.
+    /// waiting, whether one needs the whole look of `reap` now, and how many
+    /// bytes it took.
     fn pump_ready(
         &mut self,
         ids: BTreeSet<TrustedProcessId>,
-    ) -> (BTreeSet<TrustedProcessId>, bool) {
+        registry: &mio::Registry,
+    ) -> (BTreeSet<TrustedProcessId>, bool, usize) {
         let mut more = BTreeSet::new();
         let mut reap = false;
+        let mut taken = 0;
         for id in ids {
             let Some(entry) = self.entries.get_mut(&id) else {
                 continue;
@@ -1270,7 +1302,7 @@ impl Processes {
                 )
             };
             let before = open(entry);
-            match entry.pump() {
+            match entry.pump(&mut taken) {
                 Ok(true) => {
                     more.insert(id);
                 }
@@ -1278,8 +1310,9 @@ impl Processes {
                 // `reap` meets the same failure and stops it.
                 Err(_) => reap = true,
             }
+            entry.watch_writes(id, registry);
         }
-        (more, reap)
+        (more, reap, taken)
     }
     /// The whole look. Returns those with more output waiting than one turn
     /// takes: the poller does not report them again.
@@ -1292,7 +1325,7 @@ impl Processes {
             if requested_stop {
                 entry.stop()?;
             } else {
-                match entry.pump() {
+                match entry.pump(&mut 0) {
                     Ok(true) => {
                         more.insert(*id);
                     }
@@ -1389,6 +1422,7 @@ impl Inner {
                 leased: leased.clone(),
                 kept: false,
                 watched: false,
+                write_watched: false,
             },
         );
         state.processes.next = next;
@@ -3162,6 +3196,7 @@ impl TrustHandle {
                         leased: leased.clone(),
                         kept: false,
                         watched: false,
+                        write_watched: false,
                     },
                 );
                 state.processes.next = id.0;
@@ -3643,13 +3678,14 @@ impl TrustHandle {
                 reap_at = tokio::time::Instant::now() + std::time::Duration::from_millis(pause);
             } else if !ready.is_empty() {
                 let ids = std::mem::take(&mut ready);
-                let (more, ended) = self
+                let registry = registry.clone();
+                let (more, ended, taken) = self
                     .driver_work(move |inner, state| {
                         let current = inner.changed.borrow();
                         let allowed = current.trusted && current.health == TrustHealth::Ready;
                         drop(current);
                         if allowed {
-                            state.processes.pump_ready(ids)
+                            state.processes.pump_ready(ids, &registry)
                         } else {
                             Default::default()
                         }
@@ -3658,6 +3694,11 @@ impl TrustHandle {
                 ready = more;
                 if ended {
                     reap_at = tokio::time::Instant::now();
+                } else if ready.is_empty() && taken < SMALL_ROUND {
+                    // The runtime's own timers are too coarse for this.
+                    tokio::task::spawn_blocking(|| std::thread::sleep(GATHER))
+                        .await
+                        .map_err(|_| TrustError::Work)?;
                 }
             }
         }

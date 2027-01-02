@@ -6,7 +6,9 @@
 //! at a time.
 
 use super::menu::{menu_covers, menu_open, menu_over_menu};
-use gpui_kit::{App, Bounds, IntoElement, Pixels, Point, Window, canvas, prelude::*};
+use gpui_kit::{
+    App, Bounds, ElementTransform, IntoElement, Pixels, Point, Window, canvas, prelude::*,
+};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, time::Duration};
 
 pub(super) const OPEN: Duration = Duration::from_millis(140);
@@ -50,7 +52,8 @@ pub(in crate::native_ui) enum Leave<K> {
     Again(Due<K>),
 }
 
-type Areas<K> = Rc<RefCell<BTreeMap<(K, HoverPart), Bounds<Pixels>>>>;
+/// Where each part was drawn, and how that lies in the window.
+type Areas<K> = Rc<RefCell<BTreeMap<(K, HoverPart), (Bounds<Pixels>, ElementTransform)>>>;
 
 pub(in crate::native_ui) struct HoverIntent<K> {
     pub open: Option<K>,
@@ -154,7 +157,9 @@ impl<K: Copy + Ord + 'static> HoverIntent<K> {
         let areas = Rc::clone(&self.areas);
         move || {
             let areas = areas.borrow();
-            areas.get(&(key, part)).copied().unwrap_or_default()
+            (areas.get(&(key, part)))
+                .map(|(area, transform)| transform.area_to_window(*area))
+                .unwrap_or_default()
         }
     }
 
@@ -163,8 +168,9 @@ impl<K: Copy + Ord + 'static> HoverIntent<K> {
         let areas = Rc::clone(&self.areas);
         canvas(
             move |bounds, window, _| {
-                let bounds = super::area_in_window(bounds, window);
-                areas.borrow_mut().insert((key, part), bounds);
+                // What is around it can move without drawing it again.
+                let place = (bounds, window.element_transform().clone());
+                areas.borrow_mut().insert((key, part), place);
             },
             |_, (), _, _| {},
         )

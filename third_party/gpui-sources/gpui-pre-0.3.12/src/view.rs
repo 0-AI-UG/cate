@@ -1,7 +1,7 @@
 use crate::{
     AnyElement, AnyEntity, AnyWeakEntity, App, AvailableSpace, Bounds, ContentMask, Context,
     Element, ElementId, Entity, EntityId, GlobalElementId, InspectorElementId, IntoElement,
-    LayoutId, PaintIndex, Pixels, PrepaintStateIndex, Render, RenderOnce, Size, Style,
+    LayoutId, PaintIndex, Pixels, Point, PrepaintStateIndex, Render, RenderOnce, Size, Style,
     StyleRefinement, TextStyle, WeakEntity,
 };
 use crate::{Empty, Window};
@@ -267,6 +267,7 @@ pub struct ViewElement<V: View> {
     view: Option<V>,
     entity_id: Option<EntityId>,
     cached_style: Option<StyleRefinement>,
+    revision: u64,
     #[cfg(feature = "profiler")]
     view_type_name: &'static str,
     #[cfg(debug_assertions)]
@@ -289,6 +290,7 @@ impl<V: View> ViewElement<V> {
         ViewElement {
             entity_id,
             cached_style: None,
+            revision: 0,
             #[cfg(feature = "profiler")]
             view_type_name,
             view: Some(view),
@@ -308,6 +310,13 @@ impl<V: View> ViewElement<V> {
     /// entity-backed by construction.
     pub(crate) fn cached(mut self, style: StyleRefinement) -> Self {
         self.cached_style = Some(style);
+        self
+    }
+
+    /// Draws a cached view again when `revision` is another than last time, for
+    /// what the view around it gives it and learns only as it draws itself.
+    pub fn revision(mut self, revision: u64) -> Self {
+        self.revision = revision;
         self
     }
 }
@@ -331,10 +340,13 @@ struct ViewElementState {
 
 struct ViewElementCacheKey {
     bounds: Bounds<Pixels>,
+    /// What rounding took from where it starts, and its size before rounding.
+    exact: (Point<f32>, Size<Pixels>),
     content_mask: ContentMask<Pixels>,
     text_style: TextStyle,
     opacity: f32,
     scale: f32,
+    revision: u64,
 }
 
 #[cfg(not(gpui_hot_reload))]
@@ -356,7 +368,7 @@ fn render_view<V: View>(view: V, window: &mut Window, cx: &mut App) -> AnyElemen
 }
 
 impl<V: View> Element for ViewElement<V> {
-    type RequestLayoutState = Option<AnyElement>;
+    type RequestLayoutState = (LayoutId, Option<AnyElement>);
     type PrepaintState = Option<AnyElement>;
 
     fn id(&self) -> Option<ElementId> {
@@ -383,7 +395,7 @@ impl<V: View> Element for ViewElement<V> {
             #[cfg(feature = "profiler")]
             let start = window.window_profiler.begin_view();
             let view = &mut self.view;
-            let layout = request_layout_view(
+            let (layout_id, element) = request_layout_view(
                 entity_id,
                 self.cached_style.as_ref(),
                 window,
@@ -396,12 +408,14 @@ impl<V: View> Element for ViewElement<V> {
                 self.view_type_name,
                 crate::profiler::ViewPhase::RequestLayout,
             );
-            layout
+            (layout_id, (layout_id, element))
         } else {
             // Stateless path: isolate subtree via type name (no entity identity).
-            request_layout_component(type_name::<V>(), window, cx, &mut |window, cx| {
-                render_view(self.view.take().unwrap(), window, cx)
-            })
+            let (layout_id, element) =
+                request_layout_component(type_name::<V>(), window, cx, &mut |window, cx| {
+                    render_view(self.view.take().unwrap(), window, cx)
+                });
+            (layout_id, (layout_id, element))
         }
     }
 
@@ -410,7 +424,7 @@ impl<V: View> Element for ViewElement<V> {
         global_id: Option<&GlobalElementId>,
         _inspector_id: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
-        element: &mut Self::RequestLayoutState,
+        (layout_id, element): &mut Self::RequestLayoutState,
         window: &mut Window,
         cx: &mut App,
     ) -> Option<AnyElement> {
@@ -421,7 +435,9 @@ impl<V: View> Element for ViewElement<V> {
             let prepainted = prepaint_view(
                 entity_id,
                 global_id,
+                *layout_id,
                 bounds,
+                self.revision,
                 element,
                 window,
                 cx,
@@ -484,6 +500,12 @@ impl Render for EmptyView {
     }
 }
 
+/// Whether what was drawn at the scale `drawn` can show at `scale`. While that is
+/// `resizing` it can, until its letters would look too coarse.
+fn shows_at(drawn: f32, scale: f32, resizing: bool) -> bool {
+    drawn == scale || resizing && (0.6..=1.5).contains(&(scale / drawn))
+}
+
 #[inline(never)]
 fn request_layout_view(
     entity_id: EntityId,
@@ -528,7 +550,9 @@ fn request_layout_component(
 fn prepaint_view(
     entity_id: EntityId,
     global_id: Option<&GlobalElementId>,
+    layout_id: LayoutId,
     bounds: Bounds<Pixels>,
+    revision: u64,
     element: &mut Option<AnyElement>,
     window: &mut Window,
     cx: &mut App,
@@ -544,6 +568,10 @@ fn prepaint_view(
         window.with_element_state::<ViewElementState, _>(
             global_id.unwrap(),
             |element_state, window| {
+                // Laid out from the rounded place, its content would be rounded twice.
+                let scale_factor = window.layout_scale_factor();
+                let layout = window.layout_engine.as_mut().unwrap();
+                let exact = layout.exact_layout(layout_id, scale_factor);
                 let content_mask = window.content_mask();
                 let text_style = window.text_style();
                 let opacity = window.element_opacity();
@@ -553,12 +581,16 @@ fn prepaint_view(
                 // and the view keeps using its cache.
                 if let Some(mut element_state) = element_state
                     && element_state.cache_key.bounds == bounds
+                    && element_state.cache_key.exact == exact
                     && element_state.cache_key.content_mask == content_mask
                     && element_state.cache_key.text_style == text_style
-                    && element_state.cache_key.scale == scale
+                    && shows_at(element_state.cache_key.scale, scale, window.element_resizing)
+                    && element_state.cache_key.revision == revision
                     && element_state.cache_key.opacity.to_bits() == opacity.to_bits()
                     && !window.dirty_views.contains(&entity_id)
                     && !window.refreshing
+                    // The accessibility tree is built anew with every frame.
+                    && !window.a11y.is_active()
                 {
                     let prepaint_start = window.prepaint_index();
                     window.reuse_prepaint(element_state.prepaint_range.clone());
@@ -574,7 +606,10 @@ fn prepaint_view(
                 let prepaint_start = window.prepaint_index();
                 let (element, accessed_entities) = cx.detect_accessed_entities(|cx| {
                     let mut element = render(window, cx);
-                    element.layout_as_root(Size::<AvailableSpace>::from(bounds.size), window, cx);
+                    let root = element.request_layout(window, cx);
+                    let layout = window.layout_engine.as_mut().unwrap();
+                    layout.start_root_at(root, exact.0);
+                    element.layout_as_root(Size::<AvailableSpace>::from(exact.1), window, cx);
                     element.prepaint_at(bounds.origin, window, cx);
                     element
                 });
@@ -590,10 +625,12 @@ fn prepaint_view(
                         paint_range: PaintIndex::default()..PaintIndex::default(),
                         cache_key: ViewElementCacheKey {
                             bounds,
+                            exact,
                             content_mask,
                             text_style,
                             opacity,
                             scale,
+                            revision,
                         },
                     },
                 )
@@ -642,8 +679,15 @@ fn paint_view(
                     // redrawn on the next frame.
                     if let Some(element) = element {
                         let refreshing = mem::replace(&mut window.refreshing, true);
-                        let ((), accessed_entities) =
-                            cx.detect_accessed_entities(|cx| element.paint(window, cx));
+                        let ((), accessed_entities) = cx.detect_accessed_entities(|cx| {
+                            if window.element_transform().is_window() {
+                                element.paint(window, cx);
+                            } else {
+                                window.paint_in_element_transform(|window| {
+                                    element.paint(window, cx);
+                                });
+                            }
+                        });
                         element_state.accessed_entities.extend(accessed_entities);
                         window.refreshing = refreshing;
                         element_state.cache_key.opacity = opacity;

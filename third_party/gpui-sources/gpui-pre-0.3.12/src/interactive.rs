@@ -1,4 +1,5 @@
 use crate::{
+    ElementTransform,
     BackGestureEvent, Bounds, Capslock, Context, Empty, IntoElement, Keystroke, LongPressEvent,
     Modifiers, Pixels, Point, Render, TouchDragEvent, Window, point, seal::Sealed,
 };
@@ -16,16 +17,16 @@ pub trait KeyEvent: InputEvent {}
 
 /// A mouse event from the platform.
 pub trait MouseEvent: InputEvent {
-    /// This event as content drawn at `scale` sees it, see [`crate::scaled`].
-    fn in_element_scale(&self, scale: f32) -> Self;
+    /// This event as content that lies as `transform` says sees it, see [`crate::scaled`].
+    fn in_element(&self, transform: &ElementTransform) -> Self;
 }
 
 macro_rules! mouse_event_with_position {
     ($event:ty) => {
         impl MouseEvent for $event {
-            fn in_element_scale(&self, scale: f32) -> Self {
+            fn in_element(&self, transform: &ElementTransform) -> Self {
                 Self {
-                    position: self.position / scale,
+                    position: transform.from_window(self.position),
                     ..self.clone()
                 }
             }
@@ -577,9 +578,9 @@ impl InputEvent for ScrollEvent {
     }
 }
 impl MouseEvent for ScrollEvent {
-    fn in_element_scale(&self, scale: f32) -> Self {
+    fn in_element(&self, transform: &ElementTransform) -> Self {
         Self {
-            position: self.position / scale,
+            position: transform.from_window(self.position),
             ..self.clone()
         }
     }
@@ -809,7 +810,7 @@ impl InputEvent for FileDropEvent {
     }
 }
 impl MouseEvent for FileDropEvent {
-    fn in_element_scale(&self, _scale: f32) -> Self {
+    fn in_element(&self, _: &ElementTransform) -> Self {
         // Only exits reach listeners, drops arrive as mouse events.
         self.clone()
     }

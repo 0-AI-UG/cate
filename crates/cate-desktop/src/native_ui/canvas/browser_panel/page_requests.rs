@@ -130,14 +130,14 @@ impl WorkspaceCanvas {
                     self.choose_page_files(asker.clone(), multiple, window, cx);
                     Shows::Files
                 } else {
-                    let geometry = visual.borrow().drawn.get();
-                    let shown = geometry.is_some_and(|page| {
+                    let drawn = visual.borrow().drawn.borrow().clone();
+                    let shown = drawn.is_some_and(|(page, transform)| {
                         let place = |at: PageArea| {
                             let side = |value: i32, extent: Pixels, all: u16| {
                                 px(value as f32 * extent.as_f32() / f32::from(all))
                             };
                             let (drawn, all) = (page.bounds.size, page.viewport);
-                            Bounds::new(
+                            transform.area_to_window(Bounds::new(
                                 page.bounds.origin
                                     + Point::new(
                                         side(at.x, drawn.width, all.width),
@@ -147,7 +147,7 @@ impl WorkspaceCanvas {
                                     side(at.width, drawn.width, all.width),
                                     side(at.height, drawn.height, all.height),
                                 ),
-                            )
+                            ))
                         };
                         show_picker(&asker, ask, place, window, cx);
                         menu_shows(PICKER, window, cx)

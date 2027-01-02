@@ -5,7 +5,7 @@ use crate::native_ui::{
     browser_tabs::bar_button,
     design::ui_px,
     design::{
-        self, ActiveCateTheme, Glyph, MenuButton, MenuRow, RowIcon, Tipped, area_in_window, button,
+        self, ActiveCateTheme, Glyph, MenuButton, MenuRow, RowIcon, Tipped, button,
         dialog_has_keyboard, icon, menu_open, metrics,
     },
     editor::MarkdownWebLink,
@@ -58,8 +58,8 @@ fn reconcile_selection(document: &Document, selection: &mut BTreeMap<PanelId, u6
     }
 }
 use gpui_kit::{
-    AnyElement, AnyWindowHandle, App, AppContext, Bounds, Context, DevicePixels, Entity,
-    FocusHandle, Focusable, IntoElement, KeyBinding, KeyDownEvent, Keystroke, MouseButton,
+    AnyElement, AnyWindowHandle, App, AppContext, Bounds, Context, DevicePixels, ElementTransform,
+    Entity, FocusHandle, Focusable, IntoElement, KeyBinding, KeyDownEvent, Keystroke, MouseButton,
     NoAction, ObjectFit, Pixels, Point, PromptButton, PromptLevel, ScrollEvent, Size, Subscription,
     Window,
     base::StyledExt,
@@ -248,8 +248,8 @@ struct BrowserVisual {
     /// The login field of the page that asked last.
     login_field: Option<cate_protocol::browser_host::PageLogin>,
     page_bounds: Option<Bounds<Pixels>>,
-    /// Where the page was drawn last in its window.
-    drawn: Rc<Cell<Option<PageGeometry>>>,
+    /// Where the page was drawn last, and how that lies in its window.
+    drawn: Rc<RefCell<Option<(PageGeometry, ElementTransform)>>>,
     asked: Option<page_requests::Asked>,
     /// The last request of the page that got its answer.
     answered: Option<u64>,
@@ -329,7 +329,7 @@ impl BrowserVisual {
             self.keeps_keyboard = false;
             self.pressed = None;
             self.state = PageState::default();
-            self.drawn.set(None);
+            self.drawn.take();
             self.asked = None;
             self.acted = None;
             self.agent = None;
@@ -1042,6 +1042,7 @@ impl WorkspaceCanvas {
             let _ = reply.send(false);
             return;
         };
+        let panel = demand.panel.clone();
         let frame = BrowserFrame {
             wheel_input: import.supports_wheel_input(),
             mouse: import.supports_mouse(),
@@ -1058,10 +1059,13 @@ impl WorkspaceCanvas {
             },
         };
         let mut visual = surface.visual.borrow_mut();
+        // What the panel shows around the page changes with the first one.
+        let first = visual.frame.replace(frame).is_none() || visual.unavailable;
         visual.unavailable = false;
-        visual.frame = Some(frame);
         drop(visual);
-        cx.notify();
+        if first || !self.notify_node_of(&panel, cx) {
+            cx.notify();
+        }
         let _ = reply.send(true);
     }
 
@@ -1598,10 +1602,9 @@ impl WorkspaceCanvas {
                             return;
                         }
                         window.paint_surface(geometry.bounds, frame.buffer.clone());
-                        visual.drawn.set(Some(PageGeometry {
-                            bounds: area_in_window(geometry.bounds, window),
-                            ..geometry
-                        }));
+                        visual
+                            .drawn
+                            .replace(Some((geometry, window.element_transform().clone())));
                         if !frame.paint_traced.replace(true) {
                             #[cfg(feature = "e2e")]
                             cate_desktop::e2e_channel::driver::PAGES_DRAWN

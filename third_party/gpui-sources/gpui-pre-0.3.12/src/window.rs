@@ -7,6 +7,7 @@ use crate::profiler;
 use crate::subscription::SingleSubscriberSet;
 use crate::taffy::TaffyLayoutEngine;
 use crate::{
+    ElementTransform,
     Action, AnyDrag, AnyElement, AnyImageCache, AnyTooltip, AnyView, App, AppContext, Arena, Asset,
     AsyncWindowContext, AtlasTile, AvailableSpace, Background, BorderStyle, Bounds, BoxShadow,
     Capslock, Context, Corners, CursorHideMode, CursorStyle, Decorations, DevicePixels,
@@ -70,7 +71,7 @@ use uuid::Uuid;
 pub(crate) mod a11y;
 mod prompts;
 
-pub use a11y::A11ySubtreeBuilder;
+pub use a11y::{A11ySubtreeBuilder, build_every_accessibility_tree};
 
 use self::a11y::A11y;
 #[cfg(not(target_family = "wasm"))]
@@ -841,8 +842,8 @@ pub struct Hitbox {
     pub content_mask: ContentMask<Pixels>,
     /// Flags that specify hitbox behavior.
     pub behavior: HitboxBehavior,
-    /// The scale the bounds and content mask are drawn at, see [`crate::scaled`].
-    pub scale: f32,
+    /// How the bounds and content mask lie in the window, see [`crate::scaled`].
+    pub transform: ElementTransform,
 }
 
 impl Hitbox {
@@ -869,7 +870,9 @@ impl Hitbox {
     /// Checks whether this hitbox would be hovered at `position`, regardless of the current input
     /// modality or mouse position.
     pub fn is_hovered_at(&self, position: Point<Pixels>, window: &Window) -> bool {
-        let hit_test = window.rendered_frame.hit_test(position * window.element_scale);
+        let hit_test = window
+            .rendered_frame
+            .hit_test(window.element_transform.to_window(position));
         hit_test
             .ids
             .iter()
@@ -1031,7 +1034,7 @@ pub(crate) struct DeferredDraw {
     text_style_stack: Vec<TextStyleRefinement>,
     content_mask: Option<ContentMask<Pixels>>,
     rem_size: Pixels,
-    element_scale: f32,
+    element_transform: ElementTransform,
     element: Option<AnyElement>,
     absolute_offset: Point<Pixels>,
     prepaint_range: Range<PrepaintStateIndex>,
@@ -1174,7 +1177,9 @@ impl Frame {
         let mut hit_test = HitTest::default();
         for hitbox in self.hitboxes.iter().rev() {
             let bounds = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
-            if bounds.contains(&(position / hitbox.scale)) {
+            if hitbox.transform.shows(position)
+                && bounds.contains(&hitbox.transform.from_window(position))
+            {
                 hit_test.ids.push(hitbox.id);
                 if !set_hover_hitbox_count
                     && hitbox.behavior == HitboxBehavior::BlockMouseExceptScroll
@@ -1239,7 +1244,7 @@ pub struct Window {
     /// a given rem size.
     rem_size_override_stack: SmallVec<[Pixels; 8]>,
     pub(crate) viewport_size: Size<Pixels>,
-    layout_engine: Option<TaffyLayoutEngine>,
+    pub(crate) layout_engine: Option<TaffyLayoutEngine>,
     pub(crate) root: Option<AnyView>,
     pub(crate) element_id_stack: ElementIdStack,
     pub(crate) text_style_stack: Vec<TextStyleRefinement>,
@@ -1271,7 +1276,9 @@ pub struct Window {
     capslock: Capslock,
     scale_factor: f32,
     /// How much larger than at a scale of 1 the current elements are drawn.
-    element_scale: f32,
+    element_transform: ElementTransform,
+    /// Whether the scale of the current content is changing, see [`crate::Scaled::resizing`].
+    pub(crate) element_resizing: bool,
     pub(crate) bounds_observers: SingleSubscriberSet<AnyObserver>,
     appearance: WindowAppearance,
     pub(crate) appearance_observers: SingleSubscriberSet<AnyObserver>,
@@ -2395,7 +2402,8 @@ impl Window {
             modifiers,
             capslock,
             scale_factor,
-            element_scale: 1.,
+            element_transform: ElementTransform::WINDOW,
+            element_resizing: false,
             bounds_observers: SingleSubscriberSet::new(),
             appearance,
             appearance_observers: SingleSubscriberSet::new(),
@@ -3162,7 +3170,17 @@ impl Window {
 
     /// Returns the size of the drawable area within the window.
     pub fn viewport_size(&self) -> Size<Pixels> {
-        self.viewport_size.map(|value| value / self.element_scale)
+        self.viewport_size
+            .map(|value| value / self.element_transform.scale())
+    }
+
+    /// The drawable area of the window as the current content sees it, see
+    /// [`crate::scaled`].
+    pub fn viewport_bounds(&self) -> Bounds<Pixels> {
+        self.element_transform.area_from_window(Bounds {
+            origin: Point::default(),
+            size: self.viewport_size,
+        })
     }
 
     /// Returns the platform's visible viewport in window-local logical pixels.
@@ -3331,7 +3349,7 @@ impl Window {
     /// be rendered as two pixels on screen. Inside [`crate::scaled`] content it includes the
     /// scale of that content.
     pub fn scale_factor(&self) -> f32 {
-        self.scale_factor * self.element_scale
+        self.scale_factor * self.element_transform.scale()
     }
 
     /// The scale factor of the display alone. Layout rounds with it, so that it comes out the
@@ -3340,27 +3358,60 @@ impl Window {
         self.scale_factor
     }
 
-    /// How much larger the current content is drawn, see [`crate::scaled`]. A position in this
-    /// content times the scale is the position in the window.
+    /// How much larger the current content is drawn, see [`crate::scaled`].
     pub fn element_scale(&self) -> f32 {
-        self.element_scale
+        self.element_transform.scale()
     }
 
-    /// Calls `f` as part of content drawn at `scale`, as [`Self::element_scale`] gave it.
-    pub fn with_element_scale<R>(&mut self, scale: f32, f: impl FnOnce(&mut Self) -> R) -> R {
-        let outer = mem::replace(&mut self.element_scale, scale);
+    /// How the current content lies in the window, see [`crate::scaled`].
+    pub fn element_transform(&self) -> &ElementTransform {
+        &self.element_transform
+    }
+
+    /// Calls `f` as part of content that lies as `transform` says, as
+    /// [`Self::element_transform`] gave it.
+    pub fn with_element_transform<R>(
+        &mut self,
+        transform: ElementTransform,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let outer = mem::replace(&mut self.element_transform, transform);
         let result = f(self);
-        self.element_scale = outer;
+        self.element_transform = outer;
         result
     }
 
-    /// Draws content at `scale` within the current content.
-    pub(crate) fn draw_scaled<R>(&mut self, scale: f32, f: impl FnOnce(&mut Self) -> R) -> R {
-        let content_mask = ContentMask {
-            bounds: self.content_mask().bounds.map(|value| value / scale),
-        };
-        self.content_mask_stack.push(content_mask);
-        let result = self.with_element_scale(self.element_scale * scale, f);
+    /// Paints with the scene moved to where the current content lies.
+    /// Shown again at another scale, what is painted grows or shrinks to it.
+    pub(crate) fn paint_in_element_transform<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let transform = self.element_transform.clone();
+        let scale_factor = self.scale_factor;
+        self.next_frame.scene.push_transform(transform, scale_factor);
+        let result = f(self);
+        self.next_frame.scene.pop_transform();
+        result
+    }
+
+    /// Draws content that starts at `origin` within the current content.
+    pub(crate) fn draw_scaled<R>(
+        &mut self,
+        origin: Rc<crate::elements::scaled_transform::ElementOrigin>,
+        resizing: bool,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        origin.clip_to(
+            self.element_transform
+                .area_to_window(self.content_mask().bounds),
+        );
+        let transform = ElementTransform::within(origin);
+        // The content is clipped where it ends up, see `ElementTransform::clip`.
+        const FAR: f32 = 1e7;
+        self.content_mask_stack.push(ContentMask {
+            bounds: Bounds::from_corners(point(px(-FAR), px(-FAR)), point(px(FAR), px(FAR))),
+        });
+        let outer = mem::replace(&mut self.element_resizing, resizing);
+        let result = self.with_element_transform(transform, f);
+        self.element_resizing = outer;
         self.content_mask_stack.pop();
         result
     }
@@ -3639,7 +3690,7 @@ impl Window {
 
     /// The position of the mouse relative to the window, in the pixels of the current content.
     pub fn mouse_position(&self) -> Point<Pixels> {
-        self.mouse_position / self.element_scale
+        self.element_transform.from_window(self.mouse_position)
     }
 
     /// Captures the pointer for the given hitbox. While captured, all mouse move and mouse up
@@ -3949,6 +4000,13 @@ impl Window {
         self.tooltip_bounds.take();
 
         self.a11y.sync_active_flag();
+        if let Some(wait) = self.a11y.pace_tree(self.focus) {
+            let due = cx.background_executor().timer(wait);
+            self.a11y.follow_up_with(self.spawn(cx, async move |cx| {
+                due.await;
+                cx.update(|window, _| window.refresh()).ok();
+            }));
+        }
         if self.a11y.is_active() {
             self.a11y.begin_frame();
         }
@@ -4178,7 +4236,7 @@ impl Window {
                     parent_node,
                     current_view,
                     rem_size,
-                    element_scale,
+                    element_transform,
                     absolute_offset,
                     prepaint_range,
                 ) = {
@@ -4192,7 +4250,7 @@ impl Window {
                         deferred_draw.parent_node,
                         deferred_draw.current_view,
                         deferred_draw.rem_size,
-                        deferred_draw.element_scale,
+                        deferred_draw.element_transform.clone(),
                         deferred_draw.absolute_offset,
                         deferred_draw.prepaint_range.clone(),
                     )
@@ -4203,7 +4261,7 @@ impl Window {
                 if let Some(mut element) = element {
                     let ((), accessed_entities) = cx.detect_accessed_entities(|cx| {
                         self.with_rendered_view(current_view, |window| {
-                            window.with_element_scale(element_scale, |window| {
+                            window.with_element_transform(element_transform, |window| {
                                 window.with_rem_size(Some(rem_size), |window| {
                                     window.with_absolute_element_offset(
                                         absolute_offset,
@@ -4260,11 +4318,14 @@ impl Window {
             if let Some(element) = deferred_draw.element.as_mut() {
                 let ((), accessed_entities) = cx.detect_accessed_entities(|cx| {
                     self.with_rendered_view(deferred_draw.current_view, |window| {
-                        window.with_element_scale(deferred_draw.element_scale, |window| {
-                            window.with_content_mask(content_mask, |window| {
-                                window.with_rem_size(Some(deferred_draw.rem_size), |window| {
-                                    element.paint(window, cx);
-                                });
+                        let transform = deferred_draw.element_transform.clone();
+                        window.with_element_transform(transform, |window| {
+                            window.paint_in_element_transform(|window| {
+                                window.with_content_mask(content_mask, |window| {
+                                    window.with_rem_size(Some(deferred_draw.rem_size), |window| {
+                                        element.paint(window, cx);
+                                    });
+                                })
                             })
                         })
                     })
@@ -4340,7 +4401,7 @@ impl Window {
                     text_style_stack: deferred_draw.text_style_stack.clone(),
                     content_mask: deferred_draw.content_mask,
                     rem_size: deferred_draw.rem_size,
-                    element_scale: deferred_draw.element_scale,
+                    element_transform: deferred_draw.element_transform.clone(),
                     priority: deferred_draw.priority,
                     element: None,
                     absolute_offset: deferred_draw.absolute_offset,
@@ -4455,14 +4516,14 @@ impl Window {
     /// during the paint phase of element drawing.
     pub fn set_tooltip(&mut self, mut tooltip: AnyTooltip) -> TooltipId {
         self.invalidator.debug_assert_prepaint();
-        if self.element_scale != 1. {
+        if !self.element_transform.is_window() {
             // A tooltip of scaled content is drawn in the window at its normal size.
-            let scale = self.element_scale;
+            let transform = self.element_transform.clone();
             let check = tooltip.check_visible_and_update;
-            tooltip.mouse_position = tooltip.mouse_position * scale;
+            tooltip.mouse_position = transform.to_window(tooltip.mouse_position);
             tooltip.check_visible_and_update = Rc::new(move |bounds, window, cx| {
-                window.with_element_scale(scale, |window| {
-                    check(bounds.map(|value| value / scale), window, cx)
+                window.with_element_transform(transform.clone(), |window| {
+                    check(transform.area_from_window(bounds), window, cx)
                 })
             });
         }
@@ -4632,10 +4693,7 @@ impl Window {
             .last()
             .cloned()
             .unwrap_or_else(|| ContentMask {
-                bounds: Bounds {
-                    origin: Point::default(),
-                    size: self.viewport_size(),
-                },
+                bounds: self.viewport_bounds(),
             })
     }
 
@@ -4835,7 +4893,7 @@ impl Window {
             text_style_stack: self.text_style_stack.clone(),
             content_mask,
             rem_size: self.rem_size(),
-            element_scale: self.element_scale,
+            element_transform: self.element_transform.unclipped(),
             priority,
             element: Some(element),
             absolute_offset,
@@ -5602,8 +5660,8 @@ impl Window {
             .unwrap()
             .layout_bounds(layout_id, scale_factor)
             .map(Into::into);
-        let snapped_offset = self.pixel_snap_point(self.element_offset());
-        bounds.origin += snapped_offset;
+        // On the pixels that layout rounds to, so that it is the same at every scale.
+        bounds.origin += self.element_offset().map(|value| self.layout_snap(value));
         bounds
     }
 
@@ -5623,7 +5681,7 @@ impl Window {
             bounds,
             content_mask,
             behavior,
-            scale: self.element_scale,
+            transform: self.element_transform.clone(),
         };
         self.next_frame.hitboxes.push(hitbox.clone());
         hitbox
@@ -5722,7 +5780,7 @@ impl Window {
             self.next_frame.input_handlers.push(Some(
                 PlatformInputHandler::new(cx, Box::new(input_handler))
                     .with_focus(focus_handle.id)
-                    .with_element_scale(self.element_scale),
+                    .with_element_transform(self.element_transform.clone()),
             ));
         }
     }
@@ -5780,15 +5838,15 @@ impl Window {
     ) {
         self.invalidator.debug_assert_paint();
 
-        let scale = self.element_scale;
+        let transform = self.element_transform.clone();
         self.next_frame.mouse_listeners.push(Some(Box::new(
             move |event: &dyn Any, phase: DispatchPhase, window: &mut Window, cx: &mut App| {
                 if let Some(event) = event.downcast_ref::<Event>() {
-                    if scale == 1. {
+                    if transform.is_window() {
                         listener(event, phase, window, cx)
                     } else {
-                        let event = event.in_element_scale(scale);
-                        window.with_element_scale(scale, |window| {
+                        let event = event.in_element(&transform);
+                        window.with_element_transform(transform.clone(), |window| {
                             listener(&event, phase, window, cx)
                         })
                     }
@@ -5811,11 +5869,11 @@ impl Window {
     ) {
         self.invalidator.debug_assert_paint();
 
-        let scale = self.element_scale;
+        let transform = self.element_transform.clone();
         self.next_frame.dispatch_tree.on_key_event(Rc::new(
             move |event: &dyn Any, phase, window: &mut Window, cx: &mut App| {
                 if let Some(event) = event.downcast_ref::<Event>() {
-                    window.with_element_scale(scale, |window| listener(event, phase, window, cx))
+                    window.with_element_transform(transform.clone(), |window| listener(event, phase, window, cx))
                 }
             },
         ));
@@ -5833,10 +5891,10 @@ impl Window {
     ) {
         self.invalidator.debug_assert_paint();
 
-        let scale = self.element_scale;
+        let transform = self.element_transform.clone();
         self.next_frame.dispatch_tree.on_modifiers_changed(Rc::new(
             move |event: &ModifiersChangedEvent, window: &mut Window, cx: &mut App| {
-                window.with_element_scale(scale, |window| listener(event, window, cx))
+                window.with_element_transform(transform.clone(), |window| listener(event, window, cx))
             },
         ));
     }
@@ -7293,11 +7351,11 @@ impl Window {
         self.invalidator.debug_assert_paint();
 
         if condition {
-            let scale = self.element_scale;
+            let transform = self.element_transform.clone();
             self.next_frame.dispatch_tree.on_action(
                 action_type,
                 Rc::new(move |action, phase, window: &mut Window, cx: &mut App| {
-                    window.with_element_scale(scale, |window| listener(action, phase, window, cx))
+                    window.with_element_transform(transform.clone(), |window| listener(action, phase, window, cx))
                 }),
             );
         }
@@ -7405,11 +7463,15 @@ impl Window {
         action: accesskit::Action,
         mut listener: impl FnMut(Option<&accesskit::ActionData>, &mut Window, &mut App) + 'static,
     ) {
-        let scale = self.element_scale;
+        // The listeners of the last tree stay until the next one.
+        if !self.a11y.is_active() {
+            return;
+        }
+        let transform = self.element_transform.clone();
         self.a11y.action_listeners.entry(node_id).or_default().push((
             action,
             Box::new(move |data, window: &mut Window, cx: &mut App| {
-                window.with_element_scale(scale, |window| listener(data, window, cx))
+                window.with_element_transform(transform.clone(), |window| listener(data, window, cx))
             }),
         ));
     }

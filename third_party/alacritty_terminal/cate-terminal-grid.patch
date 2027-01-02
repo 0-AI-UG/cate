@@ -364,6 +364,19 @@
      }
  
      /// Reduce the number of columns in the row.
+@@ -117,6 +151,12 @@
+         Row { inner: vec, occ }
+     }
+ 
++    /// The cells up to the last one written. Those after it are blank.
++    #[inline]
++    pub fn occupied(&self) -> &[T] {
++        &self.inner[..self.occ]
++    }
++
+     #[inline]
+     pub fn len(&self) -> usize {
+         self.inner.len()
 --- a/src/grid/resize.rs
 +++ b/src/grid/resize.rs
 @@ -256,6 +256,14 @@

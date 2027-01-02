@@ -6,10 +6,20 @@ use cate_desktop::e2e_channel::driver::Element;
 use objc2::{msg_send, rc::Retained, runtime::AnyObject, sel};
 use objc2_app_kit::NSWindow;
 use objc2_core_foundation::CGRect;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const MAX_DEPTH: usize = 64;
 
+static READ: AtomicBool = AtomicBool::new(false);
+
+/// Whether a request turned the tree on.
+pub(super) fn was_read() -> bool {
+    READ.load(Ordering::Relaxed)
+}
+
 pub(super) fn elements(window: &NSWindow) -> Vec<Element> {
+    READ.store(true, Ordering::Relaxed);
+    gpui_kit::build_every_accessibility_tree();
     let mut elements = Vec::new();
     if let Some(view) = window.contentView() {
         collect(window, &view, 0, &mut elements);
@@ -75,6 +85,9 @@ fn collect(window: &NSWindow, object: &AnyObject, depth: usize, elements: &mut V
 
 /// What an assistive tool gets when it asks this window for its focused element.
 pub(super) fn focused(window: &NSWindow) -> String {
+    if !was_read() {
+        return String::new();
+    }
     // SAFETY: NSAccessibility getters on the main thread, each sent only to an
     // object that implements it.
     unsafe {

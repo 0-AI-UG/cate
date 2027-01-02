@@ -37,14 +37,14 @@ fn fit_popup_origin(
     anchor: Point<Pixels>,
     popup_height: Pixels,
     geometry: PrepaintCaretGeometry,
-    viewport_height: Pixels,
+    viewport: Bounds<Pixels>,
 ) -> Point<Pixels> {
-    let space_below = viewport_height - anchor.y;
-    let space_above = caret_top(geometry) - CARET_GAP;
+    let space_below = viewport.bottom() - anchor.y;
+    let space_above = caret_top(geometry) - CARET_GAP - viewport.top();
     if popup_height <= space_below || space_above <= space_below {
         return anchor;
     }
-    Point::new(anchor.x, (space_above - popup_height).max(px(0.)))
+    Point::new(anchor.x, viewport.top() + (space_above - popup_height).max(px(0.)))
 }
 
 /// A popup positioned at the caret from the input's current-frame prepaint.
@@ -113,16 +113,16 @@ impl Element for CaretAnchoredPopup {
         };
         let anchor = caret_popup_anchor(geometry);
         let mut content = (self.build)(anchor, window, cx);
-        let viewport = window.viewport_size();
+        let viewport = window.viewport_bounds();
         let size = content.layout_as_root(
             Size {
-                width: AvailableSpace::Definite(viewport.width),
-                height: AvailableSpace::Definite(viewport.height),
+                width: AvailableSpace::Definite(viewport.size.width),
+                height: AvailableSpace::Definite(viewport.size.height),
             },
             window,
             cx,
         );
-        let origin = fit_popup_origin(anchor, size.height, geometry, viewport.height);
+        let origin = fit_popup_origin(anchor, size.height, geometry, viewport);
         content.prepaint_at(origin, window, cx);
         self.content = Some(content);
     }

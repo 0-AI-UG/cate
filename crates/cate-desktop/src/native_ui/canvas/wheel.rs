@@ -140,7 +140,7 @@ impl WorkspaceCanvas {
             }
         }
         cx.stop_propagation();
-        cx.notify();
+        self.notify_camera(cx);
     }
 
     /// A pinch zooms around the pinch point, over panels and empty canvas
@@ -154,7 +154,7 @@ impl WorkspaceCanvas {
         let zoom = pinch_zoom(self.zoom_heading(), f64::from(event.delta));
         let at = self.scene_point(event.position);
         self.zoom_smoothly(zoom, at);
-        cx.notify();
+        self.notify_camera(cx);
     }
 
     /// Whether `at` (scene coordinates) is over the content of a focused
